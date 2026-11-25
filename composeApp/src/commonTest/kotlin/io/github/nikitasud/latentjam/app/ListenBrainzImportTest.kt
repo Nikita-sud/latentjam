@@ -100,6 +100,23 @@ class ListenBrainzMatcherTest {
     }
 
     @Test
+    fun aShownCopyTakesTheListenBeforeAHiddenOne() {
+        // A duplicate merge that hides the other copies leaves them known to the library; the listen belongs to the
+        // copy that stayed, whatever its id.
+        val copies = listOf(track("a", "Band", "Song", durationMs = 200_500), track("b", "Band", "Song", durationMs = 200_000))
+        val matcher = ListenBrainzMatcher(copies, hidden = setOf(TrackId("a")))
+        assertEquals("b", matcher.id(row("Band", "Song")))
+        // With a length on the row too, even where the hidden copy's is the closer one.
+        assertEquals("b", matcher.id(row("Band", "Song", durationMs = 200_400)))
+        // A hidden track with no shown copy still takes its listens, and hidden copies among themselves tie as before.
+        assertEquals("a", ListenBrainzMatcher(copies.take(1), hidden = setOf(TrackId("a"))).id(row("Band", "Song")))
+        assertEquals("a", ListenBrainzMatcher(copies, hidden = setOf(TrackId("a"), TrackId("b"))).id(row("Band", "Song")))
+        // Another version stays another version: a shown copy too far from the listened length is not taken instead.
+        val versions = listOf(track("a", "Band", "Song", durationMs = 200_000), track("b", "Band", "Song", durationMs = 420_000))
+        assertEquals("a", ListenBrainzMatcher(versions, hidden = setOf(TrackId("a"))).id(row("Band", "Song", durationMs = 200_000)))
+    }
+
+    @Test
     fun aLoneCandidateFarFromTheListenedLengthIsAnotherVersion() {
         val matcher = ListenBrainzMatcher(listOf(track("1", "Band", "Song", durationMs = 200_000)))
         // An extended mix ("Song (Extended Mix)" loses its suffix in the loose pass) is not this track: its version marker
@@ -305,6 +322,20 @@ class ListenBrainzImportTest {
         assertEquals(listOf(TrackId("t1"), TrackId("t2")), history.allEvents().map { it.trackId })
     }
 
+    @Test
+    fun anImportedListenGoesToTheCopyTheLibraryShows() = runTest {
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        val copies = listOf(
+            TrackDescriptor(id = TrackId("a"), artist = "Band", title = "Song", durationMs = 200_000L),
+            TrackDescriptor(id = TrackId("b"), artist = "Band", title = "Song", durationMs = 200_000L),
+        )
+        val library = FakeLibrary(copies, hidden = setOf(TrackId("a")))
+        val report = ListenBrainzImporter(history, library, now = { now })
+            .import(source = export(ListenBrainzTestExports.listen(1_700_000_000, "Band", "Song"))::open)
+        assertEquals(1, report.imported)
+        assertEquals(listOf(TrackId("b")), history.allEvents().map { it.trackId })
+    }
+
     private class MemoryHistoryStore : HistoryStore {
         private val lines = mutableListOf<String>()
         override suspend fun append(line: String) { lines += line }
@@ -316,13 +347,16 @@ class ListenBrainzImportTest {
         override suspend fun clear() { lines.clear() }
     }
 
-    private class FakeLibrary(private val all: List<TrackDescriptor>) : MusicLibrary {
-        override suspend fun tracks(): List<TrackDescriptor> = all
+    private class FakeLibrary(
+        private val all: List<TrackDescriptor>,
+        private val hidden: Set<TrackId> = emptySet(),
+    ) : MusicLibrary {
+        override suspend fun tracks(): List<TrackDescriptor> = all.filter { it.id !in hidden }
         override suspend fun allKnownTracks(): List<TrackDescriptor> = all
         override suspend fun hide(trackId: TrackId) = Unit
         override suspend fun unhide(trackId: TrackId) = Unit
-        override suspend fun hiddenTracks(): List<TrackDescriptor> = emptyList()
-        override suspend fun hasHiddenTracks(): Boolean = false
+        override suspend fun hiddenTracks(): List<TrackDescriptor> = all.filter { it.id in hidden }
+        override suspend fun hasHiddenTracks(): Boolean = hidden.isNotEmpty()
         override suspend fun unhideAll() = Unit
         override suspend fun sources(): List<LibrarySource> = emptyList()
         override suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) = Unit
