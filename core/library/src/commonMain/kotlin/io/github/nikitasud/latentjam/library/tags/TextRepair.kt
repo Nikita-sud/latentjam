@@ -175,12 +175,6 @@ public object TextRepair {
      *   letter, and "Ã"/"Ä"/"Å" plus "Š", "Œ", "Ž", "Ÿ" or "’" is uppercase
      *   mojibake ("FÃŠTE" for "FÊTE", "ÄŒESKÃ" for "ČESKÁ") far more often than
      *   a genuine word. Not through Windows-1250, where "ĂŞ" is Romanian "PĂŞUNE";
-     * - a two-byte sequence spelled by the last capital of an all-caps word and what genuinely follows a word
-     *   ([WORD_TRAILERS]: an ellipsis, a dash, a closing quote, a no-break space): "CASĂ…", "CAFÉ…", "KLJUČ…".
-     *   Mojibake of a capital is a capital and a symbol too, but not one that reads as the word's own
-     *   punctuation ("FOLYĂ“" for "FOLYÓ" ends in an opening quote). Through cp1252 the pairs led by C3, C4 or
-     *   C5 are refused only where they would put a lowercase letter at the end of the caps word ("SIINÄ…" as
-     *   "SIINą"): "BLÃ…" for "BLÅ" is as likely as a Portuguese "MANHÃ…", and stays repaired;
      * - a three-byte sequence spelled by three letters with an ASCII letter
      *   directly beside them in the input: Czech "Déšť" through Windows-1250
      *   is the bytes of "D隝". Exempt are sequences that decode to Latin
@@ -198,19 +192,13 @@ public object TextRepair {
             val b0 = bytes[index].toInt() and 0xFF
             val b1 = bytes[index + 1].toInt() and 0xFF
             if (b0 !in 0xC2..0xDF || b1 !in 0x80..0xBF) continue
-            val latinLead = codepage === CP1252 && b0 in 0xC3..0xC5
+            if (codepage === CP1252 && b0 in 0xC3..0xC5) continue
             val first = text[index]
             val second = text[index + 1]
-            if (!latinLead && first.isUpperCase() && (second.isUpperCase() || second == RIGHT_QUOTE) &&
+            if (first.isUpperCase() && (second.isUpperCase() || second == RIGHT_QUOTE) &&
                 isCapsWord(text, index, index + 2)
             ) {
                 return true
-            }
-            if (first.isUpperCase() && second in WORD_TRAILERS && !text.isLetterAt(index + 2) &&
-                isCapsWord(text, index, index + 1)
-            ) {
-                val decoded = (((b0 and 0x1F) shl 6) or (b1 and 0x3F)).toChar()
-                if (!latinLead || decoded.category == CharCategory.LOWERCASE_LETTER) return true
             }
         }
         for (index in 0 until bytes.size - 2) {
@@ -246,8 +234,6 @@ public object TextRepair {
         }
         return hasAsciiCapital
     }
-
-    private fun String.isLetterAt(index: Int): Boolean = index in indices && this[index].isLetter()
 
     private fun String.isAsciiLetterAt(index: Int): Boolean =
         index in indices && this[index].let { it in 'a'..'z' || it in 'A'..'Z' }
@@ -425,7 +411,4 @@ public object TextRepair {
     private val CODEPAGES = listOf(CP1252, WINDOWS_1250, WINDOWS_1251)
 
     private const val RIGHT_QUOTE = '\u2019'
-
-    /** What follows a word in genuine text and is a UTF-8 continuation byte in these codepages. */
-    private const val WORD_TRAILERS = "\u2026\u2014\u2013\u201D\u00BB\u00A0"
 }

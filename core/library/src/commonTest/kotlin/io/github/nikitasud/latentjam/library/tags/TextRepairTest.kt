@@ -170,27 +170,6 @@ internal class TextRepairTest {
     }
 
     @Test
-    fun leavesCapsWordsThatEndInAnAccentedCapitalAndPunctuationUnchanged() {
-        // A capital with an accent is a UTF-8 lead byte in these codepages, and "…", a dash, a closing quote and a
-        // no-break space are continuation bytes: the end of an all-caps word followed by what follows words decodes.
-        // "CASĂ…" read "CASÅ", "CAFÉ…" "CAFɅ", "SE ON SIINÄ…" "SE ON SIINą".
-        for (text in listOf(
-            "CASĂ…", "CAFÉ…", "BYĆ…", "NOĆ…", "PERCHÈ…", "SE ON SIINÄ…", "KLJUČ…",
-            "CASĂ—", "CASĂ”", "CASĂ\u00A0!", "OLÉ – OLÉ", "ACASĂ… DIN NOU",
-        )) assertEquals(text, TextRepair.repair(text))
-    }
-
-    @Test
-    fun stillRepairsMojibakeThatOnlyLooksLikeThat() {
-        // A capital and a symbol inside a word, or before an opening quote, is how mojibake of a capital reads.
-        assertEquals("POKéMON", TextRepair.repair("POKÃ©MON"))
-        assertEquals("FOLYÓ", TextRepair.repair("FOLYĂ“"))
-        // "Ã…" at the end of a caps word is as likely Scandinavian "Å" as a Portuguese "Ã" before an ellipsis;
-        // through cp1252 the Latin leads stay repaired, as measured.
-        assertEquals("BLÅ", TextRepair.repair("BLÃ…"))
-    }
-
-    @Test
     fun leavesWordsThatSpellAThreeByteCharacterUnchanged() {
         // "éšť" is the Windows-1250 bytes E9 9A 9D, which spell "隝": "Déšť" would read "D隝".
         for (text in listOf("Déšť", "déšť", "Ještě déšť")) assertEquals(text, TextRepair.repair(text))
