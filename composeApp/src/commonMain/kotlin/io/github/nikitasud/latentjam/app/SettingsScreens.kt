@@ -1089,7 +1089,8 @@ private fun PagesSettings(settings: AppSettings) {
     // that lets the last other one be hidden. The saved layout keeps it for the day SMART is on again.
     val smartEnabled = LocalSmartEnabled.current
     val visiblePages = remember(layout, smartEnabled) { layout.visiblePages.forSmart(smartEnabled) }
-    val startPage = layout.resolveStartPage(preferredStartPage)
+    // The page the app opens on, by the app's own rule: the chosen one while it is among the pages now shown.
+    val startPage = resolveActiveBrowsePage(visiblePages, savedPageName = null, preferredStartPage = preferredStartPage)
     val reduceMotion = rememberReduceMotion()
     val listState = rememberLazyListState()
     var choosingStartPage by rememberSaveable { mutableStateOf(false) }
