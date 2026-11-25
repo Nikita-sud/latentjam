@@ -97,6 +97,7 @@ internal class MapPageCache(private val timeSource: TimeSource = TimeSource.Mono
                     plays = entry?.plays ?: 0,
                     skipRate = if (entry == null || entry.plays == 0) 0f
                         else entry.skips.toFloat() / entry.plays,
+                    listens = entry?.listens ?: 0,
                 )
             },
             regionNames = regionNames,

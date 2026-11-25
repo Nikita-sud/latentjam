@@ -82,6 +82,28 @@ class LibraryListeningStatsTest {
     }
 
     @Test
+    fun `a track started often and always skipped carries none of the plays`() {
+        // The opener of a playlist the listener skips through (issue 20): ten starts, never heard out.
+        val regionOf = listOf("opener", "b", "c", "d").associate { TrackId(it) to 0 }
+        fun heard(times: Int) = stats(plays = times, skips = 0)
+        val summary = LibraryListeningStats.summarize(
+            regionOf,
+            mapOf(
+                TrackId("opener") to stats(plays = 10, skips = 10).copy(listens = 0),
+                TrackId("b") to heard(3),
+                TrackId("c") to heard(2),
+                TrackId("d") to heard(2),
+            ),
+        )
+        // Half of the seven plays come from b and c, and b is the most played track.
+        assertEquals(2, summary.tracksForHalfOfPlays)
+        assertEquals(3, summary.maxPlays)
+        // It was started, so it is not "never played", and its skips still weigh on the region.
+        assertEquals(0, summary.neverPlayed)
+        assertEquals(17, summary.regions.single().plays)
+    }
+
+    @Test
     fun `tracksForHalfOfPlays is zero when nothing has ever been played`() {
         val regionOf = (0 until 5).associate { TrackId("w$it") to 0 }
         val summary = LibraryListeningStats.summarize(regionOf, emptyMap())

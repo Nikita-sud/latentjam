@@ -110,6 +110,10 @@ class MapLensesTest {
     @Test
     fun `plays lens leaves unplayed tracks neutral and ramps the rest`() {
         assertEquals(MapInk.Neutral, MapLenses.ink(MapLens.PLAYS, dot(plays = 0), 0, maxPlays = 40))
+        // Started ten times and skipped each time: not played, though not "never played" either.
+        val skippedThrough = dot(plays = 10).copy(listens = 0)
+        assertEquals(MapInk.Neutral, MapLenses.ink(MapLens.PLAYS, skippedThrough, 0, maxPlays = 40))
+        assertEquals(MapInk.Neutral, MapLenses.ink(MapLens.NEVER_PLAYED, skippedThrough, 0, maxPlays = 40))
         val top = MapLenses.ink(MapLens.PLAYS, dot(plays = 40), 0, maxPlays = 40)
         val low = MapLenses.ink(MapLens.PLAYS, dot(plays = 1), 0, maxPlays = 40)
         assertTrue(top is MapInk.Ramp && top.step == MapLenses.RAMP_STEPS - 1)
