@@ -1,0 +1,187 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.app
+
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Which merged-away copy went into which track, as [DuplicateMerges] keeps it. */
+internal class DuplicateMergeMap internal constructor(private val survivors: Map<TrackId, TrackId>) {
+    val size: Int get() = survivors.size
+
+    fun isEmpty(): Boolean = survivors.isEmpty()
+
+    /**
+     * The track that stands for [id] now: where its merges lead (a copy merged into a track that was
+     * later merged itself follows both), or [id] when it was never merged away. A track [shown] says
+     * is in the library again is itself, and a chain stops at it.
+     */
+    fun survivorOf(id: TrackId, shown: (TrackId) -> Boolean = { false }): TrackId {
+        var current = id
+        // A chain visits each merge at most once; more steps than there are merges is a circle,
+        // which the store never writes. Nothing can be said then, and the track is itself.
+        repeat(survivors.size) {
+            if (shown(current)) return current
+            current = survivors[current] ?: return current
+        }
+        return if (survivors.containsKey(current) && !shown(current)) id else current
+    }
+}
+
+/**
+ * Remembers the merges of the duplicate finder: "this copy went into that track", for every copy
+ * whose playlists, hearts and listens a merge moved to the one that was kept.
+ *
+ * Without it nothing knew where a copy went. A hidden copy that was playing, or still stood in the
+ * queue, went on being recorded under its own id: listens that counted in the totals and showed on
+ * no track. And a backup made before the merge, restored into what is there, brought the copy's
+ * listens back under the copy beside the ones the merge had moved, so each counted twice.
+ *
+ * A merge holds while its copy is no track of the library: hidden, or deleted. Un-hidden, the copy
+ * is a track of its own again, and its merge is dropped ([forgetShownIn]). Merges are kept as they
+ * were made, never flattened: with a into b and b into c, a leads to c, and to b again once b is
+ * shown again.
+ *
+ * Hex-encoded lines, bounded like [DuplicateDismissals]; both decoding and encoding enforce the
+ * bounds. Device-local and not part of a backup: the ids are this device's, and a restore finds its
+ * tracks by what they are.
+ */
+internal object DuplicateMerges {
+    private const val PREFIX = "m1|"
+
+    /** The most merges kept; past it the oldest leave first. */
+    const val MAX_MERGES = 2_000
+    private const val MAX_PAYLOAD_CHARS = 262_144
+
+    /** A merge and a library reload both read the payload, change it and write it back; see [DuplicateDismissals]. */
+    private val updateLock = Mutex()
+
+    fun decode(payload: String?): DuplicateMergeMap = DuplicateMergeMap(readMerges(payload))
+
+    /**
+     * [payload] with each (copy, survivor) of [merged] added, newest last. A copy merged before moves
+     * to its new survivor. Where the survivor's own earlier merges lead back to the copy, they are
+     * the ones dropped: it is a track of the library now, or the finder could not have kept it.
+     */
+    fun remember(payload: String?, merged: List<Pair<TrackId, TrackId>>): String {
+        val merges = readMerges(payload)
+        for ((copy, survivor) in merged) {
+            if (copy == survivor || copy.value.isEmpty() || survivor.value.isEmpty()) continue
+            merges.remove(copy)
+            if (DuplicateMergeMap(merges).survivorOf(survivor) == copy) merges.remove(survivor)
+            merges[copy] = survivor
+        }
+        return encode(merges)
+    }
+
+    /** [payload] without the merges of the copies in [shown]; [payload] itself when it holds none of them. */
+    fun forget(payload: String?, shown: Set<TrackId>): String {
+        val merges = readMerges(payload)
+        return if (merges.keys.removeAll(shown)) encode(merges) else payload.orEmpty()
+    }
+
+    fun read(settings: AppSettings): DuplicateMergeMap = decode(settings.readDuplicateMergesPayload())
+
+    /** Stores the merges a duplicate merge made; see [remember]. */
+    suspend fun rememberIn(settings: AppSettings, merged: List<Pair<TrackId, TrackId>>): Unit = updateLock.withLock {
+        if (merged.isEmpty()) return@withLock
+        settings.writeDuplicateMergesPayload(remember(settings.readDuplicateMergesPayload(), merged))
+    }
+
+    /**
+     * Drops the merges of copies that are tracks of the library again: those [shown], a list the
+     * library was read into, holds. The list may be older than a merge, so the library is asked as
+     * it is now before anything is dropped: a copy it still hides ([hidden]), or whose file it can
+     * prove gone ([gone]), stays merged. Only asked when [shown] holds a merged copy at all, which
+     * is rare; most calls read the payload and return.
+     */
+    suspend fun forgetShownIn(
+        settings: AppSettings,
+        shown: List<TrackDescriptor>,
+        hidden: suspend () -> Set<TrackId>,
+        gone: suspend (List<TrackId>) -> Set<TrackId>,
+    ) {
+        if (settings.readDuplicateMergesPayload().isNullOrEmpty()) return
+        updateLock.withLock {
+            val payload = settings.readDuplicateMergesPayload()
+            val merges = readMerges(payload)
+            val listed = shown.mapNotNullTo(HashSet()) { track -> track.id.takeIf(merges::containsKey) }
+            if (listed.isEmpty()) return
+            listed -= hidden()
+            if (listed.isEmpty()) return
+            listed -= gone(listed.toList())
+            if (listed.isEmpty()) return
+            settings.writeDuplicateMergesPayload(forget(payload, listed))
+        }
+    }
+
+    /** The stored merges, oldest first. A line that cannot be read costs that line only. */
+    private fun readMerges(payload: String?): LinkedHashMap<TrackId, TrackId> {
+        val merges = LinkedHashMap<TrackId, TrackId>()
+        if (payload.isNullOrEmpty()) return merges
+        // A clipped first line lacks its prefix and is ignored; the newest merges are the ones kept.
+        for (line in payload.takeLast(MAX_PAYLOAD_CHARS).lineSequence()) {
+            if (!line.startsWith(PREFIX)) continue
+            val fields = line.substring(PREFIX.length).split('|')
+            if (fields.size != 2) continue
+            val copy = fields[0].hexToId() ?: continue
+            val survivor = fields[1].hexToId() ?: continue
+            if (copy == survivor) continue
+            // Put last again: a copy named twice counts once, as its newer line says.
+            merges.remove(copy)
+            merges[copy] = survivor
+        }
+        while (merges.size > MAX_MERGES) merges.remove(merges.keys.first())
+        return merges
+    }
+
+    private fun encode(merges: Map<TrackId, TrackId>): String {
+        val kept = ArrayDeque<String>()
+        var characters = 0
+        for ((copy, survivor) in merges.entries.reversed()) {
+            if (kept.size >= MAX_MERGES) break
+            val line = PREFIX + copy.value.toHex() + "|" + survivor.value.toHex()
+            val needed = line.length + if (kept.isEmpty()) 0 else 1
+            if (needed > MAX_PAYLOAD_CHARS - characters) break
+            kept.addFirst(line)
+            characters += needed
+        }
+        return kept.joinToString("\n")
+    }
+
+    private fun String.toHex(): String = encodeToByteArray().joinToString("") { byte ->
+        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+    }
+
+    private fun String.hexToId(): TrackId? {
+        if (length % 2 != 0 || isEmpty()) return null
+        val bytes = ByteArray(length / 2)
+        for (index in bytes.indices) {
+            val high = this[index * 2].digitToIntOrNull(16) ?: return null
+            val low = this[index * 2 + 1].digitToIntOrNull(16) ?: return null
+            bytes[index] = ((high shl 4) or low).toByte()
+        }
+        return runCatching { TrackId(bytes.decodeToString(throwOnInvalidSequence = true)) }.getOrNull()
+    }
+}
+
+/**
+ * A restored list of tracks (a playlist's rows) with every merged copy standing as the track it went
+ * into ([survivorOf]): a copy takes its survivor's place only where the list does not hold that track
+ * already, so a restored reference to a copy collapses with the survivor instead of repeating it.
+ * Rows that name no copy stay as they are, repeats included; the list itself when it names none.
+ */
+internal fun List<TrackId>.withMergedCopies(survivorOf: (TrackId) -> TrackId): List<TrackId> {
+    val held = HashSet<TrackId>()
+    var copies = false
+    for (id in this) if (survivorOf(id) == id) held += id else copies = true
+    if (!copies) return this
+    return mapNotNull { id ->
+        val survivor = survivorOf(id)
+        if (survivor == id || held.add(survivor)) survivor else null
+    }
+}

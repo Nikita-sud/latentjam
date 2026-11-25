@@ -2568,6 +2568,7 @@ private fun DuplicatesSettings(
                     onDeleteTracks = onDeleteTracks,
                     onDataChanged = onDuplicateDataChanged,
                     onListensMoved = AppGraph::noteHistoryImported,
+                    onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
                 )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }

@@ -286,6 +286,13 @@ internal class IosAppSettings : AppSettings {
         defaults.setObject(payload, KEY_DUPLICATE_DISMISSALS)
     }
 
+    override fun readDuplicateMergesPayload(): String? =
+        defaults.objectForKey(KEY_DUPLICATE_MERGES) as? String
+
+    override fun writeDuplicateMergesPayload(payload: String) {
+        defaults.setObject(payload, KEY_DUPLICATE_MERGES)
+    }
+
     // A string, like the payloads above: NSUserDefaults' integer accessors are platform-width.
     override fun readMapRebuildRequestedAtMs(): Long =
         (defaults.objectForKey(KEY_MAP_REBUILD_REQUESTED_AT) as? String)?.toLongOrNull() ?: 0L
@@ -461,6 +468,7 @@ internal class IosAppSettings : AppSettings {
         const val KEY_TRACK_GENRES = "track_genres_v1"
         const val KEY_AUDIO_CARRY_OVERS = "audio_carry_overs"
         const val KEY_DUPLICATE_DISMISSALS = "duplicate_dismissals_v1"
+        const val KEY_DUPLICATE_MERGES = "duplicate_merges_v1"
         const val KEY_MAP_REBUILD_REQUESTED_AT = "map_rebuild_requested_at_ms"
         const val KEY_RESUME_SOURCE_REFERENCE = "resume_source_reference"
         const val KEY_RESUME_QUEUE_STATE = "resume_queue_state_v2"

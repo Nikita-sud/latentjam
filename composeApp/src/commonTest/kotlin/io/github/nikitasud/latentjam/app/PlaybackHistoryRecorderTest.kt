@@ -271,6 +271,42 @@ internal class PlaybackHistoryRecorderTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a listen of a merged copy still in the queue is written under the survivor`() = runTest {
+        val playback = FakePlaybackController()
+        val history = FailFirstListeningHistory().apply { attempts = 1 }
+        var merges: String? = null
+        val followed = mutableListOf<TrackId>()
+        val recorder = launchPlaybackHistoryRecorder(
+            playback = playback,
+            history = history,
+            enabled = MutableStateFlow(true),
+            onListen = { event, _ -> followed += event.trackId },
+            writtenAs = { DuplicateMerges.decode(merges).survivorOf(it) },
+        )
+        advanceUntilIdle()
+        playback.emit(now(a, 0))
+        advanceUntilIdle()
+        // Settings, Audio duplicates: a is merged into c while it plays. The queue keeps a, hidden, and plays it on.
+        merges = DuplicateMerges.remember(merges, listOf(a.id to c.id))
+        playback.emit(now(a, 90_000))
+        advanceUntilIdle()
+        playback.emit(now(b, 0))
+        advanceUntilIdle()
+        playback.emit(now(b, 60_000))
+        advanceUntilIdle()
+        playback.emit(now(a, 0))
+        advanceUntilIdle()
+
+        // a's listen is c's: under a, a track nobody can open, it counted in the totals and showed nowhere.
+        assertEquals(listOf(c.id, b.id), history.recorded.map(ListenEvent::trackId))
+        assertEquals(90_000, history.recorded.first().playedMs)
+        // What follows the queue itself (SMART's log) still hears of the row that played.
+        assertEquals(listOf(a.id, b.id), followed)
+        recorder.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `a pause taken back at once is no end of a listen`() = runTest {
         val playback = FakePlaybackController()
         val history = FailFirstListeningHistory().apply { attempts = 1 }

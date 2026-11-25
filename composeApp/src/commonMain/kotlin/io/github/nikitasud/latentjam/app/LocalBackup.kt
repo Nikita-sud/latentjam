@@ -1229,6 +1229,7 @@ internal class LocalBackupService(
         } else {
             confirmed
         }
+        val survivorOf = mergedCopySurvivors(snapshot, mode, sections, currentTracks, resolved)
         val completed = linkedSetOf<LocalBackupSection>()
         var playlistsApplied = 0
         var historyApplied = 0
@@ -1247,9 +1248,11 @@ internal class LocalBackupService(
                         id = backup.id,
                         name = backup.name,
                         createdAtMs = backup.createdAtMs,
-                        trackIds = backup.trackReferenceIds.mapNotNull { resolved[it]?.value },
+                        trackIds = backup.trackReferenceIds.mapNotNull { resolved[it] }
+                            .withMergedCopies(survivorOf).map { it.value },
                         includeInSmart = backup.includeInSmart,
-                        addedTrackIds = backup.addedTrackReferenceIds.mapNotNull { resolved[it]?.value },
+                        addedTrackIds = backup.addedTrackReferenceIds.mapNotNull { resolved[it] }
+                            .withMergedCopies(survivorOf).map { it.value },
                     )
                 }
                 val stored = playlists.all()
@@ -1268,7 +1271,7 @@ internal class LocalBackupService(
 
             if (sections.favorites && newSections) {
                 // Two references can resolve to one track; the first, newer one keeps its place.
-                val imported = snapshot.favoriteTrackReferenceIds.mapNotNull { resolved[it] }.distinct()
+                val imported = snapshot.favoriteTrackReferenceIds.mapNotNull { resolved[it]?.let(survivorOf) }.distinct()
                 when (mode) {
                     LocalBackupRestoreMode.REPLACE -> favorites.replace(imported)
                     LocalBackupRestoreMode.MERGE -> mergeFavorites(imported)
@@ -1279,7 +1282,7 @@ internal class LocalBackupService(
 
             if (sections.listeningHistory) {
                 val imported = snapshot.listeningHistory.mapNotNull { event ->
-                    resolved[event.trackReferenceId]?.let { trackId -> event.toListenEvent(trackId) }
+                    resolved[event.trackReferenceId]?.let { trackId -> event.toListenEvent(survivorOf(trackId)) }
                 }
                 historyApplied = when (mode) {
                     LocalBackupRestoreMode.REPLACE -> {
@@ -1410,6 +1413,34 @@ internal class LocalBackupService(
             duplicateDecisionsApplied = duplicateDecisionsApplied,
             duplicateDecisionsNotKept = duplicateDecisionsNotKept,
         )
+    }
+
+    /**
+     * Where a restored playlist row, heart or listen lands: on its own track, or, for a copy a duplicate merge
+     * put into another one ([DuplicateMerges]), on that track. A backup made before the merge names the copy,
+     * which the library still knows while it is hidden: restored as written, its listens stood beside the ones
+     * the merge had moved, and counted twice.
+     *
+     * A copy the library shows is a track of its own and keeps what the backup gives it. Shown is read as it
+     * will be once this restore is done: a replace that brings its own hidden list un-hides every copy that
+     * list does not name.
+     */
+    private suspend fun mergedCopySurvivors(
+        snapshot: LocalBackupSnapshot,
+        mode: LocalBackupRestoreMode,
+        sections: LocalBackupSections,
+        currentTracks: List<TrackDescriptor>,
+        resolved: Map<String, TrackId?>,
+    ): (TrackId) -> TrackId {
+        val merges = DuplicateMerges.read(settings)
+        if (merges.isEmpty()) return { it }
+        val hidden = if (sections.hiddenTracks && mode == LocalBackupRestoreMode.REPLACE) {
+            snapshot.hiddenTrackReferenceIds.mapNotNullTo(HashSet()) { resolved[it] }
+        } else {
+            library.hiddenTrackIds()
+        }
+        val shown = currentTracks.mapNotNullTo(HashSet()) { track -> track.id.takeIf { it !in hidden } }
+        return { id -> merges.survivorOf(id, shown::contains) }
     }
 
     /**

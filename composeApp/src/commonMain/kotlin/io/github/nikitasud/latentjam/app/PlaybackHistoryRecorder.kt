@@ -68,6 +68,12 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
     sittingEndsAtPause: () -> Boolean = { false },
     /** Adds what the player cannot see to a finished listen before it is recorded (PersonalSignals). */
     annotate: (ListenEvent) -> ListenEvent = { it },
+    /**
+     * The track a listen of [TrackId] is written under: itself, or the track a duplicate merge put it into
+     * ([DuplicateMerges]). A merged copy that was playing, or still stands in the queue, plays on under its own id;
+     * asked as the listen is written, so the tracker and SMART's log go on following the queue's own ids.
+     */
+    writtenAs: suspend (TrackId) -> TrackId = { it },
     /** Wall time, read when a snapshot or a flush is emitted. */
     clock: () -> Long = ::epochMillis,
 ): Job = launch {
@@ -107,7 +113,8 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
         }
         finished?.let(annotate)?.let { event ->
             try {
-                history.record(event)
+                val written = runCatching { writtenAs(event.trackId) }.getOrDefault(event.trackId)
+                history.record(if (written == event.trackId) event else event.copy(trackId = written))
                 onRecorded()
                 runCatching { onListen(event, command is HistoryCommand.Flush) }
             } catch (cancelled: CancellationException) {
