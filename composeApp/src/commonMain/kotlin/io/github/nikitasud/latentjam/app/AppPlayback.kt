@@ -25,7 +25,7 @@ internal fun PlaybackRestoreEffect(
 ) {
     val tracks = request?.tracks
     val authoritative = request?.librarySnapshotAuthoritative == true
-    var resumeAttempted by remember { mutableStateOf(false) }
+    val restoreAttempt = remember { LaunchRestoreAttempt() }
     // The lock player's LatentJam button, after the unlock.
     val openRequested by PlayerOpenRequest.pending.collectAsState()
     LaunchedEffect(openRequested) {
@@ -35,8 +35,8 @@ internal fun PlaybackRestoreEffect(
         }
     }
     val externalAudioRequest = externalAudioOpener?.pending?.collectAsState()?.value
-    LaunchedEffect(tracks, playlistsState.playlistsLoaded, externalAudioRequest) {
-        if (resumeAttempted || externalAudioOpener?.pending?.value != null) return@LaunchedEffect
+    LaunchedEffect(tracks, playlistsState.playlistsLoaded, externalAudioRequest, restoreAttempt.givenBack) {
+        if (restoreAttempt.spent || externalAudioOpener?.pending?.value != null) return@LaunchedEffect
         val loaded = tracks ?: return@LaunchedEffect
         // Restore may asynchronously top up a short SMART future. Wait until its marked
         // playlist policy has been hydrated so those new rows honor the saved preference.
@@ -44,7 +44,7 @@ internal fun PlaybackRestoreEffect(
         // An empty snapshot is the pre-permission state, not a library: consuming the one
         // restore attempt on it would silently skip the restore the first REAL load earns.
         if (loaded.isEmpty()) return@LaunchedEffect
-        resumeAttempted = true
+        restoreAttempt.spendOnRestore()
         val saved = AppGraph.settings.resumePlayback.value ?: return@LaunchedEffect
         // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
         // session before this composition existed. Import that state before deciding whether
@@ -74,7 +74,7 @@ internal fun PlaybackRestoreEffect(
         tracks = tracks,
         playbackReady = playlistsState.playlistsLoaded,
         userPlaybackRevision = { playback.userPlaybackRevision },
-        onBegin = { resumeAttempted = true },
+        onBegin = { restoreAttempt.spendOnExternalOpen() },
         onPlay = { track ->
             AppGraph.queueSource.value = null
             PersonalSignals.pick(PickSurface.EXTERNAL)
@@ -82,10 +82,48 @@ internal fun PlaybackRestoreEffect(
             onOpenPlayer()
         },
         onUnavailable = {
+            restoreAttempt.externalOpenFoundNothing()
             onUnavailable()
         },
     )
 
+}
+
+/**
+ * The one restore of the saved session a launch gets, and who spent it. A file opened from another app takes the
+ * place of the restore, so it spends the attempt before it is resolved. When that file turns out not to be in the
+ * library nothing has replaced the saved session: the attempt is given back and the restore runs after all. Without
+ * that, opening an unplayable file on a cold start left the player empty for the whole run.
+ */
+@Stable
+internal class LaunchRestoreAttempt {
+    var spent by mutableStateOf(false)
+        private set
+
+    /** How many times an attempt was given back; a key of the restore effect, which has to run again then. */
+    var givenBack by mutableIntStateOf(0)
+        private set
+
+    private var spentOnExternalOpen = false
+
+    fun spendOnRestore() {
+        spent = true
+        spentOnExternalOpen = false
+    }
+
+    /** No effect once the restore itself ran: a file opened later in the run changes nothing about the launch. */
+    fun spendOnExternalOpen() {
+        if (spent) return
+        spent = true
+        spentOnExternalOpen = true
+    }
+
+    fun externalOpenFoundNothing() {
+        if (!spentOnExternalOpen) return
+        spentOnExternalOpen = false
+        spent = false
+        givenBack++
+    }
 }
 
 /**
