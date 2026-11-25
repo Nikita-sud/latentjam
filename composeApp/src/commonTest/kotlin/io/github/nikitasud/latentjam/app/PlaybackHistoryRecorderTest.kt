@@ -63,6 +63,41 @@ internal class PlaybackHistoryRecorderTest {
     }
 
     @Test
+    fun `clearing the history with a track resting unplayed still records that track`() {
+        val gate = PlaybackHistoryGate(initiallyEnabled = true)
+        // a was put in the player at launch and never started: there is no listen in progress to keep out.
+        val resting = now(a, 0).copy(isPlaying = false)
+        assertNull(gate.onSnapshot(resting, enabled = true, nowMs = 1))
+        gate.forget(resting)
+        assertNull(gate.onSnapshot(now(a, 0), enabled = true, nowMs = 2))
+        assertNull(gate.onSnapshot(now(a, 90_000), enabled = true, nowMs = 3))
+
+        val event = gate.onSnapshot(now(b, 0), enabled = true, nowMs = 4)
+        assertEquals(a.id, event?.trackId)
+        assertEquals(90_000, event?.playedMs)
+    }
+
+    @Test
+    fun `clearing the history mid-track records the same track when it is started anew`() {
+        val gate = PlaybackHistoryGate(initiallyEnabled = true)
+        fun instance(sequence: Long, positionMs: Long) =
+            now(a, positionMs).copy(playbackStart = PlaybackStart(sequence, a.id, StartCause.USER_PICK))
+
+        assertNull(gate.onSnapshot(instance(1, 0), enabled = true, nowMs = 1))
+        assertNull(gate.onSnapshot(instance(1, 80_000), enabled = true, nowMs = 2))
+        gate.forget(instance(1, 80_000))
+        // The rest of the play begun before the clear stays out.
+        assertNull(gate.onSnapshot(instance(1, 95_000), enabled = true, nowMs = 3))
+        // Picked again from a list: a new play of the same track, heard for a minute.
+        assertNull(gate.onSnapshot(instance(2, 0), enabled = true, nowMs = 4))
+        assertNull(gate.onSnapshot(instance(2, 60_000), enabled = true, nowMs = 5))
+
+        val event = gate.onSnapshot(now(b, 0), enabled = true, nowMs = 6)
+        assertEquals(a.id, event?.trackId)
+        assertEquals(60_000, event?.playedMs)
+    }
+
+    @Test
     fun `disabling drops the current session and enabling waits for the next track`() {
         val gate = PlaybackHistoryGate(initiallyEnabled = true)
 

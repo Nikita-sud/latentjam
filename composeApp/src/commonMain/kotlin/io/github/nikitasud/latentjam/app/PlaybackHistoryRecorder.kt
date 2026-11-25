@@ -139,6 +139,9 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
     private var tracker = HistorySessionTracker()
     private var ignoredTrackAfterEnabling: TrackId? = null
 
+    /** The play of [ignoredTrackAfterEnabling] that is being kept out; a later start of that track is a new listen. */
+    private var ignoredStart: Long? = null
+
     fun onSnapshot(now: NowPlaying, enabled: Boolean, nowMs: Long, parentId: String? = null) = when {
         !enabled -> {
             if (recording) tracker = HistorySessionTracker()
@@ -151,11 +154,12 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
             recording = true
             tracker = HistorySessionTracker()
             // A null current track arms the tracker immediately; otherwise begin with the next one.
-            ignoredTrackAfterEnabling = now.track?.id
+            ignorePlayInProgress(now)
             null
         }
 
-        ignoredTrackAfterEnabling != null && ignoredTrackAfterEnabling == now.track?.id -> null
+        ignoredTrackAfterEnabling != null && ignoredTrackAfterEnabling == now.track?.id &&
+            ignoredStart == now.playbackStart?.sequence -> null
 
         else -> {
             ignoredTrackAfterEnabling = null
@@ -195,7 +199,18 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
     fun forget(now: NowPlaying) {
         if (!recording) return
         tracker = HistorySessionTracker()
-        ignoredTrackAfterEnabling = now.track?.id
+        ignorePlayInProgress(now)
+    }
+
+    /**
+     * Keeps the play of [now]'s track that is under way out of the log. Only that play: the track resting at its
+     * start, never played (put in the player at launch), has none, and picking the track again or its next round
+     * under repeat is a new one. Ignoring the track itself until another one played left every such listen out.
+     */
+    private fun ignorePlayInProgress(now: NowPlaying) {
+        val nothingHeard = !now.isPlaying && now.positionMs <= 0L
+        ignoredTrackAfterEnabling = now.track?.id?.takeUnless { nothingHeard }
+        ignoredStart = now.playbackStart?.sequence
     }
 }
 
