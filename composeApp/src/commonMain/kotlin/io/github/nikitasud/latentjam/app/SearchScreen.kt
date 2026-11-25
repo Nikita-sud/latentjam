@@ -810,7 +810,10 @@ private fun hybridSearch(
 ): List<TrackDescriptor> {
     val needle = query.trim()
     val normalizedNeedle = normalizeSearchText(needle)
-    if (normalizedNeedle.isEmpty()) return emptyList()
+    if (normalizedNeedle.isEmpty()) {
+        checkCancelled()
+        return symbolNameMatches(index, needle).filter { yearFilter?.admits(it) != false }
+    }
     val lexical = lexicalRanking(index, normalizedNeedle, stats, nowMs, checkCancelled)
     val (strong, weak) = lexical.partition { it.rank % QUALITY_SPAN <= 2 }
 
@@ -894,6 +897,32 @@ private fun hybridSearch(
         .distinctBy { it.id }
         .take(SEARCH_RESULT_LIMIT)
         .toList()
+}
+
+/**
+ * What a query with no letter or digit in it finds: the names that have none either ("!!!", "÷", "?"). The index
+ * holds no form of such a name and the query normalizes to nothing, so typed exactly it used to find nothing. A name
+ * beginning with the query, compared as written; the whole name first, a title before an artist or an album, then
+ * library order. Names with letters are not looked at: "Why?" is reached by "why", not by its question mark.
+ */
+private fun symbolNameMatches(index: SearchIndex, needle: String): List<TrackDescriptor> {
+    if (needle.isEmpty()) return emptyList()
+    return index.documents.mapNotNull { document ->
+        val track = document.track
+        var best: Int? = null
+        listOf(track.title, track.artist, track.album).forEachIndexed { field, value ->
+            // A field with an indexed form has letters or digits.
+            if (document.fields[field] != null) return@forEachIndexed
+            val name = value?.trim() ?: return@forEachIndexed
+            if (!name.startsWith(needle, ignoreCase = true)) return@forEachIndexed
+            val rank = FIELD_TIERS[field] * 2 + if (name.length == needle.length) 0 else 1
+            if (best == null || rank < best!!) best = rank
+        }
+        best?.let { it to document }
+    }
+        .sortedWith(compareBy({ it.first }, { it.second.libraryOrder }))
+        .take(SEARCH_RESULT_LIMIT)
+        .map { it.second.track }
 }
 
 /**

@@ -506,6 +506,23 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a name made only of symbols is found by typing it`() {
+        val moon = track("moon", "Must Be the Moon", "!!!")
+        val divide = track("divide", "Perfect", "Ed Sheeran", album = "÷")
+        val question = track("q", "?", "Somebody")
+        val why = track("why", "Why?", "Somebody")
+        val songs = listOf(why, moon, divide, question)
+
+        assertEquals(listOf(moon.id), hybridSearch(songs, "!!!", emptyList()).map { it.id })
+        // On the way there too, and a title before an album.
+        assertEquals(listOf(moon.id), hybridSearch(songs, "!!", emptyList()).map { it.id })
+        assertEquals(listOf(divide.id), hybridSearch(songs, " ÷ ", emptyList()).map { it.id })
+        // Only names that are nothing but symbols: "Why?" is reached by its letters, not by its question mark.
+        assertEquals(listOf(question.id), hybridSearch(songs, "?", emptyList()).map { it.id })
+        assertEquals(emptyList(), hybridSearch(songs, "#", emptyList()).map { it.id })
+    }
+
+    @Test
     fun `typographic apostrophes cannot mint orphan tokens`() {
         // "Can\u2019t Stop" used to tokenize to [can, t, stop]; the orphan "t" then claimed
         // kinship with every query starting with t.
