@@ -117,6 +117,23 @@ internal class MediaStoreMusicLibrary(
         }
     }
 
+    override suspend fun supersededTracks(): List<SupersededTrack> = withContext(Dispatchers.IO) {
+        try {
+            identities.superseded()
+        } catch (_: java.io.IOException) {
+            // A registry that cannot be read names no pair; it is asked again after the next scan.
+            emptyList()
+        }
+    }
+
+    override suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>): Unit = withContext(Dispatchers.IO) {
+        try {
+            identities.forgetSuperseded(tracks.map { it.gone })
+        } catch (_: java.io.IOException) {
+            // Still on record as waiting: reported again, and acting on a pair twice changes nothing.
+        }
+    }
+
     /**
      * Whether MediaStore has an album-artist column. It is public from API 30, but the scanner filled
      * `album_artist` long before. Below 30 it is used only when the provider actually has it;

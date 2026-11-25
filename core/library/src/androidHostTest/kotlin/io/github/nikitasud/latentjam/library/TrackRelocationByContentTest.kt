@@ -193,6 +193,26 @@ internal class TrackRelocationByContentTest {
         }
     }
 
+    @Test fun aTrackWhoseRowWentToAnotherFileKeepsNoMarkInThisProcessOrTheNext() {
+        // Two files with the same bytes; the row of one is handed to another file. The mark is kept for a row at a
+        // revision, so the entry that lost its row has none after a restart: it must have none before one either,
+        // or the same library would be matched one way today and another way tomorrow.
+        for (restarted in listOf(false, true)) {
+            val f = IdentityFixture(untagged)
+            f.rowIds = RowIds.NEW_DATABASE
+            val first = row("10", size = 4_800_000)
+            val twin = row("11", size = 4_800_000)
+            f.copy(of = first, "11", "30")
+            f.scan(first, twin); f.remember()
+            val other = row("10", size = 31_000_000, name = "another.flac", seconds = 300, generation = 2)
+            f.scan(other, twin); f.remember()
+            if (restarted) f.restart()
+            // The twin is moved by copy and delete: its mark is on one registered file now.
+            val moved = f.scan(other, row("30", size = 4_800_000, generation = 9))
+            assertEquals(TrackId("11"), moved[1].id, "restarted: $restarted")
+        }
+    }
+
     @Test fun anEmptyFileIsNoOnesCopy() {
         val f = IdentityFixture(untagged)
         f.marker = { ContentMark.NONE }

@@ -48,6 +48,13 @@ public data class LibraryScan(
     public val notShown: Set<TrackId> = emptySet(),
 )
 
+/**
+ * A track whose file is [gone] from the device for good, and the track whose file took its place: another file of
+ * the library that holds the same music (see [MusicLibrary.supersededTracks]). Nothing changed hands yet: what is
+ * kept under [gone] (playlists, favourites, listens) is still under it.
+ */
+public data class SupersededTrack(public val gone: TrackId, public val successor: TrackId)
+
 /** [LibraryScan.notShown] for a scan that found [known] and lists [shown] of them. */
 internal fun notShownIds(known: Iterable<TrackDescriptor>, shown: Collection<TrackDescriptor>): Set<TrackId> {
     val listed = shown.mapTo(HashSet(shown.size * 2)) { it.id }
@@ -120,6 +127,17 @@ public interface MusicLibrary {
 
     /** Learns relocation evidence in the background; never changes a published track's ID. */
     public suspend fun rememberTrackIdentities(): Unit = Unit
+
+    /**
+     * The tracks whose files went while a copy of each stayed in the library as a track of its own (a file manager
+     * that copies and then deletes, seen by the app between the two): the source knows the pairs, and the app moves
+     * what it keeps per track. Reported at every call until [forgetSuperseded], also after the process died, and
+     * never after. The default knows of none.
+     */
+    public suspend fun supersededTracks(): List<SupersededTrack> = emptyList()
+
+    /** [tracks] were acted on, or are not to be: they are not reported again. */
+    public suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>) {}
 
     /** This source can retain an app ID while recovering a moved file under a new playback URI. */
     public val preservesRelocatedTrackIds: Boolean get() = false
