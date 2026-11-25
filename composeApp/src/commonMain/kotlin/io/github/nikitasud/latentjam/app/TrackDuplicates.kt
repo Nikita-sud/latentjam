@@ -549,6 +549,10 @@ internal data class DuplicateCopy(
     val lossless: Boolean,
     /** Whole-file bitrate estimated from size and duration; the honest quality signal for lossy files. */
     val bitrateKbps: Int?,
+    /**
+     * The play count the listener sees everywhere else ([TrackStats.listens]): starts that were not skipped. Counting
+     * every start put a number beside each copy that its own page contradicts (issue #40).
+     */
     val plays: Int,
     val favorite: Boolean,
     val playlists: Int,
@@ -659,7 +663,7 @@ internal fun describeDuplicateGroup(
             format = format,
             lossless = format != null && format in LOSSLESS_FORMATS,
             bitrateKbps = estimatedBitrateKbps(track),
-            plays = stats[track.id]?.plays ?: 0,
+            plays = stats[track.id]?.listens ?: 0,
             favorite = track.id in favorites,
             playlists = playlistCounts[track.id] ?: 0,
         )

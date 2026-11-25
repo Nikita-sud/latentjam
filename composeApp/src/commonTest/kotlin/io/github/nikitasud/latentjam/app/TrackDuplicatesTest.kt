@@ -385,6 +385,41 @@ internal class TrackDuplicatesTest {
     }
 
     @Test
+    fun copyCountsTheListensTheTrackPageShowsNotEveryStart() {
+        // Issue #40: a file started 109 times, 17 of them skipped past, says 92 on its own page.
+        fun file(id: String) = TrackDescriptor(
+            id = TrackId(id),
+            durationMs = 200_000,
+            sizeBytes = 8_000_000,
+            fileName = "$id.mp3",
+            addedAtMs = 1_000,
+        )
+        fun started(times: Int, skipped: Int) = TrackStats(
+            plays = times,
+            completions = times - skipped,
+            skips = skipped,
+            totalPlayedMs = 0,
+            lastPlayedAtMs = 0,
+            listens = times - skipped,
+        )
+        val group = describeDuplicateGroup(
+            group = listOf(file("original"), file("skipped-often"), file("heard")),
+            stats = mapOf(
+                TrackId("original") to started(times = 109, skipped = 17),
+                TrackId("skipped-often") to started(times = 9, skipped = 7),
+                TrackId("heard") to started(times = 5, skipped = 1),
+            ),
+            favorites = emptySet(),
+            playlistCounts = emptyMap(),
+        )
+        assertEquals(listOf(92, 2, 4), group.copies.map { it.plays })
+
+        // The same count breaks a tie between equal files: skipping a copy is not loving it.
+        val equals = group.copies.filter { it.track.id.value != "original" }
+        assertEquals("heard", recommendedCopy(equals).track.id.value)
+    }
+
+    @Test
     fun knownDurationsExcludeRecordingsThatCannotBeTheSameCopy() {
         val a = TrackId("a")
         val b = TrackId("b")
