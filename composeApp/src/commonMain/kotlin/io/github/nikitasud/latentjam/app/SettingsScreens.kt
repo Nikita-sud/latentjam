@@ -3211,6 +3211,9 @@ private fun BackupSettings(
             // learn that playlists or history were rewritten. A restore is one durable operation,
             // so it and its report run to completion even when Back or a dismiss closes the screen.
             withContext(NonCancellable) {
+                // Lowered once, by this restore, before its message: lowered again when the message leaves, it
+                // took the flag from an export or another restore started while the message was up.
+                var lowered = false
                 try {
                     val outcome = localBackupRestoreOutcome(
                         try {
@@ -3238,6 +3241,7 @@ private fun BackupSettings(
                     // The flag goes down before the message comes up (see showAfterBusy): showSnackbar returns only
                     // when the message has left, and until then the progress bar ran over a finished restore.
                     busy = false
+                    lowered = true
                     snackbarHostState.showSnackbar(
                         if (notKept == 0) {
                             message
@@ -3252,10 +3256,13 @@ private fun BackupSettings(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
-                    busy = false
-                    snackbarHostState.showSnackbar(failedMessage)
+                    if (!lowered) {
+                        busy = false
+                        lowered = true
+                        snackbarHostState.showSnackbar(failedMessage)
+                    }
                 } finally {
-                    busy = false
+                    if (!lowered) busy = false
                 }
             }
         }
