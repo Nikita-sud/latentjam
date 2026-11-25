@@ -523,6 +523,14 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a nukta is an accent and a word is found typed without it`() {
+        // "ज़िंदगी" is as often typed "जिंदगी": the dot under the letter is optional spelling, like an accent.
+        val life = track("z", "ज़िंदगी")
+        assertEquals(listOf(life.id), hybridSearch(listOf(life), "जिंदगी", emptyList()).map { it.id })
+        assertEquals(listOf(life.id), hybridSearch(listOf(life), "जिंद", emptyList()).map { it.id })
+    }
+
+    @Test
     fun `typographic apostrophes cannot mint orphan tokens`() {
         // "Can\u2019t Stop" used to tokenize to [can, t, stop]; the orphan "t" then claimed
         // kinship with every query starting with t.

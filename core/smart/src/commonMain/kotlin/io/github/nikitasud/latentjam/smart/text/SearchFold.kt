@@ -73,6 +73,9 @@ public object SearchFold {
         0x0610..0x061A, 0x064B..0x065F, 0x0670..0x0670, 0x06D6..0x06ED, // Arabic
         0x1AB0..0x1AFF, 0x1DC0..0x1DFF, 0x20D0..0x20FF, // Combining Diacritical Marks Extended, Supplement, for Symbols
         0xFE00..0xFE0F, 0xFE20..0xFE2F, // Variation Selectors, Combining Half Marks
+        // The nuktas of the Indic scripts: a dot that marks a borrowed sound and is left out as often as written
+        // ("ज़िंदगी" and "जिंदगी"), so it folds away like an accent while the vowel signs beside it stay.
+        0x093C..0x093C, 0x09BC..0x09BC, 0x0A3C..0x0A3C, 0x0ABC..0x0ABC, 0x0B3C..0x0B3C, 0x0CBC..0x0CBC,
     )
 
     /** ASCII punctuation, matching the reference's `\p{Punct}` (POSIX/ASCII) strip. */
