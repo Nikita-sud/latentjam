@@ -1156,9 +1156,14 @@ private fun HourBars(listenedByHour: List<Long>, accentInk: Color) {
         Res.string.stats_morning to 6,
         Res.string.stats_afternoon to 12,
         Res.string.stats_evening to 18,
-    ).map { (label, from) -> label to listenedByHour.subList(from, from + 6).sum().toFloat() / total }
-    val (peakLabel, peakShare) = dayparts.maxBy { it.second }
-    val chartDescription = stringResource(Res.string.stats_daypart_peak, stringResource(peakLabel), percent(peakShare))
+    ).map { (label, from) -> label to listenedByHour.subList(from, from + 6).sum() }
+        .let { sums ->
+            // Whole percents that add up to 100; each rounded by itself, four parts read 99 or 102.
+            val percents = wholePercents(sums.map { it.second })
+            sums.mapIndexed { index, (label, _) -> label to percents[index] }
+        }
+    val (peakLabel, peakPercent) = dayparts.maxBy { it.second }
+    val chartDescription = stringResource(Res.string.stats_daypart_peak, stringResource(peakLabel), formatPercent(peakPercent))
     Row(
         modifier = Modifier.fillMaxWidth().height(64.dp).clearAndSetSemantics { contentDescription = chartDescription },
         verticalAlignment = Alignment.Bottom,
@@ -1186,7 +1191,7 @@ private fun HourBars(listenedByHour: List<Long>, accentInk: Color) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = percent(share),
+                    text = formatPercent(share),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (label == peakLabel) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1751,6 +1756,22 @@ internal fun listeningShares(completionRate: Float, skipRate: Float): Triple<Int
 }
 
 private fun percent(share: Float): String = formatPercent(percentValue(share))
+
+/**
+ * [parts] as whole percents of their sum that add up to 100: each is rounded down and the points left over go to
+ * the parts that lost the most, the larger part first on a tie. All zeros when there is nothing to share.
+ */
+internal fun wholePercents(parts: List<Long>): List<Int> {
+    val total = parts.sumOf { it.coerceAtLeast(0L) }
+    if (total <= 0L) return List(parts.size) { 0 }
+    val exact = parts.map { it.coerceAtLeast(0L) * 100.0 / total }
+    val percents = exact.map { it.toInt() }.toMutableList()
+    val order = exact.indices.sortedWith(
+        compareByDescending<Int> { exact[it] - percents[it] }.thenByDescending { exact[it] }.thenBy { it },
+    )
+    repeat(100 - percents.sum()) { percents[order[it % order.size]]++ }
+    return percents
+}
 
 /** Milliseconds until the device's local date changes after [nowMs] (to within a second). */
 private fun msUntilNextLocalDay(nowMs: Long): Long {
