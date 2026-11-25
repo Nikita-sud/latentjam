@@ -1268,6 +1268,9 @@ internal class AndroidPlaybackController(
                     }
                     // This queue was rebuilt from history only; every new row uses current policy.
                     smartFutureInvalidationPending = false
+                    // The rows ahead are gone, and with them what the listener queued there by hand. A mark left
+                    // behind would make a later SMART pick of that track a row a policy change does not replace.
+                    AndroidPlaybackStarts.forgetQueued()
                     topUpSmartQueue = true
                 }
             }

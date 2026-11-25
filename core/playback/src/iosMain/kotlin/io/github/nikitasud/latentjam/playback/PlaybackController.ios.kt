@@ -1518,6 +1518,8 @@ internal class IosPlaybackController(
                     queue = history
                     queueIndex = history.lastIndex
                 }
+                // The rows ahead are gone, and with them what the listener queued there by hand; see Android.
+                startLedger.forgetQueued()
                 smartFutureInvalidationPending = false
                 topUpSmartQueue = true
             }
