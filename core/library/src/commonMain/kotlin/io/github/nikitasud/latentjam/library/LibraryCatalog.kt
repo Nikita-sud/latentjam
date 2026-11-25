@@ -309,16 +309,20 @@ public data class LibraryCatalog(
                         }
                     }
                     artwork.size == 1 -> {
-                        // One cover carried by several artists' tracks is a compilation's shared artwork, and the
-                        // coverless tracks of that title are files of it that lost their cover, wherever they lie
-                        // (a second disc's folder). One cover carried by a single artist's tracks is that artist's
-                        // album: coverless tracks by someone else are someone else's album of the same title.
-                        // Joined, Queen's "Greatest Hits" swallowed ABBA's.
+                        // One cover among several artists is a compilation's shared artwork, and a coverless track
+                        // of that title is a file of it that lost its cover. Only one thing says otherwise: the
+                        // cover is carried by ONE artist's tracks, and the coverless track is by someone else AND
+                        // lies in a folder where no track has the cover. That is someone else's album of the same
+                        // title: joined, Queen's "Greatest Hits" swallowed ABBA's. A guest's track in the album's
+                        // own folder, a compilation's second disc, and a track that names no artist all stay.
                         val shared = AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))
-                        val coveredOwners = sameTitle.filter { it.albumArtwork() != null }
-                            .mapTo(HashSet()) { it.albumOwner().normalizedKey() }
-                        val (joined, apart) = sameTitle.partition {
-                            it.albumArtwork() != null || coveredOwners.size > 1 || it.albumOwner().normalizedKey() in coveredOwners
+                        val covered = sameTitle.filter { it.albumArtwork() != null }
+                        val coveredOwners = covered.mapNotNullTo(HashSet()) { it.albumOwner().normalizedKey() }
+                        val coveredFolders = covered.mapTo(HashSet()) { it.folderPath }
+                        val (joined, apart) = sameTitle.partition { track ->
+                            val owner = track.albumOwner().normalizedKey()
+                            track.albumArtwork() != null || coveredOwners.size != 1 || owner == null ||
+                                owner in coveredOwners || track.folderPath in coveredFolders
                         }
                         result[shared] = joined
                         for ((discriminator, grouped) in apart.groupBy { it.albumDiscriminator() }) {
