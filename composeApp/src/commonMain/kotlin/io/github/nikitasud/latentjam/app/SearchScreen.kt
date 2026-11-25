@@ -858,7 +858,14 @@ private fun hybridSearch(
         emptyList()
     }
     val namesRecording = titleHits.isNotEmpty()
-    if (titleHits.any { !searchTokens(normalizeSearchText(it.track.title.orEmpty())).containsAll(queryTokens) }) {
+    // A title is read both ways it can be typed (see fieldQuality): "anti hero" is the whole of "Anti-Hero".
+    val namesMoreThanTheTitle = titleHits.any { hit ->
+        val title = hit.track.title.orEmpty()
+        val normalized = normalizeSearchText(title)
+        !searchTokens(normalized).containsAll(queryTokens) &&
+            spacedSearchText(title, normalized)?.let(::searchTokens)?.containsAll(queryTokens) != true
+    }
+    if (namesMoreThanTheTitle) {
         return strong.asSequence().map { it.track }
             .filter { yearFilter?.admits(it) != false }
             .take(SEARCH_RESULT_LIMIT)

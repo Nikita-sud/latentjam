@@ -531,6 +531,16 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a hyphenated title typed with spaces keeps the tiers a plain title keeps`() {
+        val antiHero = track("a", "Anti-Hero", "Taylor Swift")
+        val other = track("o", "Something Else", "Somebody")
+        // The query is the whole title and names no artist beside it: a lyric match still follows, as it does
+        // for "bad blood" and "Bad Blood".
+        val results = hybridSearch(listOf(antiHero, other), "anti hero", emptyList(), lyricMatches = setOf(other.id))
+        assertEquals(listOf(antiHero.id, other.id), results.map { it.id })
+    }
+
+    @Test
     fun `typographic apostrophes cannot mint orphan tokens`() {
         // "Can\u2019t Stop" used to tokenize to [can, t, stop]; the orphan "t" then claimed
         // kinship with every query starting with t.
