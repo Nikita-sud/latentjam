@@ -11,6 +11,9 @@ import kotlin.math.pow
 /** Which fact the Map is currently painting. */
 enum class MapLens { WORLDS, PLAYS, NEVER_PLAYED, SKIPS }
 
+/** Whether the "Show on the Map" request numbered [request] is still to be acted on; [applied] is the last that was. */
+internal fun mapFocusPending(request: Int, applied: Int): Boolean = request != applied
+
 /** One track's position and listening signal, everything a dot needs and nothing more. */
 data class MapDot(
     val trackId: TrackId,

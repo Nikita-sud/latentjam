@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Stable
@@ -527,6 +528,24 @@ internal class MapPageModel {
 
     // "Show on the Map" carries a track from any list to its dot; cleared by the next request.
     var mapFocusTrackId by mutableStateOf<TrackId?>(null)
+        private set
+
+    /** Counts the "Show on the Map" requests: the Map acts on each one once ([mapFocusPending]). */
+    var mapFocusRequest by mutableIntStateOf(0)
+        private set
+
+    /** The last request the Map acted on. Kept here, not on the Map: that page is disposed whenever another is shown. */
+    var mapFocusApplied by mutableIntStateOf(0)
+        private set
+
+    fun focusMapOn(trackId: TrackId) {
+        mapFocusTrackId = trackId
+        mapFocusRequest++
+    }
+
+    fun mapFocusActedOn() {
+        mapFocusApplied = mapFocusRequest
+    }
 
     // The regions actually behind the currently shown MapPage. Not always `worlds` itself --
     // spec section 8's smallest-library fallback (mapFallbackRegions) can stand in for it -- so

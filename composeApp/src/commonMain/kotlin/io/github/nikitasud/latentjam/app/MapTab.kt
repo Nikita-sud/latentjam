@@ -259,6 +259,8 @@ fun MapTab(
     currentAccent: Color? = null,
     /** A track to spotlight: its region gets selected and its dot wears a ring. */
     focusTrackId: TrackId? = null,
+    focusPending: Boolean = false,
+    onFocusApplied: () -> Unit = {},
     onPlayRegion: (Int) -> Unit,
     onPlayUnheardRegion: (Int) -> Unit,
     onOpenRegion: (Int) -> Unit,
@@ -340,8 +342,13 @@ fun MapTab(
     val focusedDot = remember(page, focusTrackId) {
         focusTrackId?.let { id -> page.dots.firstOrNull { it.trackId == id } }
     }
-    LaunchedEffect(focusedDot?.trackId) {
-        focusedDot?.takeIf(MapDot::claimed)?.let { selectRegion(it.region) }
+    // Acted on once per request ([focusPending]): the Map is disposed when another tab is shown, and selecting the
+    // track's region again at every return threw away the region the listener had chosen since.
+    LaunchedEffect(focusedDot?.trackId, focusPending) {
+        val dot = focusedDot ?: return@LaunchedEffect
+        if (!focusPending) return@LaunchedEffect
+        onFocusApplied()
+        if (dot.claimed) selectRegion(dot.region)
     }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }

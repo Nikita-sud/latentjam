@@ -1960,7 +1960,7 @@ private fun AppShell(
         // The page assembles on arrival at the tab, and MapTab's focus effect fires as soon as
         // it is ready — so the action works even before the first Map visit.
         fun showTrackOnMap(track: TrackDescriptor) {
-            mapPage.mapFocusTrackId = track.id
+            mapPage.focusMapOn(track.id)
             updateTrackSelection(emptySet())
             updateSelectedCollection(null)
             showSearch = false
@@ -2848,6 +2848,8 @@ private fun AppShell(
                                             state = shownMapState,
                                             contentPadding = listPadding,
                                             focusTrackId = mapPage.mapFocusTrackId,
+                                            focusPending = mapFocusPending(mapPage.mapFocusRequest, mapPage.mapFocusApplied),
+                                            onFocusApplied = mapPage::mapFocusActedOn,
                                             onPlayRegion = { region ->
                                                 mapPage.mapRegions.getOrNull(region)?.let { world ->
                                                     val members = world.tracks.mapNotNull { tracksById[it.id] }

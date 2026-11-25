@@ -360,4 +360,14 @@ class MapLensesTest {
         assertEquals(MapLegend.NEVER_PLAYED_KEY, MapLenses.legend(MapLens.NEVER_PLAYED))
         assertEquals(MapLegend.SKIP_RAMP, MapLenses.legend(MapLens.SKIPS))
     }
+
+    @Test
+    fun `a show on the map request is acted on once`() {
+        // The first request selects the track's region; coming back to the Map later does not select it again.
+        assertTrue(mapFocusPending(request = 1, applied = 0))
+        assertFalse(mapFocusPending(request = 1, applied = 1))
+        // Asked again, for the same track or another, it is a new request.
+        assertTrue(mapFocusPending(request = 2, applied = 1))
+        assertFalse(mapFocusPending(request = 0, applied = 0))
+    }
 }
