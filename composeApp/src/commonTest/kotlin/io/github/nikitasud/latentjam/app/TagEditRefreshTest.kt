@@ -127,6 +127,18 @@ internal class TagEditRefreshTest {
     }
 
     @Test
+    fun anEditsSavedStateIsKeptUnderTheTracksItEdits() {
+        fun ids(vararg values: String) = values.map(::TrackId)
+        // The same tracks, however they were picked, are the same edit; other tracks are another.
+        assertEquals(savedEditKey("bulk", ids("1", "2", "3")), savedEditKey("bulk", ids("3", "1", "2")))
+        assertTrue(savedEditKey("bulk", ids("1", "2")) != savedEditKey("bulk", ids("1", "3")))
+        assertTrue(savedEditKey("bulk", ids("1", "2")) != savedEditKey("bulk", ids("1", "2", "3")))
+        // Ids are opaque: one that holds a comma is not two.
+        assertTrue(savedEditKey("bulk", ids("a,b")) != savedEditKey("bulk", ids("a", "b")))
+        assertTrue(savedEditKey("bulk", ids("1")) != savedEditKey("info", ids("1")))
+    }
+
+    @Test
     fun filesUnderRepairAreLeftOut() {
         val tracks = listOf(track("1", "A"), track("2", "A"))
         assertEquals(listOf("1"), withoutFilesUnderRepair(tracks, setOf("k2")) { it.audioUri }.map { it.id.value })
