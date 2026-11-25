@@ -392,11 +392,24 @@ internal fun matchM3uEntries(
         return PathMatch(track, elsewhere)
     }
 
+    /**
+     * Whether the track a private id points at can be the one [entry] was written for. The id is this app's own
+     * and means something only on the phone that wrote the playlist: on Android it is a media row's number, which
+     * another phone has given to another song. So the row's own words are heard too: a duration or an artist that
+     * rules the track out, or a file path whose file is called otherwise, and the id is not believed.
+     */
+    fun agreesWithPrivateId(entry: M3uEntry, track: TrackDescriptor): Boolean {
+        if (contradicts(entry, track, fromTags = true)) return false
+        val written = m3uPathNames(entry.path)?.last() ?: return true
+        val own = libraryPathNames(track, filePaths[track.id])?.last() ?: return true
+        return written.equals(own, ignoreCase = true)
+    }
+
     return entries.map { entry ->
         entry.localTrackIdHint?.let { hintedId ->
-            byId[hintedId]?.let { candidates ->
-                return@map resolve(candidates, entry.durationSeconds)
-            }
+            resolve(byId[hintedId], entry.durationSeconds)
+                ?.takeIf { agreesWithPrivateId(entry, it) }
+                ?.let { return@map it }
         }
         val localId = entry.path
             .takeIf { it.startsWith(LATENTJAM_TRACK_ID_PREFIX, ignoreCase = true) }
@@ -404,7 +417,10 @@ internal fun matchM3uEntries(
             ?.decodeHex()
             ?.let(::TrackId)
         if (localId != null) {
-            return@map resolve(byId[localId], entry.durationSeconds)
+            // The row has nothing but the id and its EXTINF: a track the EXTINF rules out leaves the tags to decide.
+            resolve(byId[localId], entry.durationSeconds)
+                ?.takeIf { !contradicts(entry, it, fromTags = true) }
+                ?.let { return@map it }
         }
 
         // An exact URI is identity-like and stronger than filename or tag heuristics.

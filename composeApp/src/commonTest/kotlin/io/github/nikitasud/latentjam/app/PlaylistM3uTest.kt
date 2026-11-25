@@ -394,6 +394,32 @@ internal class PlaylistM3uTest {
     }
 
     @Test
+    fun aPrivateIdentityHintThatNamesAnotherSongOnThisPhoneIsNotBelieved() {
+        // Exported on one phone, where "#SELFIE" is row 57 (a title starting with '#' cannot be written in EXTINF,
+        // so the row carries the private id). Imported on another, where row 57 is another song and the same file
+        // is row 900: ids are MediaStore row numbers, and two phones share many of them.
+        val exported = TrackDescriptor(
+            id = TrackId("57"), title = "#SELFIE", artist = "The Chainsmokers", durationMs = 183_000,
+            folderPath = "Music/Chainsmokers", fileName = "#SELFIE.mp3",
+        )
+        val path = "/storage/emulated/0/Music/Chainsmokers/#SELFIE.mp3"
+        val m3u = encodeM3u("Party", listOf(exported), mapOf(exported.id to path))
+        val same = exported.copy(id = TrackId("900"))
+        val other = TrackDescriptor(
+            id = TrackId("57"), title = "Bohemian Rhapsody", artist = "Queen", durationMs = 354_000,
+            folderPath = "Music/Queen", fileName = "Bohemian Rhapsody.mp3",
+        )
+        val matched = matchM3uEntries(
+            parseM3u(m3u),
+            listOf(same, other),
+            mapOf(same.id to path, other.id to "/storage/emulated/0/Music/Queen/Bohemian Rhapsody.mp3"),
+        )
+        assertEquals(TrackId("900"), matched.single()?.id)
+        // On the phone that wrote it the hint still names its row.
+        assertEquals(TrackId("57"), matchM3uEntries(parseM3u(m3u), listOf(exported), mapOf(exported.id to path)).single()?.id)
+    }
+
+    @Test
     fun unknownPrivateIdentityHintFallsBackToOrdinarySafeMatching() {
         val known = TrackDescriptor(
             id = TrackId("known"),
