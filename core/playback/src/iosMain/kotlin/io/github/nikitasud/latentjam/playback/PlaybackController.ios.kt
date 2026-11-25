@@ -2598,13 +2598,19 @@ internal class IosPlaybackController(
     }
 
     private fun pushState() {
+        // Reading the position is how the engine notices a gapless seam: from then on it reports the next file's
+        // clock, while the row moves on in a later turn of the main queue ([onGaplessSeam], which publishes).
+        // A state published in between named the track that ended with the next one's position and length, and
+        // the history read it as that track starting again and being skipped at once.
+        val position = positionMs()
+        if (gaplessJoin?.let { audioEngine.seamsCrossed != it.seamsBefore } == true) return
         val track = queue.getOrNull(queueIndex)
         mutableState.value = NowPlaying(
             track = track,
             isPlaying = playing,
             shuffleMode = mode,
             repeatMode = repeat,
-            positionMs = positionMs(),
+            positionMs = position,
             durationMs = durationMs() ?: track?.durationMs ?: 0,
             queue = queue,
             queueIndex = if (queue.isEmpty()) -1 else queueIndex,
