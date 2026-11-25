@@ -88,6 +88,27 @@ internal class TagEditRefreshTest {
     }
 
     @Test
+    fun aHeaderCoverLentByATrackFollowsThatTracksNewCover() {
+        // A genre, folder or Favorites page shows the cover of one of its tracks. Replaced in the editor, the
+        // row showed the new cover and the header the old one until the page was opened again.
+        val lender = track("1", "A").copy(artworkUri = "cover://old")
+        val other = track("2", "A").copy(artworkUri = "cover://other")
+        val page = CollectionSelection(title = "Rock", subtitle = null, artworkUri = "cover://old", tracks = listOf(lender, other))
+        assertEquals(
+            "cover://new",
+            page.withFreshTracks(mapOf(lender.id to lender.copy(artworkUri = "cover://new"))).artworkUri,
+        )
+        // Its cover removed: the page borrows from the next track that has one.
+        assertEquals("cover://other", page.withFreshTracks(mapOf(lender.id to lender.copy(artworkUri = null))).artworkUri)
+        // A cover that is the page's own (a playlist's picture) is no track's and stays.
+        val own = page.copy(artworkUri = "cover://playlist")
+        assertEquals(
+            "cover://playlist",
+            own.withFreshTracks(mapOf(lender.id to lender.copy(artworkUri = "cover://new"))).artworkUri,
+        )
+    }
+
+    @Test
     fun filesUnderRepairAreLeftOut() {
         val tracks = listOf(track("1", "A"), track("2", "A"))
         assertEquals(listOf("1"), withoutFilesUnderRepair(tracks, setOf("k2")) { it.audioUri }.map { it.id.value })
