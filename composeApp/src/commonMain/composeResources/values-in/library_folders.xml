@@ -6,6 +6,10 @@
     <string name="folder_view_list">Daftar</string>
     <string name="folder_root_internal_storage">Penyimpanan internal</string>
     <string name="folder_root_sd_card">Kartu SD</string>
+    <string name="folder_album_mark">Tampilkan sebagai album</string>
+    <string name="folder_album_unmark">Berhenti menampilkan sebagai album</string>
+    <string name="folder_album_hint">Untuk file tanpa tag album</string>
+    <string name="folder_album_content_description">Folder ditampilkan sebagai album</string>
     <plurals name="count_folders">
         <item quantity="other">%1$d folder</item>
     </plurals>

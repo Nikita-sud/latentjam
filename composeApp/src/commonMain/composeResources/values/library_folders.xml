@@ -10,6 +10,14 @@
          card the system gives no name of its own. -->
     <string name="folder_root_internal_storage">Internal storage</string>
     <string name="folder_root_sd_card">SD card</string>
+    <!-- A folder's menu on the Folders tab (0.9.7). A song whose file names no album has none
+         since 0.9.6; in a folder marked here such songs are one album named after the folder, with
+         its cover. The first two name the action, the third is the quiet line under it, the fourth
+         is read out for the icon of a folder that is marked. -->
+    <string name="folder_album_mark">Show as an album</string>
+    <string name="folder_album_unmark">Stop showing as an album</string>
+    <string name="folder_album_hint">For files with no album tag</string>
+    <string name="folder_album_content_description">Folder shown as an album</string>
     <!-- How many folders: directly inside a folder, beside its count_tracks fragment, and on
          the Folders tab, beside its sort pill. -->
     <plurals name="count_folders">

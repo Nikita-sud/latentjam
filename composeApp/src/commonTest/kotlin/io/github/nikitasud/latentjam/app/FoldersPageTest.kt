@@ -12,7 +12,9 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 internal class FoldersPageTest {
 
@@ -117,6 +119,49 @@ internal class FoldersPageTest {
         // Once the folder holds no tracks of its own, the source falls back to the queue.
         val emptied = twoVolumes.filterNot { it.id.value == "sd-1" || it.id.value == "sd-2" }
         assertNull(source.resolveGroup(LibraryCatalog.build(emptied)))
+    }
+
+    @Test
+    fun `a folder of the tree is marked as an album by its own key and only where it holds tracks itself`() {
+        val tree = FolderTree.build(twoVolumes + library)
+        val sdMusic = tree.node(FolderTree.keyOf(sdCard, "Music"))!!
+        // The name the library reads the mark by is the tree's own key for the folder.
+        assertEquals(setOf(sdMusic.key), albumFolderKeys(sdMusic))
+        assertEquals(
+            sdMusic.tracks.mapTo(HashSet()) { AlbumFolders.keyOf(it.storageVolume, it.folderPath) },
+            albumFolderKeys(sdMusic),
+        )
+        // A folder that only holds folders has no songs a mark would name, and a volume is not a folder.
+        assertEquals(emptySet(), albumFolderKeys(tree.node(FolderTree.keyOf(FolderTree.PRIMARY_VOLUME, "Music/Rock"))!!))
+        assertEquals(emptySet(), albumFolderKeys(tree.node(FolderTree.keyOf(sdCard, ""))!!))
+        assertEquals(emptySet(), albumFolderKeys(tree.root))
+    }
+
+    @Test
+    fun `a row of the folder list is marked on every volume it stands for`() {
+        val folders = LibraryCatalog.build(twoVolumes).folders
+        val music = folders.single { it.path == "Music" }
+        assertEquals(setOf("external_primary:Music", "$sdCard:Music"), albumFolderKeys(music))
+        assertEquals(setOf("$sdCard:Music/Live"), albumFolderKeys(folders.single { it.path == "Music/Live" }))
+        // The card's own root is not a folder to mark.
+        assertEquals(emptySet(), albumFolderKeys(folders.single { it.tracks.any { track -> track.id.value == "sd-root" } }))
+    }
+
+    @Test
+    fun `marking adds a folder and marking it again takes it away`() {
+        val both = setOf("external_primary:Music", "$sdCard:Music")
+        val other = setOf("external_primary:Download")
+        assertFalse(other.marksAsAlbum(both))
+        assertEquals(other + both, toggledAlbumFolders(other, both))
+        assertTrue((other + both).marksAsAlbum(both))
+        assertEquals(other, toggledAlbumFolders(other + both, both))
+        // Marked on one volume only, the row is not yet an album: marking it finishes the job.
+        val half = other + "external_primary:Music"
+        assertFalse(half.marksAsAlbum(both))
+        assertEquals(other + both, toggledAlbumFolders(half, both))
+        // Nothing to mark is never marked, and changes nothing.
+        assertFalse(other.marksAsAlbum(emptySet()))
+        assertEquals(other, toggledAlbumFolders(other, emptySet()))
     }
 
     @Test

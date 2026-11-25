@@ -6,6 +6,10 @@
     <string name="folder_view_list">قائمة</string>
     <string name="folder_root_internal_storage">وحدة التخزين الداخلية</string>
     <string name="folder_root_sd_card">بطاقة SD</string>
+    <string name="folder_album_mark">عرض كألبوم</string>
+    <string name="folder_album_unmark">إيقاف العرض كألبوم</string>
+    <string name="folder_album_hint">للملفات التي لا تحمل وسم ألبوم</string>
+    <string name="folder_album_content_description">مجلد معروض كألبوم</string>
     <plurals name="count_folders">
         <item quantity="zero">%1$d مجلد</item>
         <item quantity="one">%1$d مجلد</item>

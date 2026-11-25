@@ -6,6 +6,10 @@
     <string name="folder_view_list">Список</string>
     <string name="folder_root_internal_storage">Внутрішня пам’ять</string>
     <string name="folder_root_sd_card">SD-карта</string>
+    <string name="folder_album_mark">Показувати як альбом</string>
+    <string name="folder_album_unmark">Не показувати як альбом</string>
+    <string name="folder_album_hint">Для файлів без тегу альбому</string>
+    <string name="folder_album_content_description">Теку показано як альбом</string>
     <plurals name="count_folders">
         <item quantity="one">%1$d тека</item>
         <item quantity="few">%1$d теки</item>

@@ -6,6 +6,10 @@
     <string name="folder_view_list">Liste</string>
     <string name="folder_root_internal_storage">Dahili depolama</string>
     <string name="folder_root_sd_card">SD kart</string>
+    <string name="folder_album_mark">Albüm olarak göster</string>
+    <string name="folder_album_unmark">Albüm olarak gösterme</string>
+    <string name="folder_album_hint">Albüm etiketi olmayan dosyalar için</string>
+    <string name="folder_album_content_description">Albüm olarak gösterilen klasör</string>
     <plurals name="count_folders">
         <item quantity="one">%1$d klasör</item>
         <item quantity="other">%1$d klasör</item>
