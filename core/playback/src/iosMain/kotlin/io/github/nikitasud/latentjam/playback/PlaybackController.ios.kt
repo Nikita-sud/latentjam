@@ -1624,6 +1624,7 @@ internal class IosPlaybackController(
         val startIndex = queueIndex + 1
         val wrap = repeat == RepeatMode.ALL
         if (playbackQueueTraversal(queue.size, startIndex, direction = 1, wrap = wrap).isEmpty()) {
+            if (!stopsWithNothingAhead(cause)) return
             // The end was acted on and there is nothing after it: the next Play starts this track again.
             endedItemGeneration = NO_ENDED_ITEM
             pauseActiveBackend()
