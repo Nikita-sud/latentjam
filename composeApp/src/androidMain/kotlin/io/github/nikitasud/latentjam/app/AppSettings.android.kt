@@ -152,6 +152,12 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         position = context.getSharedPreferences(RESUME_POSITION_FILE, Context.MODE_PRIVATE),
     )
     private val mutableResumePlayback = MutableStateFlow(resumeStore.read())
+
+    /**
+     * A file of its own, like the saved position: a preferences file is written whole on every change, and this
+     * record changes every half minute of playback.
+     */
+    private val listenCheckpoint = context.getSharedPreferences(LISTEN_CHECKPOINT_FILE, Context.MODE_PRIVATE)
     override val resumePlayback: StateFlow<ResumePlayback?> = mutableResumePlayback.asStateFlow()
 
     override fun setThemeMode(mode: ThemeMode) {
@@ -349,6 +355,15 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         preferences.edit().putString(KEY_DUPLICATE_MERGES, payload).apply()
     }
 
+    override fun readListenCheckpointPayload(): String? =
+        runCatching { listenCheckpoint.getString(KEY_LISTEN_CHECKPOINT, null) }.getOrNull()
+
+    override fun writeListenCheckpointPayload(payload: String?) {
+        listenCheckpoint.edit().apply {
+            if (payload == null) remove(KEY_LISTEN_CHECKPOINT) else putString(KEY_LISTEN_CHECKPOINT, payload)
+        }.apply()
+    }
+
     override fun readMapRebuildRequestedAtMs(): Long =
         runCatching { preferences.getLong(KEY_MAP_REBUILD_REQUESTED_AT, 0L) }.getOrNull() ?: 0L
 
@@ -446,6 +461,8 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         const val KEY_AUDIO_CARRY_OVERS = "audio_carry_overs"
         const val KEY_DUPLICATE_DISMISSALS = "duplicate_dismissals_v1"
         const val KEY_DUPLICATE_MERGES = "duplicate_merges_v1"
+        const val LISTEN_CHECKPOINT_FILE = "listen_checkpoint"
+        const val KEY_LISTEN_CHECKPOINT = "listen_in_progress"
         const val KEY_MAP_REBUILD_REQUESTED_AT = "map_rebuild_requested_at_ms"
     }
 }

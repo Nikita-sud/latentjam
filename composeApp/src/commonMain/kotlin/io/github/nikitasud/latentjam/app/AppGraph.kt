@@ -358,6 +358,7 @@ object AppGraph {
                 sittingEndsAtPause = { !appInForeground },
                 annotate = PersonalSignals::annotate,
                 writtenAs = { id -> DuplicateMerges.read(settings).survivorOf(id) },
+                checkpoints = SettingsListenCheckpoints(settings),
             )
             // Hearts: their times for FULL's favourite features, and the events for SMART's impression log.
             koin.getOrNull<FavoriteTimes>()?.let { heartTimes ->
@@ -475,9 +476,10 @@ object AppGraph {
     /**
      * Asks the history recorder to finalize the in-progress listening session — called when the
      * app leaves the foreground. Without this the log only gained a session when playback moved
-     * OFF a track, so the last track of every sitting was lost to a process kill. The recorder
-     * ignores the request while sound is still playing (the foreground service keeps the
-     * eventual transition recording intact); backgrounding while paused is what ends a sitting.
+     * OFF a track, so the last track of every sitting was lost to a process kill. While sound is
+     * still playing the recorder closes nothing (the eventual transition records the listen whole)
+     * and notes the listen as it stands ([ListenCheckpoint]), for a process that ends before that;
+     * backgrounding while paused is what ends a sitting.
      */
     fun flushListeningSession() {
         historyFlushRequests.tryEmit(Unit)

@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.ListenOrigin
 import io.github.nikitasud.latentjam.history.ListenStart
 import io.github.nikitasud.latentjam.history.ListeningHistory
+import io.github.nikitasud.latentjam.history.ListeningNormalization
 import io.github.nikitasud.latentjam.playback.NowPlaying
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.PlaybackStart
@@ -18,9 +19,12 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -377,6 +381,367 @@ internal class PlaybackHistoryRecorderTest {
         assertTrue((listenToB.listenedMs ?: 0) >= 40_000, "forty seconds were heard, not ${listenToB.listenedMs} ms")
         assertEquals(false, listenToB.skipped)
         recorder.cancel()
+    }
+
+    // A listen was written only when playback left its track, or at a pause with the app away. A process that ended
+    // while the track played (the app swiped away on iOS, a kill on Android) took the whole listen with it. The
+    // listen in progress is now noted in one small record as it plays, and the next start writes what was left.
+
+    private class MemoryCheckpoints(var payload: String? = null) : ListenCheckpointStore {
+        /** Every write in order; null is a removal. */
+        val writes = mutableListOf<String?>()
+        override fun read(): String? = payload
+        override fun write(payload: String?) {
+            this.payload = payload
+            writes += payload
+        }
+    }
+
+    /** One process of the app over the same log and checkpoint: its player, its clock and its recorder. */
+    private inner class Process(
+        scope: kotlinx.coroutines.test.TestScope,
+        val history: FailFirstListeningHistory,
+        val checkpoints: MemoryCheckpoints,
+        startedAtMs: Long,
+        val enabled: MutableStateFlow<Boolean> = MutableStateFlow(true),
+        writtenAs: suspend (TrackId) -> TrackId = { it },
+    ) {
+        val playback = FakePlaybackController()
+        val leaving = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val clearing = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        var wallMs = startedAtMs
+        val recorder = scope.launchPlaybackHistoryRecorder(
+            playback = playback,
+            history = history,
+            enabled = enabled,
+            flushRequests = leaving,
+            forgetRequests = clearing,
+            writtenAs = writtenAs,
+            checkpoints = checkpoints,
+            clock = { wallMs },
+        )
+
+        /** A four-minute track at [positionMs], [afterMs] of wall time after the snapshot before. */
+        fun at(track: TrackDescriptor, positionMs: Long, afterMs: Long, playing: Boolean = true): NowPlaying {
+            wallMs += afterMs
+            return now(track, positionMs).copy(durationMs = 240_000, isPlaying = playing).also(playback::emit)
+        }
+
+        /** The process is gone: nothing of it runs again. */
+        fun dies() = recorder.cancel()
+    }
+
+    private fun log() = FailFirstListeningHistory().apply { attempts = 1 }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a process that dies mid-track leaves one listen up to the last checkpoint`() = runTest {
+        val history = log()
+        val checkpoints = MemoryCheckpoints()
+        val first = Process(this, history, checkpoints, startedAtMs = 1_000_000)
+        runCurrent()
+        first.at(a, 0, afterMs = 0)
+        runCurrent()
+        // Three minutes and five seconds of a four-minute track, the player ticking every ten seconds.
+        for (step in 1..18) {
+            first.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        first.at(a, 185_000, afterMs = 5_000)
+        runCurrent()
+        // The app is swiped away. Nothing was written: the track never ended.
+        first.dies()
+        runCurrent()
+        assertTrue(history.recorded.isEmpty())
+
+        val second = Process(this, history, checkpoints, startedAtMs = 2_000_000)
+        runCurrent()
+        val listen = history.recorded.single()
+        assertEquals(a.id, listen.trackId)
+        assertEquals(1_000_000, listen.startedAtMs)
+        // As it stood at the last checkpoint, three minutes in.
+        assertEquals(180_000, listen.playedMs)
+        assertEquals(180_000, listen.listenedMs)
+        assertFalse(listen.skipped)
+        assertNull(checkpoints.payload)
+
+        // Written once: a third start finds nothing left.
+        second.dies()
+        Process(this, history, checkpoints, startedAtMs = 3_000_000).also { runCurrent() }.dies()
+        assertEquals(1, history.recorded.size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a track that ends normally leaves one listen and no checkpoint`() = runTest {
+        val history = log()
+        val checkpoints = MemoryCheckpoints()
+        val first = Process(this, history, checkpoints, startedAtMs = 1_000_000)
+        runCurrent()
+        first.at(a, 0, afterMs = 0)
+        runCurrent()
+        for (step in 1..23) {
+            first.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        assertNotNull(checkpoints.payload)
+        // The track ends and the next one begins.
+        first.at(b, 0, afterMs = 10_000)
+        runCurrent()
+        assertEquals(listOf(a.id), history.recorded.map(ListenEvent::trackId))
+        assertEquals(230_000, history.recorded.single().playedMs)
+        assertNull(checkpoints.payload)
+
+        // The process ends a moment into the next track: the finished listen does not come back from a checkpoint.
+        first.dies()
+        Process(this, history, checkpoints, startedAtMs = 2_000_000).also { runCurrent() }.dies()
+        assertEquals(listOf(a.id), history.recorded.map(ListenEvent::trackId))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a listen already in the log is not written again from the checkpoint beside it`() = runTest {
+        // The process ended between writing the listen and removing its checkpoint.
+        val written = ListenEvent(a.id, startedAtMs = 1_000_000, playedMs = 230_000, trackDurationMs = 240_000,
+            completed = true, skipped = false, listenedMs = 230_000, origin = ListenOrigin())
+        val history = log().apply { recorded += written }
+        val checkpoints = MemoryCheckpoints(written.copy(playedMs = 210_000, listenedMs = 210_000).serialize())
+        Process(this, history, checkpoints, startedAtMs = 2_000_000).also { runCurrent() }.dies()
+        assertEquals(listOf(written), history.recorded)
+        assertNull(checkpoints.payload)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `nothing is checkpointed while history is off`() = runTest {
+        val history = log()
+        val checkpoints = MemoryCheckpoints()
+        val off = Process(this, history, checkpoints, startedAtMs = 1_000_000, enabled = MutableStateFlow(false))
+        runCurrent()
+        off.at(a, 0, afterMs = 0)
+        runCurrent()
+        for (step in 1..9) {
+            off.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        off.leaving.tryEmit(Unit)
+        runCurrent()
+        assertTrue(checkpoints.writes.all { it == null }, "no listen was noted: ${checkpoints.writes}")
+        off.dies()
+
+        // Switched off mid-track: what was noted of the listen goes with the session.
+        val on = Process(this, history, checkpoints, startedAtMs = 2_000_000)
+        runCurrent()
+        on.at(b, 0, afterMs = 0)
+        runCurrent()
+        for (step in 1..6) {
+            on.at(b, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        assertNotNull(checkpoints.payload)
+        on.enabled.value = false
+        runCurrent()
+        assertNull(checkpoints.payload)
+        on.dies()
+
+        // A checkpoint a process left is not written once history has been switched off: it is dropped.
+        val left = ListenEvent(c.id, startedAtMs = 1_500_000, playedMs = 60_000, trackDurationMs = 240_000,
+            completed = false, skipped = false, listenedMs = 60_000, origin = ListenOrigin())
+        checkpoints.payload = left.serialize()
+        Process(this, history, checkpoints, startedAtMs = 3_000_000, enabled = MutableStateFlow(false))
+            .also { runCurrent() }.dies()
+        assertTrue(history.recorded.isEmpty())
+        assertNull(checkpoints.payload)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `clearing the history removes the checkpoint with the log`() = runTest {
+        val history = log()
+        val checkpoints = MemoryCheckpoints()
+        val first = Process(this, history, checkpoints, startedAtMs = 1_000_000)
+        runCurrent()
+        first.at(a, 0, afterMs = 0)
+        runCurrent()
+        for (step in 1..6) {
+            first.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        assertNotNull(checkpoints.payload)
+        // "Clear listening history" a minute into the track.
+        first.clearing.tryEmit(Unit)
+        runCurrent()
+        assertNull(checkpoints.payload)
+        // The rest of that play stays out of the emptied log, and out of the checkpoint.
+        for (step in 7..12) {
+            first.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        assertNull(checkpoints.payload)
+        first.dies()
+        Process(this, history, checkpoints, startedAtMs = 2_000_000).also { runCurrent() }.dies()
+        assertTrue(history.recorded.isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a track resumed after the process died reads as the one listen it was`() = runTest {
+        val history = log()
+        val checkpoints = MemoryCheckpoints()
+        val first = Process(this, history, checkpoints, startedAtMs = 1_000_000)
+        runCurrent()
+        first.at(a, 0, afterMs = 0)
+        runCurrent()
+        for (step in 1..18) {
+            first.at(a, step * 10_000L, afterMs = 10_000)
+            runCurrent()
+        }
+        // 3:07 in, the listener leaves the app, music playing: the listen is noted as it stands. Then the app is
+        // swiped away.
+        first.at(a, 187_000, afterMs = 7_000)
+        runCurrent()
+        first.leaving.tryEmit(Unit)
+        runCurrent()
+        first.dies()
+        runCurrent()
+
+        // The next start, five minutes later. The player reopens the track where its position was last saved, which
+        // while playing is kept in ten-second steps: 3:00, seven seconds before the point the listen got to.
+        val second = Process(this, history, checkpoints, startedAtMs = 1_187_000 + 300_000)
+        runCurrent()
+        assertEquals(187_000, history.recorded.single().playedMs)
+        val restored = PlaybackStart(1, a.id, cause = null)
+        fun resumed(positionMs: Long, afterMs: Long, playing: Boolean = true) {
+            second.wallMs += afterMs
+            second.playback.emit(
+                now(a, positionMs).copy(durationMs = 240_000, isPlaying = playing, playbackStart = restored),
+            )
+        }
+        resumed(180_000, afterMs = 0, playing = false)
+        runCurrent()
+        resumed(180_000, afterMs = 2_000)
+        runCurrent()
+        for (positionMs in 185_000L..235_000L step 5_000) {
+            resumed(positionMs, afterMs = 5_000)
+            runCurrent()
+        }
+        resumed(239_500, afterMs = 4_500)
+        runCurrent()
+        second.at(b, 0, afterMs = 500)
+        runCurrent()
+
+        // Two lines in the log, one listen: the second continues the first.
+        assertEquals(listOf(a.id, a.id), history.recorded.map(ListenEvent::trackId))
+        val listen = ListeningNormalization.joinResumed(history.recorded).single()
+        assertEquals(239_500, listen.playedMs)
+        assertTrue(listen.completed)
+        assertFalse(listen.skipped)
+        // Nothing heard is counted twice: the seven seconds played again are in the first line already.
+        val heard = assertNotNull(listen.listenedMs)
+        assertTrue(heard in 235_000..240_000, "heard $heard ms of a track played once through")
+        assertNull(checkpoints.payload)
+        second.dies()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a track started anew after the process died is a listen of its own`() = runTest {
+        val left = ListenEvent(a.id, startedAtMs = 1_000_000, playedMs = 20_000, trackDurationMs = 240_000,
+            completed = false, skipped = true, listenedMs = 20_000, origin = ListenOrigin(ListenStart.USER_PICK))
+        val history = log()
+        val checkpoints = MemoryCheckpoints(left.serialize())
+        val second = Process(this, history, checkpoints, startedAtMs = 2_000_000)
+        runCurrent()
+        // Picked again from a list, from its beginning: not the rest of the listen that was cut off.
+        val picked = PlaybackStart(1, a.id, StartCause.USER_PICK)
+        for (step in 0..6) {
+            second.wallMs += 10_000
+            second.playback.emit(now(a, step * 10_000L).copy(durationMs = 240_000, playbackStart = picked))
+            runCurrent()
+        }
+        second.at(b, 0, afterMs = 1_000)
+        runCurrent()
+        assertEquals(2, history.recorded.size)
+        val again = history.recorded.last()
+        assertEquals(ListenStart.USER_PICK, again.origin?.start)
+        assertEquals(60_000, again.playedMs)
+        assertEquals(61_000, again.listenedMs)
+        assertEquals(2, ListeningNormalization.joinResumed(history.recorded).size)
+        second.dies()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a checkpoint is rewritten no more often than its interval and when the app is left`() = runTest {
+        val history = log()
+        val checkpoints = MemoryCheckpoints()
+        val first = Process(this, history, checkpoints, startedAtMs = 1_000_000)
+        runCurrent()
+        first.at(a, 0, afterMs = 0)
+        runCurrent()
+        // A hundred seconds of the player's two ticks a second.
+        for (step in 1..200) {
+            first.at(a, step * 500L, afterMs = 500)
+            runCurrent()
+        }
+        assertEquals(3, checkpoints.writes.size, "one every thirty seconds: ${checkpoints.writes}")
+        assertTrue(checkpoints.writes.none { it == null })
+        // Leaving the app with music playing notes the listen at once, whatever the interval.
+        first.at(a, 105_000, afterMs = 5_000)
+        runCurrent()
+        first.leaving.tryEmit(Unit)
+        runCurrent()
+        assertEquals(4, checkpoints.writes.size)
+        assertEquals(105_000, ListenEvent.parse(checkpoints.writes.last()!!)?.playedMs)
+        // Paused on screen, the listen stands still: asked again and again, the same record is not written again.
+        first.at(a, 106_000, afterMs = 1_000, playing = false)
+        runCurrent()
+        val paused = checkpoints.writes.size
+        repeat(5) {
+            first.wallMs += 60_000
+            first.leaving.tryEmit(Unit)
+            runCurrent()
+        }
+        // Left while paused, the listen itself is written, as before, and its checkpoint goes.
+        assertEquals(listOf(a.id), history.recorded.map(ListenEvent::trackId))
+        assertEquals(paused + 1, checkpoints.writes.size)
+        assertNull(checkpoints.payload)
+        first.dies()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a checkpoint of a merged copy is written under the track it went into`() = runTest {
+        val left = ListenEvent(a.id, startedAtMs = 1_000_000, playedMs = 90_000, trackDurationMs = 240_000,
+            completed = false, skipped = false, listenedMs = 90_000, origin = ListenOrigin())
+        val history = log()
+        val checkpoints = MemoryCheckpoints(left.serialize())
+        Process(this, history, checkpoints, startedAtMs = 2_000_000, writtenAs = { if (it == a.id) c.id else it })
+            .also { runCurrent() }.dies()
+        assertEquals(listOf(left.copy(trackId = c.id)), history.recorded)
+    }
+
+    @Test
+    fun `the listen in progress is described without closing it`() {
+        val gate = PlaybackHistoryGate(initiallyEnabled = true)
+        assertNull(gate.inProgress(1))
+        gate.onSnapshot(now(a, 0), enabled = true, nowMs = 1_000)
+        gate.onSnapshot(now(a, 40_000), enabled = true, nowMs = 41_000)
+        val standing = assertNotNull(gate.inProgress(41_000))
+        assertEquals(a.id, standing.trackId)
+        assertEquals(40_000, standing.playedMs)
+        assertEquals(40_000, standing.listenedMs)
+        // Asking changed nothing: the listen goes on and ends as one.
+        gate.onSnapshot(now(a, 90_000), enabled = true, nowMs = 91_000)
+        val event = gate.onSnapshot(now(b, 0), enabled = true, nowMs = 91_500)
+        assertEquals(1_000, event?.startedAtMs)
+        assertEquals(90_500, event?.listenedMs)
+        // Nothing while recording is off, and nothing of a play that is being kept out.
+        assertNull(gate.onSnapshot(now(b, 30_000), enabled = false, nowMs = 121_500))
+        assertNull(gate.inProgress(121_500))
+        gate.onSnapshot(now(b, 40_000), enabled = true, nowMs = 131_500)
+        gate.onSnapshot(now(b, 50_000), enabled = true, nowMs = 141_500)
+        assertNull(gate.inProgress(141_500))
     }
 
     private fun track(id: String) = TrackDescriptor(id = TrackId(id), title = id.uppercase())

@@ -74,10 +74,37 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
      * asked as the listen is written, so the tracker and SMART's log go on following the queue's own ids.
      */
     writtenAs: suspend (TrackId) -> TrackId = { it },
+    /** Where the listen in progress is noted, for the process that does not live to write it ([ListenCheckpoint]). */
+    checkpoints: ListenCheckpointStore? = null,
     /** Wall time, read when a snapshot or a flush is emitted. */
     clock: () -> Long = ::epochMillis,
 ): Job = launch {
     val gate = PlaybackHistoryGate(initiallyEnabled = enabled.value)
+    val checkpoint = checkpoints?.let { ListenCheckpoint(it, annotate) }
+    // First, before any snapshot of this process: the listen the last one did not live to write. With the switch as
+    // it is now; a listen noted while history was on is not written after it was switched off.
+    checkpoint?.left()?.takeIf { enabled.value }?.let { left ->
+        try {
+            val written = left.copy(trackId = runCatching { writtenAs(left.trackId) }.getOrDefault(left.trackId))
+            // A process can end between writing a listen and removing its checkpoint: that listen is in the log.
+            val inLog = history.recentEvents(CHECKPOINT_LOOK_BACK)
+                .any { it.trackId == written.trackId && it.startedAtMs == written.startedAtMs }
+            if (!inLog) {
+                history.record(written)
+                onRecorded()
+            }
+            // Not onListen: what follows the queue was told of this play, if at all, by the process that played it.
+            gate.countedAtLaunch(left)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            println(
+                "Listening history could not take the listen a closed session left: " +
+                    (failure.message ?: failure::class.simpleName.orEmpty()),
+            )
+        }
+    }
+    checkpoint?.clear()
     // One merged stream, one collector: snapshots and flushes are serialized through the same
     // coroutine, so the gate needs no synchronization.
     merge(
@@ -101,10 +128,10 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
             is HistoryCommand.Snapshot ->
                 gate.onSnapshot(command.now, command.enabled, command.atMs, command.parentId)
             is HistoryCommand.Flush ->
-                // A flush while sound is still playing is premature: the foreground service
-                // keeps the process alive and the eventual transition records the session
-                // with its full played time. Backgrounding while PAUSED is the real signal
-                // that the sitting is over.
+                // A flush while sound is still playing is premature: the eventual transition
+                // records the session with its full played time, and until then the checkpoint
+                // below holds it as it stands, for a process that ends first. Backgrounding
+                // while PAUSED is the real signal that the sitting is over.
                 if (playback.state.value.isPlaying) null else gate.flush(command.nowMs)
             is HistoryCommand.Forget -> {
                 gate.forget(command.now)
@@ -130,6 +157,15 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
                 )
             }
         }
+        // After the log: a listen just written is no longer in progress, and its checkpoint goes only now.
+        checkpoint?.let { note ->
+            val atMs = when (command) {
+                is HistoryCommand.Snapshot -> command.atMs
+                is HistoryCommand.Flush -> command.nowMs
+                is HistoryCommand.Forget -> clock()
+            }
+            note.note(gate.inProgress(atMs), atMs, leaving = command is HistoryCommand.Flush)
+        }
     }
 }
 
@@ -146,6 +182,11 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
     private var tracker = HistorySessionTracker()
     private var ignoredTrackAfterEnabling: TrackId? = null
 
+    /** The listen a checkpoint brought into the log at this start; see [countedAtLaunch]. */
+    private var counted: CountedListen? = null
+
+    private class CountedListen(val trackId: TrackId, val untilMs: Long)
+
     /** The play of [ignoredTrackAfterEnabling] that is being kept out; a later start of that track is a new listen. */
     private var ignoredStart: Long? = null
 
@@ -154,6 +195,7 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
             if (recording) tracker = HistorySessionTracker()
             recording = false
             ignoredTrackAfterEnabling = null
+            counted = null
             null
         }
 
@@ -167,6 +209,9 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
 
         ignoredTrackAfterEnabling != null && ignoredTrackAfterEnabling == now.track?.id &&
             ignoredStart == now.playbackStart?.sequence -> null
+
+        // Heard and written already: the session opens where the written listen ends.
+        replaysCounted(now) -> null
 
         else -> {
             ignoredTrackAfterEnabling = null
@@ -199,11 +244,46 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
         return tracker.flush(nowMs)
     }
 
+    /** The listen in progress as it stands at [nowMs], nothing closed; null while recording is off or none is open. */
+    fun inProgress(nowMs: Long? = null): ListenEvent? = if (recording) tracker.inProgress(nowMs) else null
+
+    /**
+     * [left] is a listen the last process did not live to write, put into the log at this start from its checkpoint:
+     * it holds the track up to [ListenEvent.playedMs]. The player reopens that track a little before that point (its
+     * saved position moves in ten-second steps while a track plays, see [resumePositionMs]), so going on with the
+     * track first plays a few seconds the written listen already has. They are not heard into a new listen: its
+     * session opens when the playhead reaches the end of the written one. The rest then begins where that one
+     * stopped, which is what makes the log read the two as one listen
+     * ([io.github.nikitasud.latentjam.history.ListeningNormalization.joinResumed]) and count no second twice.
+     */
+    fun countedAtLaunch(left: ListenEvent) {
+        if (recording) counted = CountedListen(left.trackId, left.playedMs)
+    }
+
+    /**
+     * Whether [now] plays what the listen written at launch already holds ([countedAtLaunch]): its track, going on
+     * (no cause: nobody chose it again), at most [RETURN_WINDOW_MS] before the point that listen reached. Anything
+     * else playing ends the matter: another track, the track picked anew, a position further back (a restart) or
+     * past that point (the rest of the listen, which is recorded).
+     */
+    private fun replaysCounted(now: NowPlaying): Boolean {
+        val listen = counted ?: return false
+        // At rest nothing is heard and nothing is decided: the restored track waits for Play.
+        if (!now.isPlaying) return false
+        val track = now.track?.id
+        val chosenAnew = now.playbackStart?.takeIf { it.trackId == track }?.cause != null
+        val before = listen.untilMs - now.positionMs
+        if (track == listen.trackId && !chosenAnew && before > 0 && before <= RETURN_WINDOW_MS) return true
+        counted = null
+        return false
+    }
+
     /**
      * The listening history was cleared: the session in progress began before that, and is not written back into the
      * emptied log when its track ends. Recording goes on with the next track, as after the switch is turned on.
      */
     fun forget(now: NowPlaying) {
+        counted = null
         if (!recording) return
         tracker = HistorySessionTracker()
         ignorePlayInProgress(now)
@@ -238,6 +318,15 @@ private fun PlaybackStart.toListenStartSignal() = ListenStartSignal(
 
 /** How long playback must stay paused before the pause may close the listen. */
 private const val PAUSE_SETTLE_MS = 1_000L
+
+/**
+ * How far before the end of a listen written at launch its track may be reopened and still be going on with it: two of
+ * the ten-second steps the saved position moves in (the last one may not have reached storage) and some slack.
+ */
+private const val RETURN_WINDOW_MS = 30_000L
+
+/** How many of the newest listens are looked at for the one a checkpoint describes: it would be the last or nearly. */
+private const val CHECKPOINT_LOOK_BACK = 16
 
 /** The recorder's single-collector input alphabet: a playback snapshot or a flush request. */
 private sealed interface HistoryCommand {
