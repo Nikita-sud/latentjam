@@ -25,6 +25,8 @@ internal fun PlaybackRestoreEffect(
 ) {
     val tracks = request?.tracks
     val authoritative = request?.librarySnapshotAuthoritative == true
+    // Here because this owner already holds the scan and the playlists, outside the app shell's one large function.
+    SupersededTracksEffect(library, request, playlistsState)
     var resumeAttempted by remember { mutableStateOf(false) }
     // The lock player's LatentJam button, after the unlock.
     val openRequested by PlayerOpenRequest.pending.collectAsState()
