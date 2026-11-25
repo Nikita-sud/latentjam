@@ -464,6 +464,34 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a name joined by a hyphen a slash or an underscore is found typed with a space`() {
+        val antiHero = track("a", "Anti-Hero", "Taylor Swift")
+        val cream = track("w", "C.R.E.A.M.", "Wu-Tang Clan")
+        val juicy = track("h", "Juicy", "The Notorious B.I.G.", genre = "Hip-Hop")
+        val tnt = track("t", "T.N.T.", "AC/DC")
+        val untagged = track("u", "linkin_park-numb")
+        val songs = listOf(antiHero, cream, juicy, tnt, untagged)
+
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "anti hero", emptyList()).map { it.id })
+        assertEquals(listOf(cream.id), hybridSearch(songs, "wu tang", emptyList()).map { it.id })
+        assertEquals(listOf(juicy.id), hybridSearch(songs, "hip hop", emptyList()).map { it.id })
+        assertEquals(listOf(tnt.id), hybridSearch(songs, "ac dc", emptyList()).map { it.id })
+        assertEquals(listOf(untagged.id), hybridSearch(songs, "linkin park", emptyList()).map { it.id })
+        // Across fields too, and the joined spellings go on finding it.
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "taylor anti hero", emptyList()).map { it.id })
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "antihero", emptyList()).map { it.id })
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "anti-hero", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a title typed whole with spaces for its hyphens ranks as the whole title`() {
+        val exact = track("exact", "Anti-Hero", "Taylor Swift")
+        val longer = track("longer", "Anti-Hero Worship", "Taylor Swift")
+        val results = hybridSearch(listOf(longer, exact), "taylor anti hero", emptyList()).map { it.id }
+        assertEquals(listOf(exact.id, longer.id), results)
+    }
+
+    @Test
     fun `typographic apostrophes cannot mint orphan tokens`() {
         // "Can\u2019t Stop" used to tokenize to [can, t, stop]; the orphan "t" then claimed
         // kinship with every query starting with t.
