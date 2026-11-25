@@ -220,6 +220,28 @@ internal class LibraryCatalogTest {
         )
         assertEquals(1, catalog.albums.size)
         assertEquals(3, catalog.albums.single().tracks.size)
+        // Its second disc lies in another folder and has no cover at all: still that album.
+        val twoDiscs = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "One", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix/CD1"),
+                track("2", title = "b", artist = "Two", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix/CD1"),
+                track("3", title = "c", artist = "Three", album = "Summer Mix", folderPath = "Music/Summer Mix/CD2"),
+                track("4", title = "d", artist = "Four", album = "Summer Mix", folderPath = "Music/Summer Mix/CD2"),
+            ),
+        )
+        assertEquals(1, twoDiscs.albums.size)
+    }
+
+    @Test
+    fun twoArtistsAlbumsOfOneTitleInOneFolderAreStillTwo() {
+        // A flat Download folder: the folder says nothing about whose album a file belongs to.
+        val catalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = "Download"),
+                track("2", title = "c", artist = "ABBA", album = "Greatest Hits", folderPath = "Download"),
+            ),
+        )
+        assertEquals(2, catalog.albums.size)
     }
 
     @Test

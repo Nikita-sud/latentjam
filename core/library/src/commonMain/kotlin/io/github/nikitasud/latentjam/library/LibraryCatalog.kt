@@ -309,13 +309,17 @@ public data class LibraryCatalog(
                         }
                     }
                     artwork.size == 1 -> {
-                        // One cover among several artists is a compilation's shared artwork only for the tracks
-                        // that carry it, and for coverless ones lying in a folder with them (a file that lost its
-                        // cover). A coverless album by someone else, in a folder of its own, is that someone's
-                        // album: joined here, Queen's "Greatest Hits" swallowed ABBA's.
+                        // One cover carried by several artists' tracks is a compilation's shared artwork, and the
+                        // coverless tracks of that title are files of it that lost their cover, wherever they lie
+                        // (a second disc's folder). One cover carried by a single artist's tracks is that artist's
+                        // album: coverless tracks by someone else are someone else's album of the same title.
+                        // Joined, Queen's "Greatest Hits" swallowed ABBA's.
                         val shared = AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))
-                        val coveredFolders = sameTitle.filter { it.albumArtwork() != null }.mapTo(HashSet()) { it.folderPath }
-                        val (joined, apart) = sameTitle.partition { it.albumArtwork() != null || it.folderPath in coveredFolders }
+                        val coveredOwners = sameTitle.filter { it.albumArtwork() != null }
+                            .mapTo(HashSet()) { it.albumOwner().normalizedKey() }
+                        val (joined, apart) = sameTitle.partition {
+                            it.albumArtwork() != null || coveredOwners.size > 1 || it.albumOwner().normalizedKey() in coveredOwners
+                        }
                         result[shared] = joined
                         for ((discriminator, grouped) in apart.groupBy { it.albumDiscriminator() }) {
                             result[AlbumIdentity(albumTitle, discriminator)] = grouped
