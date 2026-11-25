@@ -37,8 +37,9 @@ import kotlin.time.TimeSource
  * loop stops early when no row may be taken or [stop] says the time budget is spent.
  */
 /**
- * [RankerQueue.build]'s newer, optional inputs in one argument. planLocked's call passes every parameter at once and
- * sits at the dex register limit (tools/release/check-dex-registers.py), so new inputs go here, not into the list.
+ * [RankerQueue.build]'s newer, optional inputs in one argument. The plan's call (in SmartRanker.decode) passes every
+ * parameter at once, each a register of that method, and the method it was part of once sat at the dex register limit
+ * (tools/release/check-dex-registers.py), so new inputs go here, not into the list.
  */
 public class QueueExtras(
     /** vc22 queueAlbumCap: each row's album core and the seed's ("" = none). */
