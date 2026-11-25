@@ -70,7 +70,15 @@ class IndexingEtaTest {
         assertEquals(7_973L, eta.remainingMs(done = 6_008, total = 10_000, nowMs = 12_000))
         // Ten seconds went by before the first track (the engine loading): they are no track's time. Four tracks
         // in six seconds is a second and a half each, not four.
-        assertEquals(3_996 * 1_500L, eta.remainingMsOfWork(worked = 4, left = 3_996, nowMs = 16_000, workSinceMs = 10_000))
+        val late = IndexingEta(startedAtMs = 0).apply { workBegins(10_000) }
+        assertEquals(3_996 * 1_500L, late.remainingMsOfWork(worked = 4, left = 3_996, nowMs = 16_000))
+        // Only the first track sets that clock.
+        late.workBegins(15_000)
+        assertEquals(3_996 * 1_500L, late.remainingMsOfWork(worked = 4, left = 3_996, nowMs = 16_000))
+        // An hour of waiting (the screen, the battery, the heat) in the middle of the pass is no track's time
+        // either: left out, the pace is still a second and a half.
+        late.skip(3_600_000)
+        assertEquals(3_992 * 1_500L, late.remainingMsOfWork(worked = 8, left = 3_992, nowMs = 3_600_000 + 22_000))
         // No work of its own yet, or none left: nothing to say.
         assertNull(eta.remainingMsOfWork(worked = 0, left = 4_000, nowMs = 12_000))
         assertNull(eta.remainingMsOfWork(worked = 8, left = 0, nowMs = 12_000))

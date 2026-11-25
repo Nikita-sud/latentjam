@@ -73,9 +73,18 @@ interface IndexingSession {
  */
 class IndexingEta(private var startedAtMs: Long) {
 
+    /** When the pass began on the first track it analysed itself; -1 until then. See [remainingMsOfWork]. */
+    private var workSinceMs = -1L
+
     /** Leaves [ms] (a wait) out of the pace. */
     fun skip(ms: Long) {
         startedAtMs += ms
+        if (workSinceMs >= 0L) workSinceMs += ms
+    }
+
+    /** The pass is about to analyse a track itself; only the first call counts. */
+    fun workBegins(nowMs: Long) {
+        if (workSinceMs < 0L) workSinceMs = nowMs
     }
 
     /**
@@ -99,12 +108,12 @@ class IndexingEta(private var startedAtMs: Long) {
      * everything an earlier one analysed, at no cost. Counted as done, those thousands of free tracks made the
      * pace look many times faster than it is: "about 1 min" with an hour and a half to go.
      */
-    fun remainingMsOfWork(worked: Int, left: Int, nowMs: Long, workSinceMs: Long = startedAtMs): Long? {
+    fun remainingMsOfWork(worked: Int, left: Int, nowMs: Long): Long? {
         if (left <= 0 || worked <= 0) return null
-        // From the pass's first own work ([workSinceMs]), not from its start: loading the engine and walking past
+        // From the pass's first own work ([workBegins]), not from its start: loading the engine and walking past
         // what is already analysed took time that no track cost, and counted in it made the first estimates of a
-        // short stretch of work several times too long.
-        val elapsed = nowMs - workSinceMs
+        // short stretch of work several times too long. Waits are left out of both clocks ([skip]).
+        val elapsed = nowMs - (workSinceMs.takeIf { it >= 0L } ?: startedAtMs)
         if (elapsed <= 0) return null
         return (left * (elapsed.toDouble() / worked)).toLong()
     }
