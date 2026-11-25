@@ -46,7 +46,7 @@ internal class TrackContentMarksTest {
         // numbers.
         val own = IdentityFixture.ownMark(track("3"))
         val lines = f.marks.payload!!.split('\n')
-        assertEquals("latentjam-track-evidence-v1", lines[0])
+        assertEquals("latentjam-track-evidence-v2", lines[0])
         assertEquals(5, lines.size - 2)
         assertTrue("r|3|${f.now}|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
         assertEquals(5, f.markLines().size)
@@ -113,7 +113,12 @@ internal class TrackContentMarksTest {
         val damaged = listOf(
             null, "", "not the list", "latentjam-content-marks-v1", whole + "x", whole.dropLast(3),
             whole.substringBeforeLast('\n'), whole.replace("|v1|", "|v1||"), whole.replaceFirst("1000", "1001"),
+            // Marks of the scheme before this one (three slices of 64 KiB) are not this scheme's: a file that says
+            // it holds them holds nothing that can be compared.
+            whole.replaceFirst("latentjam-track-evidence-v2", "latentjam-track-evidence-v1"),
+            whole.replaceFirst("latentjam-track-evidence-v2", "latentjam-content-marks-v1"),
         )
+        assertEquals(listOf("latentjam-track-evidence-v1", "latentjam-content-marks-v1"), damaged.takeLast(2).map { it!!.substringBefore('\n') })
         for (lost in damaged) {
             val f = IdentityFixture(tags)
             f.scan(*rows); f.remember()

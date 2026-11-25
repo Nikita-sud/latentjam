@@ -1065,8 +1065,12 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             return true
         }
 
-        /** First line of the file kept beside the registry. */
-        const val SIDECAR_HEADER = "latentjam-track-evidence-v1"
+        /**
+         * First line of the file kept beside the registry. Its number is also the number of the scheme the marks
+         * were made by ([contentMarkOf]): a file of another number is not read at all, so marks of two schemes are
+         * never compared. The times and the pairs go with it, which is the loss [readSidecar] describes.
+         */
+        const val SIDECAR_HEADER = "latentjam-track-evidence-v2"
 
         /** A registered row as that file holds it: when it was first seen and, for [revision], its [mark]. */
         class SavedRow(val firstSeen: Long, val revision: Revision?, val mark: ContentMark?)
