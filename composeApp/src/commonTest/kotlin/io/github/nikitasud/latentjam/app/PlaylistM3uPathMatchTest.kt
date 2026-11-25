@@ -467,5 +467,6 @@ internal class PlaylistM3uPathMatchTest {
         assertEquals(listOf(null, null), matchM3uEntries(rows, library))
         // A locator that ends in a file's name still finds the library's copy by that name, as a last resort.
         assertEquals(listOf(named), matchM3uEntries(parseM3u("https://example.com/Music/Song.mp3"), library))
+        assertEquals(listOf(named), matchM3uEntries(parseM3u("https://example.com/Music/Song.mp3?token=abc#t=10"), library))
     }
 }

@@ -445,7 +445,8 @@ internal fun matchM3uEntries(
         // segment all the same. It names a file only when it ends like one: "radio" and "1979" are an endpoint and
         // a row number, and read as a stem they added whichever local song happened to be called that.
         val fileName = pathNames?.last()
-            ?: entry.path.substringAfterLast('/').substringAfterLast('\\').takeIf { it.endsLikeAFileName() }
+            ?: entry.path.substringBefore('#').substringBefore('?')
+                .substringAfterLast('/').substringAfterLast('\\').takeIf { it.endsLikeAFileName() }
         val stem = norm(fileName?.substringBeforeLast('.'))
         val stemPair = stem?.let { value ->
             val separator = value.indexOf(" - ")
