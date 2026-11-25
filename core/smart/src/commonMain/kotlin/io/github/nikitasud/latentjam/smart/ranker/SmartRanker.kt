@@ -1217,7 +1217,6 @@ public class SmartRanker(
             request.personal && fullModel != null -> fullModel
             else -> model
         }
-        val serving = active.serving
         val cache = knownOf(request.library)
         val seedKnown = cache[request.seed.id] ?: know(request.seed)
         val prefixIds = request.prefix.filter { it in cache }
@@ -1228,6 +1227,84 @@ public class SmartRanker(
             .distinctBy { it.id }
         val n = eligible.size
         if (n == 0 || request.length <= 0) return PlanReport(emptyList(), active.name, 0, 0, 0, false, 0)
+        val prepared = prepare(request, active, cache, seedKnown, prefixIds, prefixKnown, eligible)
+        return finish(prepared, decode(prepared, request, diagnostics), request, diagnostics)
+    }
+
+    // A plan runs in three steps that were one method: [prepare] (the pool and everything read or computed for it),
+    // [decode] (the model's picks) and [finish] (the ladder, the trace and the report). The statements and their order
+    // are the ones that method had; what the steps share travels in [Prepared]. One method held every local of all three
+    // at once, and stood at the most registers R8 can encode (tools/release/check-dex-registers.py).
+
+    /** What [prepare] leaves for [decode] and [finish]: the locals the three shared while they were one method. */
+    private class Prepared(
+        val active: RankerModel,
+        val serving: RankerModel.Serving,
+        val cache: Map<TrackId, Known>,
+        val seedKnown: Known,
+        val prefixIds: List<TrackId>,
+        val prefixKnown: Known?,
+        val eligibleKnown: List<Known>,
+        val byId: Map<TrackId, Known>,
+        val draws: HopDraws,
+        val salted: Map<TrackId, Long>,
+        val sources: HashMap<TrackId, String>,
+        val playlistsOf: Map<TrackId, List<Pair<Int, Int>>>,
+        val groupsOf: Map<TrackId, List<Int>>,
+        val noveltyAge: Map<TrackId, Long>,
+        val timeouts: HashSet<String>,
+        val r1Count: Int,
+        val imputeFallbacks: IntArray,
+        val imputed: Int,
+        /** The pool is the whole library (not the retrievers' pick of it). */
+        val wholeLibrary: Boolean,
+        val trace: PlanTrace?,
+        val pool: List<Known>,
+        val rawVectors: Map<TrackId, FloatArray>,
+        val rawEnergies: Map<TrackId, Double>,
+        val window: Int,
+        val previousIds: List<TrackId>,
+        val albumPrefix: Boolean,
+        val artistKeyOf: (Known) -> String,
+        val audioVectors: HashMap<TrackId, FloatArray?>,
+        val energies: DoubleArray?,
+        val seedEnergy: Double?,
+        val fresh: DoubleArray?,
+        val popularityOn: Boolean,
+        val personalRows: PersonalHistory?,
+        val hearts: PersonalHistory?,
+        val sem: SemChain?,
+        val hubPen: DoubleArray?,
+    ) {
+        /** PLAN_L1 §2b: FULL's seed gate, from the seed-anchor rows before gating, applied to every anchor's rows. */
+        var gateValues: DoubleArray? = null
+
+        /** The seed anchor's rows as the decoder first asked for them; for the report's statistics. */
+        var seedRowsSeen: Array<DoubleArray>? = null
+
+        fun versionOf(id: TrackId): Long = (byId[id] ?: cache[id])?.version ?: ArtistSets.keyHash("id:${id.value}")
+    }
+
+    /** What [decode] leaves for [finish]. */
+    private class Decoded(
+        val modelPicks: List<TrackId>,
+        val timedOut: Boolean,
+        val hopScores: List<Double>,
+        val hopChoices: List<Int>,
+    )
+
+    /** The pool of a plan and everything read or computed for it before the first hop. */
+    private suspend fun prepare(
+        request: PlanRequest,
+        active: RankerModel,
+        cache: Map<TrackId, Known>,
+        seedKnown: Known,
+        prefixIds: List<TrackId>,
+        prefixKnown: Known?,
+        eligible: List<TrackDescriptor>,
+    ): Prepared {
+        val serving = active.serving
+        val n = eligible.size
         val sources = HashMap<TrackId, String>()
         val eligibleKnown = eligible.map { cache[it.id] ?: know(it) }
         val byId = eligibleKnown.associateBy { it.track.id }
@@ -1280,7 +1357,6 @@ public class SmartRanker(
         val previousIds = request.recentIds + prefixIds.filter { it !in request.recentIds } + request.seed.id
         val albumPrefix = albumPrefixOf(seedKnown, request, cache)
         trace?.albumPrefix = albumPrefix
-        fun versionOf(id: TrackId) = (byId[id] ?: cache[id])?.version ?: ArtistSets.keyHash("id:${id.value}")
         val artistKeyOf = { k: Known -> if (serving.artistKey == "artistSet") (if (k.setArtist == 0L) "" else k.setArtist.toString()) else k.engineArtist }
         val audioVectors = HashMap<TrackId, FloatArray?>()
         val usesAudio = active.features.contains("audio_cos") || active.audioWeight != 0.0
@@ -1289,8 +1365,6 @@ public class SmartRanker(
         val energies = if (active.energy != null) DoubleArray(pool.size) { i -> rawEnergies[pool[i].track.id]?.takeIf { it.isFinite() } ?: Double.NaN } else null
         val seedEnergy = if (active.energy != null) rawEnergies[seedKnown.track.id]?.takeIf { it.isFinite() } else null
         val fresh = freshnessOf(active, request, pool)
-        // PLAN_L1 §2b: FULL's seed gate, from the seed-anchor rows before gating, applied to every anchor's rows.
-        var gateValues: DoubleArray? = null
         val popularityOn = active.logpop == RankerModel.LOGPOP_ARTIST && popularity != null
         val personalRows = if (active.features.any { it in RankerFeatures.PERSONAL }) request.history else null
         // Hearts count only in a FULL plan ("Learn from my habits"), whatever columns the model names (reference.py).
@@ -1303,6 +1377,16 @@ public class SmartRanker(
         // The hub scores are library-wide work (cached by library; warm() computes them in the background): preparation,
         // not decoding, so a first press after launch is not pushed onto the ladder by them.
         val hubPen = hubPenalties(active, seedKnown, pool, cache.values, rawVectors)
+        return Prepared(
+            active, serving, cache, seedKnown, prefixIds, prefixKnown, eligibleKnown, byId, draws, salted, sources, playlistsOf,
+            groupsOf, noveltyAge, timeouts, r1Count, imputeFallbacks, imputed, poolSource.size <= serving.wholeLibraryUpTo, trace,
+            pool, rawVectors, rawEnergies, window, previousIds, albumPrefix, artistKeyOf, audioVectors, energies, seedEnergy, fresh,
+            popularityOn, personalRows, hearts, sem, hubPen,
+        )
+    }
+
+    /** The model's picks for a prepared plan, hop by hop, under the decoder's own budget. */
+    private suspend fun decode(p: Prepared, request: PlanRequest, diagnostics: PlanDiagnostics?): Decoded = with(p) {
         val budgetMs = serving.hopBudgetMs * request.length
         // The decoder's own budget: preparation (knowledge, retrieval, imputation, semChain, hub) has its own limits above.
         val decoding = TimeSource.Monotonic.markNow()
@@ -1311,9 +1395,8 @@ public class SmartRanker(
         val diagPicks = ArrayList<Int>()
         val diagRows = HashMap<Int, Array<DoubleArray>>()
         val artistKeysOfPool = if (diagnostics != null) pool.map(artistKeyOf) else emptyList()
-        if (diagnostics != null) describePool(diagnostics, active, pool, sources, request.ruleOnly, poolSource.size <= serving.wholeLibraryUpTo)
+        if (diagnostics != null) describePool(diagnostics, active, pool, sources, request.ruleOnly, wholeLibrary)
         trace?.semChain = sem != null
-        var seedRowsSeen: Array<DoubleArray>? = null
         // Night r4: same-song dedup on the normalised title (seed, prefix and picks).
         val songKeys = active.songDedupMinChars?.let { mc -> pool.map { SongKey.of(it.track.title, mc) } }
         val songBase = if (songKeys == null) emptySet() else
@@ -1398,11 +1481,17 @@ public class SmartRanker(
                 .also { if (anchor == RankerQueue.SEED && seedRowsSeen == null) seedRowsSeen = it }
         }.map { pool[it].track.id }
         val timedOut = !ignoreBudgets && modelPicks.size < minOf(request.length, pool.size) && decoding.elapsedNow().inWholeMilliseconds > budgetMs
+        Decoded(modelPicks, timedOut, hopScores, hopChoices)
+    }
+
+    /** The ladder for the rows the model left open, the trace's last fields, and the report. */
+    private suspend fun finish(p: Prepared, d: Decoded, request: PlanRequest, diagnostics: PlanDiagnostics?): PlanReport = with(p) {
+        val modelPicks = d.modelPicks
         val picks = ArrayList(modelPicks)
         val planPicks = ArrayList<PlanPick>(request.length)
         for ((h, id) in modelPicks.withIndex()) {
-            val size = hopChoices[h]
-            planPicks += PlanPick(hopScores[h], 1.0 / size, size > 1, sources[id] ?: "whole")
+            val size = d.hopChoices[h]
+            planPicks += PlanPick(d.hopScores[h], 1.0 / size, size > 1, sources[id] ?: "whole")
         }
         val ladder = Ladder(
             eligibleKnown, byId, previousIds, window, salted, request.history, ::versionOf,
@@ -1432,8 +1521,8 @@ public class SmartRanker(
             timedOut = timeouts,
             imputeFallbacks = if (imputations != null) imputeFallbacks[0] else -1,
         )
-        return PlanReport(
-            picks, active.name, pool.size, modelPicks.size, picks.size - modelPicks.size, timedOut, imputed, planPicks, coverage,
+        PlanReport(
+            picks, active.name, pool.size, modelPicks.size, picks.size - modelPicks.size, d.timedOut, imputed, planPicks, coverage,
             stats = pressStatsOf(pool, seedKnown, albumPrefix, seedRowsSeen), sourceCounts = sourceCountsOf(pool, sources),
         )
     }
