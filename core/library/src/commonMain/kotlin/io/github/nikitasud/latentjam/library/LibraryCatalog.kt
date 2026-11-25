@@ -309,7 +309,17 @@ public data class LibraryCatalog(
                         }
                     }
                     artwork.size == 1 -> {
-                        result[AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))] = sameTitle
+                        // One cover among several artists is a compilation's shared artwork only for the tracks
+                        // that carry it, and for coverless ones lying in a folder with them (a file that lost its
+                        // cover). A coverless album by someone else, in a folder of its own, is that someone's
+                        // album: joined here, Queen's "Greatest Hits" swallowed ABBA's.
+                        val shared = AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))
+                        val coveredFolders = sameTitle.filter { it.albumArtwork() != null }.mapTo(HashSet()) { it.folderPath }
+                        val (joined, apart) = sameTitle.partition { it.albumArtwork() != null || it.folderPath in coveredFolders }
+                        result[shared] = joined
+                        for ((discriminator, grouped) in apart.groupBy { it.albumDiscriminator() }) {
+                            result[AlbumIdentity(albumTitle, discriminator)] = grouped
+                        }
                     }
                     else -> {
                         for ((discriminator, grouped) in sameTitle.groupBy { it.albumDiscriminator() }) {
