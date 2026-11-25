@@ -61,8 +61,19 @@ private fun mediaSearchRank(track: TrackDescriptor, needle: String): Int? {
         genre == needle -> 10
         genre.startsWith(needle) -> 11
         needle in genre -> 12
+        // A request that names two things at once, "Abbey Road The Beatles" or "Heroes by David Bowie": no one
+        // field holds the phrase, but every word of it is a word of the title, the artist or the album.
+        spansFields(needle, title, artist, album) -> 13
         else -> null
     }
+}
+
+private fun spansFields(needle: String, vararg fields: String): Boolean {
+    val words = needle.split(' ')
+    if (words.size < 2) return false
+    val known = fields.flatMapTo(HashSet()) { it.split(' ') }
+    // "by" joins a song to its artist in a spoken request; it is no word to look for unless the fields have it.
+    return words.all { it in known || it == "by" } && words.any { it in known && it != "by" }
 }
 
 private fun normalizedSearchText(value: String?): String = value
