@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library
 
 import io.github.nikitasud.latentjam.library.tags.TrackIdentityTags
+import io.github.nikitasud.latentjam.smart.PayloadHex
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import java.io.IOException
@@ -26,12 +27,23 @@ internal class IdentityDisk {
     fun save(value: String) { if (fail) throw IOException("full"); payload = value; writes++ }
 }
 
-/** The identity registry over files in memory and a reader of files that are not there. */
-internal open class IdentityFixture(val tags: TrackIdentityTags) {
+/**
+ * The identity registry over files in memory and a reader of files that are not there. [trashVisible] is what
+ * Android 11 brought: the set of all audio rows a scan is given holds the rows in the trash too.
+ */
+internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisible: Boolean = true) {
     val disk = IdentityDisk()
 
-    /** The content marks, which are kept beside the registry. */
+    /**
+     * What is kept beside the registry, in one file: the content marks, when each row was first seen, and the
+     * superseded pairs.
+     */
     val marks = IdentityDisk()
+
+    /** The clock, which stands still until a test moves it. */
+    var now = 1_700_000_000_000L
+
+    fun later(days: Int = 0, ms: Long = 0) { now += days * DAY_MS + ms }
 
     /** How many files were opened, and for how many of them the tags were asked. */
     var reads = 0
@@ -52,8 +64,10 @@ internal open class IdentityFixture(val tags: TrackIdentityTags) {
         { contents -> disk.save(StringWriter().also(contents).toString()) },
         readUnchecked = { unchecked },
         writeUnchecked = { if (uncheckedFails) throw IOException("full"); unchecked = it },
-        readMarks = { marks.payload?.let(::StringReader) },
-        writeMarks = { contents -> marks.save(StringWriter().also(contents).toString()) },
+        readSidecar = { marks.payload?.let(::StringReader) },
+        writeSidecar = { contents -> marks.save(StringWriter().also(contents).toString()) },
+        now = { now },
+        allRowsIncludeTrash = trashVisible,
     ) { track, wantTags ->
         reads++
         if (wantTags) tagReads++
@@ -66,7 +80,24 @@ internal open class IdentityFixture(val tags: TrackIdentityTags) {
     fun remember() = registry.remember()
     fun restart() { registry = fresh() }
 
+    /** The lines of the file beside the registry, without its header and its digest. */
+    private fun sidecarLines(): List<String> = marks.payload?.split('\n')?.drop(2).orEmpty().filter(String::isNotEmpty)
+
+    /** The marks on storage, each as `source|revision|size|high|low`. */
+    fun markLines(): List<String> = sidecarLines().filter { it.startsWith("r|") }.map { it.split('|') }
+        .filter { it.size == 7 }.map { it.drop(3).joinToString("|", prefix = it[1] + "|") }
+
+    /** When each row was first seen, as storage holds it: `0` for before any time was kept, `-` for not known. */
+    fun firstSeen(): Map<String, String> = sidecarLines().filter { it.startsWith("r|") }.map { it.split('|') }
+        .associate { it[1] to it[2] }
+
+    /** The superseded pairs on storage, each as gone to successor, and whether the app was told. */
+    fun pairLines(): Map<Pair<String, String>, Boolean> = sidecarLines().filter { it.startsWith("p|") }.map { it.split('|') }
+        .associate { (PayloadHex.decode(it[1])!! to PayloadHex.decode(it[2])!!) to (it[3] == "1") }
+
     companion object {
+        const val DAY_MS = 24L * 60 * 60 * 1000
+
         /** The file of rows not yet checked, with none left: its header line alone. */
         const val UNCHECKED_NONE = "latentjam-unchecked-rows-v1"
 

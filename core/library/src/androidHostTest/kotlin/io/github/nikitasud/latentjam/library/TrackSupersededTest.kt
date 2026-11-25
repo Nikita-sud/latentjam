@@ -15,9 +15,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Issue #17, the other half: the copy was scanned and registered as a track of its own while the original was
- * still there, and the original went later. No row changes hands then. The registry says that the track that went
- * is superseded by the one that stays, and the app moves what it kept for it.
+ * Issue #17, the other half: a file is moved by copying it and deleting the original, and the app scans in
+ * between. The copy is then a track of its own, and no row changes hands when the original goes. The registry says
+ * that the track that went is superseded by the copy, and the app moves what it kept for it.
+ *
+ * Only a move is followed: the copy was first seen after the original, and not long before the original went. Two
+ * copies a listener keeps are two tracks, whichever of them is deleted one day.
  */
 internal class TrackSupersededTest {
     private val untagged = TrackIdentityTags()
@@ -32,15 +35,31 @@ internal class TrackSupersededTest {
         marker = { if (it.id.value in copies) original else before(it) }
     }
 
-    /** The original at row 10 and its copy at row 20, both scanned and read: two tracks, as in 0.9.6. */
-    private fun bothSeen(tags: TrackIdentityTags = untagged, copy: TrackDescriptor = track("20")) = IdentityFixture(tags).also { f ->
+    /**
+     * The original at row 10 and, first seen a day later, its copy at row 20, both scanned and read: two tracks, as
+     * in 0.9.6. A further day has passed since.
+     */
+    private fun bothSeen(
+        tags: TrackIdentityTags = untagged,
+        copy: TrackDescriptor = track("20"),
+        trashVisible: Boolean = true,
+    ) = IdentityFixture(tags, trashVisible).also { f ->
         f.scan(track("10")); f.remember()
+        f.later(days = 1)
         f.copy(of = track("10"), "20")
         assertEquals(listOf(TrackId("10"), TrackId("20")), f.scan(track("10"), copy).map { it.id })
         f.remember()
+        f.later(days = 1)
     }
 
-    @Test fun theCopySeenFirstAndTheOriginalGoneLaterIsOneSupersededPairUntilItIsAcknowledged() {
+    /** A registry as 0.9.6 left it: [rows], all read, with [tags]. No time is on record for any of them. */
+    private fun from096(tags: TrackIdentityTags, vararg rows: String) = IdentityFixture(tags).also { f ->
+        val v1 = Revision.of("v1")
+        f.disk.payload = Registry096.write(rows.map { Registry096.Entry(it, it, "external_primary", "m4a", 180_000, v1, v1, tags) })
+        f.restart()
+    }
+
+    @Test fun theCopySeenAfterTheOriginalWhichThenGoesIsOnePairUntilItIsAcknowledged() {
         val f = bothSeen()
         assertEquals(emptyList(), f.registry.superseded())
         val reads = f.reads
@@ -49,6 +68,7 @@ internal class TrackSupersededTest {
         assertEquals(listOf(TrackId("20")), f.scan(track("20")).map { it.id })
         assertEquals(reads, f.reads, "what the registry holds is enough: no file is opened")
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        assertEquals(mapOf(("10" to "20") to false), f.pairLines())
         // Said again for as long as nobody acted on it: by the next call, after the next scan, after the process died.
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         f.scan(track("20"))
@@ -60,6 +80,7 @@ internal class TrackSupersededTest {
         // And never after.
         f.registry.forgetSuperseded(ids("10"))
         assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(mapOf(("10" to "20") to true), f.pairLines())
         f.scan(track("20"))
         assertEquals(emptyList(), f.registry.superseded())
         f.restart()
@@ -69,28 +90,285 @@ internal class TrackSupersededTest {
         assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))), "nothing is left to look for")
     }
 
-    @Test fun aReleaseTrackIdOnBothIsEvidenceToo() {
-        // The copy was retagged on the way (other bytes), and carries the id the original carried.
-        val f = IdentityFixture(tagged)
+    @Test fun theRegistryOfALibraryWithPairsIsExactlyWhat096Writes() {
+        // The pair is kept beside the registry. The track that went stays in it as 0.9.6 would have left it: an
+        // entry whose row is not there, with its row number, its revision and what was read of it.
+        val v1 = Revision.of("v1")
+        val as096 = Registry096.write(listOf(
+            Registry096.Entry("10", "10", "external_primary", "m4a", 180_000, v1, v1, tagged),
+            Registry096.Entry("20", "20", "external_primary", "m4a", 180_000, v1, v1, tagged),
+        ))
+        val f = bothSeen(tags = tagged)
+        assertEquals(as096, f.disk.payload)
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        assertEquals(as096, f.disk.payload, "a pair that waits")
+        f.registry.forgetSuperseded(ids("10"))
+        f.scan(track("20")); f.remember()
+        assertEquals(as096, f.disk.payload, "a pair the app was told of")
+        assertEquals(as096, Registry096.rewritten(f.disk.payload!!))
+    }
+
+    @Test fun aStayOn096KeepsThePairs() {
+        // 0.9.6 reads the registry, writes it back, and does not know the file beside it.
+        val f = bothSeen()
+        f.scan(track("20"))
+        f.disk.payload = Registry096.rewritten(f.disk.payload!!)
+        f.restart()
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        f.registry.forgetSuperseded(ids("10"))
+        f.disk.payload = Registry096.rewritten(f.disk.payload!!)
+        f.restart()
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(listOf(TrackId("20")), f.scan(track("20")).map { it.id })
+    }
+
+    @Test fun twoCopiesTheListenerKeepsAreTwoTracksWhicheverIsDeleted() {
+        // Registered in one scan: neither was seen after the other.
+        for (deleted in listOf("10", "11")) {
+            val f = IdentityFixture(untagged)
+            f.copy(of = track("10"), "11")
+            f.scan(track("10"), track("11")); f.remember()
+            f.later(days = 2)
+            val stays = track(if (deleted == "10") "11" else "10")
+            assertFalse(f.registry.needsRelocationProbe(listOf(stays)), "deleted: $deleted")
+            f.scan(stays)
+            assertEquals(emptyList(), f.registry.superseded(), "deleted: $deleted")
+            assertEquals(emptyMap(), f.pairLines())
+        }
+    }
+
+    @Test fun theNewerCopyDeletedIsNotSuperseded() {
+        // The listener made a copy and deleted the copy: nothing moved anywhere.
+        val f = bothSeen()
+        assertFalse(f.registry.needsRelocationProbe(listOf(track("10"))))
+        f.scan(track("10"))
+        assertEquals(emptyList(), f.registry.superseded())
+        // And the track that stays is the track it was.
+        assertEquals(listOf(TrackId("10")), f.scan(track("10")).map { it.id })
+    }
+
+    @Test fun aCopyOlderThanTheWindowIsASecondCopyAndNotAMoveInProgress() {
+        fun copyAged(days: Int, ms: Long = 0) = IdentityFixture(untagged).also { f ->
+            f.scan(track("10")); f.remember()
+            f.later(days = 1)
+            f.copy(of = track("10"), "20")
+            f.scan(track("10"), track("20")); f.remember()
+            f.later(days = days, ms = ms)
+        }
+        assertEquals(30 * IdentityFixture.DAY_MS, SUPERSEDING_WINDOW_MS)
+        // Thirty days to the millisecond is still a move.
+        val within = copyAged(days = 30)
+        assertTrue(within.registry.needsRelocationProbe(listOf(track("20"))))
+        within.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), within.registry.superseded())
+        // A millisecond more is not, at this scan or at any later one.
+        val past = copyAged(days = 30, ms = 1)
+        assertFalse(past.registry.needsRelocationProbe(listOf(track("20"))))
+        past.scan(track("20"))
+        assertEquals(emptyList(), past.registry.superseded())
+        past.later(days = 400)
+        assertFalse(past.registry.needsRelocationProbe(listOf(track("20"))))
+        past.scan(track("20"))
+        assertEquals(emptyList(), past.registry.superseded())
+        // A clock that went back says nothing of how old the copy is.
+        val back = copyAged(days = -3)
+        assertFalse(back.registry.needsRelocationProbe(listOf(track("20"))))
+        back.scan(track("20"))
+        assertEquals(emptyList(), back.registry.superseded())
+    }
+
+    @Test fun nothingIsSupersededAmongTheRowsOfARegistryFromBeforeTimesWereKept() {
+        // Two files with one release-track id, there since 0.9.6, and one of them deleted long ago: at the first
+        // scan after the upgrade, and at every later one, they are what they were.
+        val f = from096(tagged, "10", "20")
+        assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))))
+        f.scan(track("20")); f.remember()
+        assertEquals(emptyList(), f.registry.superseded())
+        f.later(days = 1)
+        assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))))
+        f.scan(track("20"))
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyMap(), f.pairLines())
+        // The same for two that are both there at the upgrade, with one bytes, when one is deleted afterwards.
+        val g = from096(untagged, "10", "20")
+        g.copy(of = track("10"), "20")
+        g.scan(track("10"), track("20")); g.remember()
+        assertEquals(mapOf("10" to "0", "20" to "0"), g.firstSeen())
+        g.later(days = 1)
+        assertFalse(g.registry.needsRelocationProbe(listOf(track("20"))))
+        g.scan(track("20"))
+        assertEquals(emptyList(), g.registry.superseded())
+    }
+
+    @Test fun aTrackFromBeforeTimesWereKeptIsSupersededByACopyMadeAfterwards() {
+        // The case the feature is for, on a library that came from 0.9.6.
+        val f = from096(untagged, "10")
         f.scan(track("10")); f.remember()
+        f.later(days = 1)
+        f.copy(of = track("10"), "20")
         f.scan(track("10"), track("20")); f.remember()
+        assertEquals(mapOf("10" to "0", "20" to f.now.toString()), f.firstSeen())
+        f.later(days = 1)
         f.scan(track("20"))
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
     }
 
-    @Test fun twoCopiesInTheLibraryAndOneDeletedIsTheSameCase() {
+    @Test fun aRowWhoseFirstScanIsNotOnRecordIsNeitherSupersededNorASuccessor() {
+        // The copy was registered, and the file beside the registry could not be written until the process died:
+        // nothing says when it was first seen, and it is not taken for older than everything.
         val f = IdentityFixture(untagged)
-        f.copy(of = track("10"), "11")
-        f.scan(track("10"), track("11")); f.remember()
-        f.scan(track("10"))
-        assertEquals(listOf(pair("11", "10")), f.registry.superseded())
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
+        f.copy(of = track("10"), "20")
+        f.marks.fail = true
+        f.scan(track("10"), track("20")); f.remember()
+        f.marks.fail = false
+        f.restart()
+        f.scan(track("10"), track("20")); f.remember()
+        assertEquals(mapOf("10" to (f.now - IdentityFixture.DAY_MS).toString(), "20" to "-"), f.firstSeen())
+        f.later(days = 1)
+        // The copy goes: nothing says it was seen before the original. The original goes: its copy has no time.
+        for (stays in listOf("10", "20")) {
+            f.restart()
+            assertFalse(f.registry.needsRelocationProbe(listOf(track(stays))), "stays: $stays")
+            f.scan(track(stays))
+            assertEquals(emptyList(), f.registry.superseded(), "stays: $stays")
+            f.scan(track("10"), track("20"))
+        }
+        // A row 0.9.6 registered during a stay on it is such a row too.
+        val g = IdentityFixture(untagged)
+        g.scan(track("10")); g.remember()
+        val v1 = Revision.of("v1")
+        g.disk.payload = Registry096.write(
+            Registry096.read(g.disk.payload!!).values + Registry096.Entry("30", "30", "external_primary", "m4a", 180_000, v1, v1, untagged),
+        )
+        g.restart()
+        g.copy(of = track("10"), "30")
+        g.later(days = 1)
+        g.scan(track("10"), track("30")); g.remember()
+        assertEquals("-", g.firstSeen()["30"])
+        g.later(days = 1)
+        assertFalse(g.registry.needsRelocationProbe(listOf(track("30"))))
+        g.scan(track("30"))
+        assertEquals(emptyList(), g.registry.superseded())
+    }
+
+    @Test fun belowAndroid11NothingIsSuperseded() {
+        // There the set of all audio rows does not hold the rows in the trash: a row that is not in it may be a
+        // file the listener can still restore.
+        val f = bothSeen(trashVisible = false)
+        assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))))
+        f.scan(track("20"))
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyMap(), f.pairLines())
+        // A move within one scan is followed as it was.
+        val g = IdentityFixture(untagged, trashVisible = false)
+        g.scan(track("10")); g.remember()
+        g.copy(of = track("10"), "20")
+        assertTrue(g.registry.needsRelocationProbe(listOf(track("20"))))
+        assertEquals(TrackId("10"), g.scan(track("20")).single().id)
+    }
+
+    @Test fun aRowThatComesBackIsTheTrackItWasAndThePairIsGone() {
+        // A file manager's own recycle bin, a .nomedia dropped and removed, a folder renamed to a dot-folder and
+        // back: the row leaves the audio table and returns. In 0.9.6 it came back as itself.
+        for (told in listOf(false, true)) {
+            val f = bothSeen()
+            f.scan(track("20"))
+            assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+            if (told) f.registry.forgetSuperseded(ids("10"))
+            val registry = f.disk.payload
+            assertEquals(listOf(TrackId("10"), TrackId("20")), f.scan(track("10"), track("20")).map { it.id }, "told: $told")
+            assertEquals(registry, f.disk.payload)
+            assertEquals(emptyList(), f.registry.superseded(), "told: $told")
+            assertEquals(emptyMap(), f.pairLines(), "told: $told")
+            f.restart()
+            assertEquals(listOf(TrackId("10"), TrackId("20")), f.scan(track("10"), track("20")).map { it.id })
+            assertEquals(emptyList(), f.registry.superseded())
+            // It counts as a file with these bytes again: the copy, moved within one scan, is not followed past it.
+            val g = IdentityFixture(untagged).also { it.disk.payload = f.disk.payload; it.marks.payload = f.marks.payload; it.now = f.now }
+            g.restart()
+            g.copy(of = track("10"), "20", "30")
+            assertEquals(listOf(TrackId("10"), TrackId("30")), g.scan(track("10"), track("30")).map { it.id }, "told: $told")
+            // Gone again while its copy is still new, it is superseded again, and then the copy can be followed.
+            f.scan(track("20"))
+            assertEquals(listOf(pair("10", "20")), f.registry.superseded(), "told: $told")
+            f.copy(of = track("10"), "30")
+            assertEquals(TrackId("20"), f.scan(track("30")).single().id, "told: $told")
+        }
+    }
+
+    @Test fun aRowThatIsBackInAnyAudioRowEndsThePairToo() {
+        // Back as a row that is not music, or in the system's trash: not a row of the scan, and yet a file that is
+        // there. What was kept for it is not moved while it is.
+        val f = bothSeen()
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        f.scan(track("20"), present = setOf("10", "20"))
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyMap(), f.pairLines())
+    }
+
+    @Test fun whileThePairStandsTheTrackThatWentDoesNotVetoWhatItsSuccessorDoesNext() {
+        // In 0.9.6 the original stayed on record with its evidence, a "known duplicate", and its copy could never
+        // be followed again.
+        for (told in listOf(true, false)) {
+            val f = bothSeen()
+            f.scan(track("20"))
+            if (told) f.registry.forgetSuperseded(ids("10"))
+            // The copy is moved in its turn, by copy and delete within one scan.
+            f.copy(of = track("10"), "30")
+            assertEquals(TrackId("20"), f.scan(track("30")).single().id, "told: $told")
+            assertEquals(if (told) emptyList() else listOf(pair("10", "20")), f.registry.superseded())
+            assertFalse(f.registry.needsRelocationProbe(listOf(track("30"))), "the track that went is not looked for again")
+            assertFalse(f.registry.needsRelocationProbe(listOf(track("30"), track("40"))))
+        }
+    }
+
+    @Test fun aLostOrDamagedFileBesideTheRegistryLosesThePairsAndTheTrackThatWentVetoesAsIn096() {
+        // The safe direction: nothing moves that was not moved yet, and the track that went is a known duplicate
+        // again, by what the registry itself holds of it. Here that is its release-track id; the copy and the file
+        // it becomes cannot be read for a mark.
+        for (lost in listOf<(String) -> String?>({ null }, { it.dropLast(2) }, { "$it\np|3130|3330|0" })) {
+            val f = IdentityFixture(tagged)
+            f.marker = { if (it.id.value == "10") IdentityFixture.ownMark(it) else throw IOException("unreadable") }
+            f.scan(track("10")); f.remember()
+            f.later(days = 1)
+            f.scan(track("10"), track("20")); f.remember()
+            f.later(days = 1)
+            f.scan(track("20"))
+            assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+            f.marks.payload = lost(f.marks.payload!!)
+            f.restart()
+            assertEquals(emptyList(), f.registry.superseded())
+            // The pair is not found again either: no time is on record for the copy now.
+            assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))))
+            f.scan(track("20")); f.remember()
+            assertEquals(emptyList(), f.registry.superseded())
+            // The copy is moved within one scan: two registered files carry its release-track id, as in 0.9.6.
+            assertEquals(TrackId("30"), f.scan(track("30")).single().id)
+        }
+        // With the pair on record the same move is followed.
+        val f = IdentityFixture(tagged)
+        f.marker = { if (it.id.value == "10") IdentityFixture.ownMark(it) else throw IOException("unreadable") }
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
+        f.scan(track("10"), track("20")); f.remember()
+        f.later(days = 1)
+        f.scan(track("20")); f.remember()
+        f.restart()
+        assertEquals(TrackId("20"), f.scan(track("30")).single().id)
     }
 
     @Test fun aThirdRegisteredFileWithTheEvidenceVetoesPresentOrNot() {
         // Three files with the same bytes: which of the two that stay takes the place of the one that went?
         val present = IdentityFixture(untagged)
+        present.scan(track("10")); present.remember()
+        present.later(days = 1)
         present.copy(of = track("10"), "20", "21")
         present.scan(track("10"), track("20"), track("21")); present.remember()
+        present.later(days = 1)
         assertFalse(present.registry.needsRelocationProbe(listOf(track("20"), track("21"))))
         present.scan(track("20"), track("21"))
         assertEquals(emptyList(), present.registry.superseded())
@@ -99,10 +377,24 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), present.registry.superseded())
         // The same by the release-track id.
         val byId = IdentityFixture(tagged)
+        byId.scan(track("10")); byId.remember()
+        byId.later(days = 1)
         byId.scan(track("10"), track("20"), track("21")); byId.remember()
+        byId.later(days = 1)
         byId.scan(track("20"), track("21"))
         byId.scan(track("21"))
         assertEquals(emptyList(), byId.registry.superseded())
+    }
+
+    @Test fun aReleaseTrackIdOnBothIsEvidenceToo() {
+        // The copy was retagged on the way (other bytes), and carries the id the original carried.
+        val f = IdentityFixture(tagged)
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
+        f.scan(track("10"), track("20")); f.remember()
+        f.later(days = 1)
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
     }
 
     @Test fun theOriginalAndItsCopyGoneTogetherLeaveNoOneToFollow() {
@@ -125,6 +417,8 @@ internal class TrackSupersededTest {
         // A recording id that differs, on files that carry one release-track id.
         val f = IdentityFixture(tagged)
         f.reader = { if (it.id.value == "20") tagged.copy(recording = "11111111-1111-4111-8111-111111111111") else tagged }
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
         f.scan(track("10"), track("20")); f.remember()
         f.scan(track("20"))
         assertEquals(emptyList(), f.registry.superseded())
@@ -172,6 +466,8 @@ internal class TrackSupersededTest {
         // By the release-track id: a file whose tags cannot be read and that is as long.
         val h = IdentityFixture(tagged)
         h.reader = { if (it.id.value == "21") throw IOException("fragmented") else tagged }
+        h.scan(track("10")); h.remember()
+        h.later(days = 1)
         h.scan(track("10"), track("20"), track("21")); h.remember()
         h.scan(track("20"), track("21"))
         assertEquals(emptyList(), h.registry.superseded())
@@ -190,6 +486,7 @@ internal class TrackSupersededTest {
     @Test fun aCopyThatAppearsInTheScanTheOriginalGoesIsFollowedAndNotSuperseded() {
         val f = IdentityFixture(untagged)
         f.scan(track("10")); f.remember()
+        f.later(days = 1)
         f.copy(of = track("10"), "20")
         assertEquals(TrackId("10"), f.scan(track("20")).single().id)
         assertEquals(emptyList(), f.registry.superseded())
@@ -200,37 +497,11 @@ internal class TrackSupersededTest {
         val f = IdentityFixture(tagged)
         // 20 carries the release-track id of 10, and 21 holds its bytes.
         f.reader = { if (it.id.value == "21") other else tagged }
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
         f.copy(of = track("10"), "21")
         f.scan(track("10"), track("20"), track("21")); f.remember()
         f.scan(track("20"), track("21"))
-        assertEquals(emptyList(), f.registry.superseded())
-    }
-
-    @Test fun theSuccessorCanBeFollowedAgainBecauseTheTrackThatWentNoLongerVetoes() {
-        // Before: the original stayed on record with its mark, a "known duplicate", and the copy could never be
-        // relocated by it again.
-        for (acknowledged in listOf(true, false)) {
-            val f = bothSeen()
-            f.scan(track("20"))
-            if (acknowledged) f.registry.forgetSuperseded(ids("10"))
-            // The copy is moved in its turn, by copy and delete within one scan.
-            f.copy(of = track("10"), "30")
-            assertEquals(TrackId("20"), f.scan(track("30")).single().id, "acknowledged: $acknowledged")
-            assertEquals(if (acknowledged) emptyList() else listOf(pair("10", "20")), f.registry.superseded())
-        }
-    }
-
-    @Test fun theIdOfTheTrackThatWentStaysReservedAndItsRowComingBackIsANewTrack() {
-        val f = bothSeen()
-        f.scan(track("20"))
-        f.registry.forgetSuperseded(ids("10"))
-        // A rebuilt provider hands the number 10 out again, to this file or another.
-        val back = f.scan(track("10"), track("20"))
-        assertEquals(TrackId("20"), back[1].id)
-        assertTrue(back[0].id != TrackId("10") && back[0].id != TrackId("20"), "${back[0].id}")
-        assertEquals("10", f.registry.sourceId(back[0].id))
-        f.restart()
-        assertEquals(back, f.scan(track("10"), track("20")))
         assertEquals(emptyList(), f.registry.superseded())
     }
 
@@ -240,6 +511,7 @@ internal class TrackSupersededTest {
         // Nobody acted yet, and the copy is copied again, seen, and deleted.
         f.copy(of = track("10"), "30")
         f.scan(track("20"), track("30")); f.remember()
+        f.later(days = 1)
         f.scan(track("30"))
         assertEquals(setOf(pair("10", "30"), pair("20", "30")), f.registry.superseded().toSet())
         f.registry.forgetSuperseded(ids("20"))
@@ -253,58 +525,53 @@ internal class TrackSupersededTest {
     @Test fun anAcknowledgementThatCannotBeSavedLeavesThePairToBeSaidAgain() {
         val f = bothSeen()
         f.scan(track("20"))
-        val saved = f.disk.payload
-        f.disk.fail = true
+        val saved = f.marks.payload
+        f.marks.fail = true
         assertFailsWith<IOException> { f.registry.forgetSuperseded(ids("10")) }
-        assertEquals(saved, f.disk.payload)
+        assertEquals(saved, f.marks.payload)
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
-        f.disk.fail = false
+        f.marks.fail = false
         f.restart()
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         // What is not a pair that waits is not touched, and nothing is written for it.
-        val writes = f.disk.writes
+        val writes = f.marks.writes
+        val registryWrites = f.disk.writes
         f.registry.forgetSuperseded(ids("20", "never-seen"))
-        assertEquals(writes, f.disk.writes)
+        assertEquals(writes, f.marks.writes)
         f.registry.forgetSuperseded(ids("10"))
         f.registry.forgetSuperseded(ids("10"))
-        assertEquals(writes + 1, f.disk.writes)
+        assertEquals(writes + 1, f.marks.writes)
+        assertEquals(registryWrites, f.disk.writes, "the registry is not written for it")
+    }
+
+    @Test fun aPairThatCouldNotBeSavedIsFoundAgainByTheNextScan() {
+        val f = bothSeen()
+        f.marks.fail = true
+        f.scan(track("20"))
+        // In this process it is known, and the next thing saved takes it along.
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        f.restart()
+        assertEquals(emptyList(), f.registry.superseded())
+        f.marks.fail = false
+        assertTrue(f.registry.needsRelocationProbe(listOf(track("20"))))
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        assertEquals(mapOf(("10" to "20") to false), f.pairLines())
     }
 
     @Test fun aScanThatCannotBeSavedSupersedesNothing() {
+        // The copy changed where it lies, so the scan has a registry to write, and cannot.
         val f = bothSeen()
         val saved = f.disk.payload
+        val longer = track("20").copy(durationMs = 180_500)
         f.disk.fail = true
-        assertFailsWith<IOException> { f.scan(track("20")) }
+        assertFailsWith<IOException> { f.scan(longer) }
         assertEquals(saved, f.disk.payload)
         assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyMap(), f.pairLines())
         f.disk.fail = false
-        f.scan(track("20"))
+        f.scan(longer)
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
-    }
-
-    @Test fun release096ReadsARegistryWithSupersededTracksAndWritesItBackUnchanged() {
-        // What the registry relies on in the reader of 0.9.6: it keeps an entry that has no row, whatever text its
-        // revision is, and gives it no part in anything. The pair is in that text.
-        val f = bothSeen(tags = tagged)
-        f.scan(track("20"))
-        val pending = f.disk.payload!!
-        val old = Registry096.read(pending)
-        assertEquals(setOf("10", "20"), old.keys)
-        assertEquals("", old.getValue("10").source)
-        assertEquals(null, old.getValue("10").tags, "no evidence is left on it: it is no one's duplicate in 0.9.6 either")
-        assertEquals("20", old.getValue("20").source)
-        assertEquals(pending, Registry096.rewritten(pending))
-        // After a stay on 0.9.6 the pair still waits.
-        f.disk.payload = Registry096.rewritten(pending)
-        f.restart()
-        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
-        f.registry.forgetSuperseded(ids("10"))
-        val settled = f.disk.payload!!
-        assertEquals(settled, Registry096.rewritten(settled))
-        f.disk.payload = Registry096.rewritten(settled)
-        f.restart()
-        assertEquals(emptyList(), f.registry.superseded())
-        assertEquals(listOf(TrackId("20")), f.scan(track("20")).map { it.id })
     }
 
     @Test fun aSuccessorTheRegistryNoLongerHoldsIsNotReported() {

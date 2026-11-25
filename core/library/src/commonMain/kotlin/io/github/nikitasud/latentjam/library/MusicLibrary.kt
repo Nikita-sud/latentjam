@@ -49,9 +49,9 @@ public data class LibraryScan(
 )
 
 /**
- * A track whose file is [gone] from the device for good, and the track whose file took its place: another file of
- * the library that holds the same music (see [MusicLibrary.supersededTracks]). Nothing changed hands yet: what is
- * kept under [gone] (playlists, favourites, listens) is still under it.
+ * A track whose file is [gone] from the device, and the track whose file took its place: a copy of it that the
+ * library first saw after it, and not long before it went (see [MusicLibrary.supersededTracks]). Nothing changed
+ * hands yet: what is kept under [gone] (playlists, favourites, listens) is still under it.
  */
 public data class SupersededTrack(public val gone: TrackId, public val successor: TrackId)
 
@@ -129,10 +129,11 @@ public interface MusicLibrary {
     public suspend fun rememberTrackIdentities(): Unit = Unit
 
     /**
-     * The tracks whose files went while a copy of each stayed in the library as a track of its own (a file manager
-     * that copies and then deletes, seen by the app between the two): the source knows the pairs, and the app moves
-     * what it keeps per track. Reported at every call until [forgetSuperseded], also after the process died, and
-     * never after. The default knows of none.
+     * The tracks whose files were moved by copying them and deleting the originals, with a scan in between, so that
+     * each copy is a track of its own: the source knows the pairs, and the app moves what it keeps per track. Two
+     * copies the listener kept side by side are not such a pair, whichever of them is deleted. Reported at every
+     * call until [forgetSuperseded], also after the process died, and never after; a pair also ends, unreported
+     * from then on, when the file that went is found on the device again. The default knows of none.
      */
     public suspend fun supersededTracks(): List<SupersededTrack> = emptyList()
 

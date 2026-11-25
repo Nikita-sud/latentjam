@@ -63,17 +63,21 @@ internal class MediaStoreMusicLibrary(
     /** Registered rows not yet checked under the provider's present database; the registry writes it. */
     private val uncheckedRowsFile = java.io.File(context.filesDir, "track-identities-unchecked.txt")
     /**
-     * The content mark of each registered file, beside the registry and not in it: release 0.9.6 refuses a registry
-     * line with an eleventh field, and a listener may go back to it. Missing or damaged, it means no marks yet.
+     * What the registry keeps beside itself and not in itself: the content mark of each registered file, when each
+     * row was first seen, and the superseded pairs. Release 0.9.6 refuses a registry line with an eleventh field,
+     * and a listener may go back to it. Missing or damaged, it means none of the three. (Named for the marks, which
+     * were all it held at first.)
      */
-    private val contentMarksFile = java.io.File(context.filesDir, "track-identities-marks.txt")
+    private val identitySidecarFile = java.io.File(context.filesDir, "track-identities-marks.txt")
     private val identities = AndroidTrackIdentities(
         read = { if (identityFile.exists()) identityFile.bufferedReader() else null },
         write = { contents -> identityFile.atomicReplace(contents) },
         readUnchecked = { if (uncheckedRowsFile.exists()) uncheckedRowsFile.readText() else null },
         writeUnchecked = { contents -> uncheckedRowsFile.atomicReplaceText(contents) },
-        readMarks = { if (contentMarksFile.exists()) contentMarksFile.bufferedReader() else null },
-        writeMarks = { contents -> contentMarksFile.atomicReplace(contents) },
+        readSidecar = { if (identitySidecarFile.exists()) identitySidecarFile.bufferedReader() else null },
+        writeSidecar = { contents -> identitySidecarFile.atomicReplace(contents) },
+        // The rows in the trash and those still being written can be asked for from Android 11 (see audioRowIds).
+        allRowsIncludeTrash = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R,
         readFile = { track, tags ->
             val uri = track.audioUri?.let(Uri::parse)
             uri?.let { context.contentResolver.openFileDescriptor(it, "r") }?.let { descriptor ->
@@ -287,6 +291,10 @@ internal class MediaStoreMusicLibrary(
     /**
      * Every audio row MediaStore holds, music or not, in the trash or still being written: a row in
      * any of those states is a file on the device. Null when the provider could not be asked.
+     *
+     * The rows in the trash and the pending ones can be asked for from Android 11 only. Before, a row that is not
+     * in this set may still be such a file, and the identity registry is told so (`allRowsIncludeTrash`): it
+     * supersedes no track there.
      */
     private fun audioRowIds(): Set<TrackId>? = try {
         val projection = arrayOf(MediaStore.Audio.Media._ID)

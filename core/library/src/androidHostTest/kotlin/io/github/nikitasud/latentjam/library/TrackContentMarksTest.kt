@@ -34,19 +34,22 @@ internal class TrackContentMarksTest {
         val f = IdentityFixture(tags)
         val tracks = (1..5).map { track(it.toString()) }.toTypedArray()
         f.scan(*tracks)
-        assertNull(f.marks.payload, "a scan reads no file")
+        assertEquals(0, f.reads, "a scan reads no file")
+        assertEquals(emptyList(), f.markLines())
         f.remember()
         assertEquals(5, f.reads, "one opening a file")
         assertEquals(5, f.tagReads)
         // A new process knows them: nothing is opened again.
         f.restart(); f.scan(*tracks); f.remember()
         assertEquals(5, f.reads)
-        // One line a file, by its row and revision: its size and the sixteen bytes as two numbers.
+        // One line a row, with when it was first seen; then, by its revision, its size and the sixteen bytes as two
+        // numbers.
         val own = IdentityFixture.ownMark(track("3"))
         val lines = f.marks.payload!!.split('\n')
-        assertEquals("latentjam-content-marks-v1", lines[0])
+        assertEquals("latentjam-track-evidence-v1", lines[0])
         assertEquals(5, lines.size - 2)
-        assertTrue("3|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
+        assertTrue("r|3|${f.now}|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
+        assertEquals(5, f.markLines().size)
     }
 
     @Test fun theRegistryItselfIsWrittenAs096WroteIt() {
@@ -105,7 +108,8 @@ internal class TrackContentMarksTest {
 
     @Test fun aMissingOrDamagedListOfMarksIsNoMarksAndIsBuiltAgain() {
         val rows = arrayOf(track("10"), track("11"))
-        val whole = IdentityFixture(tags).also { it.scan(*rows); it.remember() }.marks.payload!!
+        val intact = IdentityFixture(tags).also { it.scan(*rows); it.remember() }
+        val whole = intact.marks.payload!!
         val damaged = listOf(
             null, "", "not the list", "latentjam-content-marks-v1", whole + "x", whole.dropLast(3),
             whole.substringBeforeLast('\n'), whole.replace("|v1|", "|v1||"), whole.replaceFirst("1000", "1001"),
@@ -120,7 +124,9 @@ internal class TrackContentMarksTest {
             f.remember()
             assertEquals(4, f.reads, "every file is marked again: $lost")
             assertEquals(2, f.tagReads, "and no tag is read again: $lost")
-            assertEquals(whole, f.marks.payload)
+            assertEquals(intact.markLines(), f.markLines())
+            // When the rows were first seen is lost for good: they are rows from before any time was kept.
+            assertEquals(mapOf("10" to "0", "11" to "0"), f.firstSeen(), "$lost")
             assertEquals(registry, f.disk.payload)
         }
     }
@@ -138,7 +144,7 @@ internal class TrackContentMarksTest {
         f.marks.fail = false
         f.scan(*rows, track("12")); f.remember()
         assertEquals(3, f.reads)
-        assertEquals(3, f.marks.payload!!.split('\n').size - 2)
+        assertEquals(3, f.markLines().size)
         // Lost with the process, they are read again.
         val g = IdentityFixture(tags)
         g.marks.fail = true
@@ -147,7 +153,7 @@ internal class TrackContentMarksTest {
         g.restart(); g.scan(*rows); g.remember()
         assertEquals(4, g.reads)
         assertEquals(2, g.tagReads)
-        assertEquals(2, g.marks.payload!!.split('\n').size - 2)
+        assertEquals(2, g.markLines().size)
     }
 
     @Test fun aFileChangedInPlaceIsMarkedAgainAndItsOldMarkIsNotKept() {
@@ -161,7 +167,7 @@ internal class TrackContentMarksTest {
         assertEquals(3, f.reads, "only the file that changed")
         val after = IdentityFixture.ownMark(retagged)
         assertNotEquals(before, after)
-        val lines = f.marks.payload!!.split('\n')
+        val lines = f.markLines()
         assertTrue("10|v2|${after.size}|${after.high}|${after.low}" in lines)
         assertTrue(lines.none { it.startsWith("10|v1|") })
         // A mark saved for another revision of the row is not this file's: the list is older than the registry here.
@@ -172,7 +178,7 @@ internal class TrackContentMarksTest {
         g.marks.payload = stale
         g.restart(); g.scan(retagged, track("11")); g.remember()
         assertEquals(3, g.reads)
-        assertTrue("10|v2|${after.size}|${after.high}|${after.low}" in g.marks.payload!!.split('\n'))
+        assertTrue("10|v2|${after.size}|${after.high}|${after.low}" in g.markLines())
     }
 
     @Test fun aFileThatCannotBeMarkedIsTriedAgainForItsMarkAlone() {
@@ -181,7 +187,7 @@ internal class TrackContentMarksTest {
         f.scan(track("10"), track("11")); f.remember()
         assertEquals(2, f.reads)
         assertEquals(2, f.tagReads)
-        assertEquals(1, f.marks.payload!!.split('\n').size - 2, "an unreadable file is unknown, never a guess")
+        assertEquals(1, f.markLines().size, "an unreadable file is unknown, never a guess")
         f.scan(track("10"), track("11")); f.remember()
         assertEquals(3, f.reads)
         assertEquals(2, f.tagReads, "its tags are on record")
@@ -200,6 +206,6 @@ internal class TrackContentMarksTest {
         f.scan(undated, track("11")); f.remember()
         f.scan(undated, track("11")); f.remember()
         assertEquals(3, f.reads)
-        assertEquals(listOf("11"), f.marks.payload!!.split('\n').drop(2).map { it.substringBefore('|') })
+        assertEquals(listOf("11"), f.markLines().map { it.substringBefore('|') })
     }
 }
