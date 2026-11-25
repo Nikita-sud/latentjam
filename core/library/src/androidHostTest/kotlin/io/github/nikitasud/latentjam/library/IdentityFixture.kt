@@ -78,3 +78,7 @@ internal open class IdentityFixture(val tags: TrackIdentityTags) {
         )
     }
 }
+
+/** A MediaStore row as the provider reports it: its file's format, length and size:modified:generation. */
+internal fun identityRow(id: String, name: String, seconds: Int, size: Long, modified: Long = 1_700_000_000, generation: Long = 7) =
+    identityTrack(id, androidMediaSourceRevision(size, modified, generation)).copy(fileName = name, durationMs = seconds * 1_000L)

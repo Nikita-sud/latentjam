@@ -183,12 +183,25 @@ internal class AndroidTrackIdentities(
         unchecked = after
     }
 
+    /**
+     * Whether [resolve] has a match to look for in these rows, and so needs to be told which audio rows exist at all
+     * and whether storage is away. False for the ordinary scan: when no registered file with evidence is missing
+     * from [tracks], and when no row of [tracks] is unregistered. A deleted file stays on record for good, so by its
+     * content mark an unregistered row counts only when it is as large as a missing file, to the byte, or names no
+     * size: any other new file is not opened during a scan.
+     */
     @Synchronized
     fun needsRelocationProbe(tracks: List<TrackDescriptor>, rowIds: RowIds = RowIds.UNVERSIONED): Boolean {
         val known = load()
         val ids = tracks.mapTo(HashSet()) { it.id.value }
-        return known.values.any { it.tags?.releaseTrack != null && it.source !in ids } &&
-            tracks.any { track -> entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null }
+        val missing = known.values.filter { it.source !in ids && (it.tags?.releaseTrack != null || it.markSize > 0) }
+        if (missing.isEmpty()) return false
+        val tagged = missing.any { it.tags?.releaseTrack != null }
+        val sizes = markSizes(missing)
+        return tracks.any { track ->
+            (tagged || sizes.mayBe(revision(track).bytes)) &&
+                entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null
+        }
     }
 
     /**
@@ -253,44 +266,123 @@ internal class AndroidTrackIdentities(
         fun retained(track: TrackDescriptor): Entry? = bySource(track.id.value)?.takeIf { sameFile(it, track, rowIds) }
         val unknown = tracks.filter { retained(it) == null }
         val missing = previous.values.filter { it.source !in currentIds }
-        val canRelocate = storageAvailable && allAudioIds != null &&
-            missing.any { it.tags?.releaseTrack != null && it.source !in allAudioIds } && unknown.isNotEmpty()
+        // Gone for certain: no audio row of any kind is left of them (a file in the system's trash still has one),
+        // and no storage that may hold them is away.
+        val gone = if (storageAvailable && allAudioIds != null) missing.filter { it.source !in allAudioIds } else emptyList()
+        val tagged = gone.any { it.tags?.releaseTrack != null }
+        // What a file must weigh, to the byte, to hold the bytes of one that is gone.
+        val goneSizes = markSizes(gone)
+        val canRelocate = unknown.isNotEmpty() && (tagged || unknown.any { goneSizes.mayBe(revision(it).bytes) })
         val facts = HashMap<String, TrackIdentityTags?>()
-        val unread = HashMap<String, Unread>()
+        val marks = HashMap<String, ContentMark>()
         if (canRelocate) {
             // Read all stale rows, including hidden/excluded ones: an unread duplicate must not
-            // make a seemingly unique match. Cached current revisions require no file I/O.
+            // make a seemingly unique match. Cached current revisions require no file I/O. For the content mark
+            // only a row as large as a file that is gone can be its copy, and no other is opened for it.
             for (track in tracks) {
                 cancellationCheck()
                 val old = retained(track)
                 val current = revision(track)
-                val tags = if (old?.checked != null &&
-                    !current.isEmpty() && old.checked == current) old.tags
-                else safelyRead(track, tags = true)?.tags
-                facts[track.id.value] = tags
-                if (tags == null) unread.getOrPut(volume(track), ::Unread).add(track.durationMs)
+                val tagsCached = old?.checked != null && !current.isEmpty() && old.checked == current
+                val markCached = old != null && old.marked && !current.isEmpty() && old.revision == current
+                val wantTags = tagged && !tagsCached
+                val wantMark = !markCached && goneSizes.mayBe(current.bytes)
+                val read = if (wantTags || wantMark) safelyRead(track, tags = wantTags) else null
+                if (tagged) facts[track.id.value] = if (tagsCached) old!!.tags else read?.tags
+                read?.mark?.let { marks[track.id.value] = it }
             }
         }
-        val oldGroups = previous.values.filter { it.tags?.releaseTrack != null }
-            .groupBy { it.tags!!.releaseTrack!! }
-        val newGroups = tracks.filter { facts[it.id.value]?.releaseTrack != null }
-            .groupBy { facts[it.id.value]!!.releaseTrack!! }
-        val matches = HashMap<String, Entry>()
-        if (canRelocate) for (track in unknown) {
-            val tags = facts[track.id.value] ?: continue
-            val key = tags.releaseTrack ?: continue
-            val old = oldGroups[key]?.singleOrNull() ?: continue
+        /** [track]'s tags as its file holds them now; null when that is not known. */
+        fun tagsOf(track: TrackDescriptor): TrackIdentityTags? {
+            val source = track.id.value
+            if (facts.containsKey(source)) return facts[source]
+            val old = retained(track) ?: return null
+            val current = revision(track)
+            return if (old.checked != null && !current.isEmpty() && old.checked == current) old.tags else null
+        }
+        /** [track]'s mark as its file is now, [ContentMark.NONE] for an empty file; null when that is not known. */
+        fun markOf(track: TrackDescriptor): ContentMark? {
+            marks[track.id.value]?.let { return it }
+            val old = retained(track) ?: return null
+            val current = revision(track)
+            if (!old.marked || current.isEmpty() || old.revision != current) return null
+            return old.mark ?: ContentMark.NONE
+        }
+        val matching = canRelocate
+        // By release-track id: the registered and the current files that carry each, and the current files whose
+        // tags are not known (see [Unread]).
+        val oldByTag: Map<String, List<Entry>> = if (matching && tagged) {
+            previous.values.filter { it.tags?.releaseTrack != null }.groupBy { it.tags!!.releaseTrack!! }
+        } else {
+            emptyMap()
+        }
+        val newByTag = HashMap<String, MutableList<TrackDescriptor>>()
+        val unreadTags = HashMap<String, Unread>()
+        if (matching && tagged) for (track in tracks) {
+            val tags = tagsOf(track)
+            if (tags == null) unreadTags.getOrPut(volume(track), ::Unread).add(track.durationMs)
+            else tags.releaseTrack?.let { newByTag.getOrPut(it, ::ArrayList) += track }
+        }
+        // By content mark, the same: only among files as large as one that is gone.
+        val oldByMark = HashMap<ContentMark, MutableList<Entry>>()
+        val newByMark = HashMap<ContentMark, MutableList<TrackDescriptor>>()
+        val unreadMarks = HashMap<String, UnreadSizes>()
+        if (matching && goneSizes.isNotEmpty()) {
+            for (entry in previous.values) {
+                if (entry.markSize > 0 && goneSizes.holds(entry.markSize)) oldByMark.getOrPut(entry.mark!!, ::ArrayList) += entry
+            }
+            for (track in tracks) {
+                val mark = markOf(track)
+                if (mark == null) {
+                    val bytes = revision(track).bytes
+                    if (goneSizes.mayBe(bytes)) unreadMarks.getOrPut(volume(track), ::UnreadSizes).add(bytes)
+                } else if (mark.size > 0 && goneSizes.holds(mark.size)) {
+                    newByMark.getOrPut(mark, ::ArrayList) += track
+                }
+            }
+        }
+        /**
+         * What a match asks of the two files whatever the evidence: [old]'s row is gone from the device, and [track]
+         * is on its volume, in its format and as long, both lengths known, and their recording ids do not differ.
+         */
+        fun fits(old: Entry, track: TrackDescriptor, recording: String?): Boolean {
             val duration = track.durationMs
             val oldDuration = old.duration
-            if (newGroups[key]?.size != 1 || old.source in allAudioIds ||
+            return !(allAudioIds == null || old.source in allAudioIds ||
                 old.volume.isEmpty() || old.volume != volume(track) ||
                 old.extension.isEmpty() || old.extension != extension(track) ||
                 oldDuration == null || duration == null || oldDuration <= 0 || duration <= 0 ||
                 kotlin.math.abs(oldDuration - duration) > SAME_TRACK_DURATION_MS ||
-                (old.tags?.recording != null && tags.recording != null && old.tags.recording != tags.recording) ||
-                unread[volume(track)]?.mayHoldACopyOf(oldDuration, duration) == true
-            ) continue
-            matches[track.id.value] = old
+                (old.tags?.recording != null && recording != null && old.tags.recording != recording))
+        }
+        val matches = HashMap<String, Entry>()
+        if (canRelocate) {
+            val claims = HashMap<String, Int>()
+            for (track in unknown) {
+                val tags = tagsOf(track)
+                // Exactly one registered and exactly one current file carry the evidence, and no file that could
+                // not be read may be a second copy: for the release-track id, and for the content mark.
+                val byTag = tags?.releaseTrack?.let { key ->
+                    oldByTag[key]?.singleOrNull()?.takeIf { old ->
+                        newByTag[key]?.size == 1 && fits(old, track, tags.recording) &&
+                            unreadTags[volume(track)]?.mayHoldACopyOf(old.duration!!, track.durationMs!!) != true
+                    }
+                }
+                val byMark = markOf(track)?.takeIf { it.size > 0 }?.let { key ->
+                    oldByMark[key]?.singleOrNull()?.takeIf { old ->
+                        newByMark[key]?.size == 1 && fits(old, track, tags?.recording) &&
+                            unreadMarks[volume(track)]?.mayHoldACopyOf(key.size) != true
+                    }
+                }
+                // The stricter reading wherever one track's history could reach another file: a file whose id names
+                // one registered track and whose bytes name another is neither.
+                if (byTag != null && byMark != null && byTag !== byMark) continue
+                val old = byTag ?: byMark ?: continue
+                matches[track.id.value] = old
+                claims[old.id] = (claims[old.id] ?: 0) + 1
+            }
+            // And a registered track that two new files name, one by its id and one by its bytes, is neither of them.
+            matches.values.removeAll { claims.getValue(it.id) > 1 }
         }
 
         val next = LinkedHashMap<String, Entry>(previous)
@@ -309,16 +401,19 @@ internal class AndroidTrackIdentities(
             // A source number reappearing on a different volume, or for another file, must not steal an old app ID.
             bySource(source)?.takeIf { it.id != id }?.let { next[it.id] = it.copy(source = "") }
             val tags = if (facts.containsKey(source)) facts[source] else old?.tags
+            val read = marks[source]
             // One instance for the entry, its check mark and the row: a compact descriptor forms a new string per read.
             val revision = revision(track)
             val checked = if (facts[source] != null) revision else old?.checked?.let {
                 if (it == revision) revision else it
             }
-            // The mark is the file's at this revision of this row, or it is not known.
+            // The mark is the file's at this revision of this row, read now or before, or it is not known.
             val marked = retained(track)?.takeIf { it.marked && !revision.isEmpty() && it.revision == revision }
             val entry = Entry(
                 id, source, volume(track), extension(track), track.durationMs ?: NO_DURATION, revision, checked, tags,
-                marked?.markSize ?: UNMARKED, marked?.markHigh ?: 0, marked?.markLow ?: 0,
+                read?.size ?: marked?.markSize ?: UNMARKED,
+                read?.high ?: marked?.markHigh ?: 0,
+                read?.low ?: marked?.markLow ?: 0,
             )
             next[id] = entry
             rows[index] = entry
@@ -332,6 +427,7 @@ internal class AndroidTrackIdentities(
             }
             if (id == source) track else track.copy(id = TrackId(id))
         }
+        if (marks.isNotEmpty()) marksUnsaved = true
         commit(next)
         @Suppress("UNCHECKED_CAST")
         currentRows = rows as Array<Entry>
@@ -582,8 +678,43 @@ internal class AndroidTrackIdentities(
         }
     }
 
+    /**
+     * [Unread] for the content mark: the files of one volume that could not be read for theirs, by their sizes. A
+     * file holds the bytes of another only when it is as large to the byte, so only an unread file of that size, or
+     * one whose size MediaStore does not say, may be a second copy of a file that moved.
+     */
+    private class UnreadSizes {
+        private var unknownSize = false
+        private val sizes = HashSet<Long>()
+
+        fun add(bytes: Long?) {
+            if (bytes == null) unknownSize = true else sizes += bytes
+        }
+
+        fun mayHoldACopyOf(size: Long): Boolean = unknownSize || size in sizes
+    }
+
     private companion object {
         const val HEADER = "latentjam-track-identities-v1"
+
+        /** The sizes of the content marks of [entries], sorted: what a file must weigh to hold the bytes of one. */
+        fun markSizes(entries: Collection<Entry>): LongArray {
+            var count = 0
+            for (entry in entries) if (entry.markSize > 0) count++
+            if (count == 0) return NO_SIZES
+            val sizes = LongArray(count)
+            var index = 0
+            for (entry in entries) if (entry.markSize > 0) sizes[index++] = entry.markSize
+            sizes.sort()
+            return sizes
+        }
+
+        private val NO_SIZES = LongArray(0)
+
+        fun LongArray.holds(size: Long): Boolean = binarySearch(size) >= 0
+
+        /** Whether a row that names [bytes] (null when it names none) may be a file of one of these sizes. */
+        fun LongArray.mayBe(bytes: Long?): Boolean = isNotEmpty() && (bytes == null || holds(bytes))
 
         /** How far apart the lengths of two files of one track may be: what a match asks of the moved file itself. */
         private const val SAME_TRACK_DURATION_MS = 1_000L
