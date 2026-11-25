@@ -392,18 +392,22 @@ internal class TrackDuplicatesTest {
         fun file(id: String, bytes: Long) =
             TrackDescriptor(id = TrackId(id), durationMs = 200_000, sizeBytes = bytes, fileName = "$id.mp3")
         fun group(vararg files: TrackDescriptor) = describeDuplicateGroup(files.toList(), emptyMap(), emptySet(), emptyMap())
-        val first = group(file("a", 9_000_000), file("b", 8_000_000))
+        val first = group(file("a", 9_000_000), file("b", 8_000_000), file("x", 7_000_000))
         val second = group(file("c", 9_000_000), file("d", 8_000_000))
         assertEquals("a", first.recommended.track.id.value)
-        val picked = mapOf(first.key to TrackId("b"))
+        val picked = picksAfterChoosing(emptySet(), first, TrackId("b"))
 
-        val after = survivorChoicesAfterScan(picked, listOf(first, second))
-        assertEquals(TrackId("b"), after[first.key])
-        // A group nobody touched, and a pick whose copy is no longer in its group, take the recommendation.
-        assertEquals(TrackId("c"), after[second.key])
-        assertEquals(TrackId("a"), survivorChoicesAfterScan(mapOf(first.key to TrackId("gone")), listOf(first))[first.key])
-        // Groups that are gone leave nothing behind.
-        assertEquals(setOf(second.key), survivorChoicesAfterScan(picked, listOf(second)).keys)
+        // Read again after a rescan: the pick holds, and the group nobody touched takes its recommendation.
+        val after = picksAfterScan(picked, listOf(first, second))
+        assertEquals("b", chosenSurvivor(first, after).track.id.value)
+        assertEquals("c", chosenSurvivor(second, after).track.id.value)
+        // "Hide this copy" on another copy changes the group, not the pick.
+        val smaller = group(file("a", 9_000_000), file("b", 8_000_000))
+        assertEquals("b", chosenSurvivor(smaller, picksAfterScan(picked, listOf(smaller, second))).track.id.value)
+        // Picking again in the group replaces the pick; a picked copy that is gone leaves the recommendation.
+        assertEquals(setOf(TrackId("a")), picksAfterChoosing(picked, first, TrackId("a")))
+        assertEquals(emptySet(), picksAfterScan(picked, listOf(second)))
+        assertEquals("a", chosenSurvivor(group(file("a", 9_000_000), file("x", 7_000_000)), picksAfterScan(picked, listOf(second))).track.id.value)
     }
 
     @Test

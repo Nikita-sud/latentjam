@@ -2450,7 +2450,7 @@ private fun DuplicatesSettings(
     var scanning by remember { mutableStateOf(true) }
     var scanProgress by remember { mutableStateOf(0f) }
     var groups by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
-    var chosen by remember { mutableStateOf<Map<String, TrackId>>(emptyMap()) }
+    var chosen by remember { mutableStateOf<Set<TrackId>>(emptySet()) }
     var busy by remember { mutableStateOf(false) }
     var scanFailed by remember { mutableStateOf(false) }
     var scanRevision by remember { mutableIntStateOf(0) }
@@ -2529,7 +2529,7 @@ private fun DuplicatesSettings(
             }
             if (scanGeneration == generation) {
                 groups = computed
-                chosen = survivorChoicesAfterScan(chosen, computed)
+                chosen = picksAfterScan(chosen, computed)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -2549,7 +2549,7 @@ private fun DuplicatesSettings(
     }
 
     fun survivorOf(group: DuplicateGroup): DuplicateCopy =
-        chosen[group.key]?.let(group::copy) ?: group.recommended
+        chosenSurvivor(group, chosen)
 
     fun finishMerge(merges: List<Pair<DuplicateGroup, DuplicateCopy>>, delete: Boolean) {
         if (busy) return
@@ -2715,7 +2715,7 @@ private fun DuplicatesSettings(
                 group = group,
                 survivor = survivorOf(group),
                 enabled = !busy,
-                onChoose = { id -> chosen = chosen + (group.key to id) },
+                onChoose = { id -> chosen = picksAfterChoosing(chosen, group, id) },
                 onKeep = { survivor -> pendingMerge = listOf(group to survivor) },
                 onDismiss = { dismissGroup(group) },
                 onHideCopy = { copy -> hideCopy(group, copy) },
