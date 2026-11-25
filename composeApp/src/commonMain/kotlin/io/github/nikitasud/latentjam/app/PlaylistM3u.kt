@@ -266,9 +266,11 @@ internal fun parseM3u(text: String): List<M3uEntry> {
  *
  * Every step resolves duplicates by exact duration or not at all, never by library order.
  *
- * One confidence rule holds at every step. Steps 1 and 2, and a path whose folder agrees as well as
+ * One confidence rule holds at every step. An exact locator, and a path whose folder agrees as well as
  * its file name, *name* a track: that is the file any player would play for the row, and the EXTINF
- * line is only its label (stale, or written from another player's tags), so it is not consulted.
+ * line is only its label (stale, or written from another player's tags), so it is not consulted. This
+ * app's own id names a track only on the phone that wrote it, so it alone is checked against the row
+ * (see `agreesWithPrivateId` below).
  * Every other match is a *guess* — a file name alone, whether or not the row gives it a folder,
  * or tags — and the row's own EXTINF can rule a guess out:
  *
@@ -395,14 +397,24 @@ internal fun matchM3uEntries(
     /**
      * Whether the track a private id points at can be the one [entry] was written for. The id is this app's own
      * and means something only on the phone that wrote the playlist: on Android it is a media row's number, which
-     * another phone has given to another song. So the row's own words are heard too: a duration or an artist that
-     * rules the track out, or a file path whose file is called otherwise, and the id is not believed.
+     * another phone has given to another song. So the row's own words are heard too:
+     *
+     * - a duration that rules the track out: not believed;
+     * - the track's file is called as the row says: believed;
+     * - it is called otherwise and the library has a file of the written name: not believed, the path decides
+     *   (another phone, where the row's file has another number);
+     * - it is called otherwise and no file has the written name: the file was renamed since the export, which is
+     *   what the id is there for. Believed when the track is of the kind the id is written for, one with no title
+     *   that can be written in the row. Another phone's song under that number nearly always has one. The row's
+     *   artist is not asked: its label has no title to split from, and splits wrongly at " - ".
      */
     fun agreesWithPrivateId(entry: M3uEntry, track: TrackDescriptor): Boolean {
-        if (contradicts(entry, track, fromTags = true)) return false
-        val written = m3uPathNames(entry.path)?.last() ?: return true
-        val own = libraryPathNames(track, filePaths[track.id])?.last() ?: return true
-        return written.equals(own, ignoreCase = true)
+        if (contradicts(entry, track, fromTags = false)) return false
+        val written = m3uPathNames(entry.path)?.last()
+        val own = libraryPathNames(track, filePaths[track.id])?.last()
+        if (written != null && own != null && written.equals(own, ignoreCase = true)) return true
+        if (written != null && !byFileName[written.lowercase()].isNullOrEmpty()) return false
+        return track.title?.takeIf(String::isM3uLineSafe) == null
     }
 
     return entries.map { entry ->
@@ -417,9 +429,10 @@ internal fun matchM3uEntries(
             ?.decodeHex()
             ?.let(::TrackId)
         if (localId != null) {
-            // The row has nothing but the id and its EXTINF: a track the EXTINF rules out leaves the tags to decide.
+            // The row has nothing but the id and its EXTINF. Only the duration can rule the track out: the artist
+            // of such a row is read from a label that may not split where the tags do.
             resolve(byId[localId], entry.durationSeconds)
-                ?.takeIf { !contradicts(entry, it, fromTags = true) }
+                ?.takeIf { !contradicts(entry, it, fromTags = false) }
                 ?.let { return@map it }
         }
 

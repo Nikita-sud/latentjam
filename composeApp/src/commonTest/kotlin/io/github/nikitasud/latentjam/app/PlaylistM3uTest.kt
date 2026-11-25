@@ -420,6 +420,20 @@ internal class PlaylistM3uTest {
     }
 
     @Test
+    fun aPrivateIdentityHintStillFollowsAFileRenamedOnTheSamePhone() {
+        // The hint is written for a track with no title to match by. Renamed since the export, its row is the
+        // same and nothing else in the library has the old name: the id is what finds it.
+        val exported = TrackDescriptor(
+            id = TrackId("57"), title = null, artist = "A - B", durationMs = 183_000,
+            folderPath = "Music", fileName = "a.mp3",
+        )
+        val m3u = encodeM3u("Mix", listOf(exported), mapOf(exported.id to "/storage/emulated/0/Music/a.mp3"))
+        val renamed = exported.copy(fileName = "b.mp3")
+        val matched = matchM3uEntries(parseM3u(m3u), listOf(renamed), mapOf(renamed.id to "/storage/emulated/0/Music/b.mp3"))
+        assertEquals(TrackId("57"), matched.single()?.id)
+    }
+
+    @Test
     fun unknownPrivateIdentityHintFallsBackToOrdinarySafeMatching() {
         val known = TrackDescriptor(
             id = TrackId("known"),
