@@ -62,17 +62,26 @@ internal class MediaStoreMusicLibrary(
 
     /** Registered rows not yet checked under the provider's present database; the registry writes it. */
     private val uncheckedRowsFile = java.io.File(context.filesDir, "track-identities-unchecked.txt")
+    /**
+     * The content mark of each registered file, beside the registry and not in it: release 0.9.6 refuses a registry
+     * line with an eleventh field, and a listener may go back to it. Missing or damaged, it means no marks yet.
+     */
+    private val contentMarksFile = java.io.File(context.filesDir, "track-identities-marks.txt")
     private val identities = AndroidTrackIdentities(
         read = { if (identityFile.exists()) identityFile.bufferedReader() else null },
         write = { contents -> identityFile.atomicReplace(contents) },
         readUnchecked = { if (uncheckedRowsFile.exists()) uncheckedRowsFile.readText() else null },
         writeUnchecked = { contents -> uncheckedRowsFile.atomicReplaceText(contents) },
-        readTags = { track ->
+        readMarks = { if (contentMarksFile.exists()) contentMarksFile.bufferedReader() else null },
+        writeMarks = { contents -> contentMarksFile.atomicReplace(contents) },
+        readFile = { track, tags ->
             val uri = track.audioUri?.let(Uri::parse)
             uri?.let { context.contentResolver.openFileDescriptor(it, "r") }?.let { descriptor ->
-                // The stream owns the descriptor: one close releases both, nothing left to a finalizer.
+                // The stream owns the descriptor: one close releases both, nothing left to a finalizer. One opening
+                // serves the content mark and the tags.
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                    identityTagsOf(ChannelSource(input.channel))
+                    val source = ChannelSource(input.channel)
+                    fileEvidence(mark = { contentMarkOf(source) }, tags = if (tags) ({ identityTagsOf(source) }) else null)
                 }
             }
         },

@@ -1,0 +1,205 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.library
+
+import io.github.nikitasud.latentjam.library.tags.TrackIdentityTags
+import io.github.nikitasud.latentjam.smart.PayloadHex
+import java.io.IOException
+import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The content mark as the registry learns it, keeps it and loses it: issue #17, files with no MusicBrainz id. */
+internal class TrackContentMarksTest {
+    private val tags = TrackIdentityTags("7058f71b-a82e-32b4-99fd-15a408ecb732", "b1a9c0e9-d987-4042-ae91-78d6a3267d69")
+    private fun track(id: String, revision: String = "v1") = identityTrack(id, revision)
+
+    /** A registry file of [lines] as any build since 0.9.6 frames it: header, digest of the body, body. */
+    private fun registryText(lines: List<String>): String {
+        val body = lines.joinToString("\n")
+        val digest = MessageDigest.getInstance("SHA-256").digest(body.encodeToByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        return "latentjam-track-identities-v1\n$digest\n$body"
+    }
+
+    private fun linesOf(payload: String): List<String> = payload.split('\n').drop(2)
+
+    @Test fun theMarkIsLearnedInTheSameOpeningAsTheTagsAndKeptBesideTheRegistry() {
+        val f = IdentityFixture(tags)
+        val tracks = (1..5).map { track(it.toString()) }.toTypedArray()
+        f.scan(*tracks)
+        assertNull(f.marks.payload, "a scan reads no file")
+        f.remember()
+        assertEquals(5, f.reads, "one opening a file")
+        assertEquals(5, f.tagReads)
+        // A new process knows them: nothing is opened again.
+        f.restart(); f.scan(*tracks); f.remember()
+        assertEquals(5, f.reads)
+        // One line a file, by its row and revision: its size and the sixteen bytes as two numbers.
+        val own = IdentityFixture.ownMark(track("3"))
+        val lines = f.marks.payload!!.split('\n')
+        assertEquals("latentjam-content-marks-v1", lines[0])
+        assertEquals(5, lines.size - 2)
+        assertTrue("3|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
+    }
+
+    @Test fun theRegistryItselfIsWrittenAs096WroteIt() {
+        // The marks are not in it: every line still has the ten fields 0.9.6 asks for, and 0.9.6 writes the file back
+        // byte for byte.
+        val f = IdentityFixture(tags)
+        f.scan(track("10"), track("11")); f.remember()
+        val payload = f.disk.payload!!
+        assertEquals(setOf("10", "11"), Registry096.read(payload).keys)
+        assertEquals(payload, Registry096.rewritten(payload))
+        assertTrue(linesOf(payload).all { line -> line.count { it == '|' } == 9 })
+    }
+
+    @Test fun release096RefusesALineWithOneMoreFieldAndALineItDoesNotKnow() {
+        // What made the marks a file of their own: the reader of 0.9.6 takes neither an eleventh field nor a line
+        // of another kind, and a registry it cannot read is a library served under row numbers.
+        val f = IdentityFixture(tags)
+        f.scan(track("10"), track("11")); f.remember()
+        val lines = linesOf(f.disk.payload!!)
+        assertEquals(2, Registry096.read(registryText(lines)).size)
+        val eleventh = lines.map { "$it|${PayloadHex.encode("1000:1:2")}" }
+        assertFailsWith<IOException> { Registry096.read(registryText(eleventh)) }
+        assertFailsWith<IOException> { Registry096.read(registryText(lines + "mark ${PayloadHex.encode("10")}")) }
+        assertFailsWith<IOException> { Registry096.read(registryText(lines + PayloadHex.encode("mark"))) }
+        // This build reads the registry the same way, so a newer one must keep to the ten fields too.
+        f.disk.payload = registryText(eleventh)
+        f.restart()
+        assertFailsWith<IOException> { f.scan(track("10")) }
+    }
+
+    @Test fun aRegistryWrittenBy096LoadsWithNoMarksAndGainsThemWithoutBeingRewritten() {
+        val v1 = Revision.of("v1")
+        val written = Registry096.write(listOf(
+            Registry096.Entry("10", "10", "external_primary", "m4a", 180_000, v1, v1, tags),
+            Registry096.Entry("11", "11", "external_primary", "m4a", 180_000, v1, v1, TrackIdentityTags()),
+            // A file that had moved: its id is not its row.
+            Registry096.Entry("7", "12", "external_primary", "m4a", 180_000, v1, v1, tags.copy(releaseTrack = null)),
+        ))
+        val f = IdentityFixture(tags)
+        f.disk.payload = written
+        f.restart()
+        val rows = arrayOf(track("10"), track("11"), track("12"))
+        assertEquals(listOf("10", "11", "7"), f.scan(*rows).map { it.id.value })
+        assertEquals(0, f.reads)
+        f.remember()
+        // Their tags are on record: each file is opened for its mark alone.
+        assertEquals(3, f.reads)
+        assertEquals(0, f.tagReads)
+        assertEquals(written, f.disk.payload)
+        assertEquals(0, f.disk.writes, "the registry has nothing new to hold")
+        assertEquals(1, f.marks.writes)
+        f.restart(); f.scan(*rows); f.remember()
+        assertEquals(3, f.reads)
+        assertEquals(written, Registry096.rewritten(f.disk.payload!!))
+    }
+
+    @Test fun aMissingOrDamagedListOfMarksIsNoMarksAndIsBuiltAgain() {
+        val rows = arrayOf(track("10"), track("11"))
+        val whole = IdentityFixture(tags).also { it.scan(*rows); it.remember() }.marks.payload!!
+        val damaged = listOf(
+            null, "", "not the list", "latentjam-content-marks-v1", whole + "x", whole.dropLast(3),
+            whole.substringBeforeLast('\n'), whole.replace("|v1|", "|v1||"), whole.replaceFirst("1000", "1001"),
+        )
+        for (lost in damaged) {
+            val f = IdentityFixture(tags)
+            f.scan(*rows); f.remember()
+            val registry = f.disk.payload
+            f.marks.payload = lost
+            f.restart()
+            assertEquals(rows.toList(), f.scan(*rows), "$lost")
+            f.remember()
+            assertEquals(4, f.reads, "every file is marked again: $lost")
+            assertEquals(2, f.tagReads, "and no tag is read again: $lost")
+            assertEquals(whole, f.marks.payload)
+            assertEquals(registry, f.disk.payload)
+        }
+    }
+
+    @Test fun marksThatCannotBeSavedFailNeitherTheScanNorThePass() {
+        val f = IdentityFixture(tags)
+        val rows = arrayOf(track("10"), track("11"))
+        f.marks.fail = true
+        f.scan(*rows)
+        f.remember()
+        assertNull(f.marks.payload)
+        val registry = f.disk.payload!!
+        assertEquals(listOf<TrackIdentityTags?>(tags, tags), Registry096.read(registry).values.map { it.tags }, "the tags are kept")
+        // In this process they are known, and the next thing saved takes them along.
+        f.marks.fail = false
+        f.scan(*rows, track("12")); f.remember()
+        assertEquals(3, f.reads)
+        assertEquals(3, f.marks.payload!!.split('\n').size - 2)
+        // Lost with the process, they are read again.
+        val g = IdentityFixture(tags)
+        g.marks.fail = true
+        g.scan(*rows); g.remember()
+        g.marks.fail = false
+        g.restart(); g.scan(*rows); g.remember()
+        assertEquals(4, g.reads)
+        assertEquals(2, g.tagReads)
+        assertEquals(2, g.marks.payload!!.split('\n').size - 2)
+    }
+
+    @Test fun aFileChangedInPlaceIsMarkedAgainAndItsOldMarkIsNotKept() {
+        val f = IdentityFixture(tags)
+        f.scan(track("10"), track("11")); f.remember()
+        val before = IdentityFixture.ownMark(track("10"))
+        // Retagged where it lies: the same row, another revision, other bytes.
+        val retagged = track("10", "v2")
+        f.scan(retagged, track("11"))
+        f.remember()
+        assertEquals(3, f.reads, "only the file that changed")
+        val after = IdentityFixture.ownMark(retagged)
+        assertNotEquals(before, after)
+        val lines = f.marks.payload!!.split('\n')
+        assertTrue("10|v2|${after.size}|${after.high}|${after.low}" in lines)
+        assertTrue(lines.none { it.startsWith("10|v1|") })
+        // A mark saved for another revision of the row is not this file's: the list is older than the registry here.
+        val g = IdentityFixture(tags)
+        g.scan(track("10"), track("11")); g.remember()
+        val stale = g.marks.payload
+        g.scan(retagged, track("11"))
+        g.marks.payload = stale
+        g.restart(); g.scan(retagged, track("11")); g.remember()
+        assertEquals(3, g.reads)
+        assertTrue("10|v2|${after.size}|${after.high}|${after.low}" in g.marks.payload!!.split('\n'))
+    }
+
+    @Test fun aFileThatCannotBeMarkedIsTriedAgainForItsMarkAlone() {
+        val f = IdentityFixture(tags)
+        f.marker = { if (it.id.value == "11") throw IOException("cut") else IdentityFixture.ownMark(it) }
+        f.scan(track("10"), track("11")); f.remember()
+        assertEquals(2, f.reads)
+        assertEquals(2, f.tagReads)
+        assertEquals(1, f.marks.payload!!.split('\n').size - 2, "an unreadable file is unknown, never a guess")
+        f.scan(track("10"), track("11")); f.remember()
+        assertEquals(3, f.reads)
+        assertEquals(2, f.tagReads, "its tags are on record")
+        // And a file with nothing in it is recorded as read: it is evidence of nothing, and not opened again.
+        val g = IdentityFixture(tags)
+        g.marker = { if (it.id.value == "11") ContentMark.NONE else IdentityFixture.ownMark(it) }
+        g.scan(track("10"), track("11")); g.remember()
+        g.restart(); g.scan(track("10"), track("11")); g.remember()
+        assertEquals(2, g.reads)
+    }
+
+    @Test fun aRowWithNoRevisionIsMarkedAtEveryPassAndItsMarkIsNotSaved() {
+        // Nothing says whether such a file changed since it was read: as for its tags.
+        val f = IdentityFixture(tags)
+        val undated = track("10", "")
+        f.scan(undated, track("11")); f.remember()
+        f.scan(undated, track("11")); f.remember()
+        assertEquals(3, f.reads)
+        assertEquals(listOf("11"), f.marks.payload!!.split('\n').drop(2).map { it.substringBefore('|') })
+    }
+}

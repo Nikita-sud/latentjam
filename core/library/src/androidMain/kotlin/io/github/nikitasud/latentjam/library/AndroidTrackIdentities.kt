@@ -24,6 +24,9 @@ import kotlinx.coroutines.CancellationException
  * same format and compatible duration. Every known duplicate (even an offline/deleted one) vetoes
  * relocation. A partial scan, absent baseline or recording-only tag never guesses, and neither does
  * a match beside a file that could not be read and may be a second copy of that track (see [Unread]).
+ *
+ * A file's [ContentMark] is the second kind of evidence, for files that carry no MusicBrainz id. It is read in the
+ * same opening as the tags, once per revision of the file, and kept beside the registry (see [readMarks]).
  */
 internal class AndroidTrackIdentities(
     private val read: () -> Reader?,
@@ -32,7 +35,21 @@ internal class AndroidTrackIdentities(
     private val readUnchecked: () -> String? = { null },
     /** Replaces that list, atomically; an IOException when it cannot. */
     private val writeUnchecked: (String) -> Unit = {},
-    private val readTags: (TrackDescriptor) -> TrackIdentityTags?,
+    /**
+     * The content marks as last written; null when there are none. They are a file of their own because the registry
+     * must stay one that release 0.9.6 reads, and its reader refuses a line with an eleventh field: a listener who
+     * went back to it would be served the library under row numbers. Each mark is saved for a row and a revision,
+     * so a list older or newer than the registry gives a file no mark that is not its own, and a missing or damaged
+     * list is no marks: they are read again, a file at a time, by [remember].
+     */
+    private val readMarks: () -> Reader? = { null },
+    /** Replaces the marks, atomically. A failure costs only that they are read again after a restart. */
+    private val writeMarks: ((Writer) -> Unit) -> Unit = {},
+    /**
+     * One opening of [track]'s file: its content mark and, when [tags] asks, its identity tags. Null when the file
+     * cannot be opened.
+     */
+    private val readFile: (track: TrackDescriptor, tags: Boolean) -> FileEvidence?,
 ) {
     private data class Entry(
         val id: String,
@@ -44,9 +61,44 @@ internal class AndroidTrackIdentities(
         val revision: Revision,
         val checked: Revision?,
         val tags: TrackIdentityTags?,
+        /**
+         * The [ContentMark] of the file at [revision], unboxed (10,000 songs on a 48 MB heap): its size, [UNMARKED]
+         * while the file has not been read for it and 0 for a file with no bytes, and the halves of its digest.
+         * Never carried to another revision or another row: a changed file is read again.
+         */
+        val markSize: Long = UNMARKED,
+        val markHigh: Long = 0,
+        val markLow: Long = 0,
     ) {
         val duration: Long? get() = durationValue.takeIf { it != NO_DURATION }
+
+        /** Whether the file was read for its mark at [revision]. */
+        val marked: Boolean get() = markSize != UNMARKED
+
+        /** The mark as evidence: null for a file not read, and for one with no bytes. */
+        val mark: ContentMark? get() = if (markSize > 0) ContentMark(markSize, markHigh, markLow) else null
+
+        fun marked(mark: ContentMark): Entry = copy(markSize = mark.size, markHigh = mark.high, markLow = mark.low)
+
+        /** Whether [other] is written to the registry as this entry is: all of it but the mark. */
+        fun sameLine(other: Entry): Boolean = id == other.id && source == other.source && volume == other.volume &&
+            extension == other.extension && durationValue == other.durationValue && revision == other.revision &&
+            checked == other.checked && tags == other.tags
+
+        fun sameMark(other: Entry): Boolean =
+            markSize == other.markSize && markHigh == other.markHigh && markLow == other.markLow
     }
+
+    /** What one opening of a file added to its entry [old]: its tags, its mark, or both. */
+    private class Learned(val old: Entry, val tags: TrackIdentityTags?, val mark: ContentMark?) {
+        fun entry(): Entry {
+            val tagged = if (tags == null) old else old.copy(tags = tags, checked = old.revision)
+            return if (mark == null) tagged else tagged.marked(mark)
+        }
+    }
+
+    /** Whether a mark was learned that the list on storage does not hold yet. */
+    private var marksUnsaved = false
 
     /**
      * What [remember] needs of the last scanned rows: their locator and the revision they were
@@ -214,7 +266,7 @@ internal class AndroidTrackIdentities(
                 val current = revision(track)
                 val tags = if (old?.checked != null &&
                     !current.isEmpty() && old.checked == current) old.tags
-                else safelyRead(track)
+                else safelyRead(track, tags = true)?.tags
                 facts[track.id.value] = tags
                 if (tags == null) unread.getOrPut(volume(track), ::Unread).add(track.durationMs)
             }
@@ -262,8 +314,11 @@ internal class AndroidTrackIdentities(
             val checked = if (facts[source] != null) revision else old?.checked?.let {
                 if (it == revision) revision else it
             }
+            // The mark is the file's at this revision of this row, or it is not known.
+            val marked = retained(track)?.takeIf { it.marked && !revision.isEmpty() && it.revision == revision }
             val entry = Entry(
                 id, source, volume(track), extension(track), track.durationMs ?: NO_DURATION, revision, checked, tags,
+                marked?.markSize ?: UNMARKED, marked?.markHigh ?: 0, marked?.markLow ?: 0,
             )
             next[id] = entry
             rows[index] = entry
@@ -324,7 +379,7 @@ internal class AndroidTrackIdentities(
         // commits (on this thread, under the monitor) change it in place.
         val (rows, known, aliases) = synchronized(this) { Triple(currentRows, load(), sourceAliases) }
         val audio = synchronized(this) { currentAudio }
-        val updates = ArrayList<Pair<Entry, TrackIdentityTags>>()
+        val updates = ArrayList<Learned>()
         val updatedRows = ArrayList<Int>()
         // Committed every REMEMBER_CHUNK reads and at the end, including completed reads before
         // cancellation. Do not hold the registry monitor across file reads or rewrite a large registry
@@ -334,13 +389,13 @@ internal class AndroidTrackIdentities(
             synchronized(this) {
                 val current = load()
                 val changes = HashMap<String, Entry>()
-                for ((old, facts) in updates) {
-                    if (current[old.id] == old) changes[old.id] = old.copy(tags = facts, checked = old.revision)
+                for (learned in updates) {
+                    if (current[learned.old.id] == learned.old) changes[learned.old.id] = learned.entry()
                 }
                 commitInPlace(changes)
                 // The scanned rows read the entries now registered, so the replaced ones can go.
                 if (rows === currentRows) {
-                    for ((k, index) in updatedRows.withIndex()) changes[updates[k].first.id]?.let { rows[index] = it }
+                    for ((k, index) in updatedRows.withIndex()) changes[updates[k].old.id]?.let { rows[index] = it }
                 }
             }
             updates.clear()
@@ -350,8 +405,12 @@ internal class AndroidTrackIdentities(
             for ((index, row) in rows.withIndex()) {
                 cancellationCheck()
                 val old = entryForSource(known, aliases, row.source) ?: continue
-                if (old.volume != row.volume || old.revision != row.revision ||
-                    (!old.revision.isEmpty() && old.checked == old.revision)) continue
+                if (old.volume != row.volume || old.revision != row.revision) continue
+                // A row with no revision says nothing of whether its file changed: it is read at every pass.
+                val dated = !old.revision.isEmpty()
+                val tagsKnown = dated && old.checked == old.revision
+                val markKnown = dated && old.marked
+                if (tagsKnown && markKnown) continue
                 val probe = TrackDescriptor(
                     id = TrackId(row.source),
                     audioUri = (audio?.get(index) ?: MEDIA_STORE_URI).let {
@@ -361,9 +420,13 @@ internal class AndroidTrackIdentities(
                     storageVolume = row.volume,
                 )
                 // A file whose tags do not fit in memory fails the same way at every launch: it is recorded as
-                // read, with no tags, like a file that has none.
-                val facts = safelyRead(probe, tooLarge = TrackIdentityTags()) ?: continue
-                updates += old to facts
+                // read, with no tags, like a file that has none. Tags already on record are not read again for a
+                // mark that is missing (a registry of 0.9.6, a lost list of marks).
+                val evidence = safelyRead(probe, tags = !tagsKnown, tooLarge = TrackIdentityTags()) ?: continue
+                val tags = if (tagsKnown) null else evidence.tags
+                val mark = if (markKnown) null else evidence.mark
+                if (tags == null && mark == null) continue
+                updates += Learned(old, tags, mark)
                 updatedRows += index
                 if (updates.size >= REMEMBER_CHUNK) commitUpdates()
             }
@@ -386,23 +449,64 @@ internal class AndroidTrackIdentities(
     fun volumes(): Set<String> = load().values.mapNotNullTo(HashSet()) { it.volume.takeIf(String::isNotEmpty) }
 
     /**
-     * [track]'s tags, or null when they could not be read. [tooLarge] is the answer for a file that
-     * breaks the reader with an Error (a tag larger than the heap is an OutOfMemoryError): one file
-     * another app wrote must not end the scan or the process.
+     * What one opening of [track]'s file found, its tags too when [tags] asks: null when the file could not be
+     * opened, and each of the two null when it alone could not be read. [tooLarge] is the answer for tags that
+     * break the reader with an Error (a tag larger than the heap is an OutOfMemoryError): one file another app
+     * wrote must not end the scan or the process.
      */
-    private fun safelyRead(track: TrackDescriptor, tooLarge: TrackIdentityTags? = null): TrackIdentityTags? = try {
-        readTags(track)
+    private fun safelyRead(track: TrackDescriptor, tags: Boolean, tooLarge: TrackIdentityTags? = null): FileEvidence? = try {
+        val evidence = readFile(track, tags)
+        when (val failure = evidence?.tagsFailure) {
+            null -> evidence
+            is CancellationException -> throw failure
+            is Exception -> FileEvidence(evidence.mark, null)
+            else -> FileEvidence(evidence.mark, tooLarge)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         null
     } catch (_: Throwable) {
-        tooLarge
+        tooLarge?.let { FileEvidence(null, it) }
     }
 
     private fun load(): MutableMap<String, Entry> {
         entries?.let { return it }
-        return (read()?.use { decode(it, ::shared) } ?: LinkedHashMap()).also(::publish)
+        return (read()?.use { decode(it, ::shared) } ?: LinkedHashMap()).also {
+            publish(it)
+            attachMarks(it)
+        }
+    }
+
+    /**
+     * Gives the entries of [known] the marks saved for them: for the row and the revision the entry holds now, and
+     * for no other. A list that cannot be read, or is damaged anywhere, gives none.
+     */
+    private fun attachMarks(known: MutableMap<String, Entry>) {
+        val saved = try {
+            readMarks()?.use(::decodeMarks)
+        } catch (_: Exception) {
+            null
+        } ?: return
+        for (line in saved) {
+            val entry = entryForSource(known, sourceAliases, line.source) ?: continue
+            if (entry.revision == line.revision) known[entry.id] = entry.marked(line.mark)
+        }
+    }
+
+    /**
+     * Writes the marks when one was learned since they were last written. Never an error: the registry is saved
+     * already, and a mark that is not on storage is read again after a restart.
+     */
+    private fun saveMarks() {
+        if (!marksUnsaved) return
+        val current = entries ?: return
+        try {
+            writeMarks { writer -> encodeMarks(current.values, writer) }
+            marksUnsaved = false
+        } catch (_: IOException) {
+            // Tried again with the next thing saved.
+        }
     }
 
     /**
@@ -413,18 +517,24 @@ internal class AndroidTrackIdentities(
     private fun commitInPlace(changes: Map<String, Entry>) {
         if (changes.isEmpty()) return
         val current = load()
-        write { writer -> encode(current.values.map { changes[it.id] ?: it }, writer) }
+        // A mark alone changes no line of the registry: the 10,000 marks a registry of 0.9.6 gains do not rewrite it.
+        if (changes.any { (id, entry) -> current[id]?.sameLine(entry) != true }) {
+            write { writer -> encode(current.values.map { changes[it.id] ?: it }, writer) }
+        }
+        if (changes.any { (id, entry) -> current[id]?.sameMark(entry) != true }) marksUnsaved = true
         for ((id, entry) in changes) current[id] = entry
+        saveMarks()
     }
 
     /** [next] must be a map this registry owns; only [commitInPlace] changes it afterwards. */
     private fun commit(next: MutableMap<String, Entry>) {
         // Publication follows durable storage. A failed save must never expose aliases that
         // disappear after a restart, or rewrite any of the user's other stores.
-        if (next != entries) write { writer -> encode(next.values, writer) }
+        if (entries?.let { sameLines(it, next) } != true) write { writer -> encode(next.values, writer) }
         // Published even when unchanged: these entries share their strings with the scan's rows,
         // where the decoded ones held a private copy of every ID, volume and revision.
         publish(next)
+        saveMarks()
     }
 
     private fun publish(next: MutableMap<String, Entry>) {
@@ -480,6 +590,9 @@ internal class AndroidTrackIdentities(
         private const val MEDIA_STORE_SONGS = "content://media/external/audio/media/"
         private const val NO_DURATION = Long.MIN_VALUE
 
+        /** [Entry.markSize] of a file not read for its mark. */
+        private const val UNMARKED = Long.MIN_VALUE
+
         /** How far MediaStore's length for one file moves between two readings of it (a retag, another extractor). */
         private const val SAME_FILE_DURATION_MS = 1_000L
 
@@ -529,6 +642,80 @@ internal class AndroidTrackIdentities(
             val lines = text.split('\n')
             if (lines.first() != UNCHECKED_HEADER) return null
             return lines.drop(1).filterTo(HashSet(), String::isNotEmpty)
+        }
+
+        /** Whether the registry holds the same lines for [before] and [after]: marks are not part of it. */
+        fun sameLines(before: Map<String, Entry>, after: Map<String, Entry>): Boolean {
+            if (before.size != after.size) return false
+            for ((id, entry) in before) if (after[id]?.sameLine(entry) != true) return false
+            return true
+        }
+
+        /** First line of the list of content marks. */
+        const val MARKS_HEADER = "latentjam-content-marks-v1"
+
+        /** A mark as the list holds it: for the row [source] at [revision]. */
+        class SavedMark(val source: String, val revision: Revision, val mark: ContentMark)
+
+        /**
+         * `source|revision|size|high|low`, the digest's halves as signed decimals; null for an entry with no mark
+         * to keep (none read, a row or a revision that is gone, or one this plain line cannot hold).
+         */
+        fun markLine(entry: Entry): String? {
+            if (!entry.marked || entry.source.isEmpty() || entry.revision.isEmpty()) return null
+            val revision = entry.revision.toString()
+            fun plain(value: String) = value.none { it == '|' || it == '\n' || it == '\r' }
+            if (!plain(entry.source) || !plain(revision)) return null
+            return "${entry.source}|$revision|${entry.markSize}|${entry.markHigh}|${entry.markLow}"
+        }
+
+        /** `MARKS_HEADER \n sha256(body) \n body`, one [markLine] per marked entry, sorted by ID; two passes, as [encode]. */
+        fun encodeMarks(values: Collection<Entry>, writer: Writer) {
+            val sorted = values.filter { it.marked }.sortedBy { it.id }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var first = true
+            for (entry in sorted) {
+                val line = markLine(entry) ?: continue
+                if (!first) digest.update('\n'.code.toByte())
+                digest.update(line.encodeToByteArray())
+                first = false
+            }
+            writer.write(MARKS_HEADER)
+            writer.write("\n")
+            writer.write(hexDigest(digest))
+            first = true
+            for (entry in sorted) {
+                val line = markLine(entry) ?: continue
+                writer.write("\n")
+                writer.write(line)
+                first = false
+            }
+            // An empty body still ends the digest's line, as the registry's does.
+            if (first) writer.write("\n")
+        }
+
+        /** The marks of a list [encodeMarks] wrote; null for anything else, a list cut short or changed included. */
+        fun decodeMarks(reader: Reader): List<SavedMark>? {
+            val input = if (reader is BufferedReader) reader else BufferedReader(reader, 16 * 1024)
+            if (input.readLine() != MARKS_HEADER) return null
+            val expected = input.readLine() ?: return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            val marks = ArrayList<SavedMark>()
+            var first = true
+            while (true) {
+                val line = input.readLine() ?: break
+                if (!first) digest.update('\n'.code.toByte())
+                first = false
+                digest.update(line.encodeToByteArray())
+                if (line.isEmpty()) continue
+                val fields = line.split('|')
+                if (fields.size != 5 || fields[0].isEmpty() || fields[1].isEmpty()) return null
+                val size = fields[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+                val high = fields[3].toLongOrNull() ?: return null
+                val low = fields[4].toLongOrNull() ?: return null
+                marks += SavedMark(fields[0], Revision.of(fields[1]), ContentMark(size, high, low))
+            }
+            return marks.takeIf { hexDigest(digest) == expected }
         }
 
         /**
@@ -646,6 +833,12 @@ internal class Revision private constructor(
     private val text: String?,
 ) {
     fun isEmpty(): Boolean = text != null && text.isEmpty()
+
+    /** The size in bytes this revision names; null when it names none, or is not MediaStore's three numbers. */
+    val bytes: Long? get() = if (text == null && size > 0) size else null
+
+    /** The revision as written when it is not MediaStore's three numbers; null for those. */
+    val plain: String? get() = text
 
     /** Whether both name the same size in bytes, of a file that has any; false when either has none. */
     fun sameSizeAs(other: Revision): Boolean = text == null && other.text == null && size > 0 && size == other.size
