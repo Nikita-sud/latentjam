@@ -699,7 +699,9 @@ internal class AndroidPlaybackController(
         pendingAdvance.invalidate()
         val player = controller ?: return@withContext
         val pausePending = AndroidTransportFade.pausePending.value
-        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED && !pausePending) {
+        // The button's own question ([showPauseButton]): a player stopped by a controller keeps its intent to play
+        // while idle and shows Play, and a tap read from that intent paused it, doing nothing the first time.
+        if (showPauseButton(player.playWhenReady, player.playbackState, pausePending)) {
             pauseWithFade(player)
         } else {
             beginFreshRecoveryAttempt()
