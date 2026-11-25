@@ -1,0 +1,179 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.app
+
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import io.github.nikitasud.latentjam.library.MusicLibrary
+import io.github.nikitasud.latentjam.playback.PlaybackController
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.CancellationException
+
+/**
+ * The library the screens show, and the way it is read: a scan of the device, upgraded by what the files' own tags
+ * were remembered to say ([GenreEnrichment]), without the files a tag save left mid-replace, published together with
+ * what may be concluded from it ([AutomaticIndexingRequest]); and the republish once files not yet read were read.
+ *
+ * This was the head of App's content lambda (the `tracks` and `libraryIndexingRequest` states, `scanLibrary`,
+ * `publishLibraryTracks` and the enrichment effect). It lives here so that lambda holds less and the order of these
+ * steps can be tested; nothing about the steps themselves changed. Main thread only, like the lambda it came from:
+ * its fields are snapshot state, and [LibraryScanOrder] counts on one thread.
+ */
+@Stable
+internal class LibraryLoader(
+    private val library: MusicLibrary,
+    private val playback: PlaybackController,
+    private val enrichment: GenreEnrichment,
+    /** The files whose save stopped mid-replace, as known now; asked when a scan publishes. */
+    private val repairingKeys: () -> Set<String>,
+    /** The key a track's file is written under by a tag save, or null where it cannot be written. */
+    private val keyOf: (TrackDescriptor) -> String?,
+    /** Asks the platform again whether the media permission is granted; see [scan]. */
+    private val refreshPermissions: () -> Unit,
+    private val permissionStatus: () -> AppPermissionStatus,
+    /** A scan failed and nothing was published: the listener is told. Never called for a cancellation. */
+    private val onScanFailed: (Throwable) -> Unit,
+) {
+    private val mutableTracks = mutableStateOf<List<TrackDescriptor>?>(null)
+    private val mutableIndexingRequest = mutableStateOf<AutomaticIndexingRequest?>(null)
+    private val mutableEnrichedRevision = mutableLongStateOf(0L)
+
+    /**
+     * The states themselves, for App's content lambda, which delegates its old local names to them
+     * (`val tracks by libraryLoader.tracksState`). Each is one object for the loader's life, as the remembered
+     * states they replace were: a callback that reads one captures the same object at every recomposition, on
+     * Kotlin/Native too, where a delegate to a property reference would be a new object each time.
+     */
+    val tracksState: State<List<TrackDescriptor>?> get() = mutableTracks
+    val indexingRequestState: State<AutomaticIndexingRequest?> get() = mutableIndexingRequest
+    val enrichedRevisionState: LongState get() = mutableEnrichedRevision
+
+    /** The library on screen; null until the first scan has published. */
+    val tracks: List<TrackDescriptor>? get() = mutableTracks.value
+
+    /**
+     * [tracks] with what SMART's reconciliation may conclude from them. It needs more than the rows: an unavailable
+     * media permission is represented by an empty or partial list, which must not be mistaken for deletion. The
+     * authority bit stays bound to the scan that produced these exact rows, so a later permission transition cannot
+     * retroactively reclassify an older empty result.
+     */
+    val indexingRequest: AutomaticIndexingRequest? get() = mutableIndexingRequest.value
+
+    /** Counts the enrichment's republishes ([enrich]), which an open page follows. */
+    val enrichedRevision: Long get() = mutableEnrichedRevision.longValue
+
+    /** The library as scanned and what Settings says about it. */
+    val scanState = LibraryScanState()
+
+    /** Shows [value] as the library; [authoritative] and [notShown] are what the scan behind it allows to conclude. */
+    fun publish(value: List<TrackDescriptor>, authoritative: Boolean, notShown: Set<TrackId>) {
+        mutableTracks.value = value
+        mutableIndexingRequest.value = AutomaticIndexingRequest(value, authoritative, notShown)
+    }
+
+    /**
+     * Reads the library from the device and publishes it. Returns the library now shown: the one just read, or the
+     * one that stays on screen when this scan failed, got no answer, or was overtaken by a newer one.
+     */
+    suspend fun scan(): List<TrackDescriptor> {
+        val scanToken = scanState.order.begin()
+        val scan = try {
+            library.scan()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            // The media store can fail a query (rows changing under a long one, a provider error). Refresh, the
+            // rescans after a delete, an import or a tag save, and the repair watch all come through here, and none
+            // of them catches: uncaught, this ends the process. Nothing is published, so the library on screen
+            // stays the last one read.
+            println("Library: could not scan: $failure")
+            onScanFailed(failure)
+            return tracks.orEmpty()
+        }
+        // iOS may resolve its Music-library prompt inside scan(); Android refreshes here as
+        // a second line of defence around a return from system settings.
+        refreshPermissions()
+        if (keepsShownLibrary(scan, tracks)) return tracks.orEmpty()
+        // Remembered embedded genres upgrade the scan before anything downstream sees it:
+        // the system scanner keeps one genre per track, the files themselves keep them all.
+        val enriched = enrichment.apply(scan.tracks)
+        // Scans finish in any order: one that began before a newer one published, or before a track was hidden,
+        // must not put its older library back.
+        when (scanState.order.finish(scanToken)) {
+            ScanOutcome.SUPERSEDED -> return tracks.orEmpty()
+            ScanOutcome.RESCAN -> return scan()
+            ScanOutcome.PUBLISH -> Unit
+        }
+        // A file mid-replace is neither its old bytes nor its new ones: not offered until recovered.
+        val repairing = repairingKeys()
+        val playable = withoutFilesUnderRepair(enriched, repairing, keyOf)
+        scanState.shownRepairingKeys = repairing
+        scanState.scannedTracks = enriched
+        publish(
+            value = playable,
+            authoritative = authoritativeLibrarySnapshot(
+                scanCompleted = scan.complete,
+                permissionStatus = permissionStatus(),
+            ),
+            notShown = scan.notShown,
+        )
+        // A recovered app ID may now point at a different MediaStore row. Only relocated
+        // queued tracks need a media-source replacement; an ordinary scan leaves playback alone.
+        if (library.preservesRelocatedTrackIds) {
+            val queued = playback.state.value
+            val queuedUris = (queued.queue + queued.sourceQueue).associate { it.id to it.audioUri }
+            val relocated = playable.filter { fresh ->
+                !fresh.audioUri.isNullOrBlank() && queuedUris[fresh.id]?.let { it != fresh.audioUri } == true
+            }
+            if (relocated.isNotEmpty()) playback.refreshTracks(relocated)
+        }
+        return playable
+    }
+
+    /**
+     * Reads the embedded tags of [request]'s files not yet read (or retagged since); anything learned republishes
+     * the same snapshot, richer. The identity checks keep a superseding scan from being overwritten with an older
+     * list. Run for every new [indexingRequest], and cancelled by the next one.
+     */
+    suspend fun enrich(request: AutomaticIndexingRequest) {
+        if (request.tracks.isEmpty()) return
+        if (enrichment.backfill(request.tracks) && indexingRequest === request) {
+            val richer = enrichment.apply(request.tracks)
+            // apply reads the cache off the main thread: a scan or a hide may have published a
+            // newer library meanwhile, which this older one must not replace.
+            if (indexingRequest !== request) return
+            // With no file under repair the scan's list IS the published one; replace both, or
+            // the scan state keeps the whole pre-enrichment library alive beside the new one.
+            if (scanState.scannedTracks === request.tracks) scanState.scannedTracks = richer
+            publish(
+                value = richer,
+                authoritative = request.librarySnapshotAuthoritative,
+                notShown = request.notShown,
+            )
+            // A playing or soon-playing song that turned out to name no album loses a borrowed
+            // cover (issue #12): the player, notification and widget follow at once. Only the
+            // rows about to play: each refresh is a player command, and the first pass after
+            // an update can change thousands of queued rows; a later row takes its new cover
+            // as it starts to play (see playingTrackId).
+            val queued = playback.state.value
+            val soon = queued.queue.drop(queued.queueIndex.coerceAtLeast(0)).take(SOON_QUEUED_ROWS)
+            val soonCovers = soon.associate { it.id to it.artworkUri }
+            val recovered = richer.filter { fresh ->
+                fresh.id in soonCovers && soonCovers[fresh.id] != fresh.artworkUri
+            }
+            if (recovered.isNotEmpty()) playback.refreshTracks(recovered)
+            mutableEnrichedRevision.longValue++
+        }
+    }
+
+    internal companion object {
+        /** How many queued rows, from the playing one on, take a changed cover at once ([enrich]). */
+        const val SOON_QUEUED_ROWS = 16
+    }
+}
