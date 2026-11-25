@@ -1233,35 +1233,9 @@ public class SmartRanker(
         val byId = eligibleKnown.associateBy { it.track.id }
         val draws = HopDraws(SaltedKey.seed(SaltedKey.SALT, SaltedKey.contentKey(request.seed), request.press))
         val salted = saltedOrder(eligibleKnown, request)
-        // Fast 3.3 (FULL only): the user's own playlists, each track -> (playlist index, distinct size).
-        val playlistsOf = HashMap<TrackId, MutableList<Pair<Int, Int>>>()
-        if (active.playlistBonus != null && request.personal) {
-            for ((p, list) in request.playlists.withIndex()) {
-                val distinct = list.distinct()
-                for (id in distinct) playlistsOf.getOrPut(id) { ArrayList(1) } += p to distinct.size
-            }
-        }
-        // "Keep together": each track -> the marked playlists it is in (a playlist of fewer than two tracks relates nothing).
-        val groupsOf = HashMap<TrackId, MutableList<Int>>()
-        for ((g, set) in request.companionGroups.withIndex()) if (set.size >= 2) for (id in set) groupsOf.getOrPut(id) { ArrayList(1) } += g
-        // Fast track 2 soft novelty: only the hardLast newest of the novelty set stay excluded (ties by id bytes); the
-        // rest join the source and lose λ_n · sd · (1 − age / 24 h) in the decoder.
-        var exclude = request.exclude
-        // vc20 / r5: the seed's habitual followers (≥ followMin picks right after it) skip the 24 h exclusion (FULL).
-        (active.followerExemptMin ?: active.personalNudge?.followMin)?.takeIf { request.personal && exclude.isNotEmpty() }?.let { fm ->
-            val keep = request.history.followers(request.seed.id).filter { request.history.followCount(request.seed.id, it) >= fm }.toSet()
-            if (keep.isNotEmpty()) exclude = exclude - keep
-        }
-        // PLAN_NOVELTY (3): a full listen right after the seed, once, is no reason to keep it out of the seed's own queue.
-        if (active.softNovelty?.fullFollowers == true && request.fullFollowers.isNotEmpty()) exclude = exclude - request.fullFollowers
-        var noveltyAge: Map<TrackId, Long> = emptyMap()
-        active.softNovelty?.takeIf { exclude.isNotEmpty() }?.let { sn ->
-            val ages = request.excludeAgeMs
-            val order = exclude.sortedWith(compareBy<TrackId> { ages[it] ?: 0L }.thenComparator { a, b -> SaltedKey.idOrder.compare(a.value, b.value) })
-            val hard = order.take(sn.hardLast).toHashSet()
-            noveltyAge = exclude.filter { it !in hard }.associateWith { ages[it] ?: 0L }
-            exclude = hard
-        }
+        val playlistsOf = playlistsOf(active, request)
+        val groupsOf = companionGroupsOf(request)
+        val (exclude, noveltyAge) = noveltyExclusion(active, request)
         val notExcluded = eligibleKnown.filter { it.track.id !in exclude }
         // The seed's imputation comes first, so R5 retrieves by an imputed family on the first plan (§1.3).
         val timeouts = HashSet<String>()
@@ -1304,11 +1278,7 @@ public class SmartRanker(
         if (prefixKnown != null) imputed += impute(listOf(prefixKnown), timeouts, imputeFallbacks, rawVectors)
         val window = minOf(serving.recentWindow, n / 2).coerceAtLeast(1)
         val previousIds = request.recentIds + prefixIds.filter { it !in request.recentIds } + request.seed.id
-        // PLAN_DECODER2 §19 AS: the session's last two plays within 30 min before the press, both on the seed's album key.
-        val albumPrefix = seedKnown.albumKey.isNotEmpty() && request.recentPlays
-            .filter { (_, ms) -> request.seedMs - HabitSlots.SESSION_GAP_MS <= ms && ms < request.seedMs }
-            .sortedBy { it.second }.takeLast(2)
-            .let { last -> last.size == 2 && last.all { (id, _) -> cache[id]?.albumKey == seedKnown.albumKey } }
+        val albumPrefix = albumPrefixOf(seedKnown, request, cache)
         trace?.albumPrefix = albumPrefix
         fun versionOf(id: TrackId) = (byId[id] ?: cache[id])?.version ?: ArtistSets.keyHash("id:${id.value}")
         val artistKeyOf = { k: Known -> if (serving.artistKey == "artistSet") (if (k.setArtist == 0L) "" else k.setArtist.toString()) else k.engineArtist }
@@ -1318,18 +1288,7 @@ public class SmartRanker(
         // PLAN_AUDIO_ON §8.2: e per pool row (NaN = unknown), from the same batched read.
         val energies = if (active.energy != null) DoubleArray(pool.size) { i -> rawEnergies[pool[i].track.id]?.takeIf { it.isFinite() } ?: Double.NaN } else null
         val seedEnergy = if (active.energy != null) rawEnergies[seedKnown.track.id]?.takeIf { it.isFinite() } else null
-        // PLAN_L1 §2c: Σ_p delta^p over the presses (newest first) whose plan showed the row.
-        val fresh = active.freshness?.takeIf { it.lambda != 0.0 && request.impressions.isNotEmpty() }?.let { f ->
-            val sets = request.impressions.take(f.presses)
-            // Fast 3: tracks played after being shown take no impression weight (engaged = exempt).
-            val engaged = if (f.engagedExempt) request.engaged else emptySet()
-            DoubleArray(pool.size) { i ->
-                var w = 0.0
-                val id = pool[i].track.id
-                for ((p, shown) in sets.withIndex()) if (id in shown && id !in engaged) w += f.delta.pow(p)
-                w
-            }
-        }
+        val fresh = freshnessOf(active, request, pool)
         // PLAN_L1 §2b: FULL's seed gate, from the seed-anchor rows before gating, applied to every anchor's rows.
         var gateValues: DoubleArray? = null
         val popularityOn = active.logpop == RankerModel.LOGPOP_ARTIST && popularity != null
@@ -1352,31 +1311,14 @@ public class SmartRanker(
         val diagPicks = ArrayList<Int>()
         val diagRows = HashMap<Int, Array<DoubleArray>>()
         val artistKeysOfPool = if (diagnostics != null) pool.map(artistKeyOf) else emptyList()
-        diagnostics?.let { d ->
-            d.model = active.name
-            d.features = active.features + "audio"
-            d.poolSize = pool.size
-            for (k in pool) d.sourceCounts[sources[k.track.id] ?: "whole"] = (d.sourceCounts[sources[k.track.id] ?: "whole"] ?: 0) + 1
-            d.poolHow = when {
-                request.ruleOnly -> "rule-only"
-                poolSource.size <= serving.wholeLibraryUpTo -> "whole"
-                else -> "retrievers"
-            }
-        }
+        if (diagnostics != null) describePool(diagnostics, active, pool, sources, request.ruleOnly, poolSource.size <= serving.wholeLibraryUpTo)
         trace?.semChain = sem != null
         var seedRowsSeen: Array<DoubleArray>? = null
         // Night r4: same-song dedup on the normalised title (seed, prefix and picks).
         val songKeys = active.songDedupMinChars?.let { mc -> pool.map { SongKey.of(it.track.title, mc) } }
         val songBase = if (songKeys == null) emptySet() else
             (listOf(seedKnown.track.title) + prefixIds.map { cache.getValue(it).track.title }).mapNotNull { SongKey.of(it, active.songDedupMinChars!!) }.toSet()
-        // PLAN_093: the seed's own artist keeps its run when at least half of the seed's 10 nearest sound neighbours are its
-        // own tracks (rather than handing the slots to whatever the text matches next).
-        val seedArtistExtra = active.queueArtistCap?.ownExtra?.takeIf { it > 0 }?.let { extra ->
-            val nb = bounded(R1_BUDGET_MS) { runCatching { audio.neighbours(seedKnown.track.id, 10) }.getOrNull() }.orEmpty()
-            val seedKey = artistKeyOf(seedKnown)
-            val own = nb.count { id -> id != seedKnown.track.id && cache[id]?.let(artistKeyOf) == seedKey }
-            if (seedKey.isNotEmpty() && own >= 5) extra else 0
-        } ?: 0
+        val seedArtistExtra = seedArtistExtraOf(active, seedKnown, cache, artistKeyOf)
         val modelPicks = RankerQueue.build(
             model = active,
             poolSize = pool.size,
@@ -1403,60 +1345,14 @@ public class SmartRanker(
             fresh = fresh,
             families = if (active.familyMismatch != null || active.classMismatch != null) pool.map { it.family } else null,
             seedFamily = seedKnown.family,
-            holiday = active.holidaySeason?.takeIf { !Holidays.inSeason(request.seedMs) && !Holidays.isHoliday(seedKnown.track) }
-                ?.let { BooleanArray(pool.size) { i -> Holidays.isHoliday(pool[i].track) } },
-            heads = if (active.continuity.isEmpty()) null else active.continuity.map { h ->
-                DoubleArray(pool.size) { i -> headValue(h.name, pool[i].track.id, rawVectors) ?: Double.NaN } to
-                    headValue(h.name, seedKnown.track.id, rawVectors)
-            },
-            rulePenalties = (if (active.durationRule == null && active.titleFlags == null) null else RulePenalties.of(
-                active, seedKnown.durationMs, seedKnown.track.title, pool.map { it.durationMs }, pool.map { it.track.title },
-            )).let { rp ->
-                // Cold fix round 2: the hub terms join the rule penalties (reference.py: rule_pen + hub_pen).
-                val hub = hubPen
-                when {
-                    hub == null -> rp
-                    rp == null -> hub
-                    else -> DoubleArray(pool.size) { rp[it] + hub[it] }
-                }
-            }.let { rp ->
-                // Night 2026-10-21: the lexicon classes join the rule penalties.
-                val classes = active.tagClasses
-                if (classes.isEmpty()) rp else {
-                    val seedIn = classes.filter { it.matches(seedKnown.track) }.map { it.name }.toSet()
-                    val out = rp?.copyOf() ?: DoubleArray(pool.size)
-                    for (c in classes) {
-                        if (c.name in seedIn) continue
-                        if (c.seedIn.isNotEmpty() && c.seedIn.none { it in seedIn }) continue
-                        for (i in pool.indices) if (c.matches(pool[i].track)) out[i] += c.lambda
-                    }
-                    out.takeIf { o -> o.any { it != 0.0 } }
-                }
-            },
+            holiday = holidayRowsOf(active, request, seedKnown, pool),
+            heads = continuityHeadsOf(active, seedKnown, pool, rawVectors),
+            rulePenalties = rulePenaltiesOf(active, seedKnown, pool, hubPen),
             seedUnknown = seedKnown.family == null && seedKnown.packDescriptor == null && seedKnown.imputedDescriptor == null,
             prefix = prefixIds.map { id -> cache.getValue(id).let { k -> artistKeyOf(k) to k.artists } }.ifEmpty { null },
             prefixEnergy = prefixKnown?.let { rawEnergies[it.track.id]?.takeIf { e -> e.isFinite() } },
-            playlistBonus = if (playlistsOf.isEmpty()) null else { anchor: Int ->
-                val anchorId = when (anchor) {
-                    RankerQueue.SEED -> request.seed.id
-                    RankerQueue.PREFIX -> prefixIds.last()
-                    else -> pool[anchor].track.id
-                }
-                val anchorLists = playlistsOf[anchorId]?.associate { it }
-                if (anchorLists.isNullOrEmpty()) null else DoubleArray(pool.size) { i ->
-                    var best = 0.0
-                    for ((p, size) in playlistsOf[pool[i].track.id].orEmpty()) {
-                        if (p in anchorLists) best = maxOf(best, 1.0 / kotlin.math.log2(2.0 + size))
-                    }
-                    best
-                }
-            },
-            noRepeat = active.noRepeat?.let { nr ->
-                // PLAN_DECODER2 v4.6 (FULL only): by the pre-session seed-artist share alone; how the seed started is never read.
-                request.personal && request.history.preSessionShare(
-                    request.seedMs, { id -> cache[id]?.let(artistKeyOf) ?: "" }, artistKeyOf(seedKnown), nr.minPlays,
-                )?.let { it < nr.rho } ?: false
-            } ?: false,
+            playlistBonus = playlistBonusOf(playlistsOf, request, prefixIds, pool),
+            noRepeat = noRepeatOf(active, request, cache, artistKeyOf, seedKnown),
             varietyScale = request.varietyScale,
             semTerms = sem?.let { chain ->
                 { anchor: Int ->
@@ -1470,14 +1366,7 @@ public class SmartRanker(
                 }
             },
             familyMismatchLambda = if (seedKnown.entity < 0) active.familyColdLambda else null,
-            novelty = if (active.softNovelty != null) DoubleArray(pool.size) { i ->
-                noveltyAge[pool[i].track.id]?.let { age ->
-                    val sn = active.softNovelty!!
-                    // PLAN_NOVELTY NV3: a fast component holds just-heard tracks back harder than the 24 h line.
-                    val fast = if (sn.fastLambda > 0.0) sn.fastLambda / sn.lambda * kotlin.math.exp(-age.toDouble() / sn.fastTauMs) else 0.0
-                    maxOf(0.0, 1.0 - age.toDouble() / NOVELTY_MS) + fast
-                } ?: 0.0
-            } else null,
+            novelty = noveltyTermOf(active, pool, noveltyAge),
             energies = energies,
             seedEnergy = seedEnergy,
             audioAgainst = if (active.audioAgainstPrevious && active.audioWeight != 0.0) { anchor: Int ->
@@ -1500,33 +1389,7 @@ public class SmartRanker(
             extras = QueueExtras(
                 albumKeys = if (active.queueAlbumCap == null) null else pool.map { AlbumCore.of(it.track.rankingAlbum) },
                 seedAlbum = if (active.queueAlbumCap == null) "" else AlbumCore.of(seedKnown.track.rankingAlbum),
-                companion = if (groupsOf.isEmpty()) null else run {
-                    val kt = active.keepTogether
-                    fun shares(id: TrackId): DoubleArray? {
-                        val gs = groupsOf[id] ?: return null
-                        return DoubleArray(pool.size) { i ->
-                            val other = pool[i].track.id
-                            if (other != id && groupsOf[other]?.any { it in gs } == true) 1.0 else 0.0
-                        }
-                    }
-                    val withSeed = shares(request.seed.id)
-                    val cache = HashMap<Int, DoubleArray?>()
-                    val bonus = { anchor: Int, picks: List<Int> ->
-                        val anchorId = when (anchor) {
-                            RankerQueue.SEED -> request.seed.id
-                            RankerQueue.PREFIX -> prefixIds.last()
-                            else -> pool[anchor].track.id
-                        }
-                        val withAnchor = cache.getOrPut(anchor) { shares(anchorId) }
-                        // Bounded: the bonus fades linearly as marked tracks fill the queue's last 10 rows (a top-up's served
-                        // prefix included, so a refill does not restart it), and is gone at kt.share of them.
-                        val recent = (prefixIds + picks.map { pool[it].track.id }).takeLast(10)
-                        val marked = recent.count { groupsOf.containsKey(it) }
-                        val f = if (recent.isEmpty()) 1.0 else maxOf(0.0, 1.0 - marked / (kt.share * 10.0))
-                        DoubleArray(pool.size) { i -> f * (kt.seed * (withSeed?.get(i) ?: 0.0) + kt.prev * (withAnchor?.get(i) ?: 0.0)) }
-                    }
-                    bonus
-                },
+                companion = companionBonusOf(active, groupsOf, request, prefixIds, pool),
                 seedArtistExtra = seedArtistExtra,
             ),
         ) { anchor ->
@@ -1569,7 +1432,249 @@ public class SmartRanker(
             timedOut = timeouts,
             imputeFallbacks = if (imputations != null) imputeFallbacks[0] else -1,
         )
-        // Per-press diagnostics (the phone's smart_press_diag log): how the family, album and language columns filled.
+        return PlanReport(
+            picks, active.name, pool.size, modelPicks.size, picks.size - modelPicks.size, timedOut, imputed, planPicks, coverage,
+            stats = pressStatsOf(pool, seedKnown, albumPrefix, seedRowsSeen), sourceCounts = sourceCountsOf(pool, sources),
+        )
+    }
+
+    // What follows are the parts of [planLocked] that only prepare one value for it. They were written inside it; each
+    // is the same statements in the same order, taken out so that method needs fewer registers: R8 cannot encode a
+    // method that needs more than 255, and the plan stood at 254 (tools/release/check-dex-registers.py).
+
+    /** Fast 3.3 (FULL only): the user's own playlists, each track -> (playlist index, distinct size). */
+    private fun playlistsOf(active: RankerModel, request: PlanRequest): HashMap<TrackId, MutableList<Pair<Int, Int>>> {
+        val playlistsOf = HashMap<TrackId, MutableList<Pair<Int, Int>>>()
+        if (active.playlistBonus != null && request.personal) {
+            for ((p, list) in request.playlists.withIndex()) {
+                val distinct = list.distinct()
+                for (id in distinct) playlistsOf.getOrPut(id) { ArrayList(1) } += p to distinct.size
+            }
+        }
+        return playlistsOf
+    }
+
+    /** "Keep together": each track -> the marked playlists it is in (a playlist of fewer than two tracks relates nothing). */
+    private fun companionGroupsOf(request: PlanRequest): HashMap<TrackId, MutableList<Int>> {
+        val groupsOf = HashMap<TrackId, MutableList<Int>>()
+        for ((g, set) in request.companionGroups.withIndex()) if (set.size >= 2) for (id in set) groupsOf.getOrPut(id) { ArrayList(1) } += g
+        return groupsOf
+    }
+
+    /**
+     * The tracks a plan leaves out as just heard, and the age of those that only lose score.
+     *
+     * Fast track 2 soft novelty: only the hardLast newest of the novelty set stay excluded (ties by id bytes); the
+     * rest join the source and lose λ_n · sd · (1 − age / 24 h) in the decoder.
+     */
+    private fun noveltyExclusion(active: RankerModel, request: PlanRequest): Pair<Set<TrackId>, Map<TrackId, Long>> {
+        var exclude = request.exclude
+        // vc20 / r5: the seed's habitual followers (≥ followMin picks right after it) skip the 24 h exclusion (FULL).
+        (active.followerExemptMin ?: active.personalNudge?.followMin)?.takeIf { request.personal && exclude.isNotEmpty() }?.let { fm ->
+            val keep = request.history.followers(request.seed.id).filter { request.history.followCount(request.seed.id, it) >= fm }.toSet()
+            if (keep.isNotEmpty()) exclude = exclude - keep
+        }
+        // PLAN_NOVELTY (3): a full listen right after the seed, once, is no reason to keep it out of the seed's own queue.
+        if (active.softNovelty?.fullFollowers == true && request.fullFollowers.isNotEmpty()) exclude = exclude - request.fullFollowers
+        var noveltyAge: Map<TrackId, Long> = emptyMap()
+        active.softNovelty?.takeIf { exclude.isNotEmpty() }?.let { sn ->
+            val ages = request.excludeAgeMs
+            val order = exclude.sortedWith(compareBy<TrackId> { ages[it] ?: 0L }.thenComparator { a, b -> SaltedKey.idOrder.compare(a.value, b.value) })
+            val hard = order.take(sn.hardLast).toHashSet()
+            noveltyAge = exclude.filter { it !in hard }.associateWith { ages[it] ?: 0L }
+            exclude = hard
+        }
+        return exclude to noveltyAge
+    }
+
+    /** PLAN_DECODER2 §19 AS: the session's last two plays within 30 min before the press, both on the seed's album key. */
+    private fun albumPrefixOf(seedKnown: Known, request: PlanRequest, cache: Map<TrackId, Known>): Boolean =
+        seedKnown.albumKey.isNotEmpty() && request.recentPlays
+            .filter { (_, ms) -> request.seedMs - HabitSlots.SESSION_GAP_MS <= ms && ms < request.seedMs }
+            .sortedBy { it.second }.takeLast(2)
+            .let { last -> last.size == 2 && last.all { (id, _) -> cache[id]?.albumKey == seedKnown.albumKey } }
+
+    /** PLAN_L1 §2c: Σ_p delta^p over the presses (newest first) whose plan showed the row. */
+    private fun freshnessOf(active: RankerModel, request: PlanRequest, pool: List<Known>): DoubleArray? =
+        active.freshness?.takeIf { it.lambda != 0.0 && request.impressions.isNotEmpty() }?.let { f ->
+            val sets = request.impressions.take(f.presses)
+            // Fast 3: tracks played after being shown take no impression weight (engaged = exempt).
+            val engaged = if (f.engagedExempt) request.engaged else emptySet()
+            DoubleArray(pool.size) { i ->
+                var w = 0.0
+                val id = pool[i].track.id
+                for ((p, shown) in sets.withIndex()) if (id in shown && id !in engaged) w += f.delta.pow(p)
+                w
+            }
+        }
+
+    /** What a diagnosed plan says of its pool before the first hop. */
+    private fun describePool(
+        d: PlanDiagnostics,
+        active: RankerModel,
+        pool: List<Known>,
+        sources: Map<TrackId, String>,
+        ruleOnly: Boolean,
+        wholeLibrary: Boolean,
+    ) {
+        d.model = active.name
+        d.features = active.features + "audio"
+        d.poolSize = pool.size
+        for (k in pool) d.sourceCounts[sources[k.track.id] ?: "whole"] = (d.sourceCounts[sources[k.track.id] ?: "whole"] ?: 0) + 1
+        d.poolHow = when {
+            ruleOnly -> "rule-only"
+            wholeLibrary -> "whole"
+            else -> "retrievers"
+        }
+    }
+
+    /**
+     * PLAN_093: the seed's own artist keeps its run when at least half of the seed's 10 nearest sound neighbours are its
+     * own tracks (rather than handing the slots to whatever the text matches next).
+     */
+    private suspend fun seedArtistExtraOf(
+        active: RankerModel,
+        seedKnown: Known,
+        cache: Map<TrackId, Known>,
+        artistKeyOf: (Known) -> String,
+    ): Int = active.queueArtistCap?.ownExtra?.takeIf { it > 0 }?.let { extra ->
+        val nb = bounded(R1_BUDGET_MS) { runCatching { audio.neighbours(seedKnown.track.id, 10) }.getOrNull() }.orEmpty()
+        val seedKey = artistKeyOf(seedKnown)
+        val own = nb.count { id -> id != seedKnown.track.id && cache[id]?.let(artistKeyOf) == seedKey }
+        if (seedKey.isNotEmpty() && own >= 5) extra else 0
+    } ?: 0
+
+    /** Fast 3.1 holidaySeason: the rows that lose λ (holiday tracks, out of season, the seed not one); null = none. */
+    private fun holidayRowsOf(active: RankerModel, request: PlanRequest, seedKnown: Known, pool: List<Known>): BooleanArray? =
+        active.holidaySeason?.takeIf { !Holidays.inSeason(request.seedMs) && !Holidays.isHoliday(seedKnown.track) }
+            ?.let { BooleanArray(pool.size) { i -> Holidays.isHoliday(pool[i].track) } }
+
+    /** Each continuity head's value per pool row (NaN = unknown) and for the seed; null when the model names none. */
+    private suspend fun continuityHeadsOf(
+        active: RankerModel,
+        seedKnown: Known,
+        pool: List<Known>,
+        rawVectors: Map<TrackId, FloatArray>,
+    ): List<Pair<DoubleArray, Double?>>? = if (active.continuity.isEmpty()) null else active.continuity.map { h ->
+        DoubleArray(pool.size) { i -> headValue(h.name, pool[i].track.id, rawVectors) ?: Double.NaN } to
+            headValue(h.name, seedKnown.track.id, rawVectors)
+    }
+
+    /** The rule penalties per pool row, with the hub terms and the lexicon classes joined to them; null = none. */
+    private fun rulePenaltiesOf(active: RankerModel, seedKnown: Known, pool: List<Known>, hubPen: DoubleArray?): DoubleArray? =
+        (if (active.durationRule == null && active.titleFlags == null) null else RulePenalties.of(
+            active, seedKnown.durationMs, seedKnown.track.title, pool.map { it.durationMs }, pool.map { it.track.title },
+        )).let { rp ->
+            // Cold fix round 2: the hub terms join the rule penalties (reference.py: rule_pen + hub_pen).
+            val hub = hubPen
+            when {
+                hub == null -> rp
+                rp == null -> hub
+                else -> DoubleArray(pool.size) { rp[it] + hub[it] }
+            }
+        }.let { rp ->
+            // Night 2026-10-21: the lexicon classes join the rule penalties.
+            val classes = active.tagClasses
+            if (classes.isEmpty()) rp else {
+                val seedIn = classes.filter { it.matches(seedKnown.track) }.map { it.name }.toSet()
+                val out = rp?.copyOf() ?: DoubleArray(pool.size)
+                for (c in classes) {
+                    if (c.name in seedIn) continue
+                    if (c.seedIn.isNotEmpty() && c.seedIn.none { it in seedIn }) continue
+                    for (i in pool.indices) if (c.matches(pool[i].track)) out[i] += c.lambda
+                }
+                out.takeIf { o -> o.any { it != 0.0 } }
+            }
+        }
+
+    /** Fast 3.3: per anchor, each pool row's bonus for sharing one of the user's playlists with it; null = no term. */
+    private fun playlistBonusOf(
+        playlistsOf: Map<TrackId, List<Pair<Int, Int>>>,
+        request: PlanRequest,
+        prefixIds: List<TrackId>,
+        pool: List<Known>,
+    ): ((anchor: Int) -> DoubleArray?)? = if (playlistsOf.isEmpty()) null else { anchor: Int ->
+        val anchorId = when (anchor) {
+            RankerQueue.SEED -> request.seed.id
+            RankerQueue.PREFIX -> prefixIds.last()
+            else -> pool[anchor].track.id
+        }
+        val anchorLists = playlistsOf[anchorId]?.associate { it }
+        if (anchorLists.isNullOrEmpty()) null else DoubleArray(pool.size) { i ->
+            var best = 0.0
+            for ((p, size) in playlistsOf[pool[i].track.id].orEmpty()) {
+                if (p in anchorLists) best = maxOf(best, 1.0 / kotlin.math.log2(2.0 + size))
+            }
+            best
+        }
+    }
+
+    /** PLAN_DECODER2 v4.6 (FULL only): by the pre-session seed-artist share alone; how the seed started is never read. */
+    private fun noRepeatOf(
+        active: RankerModel,
+        request: PlanRequest,
+        cache: Map<TrackId, Known>,
+        artistKeyOf: (Known) -> String,
+        seedKnown: Known,
+    ): Boolean = active.noRepeat?.let { nr ->
+        request.personal && request.history.preSessionShare(
+            request.seedMs, { id -> cache[id]?.let(artistKeyOf) ?: "" }, artistKeyOf(seedKnown), nr.minPlays,
+        )?.let { it < nr.rho } ?: false
+    } ?: false
+
+    /** Soft novelty: each row's 1 − age / 24 h (0 = not in the soft novelty set); null = no term. */
+    private fun noveltyTermOf(active: RankerModel, pool: List<Known>, noveltyAge: Map<TrackId, Long>): DoubleArray? =
+        if (active.softNovelty != null) DoubleArray(pool.size) { i ->
+            noveltyAge[pool[i].track.id]?.let { age ->
+                val sn = active.softNovelty!!
+                // PLAN_NOVELTY NV3: a fast component holds just-heard tracks back harder than the 24 h line.
+                val fast = if (sn.fastLambda > 0.0) sn.fastLambda / sn.lambda * kotlin.math.exp(-age.toDouble() / sn.fastTauMs) else 0.0
+                maxOf(0.0, 1.0 - age.toDouble() / NOVELTY_MS) + fast
+            } ?: 0.0
+        } else null
+
+    /** "Keep together": per anchor and picks so far, each pool row's bonus for a marked playlist shared with the seed or the anchor. */
+    private fun companionBonusOf(
+        active: RankerModel,
+        groupsOf: Map<TrackId, List<Int>>,
+        request: PlanRequest,
+        prefixIds: List<TrackId>,
+        pool: List<Known>,
+    ): ((anchor: Int, picks: List<Int>) -> DoubleArray)? = if (groupsOf.isEmpty()) null else run {
+        val kt = active.keepTogether
+        fun shares(id: TrackId): DoubleArray? {
+            val gs = groupsOf[id] ?: return null
+            return DoubleArray(pool.size) { i ->
+                val other = pool[i].track.id
+                if (other != id && groupsOf[other]?.any { it in gs } == true) 1.0 else 0.0
+            }
+        }
+        val withSeed = shares(request.seed.id)
+        val cache = HashMap<Int, DoubleArray?>()
+        val bonus = { anchor: Int, picks: List<Int> ->
+            val anchorId = when (anchor) {
+                RankerQueue.SEED -> request.seed.id
+                RankerQueue.PREFIX -> prefixIds.last()
+                else -> pool[anchor].track.id
+            }
+            val withAnchor = cache.getOrPut(anchor) { shares(anchorId) }
+            // Bounded: the bonus fades linearly as marked tracks fill the queue's last 10 rows (a top-up's served
+            // prefix included, so a refill does not restart it), and is gone at kt.share of them.
+            val recent = (prefixIds + picks.map { pool[it].track.id }).takeLast(10)
+            val marked = recent.count { groupsOf.containsKey(it) }
+            val f = if (recent.isEmpty()) 1.0 else maxOf(0.0, 1.0 - marked / (kt.share * 10.0))
+            DoubleArray(pool.size) { i -> f * (kt.seed * (withSeed?.get(i) ?: 0.0) + kt.prev * (withAnchor?.get(i) ?: 0.0)) }
+        }
+        bonus
+    }
+
+    /** Per-press diagnostics (the phone's smart_press_diag log): how the family, album and language columns filled. */
+    private fun pressStatsOf(
+        pool: List<Known>,
+        seedKnown: Known,
+        albumPrefix: Boolean,
+        seedRowsSeen: Array<DoubleArray>?,
+    ): Map<String, Int> {
         val stats = LinkedHashMap<String, Int>()
         stats["poolWithFamily"] = pool.count { it.family != null }
         stats["poolFamilyFromTrack"] = pool.count { it.familyFromTrack }
@@ -1585,12 +1690,14 @@ public class SmartRanker(
                 if (c >= 0) stats["nz_$name"] = rows.count { it.size > c && it[c] != 0.0 }
             }
         }
+        return stats
+    }
+
+    /** How many pool rows each retriever brought ("whole" = the library was the pool). */
+    private fun sourceCountsOf(pool: List<Known>, sources: Map<TrackId, String>): Map<String, Int> {
         val sourceCounts = LinkedHashMap<String, Int>()
         for (k in pool) sourceCounts[sources[k.track.id] ?: "whole"] = (sourceCounts[sources[k.track.id] ?: "whole"] ?: 0) + 1
-        return PlanReport(
-            picks, active.name, pool.size, modelPicks.size, picks.size - modelPicks.size, timedOut, imputed, planPicks, coverage,
-            stats = stats, sourceCounts = sourceCounts,
-        )
+        return sourceCounts
     }
 
     /** Per-library CSLS hub scores (0.9.1 SmartSnapshot.computeHubPenalty), kept until the library or its audio changes. */
