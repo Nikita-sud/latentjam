@@ -15,6 +15,7 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldNameSource
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldSemanticTitle
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -1131,5 +1132,20 @@ class ForYouBuilderTest {
         // alternates instead of the strongest favourite returning every other day.
         assertEquals("1", hero(mapOf("1" to today - 2, "2" to today - 1)))
         assertEquals("2", hero(mapOf("1" to today - 1, "2" to today - 2)))
+    }
+
+    @Test
+    fun aSectionsCardsCountAsShownOnlyWhileTheyAreOnScreen() {
+        // A column 2000 px tall, the lowest 300 of it under the floating player: the visible span ends at 1700.
+        // A section of 600 px whose heading shows at the bottom edge has its cards below the edge.
+        assertFalse(sectionCardsOnScreen(itemOffset = 1650, itemSize = 600, viewportStart = 0, viewportEnd = 1700))
+        // Composed ahead of a scroll, wholly past the edge.
+        assertFalse(sectionCardsOnScreen(itemOffset = 2000, itemSize = 600, viewportStart = 0, viewportEnd = 1700))
+        // Scrolled in: the cards are in view.
+        assertTrue(sectionCardsOnScreen(itemOffset = 1000, itemSize = 600, viewportStart = 0, viewportEnd = 1700))
+        assertTrue(sectionCardsOnScreen(itemOffset = 0, itemSize = 600, viewportStart = 0, viewportEnd = 1700))
+        // Scrolled off the top, only its last strip left.
+        assertFalse(sectionCardsOnScreen(itemOffset = -500, itemSize = 600, viewportStart = 0, viewportEnd = 1700))
+        assertFalse(sectionCardsOnScreen(itemOffset = 100, itemSize = 0, viewportStart = 0, viewportEnd = 1700))
     }
 }
