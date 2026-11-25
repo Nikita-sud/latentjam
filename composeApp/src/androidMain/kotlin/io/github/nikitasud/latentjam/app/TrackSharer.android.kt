@@ -47,7 +47,10 @@ internal actual fun rememberTrackSharer(): (List<TrackDescriptor>) -> Unit {
                     )
                 } catch (failure: RuntimeException) {
                     println("Share: could not hand ${uris.size} tracks to the system: $failure")
-                    Toast.makeText(context, tooMany, Toast.LENGTH_LONG).show()
+                    // Only the refusal for size is "too many": another failure to start the share is not.
+                    val tooLarge = generateSequence<Throwable>(failure) { it.cause }
+                        .any { it is android.os.TransactionTooLargeException }
+                    if (tooLarge) Toast.makeText(context, tooMany, Toast.LENGTH_LONG).show()
                 }
             }
         }
