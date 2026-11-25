@@ -99,4 +99,45 @@ internal class TagRescanCompletionTest {
         assertEquals(1, fixture.reports)
         assertEquals(1L, fixture.coordinator.rescanRevision.value)
     }
+
+    @Test
+    fun aRescanAskedForWithNoSaveRunningReachesTheConsumerAtOnce() = runTest {
+        // A change that is no tag save (a folder marked as an album) asks the screens to read the library again.
+        val coordinator = TagWriteCoordinator(
+            TestTagWriteBackend(TagWriteStrategy.NO_CONSENT),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+        )
+        var seen = 0L
+        backgroundScope.launch { coordinator.rescanRevision.collect { seen = it } }
+        runCurrent()
+        assertEquals(0L, seen)
+        coordinator.requestRescan()
+        runCurrent()
+        assertEquals(1L, seen)
+        coordinator.requestRescan()
+        runCurrent()
+        assertEquals(2L, seen)
+    }
+
+    @Test
+    fun aRescanAskedForDuringASaveWaitsForItToFinish() = runTest {
+        // A reload that sees a written file's new revision before the save's carry-over exists discards its audio
+        // analysis: the same reason the foreground scan waits for a save.
+        val fixture = Fixture(this, slow = false)
+        assertEquals(true, fixture.coordinator.active.value)
+        fixture.coordinator.requestRescan()
+        // The request has run and is waiting: the save is written but not yet handed out.
+        runCurrent()
+        assertEquals(true, fixture.coordinator.active.value)
+        assertEquals(0L, fixture.coordinator.rescanRevision.value)
+        fixture.deliver()
+        runCurrent()
+        assertEquals(false, fixture.coordinator.active.value)
+        // The save's own follow-up reads the library first: the rescan leaves it a moment after the save ends.
+        assertEquals(0L, fixture.coordinator.rescanRevision.value)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(1L, fixture.coordinator.rescanRevision.value)
+    }
 }
