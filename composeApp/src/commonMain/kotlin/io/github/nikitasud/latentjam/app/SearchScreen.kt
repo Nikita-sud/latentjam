@@ -1081,6 +1081,9 @@ internal fun normalizeSearchText(value: String): String = buildString(value.leng
                 append(character)
                 previousSpace = false
             }
+            // A mark the fold kept is part of the letter before it (a kana voicing mark, an Indic vowel sign):
+            // read as a separator it broke the word into single consonants. One with no letter before it is dropped.
+            character.isCombiningMark() -> if (!previousSpace) append(character)
             !previousSpace -> {
                 append(' ')
                 previousSpace = true
@@ -1088,6 +1091,11 @@ internal fun normalizeSearchText(value: String): String = buildString(value.leng
         }
     }
     if (isNotEmpty() && last() == ' ') setLength(length - 1)
+}
+
+private fun Char.isCombiningMark(): Boolean = when (category) {
+    CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK -> true
+    else -> false
 }
 
 private fun searchTokens(value: String): List<String> =

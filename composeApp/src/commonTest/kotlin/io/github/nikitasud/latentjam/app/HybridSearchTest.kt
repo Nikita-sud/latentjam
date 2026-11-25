@@ -492,6 +492,20 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a kana or devanagari title is not confused with a word one mark away`() {
+        val crow = track("crow", "カラス")
+        val glass = track("glass", "ガラス")
+        assertEquals(listOf(glass.id), hybridSearch(listOf(crow, glass), "ガラス", emptyList()).map { it.id })
+        assertEquals(listOf(crow.id), hybridSearch(listOf(crow, glass), "カラス", emptyList()).map { it.id })
+
+        val heart = track("heart", "दिल")
+        val lentils = track("lentils", "दाल")
+        assertEquals(listOf(heart.id), hybridSearch(listOf(lentils, heart), "दिल", emptyList()).map { it.id })
+        // A word stays one word: its vowel signs do not break it into single consonants.
+        assertEquals("दिल से", normalizeSearchText("दिल  से"))
+    }
+
+    @Test
     fun `typographic apostrophes cannot mint orphan tokens`() {
         // "Can\u2019t Stop" used to tokenize to [can, t, stop]; the orphan "t" then claimed
         // kinship with every query starting with t.

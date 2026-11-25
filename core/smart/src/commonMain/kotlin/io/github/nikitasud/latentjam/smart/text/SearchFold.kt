@@ -17,7 +17,7 @@ package io.github.nikitasud.latentjam.smart.text
  *    `Гурцкая`). A fixed romanization table bridges it — the single biggest recall gain measured for
  *    this library, and one embeddings cannot cross at all.
  *
- * Non-Latin, non-Cyrillic scripts pass through untouched: Japanese kana/kanji have no romanization
+ * Non-Latin, non-Cyrillic scripts pass through untouched (their marks too, see [isAccent]): Japanese kana/kanji have no romanization
  * here, so a romaji query still won't reach `初音ミク` — a separate kana romanizer is out of scope.
  *
  * The NFD seam ([nfdNormalize]) decomposes `й` to `и` + combining breve exactly as the reference's
@@ -34,7 +34,7 @@ public object SearchFold {
         val decomposed = nfdNormalize(lowered)
         val stripped = StringBuilder(decomposed.length)
         for (ch in decomposed) {
-            if (isNonSpacingMark(ch.code)) continue
+            if (isAccent(ch.code)) continue
             if (isAsciiPunctuation(ch)) continue
             stripped.append(ch)
         }
@@ -56,6 +56,24 @@ public object SearchFold {
      */
     private fun collapsePh(value: String): String =
         if (value.contains("ph")) value.replace("ph", "f") else value
+
+    /**
+     * A combining mark that only decorates its letter: the accents of Latin, Greek and Cyrillic, Hebrew points,
+     * Arabic vowel marks, and variation selectors. Marks elsewhere are letters of their script and stay: the kana
+     * voicing marks NFD splits off (ガ is カ + U+3099; dropped, "glass" read "crow") and the vowel signs and viramas
+     * of the Indic scripts and Thai, without which a word is its bare consonants.
+     */
+    private fun isAccent(codePoint: Int): Boolean =
+        isNonSpacingMark(codePoint) && ACCENT_BLOCKS.any { codePoint in it }
+
+    private val ACCENT_BLOCKS = listOf(
+        0x0300..0x036F, // Combining Diacritical Marks
+        0x0483..0x0489, // Cyrillic
+        0x0591..0x05C7, // Hebrew
+        0x0610..0x061A, 0x064B..0x065F, 0x0670..0x0670, 0x06D6..0x06ED, // Arabic
+        0x1AB0..0x1AFF, 0x1DC0..0x1DFF, 0x20D0..0x20FF, // Combining Diacritical Marks Extended, Supplement, for Symbols
+        0xFE00..0xFE0F, 0xFE20..0xFE2F, // Variation Selectors, Combining Half Marks
+    )
 
     /** ASCII punctuation, matching the reference's `\p{Punct}` (POSIX/ASCII) strip. */
     private fun isAsciiPunctuation(ch: Char): Boolean =
