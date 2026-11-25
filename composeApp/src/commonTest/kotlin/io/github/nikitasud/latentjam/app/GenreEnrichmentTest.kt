@@ -423,6 +423,175 @@ internal class GenreEnrichmentTest {
         assertNull(TrackDescriptor(TrackId("plain")).rankingAlbum)
     }
 
+    /** [inFolder]'s folder as a mark names it. */
+    private val tamilFolder = AlbumFolders.keyOf(inFolder.storageVolume, inFolder.folderPath)
+
+    @Test
+    fun aFolderMarkedAsAnAlbumIsOneAgain() = runTest {
+        // 0.9.7: a folder that is one album of untagged files. Its songs keep the folder's name as their album and
+        // fall back to the album's cover as a song that names its album does; the mark is read at every pass, and no
+        // file is read for it.
+        val settings = MemorySettings()
+        var marked = emptySet<String>()
+        var reads = 0
+        val second = inFolder.copy(id = TrackId("second"), title = "Second")
+        val scan = listOf(inFolder, second)
+        val enrichment = GenreEnrichment(settings, ownCover = stripped, folderAlbums = true, albumFolders = { marked }) {
+            reads++
+            EmbeddedTagFacts()
+        }
+        enrichment.backfill(scan)
+        val unmarked = enrichment.apply(scan)
+        assertEquals(listOf(null, null), unmarked.map { it.album })
+        assertEquals(listOf("song-cover", "song-cover"), unmarked.map { it.artworkUri })
+        assertTrue(LibraryCatalog.build(unmarked).albums.isEmpty())
+
+        marked = setOf(tamilFolder)
+        val shown = enrichment.apply(scan)
+        // The scan's own descriptors: nothing about them is changed at all.
+        assertEquals(scan, shown)
+        assertTrue(shown.indices.all { shown[it] === scan[it] })
+        val album = LibraryCatalog.build(shown).albums.single()
+        assertEquals("TAMIL", album.title)
+        assertEquals(2, album.tracks.size)
+        assertEquals("song-cover+album", album.artworkUri)
+        assertFalse(enrichment.backfill(shown))
+
+        marked = emptySet()
+        assertEquals(unmarked, enrichment.apply(scan))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun aMarkIsForItsOwnFolderOnly() = runTest {
+        // A mixed "Download" beside it, a folder of the same name on a card, a folder inside the marked one and
+        // the folder above it all stay as 0.9.6 shows them.
+        fun file(id: String, folder: String, volume: String? = null) = inFolder.copy(
+            id = TrackId(id),
+            album = folder.substringAfterLast('/'),
+            folderPath = folder,
+            storageVolume = volume,
+        )
+        val scan = listOf(
+            file("album", "Music/Live", "external_primary"),
+            file("download", "Download", "external_primary"),
+            file("card", "Music/Live", "1a2b-3c4d"),
+            file("inside", "Music/Live/Bonus", "external_primary"),
+            file("above", "Music", "external_primary"),
+        )
+        val enrichment = GenreEnrichment(
+            MemorySettings(),
+            ownCover = stripped,
+            folderAlbums = true,
+            albumFolders = { setOf("external_primary:Music/Live") },
+        ) { EmbeddedTagFacts() }
+        enrichment.backfill(scan)
+        val shown = enrichment.apply(scan)
+        assertEquals(listOf("Live", null, null, null, null), shown.map { it.album })
+        assertEquals(
+            listOf("song-cover+album", "song-cover", "song-cover", "song-cover", "song-cover"),
+            shown.map { it.artworkUri },
+        )
+        assertEquals(listOf("Live"), LibraryCatalog.build(shown).albums.map { it.title })
+    }
+
+    @Test
+    fun aMarkLeavesFilesThatNameTheirAlbumAsTheyAre() = runTest {
+        // Only a file that names no album is the mark's business: a tagged one in the same folder keeps its album.
+        val tagged = inFolder.copy(id = TrackId("tagged"), album = "Kaadhal")
+        val scan = listOf(inFolder, tagged)
+        val enrichment = GenreEnrichment(MemorySettings(), ownCover = stripped, folderAlbums = true, albumFolders = { setOf(tamilFolder) }) {
+            if (it.id.value == "tagged") EmbeddedTagFacts(album = "Kaadhal") else EmbeddedTagFacts()
+        }
+        enrichment.backfill(scan)
+        assertEquals(listOf("TAMIL", "Kaadhal"), enrichment.apply(scan).map { it.album })
+    }
+
+    @Test
+    fun aSavedTagInAMarkedFolderKeepsTheFolderAsTheAlbum() = runTest {
+        // The line is of the old revision and says "names no album": in a marked folder that takes nothing away
+        // while the file waits to be read again, and nothing once it was.
+        val settings = MemorySettings()
+        var marked = setOf(tamilFolder)
+        val enrichment = GenreEnrichment(settings, ownCover = stripped, folderAlbums = true, albumFolders = { marked }) { EmbeddedTagFacts() }
+        enrichment.backfill(listOf(inFolder))
+        val saved = inFolder.copy(title = "A new title", sourceRevision = "revision|2")
+        val waiting = enrichment.apply(listOf(saved))
+        assertTrue(waiting.single() === saved)
+        assertFalse(enrichment.backfill(waiting))
+        assertEquals(listOf(saved), enrichment.apply(listOf(saved)))
+        // Unmarked, the same line holds the folder back as in 0.9.6.
+        marked = emptySet()
+        assertEquals(listOf(saved.copy(album = null, scannerAlbum = "TAMIL", artworkUri = "song-cover")), enrichment.apply(listOf(saved)))
+    }
+
+    @Test
+    fun aMarkChangesNothingSmartRanksWith() = runTest {
+        // Owner's limit: SMART's inputs stay as they are. Marked or not, the album it ranks with is the scanner's,
+        // and a marked folder's song is the scan's descriptor itself.
+        var marked = emptySet<String>()
+        val enrichment = GenreEnrichment(MemorySettings(), ownCover = stripped, folderAlbums = true, albumFolders = { marked }) { EmbeddedTagFacts() }
+        enrichment.backfill(listOf(inFolder))
+        val unmarked = enrichment.apply(listOf(inFolder)).single()
+        marked = setOf(tamilFolder)
+        val inAlbum = enrichment.apply(listOf(inFolder)).single()
+
+        assertEquals("TAMIL", unmarked.rankingAlbum)
+        assertEquals("TAMIL", inAlbum.rankingAlbum)
+        assertNull(inAlbum.scannerAlbum)
+        assertTrue(inAlbum === inFolder)
+        // Nothing but the album shown and the cover differs between the two.
+        assertEquals(inAlbum, unmarked.copy(album = unmarked.rankingAlbum, scannerAlbum = null, artworkUri = inFolder.artworkUri))
+    }
+
+    @Test
+    fun whereTheScannerNamesNoAlbumAfterAFolderAMarkGivesNone() = runTest {
+        // iOS: a folder never was an album there, so 0.9.6 took nothing away and a mark has nothing to give back.
+        // Naming one after the folder would change the album SMART ranks with.
+        val imported = track.copy(folderPath = "Imported/Live", artworkUri = "own-cover")
+        var asked = 0
+        val enrichment = GenreEnrichment(
+            MemorySettings(),
+            ownCover = { uri, _ -> uri },
+            folderAlbums = false,
+            albumFolders = { asked++; setOf(AlbumFolders.keyOf(null, "Imported/Live")) },
+        ) { EmbeddedTagFacts() }
+        enrichment.backfill(listOf(imported))
+        val shown = enrichment.apply(listOf(imported)).single()
+        assertTrue(shown === imported)
+        assertNull(shown.album)
+        assertNull(shown.rankingAlbum)
+        // The marks are not even read there: a set restored from an Android backup has no say.
+        assertEquals(0, asked)
+        // Nor does a mark change which cover such a song is given: it is treated as any file that names no album.
+        val stripping = GenreEnrichment(
+            MemorySettings(),
+            ownCover = stripped,
+            folderAlbums = false,
+            albumFolders = { setOf(tamilFolder) },
+        ) { EmbeddedTagFacts() }
+        stripping.backfill(listOf(inFolder))
+        assertEquals(listOf(inFolder.copy(artworkUri = "song-cover")), stripping.apply(listOf(inFolder)))
+    }
+
+    @Test
+    fun theMarksAreTheOnesTheSettingsHold() = runTest {
+        // The app builds the enrichment from its settings alone, in four places: a mark stored there is the mark
+        // applied, at the next pass, with nothing handed over.
+        val marks = MutableStateFlow(emptySet<String>())
+        val settings = object : AppSettings by MemorySettings() {
+            override val albumFolders = marks
+            override fun setAlbumFolders(folders: Set<String>) { marks.value = folders }
+        }
+        val enrichment = GenreEnrichment(settings, ownCover = stripped, folderAlbums = true) { EmbeddedTagFacts() }
+        enrichment.backfill(listOf(inFolder))
+        assertNull(enrichment.apply(listOf(inFolder)).single().album)
+        settings.setAlbumFolders(setOf(tamilFolder))
+        assertEquals(listOf(inFolder), enrichment.apply(listOf(inFolder)))
+        settings.setAlbumFolders(emptySet())
+        assertNull(enrichment.apply(listOf(inFolder)).single().album)
+    }
+
     @Test
     fun whereTheScannerNamesNoAlbumAfterAFolderTheAlbumIsTheFiles() = runTest {
         // iOS: an album comes from the file or the Music library, whatever the folder is called.

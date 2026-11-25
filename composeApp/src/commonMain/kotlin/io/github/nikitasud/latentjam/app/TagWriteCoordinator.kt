@@ -18,8 +18,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -237,6 +240,26 @@ internal class TagWriteCoordinator<C>(
     /** True while any request is queued or running: an open journal record then may be a save in flight. */
     private val mutableActive = MutableStateFlow(saved.isNotEmpty())
     val active = mutableActive.asStateFlow()
+
+    /**
+     * Asks whoever shows the library to read it again ([rescanRevision]), as a late scan does, for a change that is
+     * no tag save: a folder marked as an album changes what the library says of the songs in it. Not while a save
+     * is queued or running, for the foreground scan's reason: a reload that sees a written file's new revision
+     * before the save's carry-over exists discards that file's audio analysis.
+     *
+     * A request that had to wait for a save also leaves that save's follow-up [RESCAN_AFTER_SAVE_MS] to read the
+     * library as it was: the report of a save nobody was listening for is taken up a recomposition after the save
+     * ends, not by the call that ends it. That is time enough in practice, not a guarantee.
+     */
+    fun requestRescan() {
+        scope.launch {
+            if (active.value) {
+                active.first { !it }
+                delay(RESCAN_AFTER_SAVE_MS)
+            }
+            mutableRescanRevision.update { it + 1L }
+        }
+    }
 
     private val mutableCouldNotFinish = MutableStateFlow<Set<String>>(emptySet())
 
@@ -953,6 +976,9 @@ internal class TagWriteCoordinator<C>(
          * the coordinator's scope: see `complete()`.
          */
         const val RESCAN_GRACE_MS = 1_500L
+
+        /** How long a rescan asked for during a save waits after it, for the save's own follow-up ([requestRescan]). */
+        const val RESCAN_AFTER_SAVE_MS = 2_000L
 
         val WAITING = setOf(TagWriteStage.WAIT_PERMISSION, TagWriteStage.WAIT_FILE, TagWriteStage.WAIT_BATCH)
         val OFFERING = setOf(TagWriteStage.OFFER_PERMISSION, TagWriteStage.OFFER_FILE, TagWriteStage.OFFER_BATCH)
