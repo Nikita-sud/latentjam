@@ -3235,6 +3235,9 @@ private fun BackupSettings(
                         LocalBackupRestoreMessage.INVALID -> invalidMessage
                     }
                     val notKept = outcome.duplicateDecisionsNotKept
+                    // The flag goes down before the message comes up (see showAfterBusy): showSnackbar returns only
+                    // when the message has left, and until then the progress bar ran over a finished restore.
+                    busy = false
                     snackbarHostState.showSnackbar(
                         if (notKept == 0) {
                             message
@@ -3249,6 +3252,7 @@ private fun BackupSettings(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
+                    busy = false
                     snackbarHostState.showSnackbar(failedMessage)
                 } finally {
                     busy = false
@@ -3499,7 +3503,9 @@ private fun PrivacySettings(
         } catch (failure: Throwable) {
             Result.failure(failure)
         }
-        if (result.isFailure) snackbarHostState.showSnackbar(settingSaveFailed)
+        // Launched, not awaited: the callers lower their busy flag when this returns, and a message that is
+        // waited for keeps the switch disabled until it has left the screen.
+        if (result.isFailure) scope.launch { snackbarHostState.showSnackbar(settingSaveFailed) }
         return result.isSuccess
     }
 
@@ -3509,7 +3515,7 @@ private fun PrivacySettings(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
-        snackbarHostState.showSnackbar(dataClearFailed)
+        scope.launch { snackbarHostState.showSnackbar(dataClearFailed) }
         false
     }
 
