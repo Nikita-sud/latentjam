@@ -218,6 +218,16 @@ public class PlaybackService : MediaLibraryService() {
                 source = controllerInfo.packageName,
                 what = "key=${keyEvent?.keyCode} action=${keyEvent?.action}",
             )
+            val player = session.player
+            if (keyEvent != null && toggleKeyMeansPlay(
+                    keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount,
+                    player.playWhenReady, player.playbackState, AndroidTransportFade.pausePending.value,
+                )
+            ) {
+                // What the Play button does: the ended queue's last track starts again, a stopped player prepares.
+                androidx.media3.common.util.Util.handlePlayButtonAction(player)
+                return true
+            }
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 

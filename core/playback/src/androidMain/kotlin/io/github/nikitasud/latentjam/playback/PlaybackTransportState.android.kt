@@ -15,6 +15,24 @@ internal fun showPauseButton(
     (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
 /**
+ * Whether a play/pause toggle key (a headset's button, a Bluetooth remote, the notification's button before
+ * Android 13) has to be acted on as Play here. Media3 decides a toggle from `playWhenReady` alone. A player whose
+ * queue ended, or that a controller stopped, keeps that intent while nothing plays and the button shows Play
+ * ([showPauseButton]): the toggle then paused it, so the first press did nothing and only the second played.
+ * Only that case; everything else is Media3's.
+ */
+internal fun toggleKeyMeansPlay(
+    keyCode: Int,
+    action: Int,
+    repeatCount: Int,
+    playWhenReady: Boolean,
+    playbackState: Int,
+    pausePending: Boolean,
+): Boolean = (keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == android.view.KeyEvent.KEYCODE_HEADSETHOOK) &&
+    action == android.view.KeyEvent.ACTION_DOWN && repeatCount == 0 &&
+    playWhenReady && !showPauseButton(playWhenReady, playbackState, pausePending)
+
+/**
  * Whether a change of the transport's intent is the player stopping by itself at the end of the row it played
  * (`pauseAtEndOfMediaItems`, set while the sleep timer waits for the end of the track): see
  * [NowPlaying.pausedAtItemEnd]. Any other pause, and any play, is not.
