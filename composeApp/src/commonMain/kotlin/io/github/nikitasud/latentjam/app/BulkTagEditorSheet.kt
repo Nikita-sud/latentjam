@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,9 +121,20 @@ private val BulkResultSaver = Saver<BulkResult?, List<String>>(
  * [onSaved] runs after any save that wrote at least one file, with the tracks the save was for. A
  * save that wrote every file closes the sheet; any other result stays on screen, file by file.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BulkTagEditorSheet(
+    tracks: List<TrackDescriptor>,
+    scope: BulkEditScope,
+    onSaved: (List<TrackDescriptor>, TagSaveResult) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // Everything the sheet saves is saved inside this key ([savedEditKey]), so it comes back only to these tracks.
+    key(savedEditKey("bulk", tracks.map { it.id })) { BulkTagEditorSheetContent(tracks, scope, onSaved, onDismiss) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BulkTagEditorSheetContent(
     tracks: List<TrackDescriptor>,
     scope: BulkEditScope,
     onSaved: (List<TrackDescriptor>, TagSaveResult) -> Unit,
@@ -146,10 +158,8 @@ internal fun BulkTagEditorSheet(
     val baseline = remember(targets) { targets?.let { BulkBaseline.of(it.editable.map { (_, snapshot) -> snapshot }) } }
     val editable = remember(targets) { targets?.editable?.map { it.first }.orEmpty() }
 
-    // Saved under the selection itself ([savedEditKey]): what was typed for other files stays theirs.
-    val editKey = remember(trackIds) { savedEditKey("bulk", trackIds) }
-    var form by rememberSaveable(trackIds, stateSaver = BulkFormSaver, key = "$editKey:form") { mutableStateOf(BulkTagForm()) }
-    var result by rememberSaveable(trackIds, stateSaver = BulkResultSaver, key = "$editKey:result") { mutableStateOf(null) }
+    var form by rememberSaveable(trackIds, stateSaver = BulkFormSaver) { mutableStateOf(BulkTagForm()) }
+    var result by rememberSaveable(trackIds, stateSaver = BulkResultSaver) { mutableStateOf(null) }
     var failure by remember(trackIds) { mutableStateOf<TagProblem?>(null) }
 
     // On the app's scope: the sheet's own is cancelled as it leaves, which would keep the file.
@@ -157,7 +167,7 @@ internal fun BulkTagEditorSheet(
         (form.cover as? CoverChoice.Replace)?.let { AppGraph.appScope.launch { deleteTagCover(it.reference) } }
     }
 
-    val saver = rememberTagSaver(stateKey = editKey) { finished ->
+    val saver = rememberTagSaver { finished ->
         // The user closed the system's permission dialog. They know they did.
         if (finished.cancelled) return@rememberTagSaver
         if (finished.lost) {
