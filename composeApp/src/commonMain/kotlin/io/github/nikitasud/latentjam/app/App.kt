@@ -1484,7 +1484,8 @@ private fun AppShell(
                 }
             // A choice may still be sorting in the background: selected tracks follow the
             // order visible on screen, just like tapping a row, until that snapshot is replaced.
-            selectedInOrder(groupOrderedSource ?: songsBrowse?.displayOrder.orEmpty(), selectedTrackIds)
+            val songsOrder = songsBrowse?.displayOrder.orEmpty()
+            selectedInOrder(groupOrderedSource ?: songsOrder, selectedTrackIds, rest = songsOrder)
         }
         LaunchedEffect(catalog) {
             updateTrackSelection(selectedTrackIds.intersect(tracksById.keys))

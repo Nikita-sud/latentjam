@@ -109,6 +109,24 @@ internal class TagEditRefreshTest {
     }
 
     @Test
+    fun aSelectionKeepsTheTracksItsPagesOrderDoesNotHold() {
+        // Selected in Search with the Albums tab behind it: a track that names no album is in no album, so the
+        // albums' order does not hold it. The bar said "2 selected" and every action took one.
+        val onAlbum = track("1", "A")
+        val loose = track("2", "A").copy(album = null)
+        val another = track("3", "A").copy(album = null)
+        val albums = listOf(onAlbum)
+        val songs = listOf(another, loose, onAlbum)
+        assertEquals(
+            listOf(onAlbum.id, loose.id),
+            selectedInOrder(albums, setOf(loose.id, onAlbum.id), rest = songs).map { it.id },
+        )
+        // Nothing is added twice, and a selection the page holds whole is the page's order alone.
+        assertEquals(listOf(onAlbum.id), selectedInOrder(albums, setOf(onAlbum.id), rest = songs).map { it.id })
+        assertEquals(listOf(loose.id), selectedInOrder(emptyList(), setOf(loose.id), rest = songs).map { it.id })
+    }
+
+    @Test
     fun filesUnderRepairAreLeftOut() {
         val tracks = listOf(track("1", "A"), track("2", "A"))
         assertEquals(listOf("1"), withoutFilesUnderRepair(tracks, setOf("k2")) { it.audioUri }.map { it.id.value })
