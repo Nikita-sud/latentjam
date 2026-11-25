@@ -1861,11 +1861,25 @@ internal class IosPlaybackController(
             pauseFading = transportFade.pausePending,
             outputRunning = !fileBackend || audioEngine.running,
             overlapSounding = overlap?.started == true && audioEngine.overlapping,
+            // Only the file player can take up a remembered end; a Music-library row moves on as before.
+            holdAtEnd = finishingTrack && fileBackend,
         )
         if (meaning == ItemEnd.IGNORE) return
+        val heldAtEnd = meaning == ItemEnd.REMEMBER && playing && finishingTrack && fileBackend && audioEngine.running
         // The row has played out. Until playback has moved on from it (another item is then current), a Play must
         // not start it over: see [playActiveBackend]. Only the file player can replay an end.
         if (fileBackend) endedItemGeneration = itemGeneration
+        if (heldAtEnd) {
+            // The sleep timer's end of track: playback stops on the row that played out, which stays current and
+            // remembered as ended, so the next Play moves on to the next track from its start.
+            pauseActiveBackend()
+            playing = false
+            deactivateAudioSession()
+            updateTicker()
+            invalidateNowPlayingInfo()
+            pushState()
+            return
+        }
         if (meaning == ItemEnd.REMEMBER) return
         // Repeat-one restarts the same track, which a waiting change still means.
         if (changeFades.pending && repeat != RepeatMode.ONE) autoAdvancedDuringChange = true
@@ -2593,6 +2607,9 @@ internal class IosPlaybackController(
             smartContinuationIds = continuationSnapshot.get(queue, smartContinuationIds),
             smartPlanPositions = planPositionSnapshot.get(queue, smartPlanPositions),
             playbackStart = startLedger.current,
+            // The row played out and nothing moved on from it: what the sleep timer reads as the end of the track.
+            pausedAtItemEnd = !playing && endedItemGeneration != NO_ENDED_ITEM &&
+                endedItemGeneration == playbackItemGeneration,
         )
         publishNowPlayingInfo(track)
     }

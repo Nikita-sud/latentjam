@@ -98,6 +98,30 @@ class SegmentCompletionTest {
     }
 
     @Test
+    fun `a track held to its end is remembered as ended instead of moving on`() {
+        // The sleep timer's end of track: the row plays out with playback still meant, and stops there.
+        assertEquals(
+            ItemEnd.REMEMBER,
+            itemEnd(currentItem = true, playing = true, pauseFading = false, outputRunning = true, overlapSounding = false, holdAtEnd = true),
+        )
+        // Not held, it moves on as ever; and the hold says nothing about a row no longer at the playhead.
+        assertEquals(
+            ItemEnd.ADVANCE,
+            itemEnd(currentItem = true, playing = true, pauseFading = false, outputRunning = true, overlapSounding = false, holdAtEnd = false),
+        )
+        assertEquals(
+            ItemEnd.IGNORE,
+            itemEnd(currentItem = false, playing = true, pauseFading = false, outputRunning = true, overlapSounding = false, holdAtEnd = true),
+        )
+    }
+
+    @Test
+    fun `a Next with nothing ahead changes nothing and an end with nothing ahead stops`() {
+        assertEquals(false, stopsWithNothingAhead(StartCause.SKIP_NEXT))
+        assertEquals(true, stopsWithNothingAhead(StartCause.AUTO_ADVANCE))
+    }
+
+    @Test
     fun `a Play on a row remembered as ended moves on when there is something to move on to`() {
         assertTrue(playsOutRememberedEnd(endRemembered = true, repeatOne = false, smart = false, rowsAhead = 1))
         assertTrue(playsOutRememberedEnd(endRemembered = true, repeatOne = true, smart = false, rowsAhead = 0))
