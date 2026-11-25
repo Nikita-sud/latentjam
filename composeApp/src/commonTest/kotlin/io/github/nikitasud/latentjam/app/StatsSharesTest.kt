@@ -35,4 +35,17 @@ internal class StatsSharesTest {
         assertEquals(Triple(100, 0, 0), listeningShares(1f, 0f))
         assertEquals(Triple(0, 100, 0), listeningShares(0f, 0f))
     }
+
+    @Test
+    fun partsOfAWholeAddUpToAHundred() {
+        // The four parts of the day under "When you listen": rounded each by itself they read 33 33 33 0, or 102.
+        assertEquals(listOf(34, 33, 33, 0), wholePercents(listOf(1L, 1L, 1L, 0L)))
+        assertEquals(listOf(12, 12, 38, 38), wholePercents(listOf(125L, 125L, 375L, 375L)))
+        assertEquals(listOf(100, 0, 0, 0), wholePercents(listOf(7L, 0L, 0L, 0L)))
+        assertEquals(listOf(25, 25, 25, 25), wholePercents(listOf(9L, 9L, 9L, 9L)))
+        assertEquals(listOf(0, 0, 0, 0), wholePercents(listOf(0L, 0L, 0L, 0L)))
+        for (parts in listOf(listOf(1L, 2L, 3L, 5L), listOf(999L, 1L, 1L, 1L), listOf(3L, 3L, 3L, 1L))) {
+            assertEquals(100, wholePercents(parts).sum())
+        }
+    }
 }

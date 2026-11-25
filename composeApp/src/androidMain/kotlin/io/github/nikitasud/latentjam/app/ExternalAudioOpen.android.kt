@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.app
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.MediaStore
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -102,7 +103,8 @@ internal suspend fun resolveExternalAudio(
     visibleTracks: List<TrackDescriptor>,
     library: MusicLibrary,
 ): TrackDescriptor? = withContext(Dispatchers.IO) {
-    val target = externalAudioTarget(source) ?: return@withContext null
+    // Uids are handed out in ranges of 100,000 per Android user.
+    val target = externalAudioTarget(source, userId = Process.myUid() / 100_000) ?: return@withContext null
     var track = matchExternalAudio(target, visibleTracks)
     if (track == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && target.scheme == "content") {
         // The platform can translate document aliases to a MediaStore row; a provider failure

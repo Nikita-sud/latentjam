@@ -15,6 +15,7 @@ import io.github.nikitasud.latentjam.library.PlaylistStore
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
@@ -327,5 +328,99 @@ internal class DuplicateMergeActionTest {
         // The first group's listens moved; the second group's merge was refused and its copy keeps its own.
         assertEquals(1, announced)
         assertEquals(listOf("1", "4"), history.allEvents().map { it.trackId.value })
+    }
+
+    @Test
+    fun everyCopyWhoseReferencesMovedIsRememberedWithItsSurvivor() = runTest {
+        val first = selection(track("1"), track("2"))
+        val second = selection(track("3"), track("4"))
+        val events = mutableListOf<String>()
+        val remembered = mutableListOf<Pair<TrackId, TrackId>>()
+        performDuplicateMerge(
+            listOf(first, second), false, DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), historyOf(),
+            onHideTracks = { events += "hide" },
+            onDeleteTracks = { error("must not delete") },
+            onDataChanged = { events += "publish" },
+            onCopiesMerged = {
+                remembered += it
+                events += "remember"
+            },
+        )
+        assertEquals(listOf(TrackId("2") to TrackId("1"), TrackId("4") to TrackId("3")), remembered)
+        // After the copies are hidden: a library read before that still shows them, and a shown copy is itself.
+        assertEquals(listOf("hide", "remember", "publish"), events)
+    }
+
+    @Test
+    fun copiesMergedBeforeALaterGroupFailedAreStillRemembered() = runTest {
+        val backing = DefaultFavorites(FavoritesMemory()).apply { replace(listOf(TrackId("4"))) }
+        val favorites = object : Favorites by backing {
+            override suspend fun replaceIfUnchanged(expected: List<TrackId>, replacement: List<TrackId>) = false
+        }
+        val remembered = mutableListOf<Pair<TrackId, TrackId>>()
+        assertFailsWith<IllegalStateException> {
+            performDuplicateMerge(
+                listOf(selection(track("1"), track("2")), selection(track("3"), track("4"))), false,
+                DefaultPlaylists(PlaylistMemory()), favorites, historyOf(listen("2", 200)),
+                onHideTracks = { error("must keep files on conflict") },
+                onDeleteTracks = { error("must not delete") },
+                onDataChanged = {},
+                onCopiesMerged = { remembered += it },
+            )
+        }
+        // The first group's references moved; the second group's merge was refused, and its copy is no merged one.
+        assertEquals(listOf(TrackId("2") to TrackId("1")), remembered)
+    }
+
+    @Test
+    fun aDeletedCopyIsRememberedBeforeItsFileGoes() = runTest {
+        val events = mutableListOf<String>()
+        performDuplicateMerge(
+            listOf(selection(track("1"), track("2"))), true,
+            DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), historyOf(),
+            onHideTracks = { error("deletion must not hide files") },
+            onDeleteTracks = { events += "delete" },
+            onDataChanged = { events += "publish" },
+            onCopiesMerged = { events += "remember ${it.single().first.value} as ${it.single().second.value}" },
+        )
+        assertEquals(listOf("remember 2 as 1", "publish", "delete"), events)
+    }
+
+    @Test
+    fun listensMovedByAMergeCancelledDuringTheWriteAreStillAnnounced() = runTest {
+        // The listener leaves the page while the log is rewritten: the write finishes, then the cancellation is
+        // reported, and the count of what moved never comes back.
+        val writing = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<Unit>()
+        val store = object : HistoryStore {
+            val lines = mutableListOf<String>()
+            override suspend fun append(line: String) { lines += line }
+            override suspend fun readAll(): List<String> = lines.toList()
+            override suspend fun replaceAll(lines: List<String>) {
+                writing.complete(Unit)
+                finishWrite.await()
+                this.lines.clear()
+                this.lines += lines
+            }
+            override suspend fun clear() { lines.clear() }
+        }
+        val history = DefaultListeningHistory(store).apply { record(listen("2", 200)) }
+        var announced = 0
+        val merge = launch {
+            performDuplicateMerge(
+                listOf(selection(track("1"), track("2"))), false,
+                DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), history,
+                onHideTracks = { error("a cancelled merge hides nothing") },
+                onDeleteTracks = { error("must not delete") },
+                onDataChanged = {},
+                onListensMoved = { announced++ },
+            )
+        }
+        writing.await()
+        merge.cancel()
+        finishWrite.complete(Unit)
+        merge.join()
+        assertEquals(listOf("1"), history.allEvents().map { it.trackId.value })
+        assertEquals(1, announced)
     }
 }

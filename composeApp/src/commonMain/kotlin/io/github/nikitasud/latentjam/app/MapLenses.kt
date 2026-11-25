@@ -11,6 +11,9 @@ import kotlin.math.pow
 /** Which fact the Map is currently painting. */
 enum class MapLens { WORLDS, PLAYS, NEVER_PLAYED, SKIPS }
 
+/** Whether the "Show on the Map" request numbered [request] is still to be acted on; [applied] is the last that was. */
+internal fun mapFocusPending(request: Int, applied: Int): Boolean = request != applied
+
 /** One track's position and listening signal, everything a dot needs and nothing more. */
 data class MapDot(
     val trackId: TrackId,
@@ -20,6 +23,8 @@ data class MapDot(
     val region: Int,
     val plays: Int,
     val skipRate: Float,
+    /** The starts that were not skipped: what the Plays lens shades by, against the most of any track. */
+    val listens: Int = plays,
 ) {
     val claimed: Boolean get() = region != NO_REGION
 
@@ -108,11 +113,11 @@ object MapLenses {
         maxPlays: Int,
     ): MapInk = when (lens) {
         MapLens.WORLDS -> if (dot.region == selectedRegion) MapInk.Accent else MapInk.Neutral
-        MapLens.PLAYS -> if (dot.plays <= 0) {
+        MapLens.PLAYS -> if (dot.listens <= 0) {
             MapInk.Neutral
         } else {
             // Compressed so the long tail of once-played tracks still separates from the top.
-            val fraction = (dot.plays.toFloat() / maxOf(maxPlays, 1)).coerceIn(0f, 1f)
+            val fraction = (dot.listens.toFloat() / maxOf(maxPlays, 1)).coerceIn(0f, 1f)
             rampInks[step(fraction.pow(0.4f))]
         }
         MapLens.NEVER_PLAYED -> if (dot.plays <= 0) MapInk.Accent else MapInk.Neutral
@@ -152,7 +157,8 @@ object MapLenses {
         val plays = listening.regions.sumOf { it.plays }
         return buildList {
             add(MapLens.WORLDS)
-            if (plays >= minEvents) add(MapLens.PLAYS)
+            // Enough starts, and at least one of them heard: starts that were all skipped leave nothing to shade by.
+            if (plays >= minEvents && listening.maxPlays > 0) add(MapLens.PLAYS)
             if (plays > 0 && listening.neverPlayed > 0) add(MapLens.NEVER_PLAYED)
             if (plays >= minEvents && listening.skippiestRegion != null) add(MapLens.SKIPS)
         }

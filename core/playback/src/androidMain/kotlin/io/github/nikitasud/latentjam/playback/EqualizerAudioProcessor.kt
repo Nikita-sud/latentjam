@@ -37,6 +37,13 @@ internal class EqualizerAudioProcessor(
     private val readSettings: () -> SoftwareEqualizerSettings,
 ) : BaseAudioProcessor() {
     private var equalizer: NativeEqualizer? = null
+    private var equalizerFormat = AudioProcessor.AudioFormat.NOT_SET
+    /**
+     * The stream ended and gave back every frame: an automatic track change. The native drain left
+     * the filters and the limiter where its last frame did, so the next stream's first frame meets
+     * them as it would inside one stream, instead of filters that have heard nothing.
+     */
+    private var ended = false
     /**
      * DefaultAudioSink flushes the chain again once the new AudioTrack exists, so one reposition
      * reaches onFlush twice; the fade waits for the first PCM instead of riding on a single flush.
@@ -50,15 +57,16 @@ internal class EqualizerAudioProcessor(
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
+        if (restart.getAndSet(false)) fadePending = true
+        if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
         equalizer?.close()
         equalizer = NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, readSettings())
-            .also {
-                if (restart.getAndSet(false)) fadePending = true
-                if (fadePending) it.fadeIn()
-            }
+            .also { if (fadePending) it.fadeIn() }
+        equalizerFormat = inputAudioFormat
+        ended = false
     }
 
-    override fun onReset() { equalizer?.close(); equalizer = null; fadePending = false }
+    override fun onReset() { equalizer?.close(); equalizer = null; fadePending = false; ended = false }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
@@ -67,6 +75,7 @@ internal class EqualizerAudioProcessor(
         val output = replaceOutputBuffer(inputBuffer.remaining())
         dsp.processPcm16(inputBuffer, output)
         fadePending = false
+        ended = false
         output.flip()
         meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain())
     }
@@ -74,6 +83,7 @@ internal class EqualizerAudioProcessor(
     override fun onQueueEndOfStream() {
         val dsp = equalizer ?: return
         val pending = dsp.pendingFrames
+        ended = true
         if (pending == 0) return
         val previous = output
         val prefix = ByteArray(previous.remaining()).also { previous.get(it) }

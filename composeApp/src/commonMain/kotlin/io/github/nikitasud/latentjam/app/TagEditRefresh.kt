@@ -38,11 +38,23 @@ internal fun refreshedArtist(catalog: LibraryCatalog, pageIds: Set<TrackId>, cur
         ?: catalog.artists.maxByOrNull { artist -> artist.tracks.count { it.id in pageIds } }
             ?.takeIf { artist -> artist.tracks.any { it.id in pageIds } }
 
-/** The same page with each track's fresh descriptor, order, sections and identity kept. */
-internal fun CollectionSelection.withFreshTracks(byId: Map<TrackId, TrackDescriptor>): CollectionSelection = copy(
-    tracks = tracks.map { byId[it.id] ?: it },
-    sections = sections?.map { section -> section.copy(tracks = section.tracks.map { byId[it.id] ?: it }) },
-)
+/**
+ * The same page with each track's fresh descriptor, order, sections and identity kept. A header cover the page
+ * borrowed from one of its tracks follows that track's cover, or passes to the next track that has one; a cover that
+ * is the page's own (a playlist's picture) is no track's and stays.
+ */
+internal fun CollectionSelection.withFreshTracks(byId: Map<TrackId, TrackDescriptor>): CollectionSelection {
+    val fresh = tracks.map { byId[it.id] ?: it }
+    val lender = artworkUri?.let { cover -> tracks.indexOfFirst { it.artworkUri == cover } } ?: -1
+    return copy(
+        tracks = fresh,
+        sections = sections?.map { section -> section.copy(tracks = section.tracks.map { byId[it.id] ?: it }) },
+        artworkUri = when {
+            lender < 0 -> artworkUri
+            else -> fresh[lender].artworkUri ?: fresh.firstNotNullOfOrNull { it.artworkUri }
+        },
+    )
+}
 
 /**
  * The library without files whose save stopped mid-replace (spec §5.4). Such a file holds neither
@@ -102,9 +114,12 @@ internal val TAG_FILE_CHANGED = setOf(FileWriteStatus.SAVED, FileWriteStatus.REC
  */
 internal fun TrackDescriptor.asSavedFrom(revision: String?): TrackDescriptor = copy(sourceRevision = revision)
 
-/** The keys of the files a finished save changed on storage. */
+/**
+ * The keys of the files a finished save changed on storage: also one it changed before a process
+ * death and found unchanged when the restart repeated the write.
+ */
 internal fun TagSaveResult.changedKeys(): Set<String> =
-    entries.filter { it.status in TAG_FILE_CHANGED }.mapTo(HashSet()) { it.key }
+    entries.filter { it.status in TAG_FILE_CHANGED || it.changedBeforeRestart }.mapTo(HashSet()) { it.key }
 
 /**
  * The tracks among [tracks] whose files are under [keys]. A report carries only keys, and a

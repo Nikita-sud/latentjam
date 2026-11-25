@@ -699,7 +699,9 @@ internal class AndroidPlaybackController(
         pendingAdvance.invalidate()
         val player = controller ?: return@withContext
         val pausePending = AndroidTransportFade.pausePending.value
-        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED && !pausePending) {
+        // The button's own question ([showPauseButton]): a player stopped by a controller keeps its intent to play
+        // while idle and shows Play, and a tap read from that intent paused it, doing nothing the first time.
+        if (showPauseButton(player.playWhenReady, player.playbackState, pausePending)) {
             pauseWithFade(player)
         } else {
             beginFreshRecoveryAttempt()
@@ -1268,6 +1270,9 @@ internal class AndroidPlaybackController(
                     }
                     // This queue was rebuilt from history only; every new row uses current policy.
                     smartFutureInvalidationPending = false
+                    // The rows ahead are gone, and with them what the listener queued there by hand. A mark left
+                    // behind would make a later SMART pick of that track a row a policy change does not replace.
+                    AndroidPlaybackStarts.forgetQueued()
                     topUpSmartQueue = true
                 }
             }
@@ -1355,17 +1360,20 @@ internal class AndroidPlaybackController(
         AndroidPlaybackStarts.announce(cause, TrackId(player.getMediaItemAt(mediaItemIndex).mediaId))
     }
 
-    /** Main-thread only. Keeps physical SMART history/current and removes every later row. */
+    /**
+     * Main-thread only. Keeps physical SMART history/current and removes every later row, except the ones the
+     * listener queued by hand ([smartFutureRowsToDrop]).
+     */
     private fun removeUnplayedSmartFuture(player: Player) {
         if (player.mediaItemCount == 0) return
+        val ids = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
         val keepThrough = smartFutureKeepThrough(
-            rowCount = player.mediaItemCount,
+            rowCount = ids.size,
             currentRowIndex = player.currentMediaItemIndex,
             curatedTailId = curatedTailId,
-        ) { player.getMediaItemAt(it).mediaId }
-        for (index in player.mediaItemCount - 1 downTo keepThrough + 1) {
-            player.removeMediaItem(index)
-        }
+        ) { ids[it] }
+        val dropped = smartFutureRowsToDrop(ids, keepThrough) { AndroidPlaybackStarts.isQueuedByHand(TrackId(it)) }
+        for (index in dropped) player.removeMediaItem(index)
     }
 
     /**

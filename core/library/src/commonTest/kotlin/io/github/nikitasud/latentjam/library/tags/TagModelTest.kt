@@ -188,4 +188,17 @@ internal class TagModelTest {
     fun crc32MatchesTheStandardCheckValue() {
         assertEquals(0xCBF43926L, Crc32.of("123456789".encodeToByteArray()))
     }
+
+    @Test
+    fun aYearIsFourDigitsAloneOrLeadingADate() {
+        for (year in listOf("1999", "2001-05", "2001-05-03", "0033", "")) {
+            assertTrue(TagEdits(year = year).yearIsValid, year)
+        }
+        // Left as it is, the year is nobody's business.
+        assertTrue(TagEdits(title = "x").yearIsValid)
+        // What was saved as typed and read back as another year, or as none.
+        for (year in listOf("20231", "99", "199", "-5", "2001-13", "2001-00", "2001-05-32", "2001-5-3", "2001-", "0000", "19 99", "２００１")) {
+            assertFalse(TagEdits(year = year).yearIsValid, year)
+        }
+    }
 }

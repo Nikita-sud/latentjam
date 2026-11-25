@@ -549,6 +549,10 @@ internal data class DuplicateCopy(
     val lossless: Boolean,
     /** Whole-file bitrate estimated from size and duration; the honest quality signal for lossy files. */
     val bitrateKbps: Int?,
+    /**
+     * The play count the listener sees everywhere else ([TrackStats.listens]): starts that were not skipped. Counting
+     * every start put a number beside each copy that its own page contradicts (issue #40).
+     */
     val plays: Int,
     val favorite: Boolean,
     val playlists: Int,
@@ -646,6 +650,18 @@ internal fun recommendedCopy(copies: List<DuplicateCopy>): DuplicateCopy = copie
         .thenBy(ID_ORDER) { it.track.id },
 ).first()
 
+/**
+ * The copy to keep in each of [groups] after the page read them again: the one the listener had chosen
+ * ([previous], by group key) while that copy is still in the group, else the recommended one. A group's key is its
+ * copies, so a choice follows its group across a rescan and is dropped when the group changed.
+ */
+internal fun survivorChoicesAfterScan(
+    previous: Map<String, TrackId>,
+    groups: List<DuplicateGroup>,
+): Map<String, TrackId> = groups.associate { group ->
+    group.key to (previous[group.key]?.takeIf { group.copy(it) != null } ?: group.recommended.track.id)
+}
+
 internal fun describeDuplicateGroup(
     group: List<TrackDescriptor>,
     stats: Map<TrackId, TrackStats>,
@@ -659,7 +675,7 @@ internal fun describeDuplicateGroup(
             format = format,
             lossless = format != null && format in LOSSLESS_FORMATS,
             bitrateKbps = estimatedBitrateKbps(track),
-            plays = stats[track.id]?.plays ?: 0,
+            plays = stats[track.id]?.listens ?: 0,
             favorite = track.id in favorites,
             playlists = playlistCounts[track.id] ?: 0,
         )

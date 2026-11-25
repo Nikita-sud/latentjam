@@ -88,6 +88,57 @@ internal class TagEditRefreshTest {
     }
 
     @Test
+    fun aHeaderCoverLentByATrackFollowsThatTracksNewCover() {
+        // A genre, folder or Favorites page shows the cover of one of its tracks. Replaced in the editor, the
+        // row showed the new cover and the header the old one until the page was opened again.
+        val lender = track("1", "A").copy(artworkUri = "cover://old")
+        val other = track("2", "A").copy(artworkUri = "cover://other")
+        val page = CollectionSelection(title = "Rock", subtitle = null, artworkUri = "cover://old", tracks = listOf(lender, other))
+        assertEquals(
+            "cover://new",
+            page.withFreshTracks(mapOf(lender.id to lender.copy(artworkUri = "cover://new"))).artworkUri,
+        )
+        // Its cover removed: the page borrows from the next track that has one.
+        assertEquals("cover://other", page.withFreshTracks(mapOf(lender.id to lender.copy(artworkUri = null))).artworkUri)
+        // A cover that is the page's own (a playlist's picture) is no track's and stays.
+        val own = page.copy(artworkUri = "cover://playlist")
+        assertEquals(
+            "cover://playlist",
+            own.withFreshTracks(mapOf(lender.id to lender.copy(artworkUri = "cover://new"))).artworkUri,
+        )
+    }
+
+    @Test
+    fun aSelectionKeepsTheTracksItsPagesOrderDoesNotHold() {
+        // Selected in Search with the Albums tab behind it: a track that names no album is in no album, so the
+        // albums' order does not hold it. The bar said "2 selected" and every action took one.
+        val onAlbum = track("1", "A")
+        val loose = track("2", "A").copy(album = null)
+        val another = track("3", "A").copy(album = null)
+        val albums = listOf(onAlbum)
+        val songs = listOf(another, loose, onAlbum)
+        assertEquals(
+            listOf(onAlbum.id, loose.id),
+            selectedInOrder(albums, setOf(loose.id, onAlbum.id), rest = songs).map { it.id },
+        )
+        // Nothing is added twice, and a selection the page holds whole is the page's order alone.
+        assertEquals(listOf(onAlbum.id), selectedInOrder(albums, setOf(onAlbum.id), rest = songs).map { it.id })
+        assertEquals(listOf(loose.id), selectedInOrder(emptyList(), setOf(loose.id), rest = songs).map { it.id })
+    }
+
+    @Test
+    fun anEditsSavedStateIsKeptUnderTheTracksItEdits() {
+        fun ids(vararg values: String) = values.map(::TrackId)
+        // The same tracks, however they were picked, are the same edit; other tracks are another.
+        assertEquals(savedEditKey("bulk", ids("1", "2", "3")), savedEditKey("bulk", ids("3", "1", "2")))
+        assertTrue(savedEditKey("bulk", ids("1", "2")) != savedEditKey("bulk", ids("1", "3")))
+        assertTrue(savedEditKey("bulk", ids("1", "2")) != savedEditKey("bulk", ids("1", "2", "3")))
+        // Ids are opaque: one that holds a comma is not two.
+        assertTrue(savedEditKey("bulk", ids("a,b")) != savedEditKey("bulk", ids("a", "b")))
+        assertTrue(savedEditKey("bulk", ids("1")) != savedEditKey("info", ids("1")))
+    }
+
+    @Test
     fun filesUnderRepairAreLeftOut() {
         val tracks = listOf(track("1", "A"), track("2", "A"))
         assertEquals(listOf("1"), withoutFilesUnderRepair(tracks, setOf("k2")) { it.audioUri }.map { it.id.value })

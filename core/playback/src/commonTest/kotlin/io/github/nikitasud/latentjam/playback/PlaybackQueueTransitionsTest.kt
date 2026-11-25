@@ -781,4 +781,19 @@ internal class PlaybackQueueTransitionsTest {
         assertEquals(0, smartFutureKeepThrough(rows.size, 0, null) { rows[it] })
         assertEquals(0, smartFutureKeepThrough(rows.size, -1, "missing") { rows[it] })
     }
+
+    @Test
+    fun policyChangeLeavesTheRowsTheListenerQueuedByHand() {
+        // Playing cur in SMART with a Play next row, two SMART rows and an Add to queue row at the tail: a moved
+        // slider replaces SMART's rows and nothing the listener put there.
+        val rows = listOf("cur", "next", "s1", "s2", "added")
+        val byHand = setOf("next", "added")
+        assertEquals(listOf(3, 2), smartFutureRowsToDrop(rows, keepThrough = 0) { it in byHand })
+        // With nothing queued by hand every later row goes, as before.
+        assertEquals(listOf(4, 3, 2, 1), smartFutureRowsToDrop(rows, keepThrough = 0) { false })
+        // What is kept anyway (history, the current row, the rest of a curated start) is not looked at.
+        assertEquals(listOf(3), smartFutureRowsToDrop(rows, keepThrough = 2) { it in byHand })
+        assertEquals(emptyList(), smartFutureRowsToDrop(rows, keepThrough = 4) { false })
+        assertEquals(emptyList(), smartFutureRowsToDrop(emptyList(), keepThrough = -1) { false })
+    }
 }

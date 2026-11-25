@@ -22,8 +22,14 @@ internal data class ExternalAudioTarget(
 internal data class ExternalMediaIdentity(val volume: String, val id: Long)
 internal data class ExternalFileIdentity(val volume: String, val relativePath: String)
 
-/** Only known system providers give IDs meaning. An arbitrary provider's final number is no ID. */
-internal fun externalAudioTarget(raw: String): ExternalAudioTarget? {
+/**
+ * Only known system providers give IDs meaning. An arbitrary provider's final number is no ID.
+ *
+ * A sender may qualify the provider with the Android user it belongs to ("0@media", what the platform writes when a
+ * URI crosses users, and what some file managers send always). Qualified with [userId], the user this app runs as,
+ * it is the plain provider; with any other user it names rows this app cannot read and stays unknown.
+ */
+internal fun externalAudioTarget(raw: String, userId: Int = 0): ExternalAudioTarget? {
     val uri = try { URI(raw) } catch (_: Exception) { return null }
     val scheme = uri.scheme ?: return null
     if (scheme != "content" && scheme != "file") return null
@@ -32,7 +38,7 @@ internal fun externalAudioTarget(raw: String): ExternalAudioTarget? {
         val path = canonicalAudioPath(uri.path) ?: return null
         return ExternalAudioTarget(raw, scheme, absolutePath = path)
     }
-    val authority = uri.authority ?: return null
+    val authority = uri.authority?.removePrefix("$userId@") ?: return null
     val segments = uri.rawPath.orEmpty().split('/').filter(String::isNotEmpty).map {
         // Unlike form encoding, a literal '+' in a URI path means '+', never a space.
         URLDecoder.decode(it.replace("+", "%2B"), "UTF-8")

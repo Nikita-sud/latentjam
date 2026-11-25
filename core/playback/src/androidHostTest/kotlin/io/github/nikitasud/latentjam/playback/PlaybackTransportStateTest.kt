@@ -37,6 +37,28 @@ class PlaybackTransportStateTest {
     }
 
     @Test
+    fun aToggleOnAPlayerThatOffersPlayPlays() {
+        // The queue ended, or a controller stopped the player: it still "means to play", and the button shows Play.
+        // A toggle read from that stale intent paused instead, and the first press did nothing.
+        val down = android.view.KeyEvent.ACTION_DOWN
+        for (key in listOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_HEADSETHOOK)) {
+            assertTrue(toggleKeyMeansPlay(key, down, 0, playWhenReady = true, playbackState = Player.STATE_ENDED, pausePending = false))
+            assertTrue(toggleKeyMeansPlay(key, down, 0, playWhenReady = true, playbackState = Player.STATE_IDLE, pausePending = false))
+            // Playing: the toggle is a pause, and Media3's own handling (double press, long press) stays in charge.
+            assertFalse(toggleKeyMeansPlay(key, down, 0, playWhenReady = true, playbackState = Player.STATE_READY, pausePending = false))
+            assertFalse(toggleKeyMeansPlay(key, down, 0, playWhenReady = true, playbackState = Player.STATE_BUFFERING, pausePending = false))
+            // Paused the ordinary way: Media3 plays by itself.
+            assertFalse(toggleKeyMeansPlay(key, down, 0, playWhenReady = false, playbackState = Player.STATE_READY, pausePending = false))
+            // The key's release and its repeats are not presses.
+            assertFalse(toggleKeyMeansPlay(key, android.view.KeyEvent.ACTION_UP, 0, true, Player.STATE_ENDED, false))
+            assertFalse(toggleKeyMeansPlay(key, down, 1, true, Player.STATE_ENDED, false))
+        }
+        assertFalse(toggleKeyMeansPlay(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, down, 0, true, Player.STATE_ENDED, false))
+        // The in-app button asks the same question the other way round.
+        assertFalse(showPauseButton(true, Player.STATE_IDLE, pausePending = false))
+    }
+
+    @Test
     fun onlyThePlayersOwnStopAtTheEndOfARowCountsAsPlayedOut() {
         assertTrue(pausedAtEndOfItem(playWhenReady = false, reason = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM))
         // A pause by the listener, by a call or by unplugged headphones leaves the row unfinished.

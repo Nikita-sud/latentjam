@@ -115,6 +115,13 @@ struct Limiter {
         std::fill(delayed.begin(), delayed.end(), 0); std::fill(gains.begin(), gains.end(), 1);
         head = count = position = 0; frameNumber = 0; sum = window; envelope = currentGain = 1;
     }
+    /* Everything but the delay line: what the next frame's gain is computed from. Same-sized limiters. */
+    void copyStateTo(Limiter &other) const {
+        std::copy(gains.begin(), gains.end(), other.gains.begin()); std::copy(peaks.begin(), peaks.end(), other.peaks.begin());
+        std::copy(frames.begin(), frames.end(), other.frames.begin());
+        other.head = head; other.count = count; other.position = position; other.frameNumber = frameNumber;
+        other.sum = sum; other.envelope = envelope; other.currentGain = currentGain;
+    }
     void process(float *frame, double ceiling) {
         double peak = 0;
         for (int c = 0; c < channels; ++c) {
@@ -151,11 +158,26 @@ struct lj_equalizer {
     std::array<Bank, 2> banks;
     Limiter limiter;
     int priming, pending = 0;
+    /* The stream as its last input frame left it, kept while a drain pushes silence through it. */
+    struct Kept { std::array<Bank, 2> banks; int transitionPosition = 0, active = 0, fadePosition = 0; bool transitioning = false; } kept;
+    Limiter keptLimiter;
+    bool draining = false;
     std::atomic<float> meterGain{1};
     std::atomic<uint64_t> lastRender{0};
     lj_equalizer(int sampleRate, int channelCount) : rate(sampleRate), channels(channelCount),
         transitionFrames(std::max(1, rate / 50)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
-        limiter(rate, channels), priming(limiter.latency) {}
+        limiter(rate, channels), priming(limiter.latency), keptLimiter(rate, channels) {}
+    void keep() {
+        kept.banks = banks; kept.transitionPosition = transitionPosition; kept.active = active;
+        kept.fadePosition = fadePosition; kept.transitioning = transitioning;
+        limiter.copyStateTo(keptLimiter); draining = true;
+    }
+    /* The drained frames are out; the delay line holds only the silence that pushed them, to be primed over again. */
+    void resume() {
+        banks = kept.banks; transitionPosition = kept.transitionPosition; active = kept.active;
+        fadePosition = kept.fadePosition; transitioning = kept.transitioning;
+        keptLimiter.copyStateTo(limiter); priming = limiter.latency; draining = false;
+    }
     void beginBlock() {
         if (!transitioning && mailbox.consume()) {
             banks[1 - active].configure(mailbox.current(), channels);
@@ -197,6 +219,7 @@ void lj_eq_reset(lj_equalizer *eq) {
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
+    eq->draining = false;
     eq->meterGain.store(1); eq->lastRender.store(0);
 }
 void lj_eq_fade_in(lj_equalizer *eq) { if (eq) eq->fadePosition = 0; }
@@ -221,6 +244,7 @@ void lj_eq_process_planar(lj_equalizer *eq, float *const *data, int count) {
 int lj_eq_render_s16(lj_equalizer *eq, const void *input, void *output, int count) {
     if (!eq || !input || !output || count <= 0) return 0;
     ScopedDenormals denormals; eq->beginBlock(); float frame[kMaxChannels]; double minimum = 1; int written = 0;
+    eq->draining = false;
     const auto *in = static_cast<const unsigned char *>(input); auto *out = static_cast<unsigned char *>(output);
     for (int i = 0; i < count; ++i) {
         for (int c = 0; c < eq->channels; ++c) { int16_t sample; std::memcpy(&sample, in + (i * eq->channels + c) * 2, 2); frame[c] = sample / 32768.0f; }
@@ -238,6 +262,7 @@ int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity) {
     if (!eq || !output || capacity <= 0) return 0;
     ScopedDenormals denormals; float frame[kMaxChannels]; double minimum = 1; int written = 0;
     auto *out = static_cast<unsigned char *>(output);
+    if (eq->pending && !eq->draining) eq->keep();
     while (eq->pending && written < capacity) {
         std::fill(frame, frame + eq->channels, 0); eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain);
         if (eq->priming > 0) --eq->priming;
@@ -246,6 +271,7 @@ int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity) {
             ++written; --eq->pending;
         }
     }
+    if (eq->draining && !eq->pending) eq->resume();
     if (written) eq->report(minimum); return written;
 }
 float lj_eq_take_meter_gain(lj_equalizer *eq) {

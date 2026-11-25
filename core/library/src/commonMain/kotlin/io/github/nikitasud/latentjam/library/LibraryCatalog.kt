@@ -309,7 +309,21 @@ public data class LibraryCatalog(
                         }
                     }
                     artwork.size == 1 -> {
-                        result[AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))] = sameTitle
+                        // One cover carried by several artists' tracks is a compilation's shared artwork, and the
+                        // coverless tracks of that title are files of it that lost their cover, wherever they lie
+                        // (a second disc's folder). One cover carried by a single artist's tracks is that artist's
+                        // album: coverless tracks by someone else are someone else's album of the same title.
+                        // Joined, Queen's "Greatest Hits" swallowed ABBA's.
+                        val shared = AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))
+                        val coveredOwners = sameTitle.filter { it.albumArtwork() != null }
+                            .mapTo(HashSet()) { it.albumOwner().normalizedKey() }
+                        val (joined, apart) = sameTitle.partition {
+                            it.albumArtwork() != null || coveredOwners.size > 1 || it.albumOwner().normalizedKey() in coveredOwners
+                        }
+                        result[shared] = joined
+                        for ((discriminator, grouped) in apart.groupBy { it.albumDiscriminator() }) {
+                            result[AlbumIdentity(albumTitle, discriminator)] = grouped
+                        }
                     }
                     else -> {
                         for ((discriminator, grouped) in sameTitle.groupBy { it.albumDiscriminator() }) {
@@ -345,6 +359,13 @@ public data class LibraryCatalog(
             }
             return keys
         }
+
+        /**
+         * What the album list takes for [track]'s album title: its case, its spacing and invisible formatting set
+         * aside; null where it names none. Anything that groups tracks by album has to group by this, or it shows
+         * as two what the list shows as one.
+         */
+        public fun albumTitleKey(track: TrackDescriptor): String? = track.album.normalizedKey()
 
         /** One album title's [tracks] as the separate releases the album list shows them as. */
         public fun separateReleases(tracks: List<TrackDescriptor>): List<List<TrackDescriptor>> =

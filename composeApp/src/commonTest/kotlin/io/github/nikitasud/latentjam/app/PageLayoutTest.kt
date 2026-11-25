@@ -141,4 +141,18 @@ class PageLayoutTest {
             assertEquals(PageLayout(), pageLayoutFromPersisted(malformed))
         }
     }
+
+    @Test
+    fun `with SMART off the opening page shown is the one the app opens on and not the Map`() {
+        // The Map is no page while SMART is switched off; chosen as the opening page before, Settings went on
+        // naming it, with no page selected in the chooser.
+        val layout = PageLayout().normalized().let { it.copy(hiddenPages = it.hiddenPages - StartPage.MAP) }
+        val shown = layout.visiblePages.forSmart(enabled = false)
+        val opening = resolveActiveBrowsePage(shown, savedPageName = null, preferredStartPage = StartPage.MAP)
+        assertEquals(shown.first(), opening)
+        assertTrue(opening != StartPage.MAP)
+        // With SMART on it is the Map, as chosen.
+        val withSmart = layout.visiblePages.forSmart(enabled = true)
+        assertEquals(StartPage.MAP, resolveActiveBrowsePage(withSmart, savedPageName = null, preferredStartPage = StartPage.MAP))
+    }
 }

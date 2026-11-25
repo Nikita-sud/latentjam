@@ -794,6 +794,7 @@ internal class IosPlaybackController(
                     queue = queue,
                     currentIndex = queueIndex,
                     eligibleIds = smartLibrary.mapTo(HashSet()) { it.id },
+                    smartOwned = { it in smartPlanPositions || it in smartContinuationIds },
                 )
                 pushState()
                 appendSmartNextIfNeeded()
@@ -816,9 +817,12 @@ internal class IosPlaybackController(
         smartFutureInvalidationPending = true
         if (mode != ShuffleMode.SMART || queue.isEmpty()) return@withContext
         val rows = queue
-        queue = rows.take(
-            smartFutureKeepThrough(rows.size, queueIndex, curatedTailId) { rows[it].id.value } + 1,
-        )
+        val keepThrough = smartFutureKeepThrough(rows.size, queueIndex, curatedTailId) { rows[it].id.value }
+        // Rows the listener queued by hand stay; every dropped row is after the playhead, so the index holds.
+        val dropped = smartFutureRowsToDrop(rows.map { it.id.value }, keepThrough) {
+            startLedger.isQueuedByHand(TrackId(it))
+        }.toSet()
+        queue = rows.filterIndexed { index, _ -> index !in dropped }
         if (queueIndex !in queue.indices) queueIndex = 0
         smartFutureInvalidationPending = false
         pushState()
@@ -1506,8 +1510,16 @@ internal class IosPlaybackController(
                 queueIndex = 0
             }
             ShuffleMode.SMART -> {
-                // Drop the pre-planned tail; the chooser decides the path now.
-                if (queueIndex >= 0) queue = queue.take(queueIndex + 1)
+                // Drop the pre-planned tail; the chooser decides the path now. Of the rows above the playhead only
+                // the last few can have just played ([smartRetainedHistory]): a row tapped deep in a list has the
+                // list above it, and kept as history those rows could not be recommended in this queue.
+                val history = smartRetainedHistory(queue, queueIndex, RECENT_WINDOW)
+                if (history.isNotEmpty()) {
+                    queue = history
+                    queueIndex = history.lastIndex
+                }
+                // The rows ahead are gone, and with them what the listener queued there by hand; see Android.
+                startLedger.forgetQueued()
                 smartFutureInvalidationPending = false
                 topUpSmartQueue = true
             }
@@ -1612,6 +1624,7 @@ internal class IosPlaybackController(
         val startIndex = queueIndex + 1
         val wrap = repeat == RepeatMode.ALL
         if (playbackQueueTraversal(queue.size, startIndex, direction = 1, wrap = wrap).isEmpty()) {
+            if (!stopsWithNothingAhead(cause)) return
             // The end was acted on and there is nothing after it: the next Play starts this track again.
             endedItemGeneration = NO_ENDED_ITEM
             pauseActiveBackend()
@@ -1849,11 +1862,25 @@ internal class IosPlaybackController(
             pauseFading = transportFade.pausePending,
             outputRunning = !fileBackend || audioEngine.running,
             overlapSounding = overlap?.started == true && audioEngine.overlapping,
+            // Only the file player can take up a remembered end; a Music-library row moves on as before.
+            holdAtEnd = finishingTrack && fileBackend,
         )
         if (meaning == ItemEnd.IGNORE) return
+        val heldAtEnd = meaning == ItemEnd.REMEMBER && playing && finishingTrack && fileBackend && audioEngine.running
         // The row has played out. Until playback has moved on from it (another item is then current), a Play must
         // not start it over: see [playActiveBackend]. Only the file player can replay an end.
         if (fileBackend) endedItemGeneration = itemGeneration
+        if (heldAtEnd) {
+            // The sleep timer's end of track: playback stops on the row that played out, which stays current and
+            // remembered as ended, so the next Play moves on to the next track from its start.
+            pauseActiveBackend()
+            playing = false
+            deactivateAudioSession()
+            updateTicker()
+            invalidateNowPlayingInfo()
+            pushState()
+            return
+        }
         if (meaning == ItemEnd.REMEMBER) return
         // Repeat-one restarts the same track, which a waiting change still means.
         if (changeFades.pending && repeat != RepeatMode.ONE) autoAdvancedDuringChange = true
@@ -2242,6 +2269,10 @@ internal class IosPlaybackController(
 
     private fun playActiveBackend(fadeIn: Boolean = false): Boolean {
         if (!activateAudioSession()) return false
+        // A start that has the audio session is past any interruption. iOS does not always say an interruption
+        // ended (the listener came back and pressed Play); left set, the mark made the next change of output,
+        // headphones or a car joining, pause the music instead of carrying it on.
+        pausedByInterruption = false
         transportFadeJob?.cancel()
         transportFadeJob = null
         val fading = fadeIn && activeBackend == PlaybackBackend.FILE
@@ -2567,13 +2598,19 @@ internal class IosPlaybackController(
     }
 
     private fun pushState() {
+        // Reading the position is how the engine notices a gapless seam: from then on it reports the next file's
+        // clock, while the row moves on in a later turn of the main queue ([onGaplessSeam], which publishes).
+        // A state published in between named the track that ended with the next one's position and length, and
+        // the history read it as that track starting again and being skipped at once.
+        val position = positionMs()
+        if (gaplessJoin?.let { audioEngine.seamsCrossed != it.seamsBefore } == true) return
         val track = queue.getOrNull(queueIndex)
         mutableState.value = NowPlaying(
             track = track,
             isPlaying = playing,
             shuffleMode = mode,
             repeatMode = repeat,
-            positionMs = positionMs(),
+            positionMs = position,
             durationMs = durationMs() ?: track?.durationMs ?: 0,
             queue = queue,
             queueIndex = if (queue.isEmpty()) -1 else queueIndex,
@@ -2581,6 +2618,9 @@ internal class IosPlaybackController(
             smartContinuationIds = continuationSnapshot.get(queue, smartContinuationIds),
             smartPlanPositions = planPositionSnapshot.get(queue, smartPlanPositions),
             playbackStart = startLedger.current,
+            // The row played out and nothing moved on from it: what the sleep timer reads as the end of the track.
+            pausedAtItemEnd = !playing && endedItemGeneration != NO_ENDED_ITEM &&
+                endedItemGeneration == playbackItemGeneration,
         )
         publishNowPlayingInfo(track)
     }

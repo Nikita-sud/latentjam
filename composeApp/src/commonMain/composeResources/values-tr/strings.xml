@@ -26,6 +26,7 @@
     <string name="action_play_all">Tümünü çal</string>
     <string name="action_shuffle_all">Tümünü karışık çal</string>
     <string name="action_share">Paylaş</string>
+    <string name="share_too_many">Tek seferde paylaşmak için çok fazla parça var. Daha azını seçin.</string>
     <string name="action_select_all">Tümünü seç</string>
     <string name="action_deselect_all">Tümünün seçimini kaldır</string>
     <string name="selection_count">Seçilen parçalar: %1$d</string>
@@ -308,6 +309,7 @@
     <string name="tag_problem_protected">Bu dosya kopyalamaya karşı korumalı ve değiştirilemez.</string>
     <string name="tag_problem_tags_too_large">Etiketler bu dosya için çok büyük olurdu.</string>
     <string name="tag_problem_bad_number">Parça ve disk numaraları 1 ile 999 arasında tam sayılar olmalıdır.</string>
+    <string name="tag_problem_bad_year">Yıl, 1999 gibi dört haneli olmalı veya 1999-05-03 gibi bir tarih olmalıdır.</string>
     <string name="tag_problem_number_unreadable">Dosyanın kendi parça veya disk numarası basit bir sayı değil, bu yüzden toplamı tek başına değiştirilemez.</string>
     <string name="tag_problem_bad_image">Görsel JPEG veya PNG biçiminde değil.</string>
     <string name="tag_problem_read_only_storage">Bu dosya, yazılamayan bir depolama alanında.</string>

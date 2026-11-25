@@ -33,6 +33,7 @@
     <string name="action_play_all">Reproducir todo</string>
     <string name="action_shuffle_all">Reproducir todo al azar</string>
     <string name="action_share">Compartir</string>
+    <string name="share_too_many">Demasiadas canciones para compartir a la vez. Selecciona menos.</string>
     <string name="action_select_all">Seleccionar todo</string>
     <string name="action_deselect_all">Anular selección</string>
     <string name="selection_count">Pistas seleccionadas: %1$d</string>
@@ -315,6 +316,7 @@
     <string name="tag_problem_protected">Este archivo está protegido contra copia y no se puede cambiar.</string>
     <string name="tag_problem_tags_too_large">Las etiquetas serían demasiado grandes para este archivo.</string>
     <string name="tag_problem_bad_number">Los números de canción y de disco deben ser números enteros del 1 al 999.</string>
+    <string name="tag_problem_bad_year">El año debe tener cuatro cifras, como 1999, o ser una fecha como 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">El número de canción o de disco del propio archivo no es un número simple, así que su total no se puede cambiar por separado.</string>
     <string name="tag_problem_bad_image">La imagen no es un JPEG ni un PNG.</string>
     <string name="tag_problem_read_only_storage">Este archivo está en un almacenamiento en el que no se puede escribir.</string>

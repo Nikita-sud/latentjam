@@ -20,9 +20,12 @@ No network download is needed to build it.
   complete direct PCM buffer per call; iOS renders in C++ without a Kotlin audio callback.
 - Float entry points retain a fixed `max(1, sampleRate / 200)` frame delay, even in bypass.
   Media3's PCM16 adapter removes the initial delay and drains exactly the pending input frames
-  at EOS. iOS advertises this latency to AVAudioPlayerNode's DataPlayedBack completion. iOS
-  therefore retains up to 5 ms of priming silence after a seek/segment start; its source playhead
-  precedes the delayed audio by that amount.
+  at EOS. The drain then puts the filter histories and the limiter back as the last input frame
+  left them, so the stream Media3 opens at an automatic track change continues bit-exactly;
+  only the drained 5 ms were limited without the next track in view. iOS advertises this
+  latency to AVAudioPlayerNode's DataPlayedBack completion. iOS therefore retains up to 5 ms of
+  priming silence after a seek/segment start; its source playhead precedes the delayed audio by
+  that amount.
 - The limiter uses 5 ms lookahead, 20 ms peak hold, 100 ms release and a linked -0.5 dBFS
   sample-peak ceiling while filters are active. It is not a true-peak/oversampled limiter.
   Fixed boost headroom is at most 2 dB; flat and cut-only curves have no fixed reduction. Bypass
@@ -57,9 +60,9 @@ cmake --build /tmp/lj-eq-tests
 ctest --test-dir /tmp/lj-eq-tests --output-on-failure
 ```
 
-CMake tests check PCM16 frame/bypass preservation, float bypass, limiter ceiling/stereo linking,
-zero processing allocations and concurrent settings updates. The portable CMake suite runs without
-CoreAudio services. To opt into the Apple host integration suite, configure with
+CMake tests check PCM16 frame/bypass preservation, a stream continued after its EOS drain, float
+bypass, limiter ceiling/stereo linking, zero processing allocations and concurrent settings
+updates. The portable CMake suite runs without CoreAudio services. To opt into the Apple host integration suite, configure with
 `-DLJ_EQ_APPLE_TESTS=ON` on a host with working CoreAudio. Sandboxed/headless hosts may reject
 AVAudioEngine or Audio Unit creation; that does not substitute for an iOS simulator/device run.
 The optional tests compare

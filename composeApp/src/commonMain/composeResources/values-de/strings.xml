@@ -36,6 +36,7 @@
     <string name="action_play_all">Alle abspielen</string>
     <string name="action_shuffle_all">Alle zufällig abspielen</string>
     <string name="action_share">Teilen</string>
+    <string name="share_too_many">Zu viele Titel, um sie auf einmal zu teilen. Wähle weniger aus.</string>
     <string name="action_select_all">Alle auswählen</string>
     <string name="action_deselect_all">Auswahl aufheben</string>
     <string name="selection_count">Ausgewählte Titel: %1$d</string>
@@ -318,6 +319,7 @@
     <string name="tag_problem_protected">Diese Datei ist kopiergeschützt und lässt sich nicht ändern.</string>
     <string name="tag_problem_tags_too_large">Die Tags wären für diese Datei zu groß.</string>
     <string name="tag_problem_bad_number">Titel- und CD-Nummern müssen ganze Zahlen von 1 bis 999 sein.</string>
+    <string name="tag_problem_bad_year">Das Jahr muss vierstellig sein, z. B. 1999, oder ein Datum wie 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Die eigene Titel- oder CD-Nummer der Datei ist keine einfache Zahl, daher lässt sich ihre Gesamtzahl nicht einzeln ändern.</string>
     <string name="tag_problem_bad_image">Das Bild ist kein JPEG- oder PNG-Bild.</string>
     <string name="tag_problem_read_only_storage">Diese Datei liegt auf einem Speicher, der nicht beschrieben werden kann.</string>

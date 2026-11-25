@@ -1000,4 +1000,20 @@ internal class Id3TagsTest {
         assertTrue(TagEdits().isEmpty)
         assertTrue(!TagEdits(title = "").isEmpty)
     }
+
+    @Test
+    fun aByteOrderMarkBeforeEachUtf16ValueIsNotPartOfTheValue() {
+        // A tagger may write the mark before every string of a multi-value frame (ID3v2.4 names the encoding
+        // "UTF-16 with BOM" per string). Read as text, the second mark is an invisible first letter: a second
+        // "Pop" that is not the first one.
+        val tag = Id3TestTags.build(
+            major = 4,
+            frames = listOf(
+                TestFrame("TPE1", Id3TestTags.utf16Body("Gorillaz\u0000\uFEFFBootie Brown")),
+                TestFrame("TCON", Id3TestTags.utf16Body("Rock\u0000\uFEFFPop")),
+            ),
+        )
+        assertEquals(listOf("Gorillaz", "Bootie Brown"), Id3Tags.textValues(tag, "TPE1"))
+        assertEquals(listOf("Rock", "Pop"), GenreTags.id3Genres(tag))
+    }
 }

@@ -232,7 +232,7 @@ fun ForYouTab(
                         // fits around the viewport, and its rows then lay out every card they hold.
                         // Reporting on a snapshot of the row's own layout is what separates the two
                         // or three cards a phone actually shows from the eight in the list.
-                        ObserveShownCards(rowState, sectionKey, reported, shown, day)
+                        ObserveShownCards(rowState, listState, section.kind.name, sectionKey, reported, shown, day)
                         LazyRow(
                             state = rowState,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -368,14 +368,28 @@ private fun ObserveHeroCard(
 @Composable
 private fun ObserveShownCards(
     rowState: LazyListState,
+    /** The page's column and this section's key in it: a row counts only while it is on screen in the column too. */
+    columnState: LazyListState,
+    columnKey: String,
     sectionKey: String,
     reported: MutableSet<ForYouImpression>,
     onShown: State<(ForYouImpression) -> Unit>,
     epochDay: State<() -> Long>,
 ) {
-    LaunchedEffect(rowState, sectionKey) {
+    LaunchedEffect(rowState, columnState, sectionKey) {
         snapshotFlow {
-            rowState.layoutInfo.visibleItemsInfo.map { it.key as? String }.filterNotNull()
+            // The row lays out its first cards as soon as its section is composed, which the column does for a
+            // section whose heading alone is in view, one under the floating player (the column's bottom padding
+            // is part of its viewport), and one it composes ahead of a scroll. None of those cards was seen.
+            val column = columnState.layoutInfo
+            val section = column.visibleItemsInfo.firstOrNull { it.key == columnKey }
+            val onScreen = section != null && sectionCardsOnScreen(
+                itemOffset = section.offset,
+                itemSize = section.size,
+                viewportStart = column.viewportStartOffset,
+                viewportEnd = column.viewportEndOffset - column.afterContentPadding,
+            )
+            if (onScreen) rowState.layoutInfo.visibleItemsInfo.map { it.key as? String }.filterNotNull() else emptyList()
         }
             .collect { visibleKeys ->
                 val day = epochDay.value()
@@ -388,6 +402,14 @@ private fun ObserveShownCards(
             }
     }
 }
+
+/**
+ * Whether a section's cards are on screen in the page's column, from the section's place in it: its heading is on
+ * top and the cards fill the rest, so the section's middle is in the cards. A section counts while that middle is
+ * within the column's visible span ([viewportEnd] without the padding the player floats over).
+ */
+internal fun sectionCardsOnScreen(itemOffset: Int, itemSize: Int, viewportStart: Int, viewportEnd: Int): Boolean =
+    itemSize > 0 && (itemOffset + itemSize / 2) in viewportStart until viewportEnd
 
 /**
  * The builder emits a section KIND; the heading is written here.

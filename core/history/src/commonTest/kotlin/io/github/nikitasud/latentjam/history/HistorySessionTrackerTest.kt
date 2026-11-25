@@ -70,6 +70,28 @@ internal class HistorySessionTrackerTest {
     }
 
     @Test
+    fun theSessionInProgressIsDescribedWithoutClosingIt() {
+        val tracker = HistorySessionTracker()
+        assertNull(tracker.inProgress(1_000))
+        tracker.onSnapshot(a, 0, 200_000, "ON", nowMs = 1_000)
+        tracker.onSnapshot(a, 40_000, 200_000, "ON", nowMs = 41_000)
+        // What a flush would return at this moment, the unseen moment since the last snapshot included.
+        val standing = assertNotNull(tracker.inProgress(41_400))
+        assertEquals(a, standing.trackId)
+        assertEquals(1_000, standing.startedAtMs)
+        assertEquals(40_000, standing.playedMs)
+        assertEquals(40_400, standing.listenedMs)
+        assertEquals("ON", standing.shuffleMode)
+        // Asking changes nothing: the same answer again, and the session goes on and ends as one listen.
+        assertEquals(standing, tracker.inProgress(41_400))
+        tracker.onSnapshot(a, 60_000, 200_000, "ON", nowMs = 61_000)
+        val event = assertNotNull(tracker.flush(61_000))
+        assertEquals(1_000, event.startedAtMs)
+        assertEquals(60_000, event.listenedMs)
+        assertNull(tracker.inProgress(61_000))
+    }
+
+    @Test
     fun unknownDurationNeverCompletes() {
         val tracker = HistorySessionTracker()
         tracker.onSnapshot(a, 0, 0, null, nowMs = 1_000)

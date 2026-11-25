@@ -29,6 +29,7 @@
     <string name="action_play_all">Redă tot</string>
     <string name="action_shuffle_all">Redă aleatoriu tot</string>
     <string name="action_share">Distribuie</string>
+    <string name="share_too_many">Prea multe piese pentru a fi distribuite deodată. Selectează mai puține.</string>
     <string name="action_select_all">Selectează tot</string>
     <string name="action_deselect_all">Deselectează tot</string>
     <string name="selection_count">Piese selectate: %1$d</string>
@@ -321,6 +322,7 @@
     <string name="tag_problem_protected">Acest fișier este protejat la copiere și nu poate fi modificat.</string>
     <string name="tag_problem_tags_too_large">Etichetele ar fi prea mari pentru acest fișier.</string>
     <string name="tag_problem_bad_number">Numerele de piesă și de disc trebuie să fie numere întregi de la 1 la 999.</string>
+    <string name="tag_problem_bad_year">Anul trebuie să aibă patru cifre, de exemplu 1999, sau să fie o dată precum 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Numărul de piesă sau de disc din fișier nu este un număr simplu, așa că totalul lui nu poate fi schimbat separat.</string>
     <string name="tag_problem_bad_image">Imaginea nu este de tip JPEG sau PNG.</string>
     <string name="tag_problem_read_only_storage">Acest fișier se află pe un spațiu de stocare pe care nu se poate scrie.</string>

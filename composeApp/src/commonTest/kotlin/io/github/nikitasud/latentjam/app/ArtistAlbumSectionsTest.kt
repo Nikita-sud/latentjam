@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.AlbumSort
+import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.SongSortDirection
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -40,6 +41,21 @@ internal class ArtistAlbumSectionsTest {
         track("d-remaster", album = "The Classic", year = 2011, originalYear = 2003, trackNumber = 1),
         track("e-loose", album = null),
     )
+
+    @Test
+    fun anAlbumSpelledTwoWaysIsOneChapterAsItIsOneAlbum() {
+        // The Albums tab reads these as one album (case and spacing are not the album's identity); so does the
+        // artist's "1 album". Split by spelling, the page showed two chapters, each ordered by itself.
+        val tracks = listOf(
+            track("two", album = "ABBEY ROAD", year = 1969, trackNumber = 2),
+            track("one", album = "Abbey Road", year = 1969, trackNumber = 1),
+            track("three", album = "Abbey  Road ", year = 1969, trackNumber = 3),
+        )
+        val sections = artistAlbumSections(tracks, SortChoice(AlbumSort.YEAR, SongSortDirection.ASCENDING), "Unknown album")
+        assertEquals(1, sections.size)
+        assertEquals(listOf("one", "two", "three"), sections.single().tracks.map { it.id.value })
+        assertEquals(1, LibraryCatalog.build(tracks).albums.size)
+    }
 
     private fun titles(order: SortChoice<AlbumSort>) =
         artistAlbumSections(discography, order, unknownAlbum = "Unknown album").map { it.title }

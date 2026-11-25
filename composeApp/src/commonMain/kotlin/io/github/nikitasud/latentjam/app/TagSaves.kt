@@ -42,6 +42,7 @@ import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.library.tags.TagEdits
 import io.github.nikitasud.latentjam.library.tags.TagRefusal
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import org.jetbrains.compose.resources.stringResource
 
 /** Why a file was not saved, or cannot be edited, in the user's terms. */
@@ -94,13 +95,19 @@ internal fun tagProblemOf(status: FileWriteStatus, refusal: TagRefusal?, readOnl
         FileWriteStatus.FOREIGN -> TagProblem.CHANGED_ELSEWHERE
     }
 
-/** One file's fate in a finished save. [problem] is null exactly when the file holds the edit. */
+/**
+ * One file's fate in a finished save. [problem] is null exactly when the file holds the edit.
+ * [changedBeforeRestart]: reported UNCHANGED by a save that a process death interrupted and a
+ * restart finished, so its bytes may be this save's all the same
+ * ([TagWriteReport.changedBeforeRestart]). Like the cover, not kept by [TagSaveResult.toSaveable].
+ */
 internal data class TagSaveEntry(
     val key: String,
     val status: FileWriteStatus,
     val refusal: TagRefusal? = null,
     val newLength: Long? = null,
     val problem: TagProblem? = null,
+    val changedBeforeRestart: Boolean = false,
 ) {
     val saved: Boolean get() = problem == null
 }
@@ -142,6 +149,7 @@ internal data class TagSaveResult(
                     refusal = result.refusal,
                     newLength = result.newLength,
                     problem = tagProblemOf(result.status, result.refusal, readOnlyIsMusicLibrary),
+                    changedBeforeRestart = result.key in report.changedBeforeRestart,
                 )
             },
             cover = report.cover,
@@ -256,12 +264,27 @@ internal class TagSaver(
     private fun finish(entries: List<TagSaveEntry>) = onFinished(TagSaveResult(entries))
 }
 
+/**
+ * The key an editor's saved state is kept under: [kind] and the tracks it edits, in any order. Saved state is
+ * restored by where in the code it was saved, not by what it was saved for. An editor left open when the process
+ * died does not always come back (a bulk selection is not kept); its typed fields then waited, and the next edit
+ * opened at that place took them: another selection began with the old one's album typed in, its genre marked for
+ * removal and Save enabled. Under this key they come back only to the same tracks.
+ */
+internal fun savedEditKey(kind: String, trackIds: List<TrackId>): String {
+    val ids = trackIds.map { it.value }.sorted()
+    return "$kind:${ids.size}:${ids.joinToString("\u0000").hashCode()}"
+}
+
 /** A [TagSaver] for this editor, or null where saving is impossible. Its request ids survive recreation. */
 @Composable
-internal fun rememberTagSaver(onFinished: (TagSaveResult) -> Unit): TagSaver? {
+internal fun rememberTagSaver(stateKey: String? = null, onFinished: (TagSaveResult) -> Unit): TagSaver? {
     val access = rememberTagWriteAccess() ?: return null
     val current by rememberUpdatedState(onFinished)
-    val mine = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) {
+    val mine = rememberSaveable(
+        saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() }),
+        key = stateKey?.let { "$it:requests" },
+    ) {
         mutableStateListOf<Long>()
     }
     val saver = remember(access, mine) { TagSaver(access, mine) { current(it) } }

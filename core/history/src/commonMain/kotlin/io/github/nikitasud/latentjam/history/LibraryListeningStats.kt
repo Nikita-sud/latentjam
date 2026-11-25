@@ -26,6 +26,12 @@ public data class RegionListening(
 public data class LibraryListening(
     public val trackCount: Int,
     public val neverPlayed: Int,
+    /**
+     * How many of the most played tracks carry half of all plays, and (with [maxPlays], the most plays of one
+     * track) what the Plays lens shades by. A play here is what every list calls one ([TrackStats.listens]): a
+     * start that was not skipped. Counted in starts, the opener of a playlist the listener skips through carried
+     * the half by itself (issue #20). Never played and the skip rates stay in starts, which is what they are about.
+     */
     public val tracksForHalfOfPlays: Int,
     public val regions: List<RegionListening>,
     public val darkestRegion: Int?,
@@ -55,9 +61,10 @@ public object LibraryListeningStats {
         val playsOf = { id: TrackId -> stats[id]?.plays ?: 0 }
         val trackCount = regionOf.size
         val neverPlayed = regionOf.keys.count { playsOf(it) == 0 }
-        val maxPlays = regionOf.keys.maxOfOrNull(playsOf) ?: 0
+        val listensOf = { id: TrackId -> stats[id]?.listens ?: 0 }
+        val maxPlays = regionOf.keys.maxOfOrNull(listensOf) ?: 0
 
-        val descending = regionOf.keys.map(playsOf).sortedDescending()
+        val descending = regionOf.keys.map(listensOf).sortedDescending()
         val total = descending.sum()
         var running = 0
         var half = 0

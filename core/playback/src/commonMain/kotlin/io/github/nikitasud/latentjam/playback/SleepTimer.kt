@@ -92,21 +92,53 @@ public class SleepTimerController(
      * would land seconds into it.
      */
     public fun startAtEndOfTrack() {
-        val initial = playback.state.value
-        val trackId = initial.track?.id ?: return
+        val armedOn = playback.state.value
+        if (armedOn.track == null) return
         val generation = ++holdGenerations
         replace {
             mutableState.value = SleepTimerState.EndOfTrack
             try {
-                hold(generation)
-                awaitEndOfTrack(initial, trackId)
-                playback.pause()
+                // Set while the player rests at the end of a row it already played out (where this timer left it
+                // the night before, on Android): that row has no end left to wait for. Held to it, Play could not
+                // leave it, and the move to the next track would read as the listener skipping away, so the first
+                // Play stopped at once and switched the timer off. The track to finish is the one that plays
+                // next: the timer waits, holding nothing, until the playhead has left that row or gone back in it.
+                // Not until the player stops saying it rests at the end: Play withdraws that word while the
+                // finished row is still current, and for a file of unknown length nothing else says where it is.
+                val restsAtEnd = !armedOn.isPlaying && armedOn.hasPlayedOut()
+                val initial = if (restsAtEnd) playback.state.first { it.hasLeft(armedOn) } else armedOn
+                val trackId = initial.track?.id
+                if (trackId != null) {
+                    hold(generation)
+                    awaitEndOfTrack(initial, trackId)
+                    playback.pause()
+                }
                 mutableState.value = SleepTimerState.Off
             } finally {
                 withContext(NonCancellable) { release(generation) }
             }
         }
     }
+
+    /**
+     * The row has nothing left to play: the player says it stopped at its end, or the position is within reach of
+     * the known length. That reach is [isAtEndOfRow]'s: after a restart only the position is left to tell, and a
+     * file whose audio ends a second short of its stated length rests there. A track paused by hand in its last
+     * second and a half is taken for played out too; the timer then lets the next track finish, which is the lesser
+     * harm beside a Play that is swallowed.
+     */
+    private fun NowPlaying.hasPlayedOut(): Boolean = isAtEndOfRow()
+
+    /** Another row is current than the one [rest] rests at the end of, or that row is being played again. */
+    private fun NowPlaying.hasLeft(rest: NowPlaying): Boolean =
+        track?.id != rest.track?.id || positionMs + END_TOLERANCE_MS < rest.positionMs
+
+    /**
+     * The position within reach of the known length, or the player's own word that it stopped at the end of the
+     * row: see [awaitEndOfTrack].
+     */
+    private fun NowPlaying.isAtEndOfRow(): Boolean =
+        pausedAtItemEnd || (durationMs > 0L && positionMs >= (durationMs - END_TOLERANCE_MS).coerceAtLeast(0L))
 
     /**
      * Holds playback to its last track for the end-of-track timer [generation]. Timers run on the
@@ -146,9 +178,7 @@ public class SleepTimerController(
             // end of the row: held to its last track it stops there by itself, also in a file whose length nobody
             // knows or whose stated length is longer than its audio. Waiting on, the timer would stay set and
             // pause the next track the moment the listener pressed Play.
-            val atKnownEnd = snapshot.durationMs > 0L &&
-                snapshot.positionMs >= (snapshot.durationMs - END_TOLERANCE_MS).coerceAtLeast(0L)
-            val naturallyEnded = hasPlayed && !snapshot.isPlaying && (atKnownEnd || snapshot.pausedAtItemEnd)
+            val naturallyEnded = hasPlayed && !snapshot.isPlaying && snapshot.isAtEndOfRow()
             // Repeat-one can jump directly from the end back to zero without ever publishing
             // a paused state or changing queue identity. Remember the previous ticker sample
             // so "end of track" still means one play, not an infinite loop. That jump is also

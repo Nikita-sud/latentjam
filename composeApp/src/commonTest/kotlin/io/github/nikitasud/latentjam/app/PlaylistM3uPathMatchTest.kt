@@ -453,4 +453,20 @@ internal class PlaylistM3uPathMatchTest {
         assertEquals(0, imported.entryCount)
         assertEquals(emptyList(), imported.tracks)
     }
+
+    @Test
+    fun aStreamOrAnotherDevicesRowIsNotGuessedFromItsLastSegment() {
+        val radio = TrackDescriptor(id = TrackId("radio"), title = "Radio", artist = "Lana Del Rey", durationMs = 214_000)
+        val year = TrackDescriptor(id = TrackId("1979"), title = "1979", artist = "The Smashing Pumpkins", durationMs = 266_000)
+        val named = TrackDescriptor(id = TrackId("song"), title = "Song", artist = "Band", durationMs = 200_000)
+        val library = listOf(radio, year, named)
+        // A stream's endpoint and a media row's number are not file names: nothing in the library is that row.
+        val rows = parseM3u(
+            "#EXTM3U\n#EXTINF:-1,Jazz FM\nhttp://example.com:8000/radio\ncontent://media/external/audio/media/1979",
+        )
+        assertEquals(listOf(null, null), matchM3uEntries(rows, library))
+        // A locator that ends in a file's name still finds the library's copy by that name, as a last resort.
+        assertEquals(listOf(named), matchM3uEntries(parseM3u("https://example.com/Music/Song.mp3"), library))
+        assertEquals(listOf(named), matchM3uEntries(parseM3u("https://example.com/Music/Song.mp3?token=abc#t=10"), library))
+    }
 }

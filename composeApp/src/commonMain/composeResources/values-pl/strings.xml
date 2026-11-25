@@ -29,6 +29,7 @@
     <string name="action_play_all">Odtwórz wszystko</string>
     <string name="action_shuffle_all">Odtwórz wszystko losowo</string>
     <string name="action_share">Udostępnij</string>
+    <string name="share_too_many">Za dużo utworów, aby udostępnić je naraz. Zaznacz mniej.</string>
     <string name="action_select_all">Zaznacz wszystko</string>
     <string name="action_deselect_all">Odznacz wszystko</string>
     <string name="selection_count">Wybrane utwory: %1$d</string>
@@ -352,6 +353,7 @@
     <string name="tag_problem_protected">Ten plik jest zabezpieczony przed kopiowaniem i nie można go zmienić.</string>
     <string name="tag_problem_tags_too_large">Tagi byłyby zbyt duże dla tego pliku.</string>
     <string name="tag_problem_bad_number">Numery utworu i płyty muszą być liczbami całkowitymi od 1 do 999.</string>
+    <string name="tag_problem_bad_year">Rok musi mieć cztery cyfry, np. 1999, albo być datą, np. 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Numer utworu lub płyty zapisany w samym pliku nie jest zwykłą liczbą, więc nie można osobno zmienić łącznej liczby.</string>
     <string name="tag_problem_bad_image">Obraz nie jest w formacie JPEG ani PNG.</string>
     <string name="tag_problem_read_only_storage">Ten plik znajduje się w pamięci, na której nie można zapisywać.</string>

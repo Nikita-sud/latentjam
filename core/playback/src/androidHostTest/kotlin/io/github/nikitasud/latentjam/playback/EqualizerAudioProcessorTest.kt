@@ -241,4 +241,204 @@ internal class EqualizerAudioProcessorTest {
         val plain = read(processor.output)
         assertEquals(steady.take(plain.size), plain)
     }
+
+    private val bassCurve = SoftwareEqualizerSettings().withPreset(1)
+    private val lookahead = 48000 / 200
+
+    /** A tone of [period] frames, exactly periodic; each channel is a quarter cycle and some level apart. */
+    private fun tone(frames: Int, channels: Int, amplitude: Int = 16384, period: Int = 800, from: Int = 0): List<Int> =
+        (from until from + frames).flatMap { frame ->
+            List(channels) { channel ->
+                (amplitude * (1 - 0.25 * channel) * sin(2 * PI * ((frame + channel * period / 4) % period) / period)).toInt()
+            }
+        }
+
+    private fun processor(rate: Int, channels: Int, restart: AtomicBoolean = AtomicBoolean(false), settings: () -> SoftwareEqualizerSettings = { bassCurve }) =
+        EqualizerAudioProcessor(restart = restart, readSettings = settings)
+            .also { it.configure(AudioProcessor.AudioFormat(rate, channels, C.ENCODING_PCM_16BIT)) }
+
+    /** Media3 at the end of a stream: end of input, every frame read out. A stream gives back as many frames as it took. */
+    private fun EqualizerAudioProcessor.finish(queued: Int, already: List<Int>): List<Int> {
+        queueEndOfStream()
+        val all = already + read(output)
+        assertEquals(queued, all.size, "a stream gives back every frame before it ends")
+        assertTrue(isEnded)
+        return all
+    }
+
+    /** [streams] as an automatic track change hands them over: each ends, is read out, and an internal flush opens the next. */
+    private fun EqualizerAudioProcessor.play(streams: List<List<Int>>): List<Int> = streams.flatMap { stream ->
+        flush(StreamMetadata.DEFAULT)
+        if (stream.isNotEmpty()) queueInput(buffer(stream))
+        finish(stream.size, read(output))
+    }
+
+    private fun assertSamePcm(expected: List<Int>, actual: List<Int>, channels: Int, what: String) {
+        assertEquals(expected.size, actual.size, "$what: length")
+        val first = expected.indices.firstOrNull { expected[it] != actual[it] } ?: return
+        val differing = expected.indices.count { expected[it] != actual[it] }
+        val widest = expected.indices.maxOf { abs(expected[it] - actual[it]) }
+        throw AssertionError(
+            "$what: $differing samples differ, first at frame ${first / channels} " +
+                "(expected ${expected[first]}, was ${actual[first]}), widest by $widest",
+        )
+    }
+
+    private fun rendererFlush(restart: AtomicBoolean) {
+        val delegate = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
+            if (method.name == "flush") null else error("Unexpected delegation to ${method.name}")
+        } as AudioSink
+        PcmOnlyAudioSink(delegate, restart).flush()
+    }
+
+    @Test fun anAutomaticTrackChangeContinuesTheEqualizedStreamFrameForFrame() {
+        for (channels in listOf(1, 2)) {
+            val samples = tone(48000, channels)
+            val whole = processor(48000, channels).play(listOf(samples))
+            // Frame 24200 is a crest of the 60 Hz tone: the worst place for the filters to forget their past.
+            val cut = 24200 * channels
+            val split = processor(48000, channels).play(listOf(samples.take(cut), samples.drop(cut)))
+            assertSamePcm(whole, split, channels, "$channels ch, two streams against one")
+        }
+    }
+
+    @Test fun aStreamShorterThanTheLookaheadAndAnEmptyOneAreContinuedToo() {
+        for (channels in listOf(1, 2)) {
+            val samples = tone(48000, channels)
+            val whole = processor(48000, channels).play(listOf(samples))
+            val cuts = listOf(0, 24200, 24300, 24300, 24301, 48000).map { it * channels }
+            val split = processor(48000, channels).play(cuts.zipWithNext { from, to -> samples.subList(from, to) })
+            assertSamePcm(whole, split, channels, "$channels ch, five streams against one")
+        }
+    }
+
+    @Test fun aCurveChangeUnderWayAtTheTrackChangeGoesOnWhereItWas() {
+        val samples = tone(48000, 2)
+        // The new curve is taken up 100 frames before the seam (its 20 ms blend is then cut by it) or right at it.
+        for (before in listOf(100, 0)) {
+            val cut = 24200 * 2
+            val parts = listOf(samples.take(cut - before * 2), samples.subList(cut - before * 2, cut), samples.drop(cut))
+            fun render(seam: Boolean): List<Int> {
+                var settings = bassCurve
+                val processor = processor(48000, 2) { settings }
+                processor.flush(StreamMetadata.DEFAULT)
+                val first = buildList {
+                    processor.queueInput(buffer(parts[0])); addAll(read(processor.output))
+                    if (before > 0) {
+                        settings = SoftwareEqualizerSettings().withPreset(3)
+                        processor.queueInput(buffer(parts[1])); addAll(read(processor.output))
+                    }
+                }
+                if (!seam) {
+                    settings = SoftwareEqualizerSettings().withPreset(3)
+                    processor.queueInput(buffer(parts[2]))
+                    return processor.finish(samples.size, first + read(processor.output))
+                }
+                val ended = processor.finish(cut, first)
+                processor.flush(StreamMetadata.DEFAULT)
+                settings = SoftwareEqualizerSettings().withPreset(3)
+                processor.queueInput(buffer(parts[2]))
+                return ended + processor.finish(parts[2].size, read(processor.output))
+            }
+            assertSamePcm(render(seam = false), render(seam = true), 2, "curve changed $before frames before the seam")
+        }
+    }
+
+    @Test fun theLimiterGoesOnHoldingAndReleasingAcrossTheTrackChange() {
+        val loudCurve = SoftwareEqualizerSettings(true, List(10) { 1500 }, 1000)
+        for (channels in listOf(1, 2)) {
+            // The loud stream's peaks are held for 20 ms and released over 100 ms: both run into the quiet one.
+            val loud = tone(24000, channels, amplitude = 30000, period = 48)
+            val quiet = tone(24000, channels, amplitude = 1000)
+            val whole = processor(48000, channels) { loudCurve }.play(listOf(loud + quiet))
+            val split = processor(48000, channels) { loudCurve }.play(listOf(loud, quiet))
+            assertSamePcm(whole, split, channels, "$channels ch, loud into quiet")
+        }
+    }
+
+    /**
+     * A stream must be given back whole before the next one is known, so its last 5 ms are limited
+     * as if silence followed. When the next track opens louder than the ceiling, one stream would
+     * already have turned those 5 ms down for it; two cannot. Everything else is the same.
+     */
+    @Test fun onlyTheLastLookaheadOfAStreamIsLimitedWithoutKnowingTheNextOne() {
+        val loudCurve = SoftwareEqualizerSettings(true, List(10) { 1500 }, 1000)
+        for (channels in listOf(1, 2)) {
+            val quiet = tone(24000, channels, amplitude = 1000)
+            val loud = tone(24000, channels, amplitude = 30000, period = 48)
+            val whole = processor(48000, channels) { loudCurve }.play(listOf(quiet + loud))
+            val split = processor(48000, channels) { loudCurve }.play(listOf(quiet, loud))
+            val alone = processor(48000, channels) { loudCurve }.play(listOf(quiet))
+            val tail = (24000 - lookahead) * channels
+            assertSamePcm(whole.take(tail), split.take(tail), channels, "$channels ch, the first stream up to its last 5 ms")
+            assertSamePcm(whole.drop(quiet.size), split.drop(quiet.size), channels, "$channels ch, the whole second stream")
+            assertSamePcm(alone.drop(tail), split.subList(tail, quiet.size), channels, "$channels ch, the last 5 ms end as the stream alone ends")
+            assertTrue(whole.subList(tail, quiet.size) != split.subList(tail, quiet.size), "one stream turns the last 5 ms down for the loud entry")
+        }
+    }
+
+    @Test fun aRepositionAfterAnEndedStreamStillStartsFreshAndFadesIn() {
+        for (flushes in listOf(1, 2)) {
+            val samples = tone(48000, 2)
+            val cut = 24200 * 2
+            val restart = AtomicBoolean(false)
+            val processor = processor(48000, 2, restart)
+            processor.play(listOf(samples.take(cut)))
+            rendererFlush(restart)
+            repeat(flushes) { processor.flush(StreamMetadata.DEFAULT) }
+            processor.queueInput(buffer(samples.drop(cut)))
+            val resumed = read(processor.output)
+
+            val freshRestart = AtomicBoolean(false)
+            val fresh = processor(48000, 2, freshRestart)
+            rendererFlush(freshRestart)
+            fresh.flush(StreamMetadata.DEFAULT)
+            fresh.queueInput(buffer(samples.drop(cut)))
+            assertSamePcm(read(fresh.output), resumed, 2, "$flushes flushes: a reposition is a fresh faded start")
+            assertTrue(abs(resumed[0]) < 200 && abs(resumed[1]) < 200, "starts from near silence")
+
+            val continued = processor(48000, 2)
+            continued.play(listOf(samples.take(cut)))
+            continued.flush(StreamMetadata.DEFAULT)
+            continued.queueInput(buffer(samples.drop(cut)))
+            assertTrue(read(continued.output) != resumed, "and is not the continued stream")
+        }
+    }
+
+    @Test fun aFadeInCutShortByATrackChangeFinishesInTheNextStream() {
+        // Quiet enough to stay under the limiter: the 100 frames then end the same with or without what follows.
+        val samples = tone(4800, 2, amplitude = 4000)
+        fun render(streams: List<List<Int>>): List<Int> {
+            val restart = AtomicBoolean(false)
+            val processor = processor(48000, 2, restart)
+            rendererFlush(restart)
+            return processor.play(streams)
+        }
+        val whole = render(listOf(samples))
+        assertTrue(abs(whole[0]) < 200 && abs(whole[1]) < 200, "starts from near silence")
+        // The reposition's 240-frame rise is 100 frames in when the track ends.
+        assertSamePcm(whole, render(listOf(samples.take(200), samples.drop(200))), 2, "a 100-frame stream after a reposition, then the next")
+    }
+
+    @Test fun aFormatChangeAfterAnEndedStreamStartsFreshFilters() {
+        for ((rate, channels) in listOf(48000 to 1, 44100 to 2, 16000 to 1)) {
+            val processor = processor(48000, 2)
+            processor.play(listOf(tone(24200, 2)))
+            processor.configure(AudioProcessor.AudioFormat(rate, channels, C.ENCODING_PCM_16BIT))
+            val next = tone(4800, channels, from = 24200)
+            assertSamePcm(processor(rate, channels).play(listOf(next)), processor.play(listOf(next)), channels, "$rate Hz, $channels ch after 48000 Hz stereo")
+        }
+    }
+
+    @Test fun aFlushThatDropsTheLookaheadStartsFreshFilters() {
+        val samples = tone(48000, 2)
+        val cut = 24200 * 2
+        val processor = processor(48000, 2)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(samples.take(cut)))
+        read(processor.output)
+        // No end of stream: the delayed frames are thrown away, so what follows does not continue them.
+        val next = samples.drop(cut)
+        assertSamePcm(processor(48000, 2).play(listOf(next)), processor.play(listOf(next)), 2, "after a flush in mid-stream")
+    }
 }

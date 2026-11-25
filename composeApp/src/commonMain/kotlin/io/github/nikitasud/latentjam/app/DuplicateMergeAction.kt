@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.history.Favorites
 import io.github.nikitasud.latentjam.history.ListeningHistory
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -38,7 +39,12 @@ internal suspend fun hideTracksAndRefresh(
  * Rewrite references before removing copies, and republish partial durable changes even on failure.
  * A rejected native delete request is propagated to the caller instead of escaping its coroutine.
  * [onListensMoved] runs when listens of the copies that go became a survivor's, also when a later
- * group failed: what reads the listening history then has to read it again.
+ * group failed, and after any failure, which may have moved some without a count: what reads the
+ * listening history then has to read it again.
+ * [onCopiesMerged] is told every copy whose references moved, with the track that took them
+ * ([DuplicateMerges]), also when a later group failed: a copy that plays on, or comes back in an
+ * older backup, is then known as its survivor. Told after the copies were hidden, so that a library
+ * read meanwhile cannot show a remembered copy as a track of its own, and before a file is deleted.
  */
 internal suspend fun performDuplicateMerge(
     merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
@@ -50,11 +56,13 @@ internal suspend fun performDuplicateMerge(
     onDeleteTracks: (List<TrackDescriptor>) -> Unit,
     onDataChanged: suspend () -> Unit,
     onListensMoved: () -> Unit = {},
+    onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
 ) {
     require(!deleteFiles || canDeleteDuplicateFiles(merges)) {
         "Some duplicate copies cannot be deleted from this source"
     }
     val losers = mutableListOf<TrackDescriptor>()
+    val merged = mutableListOf<Pair<TrackId, TrackId>>()
     var failure: Throwable? = null
     var listensMoved = 0
     try {
@@ -65,7 +73,10 @@ internal suspend fun performDuplicateMerge(
                 playlists = playlists,
                 favorites = favorites,
                 history = history,
-                onHideTrack = { losers += it },
+                onHideTrack = {
+                    losers += it
+                    merged += it.id to survivor.track.id
+                },
             )
         }
         if (!deleteFiles && losers.isNotEmpty()) onHideTracks(losers.distinctBy { it.id })
@@ -74,7 +85,12 @@ internal suspend fun performDuplicateMerge(
     }
     try {
         withContext(NonCancellable) {
-            if (listensMoved > 0) onListensMoved()
+            // Best effort: the references are moved whatever becomes of remembering where from.
+            if (merged.isNotEmpty()) runCatching { onCopiesMerged(merged.distinct()) }
+            // A merge that failed may have moved listens without saying how many: cancelled while the log was
+            // rewritten, the write still finishes and only then is the cancellation reported. Reading the history
+            // again for nothing costs little; not reading it leaves every count as it was before the move.
+            if (listensMoved > 0 || failure != null) onListensMoved()
             onDataChanged()
         }
     } catch (problem: Throwable) {

@@ -98,6 +98,21 @@ internal class ExternalAudioIdentityTest {
     }
 
     @Test
+    fun aProviderQualifiedWithThisAndroidUserIsThePlainProvider() {
+        // Some file managers send "0@media": the provider with the Android user it belongs to. For this user that
+        // is the row the library already shows; for another user it stays a provider nobody here knows.
+        val plain = externalAudioTarget("content://media/external/audio/media/42")
+        assertEquals(plain?.media, externalAudioTarget("content://0@media/external/audio/media/42")?.media)
+        assertEquals(plain?.media, externalAudioTarget("content://10@media/external/audio/media/42", userId = 10)?.media)
+        assertEquals(null, externalAudioTarget("content://10@media/external/audio/media/42")?.media)
+        assertEquals(
+            match("content://media/external/audio/media/42"),
+            match("content://0@media/external/audio/media/42"),
+        )
+        assertEquals(null, match("content://10@media/external/audio/media/42"))
+    }
+
+    @Test
     fun networkAndMalformedPathsAreNeverLocalAudioTargets() {
         for (uri in listOf(
             "https://example.com/song.mp3", "http://example.com/song.mp3",

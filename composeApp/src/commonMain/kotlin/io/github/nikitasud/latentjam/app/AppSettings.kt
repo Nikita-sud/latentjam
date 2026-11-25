@@ -636,6 +636,22 @@ interface AppSettings {
     fun writeDuplicateDismissalsPayload(payload: String)
 
     /**
+     * Which merged-away duplicate copy went into which track ([DuplicateMerges]); null when none. Device-local: the
+     * ids are this device's, and a backup carries the merge as the playlists, hearts and listens it rewrote. The
+     * defaults keep fakes and tests storage-free.
+     */
+    fun readDuplicateMergesPayload(): String? = null
+    fun writeDuplicateMergesPayload(payload: String) = Unit
+
+    /**
+     * The listen in progress as it last stood ([ListenCheckpoint]), or null when none is noted: one small record,
+     * written over in place while a track plays and removed when its listen reaches the log. Writing null removes
+     * it. The defaults keep fakes and tests storage-free.
+     */
+    fun readListenCheckpointPayload(): String? = null
+    fun writeListenCheckpointPayload(payload: String?) = Unit
+
+    /**
      * When a deferred Map rebuild was first asked for and has not run since, in epoch ms (0: none waiting). Kept on
      * disk so the in-app fallback's day survives process deaths; the defaults keep fakes and tests storage-free.
      */

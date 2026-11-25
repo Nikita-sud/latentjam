@@ -10,6 +10,7 @@ import io.github.nikitasud.latentjam.history.ListeningHistory
 import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.text.ArtistSets
 import io.github.nikitasud.latentjam.smart.text.KnownArtists
 import io.github.nikitasud.latentjam.smart.text.UnicodeForm
@@ -53,11 +54,17 @@ import kotlinx.coroutines.withContext
  * [DURATION_TOLERANCE_MS] wins; without one the candidates must all last about as long (copies of
  * one recording), and the first in id order is taken. Anything else is ambiguous and matches none —
  * a listen credited to the wrong version teaches SMART a transition that never happened.
+ *
+ * Among the candidates that could take the listen, a copy the library shows comes before one hidden inside the app:
+ * merging duplicates hides the other copies and leaves them known, and a listen written under a hidden copy appears
+ * on no track the listener can open.
  */
 internal class ListenBrainzMatcher(
     library: List<TrackDescriptor>,
     /** The artist list ArtistSets may split credits into, besides the library's own artists. */
     known: KnownArtists = KnownArtists.NONE,
+    /** The tracks hidden inside the app, which the library still knows; a shown copy takes a listen before them. */
+    hidden: Set<TrackId> = emptySet(),
 ) {
     /** Library tracks in id order, so ties resolve the same way on every run. */
     val tracks: List<TrackDescriptor> = library.distinctBy { it.id }.sortedBy { it.id.value }
@@ -66,6 +73,7 @@ internal class ListenBrainzMatcher(
     /** Artist key (ArtistSets) and loose title → the tracks crediting that artist. */
     private val credited = HashMap<String, IntArray>()
     private val albums = arrayOfNulls<String>(tracks.size)
+    private val shown = BooleanArray(tracks.size) { tracks[it].id !in hidden }
     private val marks = Array(tracks.size) { versionMarks(tracks[it].title) }
     private val lookups = HashMap<String, Lookup.Found>()
     private val setLookups = HashMap<String, Lookup.Found>()
@@ -308,7 +316,23 @@ internal class ListenBrainzMatcher(
         return loose[key(looseArtist, looseTitle)]?.let { Lookup.Found(it) } ?: Lookup.Missing
     }
 
+    /**
+     * The candidates the library shows are asked first, by themselves: a release name or a closer length must not
+     * hand the listen to a hidden copy while a shown one could take it. Only when none of them can do all the
+     * candidates decide, as before.
+     */
     private fun choose(candidates: IntArray, row: ListenBrainzRow): Int {
+        if (candidates.size > 1) {
+            val visible = candidates.filter { shown[it] }
+            if (visible.isNotEmpty() && visible.size < candidates.size) {
+                val pick = chooseAmong(visible.toIntArray(), row)
+                if (pick >= 0) return pick
+            }
+        }
+        return chooseAmong(candidates, row)
+    }
+
+    private fun chooseAmong(candidates: IntArray, row: ListenBrainzRow): Int {
         if (candidates.size == 1) return plausible(candidates[0], row)
         var pool = candidates.toList()
         strictForm(row.release)?.let { release ->
@@ -321,13 +345,14 @@ internal class ListenBrainzMatcher(
             return pool
                 .mapNotNull { index -> tracks[index].durationMs?.let { index to kotlin.math.abs(it - duration) } }
                 .filter { it.second <= DURATION_TOLERANCE_MS }
+                .let { near -> near.filter { shown[it.first] }.ifEmpty { near } }
                 .minWithOrNull(compareBy<Pair<Int, Long>> { it.second }.thenBy { it.first })
                 ?.first
                 ?: AMBIGUOUS
         }
         val durations = pool.mapNotNull { tracks[it].durationMs }
         val sameLength = durations.isEmpty() || durations.max() - durations.min() <= DURATION_TOLERANCE_MS
-        return if (sameLength) pool.min() else AMBIGUOUS
+        return if (sameLength) pool.filter { shown[it] }.ifEmpty { pool }.min() else AMBIGUOUS
     }
 
     /**
@@ -522,7 +547,7 @@ internal class ListenBrainzImporter(
         source: () -> ExportByteSource,
         onProgress: (Long) -> Unit,
     ): ListenBrainzImportReport {
-        val matcher = ListenBrainzMatcher(library.allKnownTracks())
+        val matcher = ListenBrainzMatcher(library.allKnownTracks(), hidden = library.hiddenTrackIds())
         if (matcher.tracks.isEmpty()) throw ListenBrainzLibraryEmptyException()
         val job = coroutineContext[Job]
         val latestSecond = (now() + FUTURE_TOLERANCE_MS) / 1000

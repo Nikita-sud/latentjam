@@ -1391,7 +1391,8 @@ private fun AppShell(
                 }
             // A choice may still be sorting in the background: selected tracks follow the
             // order visible on screen, just like tapping a row, until that snapshot is replaced.
-            selectedInOrder(groupOrderedSource ?: songsBrowse?.displayOrder.orEmpty(), selectedTrackIds)
+            val songsOrder = songsBrowse?.displayOrder.orEmpty()
+            selectedInOrder(groupOrderedSource ?: songsOrder, selectedTrackIds, rest = songsOrder)
         }
         LaunchedEffect(catalog) {
             updateTrackSelection(selectedTrackIds.intersect(tracksById.keys))
@@ -1812,18 +1813,11 @@ private fun AppShell(
         val deleteTrack = rememberTrackDeleter { report ->
             scope.launch {
                 if (report.deleted > 0) {
-                    // Retain the library's permission-aware pruning after any successful removal.
+                    // The scan publishes the library, and the queue is pruned from that scan where it can vouch
+                    // for what it does not show (the effect on libraryIndexingRequest). Pruned here a second time
+                    // from every track the library could list at this moment, a card that was out, or a query the
+                    // system did not answer, emptied the queue of songs that were never deleted.
                     scanLibrary()
-                    try {
-                        playback.retainQueue(
-                            library.allKnownTracks().mapTo(mutableSetOf()) { track -> track.id },
-                        )
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        // The next scan prunes the queue; a failing query here must not end the process.
-                        println("Library: could not prune the queue after a delete: $failure")
-                    }
                 }
                 val message = when {
                     report.isSilent -> null
@@ -1873,7 +1867,7 @@ private fun AppShell(
         // The page assembles on arrival at the tab, and MapTab's focus effect fires as soon as
         // it is ready — so the action works even before the first Map visit.
         fun showTrackOnMap(track: TrackDescriptor) {
-            mapPage.mapFocusTrackId = track.id
+            mapPage.focusMapOn(track.id)
             updateTrackSelection(emptySet())
             updateSelectedCollection(null)
             showSearch = false
@@ -2761,6 +2755,8 @@ private fun AppShell(
                                             state = shownMapState,
                                             contentPadding = listPadding,
                                             focusTrackId = mapPage.mapFocusTrackId,
+                                            focusPending = mapFocusPending(mapPage.mapFocusRequest, mapPage.mapFocusApplied),
+                                            onFocusApplied = mapPage::mapFocusActedOn,
                                             onPlayRegion = { region ->
                                                 mapPage.mapRegions.getOrNull(region)?.let { world ->
                                                     val members = world.tracks.mapNotNull { tracksById[it.id] }
@@ -4528,6 +4524,7 @@ private fun AppShell(
                         sheets.playlistMutationFailed = false
                         val normalizedName = name.trim().ifEmpty { "Untitled playlist" }
                         renamePlaylistShortcut(target.id, normalizedName)
+                        AppGraph.queueSource.value = AppGraph.queueSource.value?.afterPlaylistRename(target.id, normalizedName)
                         playlistsState.playlists = playlistsState.playlists.map { playlist ->
                             if (playlist.id == target.id) {
                                 playlist.copy(name = normalizedName)

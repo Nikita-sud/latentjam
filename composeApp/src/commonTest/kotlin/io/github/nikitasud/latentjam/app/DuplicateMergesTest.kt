@@ -1,0 +1,120 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.app
+
+import io.github.nikitasud.latentjam.smart.TrackId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+internal class DuplicateMergesTest {
+
+    private fun id(value: String) = TrackId(value)
+
+    private fun merged(vararg pairs: Pair<String, String>) = pairs.map { (copy, survivor) -> id(copy) to id(survivor) }
+
+    @Test
+    fun aMergedCopyStandsAsTheTrackItWentInto() {
+        val map = DuplicateMerges.decode(DuplicateMerges.remember(null, merged("copy" to "kept")))
+        assertEquals(id("kept"), map.survivorOf(id("copy")))
+        assertEquals(id("kept"), map.survivorOf(id("kept")))
+        assertEquals(id("other"), map.survivorOf(id("other")))
+    }
+
+    @Test
+    fun aChainOfMergesLeadsToTheLastSurvivor() {
+        // a went into b, and later b itself went into c: a listen of a is c's now.
+        val first = DuplicateMerges.remember(null, merged("a" to "b"))
+        val map = DuplicateMerges.decode(DuplicateMerges.remember(first, merged("b" to "c")))
+        assertEquals(id("c"), map.survivorOf(id("a")))
+        assertEquals(id("c"), map.survivorOf(id("b")))
+        assertEquals(2, map.size)
+    }
+
+    @Test
+    fun aCopyShownAgainIsItselfAgain() {
+        val stored = DuplicateMerges.remember(null, merged("a" to "b", "b" to "c", "x" to "y"))
+        // The listener un-hid b: it is a track of its own again, and a, merged into it, stays with it.
+        val map = DuplicateMerges.decode(DuplicateMerges.forget(stored, setOf(id("b"))))
+        assertEquals(id("b"), map.survivorOf(id("b")))
+        assertEquals(id("b"), map.survivorOf(id("a")))
+        assertEquals(id("y"), map.survivorOf(id("x")))
+        // Before the store has dropped it: whoever knows b is shown reads the same.
+        val early = DuplicateMerges.decode(stored)
+        assertEquals(id("b"), early.survivorOf(id("a")) { it == id("b") })
+        assertEquals(id("b"), early.survivorOf(id("b")) { it == id("b") })
+        // Nothing to drop leaves the payload as it was.
+        assertEquals(stored, DuplicateMerges.forget(stored, setOf(id("c"), id("nobody"))))
+    }
+
+    @Test
+    fun aMergeNeverClosesACircle() {
+        // b went into a; b came back, the store had not heard of it yet, and now a goes into b.
+        val first = DuplicateMerges.remember(null, merged("b" to "a"))
+        val map = DuplicateMerges.decode(DuplicateMerges.remember(first, merged("a" to "b")))
+        assertEquals(id("b"), map.survivorOf(id("a")))
+        assertEquals(id("b"), map.survivorOf(id("b")))
+        // A track is never merged into itself.
+        assertTrue(DuplicateMerges.decode(DuplicateMerges.remember(null, merged("a" to "a"))).isEmpty())
+        // A payload that holds a circle all the same (damaged, edited) ends: each track is itself.
+        val circle = DuplicateMerges.decode("m1|${hex("a")}|${hex("b")}\nm1|${hex("b")}|${hex("a")}")
+        assertEquals(id("a"), circle.survivorOf(id("a")))
+        assertEquals(id("b"), circle.survivorOf(id("b")))
+    }
+
+    @Test
+    fun thePayloadRoundTripsAnyIdAndKeepsTheNewestMerges() {
+        val odd = "file:\nКИНО|1"
+        val stored = DuplicateMerges.remember(null, merged(odd to "kept\t2"))
+        assertEquals(id("kept\t2"), DuplicateMerges.decode(stored).survivorOf(id(odd)))
+        // Decoded and written again, it is the same payload.
+        assertEquals(stored, DuplicateMerges.remember(stored, emptyList()))
+
+        // Bounded: past the limit the oldest merges leave first.
+        val many = List(DuplicateMerges.MAX_MERGES + 10) { "copy$it" to "kept$it" }
+        val bounded = DuplicateMerges.decode(DuplicateMerges.remember(null, merged(*many.toTypedArray())))
+        assertEquals(DuplicateMerges.MAX_MERGES, bounded.size)
+        assertEquals(id("copy9"), bounded.survivorOf(id("copy9")))
+        assertEquals(id("kept10"), bounded.survivorOf(id("copy10")))
+        val last = DuplicateMerges.MAX_MERGES + 9
+        assertEquals(id("kept$last"), bounded.survivorOf(id("copy$last")))
+        // A copy merged again moves to the newest end instead of being counted twice.
+        val again = DuplicateMerges.decode(DuplicateMerges.remember(stored, merged(odd to "elsewhere")))
+        assertEquals(1, again.size)
+        assertEquals(id("elsewhere"), again.survivorOf(id(odd)))
+    }
+
+    @Test
+    fun aDamagedPayloadReadsAsEmpty() {
+        for (damaged in listOf("", "garbage", "m1|zz|61", "m1|61", "m1|61|62|63", "m2|61|62", "m1||", "m1|6|62")) {
+            assertTrue(DuplicateMerges.decode(damaged).isEmpty(), damaged)
+        }
+        assertTrue(DuplicateMerges.decode(null).isEmpty())
+        // A damaged line costs that line only.
+        val mixed = DuplicateMerges.decode("garbage\nm1|${hex("a")}|${hex("b")}\nm1|zz|zz")
+        assertEquals(1, mixed.size)
+        assertEquals(id("b"), mixed.survivorOf(id("a")))
+    }
+
+    @Test
+    fun aRestoredListHoldsTheSurvivorOnceWhereACopyStood() {
+        val map = DuplicateMerges.decode(DuplicateMerges.remember(null, merged("copy" to "kept", "copy2" to "kept")))
+        val survivorOf = { track: TrackId -> map.survivorOf(track) }
+        fun ids(vararg values: String) = values.map(::id)
+        // The copy alone becomes the survivor, in its place.
+        assertEquals(ids("x", "kept", "y"), ids("x", "copy", "y").withMergedCopies(survivorOf))
+        // Beside the survivor it collapses into it, wherever the survivor stands.
+        assertEquals(ids("x", "kept"), ids("copy", "x", "kept").withMergedCopies(survivorOf))
+        assertEquals(ids("kept", "x"), ids("copy", "copy2", "x").withMergedCopies(survivorOf))
+        // A list that names no copy is left alone, rows it holds twice included.
+        val untouched = ids("x", "kept", "x")
+        assertTrue(untouched.withMergedCopies(survivorOf) === untouched)
+        assertEquals(ids("x", "kept", "x"), ids("x", "copy", "x").withMergedCopies(survivorOf))
+    }
+
+    private fun hex(value: String): String = value.encodeToByteArray().joinToString("") {
+        (it.toInt() and 0xff).toString(16).padStart(2, '0')
+    }
+}

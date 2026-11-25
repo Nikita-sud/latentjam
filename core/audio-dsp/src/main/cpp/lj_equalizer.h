@@ -21,7 +21,11 @@ int lj_eq_channel_count(const lj_equalizer *eq);
 /* Float entry points preserve the fixed delay, including bypass. Buffers are in-place. */
 void lj_eq_process_f32(lj_equalizer *eq, float *interleaved, int frames);
 void lj_eq_process_planar(lj_equalizer *eq, float *const *channels, int frames);
-/* Media3 streaming adapter: trims priming silence, drains exactly the pending input frames. */
+/* Media3 streaming adapter: trims priming silence, drains exactly the pending input frames.
+ * A drain pushes the delayed frames out with silence, then puts the filters and the limiter back
+ * as the last input frame left them: frames rendered next continue the stream as if it had not
+ * ended, and only the limiter's view past the end (the drained frames' gain) was of silence.
+ * lj_eq_reset starts an unrelated stream. */
 int lj_eq_render_s16(lj_equalizer *eq, const void *input, void *output, int frames);
 int lj_eq_pending_frames(const lj_equalizer *eq);
 int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity_frames);

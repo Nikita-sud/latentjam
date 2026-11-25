@@ -67,6 +67,14 @@ internal fun ResumePlayback.savedQueueSource(): QueueSource? = sourceKind
     ?.let { kind -> QueueSourceKind.entries.firstOrNull { it.name == kind } }
     ?.let { QueueSource(it, sourceName, sourceReference) }
 
+/**
+ * This source after the playlist [playlistId] was renamed to [name]: the queue started from that playlist takes the
+ * new name, so the player does not go on saying "Playing from" a name the playlist no longer has (and the saved
+ * session does not bring the old one back). Any other source is unchanged.
+ */
+internal fun QueueSource.afterPlaylistRename(playlistId: String, name: String): QueueSource =
+    if (kind == QueueSourceKind.COLLECTION && reference == playlistId && this.name != name) copy(name = name) else this
+
 /** Persist the collection's identity at playback time, before the browsing surface disappears. */
 internal fun CollectionSelection.queueSource(): QueueSource = when {
     playlistId != null -> QueueSource(QueueSourceKind.COLLECTION, title, playlistId)

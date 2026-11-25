@@ -48,6 +48,21 @@ internal class SmartQueueEligibilityTest {
     }
 
     @Test
+    fun `eligibility refresh leaves a row SMART did not put there`() {
+        // b was queued by hand and c picked by SMART; neither is in SMART's library any more. Hiding a track from
+        // SMART says what SMART may pick, not what the listener may play.
+        assertEquals(
+            listOf(a, b),
+            retainEligibleSmartTail(
+                queue = listOf(a, b, c),
+                currentIndex = 0,
+                eligibleIds = setOf(a.id),
+                smartOwned = { it == c.id },
+            ),
+        )
+    }
+
+    @Test
     fun `a cued seed survives before the platform publishes its current index`() {
         assertEquals(
             listOf(a),

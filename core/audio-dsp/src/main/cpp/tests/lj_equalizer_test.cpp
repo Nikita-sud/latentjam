@@ -65,6 +65,30 @@ int main() {
         require(std::isfinite(signal[2*i]) && std::abs(signal[2*i])<=0.944062f,"sample ceiling");
         require(std::abs(signal[2*i+1]+signal[2*i]/4)<0.000001f,"stereo linking");
     }
+    for (int channels : {1,2,6}) {
+        // Media3 ends a stream at every automatic track change and renders the next into the same core.
+        auto *whole=lj_eq_create(48000,channels), *split=lj_eq_create(48000,channels);
+        for (auto *core : {whole,split}) { lj_eq_set_settings(core,1,levels,1000); lj_eq_reset(core); }
+        const int frames=9000, cut=4321, latency=lj_eq_latency_frames(split);
+        std::vector<int16_t> pcm(frames*channels), one(pcm.size()), two(pcm.size());
+        for (int i=0;i<frames;++i) for (int c=0;c<channels;++c) pcm[i*channels+c]=int16_t(12000*std::sin(2*3.141592653589793*(60+40*c)*i/48000));
+        int written=lj_eq_render_s16(whole,pcm.data(),one.data(),frames);
+        written+=lj_eq_drain_s16(whole,one.data()+written*channels,frames-written);
+        require(written==frames,"one stream returns its frames");
+        watch=true;
+        written=lj_eq_render_s16(split,pcm.data(),two.data(),cut);
+        written+=lj_eq_drain_s16(split,two.data()+written*channels,7);
+        written+=lj_eq_drain_s16(split,two.data()+written*channels,frames-written);
+        require(written==cut && lj_eq_pending_frames(split)==0,"an ended stream returns exactly its frames, also drained in pieces");
+        written+=lj_eq_render_s16(split,pcm.data()+cut*channels,two.data()+written*channels,frames-cut);
+        written+=lj_eq_drain_s16(split,two.data()+written*channels,frames-written);
+        watch=false;
+        require(written==frames && allocations.load()==0,"ending and continuing a stream must not allocate");
+        // The drained frames were limited without the next stream in view; every other frame is the one stream's.
+        require(std::equal(one.begin(),one.begin()+(cut-latency)*channels,two.begin()),"a stream is unchanged up to its drained frames");
+        require(std::equal(one.begin()+cut*channels,one.end(),two.begin()+cut*channels),"the next render continues a drained stream bit-exactly");
+        lj_eq_destroy(whole); lj_eq_destroy(split);
+    }
     lj_eq_reset(eq);
     std::atomic<bool> start{false};
     std::thread producer([&] {
@@ -85,5 +109,5 @@ int main() {
     for (int i=0;i<400;++i) { for (float &sample:block) sample=0.1f; lj_eq_process_f32(eq,block,256); }
     for (float sample:block) require(sample==0.1f,"latest bypass command must not be lost");
     lj_eq_destroy(eq);
-    std::printf("PASS: bypass, restart fade, layouts/rates, EOS, stereo ceiling, zero allocations, concurrent settings\n");
+    std::printf("PASS: bypass, restart fade, layouts/rates, EOS, stream continuation, stereo ceiling, zero allocations, concurrent settings\n");
 }

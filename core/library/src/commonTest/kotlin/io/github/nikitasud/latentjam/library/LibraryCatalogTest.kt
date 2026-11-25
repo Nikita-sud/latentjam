@@ -193,6 +193,58 @@ internal class LibraryCatalogTest {
     }
 
     @Test
+    fun aCoverlessAlbumIsNotJoinedToAnotherArtistsAlbumOfTheSameTitle() {
+        // One "Greatest Hits" has a cover and the other none: the single cover among them is not shared artwork.
+        val catalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = "Music/Queen"),
+                track("2", title = "b", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = "Music/Queen"),
+                track("3", title = "c", artist = "ABBA", album = "Greatest Hits", folderPath = "Music/ABBA"),
+                track("4", title = "d", artist = "ABBA", album = "Greatest Hits", folderPath = "Music/ABBA"),
+            ),
+        )
+        assertEquals(2, catalog.albums.size)
+        assertEquals(setOf("Queen", "ABBA"), catalog.albums.mapNotNull { it.artist }.toSet())
+        assertContentEquals(listOf("c", "d"), catalog.albums.first { it.artist == "ABBA" }.tracks.map { it.title })
+    }
+
+    @Test
+    fun aCompilationKeepsItsOneCoverlessTrack() {
+        // Several artists, no album artist, one folder, one cover; one file has lost its cover. It is still that album.
+        val catalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "One", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix"),
+                track("2", title = "b", artist = "Two", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix"),
+                track("3", title = "c", artist = "Three", album = "Summer Mix", folderPath = "Music/Summer Mix"),
+            ),
+        )
+        assertEquals(1, catalog.albums.size)
+        assertEquals(3, catalog.albums.single().tracks.size)
+        // Its second disc lies in another folder and has no cover at all: still that album.
+        val twoDiscs = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "One", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix/CD1"),
+                track("2", title = "b", artist = "Two", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix/CD1"),
+                track("3", title = "c", artist = "Three", album = "Summer Mix", folderPath = "Music/Summer Mix/CD2"),
+                track("4", title = "d", artist = "Four", album = "Summer Mix", folderPath = "Music/Summer Mix/CD2"),
+            ),
+        )
+        assertEquals(1, twoDiscs.albums.size)
+    }
+
+    @Test
+    fun twoArtistsAlbumsOfOneTitleInOneFolderAreStillTwo() {
+        // A flat Download folder: the folder says nothing about whose album a file belongs to.
+        val catalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = "Download"),
+                track("2", title = "c", artist = "ABBA", album = "Greatest Hits", folderPath = "Download"),
+            ),
+        )
+        assertEquals(2, catalog.albums.size)
+    }
+
+    @Test
     fun tracksThatNameNoAlbumAreNoAlbumButStayEverywhereElse() {
         // Issue #39: "the real album or nothing". Whatever covers they carry, they make no tile on the Albums tab.
         val loose = listOf(

@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.smart.text
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Guards the lexical fold: a folded ASCII query must reach the folded candidate name. */
@@ -49,6 +50,20 @@ internal class SearchFoldTest {
         // Kana/kanji have no romanization here, so the name is unchanged and a romaji query misses.
         assertEquals("初音ミク", SearchFold.fold("初音ミク"))
         assertFalse(matches("hatsune", "初音ミク"))
+    }
+
+    @Test
+    fun marksThatAreLettersOfTheirScriptAreKept() {
+        // A kana voicing mark and an Indic vowel sign are not accents: without them it is another word.
+        assertNotEquals(SearchFold.fold("カラス"), SearchFold.fold("ガラス"))
+        assertNotEquals(SearchFold.fold("はな"), SearchFold.fold("ばな"))
+        assertNotEquals(SearchFold.fold("कुल"), SearchFold.fold("कल"))
+        // The composed and the decomposed spelling of one word still fold alike.
+        assertEquals(SearchFold.fold("ガラス"), SearchFold.fold("カ\u3099ラス"))
+        // Accents on Latin, Cyrillic, Arabic and Hebrew letters go as before.
+        assertEquals("cafe", SearchFold.fold("Café"))
+        assertEquals(SearchFold.fold("محمد"), SearchFold.fold("مُحَمَّد"))
+        assertEquals(SearchFold.fold("שלום"), SearchFold.fold("שָׁלוֹם"))
     }
 
     @Test

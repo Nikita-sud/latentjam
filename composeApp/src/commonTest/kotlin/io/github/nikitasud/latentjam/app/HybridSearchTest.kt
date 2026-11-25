@@ -464,6 +464,83 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a name joined by a hyphen a slash or an underscore is found typed with a space`() {
+        val antiHero = track("a", "Anti-Hero", "Taylor Swift")
+        val cream = track("w", "C.R.E.A.M.", "Wu-Tang Clan")
+        val juicy = track("h", "Juicy", "The Notorious B.I.G.", genre = "Hip-Hop")
+        val tnt = track("t", "T.N.T.", "AC/DC")
+        val untagged = track("u", "linkin_park-numb")
+        val songs = listOf(antiHero, cream, juicy, tnt, untagged)
+
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "anti hero", emptyList()).map { it.id })
+        assertEquals(listOf(cream.id), hybridSearch(songs, "wu tang", emptyList()).map { it.id })
+        assertEquals(listOf(juicy.id), hybridSearch(songs, "hip hop", emptyList()).map { it.id })
+        assertEquals(listOf(tnt.id), hybridSearch(songs, "ac dc", emptyList()).map { it.id })
+        assertEquals(listOf(untagged.id), hybridSearch(songs, "linkin park", emptyList()).map { it.id })
+        // Across fields too, and the joined spellings go on finding it.
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "taylor anti hero", emptyList()).map { it.id })
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "antihero", emptyList()).map { it.id })
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "anti-hero", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a title typed whole with spaces for its hyphens ranks as the whole title`() {
+        val exact = track("exact", "Anti-Hero", "Taylor Swift")
+        val longer = track("longer", "Anti-Hero Worship", "Taylor Swift")
+        val results = hybridSearch(listOf(longer, exact), "taylor anti hero", emptyList()).map { it.id }
+        assertEquals(listOf(exact.id, longer.id), results)
+    }
+
+    @Test
+    fun `a kana or devanagari title is not confused with a word one mark away`() {
+        val crow = track("crow", "カラス")
+        val glass = track("glass", "ガラス")
+        assertEquals(listOf(glass.id), hybridSearch(listOf(crow, glass), "ガラス", emptyList()).map { it.id })
+        assertEquals(listOf(crow.id), hybridSearch(listOf(crow, glass), "カラス", emptyList()).map { it.id })
+
+        val heart = track("heart", "दिल")
+        val lentils = track("lentils", "दाल")
+        assertEquals(listOf(heart.id), hybridSearch(listOf(lentils, heart), "दिल", emptyList()).map { it.id })
+        // A word stays one word: its vowel signs do not break it into single consonants.
+        assertEquals("दिल से", normalizeSearchText("दिल  से"))
+    }
+
+    @Test
+    fun `a name made only of symbols is found by typing it`() {
+        val moon = track("moon", "Must Be the Moon", "!!!")
+        val divide = track("divide", "Perfect", "Ed Sheeran", album = "÷")
+        val question = track("q", "?", "Somebody")
+        val why = track("why", "Why?", "Somebody")
+        val songs = listOf(why, moon, divide, question)
+
+        assertEquals(listOf(moon.id), hybridSearch(songs, "!!!", emptyList()).map { it.id })
+        // On the way there too, and a title before an album.
+        assertEquals(listOf(moon.id), hybridSearch(songs, "!!", emptyList()).map { it.id })
+        assertEquals(listOf(divide.id), hybridSearch(songs, " ÷ ", emptyList()).map { it.id })
+        // Only names that are nothing but symbols: "Why?" is reached by its letters, not by its question mark.
+        assertEquals(listOf(question.id), hybridSearch(songs, "?", emptyList()).map { it.id })
+        assertEquals(emptyList(), hybridSearch(songs, "#", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a nukta is an accent and a word is found typed without it`() {
+        // "ज़िंदगी" is as often typed "जिंदगी": the dot under the letter is optional spelling, like an accent.
+        val life = track("z", "ज़िंदगी")
+        assertEquals(listOf(life.id), hybridSearch(listOf(life), "जिंदगी", emptyList()).map { it.id })
+        assertEquals(listOf(life.id), hybridSearch(listOf(life), "जिंद", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a hyphenated title typed with spaces keeps the tiers a plain title keeps`() {
+        val antiHero = track("a", "Anti-Hero", "Taylor Swift")
+        val other = track("o", "Something Else", "Somebody")
+        // The query is the whole title and names no artist beside it: a lyric match still follows, as it does
+        // for "bad blood" and "Bad Blood".
+        val results = hybridSearch(listOf(antiHero, other), "anti hero", emptyList(), lyricMatches = setOf(other.id))
+        assertEquals(listOf(antiHero.id, other.id), results.map { it.id })
+    }
+
+    @Test
     fun `typographic apostrophes cannot mint orphan tokens`() {
         // "Can\u2019t Stop" used to tokenize to [can, t, stop]; the orphan "t" then claimed
         // kinship with every query starting with t.

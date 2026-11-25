@@ -18,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
@@ -41,6 +42,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.listenbrainz_import
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,8 +82,24 @@ internal fun ListenBrainzImportSection(
     // fails (scrolled away, Settings closed), and its scope with it.
     LaunchedEffect(failure) {
         val reason = failure ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(getString(reason))
-        ListenBrainzImportState.failure.value = null
+        // Cleared once the message has been on screen, also when the page is left while it is up: kept, the old
+        // failure was announced again at the next visit, however much later. One that was still waiting behind
+        // another message when the page was left has not been seen, and stays for the next visit.
+        val text = getString(reason)
+        var seen = false
+        try {
+            coroutineScope {
+                val watch = launch {
+                    snapshotFlow { snackbarHostState.currentSnackbarData?.visuals?.message }.first { it == text }
+                    seen = true
+                }
+                snackbarHostState.showSnackbar(text)
+                seen = true
+                watch.cancel()
+            }
+        } finally {
+            if (seen) ListenBrainzImportState.failure.compareAndSet(reason, null)
+        }
     }
     val learnFromHabits by settings.learnFromHabits.collectAsState()
     val smartRanker by settings.smartRanker.collectAsState()

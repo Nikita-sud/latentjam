@@ -26,6 +26,7 @@
     <string name="action_play_all">Воспроизвести всё</string>
     <string name="action_shuffle_all">Перемешать всё</string>
     <string name="action_share">Поделиться</string>
+    <string name="share_too_many">Слишком много треков, чтобы поделиться ими за один раз. Выберите меньше.</string>
     <string name="action_select_all">Выбрать все</string>
     <string name="action_deselect_all">Снять выделение</string>
     <string name="selection_count">Выбрано треков: %1$d</string>
@@ -338,6 +339,7 @@
     <string name="tag_problem_protected">Этот файл защищён от копирования, его нельзя изменить.</string>
     <string name="tag_problem_tags_too_large">Теги были бы слишком велики для этого файла.</string>
     <string name="tag_problem_bad_number">Номера трека и диска должны быть целыми числами от 1 до 999.</string>
+    <string name="tag_problem_bad_year">Год должен состоять из четырёх цифр, например 1999, или быть датой вида 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Номер трека или диска в самом файле не является обычным числом, поэтому общее количество нельзя изменить отдельно.</string>
     <string name="tag_problem_bad_image">Изображение не в формате JPEG или PNG.</string>
     <string name="tag_problem_read_only_storage">Этот файл находится на носителе, на который нельзя записывать.</string>

@@ -57,7 +57,9 @@ internal enum class ItemEnd {
 /**
  * [playing] is what the app means; [pauseFading]: a pause is still fading out, with the graph rendering;
  * [outputRunning]: the engine renders (always true for the Music-library player); [overlapSounding]: the next track
- * is already sounding under this one's end, and takes over even inside a pause's fade.
+ * is already sounding under this one's end, and takes over even inside a pause's fade. [holdAtEnd]: playback is held
+ * to this track (the sleep timer's end of track): it stops at the row's end, as Android's player does, instead of
+ * starting the next track for the timer to pause a moment in.
  */
 internal fun itemEnd(
     currentItem: Boolean,
@@ -65,12 +67,20 @@ internal fun itemEnd(
     pauseFading: Boolean,
     outputRunning: Boolean,
     overlapSounding: Boolean,
+    holdAtEnd: Boolean = false,
 ): ItemEnd = when {
     !currentItem -> ItemEnd.IGNORE
+    playing && outputRunning && holdAtEnd && !overlapSounding -> ItemEnd.REMEMBER
     playing && outputRunning -> ItemEnd.ADVANCE
     pauseFading && outputRunning && overlapSounding -> ItemEnd.ADVANCE
     else -> ItemEnd.REMEMBER
 }
+
+/**
+ * Whether moving on with no row ahead stops playback. It does when the track ended; a Next pressed on the last row
+ * changes nothing, as on Android, where it used to stop the song where it was.
+ */
+internal fun stopsWithNothingAhead(cause: StartCause): Boolean = cause != StartCause.SKIP_NEXT
 
 /** The whole table: what a node's notice comes to. */
 internal enum class CompletionMeaning { IGNORE, CUE_AGAIN, ADVANCE, REMEMBER_ENDED }

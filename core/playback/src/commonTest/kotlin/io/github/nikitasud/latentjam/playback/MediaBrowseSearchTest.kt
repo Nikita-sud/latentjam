@@ -53,6 +53,23 @@ internal class MediaBrowseSearchTest {
         assertNull(browsePage(items, page = 0, pageSize = 0))
     }
 
+    @Test
+    fun aRequestNamingAnAlbumOrASongWithItsArtistFindsIt() {
+        val together = track("together", title = "Come Together", artist = "The Beatles", album = "Abbey Road")
+        val something = track("something", title = "Something", artist = "The Beatles", album = "Abbey Road")
+        val help = track("help", title = "Help!", artist = "The Beatles", album = "Help!")
+        val heroes = track("heroes", title = "Heroes", artist = "David Bowie")
+        val library = listOf(together, something, help, heroes)
+
+        // The album with its artist, in either order: its tracks, in the order given.
+        assertEquals(listOf("together", "something"), rankMediaSearch(library, "Abbey Road The Beatles").map { it.id.value })
+        assertEquals(listOf("together", "something"), rankMediaSearch(library, "the beatles abbey road").map { it.id.value })
+        // "Song by Artist", as an assistant words it.
+        assertEquals(listOf("heroes"), rankMediaSearch(library, "Heroes by David Bowie").map { it.id.value })
+        // Every word has to be there: a word of another artist finds nothing.
+        assertEquals(emptyList(), rankMediaSearch(library, "Abbey Road David Bowie").map { it.id.value })
+    }
+
     private fun track(
         id: String,
         title: String,

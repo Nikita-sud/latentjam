@@ -26,6 +26,7 @@
     <string name="action_play_all">सभी चलाएं</string>
     <string name="action_shuffle_all">सभी शफ़ल करें</string>
     <string name="action_share">शेयर करें</string>
+    <string name="share_too_many">एक साथ शेयर करने के लिए बहुत ज़्यादा ट्रैक हैं। कम चुनें।</string>
     <string name="action_select_all">सभी चुनें</string>
     <string name="action_deselect_all">सभी का चयन हटाएँ</string>
     <string name="selection_count">चुने गए ट्रैक: %1$d</string>
@@ -308,6 +309,7 @@
     <string name="tag_problem_protected">यह फ़ाइल कॉपी-सुरक्षित है और इसे बदला नहीं जा सकता।</string>
     <string name="tag_problem_tags_too_large">टैग इस फ़ाइल के लिए बहुत बड़े हो जाएँगे।</string>
     <string name="tag_problem_bad_number">ट्रैक और डिस्क नंबर 1 से 999 तक की पूर्ण संख्याएँ होने चाहिए।</string>
+    <string name="tag_problem_bad_year">वर्ष चार अंकों का होना चाहिए, जैसे 1999, या 1999-05-03 जैसी तारीख।</string>
     <string name="tag_problem_number_unreadable">फ़ाइल का अपना ट्रैक या डिस्क नंबर सामान्य संख्या नहीं है, इसलिए उसका कुल अकेले नहीं बदला जा सकता।</string>
     <string name="tag_problem_bad_image">यह तस्वीर JPEG या PNG नहीं है।</string>
     <string name="tag_problem_read_only_storage">यह फ़ाइल ऐसे स्टोरेज पर है जिसमें लिखा नहीं जा सकता।</string>

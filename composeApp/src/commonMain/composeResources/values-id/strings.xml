@@ -31,6 +31,7 @@
     <string name="action_play_all">Putar semua</string>
     <string name="action_shuffle_all">Putar semua secara acak</string>
     <string name="action_share">Bagikan</string>
+    <string name="share_too_many">Terlalu banyak lagu untuk dibagikan sekaligus. Pilih lebih sedikit.</string>
     <string name="action_select_all">Pilih semua</string>
     <string name="action_deselect_all">Batalkan semua pilihan</string>
     <string name="selection_count">Lagu dipilih: %1$d</string>
@@ -294,6 +295,7 @@
     <string name="tag_problem_protected">File ini dilindungi dari penyalinan dan tidak dapat diubah.</string>
     <string name="tag_problem_tags_too_large">Tag akan terlalu besar untuk file ini.</string>
     <string name="tag_problem_bad_number">Nomor lagu dan nomor disk harus berupa bilangan bulat dari 1 sampai 999.</string>
+    <string name="tag_problem_bad_year">Tahun harus empat angka, misalnya 1999, atau tanggal seperti 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Nomor lagu atau nomor disk bawaan file ini bukan angka biasa, jadi totalnya tidak dapat diubah sendiri.</string>
     <string name="tag_problem_bad_image">Gambar ini bukan gambar JPEG atau PNG.</string>
     <string name="tag_problem_read_only_storage">File ini berada di penyimpanan yang tidak dapat ditulisi.</string>

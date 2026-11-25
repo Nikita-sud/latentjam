@@ -810,7 +810,10 @@ private fun hybridSearch(
 ): List<TrackDescriptor> {
     val needle = query.trim()
     val normalizedNeedle = normalizeSearchText(needle)
-    if (normalizedNeedle.isEmpty()) return emptyList()
+    if (normalizedNeedle.isEmpty()) {
+        checkCancelled()
+        return symbolNameMatches(index, needle).filter { yearFilter?.admits(it) != false }
+    }
     val lexical = lexicalRanking(index, normalizedNeedle, stats, nowMs, checkCancelled)
     val (strong, weak) = lexical.partition { it.rank % QUALITY_SPAN <= 2 }
 
@@ -855,7 +858,14 @@ private fun hybridSearch(
         emptyList()
     }
     val namesRecording = titleHits.isNotEmpty()
-    if (titleHits.any { !searchTokens(normalizeSearchText(it.track.title.orEmpty())).containsAll(queryTokens) }) {
+    // A title is read both ways it can be typed (see fieldQuality): "anti hero" is the whole of "Anti-Hero".
+    val namesMoreThanTheTitle = titleHits.any { hit ->
+        val title = hit.track.title.orEmpty()
+        val normalized = normalizeSearchText(title)
+        !searchTokens(normalized).containsAll(queryTokens) &&
+            spacedSearchText(title, normalized)?.let(::searchTokens)?.containsAll(queryTokens) != true
+    }
+    if (namesMoreThanTheTitle) {
         return strong.asSequence().map { it.track }
             .filter { yearFilter?.admits(it) != false }
             .take(SEARCH_RESULT_LIMIT)
@@ -894,6 +904,32 @@ private fun hybridSearch(
         .distinctBy { it.id }
         .take(SEARCH_RESULT_LIMIT)
         .toList()
+}
+
+/**
+ * What a query with no letter or digit in it finds: the names that have none either ("!!!", "÷", "?"). The index
+ * holds no form of such a name and the query normalizes to nothing, so typed exactly it used to find nothing. A name
+ * beginning with the query, compared as written; the whole name first, a title before an artist or an album, then
+ * library order. Names with letters are not looked at: "Why?" is reached by "why", not by its question mark.
+ */
+private fun symbolNameMatches(index: SearchIndex, needle: String): List<TrackDescriptor> {
+    if (needle.isEmpty()) return emptyList()
+    return index.documents.mapNotNull { document ->
+        val track = document.track
+        var best: Int? = null
+        listOf(track.title, track.artist, track.album).forEachIndexed { field, value ->
+            // A field with an indexed form has letters or digits.
+            if (document.fields[field] != null) return@forEachIndexed
+            val name = value?.trim() ?: return@forEachIndexed
+            if (!name.startsWith(needle, ignoreCase = true)) return@forEachIndexed
+            val rank = FIELD_TIERS[field] * 2 + if (name.length == needle.length) 0 else 1
+            if (best == null || rank < best!!) best = rank
+        }
+        best?.let { it to document }
+    }
+        .sortedWith(compareBy({ it.first }, { it.second.libraryOrder }))
+        .take(SEARCH_RESULT_LIMIT)
+        .map { it.second.track }
 }
 
 /**
@@ -994,19 +1030,24 @@ private fun SearchDocument.lexicalRank(
     var best: Int? = null
     for (fieldIndex in fields.indices) {
         val field = fields[fieldIndex] ?: continue
-        val quality = fieldQuality(field, fieldTokens[fieldIndex], normalizedNeedle, queryTokens)
-            ?: continue
+        val quality = fieldQuality(
+            field, fieldTokens[fieldIndex], spacedFields[fieldIndex], spacedTokens[fieldIndex], normalizedNeedle, queryTokens,
+        ) ?: continue
         val rank = FIELD_TIERS[fieldIndex] * QUALITY_SPAN + quality
         if (best == null || rank < best) best = rank
     }
     // A recording query can span metadata fields: "eminem mockingbird" must match
     // artist + title. Genre is excluded so an unrelated genre tag cannot identify a song.
     if (queryTokens.size > 1) {
-        val identityTokens = fieldTokens.take(3).flatten()
+        val identityTokens = fieldTokens.take(3).flatten() + spacedTokens.take(3).flatten()
         if (queryTokens.all { query -> identityTokens.any { it.startsWith(query) } }) {
             val titleTokens = fieldTokens[0]
-            val completeTitle = titleTokens.isNotEmpty() && titleTokens.all { it in queryTokens }
-            val touchesTitle = queryTokens.any { query -> titleTokens.any { it.startsWith(query) } }
+            val spacedTitle = spacedTokens[0]
+            val completeTitle = (titleTokens.isNotEmpty() && titleTokens.all { it in queryTokens }) ||
+                (spacedTitle.isNotEmpty() && spacedTitle.all { it in queryTokens })
+            val touchesTitle = queryTokens.any { query ->
+                titleTokens.any { it.startsWith(query) } || spacedTitle.any { it.startsWith(query) }
+            }
             val rank = when {
                 completeTitle -> 0
                 touchesTitle -> 2
@@ -1022,25 +1063,47 @@ private fun SearchDocument.lexicalRank(
 private val FIELD_TIERS = intArrayOf(0, 1, 1, 2)
 private const val QUALITY_SPAN = 5
 
+/**
+ * How well the query matches one field. The field is read both ways it can be typed: as the fold leaves it
+ * ([field], [tokens]: "Anti-Hero" is "antihero") and, where it holds a hyphen, a slash or an underscore, with those
+ * as spaces ([spaced], [spacedTokens]: "anti hero"; null and empty otherwise). The better reading counts.
+ */
 private fun fieldQuality(
     field: String,
     tokens: List<String>,
+    spaced: String?,
+    spacedTokens: List<String>,
     normalizedNeedle: String,
     queryTokens: List<String>,
 ): Int? {
-    if (field == normalizedNeedle) return 0
-    if (field.startsWith(normalizedNeedle)) return 1
-    if (tokens.any { it.startsWith(normalizedNeedle) }) return 2
+    if (field == normalizedNeedle || spaced == normalizedNeedle) return 0
+    if (field.startsWith(normalizedNeedle) || spaced?.startsWith(normalizedNeedle) == true) return 1
+    if (tokens.any { it.startsWith(normalizedNeedle) } || spacedTokens.any { it.startsWith(normalizedNeedle) }) return 2
     if (queryTokens.isNotEmpty() &&
         queryTokens.all { queryToken ->
-            tokens.any { fieldToken -> relatedSearchTokens(queryToken, fieldToken) }
+            tokens.any { fieldToken -> relatedSearchTokens(queryToken, fieldToken) } ||
+                spacedTokens.any { fieldToken -> relatedSearchTokens(queryToken, fieldToken) }
         }
     ) {
         return 3
     }
-    if (field.contains(normalizedNeedle)) return 4
+    if (field.contains(normalizedNeedle) || spaced?.contains(normalizedNeedle) == true) return 4
     return null
 }
+
+/**
+ * [value] normalized with its hyphens, slashes and underscores read as spaces, or null where that is the reading
+ * [normalized] already gives. The fold deletes ASCII punctuation, which joins "Anti-Hero" into one word; typed
+ * "anti hero", "wu tang", "hip hop" or "ac dc", or as an untagged file's name with spaces for its underscores, the
+ * name found nothing.
+ */
+private fun spacedSearchText(value: String?, normalized: String?): String? {
+    if (value == null || normalized == null || value.none { it in SEARCH_JOINERS }) return null
+    val spaced = normalizeSearchText(value.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
+    return spaced.takeIf { it.isNotEmpty() && it != normalized }
+}
+
+private const val SEARCH_JOINERS = "-/_"
 
 // Fold first (NFD diacritic strip + Cyrillic→Latin transliteration, applied symmetrically to the
 // index and the query), then collapse the folded text to single-spaced alphanumeric tokens. The
@@ -1054,6 +1117,9 @@ internal fun normalizeSearchText(value: String): String = buildString(value.leng
                 append(character)
                 previousSpace = false
             }
+            // A mark the fold kept is part of the letter before it (a kana voicing mark, an Indic vowel sign):
+            // read as a separator it broke the word into single consonants. One with no letter before it is dropped.
+            character.isCombiningMark() -> if (!previousSpace) append(character)
             !previousSpace -> {
                 append(' ')
                 previousSpace = true
@@ -1061,6 +1127,11 @@ internal fun normalizeSearchText(value: String): String = buildString(value.leng
         }
     }
     if (isNotEmpty() && last() == ' ') setLength(length - 1)
+}
+
+private fun Char.isCombiningMark(): Boolean = when (category) {
+    CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK -> true
+    else -> false
 }
 
 private fun searchTokens(value: String): List<String> =
@@ -1115,6 +1186,9 @@ private data class SearchDocument(
     val track: TrackDescriptor,
     val fields: List<String?>,
     val fieldTokens: List<List<String>>,
+    /** Per field, its other reading ([spacedSearchText]) and that reading's tokens; null and empty for most. */
+    val spacedFields: List<String?>,
+    val spacedTokens: List<List<String>>,
     val libraryOrder: Int,
 )
 
@@ -1128,12 +1202,16 @@ private class SearchIndex private constructor(
             val documents = songs.mapIndexed { index, track ->
                 // POSITIONAL on purpose: index 0 is always the title, 1 the artist, 2 the album,
                 // 3 the genre — the rank is field-major and must know which field matched.
-                val fields = listOf(track.title, track.artist, track.album, track.genre)
-                    .map { value -> value?.let(::normalizeSearchText)?.takeIf { it.isNotEmpty() } }
+                val raw = listOf(track.title, track.artist, track.album, track.genre)
+                val fields = raw.map { value -> value?.let(::normalizeSearchText)?.takeIf { it.isNotEmpty() } }
+                val spaced = raw.mapIndexed { field, value -> spacedSearchText(value, fields[field]) }
+                val plain = spaced.all { it == null }
                 SearchDocument(
                     track = track,
                     fields = fields,
                     fieldTokens = fields.map { it?.let(::searchTokens).orEmpty() },
+                    spacedFields = if (plain) NO_SPACED_FIELDS else spaced,
+                    spacedTokens = if (plain) NO_SPACED_TOKENS else spaced.map { it?.let(::searchTokens).orEmpty() },
                     libraryOrder = index,
                 )
             }
@@ -1141,6 +1219,10 @@ private class SearchIndex private constructor(
         }
     }
 }
+
+/** Shared by every document none of whose four fields has another reading. */
+private val NO_SPACED_FIELDS: List<String?> = listOf(null, null, null, null)
+private val NO_SPACED_TOKENS: List<List<String>> = listOf(emptyList(), emptyList(), emptyList(), emptyList())
 
 private const val MIN_SEMANTIC_QUERY_CHARS = 2
 private const val SEMANTIC_DEBOUNCE_MS = 180L

@@ -357,9 +357,13 @@ internal fun artistAlbumSections(
     albumOrder: SortChoice<AlbumSort>,
     unknownAlbum: String,
 ): List<CollectionSection> {
+    // By the album list's own reading of a title ([LibraryCatalog.albumTitleKey]): an album tagged "Abbey Road" on
+    // some tracks and "ABBEY ROAD" on others is one tile there and one album in the artist's count, so one chapter.
     val chapters = tracks
-        .groupBy { it.album }
-        .flatMap { (album, grouped) ->
+        .groupBy(LibraryCatalog::albumTitleKey)
+        .values
+        .flatMap { grouped ->
+            val album = grouped.first().album?.takeIf { LibraryCatalog.albumTitleKey(grouped.first()) != null }
             LibraryCatalog.separateReleases(grouped).map { release -> album to LibraryCatalog.inAlbumOrder(release) }
         }
     // Every chapter is this artist's, so the album sort's artist tie-break is moot; its final
@@ -438,9 +442,20 @@ internal suspend fun trackCountLabel(count: Int): String =
  * every credited artist and a track under each of its genres, so their flattened order names such a track several
  * times: played, edited or deleted from a selection, it must still be one track.
  */
-internal fun selectedInOrder(source: List<TrackDescriptor>, selected: Set<TrackId>): List<TrackDescriptor> {
+internal fun selectedInOrder(
+    source: List<TrackDescriptor>,
+    selected: Set<TrackId>,
+    /**
+     * Where the selected tracks [source] does not hold are taken from, after the others. A selection made in Search
+     * is over the whole library whatever tab lies behind it: over Albums, a track that names no album is in no
+     * album, and left out here it was counted in the selection bar and skipped by every action.
+     */
+    rest: List<TrackDescriptor> = emptyList(),
+): List<TrackDescriptor> {
     val seen = HashSet<TrackId>(selected.size * 2)
-    return source.filter { it.id in selected && seen.add(it.id) }
+    val ordered = source.filterTo(ArrayList()) { it.id in selected && seen.add(it.id) }
+    if (ordered.size < selected.size) rest.filterTo(ordered) { it.id in selected && seen.add(it.id) }
+    return ordered
 }
 
 /**

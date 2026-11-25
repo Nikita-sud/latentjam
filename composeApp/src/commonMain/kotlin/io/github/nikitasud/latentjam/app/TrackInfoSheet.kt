@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.tag_problem_bad_year
 import io.github.nikitasud.latentjam.app.generated.resources.details_file
 import io.github.nikitasud.latentjam.app.generated.resources.details_format
 import io.github.nikitasud.latentjam.app.generated.resources.info_album
@@ -113,7 +114,10 @@ internal fun TrackInfoSheet(
 ) {
     val lyricsSource = track.lyricsSourceIdentity()
     val reduceMotion = rememberReduceMotion()
-    var editing by rememberSaveable(track.id.value) { mutableStateOf(initiallyEditing) }
+    // Saved under the track itself ([savedEditKey]): an edit left open for a track that did not come back after a
+    // restart is not handed to the next track's sheet.
+    val editKey = remember(track.id) { savedEditKey("info", listOf(track.id)) }
+    var editing by rememberSaveable(track.id.value, key = "$editKey:editing") { mutableStateOf(initiallyEditing) }
     var lyrics by remember(lyricsSource) { mutableStateOf<String?>(null) }
     val readLyrics = rememberLyricsReader()
     val lyricsSources = rememberLyricsSourcesRevision()
@@ -135,10 +139,10 @@ internal fun TrackInfoSheet(
         save = { it?.toSaveable() ?: emptyList() },
         restore = { TagEditorForm.fromSaveable(it) },
     )
-    var form by rememberSaveable(track.id.value, stateSaver = formSaver) { mutableStateOf(null) }
+    var form by rememberSaveable(track.id.value, stateSaver = formSaver, key = "$editKey:form") { mutableStateOf(null) }
     // The file as it was when the form was built from it. Edits are measured against this, never
     // against a newer reading, so a field the user did not touch is never written.
-    var baseline by rememberSaveable(track.id.value, stateSaver = formSaver) { mutableStateOf(null) }
+    var baseline by rememberSaveable(track.id.value, stateSaver = formSaver, key = "$editKey:baseline") { mutableStateOf(null) }
     // A restored form keeps the user's typing; a fresh one starts from what the file holds. When
     // the file changed since (a rescan, another app, a finished recovery), untouched fields follow it.
     LaunchedEffect(fileForm) {
@@ -160,7 +164,7 @@ internal fun TrackInfoSheet(
     // The track's revision when Save was tapped, kept across recreation (see onSaved).
     var tappedRevision by rememberSaveable(track.id.value) { mutableStateOf<String?>(null) }
     var revisionTapped by rememberSaveable(track.id.value) { mutableStateOf(false) }
-    val saver = rememberTagSaver { result ->
+    val saver = rememberTagSaver(stateKey = editKey) { result ->
         val entry = result.entries.singleOrNull()
         when {
             entry == null -> failure = if (result.lost) TagProblem.LOST else TagProblem.FAILED
@@ -190,7 +194,7 @@ internal fun TrackInfoSheet(
     val base = baseline
     val edits = base?.let { form?.edits(it) }
     val canSave = !saving && !starting && !interrupted && fileForm != null && base != null &&
-        form?.hasChanges(base) == true && edits?.numbersAreValid == true
+        form?.hasChanges(base) == true && edits?.numbersAreValid == true && edits?.yearIsValid == true
 
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -370,6 +374,13 @@ internal fun TrackInfoSheet(
                             if (edits?.numbersAreValid == false) {
                                 Text(
                                     text = tagProblemText(TagProblem.BAD_NUMBER),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            if (edits?.yearIsValid == false) {
+                                Text(
+                                    text = stringResource(Res.string.tag_problem_bad_year),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
                                 )

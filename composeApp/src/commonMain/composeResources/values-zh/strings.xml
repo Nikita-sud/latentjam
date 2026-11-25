@@ -32,6 +32,7 @@
     <string name="action_play_all">播放全部</string>
     <string name="action_shuffle_all">随机播放全部</string>
     <string name="action_share">分享</string>
+    <string name="share_too_many">曲目太多，无法一次分享。请少选一些。</string>
     <string name="action_select_all">全选</string>
     <string name="action_deselect_all">取消全选</string>
     <string name="selection_count">已选曲目：%1$d</string>
@@ -294,6 +295,7 @@
     <string name="tag_problem_protected">此文件受复制保护，无法更改。</string>
     <string name="tag_problem_tags_too_large">标签对此文件来说会太大。</string>
     <string name="tag_problem_bad_number">曲目编号和碟片编号必须是 1 到 999 之间的整数。</string>
+    <string name="tag_problem_bad_year">年份必须是四位数（如 1999），或是 1999-05-03 这样的日期。</string>
     <string name="tag_problem_number_unreadable">文件本身的曲目编号或碟片编号不是普通数字，因此无法单独更改其总数。</string>
     <string name="tag_problem_bad_image">该图片不是 JPEG 或 PNG 图像。</string>
     <string name="tag_problem_read_only_storage">此文件所在的存储空间无法写入。</string>

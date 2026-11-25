@@ -154,12 +154,27 @@ public class HistorySessionTracker(
         return finished
     }
 
+    /**
+     * The session in progress as it stands at [nowMs], or null when none is open: the event [flush] would return,
+     * with nothing closed and nothing changed. For a durable note of a listen that the end of the process would
+     * otherwise take with it.
+     */
+    public fun inProgress(nowMs: Long? = null): ListenEvent? {
+        val trackId = currentTrackId ?: return null
+        return describe(trackId, saturatingDurationAdd(listenedMs, nowMs?.let(::transitionTail) ?: 0))
+    }
+
     private fun finishCurrent(): ListenEvent? {
         val trackId = currentTrackId ?: return null
         // Finishing is a consuming operation. In particular, a queue-end `trackId == null`
         // snapshot can be followed by a new track later; leaving the old id here would emit the
         // same ended session a second time on that later transition.
         currentTrackId = null
+        return describe(trackId, listenedMs)
+    }
+
+    /** The open session of [trackId] as a listen that heard [listenedMs]; reads the session, changes nothing. */
+    private fun describe(trackId: TrackId, listenedMs: Long): ListenEvent? {
         val duration = durationMs
         val completed = duration != null && duration > 0 &&
             maxPositionMs >= (duration * completionThreshold).toLong()
@@ -281,11 +296,15 @@ public class HistorySessionTracker(
     }
 
     private fun accumulateTransitionTail(nowMs: Long) {
+        listenedMs = saturatingDurationAdd(listenedMs, transitionTail(nowMs))
+    }
+
+    /** The sound between the last snapshot and [nowMs] that no snapshot saw: at most one ticker interval. */
+    private fun transitionTail(nowMs: Long): Long {
         // A large playhead jump is a seek, not proof that audio traversed that span. Until a later
         // same-track sample confirms ordinary forward progress, do not invent an unobserved tail.
-        if (!lastSnapshotWasPlaying || lastSnapshotWasForwardSeek) return
-        val elapsedMs = (nowMs - lastSnapshotAtMs).coerceIn(0, MAX_TRANSITION_TAIL_MS)
-        listenedMs = saturatingDurationAdd(listenedMs, elapsedMs)
+        if (!lastSnapshotWasPlaying || lastSnapshotWasForwardSeek) return 0
+        return (nowMs - lastSnapshotAtMs).coerceIn(0, MAX_TRANSITION_TAIL_MS)
     }
 
     private companion object {

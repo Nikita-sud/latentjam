@@ -11,6 +11,8 @@ import io.github.nikitasud.latentjam.library.tags.write.DurableWriter
 import io.github.nikitasud.latentjam.library.tags.write.JournalState
 import io.github.nikitasud.latentjam.library.tags.write.TargetFile
 import io.github.nikitasud.latentjam.library.tags.write.WriteResult
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -689,6 +691,42 @@ internal class TagWriteCoordinatorTest {
         assertTrue(backend.recovery.pending().isEmpty())
         // "d" is rescanned too: its save may have landed after the index last read it.
         assertEquals(keys, backend.rescans.single().sorted())
+    }
+
+    @Test
+    fun aSaveFinishedAfterARestartStillReloadsTheLibrary() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
+        backend.files.put("a", testMp3())
+        backend.gate = { CompletableDeferred<Unit>().await() }
+        val first = Harness(backend, this)
+        first.enqueue(listOf("a"), TagEdits(title = "New"))
+        runCurrent()
+        assertEquals(TagWriteStage.WRITING, decodeTagWriteRequests(first.saved, backend::unstash, backend::loadKeys).single().stage)
+        // The process dies: the write landed, its result was never checkpointed.
+        backend.gate = {}
+        backend.files.put("a", testMp3("New"))
+        val restored = first.recreate()
+        runCurrent()
+        restored.deliver()
+        // The repeated write found nothing left to change, and no editor is there to hear of it.
+        val report = restored.coordinator.unclaimed.value.single()
+        assertEquals(FileWriteStatus.UNCHANGED, report.results.single().status)
+        val held = listOf(TrackDescriptor(TrackId("1"), title = "Old", artist = "Band", audioUri = "a"))
+        val result = TagSaveResult.of(report, readOnlyIsMusicLibrary = false)
+        val followUp = TagSaveFollowUp(listOf(held to result), listOf(result), { it.audioUri }, recordsCovers = false)
+        // The library still shows "Old": the file's bytes changed since it was last read.
+        assertTrue(followUp.needed)
+        assertTrue(followUp.rescanAfter(recorded = false))
+        assertEquals(held, followUp.refreshed(held, { it.audioUri }))
+
+        // The same edit saved again, with no restart between: nothing changed, nothing is reloaded.
+        val later = Harness(backend, this)
+        later.enqueue(listOf("a"), TagEdits(title = "New"))
+        runCurrent()
+        later.deliver()
+        val same = TagSaveResult.of(later.reports.single(), readOnlyIsMusicLibrary = false)
+        assertEquals(FileWriteStatus.UNCHANGED, same.entries.single().status)
+        assertFalse(TagSaveFollowUp(listOf(held to same), listOf(same), { it.audioUri }, recordsCovers = false).needed)
     }
 
     @Test

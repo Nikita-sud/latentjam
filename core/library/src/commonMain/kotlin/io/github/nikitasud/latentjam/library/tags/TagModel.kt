@@ -65,6 +65,14 @@ public data class TagEdits(
             .all { it == null || it.isEmpty() || TagNumbers.strict(it) != null }
 
     /**
+     * The year is absent, empty (remove), or what the readers take a year from: four digits, alone or leading a
+     * date ("1999", "1999-05", "1999-05-03"). Anything else was written as typed and read back as another year
+     * ("20231" as 2023) or as none ("99"), under a notice that said it was saved.
+     */
+    public val yearIsValid: Boolean
+        get() = year == null || year.isEmpty() || TagNumbers.isYearOrDate(year)
+
+    /**
      * The edits every codec writes and [TagSnapshot.expectedAfter] predicts: NUL removed from every
      * text field (ID3 cannot store one inside a value — it is the separator there), and lyrics
      * without surrounding whitespace, which is how every format stores them.
@@ -357,6 +365,23 @@ internal object TagNumbers {
      */
     fun strict(value: String): Int? =
         value.takeIf { it.length in 1..3 && it.all { c -> c in '0'..'9' } }?.toInt()?.takeIf { it > 0 }
+
+    /** "YYYY", "YYYY-MM" or "YYYY-MM-DD" in ASCII digits, with a year above zero and a month and day that exist. */
+    fun isYearOrDate(value: String): Boolean {
+        if (value.length != 4 && value.length != 7 && value.length != 10) return false
+        fun number(from: Int, to: Int): Int? =
+            value.substring(from, to).takeIf { part -> part.all { it in '0'..'9' } }?.toInt()
+        val year = number(0, 4) ?: return false
+        if (year == 0) return false
+        if (value.length == 4) return true
+        if (value[4] != '-') return false
+        val month = number(5, 7) ?: return false
+        if (month !in 1..12) return false
+        if (value.length == 7) return true
+        if (value[7] != '-') return false
+        val day = number(8, 10) ?: return false
+        return day in 1..31
+    }
 }
 
 internal object CreditedArtists {

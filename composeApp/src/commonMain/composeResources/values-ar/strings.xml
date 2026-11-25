@@ -33,6 +33,7 @@
     <string name="action_play_all">تشغيل الكل</string>
     <string name="action_shuffle_all">تشغيل الكل عشوائيًا</string>
     <string name="action_share">مشاركة</string>
+    <string name="share_too_many">عدد المقاطع كبير جدًا لمشاركتها دفعة واحدة. حدِّد عددًا أقل.</string>
     <string name="action_select_all">تحديد الكل</string>
     <string name="action_deselect_all">إلغاء تحديد الكل</string>
     <string name="selection_count">المقاطع المحددة: %1$d</string>
@@ -396,6 +397,7 @@
     <string name="tag_problem_protected">هذا الملف محمي من النسخ ولا يمكن تغييره.</string>
     <string name="tag_problem_tags_too_large">ستكون الوسوم أكبر من أن يتسع لها هذا الملف.</string>
     <string name="tag_problem_bad_number">يجب أن يكون رقم المقطع ورقم القرص عددين صحيحين من 1 إلى 999.</string>
+    <string name="tag_problem_bad_year">يجب أن تتكون السنة من أربعة أرقام، مثل 1999، أو أن تكون تاريخًا مثل 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">رقم المقطع أو القرص المكتوب في الملف ليس رقمًا عاديًا، لذلك لا يمكن تغيير إجماليه وحده.</string>
     <string name="tag_problem_bad_image">الصورة ليست بصيغة JPEG أو PNG.</string>
     <string name="tag_problem_read_only_storage">هذا الملف موجود على وحدة تخزين لا يمكن الكتابة إليها.</string>

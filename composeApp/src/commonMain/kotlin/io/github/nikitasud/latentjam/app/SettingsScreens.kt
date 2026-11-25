@@ -1089,7 +1089,8 @@ private fun PagesSettings(settings: AppSettings) {
     // that lets the last other one be hidden. The saved layout keeps it for the day SMART is on again.
     val smartEnabled = LocalSmartEnabled.current
     val visiblePages = remember(layout, smartEnabled) { layout.visiblePages.forSmart(smartEnabled) }
-    val startPage = layout.resolveStartPage(preferredStartPage)
+    // The page the app opens on, by the app's own rule: the chosen one while it is among the pages now shown.
+    val startPage = resolveActiveBrowsePage(visiblePages, savedPageName = null, preferredStartPage = preferredStartPage)
     val reduceMotion = rememberReduceMotion()
     val listState = rememberLazyListState()
     var choosingStartPage by rememberSaveable { mutableStateOf(false) }
@@ -2528,7 +2529,7 @@ private fun DuplicatesSettings(
             }
             if (scanGeneration == generation) {
                 groups = computed
-                chosen = computed.associate { it.key to it.recommended.track.id }
+                chosen = survivorChoicesAfterScan(chosen, computed)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -2568,6 +2569,7 @@ private fun DuplicatesSettings(
                     onDeleteTracks = onDeleteTracks,
                     onDataChanged = onDuplicateDataChanged,
                     onListensMoved = AppGraph::noteHistoryImported,
+                    onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
                 )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }
@@ -3233,6 +3235,9 @@ private fun BackupSettings(
                         LocalBackupRestoreMessage.INVALID -> invalidMessage
                     }
                     val notKept = outcome.duplicateDecisionsNotKept
+                    // The flag goes down before the message comes up (see showAfterBusy): showSnackbar returns only
+                    // when the message has left, and until then the progress bar ran over a finished restore.
+                    busy = false
                     snackbarHostState.showSnackbar(
                         if (notKept == 0) {
                             message
@@ -3247,6 +3252,7 @@ private fun BackupSettings(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
+                    busy = false
                     snackbarHostState.showSnackbar(failedMessage)
                 } finally {
                     busy = false
@@ -3497,7 +3503,9 @@ private fun PrivacySettings(
         } catch (failure: Throwable) {
             Result.failure(failure)
         }
-        if (result.isFailure) snackbarHostState.showSnackbar(settingSaveFailed)
+        // Launched, not awaited: the callers lower their busy flag when this returns, and a message that is
+        // waited for keeps the switch disabled until it has left the screen.
+        if (result.isFailure) scope.launch { snackbarHostState.showSnackbar(settingSaveFailed) }
         return result.isSuccess
     }
 
@@ -3507,7 +3515,7 @@ private fun PrivacySettings(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
-        snackbarHostState.showSnackbar(dataClearFailed)
+        scope.launch { snackbarHostState.showSnackbar(dataClearFailed) }
         false
     }
 

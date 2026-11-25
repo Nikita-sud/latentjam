@@ -15,6 +15,7 @@ import io.github.nikitasud.latentjam.history.ListeningHistory
 import io.github.nikitasud.latentjam.history.ListenOrigin
 import io.github.nikitasud.latentjam.history.PickSurface
 import io.github.nikitasud.latentjam.history.ListenStart
+import io.github.nikitasud.latentjam.history.moveListens
 import io.github.nikitasud.latentjam.history.RecentSearchStore
 import io.github.nikitasud.latentjam.history.SmartExclusionStore
 import io.github.nikitasud.latentjam.history.SmartExclusions
@@ -60,6 +61,114 @@ internal class LocalBackupTest {
         assertEquals(listOf("a", "b", "a"), destination.playlists.all().single().trackIds)
     }
 
+
+    /** The finder's hide-merge of [copy] into [kept]: its rows, heart and listens move, it is hidden, and that is remembered. */
+    private suspend fun Fixture.mergeCopies(copy: TrackDescriptor, kept: TrackDescriptor) {
+        mergeDuplicateGroup(listOf(kept, copy), kept, playlists, favorites, history) { library.hide(it.id) }
+        DuplicateMerges.rememberIn(settings, listOf(copy.id to kept.id))
+    }
+
+    @Test
+    fun aBackupFromBeforeAMergeBringsTheCopysListenBackOnceUnderTheSurvivor() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        val device = fixture(listOf(copy, kept))
+        device.history.record(event(copy.id, 1_000))
+        val before = device.service.exportEncoded()
+        device.history.moveListens(setOf(copy.id), kept.id)
+        device.library.hide(copy.id)
+        DuplicateMerges.rememberIn(device.settings, listOf(copy.id to kept.id))
+        assertEquals(listOf(event(kept.id, 1_000)), device.history.allEvents())
+
+        // Restored into what is there, twice: the file names the listen under the copy, which the library still knows.
+        repeat(2) {
+            device.service.importEncoded(before, LocalBackupRestoreMode.MERGE)
+            assertEquals(listOf(event(kept.id, 1_000)), device.history.allEvents())
+        }
+        assertEquals(1, device.history.stats().getValue(kept.id).plays)
+        assertNull(device.history.stats()[copy.id])
+    }
+
+    @Test
+    fun aBackupFromBeforeAMergeBringsTheCopysHeartAndRowsToTheSurvivor() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        val other = track("other", "Else", "Band", "Album", 100_000)
+        val device = fixture(listOf(copy, kept, other))
+        device.favorites.replace(listOf(copy.id, other.id))
+        device.playlists.replaceAll(listOf(
+            io.github.nikitasud.latentjam.library.Playlist("both", "Both", listOf("copy", "other", "kept"),
+                addedTrackIds = listOf("kept", "copy", "other")),
+            io.github.nikitasud.latentjam.library.Playlist("one", "One", listOf("other", "copy"),
+                addedTrackIds = listOf("other", "copy")),
+        ))
+        val before = device.service.exportEncoded()
+        device.mergeCopies(copy, kept)
+        val merged = device.playlists.all().associate { it.id to (it.trackIds to it.addedTrackIds) }
+        assertEquals(listOf("kept", "other"), merged.getValue("both").first)
+        assertEquals(listOf("other", "kept"), merged.getValue("one").first)
+
+        for (mode in listOf(LocalBackupRestoreMode.MERGE, LocalBackupRestoreMode.MERGE, LocalBackupRestoreMode.REPLACE)) {
+            // The hidden list stays as the merge left it: the copy is still no track of its own.
+            device.service.importEncoded(before, mode, LocalBackupSections(hiddenTracks = false))
+            assertEquals(setOf(kept.id, other.id), device.favorites.all().toSet(), "$mode")
+            val restored = device.playlists.all().associate { it.id to (it.trackIds to it.addedTrackIds) }
+            assertEquals(setOf("kept", "other"), restored.getValue("both").first.toSet(), "$mode")
+            assertEquals(2, restored.getValue("both").first.size, "$mode")
+            assertEquals(2, restored.getValue("both").second.size, "$mode")
+            assertEquals(listOf("other", "kept"), restored.getValue("one").first, "$mode")
+            assertEquals(listOf("other", "kept"), restored.getValue("one").second, "$mode")
+        }
+    }
+
+    @Test
+    fun aReplaceRestoreMapsAMergedCopyThatStaysHiddenAndLeavesOneItShowsAgain() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        val device = fixture(listOf(copy, kept))
+        device.history.record(event(copy.id, 1_000))
+        device.history.record(event(kept.id, 5_000))
+        val before = device.service.exportEncoded()
+        device.mergeCopies(copy, kept)
+
+        // The log alone replaced by the older file: the copy stays hidden, so its listen is the survivor's.
+        device.service.importEncoded(before, LocalBackupRestoreMode.REPLACE, noSections().copy(listeningHistory = true))
+        assertEquals(listOf(event(kept.id, 1_000), event(kept.id, 5_000)), device.history.allEvents())
+
+        // Everything replaced: the file's hidden list is from before the merge, so the copy is shown again, a
+        // track of its own with the listen the file gives it.
+        device.service.importEncoded(before, LocalBackupRestoreMode.REPLACE)
+        assertEquals(emptySet(), device.library.hiddenTrackIds())
+        assertEquals(listOf(event(copy.id, 1_000), event(kept.id, 5_000)), device.history.allEvents())
+    }
+
+    @Test
+    fun aMergeIsForgottenWhenItsCopyIsShownAgain() = runTest {
+        val copy = track("copy", "Song", "Band", "Album", 200_000)
+        val kept = track("kept", "Song", "Band", "Album Remastered", 200_000)
+        val gone = track("gone", "Else", "Band", "Album", 100_000)
+        val device = fixture(listOf(copy, kept, gone), visibleTrackIds = setOf(copy.id, kept.id), provenGone = setOf(gone.id))
+        device.library.hide(copy.id)
+        DuplicateMerges.rememberIn(device.settings, listOf(copy.id to kept.id, gone.id to kept.id))
+        suspend fun shown(tracks: List<TrackDescriptor>) = DuplicateMerges.forgetShownIn(
+            device.settings, tracks, device.library::hiddenTrackIds, device.library::missingTrackIds,
+        )
+        suspend fun survivorOf(track: TrackDescriptor) = DuplicateMerges.read(device.settings).survivorOf(track.id)
+
+        // A library read before the merge still lists both: the copy is hidden now, the other one's file is gone.
+        shown(listOf(copy, kept, gone))
+        assertEquals(kept.id, survivorOf(copy))
+        assertEquals(kept.id, survivorOf(gone))
+        // The library as it is: neither is shown.
+        shown(device.library.tracks())
+        assertEquals(kept.id, survivorOf(copy))
+
+        // The listener un-hides the copy: it is a track of its own again.
+        device.library.unhide(copy.id)
+        shown(device.library.tracks())
+        assertEquals(copy.id, survivorOf(copy))
+        assertEquals(kept.id, survivorOf(gone))
+    }
 
     @Test
     fun backupRejectsMismatchedChronologyAndReadsLegacyPlaylistOrder() {
@@ -2123,6 +2232,11 @@ internal class LocalBackupTest {
         }
         override fun readAudioCarryOversPayload(): String? = null
         override fun writeAudioCarryOversPayload(payload: String) = Unit
+        private var duplicateMergesPayload: String? = null
+        override fun readDuplicateMergesPayload(): String? = duplicateMergesPayload
+        override fun writeDuplicateMergesPayload(payload: String) {
+            duplicateMergesPayload = payload
+        }
         private var duplicateDismissalsPayload: String? = null
         override fun readDuplicateDismissalsPayload(): String? = duplicateDismissalsPayload
         override fun writeDuplicateDismissalsPayload(payload: String) {

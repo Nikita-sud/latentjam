@@ -172,14 +172,20 @@ internal object Id3Text {
         if (to - from < 2) return ""
         val a = bytes[from].toInt() and 0xFF
         val b = bytes[from + 1].toInt() and 0xFF
-        return when {
+        val text = when {
             a == 0xFF && b == 0xFE -> decodeUtf16(bytes, from + 2, to, bigEndian = false)
             a == 0xFE && b == 0xFF -> decodeUtf16(bytes, from + 2, to, bigEndian = true)
             // The BOM is mandatory but plenty of tags omit it. Big-endian is the
             // Unicode default and what other readers assume in this situation.
             else -> decodeUtf16(bytes, from, to, bigEndian = true)
         }
+        // A frame of several strings may carry the mark before each of them, in the frame's one byte order.
+        // Decoded in one pass, every mark after the first is U+FEFF at the head of its string: invisible, not
+        // trimmed as whitespace, and enough to make a second artist or genre a different name.
+        return if (text.contains(NEXT_STRING_MARK)) text.replace(NEXT_STRING_MARK, "\u0000") else text
     }
+
+    private const val NEXT_STRING_MARK = "\u0000\uFEFF"
 
     private fun decodeUtf16(bytes: ByteArray, from: Int, to: Int, bigEndian: Boolean): String {
         val sb = StringBuilder((to - from) / 2)
