@@ -418,6 +418,61 @@ class SleepTimerTest {
     }
 
     @Test
+    fun `end of track set on a played out row of unknown length waits for the next row too`() = runTest {
+        val first = TrackDescriptor(TrackId("one"))
+        val second = TrackDescriptor(TrackId("two"))
+        // Nobody knows this file's length: only the player's own word says it rests at the end.
+        val playback = FakePlayback(
+            initial = NowPlaying(
+                track = first,
+                isPlaying = false,
+                positionMs = 187_000,
+                durationMs = 0,
+                pausedAtItemEnd = true,
+                queue = listOf(first, second),
+                queueIndex = 0,
+            ),
+        )
+        val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime }
+
+        timer.startAtEndOfTrack()
+        runCurrent()
+        // Play withdraws that word before the row has changed: the finished row is still not the one to finish.
+        playback.mutableState.value = playback.mutableState.value.copy(isPlaying = true, pausedAtItemEnd = false)
+        runCurrent()
+        assertEquals(emptyList(), playback.finishing)
+        playback.mutableState.value = playback.mutableState.value.copy(track = second, queueIndex = 1, positionMs = 0)
+        runCurrent()
+        assertEquals(0, playback.pauseCalls)
+        assertEquals(SleepTimerState.EndOfTrack, timer.state.value)
+        assertEquals(listOf(true), playback.finishing)
+    }
+
+    @Test
+    fun `end of track set while paused a second before the end still stops at that end`() = runTest {
+        val first = TrackDescriptor(TrackId("one"))
+        val second = TrackDescriptor(TrackId("two"))
+        // Paused by hand with a second to go: the row has not played out, and it is the one to finish.
+        val playback = FakePlayback(
+            initial = NowPlaying(
+                track = first, isPlaying = false, positionMs = 186_000, durationMs = 187_000,
+                queue = listOf(first, second), queueIndex = 0,
+            ),
+        )
+        val timer = SleepTimerController(playback, backgroundScope) { testScheduler.currentTime }
+
+        timer.startAtEndOfTrack()
+        runCurrent()
+        assertEquals(listOf(true), playback.finishing)
+        playback.mutableState.value = playback.mutableState.value.copy(isPlaying = true, positionMs = 186_500)
+        runCurrent()
+        playback.mutableState.value = playback.mutableState.value.copy(isPlaying = false, positionMs = 187_000, pausedAtItemEnd = true)
+        runCurrent()
+        assertEquals(1, playback.pauseCalls)
+        assertEquals(SleepTimerState.Off, timer.state.value)
+    }
+
+    @Test
     fun `end of track set on a played out row restored after a restart follows a replay of it`() = runTest {
         val only = TrackDescriptor(TrackId("one"))
         // After a restart nothing says the player stopped itself; the saved position is the track's length.

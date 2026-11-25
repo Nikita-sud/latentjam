@@ -102,9 +102,11 @@ public class SleepTimerController(
                 // the night before, on Android): that row has no end left to wait for. Held to it, Play could not
                 // leave it, and the move to the next track would read as the listener skipping away, so the first
                 // Play stopped at once and switched the timer off. The track to finish is the one that plays
-                // next: the timer waits, holding nothing, until the playhead is off that end.
-                val restsAtEnd = !armedOn.isPlaying && armedOn.isAtEndOfRow()
-                val initial = if (restsAtEnd) playback.state.first { !it.isAtEndOfRow() } else armedOn
+                // next: the timer waits, holding nothing, until the playhead has left that row or gone back in it.
+                // Not until the player stops saying it rests at the end: Play withdraws that word while the
+                // finished row is still current, and for a file of unknown length nothing else says where it is.
+                val restsAtEnd = !armedOn.isPlaying && armedOn.hasPlayedOut()
+                val initial = if (restsAtEnd) playback.state.first { it.hasLeft(armedOn) } else armedOn
                 val trackId = initial.track?.id
                 if (trackId != null) {
                     hold(generation)
@@ -117,6 +119,18 @@ public class SleepTimerController(
             }
         }
     }
+
+    /**
+     * The row has nothing left to play: the player says it stopped at its end, or the position is the known length.
+     * Narrower than [isAtEndOfRow]: a track paused by hand a second before its end has not played out, and is the
+     * one the timer lets finish.
+     */
+    private fun NowPlaying.hasPlayedOut(): Boolean =
+        pausedAtItemEnd || (durationMs > 0L && positionMs >= (durationMs - PLAYED_OUT_TOLERANCE_MS).coerceAtLeast(0L))
+
+    /** Another row is current than the one [rest] rests at the end of, or that row is being played again. */
+    private fun NowPlaying.hasLeft(rest: NowPlaying): Boolean =
+        track?.id != rest.track?.id || positionMs + END_TOLERANCE_MS < rest.positionMs
 
     /**
      * The position within reach of the known length, or the player's own word that it stopped at the end of the
@@ -220,6 +234,9 @@ public class SleepTimerController(
         const val MILLIS_PER_MINUTE = 60_000L
         const val COUNTDOWN_REFRESH_MS = 15_000L
         const val END_TOLERANCE_MS = 1_500L
+
+        /** How far from the known length a resting position still is that end: a saved position is rounded. */
+        const val PLAYED_OUT_TOLERANCE_MS = 500L
         const val NO_HOLD = 0L
     }
 }
