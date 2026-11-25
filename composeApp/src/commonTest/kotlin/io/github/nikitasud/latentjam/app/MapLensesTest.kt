@@ -5,11 +5,14 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.history.LibraryListening
+import io.github.nikitasud.latentjam.history.LibraryListeningStats
+import io.github.nikitasud.latentjam.history.TrackStats
 import io.github.nikitasud.latentjam.history.RegionListening
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -110,6 +113,14 @@ class MapLensesTest {
     @Test
     fun `plays lens leaves unplayed tracks neutral and ramps the rest`() {
         assertEquals(MapInk.Neutral, MapLenses.ink(MapLens.PLAYS, dot(plays = 0), 0, maxPlays = 40))
+        // A library of starts that were all skipped has no plays to shade by: the lens is not offered.
+        val allSkipped = LibraryListeningStats.summarize(
+            regionOf = (0 until 60).associate { TrackId("t$it") to 0 },
+            stats = (0 until 60).associate {
+                TrackId("t$it") to TrackStats(plays = 2, completions = 0, skips = 2, totalPlayedMs = 0, lastPlayedAtMs = 0, listens = 0)
+            },
+        )
+        assertFalse(MapLens.PLAYS in MapLenses.availableLenses(allSkipped, minEvents = 50))
         // Started ten times and skipped each time: not played, though not "never played" either.
         val skippedThrough = dot(plays = 10).copy(listens = 0)
         assertEquals(MapInk.Neutral, MapLenses.ink(MapLens.PLAYS, skippedThrough, 0, maxPlays = 40))

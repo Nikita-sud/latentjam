@@ -154,7 +154,8 @@ object MapLenses {
         val plays = listening.regions.sumOf { it.plays }
         return buildList {
             add(MapLens.WORLDS)
-            if (plays >= minEvents) add(MapLens.PLAYS)
+            // Enough starts, and at least one of them heard: starts that were all skipped leave nothing to shade by.
+            if (plays >= minEvents && listening.maxPlays > 0) add(MapLens.PLAYS)
             if (plays > 0 && listening.neverPlayed > 0) add(MapLens.NEVER_PLAYED)
             if (plays >= minEvents && listening.skippiestRegion != null) add(MapLens.SKIPS)
         }
