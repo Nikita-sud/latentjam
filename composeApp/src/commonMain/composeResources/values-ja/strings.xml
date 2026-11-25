@@ -289,6 +289,7 @@
     <string name="tag_problem_protected">このファイルはコピー防止されているため、変更できません。</string>
     <string name="tag_problem_tags_too_large">タグがこのファイルには大きすぎます。</string>
     <string name="tag_problem_bad_number">曲番号とディスク番号は1〜999の整数にしてください。</string>
+    <string name="tag_problem_bad_year">年は 1999 のような 4 桁か、1999-05-03 のような日付で入力してください。</string>
     <string name="tag_problem_number_unreadable">ファイル自体の曲番号またはディスク番号が通常の数値ではないため、合計数だけを変更することはできません。</string>
     <string name="tag_problem_bad_image">画像がJPEGまたはPNGではありません。</string>
     <string name="tag_problem_read_only_storage">このファイルは書き込みできないストレージにあります。</string>

@@ -384,6 +384,7 @@
     <string name="tag_problem_protected">This file is copy-protected and can't be changed.</string>
     <string name="tag_problem_tags_too_large">The tags would be too large for this file.</string>
     <string name="tag_problem_bad_number">Track and disc numbers must be whole numbers from 1 to 999.</string>
+    <string name="tag_problem_bad_year">The year must be four digits, like 1999, or a date like 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">The file's own track or disc number is not a plain number, so its total can't be changed on its own.</string>
     <string name="tag_problem_bad_image">The picture is not a JPEG or PNG image.</string>
     <string name="tag_problem_read_only_storage">This file is on storage that can't be written to.</string>

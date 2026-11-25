@@ -333,6 +333,7 @@
     <string name="tag_problem_protected">הקובץ הזה מוגן מפני העתקה ואי אפשר לשנות אותו.</string>
     <string name="tag_problem_tags_too_large">התגיות יהיו גדולות מדי עבור הקובץ הזה.</string>
     <string name="tag_problem_bad_number">מספרי רצועה ודיסק חייבים להיות מספרים שלמים מ־1 עד 999.</string>
+    <string name="tag_problem_bad_year">השנה חייבת להיות בת ארבע ספרות, כמו 1999, או תאריך כמו 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">מספר הרצועה או הדיסק בקובץ אינו מספר פשוט, ולכן אי אפשר לשנות רק את הסך הכולל.</string>
     <string name="tag_problem_bad_image">התמונה אינה בפורמט JPEG או PNG.</string>
     <string name="tag_problem_read_only_storage">הקובץ הזה נמצא באחסון שאי אפשר לכתוב אליו.</string>

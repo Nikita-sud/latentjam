@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.tag_problem_bad_year
 import io.github.nikitasud.latentjam.app.generated.resources.details_file
 import io.github.nikitasud.latentjam.app.generated.resources.details_format
 import io.github.nikitasud.latentjam.app.generated.resources.info_album
@@ -190,7 +191,7 @@ internal fun TrackInfoSheet(
     val base = baseline
     val edits = base?.let { form?.edits(it) }
     val canSave = !saving && !starting && !interrupted && fileForm != null && base != null &&
-        form?.hasChanges(base) == true && edits?.numbersAreValid == true
+        form?.hasChanges(base) == true && edits?.numbersAreValid == true && edits?.yearIsValid == true
 
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -370,6 +371,13 @@ internal fun TrackInfoSheet(
                             if (edits?.numbersAreValid == false) {
                                 Text(
                                     text = tagProblemText(TagProblem.BAD_NUMBER),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            if (edits?.yearIsValid == false) {
+                                Text(
+                                    text = stringResource(Res.string.tag_problem_bad_year),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
                                 )

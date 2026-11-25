@@ -316,6 +316,7 @@
     <string name="tag_problem_protected">Questo file è protetto da copia e non può essere modificato.</string>
     <string name="tag_problem_tags_too_large">I tag sarebbero troppo grandi per questo file.</string>
     <string name="tag_problem_bad_number">I numeri di brano e di disco devono essere numeri interi da 1 a 999.</string>
+    <string name="tag_problem_bad_year">L’anno deve avere quattro cifre, come 1999, oppure essere una data come 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Il numero di brano o di disco del file non è un numero semplice, quindi il suo totale non può essere modificato da solo.</string>
     <string name="tag_problem_bad_image">L'immagine non è in formato JPEG o PNG.</string>
     <string name="tag_problem_read_only_storage">Questo file si trova su un archivio in cui non si può scrivere.</string>

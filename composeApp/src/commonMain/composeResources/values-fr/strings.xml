@@ -321,6 +321,7 @@
     <string name="tag_problem_protected">Ce fichier est protégé contre la copie et ne peut pas être modifié.</string>
     <string name="tag_problem_tags_too_large">Les tags seraient trop volumineux pour ce fichier.</string>
     <string name="tag_problem_bad_number">Les numéros de morceau et de disque doivent être des nombres entiers de 1 à 999.</string>
+    <string name="tag_problem_bad_year">L’année doit comporter quatre chiffres, comme 1999, ou être une date comme 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">Le numéro de morceau ou de disque du fichier n'est pas un nombre simple ; son total ne peut donc pas être modifié seul.</string>
     <string name="tag_problem_bad_image">L'image n'est ni au format JPEG ni au format PNG.</string>
     <string name="tag_problem_read_only_storage">Ce fichier se trouve sur un stockage qui n'est pas accessible en écriture.</string>

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.tag_problem_bad_year
 import io.github.nikitasud.latentjam.app.generated.resources.action_edit_album
 import io.github.nikitasud.latentjam.app.generated.resources.action_edit_artist
 import io.github.nikitasud.latentjam.app.generated.resources.bulk_different
@@ -317,7 +318,7 @@ internal fun BulkTagEditorSheet(
                     val fieldCount = baseline?.let { form.changedFieldCount(it) } ?: 0
                     val fields = pluralStringResource(Res.plurals.count_fields, fieldCount, fieldCount)
                     val files = pluralStringResource(Res.plurals.count_files, editable.size, editable.size)
-                    val numbersValid = baseline?.let { form.edits(it).numbersAreValid } == true
+                    val numbersValid = baseline?.let { form.edits(it).run { numbersAreValid && yearIsValid } } == true
                     EditorActions(
                         modifier = actions,
                         cancelLabel = stringResource(Res.string.info_cancel),
@@ -339,7 +340,8 @@ internal fun BulkTagEditorSheet(
                             val current = form
                             val to = editable
                             val ready = !starting && saver?.busy != true && base != null && to.isNotEmpty() &&
-                                current.changedFieldCount(base) > 0 && current.edits(base).numbersAreValid
+                                current.changedFieldCount(base) > 0 &&
+                                    current.edits(base).run { numbersAreValid && yearIsValid }
                             if (ready) {
                                 focus.clearFocus()
                                 keyboard?.hide()
@@ -396,6 +398,13 @@ private fun BulkFields(
         BulkTextField(
             BulkField.DISC_TOTAL, form, baseline, count, enabled, onForm, KeyboardType.Number, ::numberInput,
             Modifier.weight(1f),
+        )
+    }
+    if (!form.edits(baseline).yearIsValid) {
+        Text(
+            stringResource(Res.string.tag_problem_bad_year),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
         )
     }
     if (!form.edits(baseline).numbersAreValid) {

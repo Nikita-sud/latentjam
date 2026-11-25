@@ -329,6 +329,7 @@
     <string name="tag_problem_protected">Este ficheiro está protegido contra cópia e não pode ser alterado.</string>
     <string name="tag_problem_tags_too_large">As tags ficariam grandes demais para este ficheiro.</string>
     <string name="tag_problem_bad_number">Os números da música e do disco devem ser números inteiros de 1 a 999.</string>
+    <string name="tag_problem_bad_year">O ano tem de ter quatro dígitos, como 1999, ou ser uma data como 1999-05-03.</string>
     <string name="tag_problem_number_unreadable">O número da música ou do disco gravado no próprio ficheiro não é um número simples, por isso o seu total não pode ser alterado separadamente.</string>
     <string name="tag_problem_bad_image">A imagem não é um JPEG nem um PNG.</string>
     <string name="tag_problem_read_only_storage">Este ficheiro está num armazenamento em que não é possível gravar.</string>

@@ -289,6 +289,7 @@
     <string name="tag_problem_protected">이 파일은 복사 방지가 되어 있어 변경할 수 없습니다.</string>
     <string name="tag_problem_tags_too_large">태그가 이 파일에 비해 너무 커집니다.</string>
     <string name="tag_problem_bad_number">곡 번호와 디스크 번호는 1~999 사이의 정수여야 합니다.</string>
+    <string name="tag_problem_bad_year">연도는 1999처럼 네 자리이거나 1999-05-03 같은 날짜여야 합니다.</string>
     <string name="tag_problem_number_unreadable">파일 자체의 곡 번호 또는 디스크 번호가 일반 숫자가 아니라서 전체 개수만 따로 변경할 수 없습니다.</string>
     <string name="tag_problem_bad_image">이 이미지는 JPEG 또는 PNG 형식이 아닙니다.</string>
     <string name="tag_problem_read_only_storage">이 파일은 쓸 수 없는 저장소에 있습니다.</string>
