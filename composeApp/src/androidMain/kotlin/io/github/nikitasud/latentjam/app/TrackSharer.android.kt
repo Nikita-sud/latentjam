@@ -34,9 +34,15 @@ internal actual fun rememberTrackSharer(): (List<TrackDescriptor>) -> Unit {
                             uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
                         }
                 }
-                context.startActivity(
-                    Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                // The whole selection travels in one binder transaction of about a megabyte. A few thousand
+                // tracks do not fit, and startActivity then throws: the share does not happen, but the app stays.
+                try {
+                    context.startActivity(
+                        Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                } catch (failure: RuntimeException) {
+                    println("Share: could not hand ${uris.size} tracks to the system: $failure")
+                }
             }
         }
     }
