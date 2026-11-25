@@ -38,7 +38,8 @@ internal suspend fun hideTracksAndRefresh(
  * Rewrite references before removing copies, and republish partial durable changes even on failure.
  * A rejected native delete request is propagated to the caller instead of escaping its coroutine.
  * [onListensMoved] runs when listens of the copies that go became a survivor's, also when a later
- * group failed: what reads the listening history then has to read it again.
+ * group failed, and after any failure, which may have moved some without a count: what reads the
+ * listening history then has to read it again.
  */
 internal suspend fun performDuplicateMerge(
     merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
@@ -74,7 +75,10 @@ internal suspend fun performDuplicateMerge(
     }
     try {
         withContext(NonCancellable) {
-            if (listensMoved > 0) onListensMoved()
+            // A merge that failed may have moved listens without saying how many: cancelled while the log was
+            // rewritten, the write still finishes and only then is the cancellation reported. Reading the history
+            // again for nothing costs little; not reading it leaves every count as it was before the move.
+            if (listensMoved > 0 || failure != null) onListensMoved()
             onDataChanged()
         }
     } catch (problem: Throwable) {

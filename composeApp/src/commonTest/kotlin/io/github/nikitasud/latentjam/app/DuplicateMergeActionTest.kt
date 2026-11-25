@@ -15,6 +15,7 @@ import io.github.nikitasud.latentjam.library.PlaylistStore
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
@@ -327,5 +328,43 @@ internal class DuplicateMergeActionTest {
         // The first group's listens moved; the second group's merge was refused and its copy keeps its own.
         assertEquals(1, announced)
         assertEquals(listOf("1", "4"), history.allEvents().map { it.trackId.value })
+    }
+
+    @Test
+    fun listensMovedByAMergeCancelledDuringTheWriteAreStillAnnounced() = runTest {
+        // The listener leaves the page while the log is rewritten: the write finishes, then the cancellation is
+        // reported, and the count of what moved never comes back.
+        val writing = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<Unit>()
+        val store = object : HistoryStore {
+            val lines = mutableListOf<String>()
+            override suspend fun append(line: String) { lines += line }
+            override suspend fun readAll(): List<String> = lines.toList()
+            override suspend fun replaceAll(lines: List<String>) {
+                writing.complete(Unit)
+                finishWrite.await()
+                this.lines.clear()
+                this.lines += lines
+            }
+            override suspend fun clear() { lines.clear() }
+        }
+        val history = DefaultListeningHistory(store).apply { record(listen("2", 200)) }
+        var announced = 0
+        val merge = launch {
+            performDuplicateMerge(
+                listOf(selection(track("1"), track("2"))), false,
+                DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), history,
+                onHideTracks = { error("a cancelled merge hides nothing") },
+                onDeleteTracks = { error("must not delete") },
+                onDataChanged = {},
+                onListensMoved = { announced++ },
+            )
+        }
+        writing.await()
+        merge.cancel()
+        finishWrite.complete(Unit)
+        merge.join()
+        assertEquals(listOf("1"), history.allEvents().map { it.trackId.value })
+        assertEquals(1, announced)
     }
 }
