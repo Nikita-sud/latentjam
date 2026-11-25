@@ -794,6 +794,7 @@ internal class IosPlaybackController(
                     queue = queue,
                     currentIndex = queueIndex,
                     eligibleIds = smartLibrary.mapTo(HashSet()) { it.id },
+                    smartOwned = { it in smartPlanPositions || it in smartContinuationIds },
                 )
                 pushState()
                 appendSmartNextIfNeeded()

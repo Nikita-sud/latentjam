@@ -42,17 +42,22 @@ internal fun recordSmartRemoval(removedIds: MutableSet<TrackId>, trackId: TrackI
     removedIds += trackId
 }
 
-/** Keeps playback history/current intent, but removes ineligible items from the generated tail. */
+/**
+ * Keeps playback history/current intent, but removes ineligible items from the generated tail: the later rows SMART
+ * put there itself ([smartOwned]: a row with a plan position or a continuation mark). A row the listener queued by
+ * hand, or one of a start they chose, stays and plays, as on Android (`smartRowsToDrop`).
+ */
 internal fun retainEligibleSmartTail(
     queue: List<TrackDescriptor>,
     currentIndex: Int,
     eligibleIds: Set<TrackId>,
+    smartOwned: (TrackId) -> Boolean = { true },
 ): List<TrackDescriptor> {
     if (queue.isEmpty()) return emptyList()
     // A prepared/cued queue can briefly report no current index. Its first item is still the
     // listener's explicit seed and must survive an eligibility refresh.
     val keepThrough = currentIndex.coerceIn(0, queue.lastIndex)
     return queue.filterIndexed { index, track ->
-        index <= keepThrough || track.id in eligibleIds
+        index <= keepThrough || track.id in eligibleIds || !smartOwned(track.id)
     }
 }
