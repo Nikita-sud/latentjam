@@ -35,6 +35,14 @@ class LyricsSearchTest {
         assertNull(document.snippet("top sing"))
     }
 
+    @Test fun aWordKeepsItsVowelSigns() {
+        // Devanagari vowel signs are spacing marks: read as separators, "दिल" was indexed as two bare consonants,
+        // and "दाल" (lentils) found the song about the heart.
+        val document = LyricSearchDocument.build("दिल से")!!
+        assertNotNull(document.snippet("दिल"))
+        assertNull(document.snippet("दाल"))
+    }
+
     @Test fun japanesePhrasesCanStartInsideAnUnspacedLine() {
         val document = LyricSearchDocument.build("遠くの空に光が見える")!!
         assertNotNull(document.snippet("空に光"))

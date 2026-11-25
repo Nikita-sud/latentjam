@@ -332,8 +332,9 @@ private fun lyricWordRanges(text: String): Sequence<IntRange> = sequence {
     var start = -1
     text.forEachIndexed { index, ch ->
         // Keep apostrophes inside contractions; punctuation and line breaks separate words.
+        // A spacing mark too: most Indic vowel signs are one, and cut the word where they stood.
         val partOfWord = ch.isLetterOrDigit() || ch in "'’‘ʼ" ||
-            ch.category == CharCategory.NON_SPACING_MARK
+            ch.category == CharCategory.NON_SPACING_MARK || ch.category == CharCategory.COMBINING_SPACING_MARK
         if (partOfWord && start < 0) start = index
         if (!partOfWord && start >= 0) {
             yield(start until index)
