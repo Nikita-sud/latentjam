@@ -173,7 +173,8 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
  * Privacy boundary between the always-live player state and the durable listening log.
  *
  * Disabling history drops the in-progress session immediately. Re-enabling during a track waits for
- * the next track instead of treating the existing absolute playhead position as newly listened time.
+ * the next play (another track, or this one started anew) instead of treating the existing absolute playhead
+ * position as newly listened time.
  * This makes the switch honest even when it is changed with music already playing.
  */
 internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
@@ -208,7 +209,7 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
         }
 
         ignoredTrackAfterEnabling != null && ignoredTrackAfterEnabling == now.track?.id &&
-            ignoredStart == now.playbackStart?.sequence -> null
+            !startsIgnoredTrackAnew(now.playbackStart) -> null
 
         // Heard and written already: the session opens where the written listen ends.
         replaysCounted(now) -> null
@@ -280,7 +281,7 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
 
     /**
      * The listening history was cleared: the session in progress began before that, and is not written back into the
-     * emptied log when its track ends. Recording goes on with the next track, as after the switch is turned on.
+     * emptied log when its track ends. Recording goes on with the next play, as after the switch is turned on.
      */
     fun forget(now: NowPlaying) {
         counted = null
@@ -294,6 +295,17 @@ internal class PlaybackHistoryGate(initiallyEnabled: Boolean) {
      * start, never played (put in the player at launch), has none, and picking the track again or its next round
      * under repeat is a new one. Ignoring the track itself until another one played left every such listen out.
      */
+    /**
+     * Whether [start] is a new play of the track being kept out: a start of that very track, numbered otherwise than
+     * the play that was under way. The start of the NEXT track can be announced while the player's view still shows
+     * the old one further on; taken for a new play, that let the rest of the forgotten one into the log. With no
+     * start known when the play was set aside there is nothing to tell a new one by, and the track waits for the next.
+     */
+    private fun startsIgnoredTrackAnew(start: PlaybackStart?): Boolean {
+        val ignored = ignoredStart ?: return false
+        return start != null && start.trackId == ignoredTrackAfterEnabling && start.sequence != ignored
+    }
+
     private fun ignorePlayInProgress(now: NowPlaying) {
         val nothingHeard = !now.isPlaying && now.positionMs <= 0L
         ignoredTrackAfterEnabling = now.track?.id?.takeUnless { nothingHeard }

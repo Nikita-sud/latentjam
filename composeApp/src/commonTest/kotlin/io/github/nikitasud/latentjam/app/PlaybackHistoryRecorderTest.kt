@@ -102,6 +102,23 @@ internal class PlaybackHistoryRecorderTest {
     }
 
     @Test
+    fun `the next tracks start arriving early does not let the forgotten play back in`() {
+        val gate = PlaybackHistoryGate(initiallyEnabled = true)
+        fun instance(sequence: Long, positionMs: Long) =
+            now(a, positionMs).copy(playbackStart = PlaybackStart(sequence, a.id, StartCause.USER_PICK))
+
+        assertNull(gate.onSnapshot(instance(1, 0), enabled = true, nowMs = 1))
+        assertNull(gate.onSnapshot(instance(1, 30_000), enabled = true, nowMs = 2))
+        gate.forget(instance(1, 30_000))
+        // The service has announced the next track's start; the player's view still shows a, further on,
+        // in the middle of the track: an end reached near the track's length is dropped by another rule.
+        val nextStart = PlaybackStart(2, b.id, StartCause.SKIP_NEXT)
+        assertNull(gate.onSnapshot(now(a, 45_000).copy(playbackStart = nextStart), enabled = true, nowMs = 3))
+        // Nothing of a, begun before the clear, is written when b takes over.
+        assertNull(gate.onSnapshot(now(b, 0).copy(playbackStart = nextStart), enabled = true, nowMs = 4))
+    }
+
+    @Test
     fun `disabling drops the current session and enabling waits for the next track`() {
         val gate = PlaybackHistoryGate(initiallyEnabled = true)
 
