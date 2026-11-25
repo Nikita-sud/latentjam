@@ -31,6 +31,7 @@
     <string name="action_play_all">Putar semua</string>
     <string name="action_shuffle_all">Putar semua secara acak</string>
     <string name="action_share">Bagikan</string>
+    <string name="share_too_many">Terlalu banyak lagu untuk dibagikan sekaligus. Pilih lebih sedikit.</string>
     <string name="action_select_all">Pilih semua</string>
     <string name="action_deselect_all">Batalkan semua pilihan</string>
     <string name="selection_count">Lagu dipilih: %1$d</string>

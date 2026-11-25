@@ -26,6 +26,7 @@
     <string name="action_play_all">전체 재생</string>
     <string name="action_shuffle_all">전체 셔플 재생</string>
     <string name="action_share">공유</string>
+    <string name="share_too_many">한 번에 공유하기에는 곡이 너무 많습니다. 더 적게 선택하세요.</string>
     <string name="action_select_all">모두 선택</string>
     <string name="action_deselect_all">모두 선택 해제</string>
     <string name="selection_count">선택한 곡: %1$d</string>

@@ -33,6 +33,7 @@
     <string name="action_play_all">Play all</string>
     <string name="action_shuffle_all">Shuffle all</string>
     <string name="action_share">Share</string>
+    <string name="share_too_many">Too many tracks to share at once. Select fewer.</string>
     <string name="action_select_all">Select all</string>
     <string name="action_deselect_all">Deselect all</string>
     <string name="selection_count">Selected tracks: %1$d</string>

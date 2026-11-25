@@ -36,6 +36,7 @@
     <string name="action_play_all">הפעלת הכול</string>
     <string name="action_shuffle_all">ערבוב הכול</string>
     <string name="action_share">שיתוף</string>
+    <string name="share_too_many">יותר מדי רצועות לשיתוף בבת אחת. בחרו פחות.</string>
     <string name="action_select_all">בחירת הכול</string>
     <string name="action_deselect_all">ביטול הבחירה</string>
     <string name="selection_count">שירים שנבחרו: %1$d</string>

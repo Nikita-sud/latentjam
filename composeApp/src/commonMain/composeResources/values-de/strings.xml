@@ -36,6 +36,7 @@
     <string name="action_play_all">Alle abspielen</string>
     <string name="action_shuffle_all">Alle zufällig abspielen</string>
     <string name="action_share">Teilen</string>
+    <string name="share_too_many">Zu viele Titel, um sie auf einmal zu teilen. Wähle weniger aus.</string>
     <string name="action_select_all">Alle auswählen</string>
     <string name="action_deselect_all">Auswahl aufheben</string>
     <string name="selection_count">Ausgewählte Titel: %1$d</string>

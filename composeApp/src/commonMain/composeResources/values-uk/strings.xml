@@ -29,6 +29,7 @@
     <string name="action_play_all">Відтворити все</string>
     <string name="action_shuffle_all">Перемішати все</string>
     <string name="action_share">Поділитися</string>
+    <string name="share_too_many">Забагато треків, щоб поділитися ними за один раз. Виберіть менше.</string>
     <string name="action_select_all">Вибрати все</string>
     <string name="action_deselect_all">Зняти виділення</string>
     <string name="selection_count">Вибрано треків: %1$d</string>

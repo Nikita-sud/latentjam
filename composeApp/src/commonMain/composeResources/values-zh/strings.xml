@@ -32,6 +32,7 @@
     <string name="action_play_all">播放全部</string>
     <string name="action_shuffle_all">随机播放全部</string>
     <string name="action_share">分享</string>
+    <string name="share_too_many">曲目太多，无法一次分享。请少选一些。</string>
     <string name="action_select_all">全选</string>
     <string name="action_deselect_all">取消全选</string>
     <string name="selection_count">已选曲目：%1$d</string>

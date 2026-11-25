@@ -33,6 +33,7 @@
     <string name="action_play_all">تشغيل الكل</string>
     <string name="action_shuffle_all">تشغيل الكل عشوائيًا</string>
     <string name="action_share">مشاركة</string>
+    <string name="share_too_many">عدد المقاطع كبير جدًا لمشاركتها دفعة واحدة. حدِّد عددًا أقل.</string>
     <string name="action_select_all">تحديد الكل</string>
     <string name="action_deselect_all">إلغاء تحديد الكل</string>
     <string name="selection_count">المقاطع المحددة: %1$d</string>
