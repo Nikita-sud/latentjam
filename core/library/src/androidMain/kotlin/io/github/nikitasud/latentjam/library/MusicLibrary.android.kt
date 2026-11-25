@@ -78,14 +78,14 @@ internal class MediaStoreMusicLibrary(
         writeSidecar = { contents -> identitySidecarFile.atomicReplace(contents) },
         // The rows in the trash and those still being written can be asked for from Android 11 (see audioRowIds).
         allRowsIncludeTrash = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R,
-        readFile = { track, tags ->
+        readFile = { track, mark, tags ->
             val uri = track.audioUri?.let(Uri::parse)
             uri?.let { context.contentResolver.openFileDescriptor(it, "r") }?.let { descriptor ->
                 // The stream owns the descriptor: one close releases both, nothing left to a finalizer. One opening
-                // serves the content mark and the tags.
+                // serves the content mark and the tags, each read only when it is asked for.
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                     val source = ChannelSource(input.channel)
-                    fileEvidence(mark = { contentMarkOf(source) }, tags = if (tags) ({ identityTagsOf(source) }) else null)
+                    fileEvidenceOf(source, mark, tags)
                 }
             }
         },

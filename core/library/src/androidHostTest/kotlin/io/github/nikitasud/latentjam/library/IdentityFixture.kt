@@ -45,9 +45,10 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
 
     fun later(days: Int = 0, ms: Long = 0) { now += days * DAY_MS + ms }
 
-    /** How many files were opened, and for how many of them the tags were asked. */
+    /** How many files were opened, and for how many of them the tags and the mark were asked. */
     var reads = 0
     var tagReads = 0
+    var markReads = 0
     var reader: (TrackDescriptor) -> TrackIdentityTags? = { tags }
 
     /**
@@ -68,10 +69,11 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
         writeSidecar = { contents -> marks.save(StringWriter().also(contents).toString()) },
         now = { now },
         allRowsIncludeTrash = trashVisible,
-    ) { track, wantTags ->
+    ) { track, wantMark, wantTags ->
         reads++
         if (wantTags) tagReads++
-        fileEvidence(mark = { marker(track) }, tags = if (wantTags) ({ reader(track) }) else null)
+        if (wantMark) markReads++
+        fileEvidence(mark = if (wantMark) ({ marker(track) }) else null, tags = if (wantTags) ({ reader(track) }) else null)
     }
     var registry = fresh()
     var rowIds = RowIds.UNVERSIONED

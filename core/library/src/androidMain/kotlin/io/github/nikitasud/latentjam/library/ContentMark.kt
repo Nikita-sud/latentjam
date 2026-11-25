@@ -105,20 +105,20 @@ internal fun holdsUncompressedAudio(head: ByteArray): Boolean {
 private val MARK_DOMAIN = "latentjam-content-mark-v2".encodeToByteArray()
 
 /**
- * What one opening of a file found: its [mark] (null when it could not be read) and, when they were asked for, its
- * identity [tags] (null when they could not be read, with what stopped the read in [tagsFailure]). The two fail
- * apart: a file whose tags the reader gives up on still has bytes to mark.
+ * What one opening of a file found, of what was asked: its [mark] (null when it could not be read) and its identity
+ * [tags] (null when they could not be read, with what stopped the read in [tagsFailure]). The two fail apart: a
+ * file whose tags the reader gives up on still has bytes to mark.
  */
 internal class FileEvidence(val mark: ContentMark?, val tags: TrackIdentityTags?, val tagsFailure: Throwable? = null)
 
 /**
  * [FileEvidence] from two reads of one open file. A [mark] that fails is unknown, whatever stopped it; what stops
  * [tags] is kept for the registry, which treats a file too large to read differently in a scan and in the
- * background pass. A null [tags] is "not asked for".
+ * background pass. A null [mark] or [tags] is "not asked for".
  */
-internal fun fileEvidence(mark: () -> ContentMark?, tags: (() -> TrackIdentityTags?)?): FileEvidence {
+internal fun fileEvidence(mark: (() -> ContentMark?)?, tags: (() -> TrackIdentityTags?)?): FileEvidence {
     val marked = try {
-        mark()
+        mark?.invoke()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
@@ -133,3 +133,17 @@ internal fun fileEvidence(mark: () -> ContentMark?, tags: (() -> TrackIdentityTa
         FileEvidence(marked, null, failure)
     }
 }
+
+/**
+ * [FileEvidence] of one open file: its content mark when [mark] asks, its identity tags when [tags] asks. What is
+ * not asked for is not read: a file opened for its tags alone does not pay for the slices of a mark.
+ */
+internal fun fileEvidenceOf(
+    source: RandomAccessSource,
+    mark: Boolean,
+    tags: Boolean,
+    readTags: (RandomAccessSource) -> TrackIdentityTags? = { identityTagsOf(it) },
+): FileEvidence = fileEvidence(
+    mark = if (mark) ({ contentMarkOf(source) }) else null,
+    tags = if (tags) ({ readTags(source) }) else null,
+)

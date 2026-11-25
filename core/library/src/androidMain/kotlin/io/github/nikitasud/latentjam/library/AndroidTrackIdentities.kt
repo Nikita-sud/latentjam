@@ -72,10 +72,10 @@ internal class AndroidTrackIdentities(
      */
     private val allRowsIncludeTrash: Boolean = true,
     /**
-     * One opening of [track]'s file: its content mark and, when [tags] asks, its identity tags. Null when the file
-     * cannot be opened.
+     * One opening of [track]'s file: its content mark when [mark] asks and its identity tags when [tags] asks, and
+     * nothing read for what is not asked. Null when the file cannot be opened.
      */
-    private val readFile: (track: TrackDescriptor, tags: Boolean) -> FileEvidence?,
+    private val readFile: (track: TrackDescriptor, mark: Boolean, tags: Boolean) -> FileEvidence?,
 ) {
     private data class Entry(
         val id: String,
@@ -391,15 +391,26 @@ internal class AndroidTrackIdentities(
             // Read all stale rows, including hidden/excluded ones: an unread duplicate must not
             // make a seemingly unique match. Cached current revisions require no file I/O. For the content mark
             // only a row as large as a file that is gone can be its copy, and no other is opened for it.
-            for (track in tracks) {
+            //
+            // And of those no more than SCAN_MARK_READS, the new rows first: this runs under the registry's monitor
+            // and the library's scan lock, and what it reads is lost when the scan is cancelled. A row left unread
+            // by the cap is like any row that could not be read: it has no mark here, so it is matched to nothing,
+            // and it stands among the unread files that may be a second copy (below) and vetoes every match by a
+            // mark of its size. Such a row is registered as a new track, read by the background pass, and linked
+            // to the track it replaced by a later scan (superseded, below). The tags are read as release 0.9.6
+            // read them, uncapped: files with release-track ids keep their ids through a large move as they did.
+            var markReads = SCAN_MARK_READS
+            val newFirst = if (unknown.isEmpty() || unknown.size == tracks.size) tracks else unknown + tracks.filter { retained(it) != null }
+            for (track in newFirst) {
                 cancellationCheck()
                 val old = retained(track)
                 val current = revision(track)
                 val tagsCached = old?.checked != null && !current.isEmpty() && old.checked == current
                 val markCached = old != null && old.marked && !current.isEmpty() && old.revision == current
                 val wantTags = tagged && !tagsCached
-                val wantMark = !markCached && goneSizes.mayBe(current.bytes)
-                val read = if (wantTags || wantMark) safelyRead(track, tags = wantTags) else null
+                val wantMark = !markCached && goneSizes.mayBe(current.bytes) && markReads > 0
+                if (wantMark) markReads--
+                val read = if (wantTags || wantMark) safelyRead(track, mark = wantMark, tags = wantTags) else null
                 if (tagged) facts[track.id.value] = if (tagsCached) old!!.tags else read?.tags
                 read?.mark?.let { marks[track.id.value] = it }
             }
@@ -701,7 +712,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 // A file whose tags do not fit in memory fails the same way at every launch: it is recorded as
                 // read, with no tags, like a file that has none. Tags already on record are not read again for a
                 // mark that is missing (a registry of 0.9.6, a lost list of marks).
-                val evidence = safelyRead(probe, tags = !tagsKnown, tooLarge = TrackIdentityTags()) ?: continue
+                val evidence = safelyRead(probe, mark = !markKnown, tags = !tagsKnown, tooLarge = TrackIdentityTags()) ?: continue
                 val tags = if (tagsKnown) null else evidence.tags
                 val mark = if (markKnown) null else evidence.mark
                 if (tags == null && mark == null) continue
@@ -776,13 +787,19 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     fun volumes(): Set<String> = load().values.mapNotNullTo(HashSet()) { it.volume.takeIf(String::isNotEmpty) }
 
     /**
-     * What one opening of [track]'s file found, its tags too when [tags] asks: null when the file could not be
-     * opened, and each of the two null when it alone could not be read. [tooLarge] is the answer for tags that
+     * What one opening of [track]'s file found, its mark when [mark] asks and its tags when [tags] asks: null when
+     * the file could not be opened, and each of the two null when it alone could not be read or was not asked for.
+     * [tooLarge] is the answer for tags that
      * break the reader with an Error (a tag larger than the heap is an OutOfMemoryError): one file another app
      * wrote must not end the scan or the process.
      */
-    private fun safelyRead(track: TrackDescriptor, tags: Boolean, tooLarge: TrackIdentityTags? = null): FileEvidence? = try {
-        val evidence = readFile(track, tags)
+    private fun safelyRead(
+        track: TrackDescriptor,
+        mark: Boolean,
+        tags: Boolean,
+        tooLarge: TrackIdentityTags? = null,
+    ): FileEvidence? = try {
+        val evidence = readFile(track, mark, tags)
         when (val failure = evidence?.tagsFailure) {
             null -> evidence
             is CancellationException -> throw failure
@@ -1262,6 +1279,15 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
  * longer ago than that is a second copy the listener keeps, not a move in progress, and what was kept for the one
  * that is deleted then is not the other's.
  */
+/**
+ * How many files one scan opens for their content marks, at most. A scan holds the registry's monitor and the
+ * library's scan lock until it returns, and release 0.9.6 opened no file at all for a library without MusicBrainz
+ * ids: with no bound, a library of 5,000 such files reorganised by copy and delete had one scan open all 5,000.
+ * At a quarter of a megabyte a mark this is 8 MB of reads, enough for an album or two moved between two scans.
+ * What is beyond it is not lost: see [AndroidTrackIdentities.resolve].
+ */
+internal const val SCAN_MARK_READS = 32
+
 internal const val SUPERSEDING_WINDOW_MS = 30L * 24 * 60 * 60 * 1000
 
 /** What a scan knows of whether MediaStore's row ids still name the files they named when the registry was saved. */
