@@ -121,12 +121,13 @@ public class SleepTimerController(
     }
 
     /**
-     * The row has nothing left to play: the player says it stopped at its end, or the position is the known length.
-     * Narrower than [isAtEndOfRow]: a track paused by hand a second before its end has not played out, and is the
-     * one the timer lets finish.
+     * The row has nothing left to play: the player says it stopped at its end, or the position is within reach of
+     * the known length. That reach is [isAtEndOfRow]'s: after a restart only the position is left to tell, and a
+     * file whose audio ends a second short of its stated length rests there. A track paused by hand in its last
+     * second and a half is taken for played out too; the timer then lets the next track finish, which is the lesser
+     * harm beside a Play that is swallowed.
      */
-    private fun NowPlaying.hasPlayedOut(): Boolean =
-        pausedAtItemEnd || (durationMs > 0L && positionMs >= (durationMs - PLAYED_OUT_TOLERANCE_MS).coerceAtLeast(0L))
+    private fun NowPlaying.hasPlayedOut(): Boolean = isAtEndOfRow()
 
     /** Another row is current than the one [rest] rests at the end of, or that row is being played again. */
     private fun NowPlaying.hasLeft(rest: NowPlaying): Boolean =
@@ -234,9 +235,6 @@ public class SleepTimerController(
         const val MILLIS_PER_MINUTE = 60_000L
         const val COUNTDOWN_REFRESH_MS = 15_000L
         const val END_TOLERANCE_MS = 1_500L
-
-        /** How far from the known length a resting position still is that end: a saved position is rounded. */
-        const val PLAYED_OUT_TOLERANCE_MS = 500L
         const val NO_HOLD = 0L
     }
 }

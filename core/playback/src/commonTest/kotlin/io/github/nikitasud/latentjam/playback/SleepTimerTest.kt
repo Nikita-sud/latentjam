@@ -449,10 +449,11 @@ class SleepTimerTest {
     }
 
     @Test
-    fun `end of track set while paused a second before the end still stops at that end`() = runTest {
+    fun `end of track set on a row resting a second short of its stated length waits for the next row`() = runTest {
         val first = TrackDescriptor(TrackId("one"))
         val second = TrackDescriptor(TrackId("two"))
-        // Paused by hand with a second to go: the row has not played out, and it is the one to finish.
+        // After a restart only the position says where the player rests, and this file's audio ended a second
+        // before its stated length.
         val playback = FakePlayback(
             initial = NowPlaying(
                 track = first, isPlaying = false, positionMs = 186_000, durationMs = 187_000,
@@ -463,13 +464,12 @@ class SleepTimerTest {
 
         timer.startAtEndOfTrack()
         runCurrent()
+        assertEquals(emptyList(), playback.finishing)
+        playback.mutableState.value = playback.mutableState.value.copy(track = second, queueIndex = 1, isPlaying = true, positionMs = 0)
+        runCurrent()
+        assertEquals(0, playback.pauseCalls)
+        assertEquals(SleepTimerState.EndOfTrack, timer.state.value)
         assertEquals(listOf(true), playback.finishing)
-        playback.mutableState.value = playback.mutableState.value.copy(isPlaying = true, positionMs = 186_500)
-        runCurrent()
-        playback.mutableState.value = playback.mutableState.value.copy(isPlaying = false, positionMs = 187_000, pausedAtItemEnd = true)
-        runCurrent()
-        assertEquals(1, playback.pauseCalls)
-        assertEquals(SleepTimerState.Off, timer.state.value)
     }
 
     @Test
