@@ -233,8 +233,8 @@ internal class AndroidTrackIdentities(
         val tagged = missing.any { it.tags?.releaseTrack != null }
         val sizes = markSizes(missing)
         val unregistered = tracks.any { track ->
-            (tagged || sizes.mayBe(revision(track).bytes)) &&
-                entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null
+            entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null &&
+                (tagged || sizes.mayBe(revision(track).bytes))
         }
         return unregistered || mayBeSuperseded(known, missing, ids)
     }
