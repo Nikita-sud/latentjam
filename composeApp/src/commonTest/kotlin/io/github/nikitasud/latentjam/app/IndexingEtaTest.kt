@@ -59,4 +59,17 @@ class IndexingEtaTest {
         assertEquals(1, IndexingEta.minutesFrom(1))
         assertEquals(1, IndexingEta.minutesFrom(0))
     }
+
+    @Test
+    fun aPassTakenUpAgainMeasuresItsPaceOverItsOwnWork() {
+        // 10,000 tracks, 6,000 analysed by an earlier pass and walked past for nothing; this pass has analysed
+        // eight at a second and a half each, and 3,992 are left.
+        val eta = IndexingEta(startedAtMs = 0)
+        assertEquals(3_992 * 1_500L, eta.remainingMsOfWork(worked = 8, left = 3_992, nowMs = 12_000))
+        // Counting the walked-past tracks as done read about eight seconds.
+        assertEquals(7_973L, eta.remainingMs(done = 6_008, total = 10_000, nowMs = 12_000))
+        // No work of its own yet, or none left: nothing to say.
+        assertNull(eta.remainingMsOfWork(worked = 0, left = 4_000, nowMs = 12_000))
+        assertNull(eta.remainingMsOfWork(worked = 8, left = 0, nowMs = 12_000))
+    }
 }

@@ -93,6 +93,15 @@ class IndexingEta(private var startedAtMs: Long) {
         return ((total - done) * perTrack).toLong()
     }
 
+    /**
+     * As [remainingMs], from the tracks this pass analysed itself ([worked]) and the ones still to analyse
+     * ([left]). The pass walks the library in one fixed order, so a pass taken up again starts by walking past
+     * everything an earlier one analysed, at no cost. Counted as done, those thousands of free tracks made the
+     * pace look many times faster than it is: "about 1 min" with an hour and a half to go.
+     */
+    fun remainingMsOfWork(worked: Int, left: Int, nowMs: Long): Long? =
+        if (left <= 0) null else remainingMs(done = worked, total = worked + left, nowMs = nowMs)
+
     companion object {
         /** Rounded up: "1 minute left" that takes 90 seconds is worse than "2". */
         fun minutesFrom(remainingMs: Long): Int =
