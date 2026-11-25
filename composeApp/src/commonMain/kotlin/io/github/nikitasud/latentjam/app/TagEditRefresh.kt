@@ -114,9 +114,12 @@ internal val TAG_FILE_CHANGED = setOf(FileWriteStatus.SAVED, FileWriteStatus.REC
  */
 internal fun TrackDescriptor.asSavedFrom(revision: String?): TrackDescriptor = copy(sourceRevision = revision)
 
-/** The keys of the files a finished save changed on storage. */
+/**
+ * The keys of the files a finished save changed on storage: also one it changed before a process
+ * death and found unchanged when the restart repeated the write.
+ */
 internal fun TagSaveResult.changedKeys(): Set<String> =
-    entries.filter { it.status in TAG_FILE_CHANGED }.mapTo(HashSet()) { it.key }
+    entries.filter { it.status in TAG_FILE_CHANGED || it.changedBeforeRestart }.mapTo(HashSet()) { it.key }
 
 /**
  * The tracks among [tracks] whose files are under [keys]. A report carries only keys, and a

@@ -142,6 +142,16 @@ internal data class TagWriteRequest(
             val done = results.mapTo(HashSet()) { it.key }
             return keys.filter { it !in done }
         }
+
+    /**
+     * The files this request may have changed in a process that died before their results were kept
+     * ([interrupted]): the write repeated after the restart found nothing left to change. Which of the
+     * unchanged ones those are cannot be told, so each counts: for the index, and for the report.
+     */
+    val changedBeforeRestart: Set<String>
+        get() = if (!interrupted) emptySet() else {
+            results.filter { it.status == FileWriteStatus.UNCHANGED }.mapTo(HashSet()) { it.key }
+        }
 }
 
 internal data class TagWritePrompt<C>(val requestId: Long, val consent: C? = null)
@@ -426,7 +436,7 @@ internal class TagWriteCoordinator<C>(
     fun deliver(id: Long) {
         val first = requests.firstOrNull() ?: return
         if (first.id != id || first.stage != TagWriteStage.COMPLETE) return
-        val report = TagWriteReport(first.kind, first.results, first.id, first.edits.cover)
+        val report = TagWriteReport(first.kind, first.results, first.id, first.edits.cover, first.changedBeforeRestart)
         requests = requests.drop(1)
         mutableCompleted.value = null
         checkpoint()
@@ -832,9 +842,8 @@ internal class TagWriteCoordinator<C>(
         // delete what finished or abandoned saves left in the store.
         TagWriteStoreLock.withLock { withContext(io) { backend.recovery.sweep() } }
         // A restored file changed too: the index may have read the interrupted save's tags.
-        val changed = current.results
-            .filter { it.status in CHANGED || (current.interrupted && it.status == FileWriteStatus.UNCHANGED) }
-            .map { it.key }
+        val before = current.changedBeforeRestart
+        val changed = current.results.filter { it.status in CHANGED || it.key in before }.map { it.key }
         // Started on the scope its owner keeps, which outlives the editor, and only then waited for,
         // so no grace expiring can keep the scan from being issued. A whole batch's reindex is not
         // what the report waits for: the scanner takes about 50 ms per file, so a request naming

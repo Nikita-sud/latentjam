@@ -71,10 +71,13 @@ internal data class FileWriteResult(
  * A finished request: what became of each file, and the request [id] its editor listens on. [cover]
  * is the request's cover edit, which the files that hold the edit now have; a request restored
  * after process death carries its stashed cover, so a report nobody claims still knows it.
+ * [changedBeforeRestart]: the files reported UNCHANGED that the request may have written before its
+ * process died ([TagWriteRequest.changedBeforeRestart]); the library has not read them since.
  */
 internal data class TagWriteReport(
     val kind: TagWriteKind,
     val results: List<FileWriteResult>,
     val id: Long = 0,
     val cover: CoverEdit = CoverEdit.Keep,
+    val changedBeforeRestart: Set<String> = emptySet(),
 )

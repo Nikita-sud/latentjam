@@ -94,13 +94,19 @@ internal fun tagProblemOf(status: FileWriteStatus, refusal: TagRefusal?, readOnl
         FileWriteStatus.FOREIGN -> TagProblem.CHANGED_ELSEWHERE
     }
 
-/** One file's fate in a finished save. [problem] is null exactly when the file holds the edit. */
+/**
+ * One file's fate in a finished save. [problem] is null exactly when the file holds the edit.
+ * [changedBeforeRestart]: reported UNCHANGED by a save that a process death interrupted and a
+ * restart finished, so its bytes may be this save's all the same
+ * ([TagWriteReport.changedBeforeRestart]). Like the cover, not kept by [TagSaveResult.toSaveable].
+ */
 internal data class TagSaveEntry(
     val key: String,
     val status: FileWriteStatus,
     val refusal: TagRefusal? = null,
     val newLength: Long? = null,
     val problem: TagProblem? = null,
+    val changedBeforeRestart: Boolean = false,
 ) {
     val saved: Boolean get() = problem == null
 }
@@ -142,6 +148,7 @@ internal data class TagSaveResult(
                     refusal = result.refusal,
                     newLength = result.newLength,
                     problem = tagProblemOf(result.status, result.refusal, readOnlyIsMusicLibrary),
+                    changedBeforeRestart = result.key in report.changedBeforeRestart,
                 )
             },
             cover = report.cover,
