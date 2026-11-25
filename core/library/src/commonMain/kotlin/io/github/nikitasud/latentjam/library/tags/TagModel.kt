@@ -366,13 +366,16 @@ internal object TagNumbers {
     fun strict(value: String): Int? =
         value.takeIf { it.length in 1..3 && it.all { c -> c in '0'..'9' } }?.toInt()?.takeIf { it > 0 }
 
-    /** "YYYY", "YYYY-MM" or "YYYY-MM-DD" in ASCII digits, with a year above zero and a month and day that exist. */
+    /**
+     * "YYYY", "YYYY-MM" or "YYYY-MM-DD" in ASCII digits: a year the library reads back (1000 to 2999, as
+     * `TagFacts` does), a month from 1 to 12 and a day from 1 to 31.
+     */
     fun isYearOrDate(value: String): Boolean {
         if (value.length != 4 && value.length != 7 && value.length != 10) return false
         fun number(from: Int, to: Int): Int? =
             value.substring(from, to).takeIf { part -> part.all { it in '0'..'9' } }?.toInt()
         val year = number(0, 4) ?: return false
-        if (year == 0) return false
+        if (year !in 1000..2999) return false
         if (value.length == 4) return true
         if (value[4] != '-') return false
         val month = number(5, 7) ?: return false
