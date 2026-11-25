@@ -2269,6 +2269,10 @@ internal class IosPlaybackController(
 
     private fun playActiveBackend(fadeIn: Boolean = false): Boolean {
         if (!activateAudioSession()) return false
+        // A start that has the audio session is past any interruption. iOS does not always say an interruption
+        // ended (the listener came back and pressed Play); left set, the mark made the next change of output,
+        // headphones or a car joining, pause the music instead of carrying it on.
+        pausedByInterruption = false
         transportFadeJob?.cancel()
         transportFadeJob = null
         val fading = fadeIn && activeBackend == PlaybackBackend.FILE
