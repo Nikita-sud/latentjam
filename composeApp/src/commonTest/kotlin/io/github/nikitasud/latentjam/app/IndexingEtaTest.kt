@@ -68,6 +68,9 @@ class IndexingEtaTest {
         assertEquals(3_992 * 1_500L, eta.remainingMsOfWork(worked = 8, left = 3_992, nowMs = 12_000))
         // Counting the walked-past tracks as done read about eight seconds.
         assertEquals(7_973L, eta.remainingMs(done = 6_008, total = 10_000, nowMs = 12_000))
+        // Ten seconds went by before the first track (the engine loading): they are no track's time. Four tracks
+        // in six seconds is a second and a half each, not four.
+        assertEquals(3_996 * 1_500L, eta.remainingMsOfWork(worked = 4, left = 3_996, nowMs = 16_000, workSinceMs = 10_000))
         // No work of its own yet, or none left: nothing to say.
         assertNull(eta.remainingMsOfWork(worked = 0, left = 4_000, nowMs = 12_000))
         assertNull(eta.remainingMsOfWork(worked = 8, left = 0, nowMs = 12_000))

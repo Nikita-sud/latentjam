@@ -102,8 +102,9 @@ internal class GatedAudioPass(
         val cadence = AutomaticIndexCheckpointCadence(tracksPerCheckpoint = checkpointTracks)
         var gated = gatedAtStart
         var visited = 0
-        // The tracks this pass analysed itself, which is what its pace is measured over.
+        // The tracks this pass analysed itself, which is what its pace is measured over, and when it began on them.
         var worked = 0
+        var workSinceMs = -1L
         // The phase the pass last published; RUNNING only once it has actually run.
         var shownPhase: AnalysisPhase? = null
         var pausing = false
@@ -190,6 +191,7 @@ internal class GatedAudioPass(
                         prepared = true
                         engine.prepare()
                     }
+                    if (workSinceMs < 0L) workSinceMs = nowMs()
                     inFlight.begin(chunk)
                 }
                 // Completed only when the engine went through the whole chunk: a stalled one was cut short, and the
@@ -220,7 +222,8 @@ internal class GatedAudioPass(
                 cadence.afterBatch(chunk.size) { engine.persist() }
                 // The pass's own pace: tracks already analysed cost it nothing, so they are neither work done nor
                 // work left.
-                val remaining = eta.remainingMsOfWork(worked, total - progress.analysed, nowMs())
+                val remaining = eta.remainingMsOfWork(worked, total - progress.analysed, nowMs(), workSinceMs.coerceAtLeast(0L))
+                    ?.takeIf { workSinceMs >= 0L }
                     ?.let(IndexingEta::minutesFrom)
                 pausing = gated && control.userPaused.value && shown
                 if (shown) {

@@ -99,8 +99,15 @@ class IndexingEta(private var startedAtMs: Long) {
      * everything an earlier one analysed, at no cost. Counted as done, those thousands of free tracks made the
      * pace look many times faster than it is: "about 1 min" with an hour and a half to go.
      */
-    fun remainingMsOfWork(worked: Int, left: Int, nowMs: Long): Long? =
-        if (left <= 0) null else remainingMs(done = worked, total = worked + left, nowMs = nowMs)
+    fun remainingMsOfWork(worked: Int, left: Int, nowMs: Long, workSinceMs: Long = startedAtMs): Long? {
+        if (left <= 0 || worked <= 0) return null
+        // From the pass's first own work ([workSinceMs]), not from its start: loading the engine and walking past
+        // what is already analysed took time that no track cost, and counted in it made the first estimates of a
+        // short stretch of work several times too long.
+        val elapsed = nowMs - workSinceMs
+        if (elapsed <= 0) return null
+        return (left * (elapsed.toDouble() / worked)).toLong()
+    }
 
     companion object {
         /** Rounded up: "1 minute left" that takes 90 seconds is worse than "2". */
