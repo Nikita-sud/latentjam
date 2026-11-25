@@ -1906,18 +1906,11 @@ private fun AppShell(
         val deleteTrack = rememberTrackDeleter { report ->
             scope.launch {
                 if (report.deleted > 0) {
-                    // Retain the library's permission-aware pruning after any successful removal.
+                    // The scan publishes the library, and the queue is pruned from that scan where it can vouch
+                    // for what it does not show (the effect on libraryIndexingRequest). Pruned here a second time
+                    // from every track the library could list at this moment, a card that was out, or a query the
+                    // system did not answer, emptied the queue of songs that were never deleted.
                     scanLibrary()
-                    try {
-                        playback.retainQueue(
-                            library.allKnownTracks().mapTo(mutableSetOf()) { track -> track.id },
-                        )
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        // The next scan prunes the queue; a failing query here must not end the process.
-                        println("Library: could not prune the queue after a delete: $failure")
-                    }
                 }
                 val message = when {
                     report.isSilent -> null
