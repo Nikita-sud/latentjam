@@ -346,6 +346,13 @@ public data class LibraryCatalog(
             return keys
         }
 
+        /**
+         * What the album list takes for [track]'s album title: its case, its spacing and invisible formatting set
+         * aside; null where it names none. Anything that groups tracks by album has to group by this, or it shows
+         * as two what the list shows as one.
+         */
+        public fun albumTitleKey(track: TrackDescriptor): String? = track.album.normalizedKey()
+
         /** One album title's [tracks] as the separate releases the album list shows them as. */
         public fun separateReleases(tracks: List<TrackDescriptor>): List<List<TrackDescriptor>> =
             tracks.releases()?.values?.toList() ?: listOf(tracks)

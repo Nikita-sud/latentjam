@@ -357,9 +357,13 @@ internal fun artistAlbumSections(
     albumOrder: SortChoice<AlbumSort>,
     unknownAlbum: String,
 ): List<CollectionSection> {
+    // By the album list's own reading of a title ([LibraryCatalog.albumTitleKey]): an album tagged "Abbey Road" on
+    // some tracks and "ABBEY ROAD" on others is one tile there and one album in the artist's count, so one chapter.
     val chapters = tracks
-        .groupBy { it.album }
-        .flatMap { (album, grouped) ->
+        .groupBy(LibraryCatalog::albumTitleKey)
+        .values
+        .flatMap { grouped ->
+            val album = grouped.first().album?.takeIf { LibraryCatalog.albumTitleKey(grouped.first()) != null }
             LibraryCatalog.separateReleases(grouped).map { release -> album to LibraryCatalog.inAlbumOrder(release) }
         }
     // Every chapter is this artist's, so the album sort's artist tie-break is moot; its final
