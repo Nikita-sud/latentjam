@@ -170,6 +170,16 @@ internal class TextRepairTest {
     }
 
     @Test
+    fun repairsTitleCaseWordsThatEndInAnAccentedLetterBeforeASpaceOrAMark() {
+        // A capital and one accented letter, then a no-break space or a closing mark, is how these everyday words
+        // read when mis-decoded. A rule that took that shape for correct text left them mangled.
+        assertEquals("Là-bas", TextRepair.repair("LÃ\u00A0-bas"))
+        assertEquals("Anh Là Của Em", TextRepair.repair("Anh LÃ\u00A0 Cá»§a Em"))
+        assertEquals("NAŠ DOM", TextRepair.repair("NAĹ\u00A0 DOM"))
+        assertEquals("JUŻ", TextRepair.repair("JUĹ»"))
+    }
+
+    @Test
     fun leavesWordsThatSpellAThreeByteCharacterUnchanged() {
         // "éšť" is the Windows-1250 bytes E9 9A 9D, which spell "隝": "Déšť" would read "D隝".
         for (text in listOf("Déšť", "déšť", "Ještě déšť")) assertEquals(text, TextRepair.repair(text))
