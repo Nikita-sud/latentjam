@@ -441,10 +441,12 @@ internal fun matchM3uEntries(
         }
         if (pathMatch != null) return@map pathMatch.track
 
-        val stem = norm(
-            (pathNames?.last() ?: entry.path.substringAfterLast('/').substringAfterLast('\\'))
-                .substringBeforeLast('.'),
-        )
+        // A row that is no file path (a stream, another device's media row, another machine's file) has a last
+        // segment all the same. It names a file only when it ends like one: "radio" and "1979" are an endpoint and
+        // a row number, and read as a stem they added whichever local song happened to be called that.
+        val fileName = pathNames?.last()
+            ?: entry.path.substringAfterLast('/').substringAfterLast('\\').takeIf { it.endsLikeAFileName() }
+        val stem = norm(fileName?.substringBeforeLast('.'))
         val stemPair = stem?.let { value ->
             val separator = value.indexOf(" - ")
             if (separator > 0) {
@@ -489,6 +491,12 @@ private class RankedPath(
 
 /** [track] found by its file path; [elsewhere] when only the file name agreed, not its folder. */
 private class PathMatch(val track: TrackDescriptor, val elsewhere: Boolean)
+
+/** Whether this last segment of a locator carries a file extension: a dot, then two to five letters or digits. */
+private fun String.endsLikeAFileName(): Boolean {
+    val extension = substringAfterLast('.', "")
+    return extension.length in 2..5 && extension.length < length - 1 && extension.all { it.isLetterOrDigit() }
+}
 
 /**
  * The names of an M3U row's file path, from its first folder down to the file, or null when the
