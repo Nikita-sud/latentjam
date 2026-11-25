@@ -1510,8 +1510,14 @@ internal class IosPlaybackController(
                 queueIndex = 0
             }
             ShuffleMode.SMART -> {
-                // Drop the pre-planned tail; the chooser decides the path now.
-                if (queueIndex >= 0) queue = queue.take(queueIndex + 1)
+                // Drop the pre-planned tail; the chooser decides the path now. Of the rows above the playhead only
+                // the last few can have just played ([smartRetainedHistory]): a row tapped deep in a list has the
+                // list above it, and kept as history those rows could not be recommended in this queue.
+                val history = smartRetainedHistory(queue, queueIndex, RECENT_WINDOW)
+                if (history.isNotEmpty()) {
+                    queue = history
+                    queueIndex = history.lastIndex
+                }
                 smartFutureInvalidationPending = false
                 topUpSmartQueue = true
             }
