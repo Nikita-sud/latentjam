@@ -650,6 +650,18 @@ internal fun recommendedCopy(copies: List<DuplicateCopy>): DuplicateCopy = copie
         .thenBy(ID_ORDER) { it.track.id },
 ).first()
 
+/**
+ * The copy to keep in each of [groups] after the page read them again: the one the listener had chosen
+ * ([previous], by group key) while that copy is still in the group, else the recommended one. A group's key is its
+ * copies, so a choice follows its group across a rescan and is dropped when the group changed.
+ */
+internal fun survivorChoicesAfterScan(
+    previous: Map<String, TrackId>,
+    groups: List<DuplicateGroup>,
+): Map<String, TrackId> = groups.associate { group ->
+    group.key to (previous[group.key]?.takeIf { group.copy(it) != null } ?: group.recommended.track.id)
+}
+
 internal fun describeDuplicateGroup(
     group: List<TrackDescriptor>,
     stats: Map<TrackId, TrackStats>,

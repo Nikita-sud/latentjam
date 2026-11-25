@@ -2528,7 +2528,7 @@ private fun DuplicatesSettings(
             }
             if (scanGeneration == generation) {
                 groups = computed
-                chosen = computed.associate { it.key to it.recommended.track.id }
+                chosen = survivorChoicesAfterScan(chosen, computed)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

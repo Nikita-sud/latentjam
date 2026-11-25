@@ -385,6 +385,28 @@ internal class TrackDuplicatesTest {
     }
 
     @Test
+    fun aRescanKeepsTheCopiesTheListenerChoseToKeep() {
+        // Merging one group rescans the library, and the page reads its groups again. The copies the listener had
+        // picked in the other groups went back to the recommended ones without a sign, and the next "Keep selected"
+        // or "Keep recommended" hid or deleted the copy they meant to keep.
+        fun file(id: String, bytes: Long) =
+            TrackDescriptor(id = TrackId(id), durationMs = 200_000, sizeBytes = bytes, fileName = "$id.mp3")
+        fun group(vararg files: TrackDescriptor) = describeDuplicateGroup(files.toList(), emptyMap(), emptySet(), emptyMap())
+        val first = group(file("a", 9_000_000), file("b", 8_000_000))
+        val second = group(file("c", 9_000_000), file("d", 8_000_000))
+        assertEquals("a", first.recommended.track.id.value)
+        val picked = mapOf(first.key to TrackId("b"))
+
+        val after = survivorChoicesAfterScan(picked, listOf(first, second))
+        assertEquals(TrackId("b"), after[first.key])
+        // A group nobody touched, and a pick whose copy is no longer in its group, take the recommendation.
+        assertEquals(TrackId("c"), after[second.key])
+        assertEquals(TrackId("a"), survivorChoicesAfterScan(mapOf(first.key to TrackId("gone")), listOf(first))[first.key])
+        // Groups that are gone leave nothing behind.
+        assertEquals(setOf(second.key), survivorChoicesAfterScan(picked, listOf(second)).keys)
+    }
+
+    @Test
     fun copyCountsTheListensTheTrackPageShowsNotEveryStart() {
         // Issue #40: a file started 109 times, 17 of them skipped past, says 92 on its own page.
         fun file(id: String) = TrackDescriptor(
