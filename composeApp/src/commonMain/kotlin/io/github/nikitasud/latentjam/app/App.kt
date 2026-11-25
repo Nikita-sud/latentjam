@@ -969,23 +969,7 @@ private fun AppShell(
         // Process-wide since the region service moved out of composition (plan piece 3a).
         val libraryWorlds = remember { LibraryRegionsService.state }
         val discoveryMixLabel = stringResource(Res.string.foryou_mix_discovery)
-        val memeViralMixLabel = stringResource(Res.string.foryou_mix_meme_viral)
-        val soundEffectsMixLabel = stringResource(Res.string.foryou_mix_sound_effects)
-        val spokenAudioMixLabel = stringResource(Res.string.foryou_mix_spoken_audio)
-        val instrumentalMixLabel = stringResource(Res.string.foryou_mix_instrumental)
-        val semanticMixLabels = remember(
-            memeViralMixLabel,
-            soundEffectsMixLabel,
-            spokenAudioMixLabel,
-            instrumentalMixLabel,
-        ) {
-            mapOf(
-                LibraryWorldSemanticTitle.MEME_VIRAL_AUDIO to memeViralMixLabel,
-                LibraryWorldSemanticTitle.SOUND_EFFECTS to soundEffectsMixLabel,
-                LibraryWorldSemanticTitle.SPOKEN_AUDIO to spokenAudioMixLabel,
-                LibraryWorldSemanticTitle.INSTRUMENTAL to instrumentalMixLabel,
-            )
-        }
+        val semanticMixLabels = rememberSemanticMixLabels()
         val playlistPresentationIdentity = remember(playlistsState.playlists) {
             playlistsState.playlists.presentationIdentity()
         }
@@ -4791,6 +4775,31 @@ private fun AppShell(
                 },
             )
         }
+    }
+}
+
+/**
+ * The names of the mixes whose regions the library's worlds title by kind, in the listener's language; one map
+ * until a name changes. Read here so App's content lambda holds the map alone and not each name beside it.
+ */
+@Composable
+private fun rememberSemanticMixLabels(): Map<LibraryWorldSemanticTitle, String> {
+    val memeViralMixLabel = stringResource(Res.string.foryou_mix_meme_viral)
+    val soundEffectsMixLabel = stringResource(Res.string.foryou_mix_sound_effects)
+    val spokenAudioMixLabel = stringResource(Res.string.foryou_mix_spoken_audio)
+    val instrumentalMixLabel = stringResource(Res.string.foryou_mix_instrumental)
+    return remember(
+        memeViralMixLabel,
+        soundEffectsMixLabel,
+        spokenAudioMixLabel,
+        instrumentalMixLabel,
+    ) {
+        mapOf(
+            LibraryWorldSemanticTitle.MEME_VIRAL_AUDIO to memeViralMixLabel,
+            LibraryWorldSemanticTitle.SOUND_EFFECTS to soundEffectsMixLabel,
+            LibraryWorldSemanticTitle.SPOKEN_AUDIO to spokenAudioMixLabel,
+            LibraryWorldSemanticTitle.INSTRUMENTAL to instrumentalMixLabel,
+        )
     }
 }
 
