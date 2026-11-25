@@ -111,6 +111,12 @@ class ListenBrainzMatcherTest {
         // A hidden track with no shown copy still takes its listens, and hidden copies among themselves tie as before.
         assertEquals("a", ListenBrainzMatcher(copies.take(1), hidden = setOf(TrackId("a"))).id(row("Band", "Song")))
         assertEquals("a", ListenBrainzMatcher(copies, hidden = setOf(TrackId("a"), TrackId("b"))).id(row("Band", "Song")))
+        // The listen's release names the hidden copy's album: the shown copy of the same recording still takes it.
+        val albums = listOf(
+            track("a", "Band", "Song", album = "Abbey Road"),
+            track("b", "Band", "Song", album = "1"),
+        )
+        assertEquals("b", ListenBrainzMatcher(albums, hidden = setOf(TrackId("a"))).id(row("Band", "Song", release = "Abbey Road")))
         // Another version stays another version: a shown copy too far from the listened length is not taken instead.
         val versions = listOf(track("a", "Band", "Song", durationMs = 200_000), track("b", "Band", "Song", durationMs = 420_000))
         assertEquals("a", ListenBrainzMatcher(versions, hidden = setOf(TrackId("a"))).id(row("Band", "Song", durationMs = 200_000)))

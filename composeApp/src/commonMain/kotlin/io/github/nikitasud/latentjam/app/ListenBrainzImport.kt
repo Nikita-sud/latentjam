@@ -316,7 +316,23 @@ internal class ListenBrainzMatcher(
         return loose[key(looseArtist, looseTitle)]?.let { Lookup.Found(it) } ?: Lookup.Missing
     }
 
+    /**
+     * The candidates the library shows are asked first, by themselves: a release name or a closer length must not
+     * hand the listen to a hidden copy while a shown one could take it. Only when none of them can do all the
+     * candidates decide, as before.
+     */
     private fun choose(candidates: IntArray, row: ListenBrainzRow): Int {
+        if (candidates.size > 1) {
+            val visible = candidates.filter { shown[it] }
+            if (visible.isNotEmpty() && visible.size < candidates.size) {
+                val pick = chooseAmong(visible.toIntArray(), row)
+                if (pick >= 0) return pick
+            }
+        }
+        return chooseAmong(candidates, row)
+    }
+
+    private fun chooseAmong(candidates: IntArray, row: ListenBrainzRow): Int {
         if (candidates.size == 1) return plausible(candidates[0], row)
         var pool = candidates.toList()
         strictForm(row.release)?.let { release ->
