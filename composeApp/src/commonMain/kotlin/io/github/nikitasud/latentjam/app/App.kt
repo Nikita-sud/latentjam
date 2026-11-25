@@ -4622,6 +4622,7 @@ private fun AppShell(
                         sheets.playlistMutationFailed = false
                         val normalizedName = name.trim().ifEmpty { "Untitled playlist" }
                         renamePlaylistShortcut(target.id, normalizedName)
+                        AppGraph.queueSource.value = AppGraph.queueSource.value?.afterPlaylistRename(target.id, normalizedName)
                         playlistsState.playlists = playlistsState.playlists.map { playlist ->
                             if (playlist.id == target.id) {
                                 playlist.copy(name = normalizedName)

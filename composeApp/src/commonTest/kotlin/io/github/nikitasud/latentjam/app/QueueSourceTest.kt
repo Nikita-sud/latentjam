@@ -152,4 +152,16 @@ internal class QueueSourceTest {
         kotlin.test.assertFalse(playlistPageResolvable(tracks = library, catalog = catalog, catalogSource = olderLibrary))
         kotlin.test.assertTrue(playlistPageResolvable(tracks = library, catalog = catalog, catalogSource = library))
     }
+
+    @Test
+    fun aQueueStartedFromAPlaylistFollowsItsNewName() {
+        val fromGym = QueueSource(QueueSourceKind.COLLECTION, "Gym", "playlist-1")
+        assertEquals(QueueSource(QueueSourceKind.COLLECTION, "Run", "playlist-1"), fromGym.afterPlaylistRename("playlist-1", "Run"))
+        // Another playlist's rename, or a source that is no playlist, changes nothing, even with the same name.
+        assertEquals(fromGym, fromGym.afterPlaylistRename("playlist-2", "Run"))
+        val album = QueueSource(QueueSourceKind.LIBRARY_GROUP, "Gym", "album:gym")
+        assertEquals(album, album.afterPlaylistRename("album:gym", "Run"))
+        val search = QueueSource(QueueSourceKind.SEARCH, "Gym")
+        assertEquals(search, search.afterPlaylistRename("playlist-1", "Run"))
+    }
 }
