@@ -137,6 +137,20 @@ internal class PlaybackStartsTest {
     }
 
     @Test
+    fun `a track is known as queued by hand until it begins or leaves the queue`() {
+        val ledger = PlaybackStartLedger()
+        assertFalse(ledger.isQueuedByHand(b))
+        ledger.queuedByHand(b)
+        ledger.queuedByHand(c)
+        assertTrue(ledger.isQueuedByHand(b))
+        ledger.begin(b, observed = StartCause.AUTO_ADVANCE)
+        assertFalse(ledger.isQueuedByHand(b))
+        assertTrue(ledger.isQueuedByHand(c))
+        ledger.unqueued(c)
+        assertFalse(ledger.isQueuedByHand(c))
+    }
+
+    @Test
     fun `a row moved up or brought back ahead of the playhead is asked for sooner`() {
         // Playing row 2: row 6 moved to 3 is promoted; moved to 7, or behind the playhead, is not.
         assertTrue(movedTowardPlayhead(from = 6, to = 3, current = 2))

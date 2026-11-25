@@ -816,9 +816,12 @@ internal class IosPlaybackController(
         smartFutureInvalidationPending = true
         if (mode != ShuffleMode.SMART || queue.isEmpty()) return@withContext
         val rows = queue
-        queue = rows.take(
-            smartFutureKeepThrough(rows.size, queueIndex, curatedTailId) { rows[it].id.value } + 1,
-        )
+        val keepThrough = smartFutureKeepThrough(rows.size, queueIndex, curatedTailId) { rows[it].id.value }
+        // Rows the listener queued by hand stay; every dropped row is after the playhead, so the index holds.
+        val dropped = smartFutureRowsToDrop(rows.map { it.id.value }, keepThrough) {
+            startLedger.isQueuedByHand(TrackId(it))
+        }.toSet()
+        queue = rows.filterIndexed { index, _ -> index !in dropped }
         if (queueIndex !in queue.indices) queueIndex = 0
         smartFutureInvalidationPending = false
         pushState()

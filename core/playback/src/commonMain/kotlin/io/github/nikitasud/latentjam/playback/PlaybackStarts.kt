@@ -45,6 +45,9 @@ internal class PlaybackStartLedger {
         queuedByHand += trackId
     }
 
+    /** Whether the listener queued [trackId] by hand and it has not begun since. */
+    fun isQueuedByHand(trackId: TrackId): Boolean = trackId in queuedByHand
+
     /** [trackId] left the queue; a later row of it is not the one the listener queued. */
     fun unqueued(trackId: TrackId) {
         queuedByHand -= trackId

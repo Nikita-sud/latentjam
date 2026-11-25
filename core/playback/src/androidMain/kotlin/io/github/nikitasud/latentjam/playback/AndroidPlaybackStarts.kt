@@ -83,6 +83,9 @@ internal object AndroidPlaybackStarts {
         ledger.queuedByHand(trackId)
     }
 
+    /** See [PlaybackStartLedger.isQueuedByHand]. */
+    fun isQueuedByHand(trackId: TrackId): Boolean = ledger.isQueuedByHand(trackId)
+
     /** See [PlaybackStartLedger.unqueued]. */
     fun unqueued(trackId: TrackId) {
         ledger.unqueued(trackId)

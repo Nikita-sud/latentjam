@@ -226,6 +226,18 @@ internal fun smartFutureKeepThrough(
     return current
 }
 
+/**
+ * The rows a SMART policy change removes, as indices of [ids] from the last one down, so each stays valid while the
+ * ones after it go: every row after [keepThrough] ([smartFutureKeepThrough]) except those the listener put in the
+ * queue's way by hand ([queuedByHand]: Play next, Add to queue, a row they moved). A moved slider or a changed
+ * playlist says what SMART should plan from here on; it does not take back what the listener asked to hear.
+ */
+internal fun smartFutureRowsToDrop(
+    ids: List<String>,
+    keepThrough: Int,
+    queuedByHand: (String) -> Boolean,
+): List<Int> = (ids.lastIndex downTo keepThrough + 1).filterNot { queuedByHand(ids[it]) }
+
 /** Whether a restored/active SMART queue is short enough to require another chooser call. */
 internal fun smartQueueNeedsTopUp(
     queueSize: Int,
