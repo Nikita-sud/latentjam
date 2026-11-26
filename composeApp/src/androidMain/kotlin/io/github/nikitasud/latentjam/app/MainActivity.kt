@@ -344,6 +344,7 @@ private fun AudioPermissionGate(
     ) { granted ->
         permissions.refresh()
         if (granted) {
+            gate.edit().remove(KEY_LAST_REFUSAL_WAS_DISMISSAL).apply()
             currentOnGranted()
         } else {
             val rationaleAfter = ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)
@@ -354,7 +355,14 @@ private fun AudioPermissionGate(
                 unexplainedBefore = unexplained[0],
             )
             if (!rationaleAfter) unexplained[0]++
-            gate.edit().putBoolean(KEY_LAST_REFUSAL_WAS_DISMISSAL, !permanentlyDenied && !rationaleAfter).apply()
+            // Kept by what this answer says of itself, without the count of answers before it: after two
+            // dismissals the gate offers the settings for now, and the dialog again at the next launch.
+            val dismissed = !rationaleAfter && !refusedForGood(
+                rationaleBefore = asked[1] != 0L,
+                rationaleAfter = false,
+                answeredAfterMs = android.os.SystemClock.elapsedRealtime() - asked[0],
+            )
+            gate.edit().putBoolean(KEY_LAST_REFUSAL_WAS_DISMISSAL, dismissed).apply()
         }
     }
 
