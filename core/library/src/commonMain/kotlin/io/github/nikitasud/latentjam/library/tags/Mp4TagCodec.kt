@@ -73,9 +73,9 @@ internal object Mp4TagCodec : TagCodec {
     /**
      * The file's `moov` as a tree. For an edit it must reproduce its own bytes exactly, and a file whose tree
      * does not is refused. [forReading] asks only that the tree can be read: the shapes that do not write back
-     * byte for byte (a size of 64 bits or of 0, QuickTime's terminator in `udta`) hold lyrics, a cover and ids
-     * like any other file, and a reader that changes nothing has no reason to be kept out by a check that
-     * protects a write.
+     * byte for byte (a size of 64 bits or of 0, QuickTime's terminator in `udta`) hold lyrics and ids like any
+     * other file, and a reader that changes nothing has no reason to be kept out by a check that protects a
+     * write. For lyrics and ids only; the cover is read as the editor reads it ([readCover]).
      */
     private fun parse(source: RandomAccessSource, forReading: Boolean = false): Parsed {
         val atoms = Mp4Boxes.topLevel(source) ?: return Parsed.Bad(TagRefusal.MP4_MALFORMED_ATOMS)
@@ -283,8 +283,10 @@ internal object Mp4TagCodec : TagCodec {
         return text(findTags(layout.moov)?.ilst?.children.orEmpty(), "\u00A9lyr")?.trim()?.ifEmpty { null }
     }
 
+    // Parsed as [read] parses, not as the readers of lyrics and ids do: this and [read] must name the same picture
+    // (TagCodecs.readCover), or a cover pinned from here is one the next check of the file does not find.
     override fun readCover(source: RandomAccessSource): CoverPicture? {
-        val layout = (parse(source, forReading = true) as? Parsed.Ok)?.layout ?: return null
+        val layout = (parse(source) as? Parsed.Ok)?.layout ?: return null
         val items = findTags(layout.moov)?.ilst?.children.orEmpty()
         // The first box read() would show as the cover; a stub box is no picture, so none is returned.
         return coverImages(items).firstOrNull()?.let(::coverPicture)
