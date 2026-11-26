@@ -25,6 +25,9 @@ public object GenreTags {
     /** A single value longer than this is prose (or an essay-length tag), not a genre. */
     private const val MAX_GENRE_LENGTH = 64
 
+    /** The digits a "(17)" reference to the ID3v1 genre list can have: the list ends below 1000. */
+    private const val MAX_REFERENCE_DIGITS = 3
+
     /**
      * Splits a raw genre string into its individual genres: separators first, then ID3v1
      * numeric references — both the bare `(17)` form and v1 index strings — mapped to names.
@@ -36,11 +39,15 @@ public object GenreTags {
         // split. NEVER a space separator here — "Trip Hop" is one genre, not two.
         val expanded = buildString {
             var index = 0
+            // The next ")" at or after [index], looked for once and kept while it is still ahead: -1 when there
+            // is none. Looked for anew at every "(", a field of nothing but "(" was read once per bracket.
+            var close = -2
             while (index < raw.length) {
                 val char = raw[index]
                 if (char == '(') {
-                    val close = raw.indexOf(')', index)
-                    val inner = if (close > index) raw.substring(index + 1, close) else null
+                    if (close != -1 && close < index) close = raw.indexOf(')', index)
+                    // A reference is a number of the genre list: a few digits and nothing more.
+                    val inner = if (close > index && close - index <= MAX_REFERENCE_DIGITS + 1) raw.substring(index + 1, close) else null
                     val number = inner?.toIntOrNull()
                     if (number != null) {
                         append('\u0000')
