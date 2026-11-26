@@ -850,9 +850,9 @@
     <string name="stats_under_minute">&lt; 1 мин</string>
     <string name="stats_activity">Ваш ежедневный ритм</string>
     <plurals name="stats_calendar_days">
-        <item quantity="one">Последние %1$d календарных дн. · время прослушивания</item>
-        <item quantity="few">Последние %1$d календарных дн. · время прослушивания</item>
-        <item quantity="many">Последние %1$d календарных дн. · время прослушивания</item>
+        <item quantity="one">Последний %1$d календарный день · время прослушивания</item>
+        <item quantity="few">Последние %1$d календарных дня · время прослушивания</item>
+        <item quantity="many">Последние %1$d календарных дней · время прослушивания</item>
         <item quantity="other">Последние %1$d календарных дн. · время прослушивания</item>
     </plurals>
     <string name="stats_today">Сегодня</string>
