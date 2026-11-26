@@ -201,6 +201,31 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), g.registry.superseded())
     }
 
+    @Test fun aTrackThatMovedWithinOneScanIsNoNewerForIt() {
+        // Two files with one release-track id, there since 0.9.6, and one of them deleted long ago. The other is
+        // then moved by copy and delete within one scan: followed by its bytes, it keeps its id, and it keeps the
+        // time it was first seen. It is not a copy made since, and the deletion of long ago moves nothing.
+        val f = from096(tagged, "10", "20")
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
+        f.copy(of = track("10"), "30")
+        assertEquals(TrackId("10"), f.scan(track("30")).single().id)
+        f.remember()
+        assertEquals("0", f.firstSeen()["30"])
+        assertFalse(f.registry.needsRelocationProbe(listOf(track("30"))))
+        f.scan(track("30"))
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyMap(), f.pairLines())
+        // And a track with a time on record keeps that time through its move.
+        val g = IdentityFixture(untagged)
+        g.scan(track("10")); g.remember()
+        val first = g.now
+        g.later(days = 3)
+        g.copy(of = track("10"), "30")
+        assertEquals(TrackId("10"), g.scan(track("30")).single().id)
+        assertEquals(first.toString(), g.firstSeen()["30"])
+    }
+
     @Test fun aTrackFromBeforeTimesWereKeptIsSupersededByACopyMadeAfterwards() {
         // The case the feature is for, on a library that came from 0.9.6.
         val f = from096(untagged, "10")

@@ -98,10 +98,10 @@ internal class AndroidTrackIdentities(
         val markHigh: Long = 0,
         val markLow: Long = 0,
         /**
-         * When the registry first saw the row [source], in milliseconds since 1970 and unboxed like the mark:
-         * [SEEN_BEFORE_RECORDS] for a row registered before such times were kept, [SEEN_UNKNOWN] for one whose
-         * time was not saved. It is the row's, not the track's: an entry that is given another row is first seen
-         * then. Kept beside the registry with the mark.
+         * When the registry first saw this track, in milliseconds since 1970 and unboxed like the mark:
+         * [SEEN_BEFORE_RECORDS] for one registered before such times were kept, [SEEN_UNKNOWN] for one whose time
+         * was not saved. It is the track's: the file that takes over its id within one scan takes the time too.
+         * Kept beside the registry with the mark, under the row the track has.
          */
         val firstSeen: Long = SEEN_BEFORE_RECORDS,
     ) {
@@ -622,15 +622,16 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             }
             // The mark is the file's at this revision of this row, read now or before, or it is not known.
             val marked = kept?.takeIf { it.marked && !revision.isEmpty() && it.revision == revision }
-            // A row the registry did not hold for this file is first seen now, also when it takes over the id of a
-            // file that moved: the time is the row's. A clock that names no time gives none.
+            // A row the registry holds no track for is first seen now; a clock that names no time gives none. The
+            // file of a track that moved within this scan is no new copy: the time goes with the track, or a track
+            // that was there all along would pass for the copy of one deleted long ago.
             if (kept == null) rowsSeen = true
             val entry = Entry(
                 id, source, volume(track), extension(track), track.durationMs ?: NO_DURATION, revision, checked, tags,
                 read?.size ?: marked?.markSize ?: UNMARKED,
                 read?.high ?: marked?.markHigh ?: 0,
                 read?.low ?: marked?.markLow ?: 0,
-                firstSeen = kept?.firstSeen ?: if (time > 0) time else SEEN_UNKNOWN,
+                firstSeen = old?.firstSeen ?: if (time > 0) time else SEEN_UNKNOWN,
             )
             next[id] = entry
             rows[index] = entry
