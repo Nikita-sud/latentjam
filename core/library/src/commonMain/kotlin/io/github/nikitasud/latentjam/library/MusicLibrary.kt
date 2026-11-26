@@ -220,6 +220,14 @@ internal fun provablyMissing(
 }
 
 /**
+ * Whether any of [ids] is still a file on the device, as far as [present] can say: false only when every one of
+ * them is provably gone ([provablyMissing]). For "are there hidden tracks": the ids of hidden files that were
+ * deleted since stay on record, and are nothing to show.
+ */
+internal fun anyStillOnDevice(ids: Collection<TrackId>, present: Set<TrackId>): Boolean =
+    ids.isNotEmpty() && provablyMissing(ids, present) { true }.size < ids.size
+
+/**
  * Koin bindings for [MusicLibrary] on this platform.
  *
  * Android's implementation resolves an `android.content.Context` from the

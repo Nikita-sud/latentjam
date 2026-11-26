@@ -624,7 +624,18 @@ internal class MediaStoreMusicLibrary(
     }
 
     override suspend fun hasHiddenTracks(): Boolean = withContext(Dispatchers.IO) {
-        visibilityMutex.withLock { readHiddenIds().isNotEmpty() }
+        val hidden = visibilityMutex.withLock { readHiddenIds() }
+        if (hidden.isEmpty()) return@withContext false
+        // The ids of hidden files that were deleted since stay on record (a card that is out brings its songs
+        // back under them), and the page that lists hidden tracks shows none of them. Only what is certain
+        // counts: with storage away, or a provider that cannot be asked, the answer stays "there are".
+        if (storageMayBeMissing()) return@withContext true
+        val present = try {
+            audioRowIds()?.mapTo(HashSet()) { identities.logicalId(it.value) }
+        } catch (_: java.io.IOException) {
+            null
+        } ?: return@withContext true
+        anyStillOnDevice(hidden.map(::TrackId), present)
     }
 
     override suspend fun unhideAll(): Unit = withContext(Dispatchers.IO) {

@@ -52,4 +52,14 @@ class ProvablyMissingTest {
 
         assertEquals(emptySet(), library.missingTrackIds(ids("1", "2")))
     }
+
+    @Test
+    fun `hidden tracks whose files are all gone are no hidden tracks to show`() {
+        // Settings said "there are hidden tracks" while the page that lists them was empty.
+        assertEquals(false, anyStillOnDevice(ids("1", "2"), present = ids("3", "4").toSet()))
+        assertEquals(true, anyStillOnDevice(ids("1", "2"), present = ids("2", "3").toSet()))
+        assertEquals(false, anyStillOnDevice(emptyList(), present = ids("3").toSet()))
+        // A source that answered with nothing proves nothing: the row stays.
+        assertEquals(true, anyStillOnDevice(ids("1"), present = emptySet()))
+    }
 }
