@@ -329,6 +329,9 @@ private fun AudioPermissionGate(
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission),
         )
     }
+    // What the request at hand was begun with: plain state, so an Activity recreated under the system's sheet
+    // forgets it and the answer reads as "not for good", which only costs one more tap.
+    val asked = remember { longArrayOf(0L, 0L) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -336,8 +339,11 @@ private fun AudioPermissionGate(
         if (granted) {
             currentOnGranted()
         } else {
-            permanentlyDenied =
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)
+            permanentlyDenied = refusedForGood(
+                rationaleBefore = asked[1] != 0L,
+                rationaleAfter = ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission),
+                answeredAfterMs = android.os.SystemClock.elapsedRealtime() - asked[0],
+            )
         }
     }
 
@@ -366,6 +372,8 @@ private fun AudioPermissionGate(
                             // Persist before launching: the Activity may be recreated while the
                             // operating-system permission sheet owns the screen.
                             permissions.markAudioPermissionRequested()
+                            asked[0] = android.os.SystemClock.elapsedRealtime()
+                            asked[1] = if (ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)) 1L else 0L
                             launcher.launch(audioPermission)
                         }
                     },
@@ -390,3 +398,16 @@ private fun AudioPermissionGate(
 
 private const val AUDIO_GATE_PREFERENCES = "audio_permission_gate"
 private const val KEY_AUDIO_GATE_DISMISSED = "dismissed"
+
+/**
+ * Whether a request that was not granted means the system will not show its dialog again, so that only the
+ * settings page is left. "No rationale to show" alone does not say so: it is also what Android answers after a
+ * dialog the listener merely dismissed (a tap outside it, Back), and the gate then sent them to the settings while
+ * the dialog would still have come up. It is for good when a rationale was due before and is not any more (the
+ * second refusal), or when the answer came back at once, with no dialog having been on screen.
+ */
+internal fun refusedForGood(rationaleBefore: Boolean, rationaleAfter: Boolean, answeredAfterMs: Long): Boolean =
+    !rationaleAfter && (rationaleBefore || answeredAfterMs in 0 until PERMISSION_DIALOG_SHOWN_MS)
+
+/** No one answers a dialog faster than this; an answer that fast was given without one. */
+private const val PERMISSION_DIALOG_SHOWN_MS = 300L
