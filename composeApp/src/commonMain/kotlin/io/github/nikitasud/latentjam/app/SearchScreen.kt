@@ -751,6 +751,8 @@ private fun CenteredHint(text: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+            // "No matches" follows what is typed, and was only seen.
+            modifier = Modifier.announced(),
         )
     }
 }

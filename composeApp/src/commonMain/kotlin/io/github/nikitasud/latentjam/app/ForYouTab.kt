@@ -216,7 +216,7 @@ fun ForYouTab(
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(
+                            modifier = Modifier.asHeading().padding(
                                 start = 20.dp,
                                 end = 20.dp,
                                 top = 18.dp,

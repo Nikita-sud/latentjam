@@ -932,7 +932,7 @@ private fun CollectionTrackLazyColumn(
                         text = section.title,
                         style = MaterialTheme.typography.titleSmall.metadata(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
+                        modifier = Modifier.asHeading().padding(
                             start = 20.dp,
                             end = 20.dp,
                             top = 16.dp,

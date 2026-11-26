@@ -605,7 +605,7 @@ internal fun PlaylistNameDialog(
                 )
                 errorMessage?.let { message ->
                     Text(message, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error)
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.announced())
                 }
                 EditorActions(
                     cancelLabel = stringResource(Res.string.action_cancel),
@@ -729,7 +729,7 @@ internal fun AddToPlaylistSheet(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).announced(),
                 )
             }
             Row(
