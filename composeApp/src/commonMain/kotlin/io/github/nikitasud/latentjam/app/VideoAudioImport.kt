@@ -69,3 +69,23 @@ internal fun audioFileNameOfVideo(videoName: String?): String {
 
 /** What FAT, and with it Android's shared storage, refuses in a file name. */
 private const val FORBIDDEN_NAME_CHARACTERS = "\\/:*?\"<>|"
+
+/**
+ * Whether Settings offers "Import audio from a video". Android does. iOS has no row of its own: its "Import music"
+ * picker takes videos too and keeps their sound.
+ */
+internal expect val videoAudioImportAvailable: Boolean
+
+/** The import as a screen holds it: [pick] opens the system's picker, [cancel] stops a copy that is [busy]. */
+internal class VideoAudioImporter(
+    val busy: Boolean,
+    val pick: () -> Unit,
+    val cancel: () -> Unit,
+)
+
+/**
+ * The import of one picked video's sound. [onResult] is told how each import ended, except one the listener
+ * cancelled; an import that ended while no screen was there to hear of it is reported to the next one.
+ */
+@androidx.compose.runtime.Composable
+internal expect fun rememberVideoAudioImporter(onResult: (VideoAudioImportOutcome) -> Unit): VideoAudioImporter
