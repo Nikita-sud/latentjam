@@ -748,7 +748,7 @@ fun MapTab(
                 Text(
                     text = stringResource(
                         Res.string.map_dot_outside_hint,
-                        page.regionNames.getOrElse(selectedRegion) { "" },
+                        bidiWrap(page.regionNames.getOrElse(selectedRegion) { "" }),
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
