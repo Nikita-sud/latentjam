@@ -48,4 +48,16 @@ internal class StatsSharesTest {
             assertEquals(100, wholePercents(parts).sum())
         }
     }
+
+    @Test
+    fun theDecadesShownAddUpWithTheRestToAHundred() {
+        // Rounded one by one, one play of the eighties and seven of the nineties read 13 % and 88 %.
+        assertEquals(listOf(1980 to 12, 1990 to 88), decadeShares(listOf(1980 to 1, 1990 to 7)))
+        assertEquals(100, decadeShares(listOf(1970 to 1, 1980 to 1, 1990 to 1)).sumOf { it.second })
+        // The five most played, in the order of the years; their shares are shares of everything.
+        val seven = listOf(1950 to 1, 1960 to 10, 1970 to 20, 1980 to 30, 1990 to 25, 2000 to 12, 2010 to 2)
+        assertEquals(listOf(1960, 1970, 1980, 1990, 2000), decadeShares(seven).map { it.first })
+        assertEquals(listOf(10, 20, 30, 25, 12), decadeShares(seven).map { it.second })
+        assertEquals(emptyList(), decadeShares(emptyList()))
+    }
 }
