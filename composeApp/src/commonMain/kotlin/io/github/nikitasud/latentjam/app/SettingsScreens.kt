@@ -1617,9 +1617,13 @@ private fun SourcesSettings(
                 onCheckedChange = { enabled ->
                     scope.launch {
                         snackbarHostState.showAfterBusy({ changingSourceId = if (it) source.id else null }, failureMessage) {
-                            library.setSourceEnabled(source.id, enabled)
-                            sources = library.sources()
-                            onRefreshLibrary()
+                            // To its end: left half-way, the folder was switched on storage and the library
+                            // on screen was never read again.
+                            runToTheEnd {
+                                library.setSourceEnabled(source.id, enabled)
+                                sources = library.sources()
+                                onRefreshLibrary()
+                            }
                             null
                         }
                     }
@@ -1782,9 +1786,11 @@ private fun HiddenTracksSettings(
                                 snackbarHostState.showAfterBusy(
                                     { restoringTrackId = if (it) RESTORE_ALL_OPERATION_ID else null }, failureMessage,
                                 ) {
-                                    library.unhideAll()
-                                    hiddenTracks = emptyList()
-                                    onRefreshLibrary()
+                                    runToTheEnd {
+                                        library.unhideAll()
+                                        hiddenTracks = emptyList()
+                                        onRefreshLibrary()
+                                    }
                                     null
                                 }
                             }
@@ -1803,9 +1809,11 @@ private fun HiddenTracksSettings(
                 onRestore = {
                     scope.launch {
                         snackbarHostState.showAfterBusy({ restoringTrackId = if (it) track.id.value else null }, failureMessage) {
-                            library.unhide(track.id)
-                            hiddenTracks = hiddenTracks.orEmpty().filterNot { it.id == track.id }
-                            onRefreshLibrary()
+                            runToTheEnd {
+                                library.unhide(track.id)
+                                hiddenTracks = hiddenTracks.orEmpty().filterNot { it.id == track.id }
+                                onRefreshLibrary()
+                            }
                             null
                         }
                     }
