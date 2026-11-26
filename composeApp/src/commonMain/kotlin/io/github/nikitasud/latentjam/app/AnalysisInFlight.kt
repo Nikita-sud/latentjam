@@ -100,6 +100,12 @@ internal class AnalysisInFlight(
     /** The tracks of chunks that ran out of memory in this process and have not been charged yet. */
     private var crashedHere: List<TrackDescriptor> = emptyList()
 
+    /**
+     * The stored marker is this process's note of a chunk that ran out of memory ([crashed]), kept for a process
+     * that may start before this one charges it.
+     */
+    private var notedForNextProcess = false
+
     /** The tracks the pass analyses one per chunk. */
     val alone: Set<TrackId> get() = suspects
 
@@ -111,11 +117,22 @@ internal class AnalysisInFlight(
     fun charged(tracks: List<TrackDescriptor>, authoritative: Boolean): List<TrackDescriptor> {
         val here = crashedHere
         crashedHere = emptyList()
+        if (notedForNextProcess && here.isNotEmpty()) {
+            // Charged here after all: the note must not charge the same tracks again in the next process.
+            notedForNextProcess = false
+            store.inFlight = null
+        }
         if (settled || tracks.isEmpty()) return here
         settled = true
         val stored = store.inFlight
         val marker = decodeIds(stored?.substringAfter('\n', ""))
-        val exit = if (marker.isEmpty()) LastExit.OTHER else exitOf(stored?.substringBefore('\n')?.toIntOrNull() ?: 0)
+        val owner = stored?.substringBefore('\n')
+        val exit = when {
+            marker.isEmpty() -> LastExit.OTHER
+            // The process before this one caught the error and lived on, so its end says nothing: it said so itself.
+            owner == OUT_OF_MEMORY -> LastExit.CRASH
+            else -> exitOf(owner?.toIntOrNull() ?: 0)
+        }
         val verdict = settleInFlight(marker, decodeIds(store.inFlightSeen), suspects, exit)
         if (stored != null) store.inFlight = null
         store.inFlightSeen = encodeIds(verdict.seen)
@@ -129,6 +146,10 @@ internal class AnalysisInFlight(
         // attempt waits for that pass, which has the ledger in hand.
         crashedHere = crashedHere + chunk
         keep(suspects + chunk.map { it.id })
+        // And a note for a process that starts before the next pass of this one: the app closed after the failed
+        // pass left no attempt behind, so the file ran alone first in every new process and stopped each pass there.
+        store.inFlight = OUT_OF_MEMORY + "\n" + encodeIds(chunk.map { it.id })
+        notedForNextProcess = true
     }
 
     /** [ids] are settled some other way (remembered as failed): no longer suspects. */
@@ -138,13 +159,14 @@ internal class AnalysisInFlight(
 
     override fun begin(chunk: List<TrackDescriptor>) {
         marked = true
+        notedForNextProcess = false
         store.inFlight = pid().toString() + "\n" + encodeIds(chunk.map { it.id })
     }
 
     override fun end(chunk: List<TrackDescriptor>, completed: Boolean) {
         if (marked) {
             marked = false
-            store.inFlight = null
+            if (!notedForNextProcess) store.inFlight = null
         }
         // A suspect that went through a chunk without ending the process is none any more.
         if (completed && suspects.isNotEmpty()) forget(chunk.map { it.id })
@@ -157,6 +179,9 @@ internal class AnalysisInFlight(
     }
 
     private companion object {
+        /** In the marker's first line, where a process id stands otherwise. */
+        const val OUT_OF_MEMORY = "out-of-memory"
+
         // Ids never hold a newline (uri-derived), as the retry ledger relies on too.
         fun encodeIds(ids: Collection<TrackId>): String? = ids.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.value }
 
