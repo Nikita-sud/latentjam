@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library
 
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -309,8 +310,12 @@ public class DefaultPlaylists(
     private suspend fun ensureLoaded() {
         if (loaded) return
         val seenIds = mutableSetOf<String>()
-        val restored = store.read()
-            .mapNotNull { line -> PlaylistSerializer.parse(line).also { if (it == null && line.isNotBlank()) unread += line } }
+        val lines = store.read()
+        // Parsed off the caller's thread, which is the main one at launch: every id of every playlist is decoded
+        // from hex, and a listener with tens of thousands of playlist entries waited on it.
+        val parsed = withContext(Dispatchers.Default) { lines.map { line -> line to PlaylistSerializer.parse(line) } }
+        val restored = parsed
+            .mapNotNull { (line, playlist) -> playlist.also { if (it == null && line.isNotBlank()) unread += line } }
             .filter { it.id.isNotBlank() }
             .map { playlist -> playlist.normalizedForRestore() }
             // A legacy/corrupt store can contain the same playlist more than
@@ -328,7 +333,11 @@ public class DefaultPlaylists(
      * A failed write still leaves the cache untouched.
      */
     private suspend fun persist(replacement: List<Playlist>): Unit = withContext(NonCancellable) {
-        store.write(replacement.map(PlaylistSerializer::serialize) + unread)
+        // Every playlist is written anew at every edit of any one of them, each id twice and in hex. Callers are
+        // screens, on the main thread: with tens of thousands of entries a dragged row or an added track held it
+        // for a fifth of a second and more.
+        val lines = withContext(Dispatchers.Default) { replacement.map(PlaylistSerializer::serialize) }
+        store.write(lines + unread)
         playlists.clear()
         playlists += replacement
     }
