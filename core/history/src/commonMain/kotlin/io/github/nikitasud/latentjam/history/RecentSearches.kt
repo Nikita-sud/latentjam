@@ -4,8 +4,10 @@
  */
 package io.github.nikitasud.latentjam.history
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The queries this device has searched for, newest first — so returning to
@@ -66,38 +68,25 @@ public class DefaultRecentSearches(
             add(trimmed)
             queries.filterTo(this) { !it.equals(trimmed, ignoreCase = true) }
         }.take(cap.coerceAtLeast(0))
-        persist(replacement)
-        queries.clear()
-        queries += replacement
+        commit(replacement)
     }
 
     override suspend fun remove(query: String): Unit = mutex.withLock {
         ensureLoaded()
         val replacement = queries.filterNot { it.equals(query, ignoreCase = true) }
         if (replacement.size == queries.size) return@withLock
-        persist(replacement)
-        queries.clear()
-        queries += replacement
+        commit(replacement)
     }
 
     override suspend fun clear(): Unit = mutex.withLock {
         ensureLoaded()
-        val previous = queries.toList()
-        queries.clear()
-        try {
-            store.write(emptyList())
-        } catch (failure: Throwable) {
-            queries += previous
-            throw failure
-        }
+        commit(emptyList())
     }
 
     override suspend fun replace(queries: List<String>): Unit = mutex.withLock {
         ensureLoaded()
         val replacement = normalize(queries)
-        store.write(replacement)
-        this.queries.clear()
-        this.queries += replacement
+        commit(replacement)
     }
 
     private suspend fun ensureLoaded() {
@@ -107,7 +96,17 @@ public class DefaultRecentSearches(
         loaded = true
     }
 
-    private suspend fun persist(replacement: List<String>) = store.write(replacement)
+    /**
+     * Writes [replacement] and then holds it, as one step. The callers are screens whose scope ends when they are
+     * left; a cancellation that arrived while the file was being replaced left the file changed and the list here
+     * as it was: a cleared search stayed on screen, and the next one recorded wrote them all back. A write that
+     * fails changes nothing here.
+     */
+    private suspend fun commit(replacement: List<String>) = withContext(NonCancellable) {
+        store.write(replacement)
+        queries.clear()
+        queries += replacement
+    }
 
     private fun normalize(values: List<String>): List<String> {
         val result = mutableListOf<String>()
