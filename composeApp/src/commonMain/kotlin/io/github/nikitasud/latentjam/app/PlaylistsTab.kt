@@ -558,7 +558,7 @@ internal fun PlaylistNameDialog(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val submit = {
-        if (name.isNotBlank() && !busy) {
+        if (hasVisibleText(name) && !busy) {
             focus.clearFocus()
             keyboard?.hide()
             onConfirm(name.trim())
@@ -605,7 +605,7 @@ internal fun PlaylistNameDialog(
                     confirmLabel = confirmLabel,
                     onCancel = onDismiss,
                     onConfirm = submit,
-                    confirmEnabled = name.isNotBlank(),
+                    confirmEnabled = hasVisibleText(name),
                     busy = busy,
                 )
             }

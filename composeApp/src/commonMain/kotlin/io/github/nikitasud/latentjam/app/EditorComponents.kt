@@ -110,7 +110,8 @@ private fun EditorTextFieldBox(
     val shape = RoundedCornerShape(14.dp)
     TextField(
         value = value,
-        onValueChange = onValueChange,
+        // A field of one line holds one line, also after a paste: see String.onOneLine.
+        onValueChange = if (singleLine) ({ onValueChange(it.onOneLine()) }) else onValueChange,
         label = { Text(label, style = MaterialTheme.typography.bodySmall) },
         // Every editor field holds metadata (a tag, a playlist name): it reads in its own direction.
         textStyle = MaterialTheme.typography.bodyLarge.metadata(),
