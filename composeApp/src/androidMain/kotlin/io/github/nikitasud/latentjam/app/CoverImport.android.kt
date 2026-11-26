@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.SavedStateHandle
@@ -41,6 +42,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +58,11 @@ internal val TAG_COVER_RULE = CoverImportRule(TAG_COVER_MAX_EDGE, TAG_COVER_JPEG
 /**
  * The system photo picker, with its decode held by a [CoverPickViewModel] under [key], so a
  * configuration change replaces only the launcher, never the running decode.
+ *
+ * Several editors share one [key], one after another, and a pick belongs to the one that asked for it: each
+ * opening of an editor is an asker of its own (a saved token, so the same editor recreated is still the same
+ * asker). An image picked for an editor that was closed while it decoded is not handed to the editor opened next,
+ * where saving any field would have written it into those other files.
  */
 @Composable
 internal fun rememberSystemCoverPicker(
@@ -70,14 +77,16 @@ internal fun rememberSystemCoverPicker(
     val model = remember(activity, key) {
         val factory = viewModelFactory {
             initializer {
-                CoverPickViewModel(activity.applicationContext, createSavedStateHandle(), import, isReference, delete)
+                val resolver = activity.applicationContext.contentResolver
+                CoverPickViewModel(createSavedStateHandle(), { import(resolver, Uri.parse(it)) }, isReference, delete)
             }
         }
         ViewModelProvider(activity, factory)[key, CoverPickViewModel::class.java]
     }
+    val asker = rememberSaveable { UUID.randomUUID().toString() }
     val currentOnResult by rememberUpdatedState(onResult)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        model.picked(uri)
+        model.picked(uri?.toString())
     }
     var resumed by remember(activity) {
         mutableStateOf(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -92,14 +101,14 @@ internal fun rememberSystemCoverPicker(
     val completed by model.completed.collectAsState()
     LaunchedEffect(completed, resumed) {
         val result = completed
-        if (result != null && resumed) {
+        if (result != null && resumed && model.asker == asker) {
             model.acknowledge()
             currentOnResult(result)
         }
     }
-    return remember(picker, model) {
+    return remember(picker, model, asker) {
         {
-            if (model.begin()) {
+            if (model.begin(asker)) {
                 try {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 } catch (_: Exception) {
@@ -110,15 +119,30 @@ internal fun rememberSystemCoverPicker(
     }
 }
 
-/** A configuration change replaces only the launcher/callback, never the running image decode. */
-private class CoverPickViewModel(
-    private val context: Context,
+/**
+ * A configuration change replaces only the launcher/callback, never the running image decode.
+ *
+ * A pick is its [asker]'s. What an asker left behind (an image that finished decoding after its editor closed, or
+ * a "picking" that the process died under, with the editor gone for good) waits until another asker begins: it is
+ * then dropped, its image deleted, and the new pick starts. Before, the first handed the image to whoever came
+ * next, and the second refused every new pick until the task was swiped away.
+ */
+internal class CoverPickViewModel(
     private val handle: SavedStateHandle,
-    private val import: (ContentResolver, Uri) -> String?,
+    /** Decodes the picked image, named by its URI as text, into a stored cover; its reference, or null. */
+    private val import: (String) -> String?,
     private val isReference: (String) -> Boolean,
     private val delete: suspend (String) -> Unit,
+    private val leftovers: CoroutineScope = AppGraph.appScope,
 ) : ViewModel() {
     private var phase: String? = handle["phase"]
+
+    /** Who the pick at hand was begun for; null when there is none. */
+    var asker: String? = handle["asker"]
+        private set
+
+    /** Counts the picks begun: a decode that ends after its pick was dropped must not publish. */
+    private var pick = 0
     val completed = MutableStateFlow<CoverPickOutcome?>(
         when (phase) {
             "decoding" -> CoverPickOutcome.Cancelled // interrupted by process death
@@ -132,16 +156,31 @@ private class CoverPickViewModel(
         },
     )
 
-    fun begin(): Boolean {
-        if (phase != null || completed.value != null) return false
+    fun begin(asker: String): Boolean {
+        if (phase != null || completed.value != null) {
+            // The asker's own pick is still at work, or its result waits for it.
+            if (this.asker == asker) return false
+            drop()
+        }
+        pick++
+        this.asker = asker
         phase = "picking"
+        handle["asker"] = asker
         handle["phase"] = phase
         return true
     }
 
+    /** Forgets the pick at hand, which nobody will claim, and deletes the image it produced. */
+    private fun drop() {
+        val unclaimed = (completed.value as? CoverPickOutcome.Picked)?.reference
+        if (unclaimed != null) leftovers.launch(Dispatchers.IO) { delete(unclaimed) }
+        pick++
+        acknowledge()
+    }
+
     fun failedToLaunch() = complete(CoverPickOutcome.Failed)
 
-    fun picked(uri: Uri?) {
+    fun picked(uri: String?) {
         if (phase == "decoding" || phase == "ready") return
         if (uri == null) {
             complete(CoverPickOutcome.Cancelled)
@@ -149,11 +188,12 @@ private class CoverPickViewModel(
         }
         phase = "decoding"
         handle["phase"] = phase
+        val begun = pick
         viewModelScope.launch {
             var unclaimed: String? = null
             val result = try {
                 withContext(Dispatchers.IO) {
-                    import(context.contentResolver, uri).also { unclaimed = it }
+                    import(uri).also { unclaimed = it }
                 }?.let(CoverPickOutcome::Picked) ?: CoverPickOutcome.Failed
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable + Dispatchers.IO) {
@@ -165,7 +205,12 @@ private class CoverPickViewModel(
             } catch (_: OutOfMemoryError) {
                 CoverPickOutcome.Failed
             }
-            complete(result)
+            if (begun == pick) {
+                complete(result)
+            } else {
+                // Its pick was dropped while it decoded: the image is nobody's.
+                unclaimed?.let { reference -> withContext(NonCancellable + Dispatchers.IO) { delete(reference) } }
+            }
         }
     }
 
@@ -184,6 +229,8 @@ private class CoverPickViewModel(
     fun acknowledge() {
         completed.value = null
         phase = null
+        asker = null
+        handle.remove<String>("asker")
         handle.remove<String>("phase")
         handle.remove<String>("kind")
         handle.remove<String>("reference")
