@@ -359,8 +359,11 @@ internal class PlaylistsTest {
         val later = "v9\u001fsomething a later version wrote"
         val store = FakeStore(seed.lines + later + "" + "   ")
         val playlists = DefaultPlaylists(store)
-        // It is no playlist here, and nothing shows it.
+        // It is no playlist here, and nothing shows it; but the store says that it holds one it cannot read, so
+        // that its cover is not cleaned up as nobody's.
         assertEquals(listOf("Road"), playlists.all().map { it.name })
+        assertTrue(playlists.holdsUnreadPlaylists())
+        assertEquals(false, DefaultPlaylists(seed).holdsUnreadPlaylists())
 
         playlists.rename(road.id, "Road trip")
         playlists.create("New")

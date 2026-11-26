@@ -103,6 +103,12 @@ public interface Playlists {
     }
 
     /**
+     * Whether the store holds playlists this version cannot read (see [DefaultPlaylists]): [all] does not list
+     * them, so whoever cleans up what "no playlist uses" must not conclude that from [all] alone.
+     */
+    public suspend fun holdsUnreadPlaylists(): Boolean = false
+
+    /**
      * Puts a deleted [playlist] back as it was, at [index] in the user's ordering (clamped): the undo
      * of [delete]. Nothing changes when a playlist with its id is there already.
      *
@@ -303,9 +309,19 @@ public class DefaultPlaylists(
      * The lines of the store that this version cannot read: a playlist a later version wrote (the app was put
      * back to an older one), or a damaged line. They are no playlists here, and they are written back with every
      * save exactly as they were read. Left out, the next edit of any other playlist erased them, and a day later
-     * the cover of a playlist that was only unreadable was swept away as nobody's.
+     * the cover of a playlist that was only unreadable was swept away as nobody's ([holdsUnreadPlaylists] is what
+     * keeps the sweep away).
+     *
+     * What follows from "no playlist here": nothing lists them, a backup does not hold them, a restore that
+     * replaces every playlist leaves them where they are, and they are written after the playlists this version
+     * reads, so a later version finds them at the end of the list.
      */
     private val unread = mutableListOf<String>()
+
+    override suspend fun holdsUnreadPlaylists(): Boolean = mutex.withLock {
+        ensureLoaded()
+        unread.isNotEmpty()
+    }
 
     private suspend fun ensureLoaded() {
         if (loaded) return
