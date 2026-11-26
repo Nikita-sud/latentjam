@@ -29,9 +29,11 @@ import kotlinx.coroutines.CancellationException
  * byte and can agree at every sampled place: two bounces of one mix, a clean and an explicit edit, click tracks at
  * two tempos (two 60-second 16-bit stereo WAV files of 10,584,044 bytes had one mark under the scheme of three
  * slices). Such files are not followed by their content, as before marks existed. They are told by their first
- * bytes, never by their names ([holdsUncompressedAudio]): RIFF, RIFX, RF64 and BW64 of type WAVE, AIFF and AIFF-C,
- * Sun .au, DSD as DSF or DFF, and CAF unless its description names a format that is compressed. All of WAVE, AIFF-C
- * and .au are left out, also the few that hold compressed sound: telling them apart is not worth a wrong match.
+ * bytes, never by their names ([holdsUncompressedAudio]): RIFF, RIFX, RF64 and BW64 of type WAVE, Sony Wave64, AIFF
+ * and AIFF-C, Sun .au in either byte order, DSD as DSF or DFF, and CAF unless its description names a format that
+ * is compressed, each also behind an ID3 tag put in front of it. All of WAVE, AIFF-C and .au are left out, also the
+ * few that hold compressed sound: telling them apart is not worth a wrong match. Not told, and so marked: PCM
+ * inside an MP4, QuickTime or Matroska file, which is read only by walking the container's tables.
  */
 internal data class ContentMark(val size: Long, val high: Long, val low: Long) {
     companion object {
@@ -66,14 +68,54 @@ internal fun contentMarkOf(source: RandomAccessSource): ContentMark {
     val slice = ContentMark.SLICE
     val slices = ContentMark.SLICES
     if (size <= slices.toLong() * slice) {
-        if (holdsUncompressedAudio(slice(0, size.toInt()))) return ContentMark.NONE
+        if (uncompressed(source, slice(0, size.toInt()))) return ContentMark.NONE
     } else {
-        if (holdsUncompressedAudio(slice(0, slice))) return ContentMark.NONE
+        if (uncompressed(source, slice(0, slice))) return ContentMark.NONE
         // The first at the start, the last at the end, the others at even steps between: none overlaps another.
         for (index in 1 until slices) slice((size - slice) * index / (slices - 1), slice)
     }
     val bytes = ByteBuffer.wrap(digest.digest())
     return ContentMark(size, bytes.getLong(), bytes.getLong())
+}
+
+/**
+ * [holdsUncompressedAudio] for the file [source] that begins with [head], also where a tagger put an ID3 tag in
+ * front of the container: the container then begins behind the tag, which with a cover in it is longer than
+ * [head], and a few bytes are read there. A file that cannot be read at that place is not taken for one.
+ */
+private fun uncompressed(source: RandomAccessSource, head: ByteArray): Boolean {
+    if (holdsUncompressedAudio(head)) return true
+    val start = id3v2Length(head)
+    if (start <= 0 || start >= source.length) return false
+    val count = minOf(CONTAINER_HEAD.toLong(), source.length - start).toInt()
+    val behind = if (start + count <= head.size) {
+        head.copyOfRange(start.toInt(), start.toInt() + count)
+    } else {
+        try {
+            source.read(start, count)
+        } catch (_: IOException) {
+            null
+        }
+    }
+    return behind != null && holdsUncompressedAudio(behind)
+}
+
+/** As many first bytes as [holdsUncompressedAudio] looks at. */
+private const val CONTAINER_HEAD = 32
+
+/**
+ * The length in bytes of the ID3v2 tag [head] begins with, its header and footer included; 0 when it begins with
+ * none. The length is written in four bytes of seven bits each.
+ */
+internal fun id3v2Length(head: ByteArray): Long {
+    if (head.size < 10 || head[0] != 'I'.code.toByte() || head[1] != 'D'.code.toByte() || head[2] != '3'.code.toByte()) return 0
+    var length = 0L
+    for (index in 6..9) {
+        val byte = head[index].toInt()
+        if (byte and 0x80 != 0) return 0
+        length = (length shl 7) or byte.toLong()
+    }
+    return 10 + length + if (head[5].toInt() and 0x10 != 0) 10 else 0
 }
 
 /**
@@ -90,7 +132,11 @@ internal fun holdsUncompressedAudio(head: ByteArray): Boolean {
         // RIFF, the same with the other byte order, and its two 64-bit forms.
         at(0, "RIFF") || at(0, "RIFX") || at(0, "RF64") || at(0, "BW64") -> at(8, "WAVE")
         at(0, "FORM") -> at(8, "AIFF") || at(8, "AIFC")
-        at(0, ".snd") -> true
+        // Sun .au, and the same written by a machine of the other byte order.
+        at(0, ".snd") || at(0, "dns.") -> true
+        // Sony Wave64: "riff" as the first four bytes of a sixteen-byte id.
+        at(0, "riff") -> head.size >= 8 && head[4] == 0x2E.toByte() && head[5] == 0x91.toByte() &&
+            head[6] == 0xCF.toByte() && head[7] == 0x11.toByte()
         // DSD is one bit a sample, uncompressed: DSF, and DFF (FRM8, a size, then DSD).
         at(0, "DSD ") || at(0, "FRM8") -> true
         // A CAF file's first chunk describes its audio: 8 bytes of file header, 12 of chunk header, the sample rate

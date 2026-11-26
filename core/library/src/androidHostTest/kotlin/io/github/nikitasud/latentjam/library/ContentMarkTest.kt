@@ -51,6 +51,12 @@ internal class ContentMarkTest {
         }
     }
 
+    /** An ID3v2.4 tag of [length] bytes of padding: ten of header, the length in four times seven bits. */
+    private fun id3(length: Int, footer: Boolean = false): ByteArray =
+        ascii("ID3") + byteArrayOf(4, 0, if (footer) 0x10 else 0) +
+            byteArrayOf((length shr 21 and 0x7F).toByte(), (length shr 14 and 0x7F).toByte(), (length shr 7 and 0x7F).toByte(), (length and 0x7F).toByte()) +
+            ByteArray(length + if (footer) 10 else 0)
+
     private fun markOf(bytes: ByteArray) = contentMarkOf(ByteArraySource(bytes))
 
     /** Every read the mark of [bytes] asks for, as offset to count. */
@@ -165,6 +171,12 @@ internal class ContentMarkTest {
             "CAF of mu-law" to ascii("caff") + be32(0x0001_0000) + ascii("desc") + be32(0) + be32(32) + ByteArray(8) + ascii("ulaw") + body,
             "CAF that does not begin with its description" to ascii("caff") + be32(0x0001_0000) + ascii("free") + be32(0) + be32(32) + body,
             "CAF cut short" to ascii("caff") + be32(0x0001_0000),
+            "Sun .au of the other byte order" to ascii("dns.") + le32(24) + body,
+            "Sony Wave64" to ascii("riff") + byteArrayOf(0x2E, 0x91.toByte(), 0xCF.toByte(), 0x11, 0xA5.toByte(), 0xD6.toByte(), 0x28, 0xDB.toByte(), 0x04, 0xC1.toByte(), 0, 0) + body,
+            // A tagger that puts an ID3 tag in front of the container: the container begins behind it.
+            "WAVE behind an ID3 tag" to id3(10) + wav(body),
+            "AIFF behind an ID3 tag with a footer" to id3(40, footer = true) + ascii("FORM") + be32(body.size + 4) + ascii("AIFF") + body,
+            "WAVE behind an ID3 tag longer than a slice" to id3(2 * slice + 5) + wav(body),
         )
         for ((name, bytes) in containers) assertEquals(ContentMark.NONE, markOf(bytes), name)
         // Compressed audio, and files that only look a little like the above, are marked.
@@ -174,6 +186,9 @@ internal class ContentMarkTest {
             "Ogg" to ascii("OggS") + body,
             "MP4" to be32(32) + ascii("ftypM4A ") + body,
             "ID3 before MPEG audio" to ascii("ID3") + byteArrayOf(4, 0, 0, 0, 0, 0, 10) + body,
+            "a long ID3 tag before MPEG audio" to id3(2 * slice + 5) + mp3Like(body.copyOf()),
+            "an ID3 tag that says it is longer than the file" to id3(10).also { it[8] = 0x7F } + mp3Like(body.copyOf()),
+            "riff in small letters that is not Wave64" to ascii("riffraff") + body,
             "CAF of Apple Lossless" to ascii("caff") + be32(0x0001_0000) + ascii("desc") + be32(0) + be32(32) + ByteArray(8) + ascii("alac") + body,
             "CAF of AAC" to ascii("caff") + be32(0x0001_0000) + ascii("desc") + be32(0) + be32(32) + ByteArray(8) + ascii("aac ") + body,
             "RIFF that is not WAVE" to ascii("RIFF") + le32(body.size + 4) + ascii("AVI ") + body,
