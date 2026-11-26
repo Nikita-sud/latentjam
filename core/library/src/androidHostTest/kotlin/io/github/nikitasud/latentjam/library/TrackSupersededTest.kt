@@ -649,6 +649,24 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), f.registry.superseded())
     }
 
+    @Test fun aPairWhoseSuccessorIsNotInTheLibraryWaits() {
+        // Nobody acted on the pair yet, and the copy is deleted too, or its card is taken out: what was kept for
+        // the original is not moved onto a track that is not there. With the original back one day, it is all
+        // still its own.
+        val f = bothSeen()
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        f.scan()
+        assertEquals(emptyList(), f.registry.superseded())
+        f.restart()
+        assertEquals(emptyList(), f.registry.superseded())
+        f.scan(storage = false)
+        assertEquals(emptyList(), f.registry.superseded())
+        // Waiting, not forgotten: said again when the copy is in the library again.
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+    }
+
     @Test fun anAcknowledgementThatCannotBeSavedLeavesThePairToBeSaidAgain() {
         val f = bothSeen()
         f.scan(track("20"))

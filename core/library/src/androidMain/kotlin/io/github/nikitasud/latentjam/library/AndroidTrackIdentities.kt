@@ -818,9 +818,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
 
     /**
      * The tracks that are superseded and not yet acknowledged, each with the track that took its place: the last
-     * one, where that track was superseded in its turn (whether or not that was acknowledged), so that what moves
-     * never comes to rest on a track that is gone. Read from what is kept beside the registry, so it is the same
-     * after the process died. A pair one of whose tracks the registry does not hold is not reported.
+     * one, where that track was superseded in its turn (whether or not that was acknowledged), and only while that
+     * one is in the library, so that what moves never comes to rest on a track that is gone: a pair whose successor
+     * the last scan missed (deleted too, on a card that is out) waits until a scan holds it again. Read from what
+     * is kept beside the registry, so it is the same after the process died. A pair one of whose tracks the
+     * registry does not hold is not reported.
      *
      * A pair is recorded by a scan, under all of [resolve]'s rules, and stands until a scan finds the row number of
      * the track that went among the audio rows again.
@@ -836,7 +838,9 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             // A chain is no longer than the pairs: a ring (a file changed by hand) ends here, unreported.
             var steps = pairs.size
             while (steps-- > 0) successor = pairs[successor]?.successor ?: break
-            if (successor in pairs || successor !in known || gone !in known) continue
+            if (successor in pairs || gone !in known) continue
+            val last = known[successor] ?: continue
+            if (last.source.isEmpty() || last.left != 0L) continue
             reported += SupersededTrack(gone = TrackId(gone), successor = TrackId(successor))
         }
         reported.sortBy { it.gone.value }
