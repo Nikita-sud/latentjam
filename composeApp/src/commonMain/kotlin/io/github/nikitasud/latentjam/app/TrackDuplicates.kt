@@ -941,8 +941,9 @@ internal fun megabytesLabel(
     separator: Char = currentDecimalSeparator(),
 ): String {
     val megabytes = bytes / 1_000_000.0
-    if (megabytes >= 100.0) return megabytes.roundToInt().toString()
     val tenths = (megabytes * 10).roundToInt()
+    // By the rounded figure: 99.96 MB is "100", not "100.0".
+    if (tenths >= 1_000) return megabytes.roundToInt().toString()
     return "${tenths / 10}$separator${tenths % 10}"
 }
 
