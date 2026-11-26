@@ -291,7 +291,7 @@ internal class LyricSearchDocument private constructor(
                     val excerptStart = (startChar - 36).coerceAtLeast(0)
                     val excerptEnd = maxOf(endChar, startChar + 124).coerceAtMost(text.length)
                     return (if (excerptStart > 0) "…" else "") +
-                        text.substring(excerptStart, excerptEnd).trim() +
+                        excerptBetweenCharacters(text, excerptStart, excerptEnd).trim() +
                         (if (excerptEnd < text.length) "…" else "")
                 }
             }
