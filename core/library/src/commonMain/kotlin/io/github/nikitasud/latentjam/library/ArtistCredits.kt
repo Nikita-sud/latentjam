@@ -48,11 +48,13 @@ public object ArtistCredits {
         val matches = SEPARATOR.findAll(credit).toList()
         for ((position, match) in matches.withIndex()) {
             if (depthAt(credit, match.range.first) != 0) continue
-            // A separator WORD with another separator right behind it is the last word of a name: the "X" of
+            // A separator WORD with another separator right behind it may be the last word of a name: the "X" of
             // "Lil Nas X & Jack Harlow", the "Feat" of "Little Feat & Bonnie Raitt". Taken for a separator it cut
-            // the name short, and the "&" after it was left at the head of the next one.
+            // the name short, and the "&" after it was left at the head of the next one. Or the one behind it is
+            // the first word of the next name, the "X" of "Eminem feat. X Ambassadors": of the two, the one that
+            // reads more like a word of a name is that word, and the other separates.
             val next = matches.getOrNull(position + 1)
-            if (next != null && next.range.first == match.range.last + 1 && match.value.isSeparatorWord()) continue
+            if (next != null && next.range.first == match.range.last + 1 && nameWord(match.value) > nameWord(next.value)) continue
             if (match.range.first <= start || credit.substring(start, match.range.first).isBlank()) continue
             pieces += start until match.range.first
             weak += match.groups[WEAK_GROUP] != null
@@ -114,8 +116,25 @@ public object ArtistCredits {
         return depth
     }
 
-    /** "x", "feat.", "and", "with": a separator that is spelled like a word, and so may be a word of a name. */
-    private fun String.isSeparatorWord(): Boolean = trim().let { word -> word.isNotEmpty() && word.all { it.isLetter() || it == '.' } }
+    /**
+     * How much a separator reads like a word of a name, for two that stand in a row (see [split]): a capital "X"
+     * most of all (Lil Nas X, X Ambassadors, X Japan), then "x", "and" and "и", which names are full of, and a
+     * capitalised "Feat" with no full stop (Little Feat). A symbol is below all of these, and "feat.", "ft.",
+     * "featuring", "vs." and "with" are never taken for one. On a tie the first of the two separates, as it did
+     * when the one behind it was not looked at.
+     */
+    private fun nameWord(separator: String): Int {
+        val word = separator.trim()
+        return when {
+            word == "X" -> 4
+            word.lowercase() in NAME_WORDS -> 3
+            word == "Feat" || word == "FEAT" -> 2
+            word.none { it.isLetter() } -> 1
+            else -> 0
+        }
+    }
+
+    private val NAME_WORDS = setOf("x", "×", "and", "и")
 
     private const val WEAK_GROUP = 3
 

@@ -115,4 +115,23 @@ internal class ArtistCreditsTest {
         assertEquals(listOf("Jay", "Kanye"), ArtistCredits.split("Jay feat. Kanye", known))
         assertEquals(listOf("Billy Ray Cyrus", "Lil Nas X"), ArtistCredits.split("Billy Ray Cyrus & Lil Nas X", known))
     }
+
+    @Test
+    fun aNameThatStartsWithASeparatorWordKeepsItAndTheSeparatorBeforeItSplits() {
+        // Two separator words in a row: one of them is a word of a name, and it is the one that reads like one.
+        // "feat." and "with" are never the end of a name; a capital "X" nearly always is part of one.
+        val known = { _: String -> false }
+        assertEquals(listOf("Eminem", "X Ambassadors"), ArtistCredits.split("Eminem feat. X Ambassadors", known))
+        assertEquals(listOf("Diplo", "X Ambassadors"), ArtistCredits.split("Diplo x X Ambassadors", known))
+        assertEquals(listOf("hide", "X Japan"), ArtistCredits.split("hide with X Japan", known))
+        assertEquals(listOf("A", "And One"), ArtistCredits.split("A feat. And One", known))
+        assertEquals(listOf("A", "X", "B"), ArtistCredits.split("A feat. X & B", known))
+        assertEquals(listOf("Kygo", "X Ambassadors"), ArtistCredits.split("Kygo & X Ambassadors", known))
+        assertEquals(listOf("EMINEM", "X AMBASSADORS"), ArtistCredits.split("EMINEM FEAT. X AMBASSADORS", known))
+        // And the name that ends in one, before another separator word.
+        assertEquals(listOf("Lil Nas X", "Diplo"), ArtistCredits.split("Lil Nas X x Diplo", known))
+        assertEquals(listOf("Lil Nas X", "Jack Harlow"), ArtistCredits.split("Lil Nas X and Jack Harlow", known))
+        assertEquals(listOf("Little Feat", "Bonnie Raitt"), ArtistCredits.split("Little Feat with Bonnie Raitt", known))
+        assertEquals(listOf("LIL NAS X", "BILLY RAY CYRUS"), ArtistCredits.split("LIL NAS X FEAT. BILLY RAY CYRUS", known))
+    }
 }
