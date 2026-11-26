@@ -25,8 +25,9 @@ import kotlinx.coroutines.CancellationException
  * relocation. A partial scan, absent baseline or recording-only tag never guesses, and neither does
  * a match beside a file that could not be read and may be a second copy of that track (see [Unread]).
  *
- * A file's [ContentMark] is the second kind of evidence, for files that carry no MusicBrainz id. It is read in the
- * same opening as the tags, once per revision of the file, and kept beside the registry (see [readSidecar]). Either
+ * A file's [ContentMark] is the second kind of evidence, for files that carry no MusicBrainz id. It is read once per
+ * revision of the file, in the opening that reads its tags where both are wanted, and kept beside the registry (see
+ * [readSidecar]). Uncompressed audio has none, and a mark is never proof (see [ContentMark]). Either
  * kind is enough for a match and each is held to the same rules: a duplicate by one kind does not veto a match by
  * the other, and two kinds that name two tracks name none.
  *
@@ -89,8 +90,9 @@ internal class AndroidTrackIdentities(
         val tags: TrackIdentityTags?,
         /**
          * The [ContentMark] of the file at [revision], unboxed (10,000 songs on a 48 MB heap): its size, [UNMARKED]
-         * while the file has not been read for it and 0 for a file with no bytes, and the halves of its digest.
-         * Never carried to another revision or another row: a changed file is read again.
+         * while the file has not been read for it and 0 for a file that was read and has no mark (one with no
+         * bytes, or uncompressed audio: [ContentMark.NONE]), and the halves of its digest. Never carried to another
+         * revision or another row: a changed file is read again.
          */
         val markSize: Long = UNMARKED,
         val markHigh: Long = 0,
@@ -108,7 +110,7 @@ internal class AndroidTrackIdentities(
         /** Whether the file was read for its mark at [revision]. */
         val marked: Boolean get() = markSize != UNMARKED
 
-        /** The mark as evidence: null for a file not read, and for one with no bytes. */
+        /** The mark as evidence: null for a file not read, and for one that was read and has none. */
         val mark: ContentMark? get() = if (markSize > 0) ContentMark(markSize, markHigh, markLow) else null
 
         fun marked(mark: ContentMark): Entry = copy(markSize = mark.size, markHigh = mark.high, markLow = mark.low)
@@ -163,8 +165,11 @@ internal class AndroidTrackIdentities(
     private var currentAudio: Array<String?>? = null
 
     /**
-     * The published registry. Replaced by a new map on every scan; [remember] updates entries in place, under the
-     * registry's monitor and only after they are on storage (see [commitInPlace]).
+     * The published registry. Replaced by a new map on every scan. Between scans only [remember] changes it, in
+     * place and under the registry's monitor, and only by giving an id that is in it another entry: what such an
+     * entry adds to a line of the registry is on storage by then, and a mark it adds is saved right after, or with
+     * the next thing saved (see [commitInPlace]). Nothing else writes to it: the superseded pairs, which an
+     * acknowledgement changes, are not in it ([supersedings]).
      */
     private var entries: MutableMap<String, Entry>? = null
     /** Source → app ID, only where they differ (a relocated file); everything else maps to itself. */
@@ -432,7 +437,10 @@ internal class AndroidTrackIdentities(
             val current = revision(track)
             return if (old.checked != null && !current.isEmpty() && old.checked == current) old.tags else null
         }
-        /** [track]'s mark as its file is now, [ContentMark.NONE] for an empty file; null when that is not known. */
+        /**
+         * [track]'s mark as its file is now, [ContentMark.NONE] for a file that was read and has none (an empty
+         * one, uncompressed audio); null when that is not known.
+         */
         fun markOf(track: TrackDescriptor): ContentMark? {
             marks[track.id.value]?.let { return it }
             val old = retained(track) ?: return null
@@ -689,8 +697,12 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
 
     /** Cheap launch first; learn metadata in the existing background enrichment phase. */
     fun remember(cancellationCheck: () -> Unit = {}) {
-        // No copy of the published map: scans replace it with a new one, and only this pass's own
-        // commits (on this thread, under the monitor) change it in place.
+        // No copy of the published map. Scans replace it with a new one and leave this one as it was. What changes
+        // it in place is a background pass's commits and nothing else (an acknowledged pair is not in it): this
+        // pass's own, on this thread, and those of a pass that was cancelled for this one and is still finishing.
+        // Both hold the monitor and only give an id that is there another entry, so a read here, without the
+        // monitor, finds an entry of before or of after. One that is no longer current is dropped at the commit,
+        // which compares it under the monitor.
         val (rows, known, aliases) = synchronized(this) { Triple(currentRows, load(), sourceAliases) }
         val audio = synchronized(this) { currentAudio }
         var updates = ArrayList<Learned>()
@@ -936,7 +948,10 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     /**
      * Stores [changes] (entries of ids already registered, with their ids and sources unchanged) and only then
      * replaces them in the published map, in place: a full copy of a 100,000-song registry per commit was as large
-     * as the registry itself. Callers hold the monitor.
+     * as the registry itself. "Stores" is the registry: an IOException when it cannot be written, and nothing is
+     * replaced then. What the changes add beside it (marks) is written after, and a failure there is not an error:
+     * the entries hold the marks in memory, and the file is tried again with the next thing saved. Callers hold the
+     * monitor.
      */
     private fun commitInPlace(changes: Map<String, Entry>) {
         if (changes.isEmpty()) return
