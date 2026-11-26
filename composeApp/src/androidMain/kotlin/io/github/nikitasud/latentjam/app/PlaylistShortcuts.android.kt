@@ -87,6 +87,13 @@ internal actual fun enablePlaylistShortcut(playlistId: String) {
     }
 }
 
+internal actual fun pinnedPlaylistShortcuts(): List<PinnedPlaylistShortcut> = runCatching {
+    val prefix = playlistShortcutId("")
+    ShortcutManagerCompat.getShortcuts(AndroidAppContext.value, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+        .filter { it.id.startsWith(prefix) }
+        .map { PinnedPlaylistShortcut(it.id.removePrefix(prefix), it.shortLabel.toString(), it.isEnabled) }
+}.getOrDefault(emptyList())
+
 private fun openPlaylistIntent(context: Context, playlistId: String): Intent =
     Intent(context, MainActivity::class.java)
         .setAction(ACTION_OPEN_PLAYLIST)

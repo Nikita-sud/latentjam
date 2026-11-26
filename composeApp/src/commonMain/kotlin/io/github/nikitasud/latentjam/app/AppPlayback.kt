@@ -23,6 +23,7 @@ internal fun PlaybackRestoreEffect(
     onOpenPlayer: () -> Unit,
     onUnavailable: () -> Unit,
 ) {
+    PlaylistShortcutsSync(playlistsState)
     val tracks = request?.tracks
     val authoritative = request?.librarySnapshotAuthoritative == true
     val restoreAttempt = remember { LaunchRestoreAttempt() }

@@ -14,3 +14,5 @@ internal actual fun renamePlaylistShortcut(playlistId: String, name: String) = U
 internal actual fun disablePlaylistShortcut(playlistId: String, message: String) = Unit
 
 internal actual fun enablePlaylistShortcut(playlistId: String) = Unit
+
+internal actual fun pinnedPlaylistShortcuts(): List<PinnedPlaylistShortcut> = emptyList()
