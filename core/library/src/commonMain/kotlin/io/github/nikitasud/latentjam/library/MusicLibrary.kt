@@ -7,6 +7,8 @@ package io.github.nikitasud.latentjam.library
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.koin.core.module.Module
 
 /** A user-manageable place from which LatentJam discovers music. */
@@ -47,6 +49,15 @@ public data class LibraryScan(
      */
     public val notShown: Set<TrackId> = emptySet(),
 )
+
+/**
+ * A track whose file is [gone] from the device, and the track whose file took its place: a copy of it that the
+ * library first saw after it, and not long before or after it left (see [MusicLibrary.supersededTracks]). Nothing
+ * changed hands yet: what is kept under [gone] (playlists, favourites, listens) is still under it.
+ */
+public data class SupersededTrack(public val gone: TrackId, public val successor: TrackId)
+
+private val noSupersededChanges: StateFlow<Long> = MutableStateFlow(0L)
 
 /** [LibraryScan.notShown] for a scan that found [known] and lists [shown] of them. */
 internal fun notShownIds(known: Iterable<TrackDescriptor>, shown: Collection<TrackDescriptor>): Set<TrackId> {
@@ -120,6 +131,31 @@ public interface MusicLibrary {
 
     /** Learns relocation evidence in the background; never changes a published track's ID. */
     public suspend fun rememberTrackIdentities(): Unit = Unit
+
+    /**
+     * The tracks whose files were moved by copying them and deleting the originals, with a scan in between, so that
+     * each copy is a track of its own: the source knows the pairs, and the app moves what it keeps per track. Two
+     * copies the listener kept side by side for longer than a move takes (a month) are not such a pair, whichever
+     * of them is deleted; a copy deleted while it is newer than that is taken for the end of a move. Reported at
+     * every call until [forgetSuperseded], also after the process died, and never after, and only while the
+     * successor is in the library; a pair also ends, unreported from then on, when the file that went is found on
+     * the device again. The default knows of none.
+     */
+    public suspend fun supersededTracks(): List<SupersededTrack> = emptyList()
+
+    /**
+     * Changes after every scan that leaves [supersededTracks] something to report. The scan that finds a pair need
+     * not change the library at all: an original that lay in the trash was out of the list long before its file
+     * was gone, and the list of tracks is then the same before and after. Whoever acts on the pairs cannot wait
+     * for the list to change. The default never changes.
+     */
+    public val supersededChanges: StateFlow<Long> get() = noSupersededChanges
+
+    /**
+     * [tracks] were acted on, or are not to be: they are not reported again. Each as it was reported: a pair that
+     * has ended since, or leads to another successor by now, is not settled by this.
+     */
+    public suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>) {}
 
     /** This source can retain an app ID while recovering a moved file under a new playback URI. */
     public val preservesRelocatedTrackIds: Boolean get() = false
