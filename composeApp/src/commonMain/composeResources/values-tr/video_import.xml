@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Videodan ses içe aktar</string>
+    <string name="video_audio_import_body">Bir video dosyası seç. LatentJam sesini parça olarak kaydeder. Videonun kendisi değişmez.</string>
+    <string name="video_audio_import_working">Ses kaydediliyor… İptal etmek için dokun.</string>
+    <string name="video_audio_import_done">Videonun sesi artık arşivinde bir parça.</string>
+    <string name="video_audio_import_no_audio">Bu videoda ses yok.</string>
+    <string name="video_audio_import_unsupported">Bu videonun sesi, parça olarak kaydedilemeyen bir biçimde.</string>
+    <string name="video_audio_import_failed">Bu dosyadan ses alınamadı.</string>
+</resources>

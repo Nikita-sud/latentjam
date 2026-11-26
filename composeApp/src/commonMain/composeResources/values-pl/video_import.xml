@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Importuj dźwięk z wideo</string>
+    <string name="video_audio_import_body">Wybierz jeden plik wideo. LatentJam zapisze jego dźwięk jako utwór. Samo wideo się nie zmieni.</string>
+    <string name="video_audio_import_working">Zapisywanie dźwięku… Dotknij, aby anulować.</string>
+    <string name="video_audio_import_done">Dźwięk z wideo jest teraz utworem w Twojej bibliotece.</string>
+    <string name="video_audio_import_no_audio">To wideo nie ma dźwięku.</string>
+    <string name="video_audio_import_unsupported">Dźwięk tego wideo jest w formacie, którego nie można zapisać jako utworu.</string>
+    <string name="video_audio_import_failed">Nie udało się pobrać dźwięku z tego pliku.</string>
+</resources>

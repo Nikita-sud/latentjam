@@ -74,3 +74,11 @@ class VideoAudioImportTest {
         assertFalse(isVideoFileName(null))
     }
 }
+
+class VideoAudioImportMessageTest {
+    @Test
+    fun `every way an import ends has a message of its own`() {
+        val messages = VideoAudioImportOutcome.entries.map(::videoAudioImportMessage)
+        assertEquals(VideoAudioImportOutcome.entries.size, messages.toSet().size)
+    }
+}

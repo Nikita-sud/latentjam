@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">동영상에서 오디오 가져오기</string>
+    <string name="video_audio_import_body">동영상 파일 하나를 선택하세요. LatentJam이 그 소리를 곡으로 저장합니다. 동영상 자체는 바뀌지 않습니다.</string>
+    <string name="video_audio_import_working">소리를 저장하는 중… 취소하려면 탭하세요.</string>
+    <string name="video_audio_import_done">동영상의 소리가 보관함의 곡이 되었습니다.</string>
+    <string name="video_audio_import_no_audio">이 동영상에는 소리가 없습니다.</string>
+    <string name="video_audio_import_unsupported">이 동영상의 소리는 곡으로 저장할 수 없는 형식입니다.</string>
+    <string name="video_audio_import_failed">이 파일에서 소리를 가져오지 못했습니다.</string>
+</resources>

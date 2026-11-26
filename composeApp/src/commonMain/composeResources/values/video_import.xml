@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Import audio from a video</string>
+    <string name="video_audio_import_body">Pick one video file. LatentJam saves its sound as a track. The video itself is not changed.</string>
+    <string name="video_audio_import_working">Saving the sound… Tap to cancel.</string>
+    <string name="video_audio_import_done">The sound of the video is now a track in your library.</string>
+    <string name="video_audio_import_no_audio">This video has no sound.</string>
+    <string name="video_audio_import_unsupported">The sound of this video is in a format that cannot be saved as a track.</string>
+    <string name="video_audio_import_failed">Could not take the sound from this file.</string>
+</resources>

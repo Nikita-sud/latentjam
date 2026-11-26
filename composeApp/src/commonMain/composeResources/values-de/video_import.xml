@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Ton aus einem Video importieren</string>
+    <string name="video_audio_import_body">Wähle eine Videodatei aus. LatentJam speichert ihren Ton als Titel. Das Video selbst bleibt unverändert.</string>
+    <string name="video_audio_import_working">Ton wird gespeichert … Zum Abbrechen tippen.</string>
+    <string name="video_audio_import_done">Der Ton des Videos ist jetzt ein Titel in deiner Mediathek.</string>
+    <string name="video_audio_import_no_audio">Dieses Video hat keinen Ton.</string>
+    <string name="video_audio_import_unsupported">Der Ton dieses Videos hat ein Format, das sich nicht als Titel speichern lässt.</string>
+    <string name="video_audio_import_failed">Der Ton konnte nicht aus dieser Datei übernommen werden.</string>
+</resources>
