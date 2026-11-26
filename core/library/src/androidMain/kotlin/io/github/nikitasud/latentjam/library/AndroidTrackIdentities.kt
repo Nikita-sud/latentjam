@@ -280,7 +280,7 @@ internal class AndroidTrackIdentities(
         val candidates = missing.filter { it.source.isNotEmpty() }
         if (candidates.isEmpty()) return false
         val time = now()
-        val tagKeys = candidates.mapNotNullTo(HashSet()) { it.tags?.releaseTrack }
+        val tagKeys = candidates.mapNotNullTo(HashSet()) { lastReleaseTrack(it) }
         val sizes = markSizes(candidates)
         val byTag = HashMap<String, MutableList<Entry>>()
         val byMark = HashMap<ContentMark, MutableList<Entry>>()
@@ -295,8 +295,14 @@ internal class AndroidTrackIdentities(
             return other.source in ids && old.volume.isNotEmpty() && old.volume == other.volume &&
                 old.extension.isNotEmpty() && old.extension == other.extension && mayFollow(old, other, time)
         }
+        // By the release-track id only while the two marks are not known to differ (see [resolve]).
+        fun successorByTag(old: Entry, group: List<Entry>?): Boolean {
+            if (!successor(old, group)) return false
+            val other = if (group!![0] === old) group[1] else group[0]
+            return !differentBytes(old.mark, other.mark)
+        }
         return candidates.any { old ->
-            successor(old, old.tags?.releaseTrack?.let(byTag::get)) || successor(old, old.mark?.let(byMark::get))
+            successorByTag(old, lastReleaseTrack(old)?.let(byTag::get)) || successor(old, old.mark?.let(byMark::get))
         }
     }
 
@@ -531,6 +537,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // copy. And it is a move ([mayFollow]): the successor was first seen after the track that went, and not
         // long before this scan. Nothing is opened for it: a row not read yet counts as unknown, and the background
         // pass reads it before the next scan.
+        //
+        // The release-track id is held to more here than in a relocation. There the file went and came within one
+        // scan, retagged on the way perhaps, and the id is what says so: the original use, kept as it was. Here two
+        // files lay side by side, and a tag editor that copies one file's tags onto another gives two different
+        // songs one release-track id and one recording id. So the id of the track that went counts only as read at
+        // its last known revision ([lastReleaseTrack]), and it is not enough when both files have a content mark
+        // and the marks differ: those are different bytes, and one's history is not the other's.
         val time = now()
         val superseded = HashMap<String, Entry>()
         if (canSupersede) {
@@ -549,7 +562,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             }
             for (old in gone) {
                 if (old.source.isEmpty() || old.id in relocated) continue
-                val byTag = old.tags?.releaseTrack?.let { key ->
+                val tagKey = lastReleaseTrack(old)
+                val byTag = tagKey?.let { key ->
                     successor(old, oldByTag[key], newByTag[key]) {
                         unreadTags[volume(it)]?.mayHoldACopyOf(old.duration!!, it.durationMs!!) == true
                     }
@@ -557,9 +571,16 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 val byMark = old.mark?.let { key ->
                     successor(old, oldByMark[key], newByMark[key]) { unreadMarks[volume(it)]?.mayHoldACopyOf(key.size) == true }
                 }
-                // Two kinds of evidence naming two successors name none.
+                // Two kinds of evidence naming two successors name none: also when the id's successor is one the
+                // id alone could not make, below.
                 if (byTag != null && byMark != null && byTag !== byMark) continue
-                superseded[old.id] = byTag ?: byMark ?: continue
+                if (byMark != null) {
+                    superseded[old.id] = byMark
+                } else if (byTag != null) {
+                    // The successor's mark as its file is now: the one current file that carries the id.
+                    val current = newByTag.getValue(tagKey).single().let(::markOf)
+                    if (!differentBytes(old.mark, current)) superseded[old.id] = byTag
+                }
             }
         }
 
@@ -1050,6 +1071,19 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * anything, so nothing supersedes it either.
          */
         private const val SEEN_UNKNOWN = Long.MAX_VALUE
+
+        /**
+         * The release-track id of an entry whose row is gone, as far as it is known to be what its file carried at
+         * the end: read at the entry's last revision. An entry changed in place after its tags were read, and not
+         * read since, has none, and neither has one whose row named no revision (nothing says it did not change).
+         * For superseding only; it still counts among the files that carry the id, which is the side that vetoes.
+         */
+        fun lastReleaseTrack(entry: Entry): String? =
+            entry.tags?.releaseTrack?.takeIf { !entry.revision.isEmpty() && entry.checked == entry.revision }
+
+        /** Whether two files are known to hold different bytes: both have a mark, and the marks differ. */
+        fun differentBytes(one: ContentMark?, other: ContentMark?): Boolean =
+            one != null && other != null && one.size > 0 && other.size > 0 && one != other
 
         /**
          * Whether [successor] taking the place of [gone], at a scan at [time], is a move made by copying and

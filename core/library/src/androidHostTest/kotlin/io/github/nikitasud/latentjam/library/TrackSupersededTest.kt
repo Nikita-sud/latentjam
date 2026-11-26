@@ -377,6 +377,7 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), present.registry.superseded())
         // The same by the release-track id.
         val byId = IdentityFixture(tagged)
+        byId.marker = { throw IOException("unreadable") }
         byId.scan(track("10")); byId.remember()
         byId.later(days = 1)
         byId.scan(track("10"), track("20"), track("21")); byId.remember()
@@ -386,15 +387,68 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), byId.registry.superseded())
     }
 
-    @Test fun aReleaseTrackIdOnBothIsEvidenceToo() {
-        // The copy was retagged on the way (other bytes), and carries the id the original carried.
-        val f = IdentityFixture(tagged)
+    /** Rows 10 and 20 with one release-track id, 20 first seen a day after 10; a day later 10 is gone. */
+    private fun sharedReleaseTrackId(marker: (TrackDescriptor) -> ContentMark?) = IdentityFixture(tagged).also { f ->
+        f.marker = marker
         f.scan(track("10")); f.remember()
         f.later(days = 1)
         f.scan(track("10"), track("20")); f.remember()
         f.later(days = 1)
+    }
+
+    @Test fun aReleaseTrackIdOnBothIsEvidenceWhileTheirBytesAreNotKnownToDiffer() {
+        // The copy cannot be read for a mark, or the original could not: the id is all there is, as in a relocation.
+        for (unmarked in listOf("10", "20")) {
+            val f = sharedReleaseTrackId { if (it.id.value == unmarked) throw IOException("unreadable") else IdentityFixture.ownMark(it) }
+            assertTrue(f.registry.needsRelocationProbe(listOf(track("20"))), "unmarked: $unmarked")
+            f.scan(track("20"))
+            assertEquals(listOf(pair("10", "20")), f.registry.superseded(), "unmarked: $unmarked")
+        }
+        // Uncompressed audio, which has no mark, is such a file too.
+        val pcm = sharedReleaseTrackId { ContentMark.NONE }
+        pcm.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), pcm.registry.superseded())
+        // And with one mark on both, the id and the bytes say the same.
+        val same = sharedReleaseTrackId { IdentityFixture.ownMark(track("10")) }
+        same.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), same.registry.superseded())
+    }
+
+    @Test fun tagsCopiedFromOneFileOntoAnotherAreNotEnoughToMoveItsHistory() {
+        // A tag editor copies all of one file's tags onto another: two different songs then carry one
+        // release-track id and one recording id. Both were read, and their bytes differ.
+        val f = sharedReleaseTrackId { IdentityFixture.ownMark(it) }
+        assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))))
         f.scan(track("20"))
-        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(emptyMap(), f.pairLines())
+        // A move within one scan is still followed by the id, as in 0.9.6: there the file went and came in one
+        // step, retagged on the way.
+        val g = IdentityFixture(tagged)
+        g.scan(track("10")); g.remember()
+        assertEquals(TrackId("10"), g.scan(track("20")).single().id)
+    }
+
+    @Test fun theTagsOfTheTrackThatWentCountOnlyAsReadAtItsLastRevision() {
+        // The original was changed where it lay after its tags were read, and was gone before it was read again:
+        // what it carried then is not known to be what it carried at the end. No file here can be read for a mark.
+        fun changedInPlace(readAgain: Boolean) = IdentityFixture(tagged).also { f ->
+            f.marker = { throw IOException("unreadable") }
+            f.scan(track("10")); f.remember()
+            f.later(days = 1)
+            f.scan(track("10"), track("20")); f.remember()
+            f.scan(track("10", "v2"), track("20"))
+            if (readAgain) f.remember()
+            f.later(days = 1)
+        }
+        val stale = changedInPlace(readAgain = false)
+        assertFalse(stale.registry.needsRelocationProbe(listOf(track("20"))))
+        stale.scan(track("20"))
+        assertEquals(emptyList(), stale.registry.superseded())
+        val read = changedInPlace(readAgain = true)
+        assertTrue(read.registry.needsRelocationProbe(listOf(track("20"))))
+        read.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), read.registry.superseded())
     }
 
     @Test fun theOriginalAndItsCopyGoneTogetherLeaveNoOneToFollow() {
@@ -416,6 +470,7 @@ internal class TrackSupersededTest {
         }
         // A recording id that differs, on files that carry one release-track id.
         val f = IdentityFixture(tagged)
+        f.marker = { throw IOException("unreadable") }
         f.reader = { if (it.id.value == "20") tagged.copy(recording = "11111111-1111-4111-8111-111111111111") else tagged }
         f.scan(track("10")); f.remember()
         f.later(days = 1)
@@ -465,6 +520,7 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), g.registry.superseded())
         // By the release-track id: a file whose tags cannot be read and that is as long.
         val h = IdentityFixture(tagged)
+        h.marker = { throw IOException("unreadable") }
         h.reader = { if (it.id.value == "21") throw IOException("fragmented") else tagged }
         h.scan(track("10")); h.remember()
         h.later(days = 1)
