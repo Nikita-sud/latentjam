@@ -174,17 +174,33 @@ public object SongSorting {
             .map { (bucket, grouped) -> SongSection(bucket, grouped) }
     }
 
-    /** Case-folded key with leading punctuation and article stripped; blanks sort last. */
-    public fun sortKey(value: String?): String =
-        shelvedName(value)
-            .lowercase()
-            .ifEmpty { LAST_SORT_KEY }
+    /**
+     * Case-folded key with leading punctuation and article stripped; blanks sort last.
+     *
+     * A name with marked letters is keyed by its plain letters ([AlphabetFold]), with its own spelling behind
+     * them: "Élan" files beside "Elan" instead of after "Zebra", and the two still have different keys and one
+     * order. A name with nothing to fold is keyed exactly as it always was.
+     */
+    public fun sortKey(value: String?): String {
+        val lowered = shelvedName(value).lowercase()
+        if (lowered.isEmpty()) return LAST_SORT_KEY
+        val folded = AlphabetFold.fold(lowered)
+        return if (folded === lowered) lowered else folded + SPELLING + lowered
+    }
 
-    /** Index bucket: uppercase initial, "#" for digits, or "?" when no indexable name exists. */
+    /**
+     * Index bucket: uppercase initial, "#" for digits, or "?" when no indexable name exists. The initial is the
+     * plain letter a marked one is filed under, as in [sortKey]: one "E" for "Eagle" and "Élan".
+     */
     public fun bucket(value: String?): String {
         val first = shelvedName(value).firstOrNull() ?: return "?"
-        return if (first.isLetter()) first.uppercaseChar().toString() else "#"
+        if (!first.isLetter()) return "#"
+        val plain = AlphabetFold.fold(first.toString()).firstOrNull() ?: first
+        return plain.uppercaseChar().toString()
     }
+
+    /** Between a key's folded letters and the spelling they came from: below every character a name can hold. */
+    private const val SPELLING: Char = '\u0000'
 
     /**
      * The part of a name it is shelved under: leading punctuation and one leading article
