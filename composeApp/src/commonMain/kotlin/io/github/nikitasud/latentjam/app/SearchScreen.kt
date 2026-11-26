@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
@@ -716,6 +717,9 @@ private fun RecentSearchList(
                         Text(
                             text = entry,
                             style = MaterialTheme.typography.bodyLarge.metadata(),
+                            // A pasted query of kilobytes is one row, not a page of them.
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(vertical = 12.dp),
                         )
                         IconButton(onClick = { onRemove(entry) }, modifier = Modifier.size(48.dp)) {
