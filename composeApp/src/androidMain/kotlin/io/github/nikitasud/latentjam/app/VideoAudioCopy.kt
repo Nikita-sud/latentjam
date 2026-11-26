@@ -178,3 +178,58 @@ private class FileSource(private val file: RandomAccessFile) : RandomAccessSourc
 }
 
 private const val COPY_CHUNK_BYTES = 256 * 1024
+
+/**
+ * The library's folder before Android 10, where an app writes its files itself: [folder] is a directory of the app's
+ * own on shared storage, which needs no permission and which the system's media scanner reads like any other.
+ * (From Android 10 the track goes through MediaStore into `Music/LatentJam` instead.)
+ *
+ * The track is written under a name no scanner takes for audio and renamed when it is complete. A name that is
+ * taken, at the start or by the time the track is written, is left to the file that has it: this one becomes
+ * "name (2)", "name (3)" and so on. [index] is told the finished file, and returns when the media scanner has it or
+ * has taken too long; it never throws.
+ */
+internal class AppMediaFolderPlace(
+    private val folder: File?,
+    private val index: (File) -> Unit,
+) : ImportedAudioPlace {
+    override fun begin(fileName: String): PendingAudio {
+        val directory = folder ?: throw IOException("no shared storage")
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("the folder for imported tracks could not be made")
+        }
+        val partial = File(directory, "$fileName.${java.util.UUID.randomUUID()}$PARTIAL_SUFFIX")
+        return object : PendingAudio {
+            override fun output(): OutputStream = java.io.FileOutputStream(partial)
+
+            override fun publish() {
+                for (attempt in 1..MAX_NAME_ATTEMPTS) {
+                    val target = File(directory, numberedName(fileName, attempt))
+                    // Creating the file is what claims the name: two writers cannot both be told it was free.
+                    if (!target.createNewFile()) continue
+                    if (!partial.renameTo(target)) {
+                        target.delete()
+                        throw IOException("the track could not be moved into place")
+                    }
+                    index(target)
+                    return
+                }
+                throw IOException("no free name for the track")
+            }
+
+            override fun discard() {
+                partial.delete()
+            }
+        }
+    }
+}
+
+/** [name] itself, then " (2)", " (3)" before its extension. */
+private fun numberedName(name: String, attempt: Int): String {
+    if (attempt <= 1) return name
+    val dot = name.lastIndexOf('.')
+    return if (dot > 0) name.substring(0, dot) + " ($attempt)" + name.substring(dot) else "$name ($attempt)"
+}
+
+private const val PARTIAL_SUFFIX = ".partial"
+private const val MAX_NAME_ATTEMPTS = 100
