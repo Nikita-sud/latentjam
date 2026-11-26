@@ -197,6 +197,27 @@ internal class SupersededTracksTest {
     }
 
     @Test
+    fun nothingIsMovedOntoASuccessorTheListenerHidAndThePairIsNotReportedAgain() = runTest {
+        // A hidden track is in no list: what moved onto it would be out of the listener's sight, playlists
+        // shorter by a song and listens counted for a track nothing shows.
+        val kept = kept()
+        kept.playlists.create("Second", ids("second", "a"))
+        val library = Library(listOf(pair("original", "copy"), pair("second", "third")), hidden = setOf(id("copy")))
+
+        kept.mover(library).settle(authoritative = true)
+
+        assertEquals(listOf("a", "original", "b"), kept.rows("Morning"))
+        assertEquals(listOf("copy", "c", "original"), kept.rows("Both"))
+        assertEquals(ids("a", "original"), kept.favorites.all())
+        assertEquals(3, kept.plays("original"))
+        assertEquals(1, kept.plays("copy"))
+        // The other pair is moved all the same, and neither is asked about again.
+        assertEquals(listOf("third", "a"), kept.rows("Second"))
+        assertEquals(setOf(pair("original", "copy"), pair("second", "third")), library.forgotten.toSet())
+        assertEquals(0, kept.announced)
+    }
+
+    @Test
     fun aPlaylistEditedUnderTheMoveLeavesThePairForTheNextScan() = runTest {
         val kept = kept()
         val library = Library(listOf(pair("original", "copy")))

@@ -28,9 +28,10 @@ import kotlinx.coroutines.withContext
  * library says which tracks those are ([MusicLibrary.supersededTracks]); the playlists, the favourites and the
  * listens are the app's, and move here, as they do when duplicate copies are merged ([mergeDuplicateGroup]).
  *
- * Nothing is hidden and no file is touched. Every step can be repeated: a pair is acknowledged to the library only
- * after all that was kept for it has moved, so a process that died in between, or a playlist that was edited under
- * the rewrite, leaves the pair to the next scan, which moves what is left and nothing twice.
+ * Nothing is hidden and no file is touched, and a pair either of whose tracks the listener hid is left as it is.
+ * Every step can be repeated: a pair is acknowledged to the library only after all that was kept for it has moved,
+ * so a process that died in between, or a playlist that was edited under the rewrite, leaves the pair to the next
+ * scan, which moves what is left and nothing twice.
  */
 internal class SupersededTracks(
     private val library: MusicLibrary,
@@ -63,9 +64,11 @@ internal class SupersededTracks(
             val settled = ArrayList<SupersededTrack>()
             for ((successor, group) in pairs.groupBy { it.successor }) {
                 // A track the listener hid is not superseded: hiding was a decision about that file, and what was
-                // kept for it is not its copy's. It is acknowledged all the same, so that it is not asked about at
-                // every scan from now on.
-                val (leftAlone, moving) = group.partition { it.gone in hidden }
+                // kept for it is not its copy's. And nothing is moved onto a successor the listener hid: no list
+                // shows a hidden track, so the playlists would lose a song and the listens would count for a track
+                // out of sight. Either pair is acknowledged all the same, so that it is not asked about at every
+                // scan from now on; what was kept for the track that went stays under its id.
+                val (leftAlone, moving) = group.partition { it.gone in hidden || successor in hidden }
                 settled += leftAlone
                 if (moving.isEmpty()) continue
                 val survivor = TrackDescriptor(id = successor)
