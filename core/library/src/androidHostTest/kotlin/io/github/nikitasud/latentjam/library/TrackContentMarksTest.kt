@@ -204,6 +204,64 @@ internal class TrackContentMarksTest {
         assertEquals(2, g.reads)
     }
 
+    @Test fun theBackgroundPassSavesItsMarksAsItGoesAndAPassThatDiedIsNotStartedOver() {
+        // A first pass over a large library reads a quarter of a megabyte a file. Saved once at its end, all of
+        // it was lost with a process that was killed on the way, and every launch began again.
+        val chunk = REMEMBER_MARKS_PER_COMMIT
+        val count = 2 * chunk + 100
+        val rows = (1..count).map { track(it.toString()) }.toTypedArray()
+        val f = IdentityFixture(tags)
+        f.scan(*rows)
+        val registryWrites = f.disk.writes
+        // What is on storage when the pass opens a file: what a process killed at that moment leaves behind.
+        val onStorage = ArrayList<Triple<Int, String?, String?>>()
+        val marksSaved = ArrayList<Int>()
+        f.marker = {
+            onStorage += Triple(f.disk.writes, f.disk.payload, f.marks.payload)
+            marksSaved += f.markLines().size
+            IdentityFixture.ownMark(it)
+        }
+        f.remember()
+        assertEquals(count, f.markReads)
+        // While the pass is still running the marks of each full chunk are there, and the registry was not written
+        // for them: a mark changes no line of it.
+        assertEquals(0, marksSaved[chunk - 1])
+        assertEquals(chunk, marksSaved[chunk])
+        assertEquals(chunk, marksSaved[2 * chunk - 1])
+        assertEquals(2 * chunk, marksSaved[2 * chunk])
+        assertEquals(2 * chunk, marksSaved.last())
+        assertTrue(onStorage.all { it.first == registryWrites })
+        assertEquals(count, f.markLines().size)
+        assertEquals(registryWrites + 1, f.disk.writes, "the tags are saved once, at the end")
+        // The process is killed after the first chunk: the next one reads only the rest for their marks.
+        val killed = onStorage[chunk + 7]
+        val g = IdentityFixture(tags)
+        g.disk.payload = killed.second
+        g.marks.payload = killed.third
+        g.restart()
+        g.scan(*rows); g.remember()
+        assertEquals(count - chunk, g.markReads)
+        assertEquals(count, g.markLines().size)
+        assertEquals(f.marks.payload, g.marks.payload)
+        assertEquals(f.disk.payload, g.disk.payload)
+        // A pass that is cancelled saves what it read up to then, as it did, and the next reads the rest.
+        val h = IdentityFixture(tags)
+        h.scan(*rows)
+        var checks = 0
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            h.registry.remember { if (++checks > chunk + 30) throw kotlinx.coroutines.CancellationException("the library was published again") }
+        }
+        assertEquals(chunk + 30, h.markReads)
+        assertEquals(chunk + 30, h.markLines().size)
+        h.restart(); h.scan(*rows); h.remember()
+        assertEquals(count, h.markReads)
+        assertEquals(f.marks.payload, h.marks.payload)
+        // Every save writes the whole file: a very large library is saved in larger steps, 64 times a pass.
+        assertEquals(chunk, marksPerCommit(count))
+        assertEquals(chunk, marksPerCommit(64 * chunk))
+        assertEquals(1_562, marksPerCommit(100_000))
+    }
+
     @Test fun aRowWithNoRevisionIsMarkedAtEveryPassAndItsMarkIsNotSaved() {
         // Nothing says whether such a file changed since it was read: as for its tags.
         val f = IdentityFixture(tags)

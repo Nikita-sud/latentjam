@@ -134,11 +134,14 @@ internal class AndroidTrackIdentities(
      */
     private var supersedings: Map<String, Superseding> = emptyMap()
 
-    /** What one opening of a file added to its entry [old]: its tags, its mark, or both. */
-    private class Learned(val old: Entry, val tags: TrackIdentityTags?, val mark: ContentMark?) {
+    /**
+     * What one opening of a file added to its entry [old]: its tags, its mark, or both. A mark that was saved ahead
+     * of the tags ([remember]) is part of [old] from then on, and no longer waits here.
+     */
+    private class Learned(var old: Entry, val tags: TrackIdentityTags?, var mark: ContentMark?) {
         fun entry(): Entry {
             val tagged = if (tags == null) old else old.copy(tags = tags, checked = old.revision)
-            return if (mark == null) tagged else tagged.marked(mark)
+            return mark?.let(tagged::marked) ?: tagged
         }
     }
 
@@ -669,8 +672,10 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // commits (on this thread, under the monitor) change it in place.
         val (rows, known, aliases) = synchronized(this) { Triple(currentRows, load(), sourceAliases) }
         val audio = synchronized(this) { currentAudio }
-        val updates = ArrayList<Learned>()
-        val updatedRows = ArrayList<Int>()
+        var updates = ArrayList<Learned>()
+        var updatedRows = ArrayList<Int>()
+        var marksWaiting = 0
+        val marksPerCommit = marksPerCommit(rows.size)
         // Committed every REMEMBER_CHUNK reads and at the end, including completed reads before
         // cancellation. Do not hold the registry monitor across file reads or rewrite a large registry
         // per track; neither hold a first pass's reads for the whole library (~100 bytes a song).
@@ -690,6 +695,41 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             }
             updates.clear()
             updatedRows.clear()
+            marksWaiting = 0
+        }
+        // The marks alone, every REMEMBER_MARKS_PER_COMMIT of them (see marksPerCommit): they are what a pass pays for (a quarter of a
+        // megabyte read a file), and they cost the registry nothing, since a mark is no part of any of its lines.
+        // Only the file beside the registry is written. A pass that dies loses at most one such chunk, where it
+        // lost everything. The tags learned in the same openings wait for the registry's own commit as before:
+        // after a death they are read again, from files that are then opened for nothing else.
+        fun commitMarks() {
+            synchronized(this) {
+                val current = load()
+                val changes = HashMap<String, Entry>()
+                for (learned in updates) {
+                    val mark = learned.mark ?: continue
+                    if (current[learned.old.id] == learned.old) changes[learned.old.id] = learned.old.marked(mark)
+                }
+                commitInPlace(changes)
+                // What is left to commit is the tags, on top of the entries that now hold their marks.
+                val waiting = ArrayList<Learned>()
+                val waitingRows = ArrayList<Int>()
+                for ((k, learned) in updates.withIndex()) {
+                    val entry = changes[learned.old.id]
+                    if (entry != null) {
+                        learned.old = entry
+                        learned.mark = null
+                        if (rows === currentRows) rows[updatedRows[k]] = entry
+                    }
+                    if (learned.tags != null || learned.mark != null) {
+                        waiting += learned
+                        waitingRows += updatedRows[k]
+                    }
+                }
+                updates = waiting
+                updatedRows = waitingRows
+            }
+            marksWaiting = 0
         }
         try {
             for ((index, row) in rows.withIndex()) {
@@ -718,7 +758,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 if (tags == null && mark == null) continue
                 updates += Learned(old, tags, mark)
                 updatedRows += index
-                if (updates.size >= REMEMBER_CHUNK) commitUpdates()
+                if (mark != null) marksWaiting++
+                if (updates.size >= REMEMBER_CHUNK) commitUpdates() else if (marksWaiting >= marksPerCommit) commitMarks()
             }
         } finally {
             commitUpdates()
@@ -1027,7 +1068,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         /** How far MediaStore's length for one file moves between two readings of it (a retag, another extractor). */
         private const val SAME_FILE_DURATION_MS = 1_000L
 
-        /** Tag reads per registry commit in [remember]. */
+        /** Reads per registry commit in [remember]; the marks among them are saved sooner (REMEMBER_MARKS_PER_COMMIT). */
         private const val REMEMBER_CHUNK = 16_384
 
         /** Marks a scanned row whose audio URI is MediaStore's own for its source (formed when read, not held). */
@@ -1270,6 +1311,23 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         }
     }
 }
+
+/**
+ * How many content marks the background pass ([AndroidTrackIdentities.remember]) learns before it saves them. A
+ * process killed during a pass loses the reads of at most this many files, 64 MB of them, and the next pass goes
+ * on from there. Each save writes the whole file beside the registry (a little over 100 bytes a song), so a first
+ * pass over 10,000 songs writes about a megabyte 40 times, for 2.4 GB read.
+ */
+internal const val REMEMBER_MARKS_PER_COMMIT = 256
+
+/**
+ * The marks a pass over [rows] files learns between two saves: [REMEMBER_MARKS_PER_COMMIT], and more in a library
+ * so large that this would be more than [REMEMBER_MARK_COMMITS] saves a pass. Every save writes the whole file, so
+ * what a pass writes grows with the square of the library: 100,000 songs saved every 256 would write 4.5 GB.
+ */
+internal fun marksPerCommit(rows: Int): Int = maxOf(REMEMBER_MARKS_PER_COMMIT, rows / REMEMBER_MARK_COMMITS)
+
+private const val REMEMBER_MARK_COMMITS = 64
 
 /**
  * How long before the scan that finds a track's file gone its successor may have been first seen. Superseding is
