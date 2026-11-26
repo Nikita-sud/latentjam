@@ -30,9 +30,24 @@ import androidx.media3.session.SessionToken
  */
 public class PlaybackTileService : TileService() {
 
-    override fun onStartListening() {
+    private val redraw: () -> Unit = {
         val now = SystemClock.elapsedRealtime()
         updateTile(PlaybackSessionState.showsPause || PlaybackSessionState.startPending(now))
+    }
+
+    override fun onStartListening() {
+        // And at every change while the shade stays open: see PlaybackSessionState.tileShown.
+        PlaybackSessionState.tileShown(redraw)
+        redraw()
+    }
+
+    override fun onStopListening() {
+        PlaybackSessionState.tileHidden(redraw)
+    }
+
+    override fun onDestroy() {
+        PlaybackSessionState.tileHidden(redraw)
+        super.onDestroy()
     }
 
     override fun onClick() {

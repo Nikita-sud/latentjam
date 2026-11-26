@@ -1499,6 +1499,9 @@ public class PlaybackService : MediaLibraryService() {
 
     /** Lets an open shade redraw the tile; it reads [PlaybackSessionState] when it listens. */
     private fun requestTileRedraw() {
+        // The tile of a shade that is open now is told directly: the system's request below reaches only tiles
+        // declared "active", and is kept for a system that binds this one that way.
+        PlaybackSessionState.tileMayHaveChanged()
         try {
             TileService.requestListeningState(this, ComponentName(this, PlaybackTileService::class.java))
         } catch (_: RuntimeException) {

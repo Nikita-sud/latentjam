@@ -123,4 +123,27 @@ internal class MediaButtonPromotionTest {
         assertEquals(TileClick.Ignore, tileClickAction(false, hasQueue = false, startPending = true, canRestoreSavedQueue = true))
         assertEquals(TileClick.Ignore, tileClickAction(false, hasQueue = true, startPending = true, canRestoreSavedQueue = true))
     }
+
+    @Test
+    fun theTileOfAnOpenShadeIsToldOfEveryChangeUntilItIsHidden() {
+        // Paused from the media card or a headset with the shade open, the tile stayed lit until the shade was
+        // closed and opened again.
+        var redraws = 0
+        val redraw: () -> Unit = { redraws++ }
+        PlaybackSessionState.tileMayHaveChanged()
+        assertEquals(0, redraws)
+        PlaybackSessionState.tileShown(redraw)
+        PlaybackSessionState.tileMayHaveChanged()
+        PlaybackSessionState.tileMayHaveChanged()
+        assertEquals(2, redraws)
+        // A tile hidden after another one was shown does not take that one's place away.
+        val other: () -> Unit = {}
+        PlaybackSessionState.tileShown(other)
+        PlaybackSessionState.tileHidden(redraw)
+        PlaybackSessionState.tileMayHaveChanged()
+        assertEquals(2, redraws)
+        PlaybackSessionState.tileHidden(other)
+        PlaybackSessionState.tileMayHaveChanged()
+        assertEquals(2, redraws)
+    }
 }
