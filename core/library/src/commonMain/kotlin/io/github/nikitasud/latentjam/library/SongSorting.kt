@@ -195,7 +195,8 @@ public object SongSorting {
     public fun bucket(value: String?): String {
         val first = shelvedName(value).firstOrNull() ?: return "?"
         if (!first.isLetter()) return "#"
-        val plain = AlphabetFold.fold(first.toString()).firstOrNull() ?: first
+        // Lowered first, as the key is: a capital ẞ sorts with "ss" and must not get a bucket of its own.
+        val plain = AlphabetFold.fold(first.toString().lowercase()).firstOrNull() ?: first
         return plain.uppercaseChar().toString()
     }
 

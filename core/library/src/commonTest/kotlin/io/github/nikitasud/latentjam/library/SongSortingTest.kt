@@ -278,6 +278,9 @@ internal class SongSortingTest {
         }
         // Written as a letter and a separate mark, it is the same name.
         assertEquals("E", SongSorting.bucket("E\u0301lan"))
+        // A letter whose capital has no plain form of its own files where its small form does.
+        assertEquals("S", SongSorting.bucket("\u1e9eeta"))
+        assertEquals("I", SongSorting.bucket("\u0130stanbul"))
         assertEquals(SongSorting.sortKey("\u00c9lan").substringBefore('\u0000'), SongSorting.sortKey("E\u0301lan").substringBefore('\u0000'))
     }
 
