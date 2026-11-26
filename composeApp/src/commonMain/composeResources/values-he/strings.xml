@@ -823,7 +823,11 @@
     <string name="stats_comparison_first">לא הייתה האזנה ב־%1$d הימים הקודמים</string>
     <string name="stats_under_minute">פחות מדקה</string>
     <string name="stats_activity">הקצב היומי שלך</string>
-    <string name="stats_calendar_days">%1$d הימים האחרונים · זמן האזנה</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">היום האחרון · זמן האזנה</item>
+        <item quantity="two">%1$d הימים האחרונים · זמן האזנה</item>
+        <item quantity="other">%1$d הימים האחרונים · זמן האזנה</item>
+    </plurals>
     <string name="stats_today">היום</string>
     <string name="stats_yesterday">אתמול</string>
     <string name="stats_new_tracks">חדשים בשבילך</string>

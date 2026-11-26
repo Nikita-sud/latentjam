@@ -792,7 +792,10 @@
     <string name="stats_comparison_first">Keine Wiedergaben in den vorherigen %1$d Tagen</string>
     <string name="stats_under_minute">&lt; 1 Min.</string>
     <string name="stats_activity">Dein täglicher Rhythmus</string>
-    <string name="stats_calendar_days">Letzte %1$d Kalendertage · Hörzeit</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Letzter Kalendertag · Hörzeit</item>
+        <item quantity="other">Letzte %1$d Kalendertage · Hörzeit</item>
+    </plurals>
     <string name="stats_today">Heute</string>
     <string name="stats_yesterday">Gestern</string>
     <string name="stats_new_tracks">Zum ersten Mal gehört</string>

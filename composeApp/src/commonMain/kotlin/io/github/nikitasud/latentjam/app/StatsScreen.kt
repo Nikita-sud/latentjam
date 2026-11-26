@@ -909,7 +909,7 @@ private fun ActivityCard(overview: ListeningOverview, insights: PeriodInsights, 
                     .ifEmpty { overview.dailyListening.takeLast(1) }
                 val today = overview.dailyListening.last().epochDay
                 StatsTitle(stringResource(Res.string.stats_activity))
-                StatsNote(stringResource(Res.string.stats_calendar_days, days.size))
+                StatsNote(pluralStringResource(Res.plurals.stats_calendar_days, days.size, days.size))
                 ActivityBars(
                     bars = days.map { day ->
                         ChartBar(day.epochDay, day.plays, day.playedMs) { statsDayLabel((today - day.epochDay).toInt()) }

@@ -751,7 +751,9 @@
     <string name="stats_comparison_first">Tidak ada aktivitas mendengarkan dalam %1$d hari sebelumnya</string>
     <string name="stats_under_minute">&lt; 1 mnt</string>
     <string name="stats_activity">Irama harian Anda</string>
-    <string name="stats_calendar_days">%1$d hari kalender terakhir · waktu mendengarkan</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="other">%1$d hari kalender terakhir · waktu mendengarkan</item>
+    </plurals>
     <string name="stats_today">Hari ini</string>
     <string name="stats_yesterday">Kemarin</string>
     <string name="stats_new_tracks">Baru Anda dengar</string>

@@ -856,7 +856,12 @@
     <string name="stats_comparison_first">Brak odsłuchów w poprzednim okresie %1$d dni</string>
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Twój codzienny rytm</string>
-    <string name="stats_calendar_days">Ostatnie %1$d dni kalendarzowych · czas słuchania</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Ostatni dzień kalendarzowy · czas słuchania</item>
+        <item quantity="few">Ostatnie %1$d dni kalendarzowe · czas słuchania</item>
+        <item quantity="many">Ostatnie %1$d dni kalendarzowych · czas słuchania</item>
+        <item quantity="other">Ostatnie %1$d dni kalendarzowych · czas słuchania</item>
+    </plurals>
     <string name="stats_today">Dzisiaj</string>
     <string name="stats_yesterday">Wczoraj</string>
     <string name="stats_new_tracks">Pierwsze odsłuchy</string>

@@ -858,7 +858,12 @@
     <string name="stats_comparison_first">За попередні %1$d дн. прослуховувань не було</string>
     <string name="stats_under_minute">&lt; 1 хв</string>
     <string name="stats_activity">Ваш щоденний ритм</string>
-    <string name="stats_calendar_days">Останні %1$d календарних дн. · час прослуховування</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Останні %1$d календарних дн. · час прослуховування</item>
+        <item quantity="few">Останні %1$d календарних дн. · час прослуховування</item>
+        <item quantity="many">Останні %1$d календарних дн. · час прослуховування</item>
+        <item quantity="other">Останні %1$d календарних дн. · час прослуховування</item>
+    </plurals>
     <string name="stats_today">Сьогодні</string>
     <string name="stats_yesterday">Учора</string>
     <string name="stats_new_tracks">Перші прослуховування</string>

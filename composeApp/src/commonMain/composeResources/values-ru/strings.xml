@@ -849,7 +849,12 @@
     <string name="stats_comparison_first">За предыдущие %1$d дн. прослушиваний не было</string>
     <string name="stats_under_minute">&lt; 1 мин</string>
     <string name="stats_activity">Ваш ежедневный ритм</string>
-    <string name="stats_calendar_days">Последние %1$d календарных дн. · время прослушивания</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Последние %1$d календарных дн. · время прослушивания</item>
+        <item quantity="few">Последние %1$d календарных дн. · время прослушивания</item>
+        <item quantity="many">Последние %1$d календарных дн. · время прослушивания</item>
+        <item quantity="other">Последние %1$d календарных дн. · время прослушивания</item>
+    </plurals>
     <string name="stats_today">Сегодня</string>
     <string name="stats_yesterday">Вчера</string>
     <string name="stats_new_tracks">Первые прослушивания</string>

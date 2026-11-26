@@ -789,7 +789,10 @@
     <string name="stats_comparison_first">Nenhuma reprodução nos %1$d dias anteriores</string>
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Seu ritmo diário</string>
-    <string name="stats_calendar_days">Últimos %1$d dias do calendário · tempo de reprodução</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Último dia do calendário · tempo de reprodução</item>
+        <item quantity="other">Últimos %1$d dias do calendário · tempo de reprodução</item>
+    </plurals>
     <string name="stats_today">Hoje</string>
     <string name="stats_yesterday">Ontem</string>
     <string name="stats_new_tracks">Primeiras audições</string>
