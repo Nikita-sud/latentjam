@@ -52,6 +52,24 @@ internal fun retainedQueueIndex(
     return preceding.coerceAtMost(remaining - 1)
 }
 
+/** The row playback goes to when its own is taken out of the queue, and whether it goes on playing there. */
+internal data class RowAfterRemoval(val index: Int, val keepsPlaying: Boolean)
+
+/**
+ * Taking the playing row out of the queue behaves like that track ending. With a row after it, that row now
+ * lies in its place and plays. With none, the queue has ended: under repeat-all it starts over at the first row,
+ * and otherwise it stops, resting on the last row that is left. It used to start that row from 0:00 instead, so
+ * swiping away the last track while it played brought the one before it back.
+ *
+ * [survivorsBefore] is how many rows that stay lay before the removed one, which is also where the row after it
+ * now lies; [sizeAfter] is the queue's size once it is gone (at least 1).
+ */
+internal fun rowAfterRemovingCurrent(sizeAfter: Int, survivorsBefore: Int, repeatAll: Boolean): RowAfterRemoval = when {
+    survivorsBefore < sizeAfter -> RowAfterRemoval(survivorsBefore.coerceAtLeast(0), keepsPlaying = true)
+    repeatAll -> RowAfterRemoval(0, keepsPlaying = true)
+    else -> RowAfterRemoval((sizeAfter - 1).coerceAtLeast(0), keepsPlaying = false)
+}
+
 /** Complete launch-resume inputs shared by both platform controllers. */
 internal data class PlaybackResumePlan(
     val liveQueue: List<TrackDescriptor>,
