@@ -658,6 +658,16 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), h.registry.superseded())
         h.scan(track("20"), track("21").copy(durationMs = 303_000))
         assertEquals(listOf(pair("10", "20")), h.registry.superseded())
+        // On another volume too. Once read there, a third copy vetoes as a third registered file; the answer
+        // must not depend on how far the background pass has got.
+        val card = track("21").copy(storageVolume = "1234-5678")
+        val k = bothSeen()
+        k.scan(track("10"), track("20"), card)
+        k.scan(track("20"), card)
+        assertEquals(emptyList(), k.registry.superseded())
+        k.remember()
+        k.scan(track("20"), card)
+        assertEquals(listOf(pair("10", "20")), k.registry.superseded())
     }
 
     @Test fun theSuccessorMustHoldTheEvidenceNow() {

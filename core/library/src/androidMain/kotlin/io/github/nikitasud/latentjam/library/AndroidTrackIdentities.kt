@@ -571,7 +571,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // present or long deleted, vetoes); exactly one current file carries it, that file is the successor's row
         // and holds the evidence at its revision of now, same volume, same format, both lengths known and within
         // the tolerance, no differing recording id, and no current file of unknown evidence that may be a second
-        // copy. And it is a move ([mayFollow]): the successor was first seen after the track that went, and not
+        // copy, on any volume (a relocation asks only its own, as in 0.9.6: a registered third copy vetoes here
+        // wherever it lies, and an unread one must not do less). And it is a move ([mayFollow]): the successor was first seen after the track that went, and not
         // far from the day that track left the library. Or it is a move taken back ([returnedFrom]): the successor
         // is a track that was itself superseded by this one, and came back. Nothing is opened for it: a row not
         // read yet counts as unknown, and the background pass reads it before the next scan.
@@ -602,12 +603,12 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 if (old.source.isEmpty() || old.id in relocated) continue
                 val tagKey = lastReleaseTrack(old)
                 val byTag = tagKey?.let { key ->
-                    successor(old, oldByTag[key], newByTag[key]) {
-                        unreadTags[volume(it)]?.mayHoldACopyOf(old.duration!!, it.durationMs!!) == true
+                    successor(old, oldByTag[key], newByTag[key]) { track ->
+                        unreadTags.values.any { it.mayHoldACopyOf(old.duration!!, track.durationMs!!) }
                     }
                 }
                 val byMark = old.mark?.let { key ->
-                    successor(old, oldByMark[key], newByMark[key]) { unreadMarks[volume(it)]?.mayHoldACopyOf(key.size) == true }
+                    successor(old, oldByMark[key], newByMark[key]) { unreadMarks.values.any { it.mayHoldACopyOf(key.size) } }
                 }
                 // Two kinds of evidence naming two successors name none: also when the id's successor is one the
                 // id alone could not make, below.
