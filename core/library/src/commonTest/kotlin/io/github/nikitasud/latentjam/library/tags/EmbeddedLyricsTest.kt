@@ -279,4 +279,14 @@ class EmbeddedLyricsTest {
             EmbeddedLyrics.read(ThrowingAfterSniffSource(file))
         }
     }
+
+    @Test
+    fun aStampWrittenWithADecimalCommaIsAStamp() {
+        // Tools set to a language that writes 12,34 write the stamps that way; the lines came through unsynced,
+        // each with its raw stamp in front of the words.
+        val lyrics = EmbeddedLyrics.parse("[00:12,34]Hello\n[00:20,5]there <00:21,00>friend")!!
+        assertTrue(lyrics.synced)
+        assertEquals(listOf("Hello", "there friend"), lyrics.lines.map { it.text })
+        assertEquals(listOf(12_340L, 20_500L), lyrics.lines.map { it.timeMs })
+    }
 }

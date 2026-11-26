@@ -204,11 +204,14 @@ public object EmbeddedLyrics {
         return minutes * 60_000L + seconds * 1_000L + fractionMs
     }
 
-    /** `[mm:ss.xx]`, `[mm:ss]`, `[mm:ss:xx]`; minutes may run past 99 in long recordings. */
-    private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
+    /**
+     * `[mm:ss.xx]`, `[mm:ss]`, `[mm:ss:xx]`, and `[mm:ss,xx]` as tools set to a decimal comma write it; minutes may
+     * run past 99 in long recordings.
+     */
+    private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:,](\d{1,3}))?\]""")
 
     /** Enhanced-LRC word timing inside a line. */
-    private val INLINE_STAMP = Regex("""<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>""")
+    private val INLINE_STAMP = Regex("""<\d{1,3}:\d{1,2}(?:[.:,]\d{1,3})?>""")
 
     /** A whole-line ID tag: `[ar:…]`, `[ti:…]`, `[by:@LosslessRobot]`, `[offset:+500]`. */
     private val ID_TAG = Regex("""^\[([A-Za-z#][A-Za-z0-9_#]*):([^\]]*)\]$""")
