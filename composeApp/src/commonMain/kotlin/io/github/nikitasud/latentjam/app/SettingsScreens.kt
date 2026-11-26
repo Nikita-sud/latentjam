@@ -2559,18 +2559,23 @@ private fun DuplicatesSettings(
             // message's whole lifetime, and the next merge must not wait for it.
             var message: String? = null
             try {
-                performDuplicateMerge(
-                    merges = merges,
-                    deleteFiles = delete,
-                    playlists = AppGraph.playlists,
-                    favorites = AppGraph.favorites,
-                    history = AppGraph.history,
-                    onHideTracks = onHideTracks,
-                    onDeleteTracks = onDeleteTracks,
-                    onDataChanged = onDuplicateDataChanged,
-                    onListensMoved = AppGraph::noteHistoryImported,
-                    onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
-                )
+                // To its end, like hiding and restoring: this scope ends when the page is left, and a merge cut
+                // off there had moved the copy's playlist rows, heart and listens to the kept track while the
+                // copy itself stayed in the library, with nothing left of its own and no word about it.
+                runToTheEnd {
+                    performDuplicateMerge(
+                        merges = merges,
+                        deleteFiles = delete,
+                        playlists = AppGraph.playlists,
+                        favorites = AppGraph.favorites,
+                        history = AppGraph.history,
+                        onHideTracks = onHideTracks,
+                        onDeleteTracks = onDeleteTracks,
+                        onDataChanged = onDuplicateDataChanged,
+                        onListensMoved = AppGraph::noteHistoryImported,
+                        onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
+                    )
+                }
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }
                     groups = groups.filterNot { it.key in mergedKeys }
