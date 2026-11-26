@@ -190,9 +190,11 @@ internal fun SearchScreen(
     LaunchedEffect(songs) {
         searchIndex = try {
             withContext(Dispatchers.Default) { SearchIndex.build(songs) }
-        } catch (_: OutOfMemoryError) {
-            // A library too large for this heap: Search stays empty, and the app stays up.
-            null
+        } catch (failure: Throwable) {
+            if (!failure.isOutOfMemory()) throw failure
+            // A library too large for this heap: Search finds nothing, and the app stays up. An index of no
+            // tracks, not none at all, which would read as "still loading" for good.
+            SearchIndex.build(emptyList())
         }
     }
     // Per-track play aggregates for affinity ordering; reloaded whenever the log gains an event.
@@ -1213,7 +1215,7 @@ private class SearchIndex private constructor(
         fun build(songs: List<TrackDescriptor>): SearchIndex {
             // An album's name is on every one of its tracks, an artist's on all of theirs, a genre's on
             // thousands: each was normalised and split anew for every track, and every track kept its own
-            // copy. Read once and shared, the index of a large library is a third of what it was.
+            // copy. Each distinct value is read once and shared between the tracks that carry it.
             val read = HashMap<String, Read>()
             fun read(value: String?): Read? = value?.let { raw ->
                 read.getOrPut(raw) {
