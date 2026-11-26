@@ -4839,12 +4839,16 @@ private fun AppShell(
                 onClearListeningHistory = {
                     // First, so the track playing now is not written into the emptied log when it ends.
                     AppGraph.forgetListeningSession()
-                    AppGraph.history.clear()
-                    AppGraph.smartImpressionLog?.clear()
-                    AppGraph.forgetSmartPresses()
-                    AppGraph.forgetFavoriteTimes()
-                    // What For You showed on which day is drawn from the listening: it goes with it.
-                    AppGraph.forYouImpressions.clear()
+                    // Every store is emptied whatever became of the one before it, and the screens are told
+                    // below either way: only then is the first failure the answer.
+                    val failure = firstFailureOf(
+                        { AppGraph.history.clear() },
+                        { AppGraph.smartImpressionLog?.clear() },
+                        { AppGraph.forgetSmartPresses() },
+                        { AppGraph.forgetFavoriteTimes() },
+                        // What For You showed on which day is drawn from the listening: it goes with it.
+                        { AppGraph.forYouImpressions.clear() },
+                    )
                     forYouPage.forYouCardsShown = emptySet()
                     forYouPage.forYou = ForYouPage()
                     forYouPage.builtWorlds = null
@@ -4854,6 +4858,7 @@ private fun AppShell(
                     // Emptied log, same problem: the caches keyed on history must not survive it.
                     replacedHistoryEpoch += 1
                     refreshPlaylistsWithFeedback()
+                    failure?.let { throw it }
                 },
                 onClearRecentSearches = {
                     AppGraph.recentSearches.clear()

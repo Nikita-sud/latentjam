@@ -106,8 +106,9 @@ internal class FileSmartLogStore internal constructor(private val pathOf: () -> 
     }
 
     override suspend fun clear(): Unit = withContext(Dispatchers.Default) {
-        remove(path())
-        Unit
+        val file = path()
+        // Not there is cleared; there and not removed is not, and whoever asked must hear so.
+        check(remove(file) == 0 || platform.posix.access(file, platform.posix.F_OK) != 0) { "Could not delete the SMART log" }
     }
 
     private fun sizeOf(p: String): Long {

@@ -32,3 +32,22 @@ internal suspend fun SnackbarHostState.showAfterBusy(
     }
     if (message != null) showSnackbar(message)
 }
+
+/**
+ * Runs every one of [steps], whatever the ones before it did, and returns the first failure, if any. For an action
+ * made of several clearings ("Clear listening history" empties five stores): stopped at the first that failed, the
+ * rest were not emptied, and the screens were not told to read again what had been emptied.
+ */
+internal suspend fun firstFailureOf(vararg steps: suspend () -> Unit): Throwable? {
+    var first: Throwable? = null
+    for (step in steps) {
+        try {
+            step()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (first == null) first = failure
+        }
+    }
+    return first
+}
