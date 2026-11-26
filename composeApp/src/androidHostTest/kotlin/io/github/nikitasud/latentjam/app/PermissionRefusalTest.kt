@@ -21,5 +21,9 @@ internal class PermissionRefusalTest {
         assertTrue(refusedForGood(rationaleBefore = false, rationaleAfter = false, answeredAfterMs = 40))
         // The Activity was recreated under the dialog and nothing is known of the request: not for good.
         assertFalse(refusedForGood(rationaleBefore = false, rationaleAfter = false, answeredAfterMs = 9_000_000))
+        // A second answer of that kind in a row offers the settings: a system slow to refuse must not leave a
+        // button that does nothing.
+        assertTrue(refusedForGood(rationaleBefore = false, rationaleAfter = false, answeredAfterMs = 900, unexplainedBefore = 1))
+        assertFalse(refusedForGood(rationaleBefore = false, rationaleAfter = true, answeredAfterMs = 900, unexplainedBefore = 1))
     }
 }
