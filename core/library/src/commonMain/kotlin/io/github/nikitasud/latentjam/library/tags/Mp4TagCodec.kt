@@ -70,7 +70,14 @@ internal object Mp4TagCodec : TagCodec {
 
     override fun recognizes(head: ByteArray): Boolean = head.size >= 8 && Mp4Boxes.typeOf(head, 4) == "ftyp"
 
-    private fun parse(source: RandomAccessSource): Parsed {
+    /**
+     * The file's `moov` as a tree. For an edit it must reproduce its own bytes exactly, and a file whose tree
+     * does not is refused. [forReading] asks only that the tree can be read: the shapes that do not write back
+     * byte for byte (a size of 64 bits or of 0, QuickTime's terminator in `udta`) hold lyrics, a cover and ids
+     * like any other file, and a reader that changes nothing has no reason to be kept out by a check that
+     * protects a write.
+     */
+    private fun parse(source: RandomAccessSource, forReading: Boolean = false): Parsed {
         val atoms = Mp4Boxes.topLevel(source) ?: return Parsed.Bad(TagRefusal.MP4_MALFORMED_ATOMS)
         if (atoms.any { it.type == "moof" || it.type == "mfra" || it.type == "sidx" }) {
             return Parsed.Bad(TagRefusal.MP4_FRAGMENTED)
@@ -82,11 +89,11 @@ internal object Mp4TagCodec : TagCodec {
         val atom = moovs[0]
         if (atom.size > MAX_MOOV) return Parsed.Bad(TagRefusal.MP4_TAGS_TOO_LARGE)
         val bytes = source.read(atom.offset, atom.size.toInt()) ?: return Parsed.Bad(TagRefusal.TRUNCATED)
-        val tree = Mp4Boxes.parse(bytes) ?: return Parsed.Bad(TagRefusal.MP4_MALFORMED_ATOMS)
+        val tree = Mp4Boxes.parse(bytes, forReading) ?: return Parsed.Bad(TagRefusal.MP4_MALFORMED_ATOMS)
         // Only a tree that reproduces its own bytes exactly is safe to edit and write back. Compared as
         // it is written, never serialized whole: with a cover in it that copy, and the buffer growing
         // under it, took three more times the atom's size.
-        if (!SameBytes(bytes).also(tree::write).matched) return Parsed.Bad(TagRefusal.MP4_MALFORMED_ATOMS)
+        if (!forReading && !SameBytes(bytes).also(tree::write).matched) return Parsed.Bad(TagRefusal.MP4_MALFORMED_ATOMS)
         val boxes = Mp4Boxes.walk(tree).toList()
         for (stsd in boxes.filter { it.type == "stsd" }) {
             // Entries that do not add up could hide the one that marks the file protected.
@@ -183,7 +190,7 @@ internal object Mp4TagCodec : TagCodec {
 
     /** Read-only evidence; never changes the codec's writable fields or verification snapshot. */
     internal fun identityComments(source: RandomAccessSource): List<Pair<String, String>>? {
-        val parsed = parse(source) as? Parsed.Ok ?: return null
+        val parsed = parse(source, forReading = true) as? Parsed.Ok ?: return null
         return findTags(parsed.layout.moov)?.ilst?.children.orEmpty().flatMap { item ->
             val mean = item.child("mean")?.payload?.takeIf { it.size >= 4 }
                 ?.let { it.decodeToString(4, it.size) }
@@ -270,8 +277,14 @@ internal object Mp4TagCodec : TagCodec {
         )
     }
 
+    /** The lyrics alone, for a reader that changes nothing; null when the file has none or cannot be read. */
+    internal fun readLyrics(source: RandomAccessSource): String? {
+        val layout = (parse(source, forReading = true) as? Parsed.Ok)?.layout ?: return null
+        return text(findTags(layout.moov)?.ilst?.children.orEmpty(), "\u00A9lyr")?.trim()?.ifEmpty { null }
+    }
+
     override fun readCover(source: RandomAccessSource): CoverPicture? {
-        val layout = (parse(source) as? Parsed.Ok)?.layout ?: return null
+        val layout = (parse(source, forReading = true) as? Parsed.Ok)?.layout ?: return null
         val items = findTags(layout.moov)?.ilst?.children.orEmpty()
         // The first box read() would show as the cover; a stub box is no picture, so none is returned.
         return coverImages(items).firstOrNull()?.let(::coverPicture)

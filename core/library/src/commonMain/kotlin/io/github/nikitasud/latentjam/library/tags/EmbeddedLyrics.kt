@@ -47,7 +47,7 @@ public object EmbeddedLyrics {
     public fun read(source: RandomAccessSource): Lyrics? {
         val head = source.read(0, 8)
         if (head != null && Mp4TagCodec.recognizes(head)) {
-            return Mp4TagCodec.read(source).lyrics?.let(::parse)
+            return Mp4TagCodec.readLyrics(source)?.let(::parse)
         }
         return readSequential(SequentialSource(source))
     }
