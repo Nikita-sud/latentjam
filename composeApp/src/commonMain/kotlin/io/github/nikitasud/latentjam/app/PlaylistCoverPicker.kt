@@ -58,6 +58,8 @@ internal fun orphanPlaylistCovers(
  * that fails throws here, so nothing is removed against a list that is not the store's.
  */
 internal suspend fun sweepOrphanPlaylistCovers(playlists: Playlists, nowMs: Long) {
+    // A playlist this version cannot read may name any of the covers: nothing is nobody's while there is one.
+    if (playlists.holdsUnreadPlaylists()) return
     val referenced = playlists.all().mapNotNullTo(HashSet()) { it.customArtworkRef }
     orphanPlaylistCovers(storedPlaylistCovers(), referenced, nowMs).forEach { deletePlaylistCover(it) }
 }

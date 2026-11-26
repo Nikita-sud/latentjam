@@ -135,6 +135,40 @@ internal class Mp4AlbumProbeTest {
     }
 
     @Test
+    fun aFileTheEditorRefusesStillGivesItsLyricsAndIds() {
+        // QuickTime ends `udta` with four zero bytes, and writes sizes of 64 bits and of 0. Such a tree does not
+        // write back byte for byte, so it is not edited; but the check that protects a write also kept every
+        // reader out: no lyrics, no cover, no MusicBrainz ids from a file whose album was read all the same.
+        val freeform = box(
+            "----",
+            box("mean", ByteArray(4), "com.apple.iTunes".encodeToByteArray()),
+            box("name", ByteArray(4), "MusicBrainz Track Id".encodeToByteArray()),
+            data("402be970-8836-49cf-8ae6-94855c9cc646"),
+        )
+        val ilst = box("ilst", box("\u00A9lyr", data("First line\nSecond line")), freeform)
+        val meta = box("meta", ByteArray(4), hdlr, ilst)
+        val shapes = mapOf(
+            "the udta terminator" to box("moov", box("mvhd", ByteArray(100)), box("udta", meta, ByteArray(4))),
+            "a 64-bit size" to box("moov", largeBox("mvhd", ByteArray(100)), box("udta", meta)),
+            "a last box sized 0" to box("moov", box("mvhd", ByteArray(100)), box("udta", meta), byteArrayOf(0, 0, 0, 0) + "free".encodeToByteArray()),
+        )
+        for ((shape, moov) in shapes) {
+            val file = ftyp + moov
+            assertEquals("First line\nSecond line", EmbeddedLyrics.read(ByteArraySource(file))?.text, shape)
+            assertEquals(
+                listOf("MusicBrainz Track Id" to "402be970-8836-49cf-8ae6-94855c9cc646"),
+                Mp4TagCodec.identityComments(ByteArraySource(file)),
+                shape,
+            )
+            // The editor still stays away from it.
+            assertEquals(TagRefusal.MP4_MALFORMED_ATOMS, Mp4TagCodec.read(ByteArraySource(file)).refusal, shape)
+        }
+        // Bytes after the last box that are not that terminator are a broken file, for readers too.
+        val broken = ftyp + box("moov", box("mvhd", ByteArray(100)), box("udta", meta, byteArrayOf(0, 0, 1, 0)))
+        assertEquals(null, EmbeddedLyrics.read(ByteArraySource(broken)))
+    }
+
+    @Test
     fun theFirstNonBlankDataAndEveryMetaAreConsulted() {
         val twoData = file(box("\u00A9alb", data("First"), data("Second")))
         assertEquals("First", Mp4AlbumProbe.read(ByteArraySource(twoData))?.album)

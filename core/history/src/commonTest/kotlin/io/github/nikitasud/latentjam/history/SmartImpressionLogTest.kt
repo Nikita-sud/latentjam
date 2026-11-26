@@ -8,6 +8,7 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -246,5 +247,15 @@ class SmartOutcomeTrackerTest {
         val t = SmartOutcomeTracker(maxRows = 10)
         t.onPlan((1..40).map { row("t$it", it) }, 0)
         assertEquals(10, t.openRows)
+    }
+
+    @Test
+    fun aLogThatCouldNotBeClearedSaysSo() = runTest {
+        // "Clear listening history" reported success while this log, which holds what was offered, played and
+        // skipped, stayed on the device.
+        val store = object : SmartLogStore by MemorySmartLogStore() {
+            override suspend fun clear() = error("the file is still there")
+        }
+        assertFailsWith<IllegalStateException> { SmartImpressionLog(store).clear() }
     }
 }

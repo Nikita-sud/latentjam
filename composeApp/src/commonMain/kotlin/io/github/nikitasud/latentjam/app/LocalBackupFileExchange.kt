@@ -130,13 +130,13 @@ internal expect fun rememberLocalBackupFileExchange(
 ): LocalBackupFileExchange
 
 internal fun normalizedBackupFileName(suggestedName: String): String {
-    val safe = suggestedName
-        .trim()
-        .replace('/', '-')
-        .replace('\\', '-')
-        .take(120)
-        .ifEmpty { "latentjam-backup" }
     // A caller-supplied extension (an .m3u8 playlist, say) is respected; only extensionless
-    // names — the backup flow's own "latentjam-backup-<millis>" — get the backup extension.
-    return if ('.' in safe) safe else "$safe.$LOCAL_BACKUP_FILE_EXTENSION"
+    // names — the backup flow's own "latentjam-backup-<millis>" — get the backup extension. The
+    // extension is set aside before the name is cut to length, and put back after: cut with it, a
+    // long playlist name lost it, in whole or in part.
+    val name = suggestedName.trim()
+    val dot = name.lastIndexOf('.')
+    val extension = name.substring(dot + 1).takeIf { dot > 0 && it.length in 1..8 && it.all(Char::isLetterOrDigit) }
+    val stem = fileNameStem(if (extension != null) name.substring(0, dot) else name).ifEmpty { "latentjam-backup" }
+    return "$stem.${extension ?: LOCAL_BACKUP_FILE_EXTENSION}"
 }

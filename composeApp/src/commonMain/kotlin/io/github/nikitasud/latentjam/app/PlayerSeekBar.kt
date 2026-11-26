@@ -105,6 +105,7 @@ internal fun PlayerSeekBar(
     var showRemaining by remember { mutableStateOf(false) }
     var bandWidth by remember { mutableIntStateOf(0) }
     val shownMs = (overrideMs ?: positionMs).coerceIn(0L, duration)
+    val elapsedMs = elapsedLabelMs(positionMs, overrideMs, durationMs)
     LaunchedEffect(overrideMs, scrubbing) {
         val held = overrideMs ?: return@LaunchedEffect
         if (scrubbing) return@LaunchedEffect
@@ -284,13 +285,13 @@ internal fun PlayerSeekBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = formatDuration(shownMs),
+                    text = formatDuration(elapsedMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = if (showRemaining) {
-                        "−" + formatDuration(duration - shownMs)
+                        "−" + formatDuration((duration - elapsedMs).coerceAtLeast(0L))
                     } else {
                         formatDuration(durationMs)
                     },
@@ -388,3 +389,13 @@ private val BUBBLE_GAP: Dp = 8.dp
 private val LYRIC_MAX_WIDTH: Dp = 230.dp
 private const val REMAINING_ALPHA = 0.22f
 private const val SEEK_SETTLE_MS = 700L
+
+
+/**
+ * The time the elapsed label shows. The handle cannot leave the bar, so its place is held within the length the
+ * track claims; the label is a clock, and a clock held there stood at "0:00" for a whole track whose length nobody
+ * knows, and froze at the claimed end of one that plays on past it. While the finger holds the handle ([heldMs])
+ * the label says where it is.
+ */
+internal fun elapsedLabelMs(positionMs: Long, heldMs: Long?, durationMs: Long): Long =
+    heldMs?.coerceIn(0L, durationMs.coerceAtLeast(1L)) ?: positionMs.coerceAtLeast(0L)

@@ -3549,7 +3549,8 @@ private fun PrivacySettings(
             changingHistory = true
             try {
                 if (persist { settings.setSaveListeningHistory(enabled) } && deleteExisting) {
-                    if (clear { runToTheEnd(onClearListeningHistory) }) listens = 0
+                    // After a clearing that failed in part the log may be empty all the same: the count is read.
+                    listens = if (clear { runToTheEnd(onClearListeningHistory) }) 0 else history.statsOrNone().values.sumOf { it.plays }
                 }
             } finally {
                 changingHistory = false
@@ -3574,7 +3575,7 @@ private fun PrivacySettings(
         scope.launch {
             clearingHistory = true
             try {
-                if (clear { runToTheEnd(onClearListeningHistory) }) listens = 0
+                listens = if (clear { runToTheEnd(onClearListeningHistory) }) 0 else history.statsOrNone().values.sumOf { it.plays }
             } finally {
                 clearingHistory = false
             }

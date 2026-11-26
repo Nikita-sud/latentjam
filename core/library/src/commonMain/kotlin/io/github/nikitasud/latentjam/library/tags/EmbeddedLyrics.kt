@@ -47,7 +47,7 @@ public object EmbeddedLyrics {
     public fun read(source: RandomAccessSource): Lyrics? {
         val head = source.read(0, 8)
         if (head != null && Mp4TagCodec.recognizes(head)) {
-            return Mp4TagCodec.read(source).lyrics?.let(::parse)
+            return Mp4TagCodec.readLyrics(source)?.let(::parse)
         }
         return readSequential(SequentialSource(source))
     }
@@ -204,11 +204,14 @@ public object EmbeddedLyrics {
         return minutes * 60_000L + seconds * 1_000L + fractionMs
     }
 
-    /** `[mm:ss.xx]`, `[mm:ss]`, `[mm:ss:xx]`; minutes may run past 99 in long recordings. */
-    private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
+    /**
+     * `[mm:ss.xx]`, `[mm:ss]`, `[mm:ss:xx]`, and `[mm:ss,xx]` as tools set to a decimal comma write it; minutes may
+     * run past 99 in long recordings.
+     */
+    private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:,](\d{1,3}))?\]""")
 
     /** Enhanced-LRC word timing inside a line. */
-    private val INLINE_STAMP = Regex("""<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>""")
+    private val INLINE_STAMP = Regex("""<\d{1,3}:\d{1,2}(?:[.:,]\d{1,3})?>""")
 
     /** A whole-line ID tag: `[ar:…]`, `[ti:…]`, `[by:@LosslessRobot]`, `[offset:+500]`. */
     private val ID_TAG = Regex("""^\[([A-Za-z#][A-Za-z0-9_#]*):([^\]]*)\]$""")

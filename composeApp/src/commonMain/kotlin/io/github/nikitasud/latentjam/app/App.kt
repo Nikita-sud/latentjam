@@ -528,7 +528,7 @@ private fun AppShell(
             infoTargetId = id.value
         }
         var showNowPlaying by rememberSaveable { mutableStateOf(false) }
-        var showSearch by remember { mutableStateOf(false) }
+        var showSearch by rememberSaveable { mutableStateOf(false) }
         var selectedCollection by remember { mutableStateOf<CollectionSelection?>(null) }
         val openPageRefresh = remember { Mutex() }
         var collectionRevision by remember { mutableLongStateOf(0L) }
@@ -1784,7 +1784,7 @@ private fun AppShell(
                 playlistsState.playlists = playlistsState.playlists.map { stored ->
                     if (stored.id == playlistId) change.appliedTo(stored) else stored
                 }
-                val result = snackbar.showSnackbar(
+                val result = snackbar.showUndo(
                     message = getString(
                         Res.string.snack_playlist_track_removed,
                         bidiWrap(title, layoutDirection),
@@ -2079,7 +2079,7 @@ private fun AppShell(
         ) {
             scope.launch {
                 if (!applySmartExclusion(change)) return@launch
-                val result = snackbar.showSnackbar(
+                val result = snackbar.showUndo(
                     message = getString(successMessage),
                     actionLabel = getString(Res.string.action_undo),
                     withDismissAction = true,
@@ -2340,7 +2340,7 @@ private fun AppShell(
                                         }
                                     }
                                     refreshPlaylistStatsBestEffort()
-                                    val result = snackbar.showSnackbar(
+                                    val result = snackbar.showUndo(
                                         message = getString(
                                             Res.string.snack_playlist_track_removed,
                                             bidiWrap(playlist.title, layoutDirection),
@@ -2450,8 +2450,10 @@ private fun AppShell(
                                     targetState = SelectionBarPresentation(
                                         selecting = selectionMode && selectedCollection == null,
                                         count = selectedTrackIds.size,
-                                        allSelected =
-                                            selectedTrackIds.size == catalog?.songs?.size,
+                                        allSelected = selectionMode && allSelected(
+                                            selectedTrackIds,
+                                            RootSelectAll.tracks(selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
+                                        ),
                                         commands = selectionCommands,
                                     ),
                                     contentKey = { it.selecting },
@@ -2474,14 +2476,10 @@ private fun AppShell(
                                         commands = bar.commands,
                                         onClose = { updateTrackSelection(emptySet()) },
                                         onToggleAll = {
-                                            updateTrackSelection(if (
-                                                selectedTrackIds.size == catalog?.songs?.size
-                                            ) {
-                                                emptySet()
-                                            } else {
-                                                catalog?.songs.orEmpty()
-                                                    .mapTo(LinkedHashSet()) { it.id }
-                                            })
+                                            updateTrackSelection(toggledAll(
+                                                selectedTrackIds,
+                                                RootSelectAll.tracks(selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
+                                            ))
                                         },
                                     )
                                 } else {
@@ -2773,7 +2771,7 @@ private fun AppShell(
                                             onPlayUnheardRegion = { region ->
                                                 mapPage.mapRegions.getOrNull(region)?.let { world ->
                                                     scope.launch {
-                                                        val stats = AppGraph.history.stats()
+                                                        val stats = AppGraph.history.statsOrNone()
                                                         val unheard = world.tracks
                                                             .mapNotNull { tracksById[it.id] }
                                                             .filter { (stats[it.id]?.plays ?: 0) == 0 }
@@ -2851,6 +2849,7 @@ private fun AppShell(
                                                 }
                                             },
                                             tracksOf = ::tracksOf,
+                                            tracksKey = tracksById,
                                             contentPadding = listPadding,
                                             // Building a selection resolves a track count, and a
                                             // count is a plural — so it happens in a coroutine
@@ -2963,7 +2962,9 @@ private fun AppShell(
                                                     disablePlaylistShortcut(playlist.id, deletedMessage)
                                                     // One tap deletes, with no question asked first, so the
                                                     // notice carries the way back. The playlist's own cover
-                                                    // is kept until that way is closed.
+                                                    // is kept until that way is closed. Not showUndo: this
+                                                    // way back must not close because another edit followed,
+                                                    // and its Undo stays valid whatever was done since.
                                                     var restored = false
                                                     try {
                                                         val result = snackbar.showSnackbar(
@@ -4030,7 +4031,7 @@ private fun AppShell(
                                 }
                             }
                             refreshPlaylistStatsBestEffort()
-                            val result = snackbar.showSnackbar(
+                            val result = snackbar.showUndo(
                                 message = getString(
                                     Res.string.snack_playlist_track_removed,
                                     bidiWrap(request.sourcePlaylistTitle.orEmpty(), layoutDirection),
@@ -4177,7 +4178,7 @@ private fun AppShell(
                             } else {
                                 null
                             }
-                        val result = snackbar.showSnackbar(
+                        val result = snackbar.showUndo(
                             message = getString(Res.string.snack_removed_from_latentjam),
                             actionLabel = getString(Res.string.action_undo),
                             withDismissAction = true,
@@ -4283,7 +4284,7 @@ private fun AppShell(
                             } else {
                                 null
                             }
-                        val result = snackbar.showSnackbar(
+                        val result = snackbar.showUndo(
                             message = getString(Res.string.snack_removed_from_latentjam),
                             actionLabel = getString(Res.string.action_undo),
                             withDismissAction = true,
@@ -4378,7 +4379,7 @@ private fun AppShell(
                     if (sheets.playlistMutationInProgress) return@AddToPlaylistSheet
                     val selectedBefore = selectedTrackIds
                     val sourceCollectionRevision = collectionRevision
-                    updateTrackSelection(emptySet())
+                    updateTrackSelection(selectionAfterAdding(selectedTrackIds, selection.map(TrackDescriptor::id)))
                     val commandSelectionRevision = selectionRevision
                     sheets.playlistMutationInProgress = true
                     sheets.playlistMutationFailed = false
@@ -4452,7 +4453,7 @@ private fun AppShell(
                     if (sheets.playlistMutationInProgress) return@PlaylistNameDialog
                     val selectedBefore = selectedTrackIds
                     val sourceCollectionRevision = collectionRevision
-                    updateTrackSelection(emptySet())
+                    updateTrackSelection(selectionAfterAdding(selectedTrackIds, tracksToSeed.map(::TrackId)))
                     val commandSelectionRevision = selectionRevision
                     sheets.playlistMutationInProgress = true
                     sheets.playlistMutationFailed = false
@@ -4746,12 +4747,16 @@ private fun AppShell(
                 onClearListeningHistory = {
                     // First, so the track playing now is not written into the emptied log when it ends.
                     AppGraph.forgetListeningSession()
-                    AppGraph.history.clear()
-                    AppGraph.smartImpressionLog?.clear()
-                    AppGraph.forgetSmartPresses()
-                    AppGraph.forgetFavoriteTimes()
-                    // What For You showed on which day is drawn from the listening: it goes with it.
-                    AppGraph.forYouImpressions.clear()
+                    // Every store is emptied whatever became of the one before it, and the screens are told
+                    // below either way: only then is the first failure the answer.
+                    val failure = firstFailureOf(
+                        { AppGraph.history.clear() },
+                        { AppGraph.smartImpressionLog?.clear() },
+                        { AppGraph.forgetSmartPresses() },
+                        { AppGraph.forgetFavoriteTimes() },
+                        // What For You showed on which day is drawn from the listening: it goes with it.
+                        { AppGraph.forYouImpressions.clear() },
+                    )
                     forYouPage.forYouCardsShown = emptySet()
                     forYouPage.forYou = ForYouPage()
                     forYouPage.builtWorlds = null
@@ -4761,6 +4766,7 @@ private fun AppShell(
                     // Emptied log, same problem: the caches keyed on history must not survive it.
                     replacedHistoryEpoch += 1
                     refreshPlaylistsWithFeedback()
+                    failure?.let { throw it }
                 },
                 onClearRecentSearches = {
                     AppGraph.recentSearches.clear()

@@ -745,7 +745,9 @@
     <string name="stats_comparison_first">その前の%1$d日間は再生がありません</string>
     <string name="stats_under_minute">1分未満</string>
     <string name="stats_activity">毎日のリズム</string>
-    <string name="stats_calendar_days">直近%1$d日間（暦日）・再生時間</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="other">直近%1$d日間（暦日）・再生時間</item>
+    </plurals>
     <string name="stats_today">今日</string>
     <string name="stats_yesterday">昨日</string>
     <string name="stats_new_tracks">初めて聴いた曲</string>

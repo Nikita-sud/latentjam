@@ -127,6 +127,12 @@ internal fun PlaylistsTabContent(
     autoPlaylists: List<AutoPlaylist>,
     playlists: List<Playlist>,
     tracksOf: (Playlist) -> List<TrackDescriptor>,
+    /**
+     * What [tracksOf] resolves against (the library's tracks by id): a playlist's tracks are looked up again only
+     * when this or the playlist changes. Without it they were looked up for every row at every recomposition,
+     * which a track change's colour fade makes of every frame.
+     */
+    tracksKey: Any? = null,
     contentPadding: PaddingValues,
     onOpenAuto: (AutoPlaylist) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -163,12 +169,13 @@ internal fun PlaylistsTabContent(
     val reduceMotion = rememberReduceMotion()
     val featuredPlaylists = remember(autoPlaylists) { featuredAutoPlaylists(autoPlaylists) }
     val orderIdentity = remember(playlists) { playlists.map { it.id } }
+    val resolveTracks by rememberUpdatedState(tracksOf)
     @Composable fun UserPlaylistRow(index: Int, preview: Boolean = false) {
         val playlist = playlists[index]
         PlaylistRow(
             playlist = playlist,
             artworkModifier = if (preview) Modifier else artworkModifier("playlist:${playlist.id}"),
-            tracks = tracksOf(playlist),
+            tracks = if (tracksKey == null) tracksOf(playlist) else remember(playlist.trackIds, tracksKey) { resolveTracks(playlist) },
             onClick = { onOpenPlaylist(playlist) },
             onRename = { onRename(playlist) },
             onChangeCover = { onChangeCover(playlist) },
@@ -558,7 +565,7 @@ internal fun PlaylistNameDialog(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val submit = {
-        if (name.isNotBlank() && !busy) {
+        if (hasVisibleText(name) && !busy) {
             focus.clearFocus()
             keyboard?.hide()
             onConfirm(name.trim())
@@ -605,7 +612,7 @@ internal fun PlaylistNameDialog(
                     confirmLabel = confirmLabel,
                     onCancel = onDismiss,
                     onConfirm = submit,
-                    confirmEnabled = name.isNotBlank(),
+                    confirmEnabled = hasVisibleText(name),
                     busy = busy,
                 )
             }

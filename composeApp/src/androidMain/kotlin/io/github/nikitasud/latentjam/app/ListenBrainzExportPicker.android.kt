@@ -21,7 +21,10 @@ internal actual fun rememberListenBrainzExportPicker(
 ): () -> Unit {
     val resolver = LocalContext.current.applicationContext.contentResolver
     val current by rememberUpdatedState(onResult)
+    // One picker at a time: a double tap opened two, and the second import ran over the first.
+    val open = remember { booleanArrayOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        open[0] = false
         current(
             if (uri == null) {
                 LocalBackupFileResult.Cancelled
@@ -32,9 +35,11 @@ internal actual fun rememberListenBrainzExportPicker(
     }
     return remember(launcher) {
         {
-            try {
+            if (!open[0]) try {
+                open[0] = true
                 launcher.launch(LISTENBRAINZ_EXPORT_MIME_TYPES)
             } catch (failure: Exception) {
+                open[0] = false
                 current(LocalBackupFileResult.Failure(failure.message ?: "Could not open document picker"))
             }
         }

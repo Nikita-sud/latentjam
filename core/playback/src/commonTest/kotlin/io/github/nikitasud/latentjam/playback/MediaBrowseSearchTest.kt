@@ -70,6 +70,40 @@ internal class MediaBrowseSearchTest {
         assertEquals(emptyList(), rankMediaSearch(library, "Abbey Road David Bowie").map { it.id.value })
     }
 
+    @Test
+    fun aSpokenOrPlainlyTypedNameFindsOneWrittenWithAccentsAnotherAlphabetOrAHyphen() {
+        // The in-app search folds both sides; the car and the voice assistant compared lower-cased text only, so
+        // "bjork" found nothing in a library that has Björk.
+        val bjork = track("1", title = "Jóga", artist = "Björk")
+        val mo = track("2", title = "Final Song", artist = "MØ")
+        val kino = track("3", title = "Группа крови", artist = "Кино")
+        val swift = track("4", title = "Anti-Hero", artist = "Taylor Swift")
+        val acdc = track("5", title = "Thunderstruck", artist = "AC/DC")
+        val all = listOf(bjork, mo, kino, swift, acdc)
+        assertEquals(listOf(bjork), rankMediaSearch(all, "bjork"))
+        assertEquals(listOf(bjork), rankMediaSearch(all, "Björk"))
+        assertEquals(listOf(bjork), rankMediaSearch(all, "joga"))
+        assertEquals(listOf(mo), rankMediaSearch(all, "mo"))
+        assertEquals(listOf(kino), rankMediaSearch(all, "kino"))
+        assertEquals(listOf(kino), rankMediaSearch(all, "кино"))
+        assertEquals(listOf(swift), rankMediaSearch(all, "anti hero"))
+        assertEquals(listOf(swift), rankMediaSearch(all, "Anti-Hero"))
+        assertEquals(listOf(acdc), rankMediaSearch(all, "ac dc"))
+        assertEquals(listOf(acdc), rankMediaSearch(all, "AC/DC"))
+        assertEquals(listOf(swift), rankMediaSearch(all, "anti hero taylor swift"))
+    }
+
+    @Test
+    fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
+        val band = track("1", title = "Myth Takes", artist = "!!!")
+        val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")
+        val other = track("3", title = "Hello", artist = "Adele")
+        val all = listOf(band, plus, other)
+        assertEquals(listOf(band), rankMediaSearch(all, "!!!"))
+        assertEquals(listOf(plus), rankMediaSearch(all, "+"))
+        assertEquals(emptyList(), rankMediaSearch(all, "   "))
+    }
+
     private fun track(
         id: String,
         title: String,

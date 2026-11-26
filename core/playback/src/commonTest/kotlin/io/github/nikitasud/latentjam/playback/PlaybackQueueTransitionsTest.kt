@@ -796,4 +796,17 @@ internal class PlaybackQueueTransitionsTest {
         assertEquals(emptyList(), smartFutureRowsToDrop(rows, keepThrough = 4) { false })
         assertEquals(emptyList(), smartFutureRowsToDrop(emptyList(), keepThrough = -1) { false })
     }
+
+    @Test
+    fun removingThePlayingRowBehavesLikeItsTrackEnding() {
+        // [A, B, C] with B playing, B removed: C lies in its place and plays.
+        assertEquals(RowAfterRemoval(1, keepsPlaying = true), rowAfterRemovingCurrent(sizeAfter = 2, survivorsBefore = 1, repeatAll = false))
+        // C playing, C removed: nothing is after it. The queue has ended; it rests on B and does not start it.
+        assertEquals(RowAfterRemoval(1, keepsPlaying = false), rowAfterRemovingCurrent(sizeAfter = 2, survivorsBefore = 2, repeatAll = false))
+        // Under repeat-all the end leads to the first row.
+        assertEquals(RowAfterRemoval(0, keepsPlaying = true), rowAfterRemovingCurrent(sizeAfter = 2, survivorsBefore = 2, repeatAll = true))
+        // The first of three, and the only other row left.
+        assertEquals(RowAfterRemoval(0, keepsPlaying = true), rowAfterRemovingCurrent(sizeAfter = 2, survivorsBefore = 0, repeatAll = false))
+        assertEquals(RowAfterRemoval(0, keepsPlaying = false), rowAfterRemovingCurrent(sizeAfter = 1, survivorsBefore = 1, repeatAll = false))
+    }
 }

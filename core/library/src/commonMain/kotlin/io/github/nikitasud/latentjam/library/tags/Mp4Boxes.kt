@@ -104,9 +104,15 @@ internal object Mp4Boxes {
         return atoms
     }
 
-    /** One complete box as a tree, or null when any size does not add up. */
-    fun parse(bytes: ByteArray): Mp4Box? {
-        val (box, end) = parseAt(bytes, 0, bytes.size, parentType = "") ?: return null
+    /**
+     * One complete box as a tree, or null when any size does not add up.
+     *
+     * [forReading] also takes the one thing QuickTime writes that is no box: the zero bytes it ends a container
+     * with (`udta`, by four of them). The tree then no longer says what bytes it came from, so it is for reading
+     * tags only; a tree that is to be edited and written back is parsed without.
+     */
+    fun parse(bytes: ByteArray, forReading: Boolean = false): Mp4Box? {
+        val (box, end) = parseAt(bytes, 0, bytes.size, parentType = "", forReading = forReading) ?: return null
         return box.takeIf { end == bytes.size }
     }
 
@@ -115,7 +121,14 @@ internal object Mp4Boxes {
         box.children?.forEach { yieldAll(walk(it)) }
     }
 
-    private fun parseAt(bytes: ByteArray, offset: Int, end: Int, parentType: String, depth: Int = 0): Pair<Mp4Box, Int>? {
+    private fun parseAt(
+        bytes: ByteArray,
+        offset: Int,
+        end: Int,
+        parentType: String,
+        depth: Int = 0,
+        forReading: Boolean = false,
+    ): Pair<Mp4Box, Int>? {
         if (depth > MAX_DEPTH) return null
         if (offset + 8 > end) return null
         val size32 = be32(bytes, offset)
@@ -146,7 +159,9 @@ internal object Mp4Boxes {
         val children = ArrayList<Mp4Box>()
         var p = childStart
         while (p < boxEnd) {
-            val (child, next) = parseAt(bytes, p, boxEnd, type, depth + 1) ?: return null
+            // Fewer bytes left than a header has, all of them zero: the container's terminator.
+            if (forReading && boxEnd - p < 8 && (p until boxEnd).all { bytes[it] == 0.toByte() }) break
+            val (child, next) = parseAt(bytes, p, boxEnd, type, depth + 1, forReading) ?: return null
             children += child
             p = next
         }

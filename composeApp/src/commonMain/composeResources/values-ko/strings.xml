@@ -745,7 +745,9 @@
     <string name="stats_comparison_first">이전 %1$d일에는 감상 기록이 없음</string>
     <string name="stats_under_minute">1분 미만</string>
     <string name="stats_activity">나의 하루 리듬</string>
-    <string name="stats_calendar_days">최근 %1$d일 · 날짜별 감상 시간</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="other">최근 %1$d일 · 날짜별 감상 시간</item>
+    </plurals>
     <string name="stats_today">오늘</string>
     <string name="stats_yesterday">어제</string>
     <string name="stats_new_tracks">처음 들은 곡</string>

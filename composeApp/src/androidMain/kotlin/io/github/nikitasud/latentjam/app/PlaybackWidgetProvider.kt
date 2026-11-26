@@ -142,16 +142,25 @@ public class PlaybackWidgetActionReceiver : BroadcastReceiver() {
             }
             return
         }
+        // With the process dead, Play takes the seconds a start and a scan take, and nothing on the widget moves
+        // meanwhile: the listener taps again. That second tap waited for the first and then paused what it had
+        // just started. A toggle that arrives while one is still at work is the same wish, not its opposite.
+        val toggle = intent.action == ACTION_PLAY_PAUSE
+        if (toggle && !widgetToggle.enter()) return
         val pending = goAsync()
         AppGraph.appScope.launchWidgetAction(pending) {
-            val playback = AppGraph.playback
-            if (intent.action in QUEUE_ACTIONS && !playback.ensureWidgetQueue()) return@launchWidgetAction
-            when (intent.action) {
-                ACTION_PREVIOUS -> playback.previous()
-                ACTION_PLAY_PAUSE -> playback.togglePlayPause()
-                ACTION_NEXT -> playback.next()
-                ACTION_CYCLE_REPEAT -> playback.cycleRepeatMode()
-                ACTION_CYCLE_SHUFFLE -> playback.cycleShuffleMode()
+            try {
+                val playback = AppGraph.playback
+                if (intent.action in QUEUE_ACTIONS && !playback.ensureWidgetQueue()) return@launchWidgetAction
+                when (intent.action) {
+                    ACTION_PREVIOUS -> playback.previous()
+                    ACTION_PLAY_PAUSE -> playback.togglePlayPause()
+                    ACTION_NEXT -> playback.next()
+                    ACTION_CYCLE_REPEAT -> playback.cycleRepeatMode()
+                    ACTION_CYCLE_SHUFFLE -> playback.cycleShuffleMode()
+                }
+            } finally {
+                if (toggle) widgetToggle.leave()
             }
         }
     }
@@ -217,6 +226,19 @@ private fun kotlinx.coroutines.CoroutineScope.launchWidgetAction(
 }
 
 private val widgetRestoreMutex = Mutex()
+
+/** One Play/Pause tap of the widget at work at a time: see [PlaybackWidgetActionReceiver]. */
+private val widgetToggle = OneAtATime()
+
+/** Lets one in until it leaves; whoever comes meanwhile is turned away. */
+internal class OneAtATime {
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** True for the one that may go ahead, and must [leave] when done. */
+    fun enter(): Boolean = busy.compareAndSet(false, true)
+
+    fun leave() = busy.set(false)
+}
 
 internal enum class WidgetStyle(
     val layout: Int,
@@ -324,21 +346,22 @@ private object WidgetUpdateCoordinator {
 
     private fun render(context: Context, targets: Set<Target>) {
         var current = PlaybackWidgetStateStore.read(context)
-        var artwork = artworkFor(context, current)
+        var shown = artworkFor(context, current)
         // A cover decode can overlap a rapid skip. Re-read and decode the newer snapshot;
         // after a second race prefer its deterministic local fallback over stale artwork.
         val afterDecode = PlaybackWidgetStateStore.read(context)
         if (afterDecode.revision != current.revision) {
             current = afterDecode
-            artwork = artworkFor(context, current)
+            shown = artworkFor(context, current)
             val newest = PlaybackWidgetStateStore.read(context)
             if (newest.revision != current.revision) {
                 current = newest
-                artwork = if (current.mediaId.isBlank()) emptyArtwork else coverlessArtwork
+                shown = if (current.mediaId.isBlank()) Shown(emptyArtwork, own = true) else Shown(coverlessArtwork, own = false)
             }
         }
+        val artwork = shown.bitmap
         val manager = AppWidgetManager.getInstance(context)
-        val accent = accentFor(current, artwork)
+        val accent = accentFor(current, artwork, remember = shown.own)
         targets.forEach { (style, id) ->
             runCatching {
                 manager.updateAppWidget(id, buildViews(context, style, id, current, artwork, accent))
@@ -353,25 +376,33 @@ private object WidgetUpdateCoordinator {
             size > MAX_ARTWORK_CACHE * 2
     }
 
-    /** The player's own accent, sampled from the exact bitmap this widget displays. */
-    private fun accentFor(snapshot: PlaybackWidgetSnapshot, artwork: Bitmap): Int? {
+    /**
+     * The player's own accent, sampled from the exact bitmap this widget displays. Kept for the track only when
+     * [remember] says the bitmap is the track's own: sampled from a placeholder shown in its stead, it tinted the
+     * real cover with the placeholder's colour until eight other tracks had pushed it out.
+     */
+    private fun accentFor(snapshot: PlaybackWidgetSnapshot, artwork: Bitmap, remember: Boolean): Int? {
         if (snapshot.mediaId.isBlank()) return null
         val key = "${snapshot.mediaId}\u0000${snapshot.artworkUri.orEmpty()}"
-        synchronized(accentCache) { if (accentCache.containsKey(key)) return accentCache[key] }
+        if (remember) synchronized(accentCache) { if (accentCache.containsKey(key)) return accentCache[key] }
         val sampled = runCatching { sampleArtworkAccentArgb(artwork) }.getOrNull()
-        synchronized(accentCache) { accentCache[key] = sampled }
+        if (remember) synchronized(accentCache) { accentCache[key] = sampled }
         return sampled
     }
 
-    private fun artworkFor(context: Context, snapshot: PlaybackWidgetSnapshot): Bitmap {
-        if (snapshot.mediaId.isBlank()) return emptyArtwork
+    /** What a tile shows, and whether it is the track's [own] picture or a placeholder standing in for it. */
+    private class Shown(val bitmap: Bitmap, val own: Boolean)
+
+    private fun artworkFor(context: Context, snapshot: PlaybackWidgetSnapshot): Shown {
+        if (snapshot.mediaId.isBlank()) return Shown(emptyArtwork, own = true)
         val key = "${snapshot.mediaId}\u0000${snapshot.artworkUri.orEmpty()}\u0000${snapshot.title}"
-        synchronized(artworkCache) { artworkCache[key]?.let { return it } }
-        val decoded = snapshot.artworkUri
-            ?.let { uri -> decodeBoundedArtwork(context, uri) }
-            ?: coverlessArtwork
-        synchronized(artworkCache) { artworkCache[key] = decoded }
-        return decoded
+        synchronized(artworkCache) { artworkCache[key]?.let { return Shown(it, own = true) } }
+        val decoded = snapshot.artworkUri?.let { uri -> decodeBoundedArtwork(context, uri) }
+        // A decode that failed is not the track's picture, and is not kept as one: the next render reads again.
+        if (decoded === undecodedArtwork) return Shown(coverlessArtwork, own = false)
+        val bitmap = decoded ?: coverlessArtwork
+        synchronized(artworkCache) { artworkCache[key] = bitmap }
+        return Shown(bitmap, own = true)
     }
 }
 
@@ -781,6 +812,12 @@ private fun widgetAction(
     )
 }
 
+/**
+ * The cover behind [value], cropped for a tile; null when the track has none, and [undecodedArtwork] when it could
+ * not be read. Nothing a file can do to the reader leaves here: a tag a codec trips over throws what it likes, and
+ * an escaped exception left the widget on the previous track, title and buttons included, for as long as this one
+ * played.
+ */
 private fun decodeBoundedArtwork(context: Context, value: String): Bitmap? = try {
     val uri = Uri.parse(value)
     AndroidTrackArtwork.loadBitmap(context.contentResolver, uri, ARTWORK_SIZE_PX * 2)?.let { decoded ->
@@ -788,12 +825,21 @@ private fun decodeBoundedArtwork(context: Context, value: String): Bitmap? = try
     }
 } catch (interrupted: InterruptedIOException) {
     throw interrupted
+} catch (cancelled: CancellationException) {
+    throw cancelled
 } catch (_: IOException) {
-    null
+    undecodedArtwork
 } catch (_: SecurityException) {
     // Widgets keep their generated placeholder while storage access is unavailable.
-    null
+    undecodedArtwork
+} catch (_: RuntimeException) {
+    undecodedArtwork
+} catch (_: OutOfMemoryError) {
+    undecodedArtwork
 }
+
+/** Stands for "the cover could not be read", where null stands for "there is none". Never drawn. */
+private val undecodedArtwork: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
 private fun centerCrop(source: Bitmap, size: Int): Bitmap {
     var output: Bitmap? = null
@@ -847,8 +893,9 @@ private fun formatDuration(valueMs: Long): String {
     val hours = totalSeconds / 3_600
     val minutes = (totalSeconds % 3_600) / 60
     val seconds = totalSeconds % 60
-    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds)
-    else "%d:%02d".format(minutes, seconds)
+    // The digits the app itself shows, whatever the device's language writes numbers with.
+    return if (hours > 0) "%d:%02d:%02d".format(java.util.Locale.ROOT, hours, minutes, seconds)
+    else "%d:%02d".format(java.util.Locale.ROOT, minutes, seconds)
 }
 
 private fun ShuffleMode.deckLabel(context: Context): String = when (this) {

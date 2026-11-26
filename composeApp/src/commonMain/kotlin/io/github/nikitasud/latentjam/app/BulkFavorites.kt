@@ -148,7 +148,7 @@ internal suspend fun runBulkFavoriteEdit(
         SelectionFavoriteAction.REMOVE ->
             getPluralString(Res.plurals.snack_favorites_removed, change.removedCount, change.removedCount)
     }
-    val result = snackbar.showSnackbar(
+    val result = snackbar.showUndo(
         message = message,
         actionLabel = if (change.changed) getString(Res.string.action_undo) else null,
         withDismissAction = change.changed,

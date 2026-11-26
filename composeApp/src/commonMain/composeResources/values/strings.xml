@@ -864,7 +864,10 @@
     <string name="stats_comparison_first">No listening in the previous %1$d days</string>
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Your daily rhythm</string>
-    <string name="stats_calendar_days">Last %1$d calendar days · listening time</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Last %1$d calendar day · listening time</item>
+        <item quantity="other">Last %1$d calendar days · listening time</item>
+    </plurals>
     <string name="stats_today">Today</string>
     <string name="stats_yesterday">Yesterday</string>
     <string name="stats_new_tracks">New to you</string>

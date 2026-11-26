@@ -1284,15 +1284,17 @@ internal class LocalBackupService(
                             .withMergedCopies(survivorOf).map { it.value },
                     )
                 }
-                val stored = playlists.all()
-                val target = when (mode) {
-                    // A backup carries no cover: a playlist that is on this device keeps the one it has.
-                    LocalBackupRestoreMode.REPLACE -> stored.associate { it.id to it.customArtworkRef }.let { covers ->
-                        imported.map { it.copy(customArtworkRef = covers[it.id]) }
+                // One locked step: the restore outlives its page, and a playlist edited while it runs is part of
+                // what it merges into, not written over by a list read a moment earlier.
+                playlists.update { stored ->
+                    when (mode) {
+                        // A backup carries no cover: a playlist that is on this device keeps the one it has.
+                        LocalBackupRestoreMode.REPLACE -> stored.associate { it.id to it.customArtworkRef }.let { covers ->
+                            imported.map { it.copy(customArtworkRef = covers[it.id]) }
+                        }
+                        LocalBackupRestoreMode.MERGE -> mergePlaylists(stored, imported)
                     }
-                    LocalBackupRestoreMode.MERGE -> mergePlaylists(stored, imported)
                 }
-                playlists.replaceAll(target)
                 settings.setPlaylistSortOrders(settings.playlistSortOrders.value.normalized())
                 playlistsApplied = imported.size
                 completed += LocalBackupSection.PLAYLISTS
@@ -1331,22 +1333,21 @@ internal class LocalBackupService(
             }
 
             if (sections.recentSearches) {
-                val target = when (mode) {
-                    LocalBackupRestoreMode.REPLACE -> snapshot.recentSearches
-                    LocalBackupRestoreMode.MERGE -> snapshot.recentSearches + recentSearches.recent(Int.MAX_VALUE)
+                when (mode) {
+                    LocalBackupRestoreMode.REPLACE -> recentSearches.replace(snapshot.recentSearches)
+                    LocalBackupRestoreMode.MERGE -> recentSearches.merge(snapshot.recentSearches)
                 }
-                recentSearches.replace(target)
                 searchesApplied = recentSearches.recent(Int.MAX_VALUE).size
                 completed += LocalBackupSection.RECENT_SEARCHES
             }
 
             if (sections.hiddenTracks) {
                 val imported = snapshot.hiddenTrackReferenceIds.mapNotNullTo(linkedSetOf()) { resolved[it] }
-                val target = when (mode) {
-                    LocalBackupRestoreMode.REPLACE -> imported
-                    LocalBackupRestoreMode.MERGE -> library.hiddenTrackIds() + imported
+                when (mode) {
+                    LocalBackupRestoreMode.REPLACE -> library.replaceHidden(imported)
+                    // Added to what is hidden, by the library's own locked step.
+                    LocalBackupRestoreMode.MERGE -> library.hide(imported)
                 }
-                library.replaceHidden(target)
                 hiddenApplied = imported.size
                 completed += LocalBackupSection.HIDDEN_TRACKS
             }
@@ -1356,16 +1357,11 @@ internal class LocalBackupService(
                     .mapNotNullTo(linkedSetOf()) { resolved[it] }
                 val importedArtists = snapshot.smartExcludedArtists
                     .mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotEmpty) }
-                val target = when (mode) {
-                    LocalBackupRestoreMode.REPLACE -> SmartExclusionState(importedTracks, importedArtists)
-                    LocalBackupRestoreMode.MERGE -> smartExclusions.load().let { existing ->
-                        SmartExclusionState(
-                            trackIds = existing.trackIds + importedTracks,
-                            artists = existing.artists + importedArtists,
-                        )
-                    }
+                val imported = SmartExclusionState(importedTracks, importedArtists)
+                when (mode) {
+                    LocalBackupRestoreMode.REPLACE -> smartExclusions.replace(imported)
+                    LocalBackupRestoreMode.MERGE -> smartExclusions.merge(imported)
                 }
-                smartExclusions.replace(target)
                 smartTracksApplied = importedTracks.size
                 smartArtistsApplied = importedArtists.size
                 completed += LocalBackupSection.SMART_EXCLUSIONS

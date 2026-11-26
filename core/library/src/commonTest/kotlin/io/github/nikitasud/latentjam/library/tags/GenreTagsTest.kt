@@ -223,4 +223,23 @@ class GenreTagsTest {
     fun nonOggPrefixDeclines() {
         assertNull(GenreTags.oggGenres("fLaC....".encodeToByteArray()))
     }
+
+    @Test
+    fun aRunOfOpeningBracketsIsReadInOnePass() {
+        // Each "(" looked for its ")" to the end of the string, and took what lay between for a number: a genre
+        // field of a megabyte of brackets held the scan for hours.
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        assertEquals(emptyList(), GenreTags.split("(".repeat(400_000)))
+        assertEquals(listOf("Rock"), GenreTags.split("(".repeat(200_000) + "17)"))
+        assertTrue(started.elapsedNow().inWholeMilliseconds < 3_000, "took ${started.elapsedNow()}")
+        // References still read as they did.
+        assertEquals(listOf("Rock", "Custom"), GenreTags.split("(17)Custom"))
+        assertEquals(listOf("(Live) Jazz"), GenreTags.split("(Live) Jazz"))
+        // A number the list does not have is still a reference to nothing, however many digits it has.
+        assertEquals(listOf("Indie"), GenreTags.split("(2010)Indie"))
+        assertEquals(listOf("Rock"), GenreTags.split("(0017)"))
+        assertEquals(listOf("Rock"), GenreTags.split("(+17)"))
+        assertEquals(emptyList(), GenreTags.split("(1234)"))
+        assertEquals(listOf("(17"), GenreTags.split("(17"))
+    }
 }

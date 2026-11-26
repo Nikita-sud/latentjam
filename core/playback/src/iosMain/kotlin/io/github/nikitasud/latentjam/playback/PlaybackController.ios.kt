@@ -1195,6 +1195,7 @@ internal class IosPlaybackController(
         if (queue.isEmpty()) return@withContext
         val current = queue.getOrNull(queueIndex)
         val retainedIndex = retainedQueueIndex(queue, queueIndex, trackIds)
+        val survivorsBefore = queue.take(queueIndex.coerceIn(0, queue.size)).count { it.id in trackIds }
         val wasPlaying = playing
         val kept = queue.filter { it.id in trackIds }
         if (kept.size == queue.size) return@withContext
@@ -1211,19 +1212,22 @@ internal class IosPlaybackController(
             queueIndex = retainedIndex
         } else {
             // The current entry was deleted: behave like it ended and move to the track that
-            // now occupies its slot, keeping whether we were playing.
-            val replacementIndex = retainedIndex
+            // now occupies its slot, keeping whether we were playing; with none after it, the queue
+            // has ended ([rowAfterRemovingCurrent]).
+            val after = rowAfterRemovingCurrent(kept.size, survivorsBefore, repeatAll = repeat == RepeatMode.ALL)
+            val replacementIndex = after.index
+            val goesOn = wasPlaying && after.keepsPlaying
             val loaded = loadPlayableFrom(
                 startIndex = replacementIndex,
                 direction = 1,
-                autoPlay = wasPlaying,
+                autoPlay = goesOn,
                 wrap = false,
             )
             if (!loaded && replacementIndex > 0) {
                 loadPlayableFrom(
                     startIndex = replacementIndex - 1,
                     direction = -1,
-                    autoPlay = wasPlaying,
+                    autoPlay = goesOn,
                     wrap = false,
                 )
             }
@@ -1354,19 +1358,22 @@ internal class IosPlaybackController(
             }
             wasCurrent -> {
                 // Behave like the track ended: the next track now occupies this slot, keeping
-                // whether we were playing — the same contract as retainQueue's deletion path.
-                val startIndex = index.coerceIn(0, queue.lastIndex)
+                // whether we were playing — the same contract as retainQueue's deletion path. With no
+                // track after it the queue has ended ([rowAfterRemovingCurrent]).
+                val after = rowAfterRemovingCurrent(queue.size, survivorsBefore = index, repeatAll = repeat == RepeatMode.ALL)
+                val startIndex = after.index
+                val goesOn = wasPlaying && after.keepsPlaying
                 val loaded = loadPlayableFrom(
                     startIndex = startIndex,
                     direction = 1,
-                    autoPlay = wasPlaying,
+                    autoPlay = goesOn,
                     wrap = false,
                 )
                 if (!loaded && startIndex > 0) {
                     loadPlayableFrom(
                         startIndex = startIndex - 1,
                         direction = -1,
-                        autoPlay = wasPlaying,
+                        autoPlay = goesOn,
                         wrap = false,
                     )
                 }

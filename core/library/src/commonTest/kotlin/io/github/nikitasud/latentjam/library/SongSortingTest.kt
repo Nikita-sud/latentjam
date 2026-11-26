@@ -245,4 +245,53 @@ internal class SongSortingTest {
         assertEquals(2, sections.single().tracks.size)
         assertEquals(emptyList(), SongSorting.sections(emptyList(), SongSort.RECENT))
     }
+
+    @Test
+    fun lettersWithMarksFileWithTheirPlainLettersAndNotAfterZ() {
+        // Sorted by code unit, "Élan" and "Ștefan" came after "Zebra", and "Ёлка" after "Яблоко", each under a
+        // letter of its own at the bottom of the rail.
+        val titles = listOf(
+            "Zebra", "Élan", "Яблоко", "Eagle", "Ștefan", "Emerald", "Ёлка", "Sun", "Енот", "Österreich", "Ель",
+            "Æon", "Ørsted", "Łódź", "İstanbul", "Isla",
+        )
+        val tracks = titles.mapIndexed { index, title -> track(index.toString(), title = title) }
+        assertContentEquals(
+            listOf(
+                "Æon", "Eagle", "Élan", "Emerald", "Isla", "İstanbul", "Łódź", "Ørsted", "Österreich", "Ștefan", "Sun",
+                "Zebra", "Ёлка", "Ель", "Енот", "Яблоко",
+            ),
+            SongSorting.sort(tracks, SongSort.TITLE).map { it.title },
+        )
+        assertEquals(
+            listOf("A", "E", "I", "L", "O", "S", "Z", "Е", "Я"),
+            SongSorting.sections(tracks, SongSort.TITLE).map { it.bucket },
+        )
+    }
+
+    @Test
+    fun aNameAndItsAccentedTwinKeepOneOrderWhicheverComesFirst() {
+        val plain = track("1", title = "Elan")
+        val accented = track("2", title = "Élan")
+        val later = track("3", title = "Elan B")
+        for (input in listOf(listOf(plain, accented, later), listOf(later, accented, plain))) {
+            assertContentEquals(listOf("Elan", "Élan", "Elan B"), SongSorting.sort(input, SongSort.TITLE).map { it.title })
+        }
+        // Written as a letter and a separate mark, it is the same name.
+        assertEquals("E", SongSorting.bucket("E\u0301lan"))
+        // A letter whose capital has no plain form of its own files where its small form does.
+        assertEquals("S", SongSorting.bucket("\u1e9eeta"))
+        assertEquals("I", SongSorting.bucket("\u0130stanbul"))
+        assertEquals(SongSorting.sortKey("\u00c9lan").substringBefore('\u0000'), SongSorting.sortKey("E\u0301lan").substringBefore('\u0000'))
+    }
+
+    @Test
+    fun lettersThatAreLettersOfTheirOwnStayWhereTheirAlphabetPutsThem() {
+        // The Russian "й" follows "и" as its own letter; folding it into "и" would misfile it.
+        val tracks = listOf("Кино", "Йога", "Игра", "Июль").mapIndexed { index, title -> track(index.toString(), title = title) }
+        assertContentEquals(listOf("Игра", "Июль", "Йога", "Кино"), SongSorting.sort(tracks, SongSort.TITLE).map { it.title })
+        assertEquals(listOf("И", "Й", "К"), SongSorting.sections(tracks, SongSort.TITLE).map { it.bucket })
+        // Plain names are keyed exactly as before.
+        assertEquals("wall", SongSorting.sortKey("The Wall"))
+        assertEquals("кафель", SongSorting.sortKey("Кафель"))
+    }
 }

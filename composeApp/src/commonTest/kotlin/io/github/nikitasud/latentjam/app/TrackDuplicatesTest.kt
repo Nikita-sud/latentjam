@@ -298,6 +298,9 @@ internal class TrackDuplicatesTest {
         assertEquals("34${separator}2", megabytesLabel(34_200_000))
         assertEquals("120", megabytesLabel(120_400_000))
         assertEquals("0${separator}0", megabytesLabel(0))
+        // Just under 100 MB rounds to it, and is then written as 100 MB is: no "100.0".
+        assertEquals("100", megabytesLabel(99_960_000))
+        assertEquals("99${separator}9", megabytesLabel(99_940_000))
     }
 
     @Test

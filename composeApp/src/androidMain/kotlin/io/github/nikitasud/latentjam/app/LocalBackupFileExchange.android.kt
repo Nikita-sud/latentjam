@@ -413,7 +413,16 @@ private suspend fun discardEmptyDocument(resolver: ContentResolver, uri: Uri) = 
 private fun copyToDocument(resolver: ContentResolver, uri: Uri, staged: File) {
     val output = resolver.openOutputStream(uri, "wt")
         ?: error("The selected document cannot be opened")
-    staged.inputStream().use { input -> output.use { input.copyTo(it) } }
+    try {
+        staged.inputStream().use { input -> output.use { input.copyTo(it) } }
+    } catch (failure: Throwable) {
+        // Opened for writing, the document has already lost what it held, and what a copy that broke off
+        // (the destination full, a card pulled) left in it is the first part of a backup under the name the
+        // listener chose: it reads as one, and restores as a smaller one. It is deleted; the staged copy
+        // stays, and the export is reported as failed.
+        runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+        throw failure
+    }
 }
 
 /**

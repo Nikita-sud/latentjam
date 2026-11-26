@@ -105,6 +105,26 @@ internal object PlaybackSessionState {
     /** Until when a tap that started playback holds off further taps; 0 when none is pending. */
     private var startPendingUntilMs: Long = 0L
 
+    /**
+     * The tile, while a shade that is open shows it: told when what it draws may have changed. The system redraws
+     * a tile on request only when it is declared an "active" one, which this is not, so a pause from the media card
+     * or a headset left it lit until the shade was closed and opened again.
+     */
+    private var shownTile: (() -> Unit)? = null
+
+    /** [redraw] is called at every [tileMayHaveChanged] until [tileHidden] names it. */
+    fun tileShown(redraw: () -> Unit) {
+        shownTile = redraw
+    }
+
+    fun tileHidden(redraw: () -> Unit) {
+        if (shownTile === redraw) shownTile = null
+    }
+
+    fun tileMayHaveChanged() {
+        shownTile?.invoke()
+    }
+
     fun publish(hasQueue: Boolean, showsPause: Boolean): Boolean {
         if (showsPause) startPendingUntilMs = 0L
         if (this.hasQueue == hasQueue && this.showsPause == showsPause) return false

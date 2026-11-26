@@ -745,7 +745,9 @@
     <string name="stats_comparison_first">上一时段的 %1$d 天没有聆听记录</string>
     <string name="stats_under_minute">不足 1 分钟</string>
     <string name="stats_activity">你的每日节奏</string>
-    <string name="stats_calendar_days">最近 %1$d 个自然日 · 聆听时长</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="other">最近 %1$d 个自然日 · 聆听时长</item>
+    </plurals>
     <string name="stats_today">今天</string>
     <string name="stats_yesterday">昨天</string>
     <string name="stats_new_tracks">初次聆听</string>

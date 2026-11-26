@@ -323,21 +323,46 @@ private fun AudioPermissionGate(
 ) {
     val activity = LocalContext.current as ComponentActivity
     val currentOnGranted by rememberUpdatedState(onGranted)
+    // Whether the last refusal was only a dialog dismissed, kept across launches: "asked, not granted, no
+    // rationale due" is all the system says of that and of a refusal for good alike, and read as the latter it
+    // offered nothing but the settings at the next launch.
+    val gate = remember(activity) { activity.getSharedPreferences(PERMISSION_GATE_PREFERENCES, Context.MODE_PRIVATE) }
     var permanentlyDenied by remember {
         mutableStateOf(
             permissions.audioLibraryStatus.value == AppPermissionStatus.DENIED &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission),
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission) &&
+                !gate.getBoolean(KEY_LAST_REFUSAL_WAS_DISMISSAL, false),
         )
     }
+    // Refusals with no rationale due that this gate has seen since it came up.
+    val unexplained = remember { intArrayOf(0) }
+    // What the request at hand was begun with: plain state, so an Activity recreated under the system's sheet
+    // forgets it and the answer reads as "not for good", which only costs one more tap.
+    val asked = remember { longArrayOf(0L, 0L) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         permissions.refresh()
         if (granted) {
+            gate.edit().remove(KEY_LAST_REFUSAL_WAS_DISMISSAL).apply()
             currentOnGranted()
         } else {
-            permanentlyDenied =
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)
+            val rationaleAfter = ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)
+            permanentlyDenied = refusedForGood(
+                rationaleBefore = asked[1] != 0L,
+                rationaleAfter = rationaleAfter,
+                answeredAfterMs = android.os.SystemClock.elapsedRealtime() - asked[0],
+                unexplainedBefore = unexplained[0],
+            )
+            if (!rationaleAfter) unexplained[0]++
+            // Kept by what this answer says of itself, without the count of answers before it: after two
+            // dismissals the gate offers the settings for now, and the dialog again at the next launch.
+            val dismissed = !rationaleAfter && !refusedForGood(
+                rationaleBefore = asked[1] != 0L,
+                rationaleAfter = false,
+                answeredAfterMs = android.os.SystemClock.elapsedRealtime() - asked[0],
+            )
+            gate.edit().putBoolean(KEY_LAST_REFUSAL_WAS_DISMISSAL, dismissed).apply()
         }
     }
 
@@ -366,6 +391,8 @@ private fun AudioPermissionGate(
                             // Persist before launching: the Activity may be recreated while the
                             // operating-system permission sheet owns the screen.
                             permissions.markAudioPermissionRequested()
+                            asked[0] = android.os.SystemClock.elapsedRealtime()
+                            asked[1] = if (ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)) 1L else 0L
                             launcher.launch(audioPermission)
                         }
                     },
@@ -390,3 +417,27 @@ private fun AudioPermissionGate(
 
 private const val AUDIO_GATE_PREFERENCES = "audio_permission_gate"
 private const val KEY_AUDIO_GATE_DISMISSED = "dismissed"
+
+/**
+ * Whether a request that was not granted means the system will not show its dialog again, so that only the
+ * settings page is left. "No rationale to show" alone does not say so: it is also what Android answers after a
+ * dialog the listener merely dismissed (a tap outside it, Back), and the gate then sent them to the settings while
+ * the dialog would still have come up. It is for good when a rationale was due before and is not any more (the
+ * second refusal), or when the answer came back at once, with no dialog having been on screen.
+ *
+ * And when it is the second such answer in a row ([unexplainedBefore]): a system slow to refuse must not leave a
+ * button that does nothing, and opening the settings is never wrong.
+ */
+internal fun refusedForGood(
+    rationaleBefore: Boolean,
+    rationaleAfter: Boolean,
+    answeredAfterMs: Long,
+    unexplainedBefore: Int = 0,
+): Boolean = !rationaleAfter &&
+    (rationaleBefore || answeredAfterMs in 0 until PERMISSION_DIALOG_SHOWN_MS || unexplainedBefore >= 1)
+
+private const val PERMISSION_GATE_PREFERENCES = "latentjam-permission-gate"
+private const val KEY_LAST_REFUSAL_WAS_DISMISSAL = "last-refusal-was-dismissal"
+
+/** No one answers a dialog faster than this; an answer that fast was given without one. */
+private const val PERMISSION_DIALOG_SHOWN_MS = 300L

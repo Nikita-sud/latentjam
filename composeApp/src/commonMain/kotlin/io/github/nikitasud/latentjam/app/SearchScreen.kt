@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
@@ -187,7 +188,14 @@ internal fun SearchScreen(
     // Normalize/tokenize the library once, off the UI thread. The old path rebuilt all fields,
     // tokens and edit-distance inputs synchronously in composition for every typed character.
     LaunchedEffect(songs) {
-        searchIndex = withContext(Dispatchers.Default) { SearchIndex.build(songs) }
+        searchIndex = try {
+            withContext(Dispatchers.Default) { SearchIndex.build(songs) }
+        } catch (failure: Throwable) {
+            if (!failure.isOutOfMemory()) throw failure
+            // A library too large for this heap: Search finds nothing, and the app stays up. An index of no
+            // tracks, not none at all, which would read as "still loading" for good.
+            SearchIndex.build(emptyList())
+        }
     }
     // Per-track play aggregates for affinity ordering; reloaded whenever the log gains an event.
     LaunchedEffect(historyRevision) {
@@ -716,6 +724,9 @@ private fun RecentSearchList(
                         Text(
                             text = entry,
                             style = MaterialTheme.typography.bodyLarge.metadata(),
+                            // A pasted query of kilobytes is one row, not a page of them.
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(vertical = 12.dp),
                         )
                         IconButton(onClick = { onRemove(entry) }, modifier = Modifier.size(48.dp)) {
@@ -1198,20 +1209,32 @@ private class SearchIndex private constructor(
     val byId: Map<TrackId, TrackDescriptor>,
 ) {
     companion object {
+        /** One value of one field, read for search once: an artist, an album or a genre is on many tracks. */
+        private class Read(val field: String?, val tokens: List<String>, val spaced: String?, val spacedTokens: List<String>)
+
         fun build(songs: List<TrackDescriptor>): SearchIndex {
+            // An album's name is on every one of its tracks, an artist's on all of theirs, a genre's on
+            // thousands: each was normalised and split anew for every track, and every track kept its own
+            // copy. Each distinct value is read once and shared between the tracks that carry it.
+            val read = HashMap<String, Read>()
+            fun read(value: String?): Read? = value?.let { raw ->
+                read.getOrPut(raw) {
+                    val field = normalizeSearchText(raw).takeIf { it.isNotEmpty() }
+                    val spaced = spacedSearchText(raw, field)
+                    Read(field, field?.let(::searchTokens).orEmpty(), spaced, spaced?.let(::searchTokens).orEmpty())
+                }
+            }
             val documents = songs.mapIndexed { index, track ->
                 // POSITIONAL on purpose: index 0 is always the title, 1 the artist, 2 the album,
                 // 3 the genre — the rank is field-major and must know which field matched.
-                val raw = listOf(track.title, track.artist, track.album, track.genre)
-                val fields = raw.map { value -> value?.let(::normalizeSearchText)?.takeIf { it.isNotEmpty() } }
-                val spaced = raw.mapIndexed { field, value -> spacedSearchText(value, fields[field]) }
-                val plain = spaced.all { it == null }
+                val values = listOf(read(track.title), read(track.artist), read(track.album), read(track.genre))
+                val plain = values.all { it?.spaced == null }
                 SearchDocument(
                     track = track,
-                    fields = fields,
-                    fieldTokens = fields.map { it?.let(::searchTokens).orEmpty() },
-                    spacedFields = if (plain) NO_SPACED_FIELDS else spaced,
-                    spacedTokens = if (plain) NO_SPACED_TOKENS else spaced.map { it?.let(::searchTokens).orEmpty() },
+                    fields = values.map { it?.field },
+                    fieldTokens = values.map { it?.tokens.orEmpty() },
+                    spacedFields = if (plain) NO_SPACED_FIELDS else values.map { it?.spaced },
+                    spacedTokens = if (plain) NO_SPACED_TOKENS else values.map { it?.spacedTokens.orEmpty() },
                     libraryOrder = index,
                 )
             }

@@ -122,7 +122,11 @@ public class SmartImpressionLog(
         runCatching { store.forEachLine(line) }
     }
 
-    public suspend fun clear(): Unit = mutex.withLock { runCatching { store.clear() } }
+    /**
+     * Empties the log, or throws what the store threw: unlike a line that could not be written, which costs a
+     * queue nothing, a log that could not be cleared is still on the device, and the listener asked for it gone.
+     */
+    public suspend fun clear(): Unit = mutex.withLock { store.clear() }
 
     private suspend fun write(lines: List<String>) {
         if (lines.isEmpty()) return

@@ -809,7 +809,11 @@
     <string name="stats_comparison_first">Nicio audiție în cele %1$d zile anterioare</string>
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Ritmul tău zilnic</string>
-    <string name="stats_calendar_days">Ultimele %1$d zile calendaristice · timp de audiție</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Ultima %1$d zi calendaristică · timp de audiție</item>
+        <item quantity="few">Ultimele %1$d zile calendaristice · timp de audiție</item>
+        <item quantity="other">Ultimele %1$d de zile calendaristice · timp de audiție</item>
+    </plurals>
     <string name="stats_today">Azi</string>
     <string name="stats_yesterday">Ieri</string>
     <string name="stats_new_tracks">Prime audiții</string>

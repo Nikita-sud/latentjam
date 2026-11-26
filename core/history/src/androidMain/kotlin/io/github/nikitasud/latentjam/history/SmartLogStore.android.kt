@@ -70,7 +70,11 @@ internal class FileSmartLogStore internal constructor(private val file: File) : 
     }
 
     override suspend fun clear(): Unit = withContext(Dispatchers.IO) {
-        if (file.exists() && file.delete()) syncDir(file.parentFile)
+        if (!file.exists()) return@withContext
+        // A log that is still there has not been cleared, and whoever asked must hear so: it holds what was
+        // offered, played and skipped, and "Clear listening history" said it was gone.
+        if (!file.delete()) throw java.io.IOException("Could not delete the SMART log")
+        syncDir(file.parentFile)
     }
 
     private fun endsInsideALine(): Boolean {

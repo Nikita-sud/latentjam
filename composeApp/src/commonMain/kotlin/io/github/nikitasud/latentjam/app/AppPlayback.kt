@@ -23,6 +23,7 @@ internal fun PlaybackRestoreEffect(
     onOpenPlayer: () -> Unit,
     onUnavailable: () -> Unit,
 ) {
+    PlaylistShortcutsSync(playlistsState)
     val tracks = request?.tracks
     val authoritative = request?.librarySnapshotAuthoritative == true
     // Here because this owner already holds the scan and the playlists, outside the app shell's one large function.

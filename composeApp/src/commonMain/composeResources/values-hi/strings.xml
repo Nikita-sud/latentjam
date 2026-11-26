@@ -780,7 +780,10 @@
     <string name="stats_comparison_first">पिछले %1$d दिनों में कुछ नहीं सुना</string>
     <string name="stats_under_minute">&lt; 1 मिनट</string>
     <string name="stats_activity">आपकी रोज़ की लय</string>
-    <string name="stats_calendar_days">पिछले %1$d कैलेंडर दिन · सुनने का समय</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">पिछला %1$d कैलेंडर दिन · सुनने का समय</item>
+        <item quantity="other">पिछले %1$d कैलेंडर दिन · सुनने का समय</item>
+    </plurals>
     <string name="stats_today">आज</string>
     <string name="stats_yesterday">कल</string>
     <string name="stats_new_tracks">पहली बार सुने गए</string>

@@ -31,7 +31,10 @@ internal actual fun rememberLyricsFolderControls(onRefused: () -> Unit): LyricsF
     val store = remember(context) { LyricsFolderStore.get(context) }
     val trees by store.trees.collectAsState()
     val currentOnRefused by rememberUpdatedState(onRefused)
+    // One picker at a time: a double tap opened two.
+    val open = remember { booleanArrayOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        open[0] = false
         // Null is the listener backing out of the picker, not a failure.
         if (tree != null && !store.grant(tree)) currentOnRefused()
     }
@@ -39,9 +42,11 @@ internal actual fun rememberLyricsFolderControls(onRefused: () -> Unit): LyricsF
         LyricsFolderControls(
             folders = trees.map { LyricsFolder(it, lyricsFolderLabel(it)) },
             add = {
-                try {
+                if (!open[0]) try {
+                    open[0] = true
                     picker.launch(null)
                 } catch (_: ActivityNotFoundException) {
+                    open[0] = false
                     currentOnRefused()
                 }
             },

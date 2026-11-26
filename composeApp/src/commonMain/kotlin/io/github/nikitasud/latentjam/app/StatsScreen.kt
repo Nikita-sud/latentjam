@@ -909,7 +909,7 @@ private fun ActivityCard(overview: ListeningOverview, insights: PeriodInsights, 
                     .ifEmpty { overview.dailyListening.takeLast(1) }
                 val today = overview.dailyListening.last().epochDay
                 StatsTitle(stringResource(Res.string.stats_activity))
-                StatsNote(stringResource(Res.string.stats_calendar_days, days.size))
+                StatsNote(pluralStringResource(Res.plurals.stats_calendar_days, days.size, days.size))
                 ActivityBars(
                     bars = days.map { day ->
                         ChartBar(day.epochDay, day.plays, day.playedMs) { statsDayLabel((today - day.epochDay).toInt()) }
@@ -1492,11 +1492,10 @@ private fun LibraryCard(habits: HabitInsights, accentInk: Color) {
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            val total = habits.decades.sumOf { it.plays }.coerceAtLeast(1)
-            habits.decades.sortedByDescending { it.plays }.take(5).sortedBy { it.decade }.forEach { decade ->
+            decadeShares(habits.decades.map { it.decade to it.plays }).forEach { (decade, percent) ->
                 ShareMeter(
-                    label = stringResource(Res.string.stats_decade, decade.decade),
-                    percent = percentValue(decade.plays.toFloat() / total),
+                    label = stringResource(Res.string.stats_decade, decade),
+                    percent = percent,
                     color = accentInk.copy(alpha = 0.62f),
                 )
             }
@@ -1771,6 +1770,20 @@ internal fun wholePercents(parts: List<Long>): List<Int> {
     )
     repeat(100 - percents.sum()) { percents[order[it % order.size]]++ }
     return percents
+}
+
+/**
+ * The decades the page shows, each with its share of all plays in whole percent: the five most played, in the
+ * order of the years. The shares are parts of one hundred over every decade ([wholePercents]), so two decades read
+ * 12 % and 88 %, not 13 % and 88 %; with more than five, the ones left out hold the rest.
+ */
+internal fun decadeShares(decades: List<Pair<Int, Int>>): List<Pair<Int, Int>> {
+    val percents = wholePercents(decades.map { it.second.toLong() })
+    return decades.indices
+        .sortedByDescending { decades[it].second }
+        .take(5)
+        .sortedBy { decades[it].first }
+        .map { decades[it].first to percents[it] }
 }
 
 /** Milliseconds until the device's local date changes after [nowMs] (to within a second). */

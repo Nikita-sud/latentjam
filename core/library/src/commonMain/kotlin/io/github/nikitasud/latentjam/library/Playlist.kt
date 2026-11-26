@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library
 
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,6 +90,23 @@ public interface Playlists {
 
     /** Replaces all user playlists in one durable write, primarily for local backup restore. */
     public suspend fun replaceAll(playlists: List<Playlist>)
+
+    /**
+     * Replaces the playlists with what [transform] makes of them, as one step: nothing else changes them between
+     * the reading and the writing. A restore that merges a backup read them, merged, and wrote the result with
+     * [replaceAll]; a track added to a playlist in between (the restore outlives its page) was written over. The
+     * default, for implementations with no lock of their own, is that reading and writing. [transform] runs under
+     * the store's lock and must not call back into the store.
+     */
+    public suspend fun update(transform: (List<Playlist>) -> List<Playlist>) {
+        replaceAll(transform(all()))
+    }
+
+    /**
+     * Whether the store holds playlists this version cannot read (see [DefaultPlaylists]): [all] does not list
+     * them, so whoever cleans up what "no playlist uses" must not conclude that from [all] alone.
+     */
+    public suspend fun holdsUnreadPlaylists(): Boolean = false
 
     /**
      * Puts a deleted [playlist] back as it was, at [index] in the user's ordering (clamped): the undo
@@ -271,6 +289,15 @@ public class DefaultPlaylists(
 
     override suspend fun replaceAll(playlists: List<Playlist>): Unit = mutex.withLock {
         ensureLoaded()
+        replaceLocked(playlists)
+    }
+
+    override suspend fun update(transform: (List<Playlist>) -> List<Playlist>): Unit = mutex.withLock {
+        ensureLoaded()
+        replaceLocked(transform(playlists.toList()))
+    }
+
+    private suspend fun replaceLocked(playlists: List<Playlist>) {
         val replacement = playlists.map { it.normalizedForRestore() }
         require(replacement.map(Playlist::id).toSet().size == replacement.size) {
             "Playlist ids must be unique"
@@ -278,11 +305,33 @@ public class DefaultPlaylists(
         persist(replacement)
     }
 
+    /**
+     * The lines of the store that this version cannot read: a playlist a later version wrote (the app was put
+     * back to an older one), or a damaged line. They are no playlists here, and they are written back with every
+     * save exactly as they were read. Left out, the next edit of any other playlist erased them, and a day later
+     * the cover of a playlist that was only unreadable was swept away as nobody's ([holdsUnreadPlaylists] is what
+     * keeps the sweep away).
+     *
+     * What follows from "no playlist here": nothing lists them, a backup does not hold them, a restore that
+     * replaces every playlist leaves them where they are, and they are written after the playlists this version
+     * reads, so a later version finds them at the end of the list.
+     */
+    private val unread = mutableListOf<String>()
+
+    override suspend fun holdsUnreadPlaylists(): Boolean = mutex.withLock {
+        ensureLoaded()
+        unread.isNotEmpty()
+    }
+
     private suspend fun ensureLoaded() {
         if (loaded) return
         val seenIds = mutableSetOf<String>()
-        val restored = store.read()
-            .mapNotNull(PlaylistSerializer::parse)
+        val lines = store.read()
+        // Parsed off the caller's thread, which is the main one at launch: every id of every playlist is decoded
+        // from hex, and a listener with tens of thousands of playlist entries waited on it.
+        val parsed = withContext(Dispatchers.Default) { lines.map { line -> line to PlaylistSerializer.parse(line) } }
+        val restored = parsed
+            .mapNotNull { (line, playlist) -> playlist.also { if (it == null && line.isNotBlank()) unread += line } }
             .filter { it.id.isNotBlank() }
             .map { playlist -> playlist.normalizedForRestore() }
             // A legacy/corrupt store can contain the same playlist more than
@@ -300,7 +349,11 @@ public class DefaultPlaylists(
      * A failed write still leaves the cache untouched.
      */
     private suspend fun persist(replacement: List<Playlist>): Unit = withContext(NonCancellable) {
-        store.write(replacement.map(PlaylistSerializer::serialize))
+        // Every playlist is written anew at every edit of any one of them, each id twice and in hex. Callers are
+        // screens, on the main thread: with tens of thousands of entries a dragged row or an added track held it
+        // for a fifth of a second and more.
+        val lines = withContext(Dispatchers.Default) { replacement.map(PlaylistSerializer::serialize) }
+        store.write(lines + unread)
         playlists.clear()
         playlists += replacement
     }

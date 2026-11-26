@@ -932,7 +932,14 @@
     <string name="stats_comparison_first">لم تسجّل أي استماع في فترة الأيام الـ %1$d السابقة</string>
     <string name="stats_under_minute">&lt; دقيقة واحدة</string>
     <string name="stats_activity">إيقاعك اليومي</string>
-    <string name="stats_calendar_days">آخر %1$d يومًا تقويميًا · مدة الاستماع</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="zero">آخر %1$d يومًا تقويميًا · مدة الاستماع</item>
+        <item quantity="one">آخر %1$d يومًا تقويميًا · مدة الاستماع</item>
+        <item quantity="two">آخر %1$d يومًا تقويميًا · مدة الاستماع</item>
+        <item quantity="few">آخر %1$d يومًا تقويميًا · مدة الاستماع</item>
+        <item quantity="many">آخر %1$d يومًا تقويميًا · مدة الاستماع</item>
+        <item quantity="other">آخر %1$d يومًا تقويميًا · مدة الاستماع</item>
+    </plurals>
     <string name="stats_today">اليوم</string>
     <string name="stats_yesterday">أمس</string>
     <string name="stats_new_tracks">مقاطع جديدة عليك</string>

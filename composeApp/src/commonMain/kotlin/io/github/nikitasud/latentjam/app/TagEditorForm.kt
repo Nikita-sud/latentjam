@@ -125,7 +125,7 @@ private fun changed(value: String, baseline: String): String? = value.trim().tak
 private fun kept(value: String, from: String, to: String): String = if (changed(value, from) == null) to else value
 
 /** Digits only, at most three: a tag number runs from 1 to 999 ([TagEdits.numbersAreValid] checks the rest). */
-internal fun numberInput(text: String): String = text.filter { it in '0'..'9' }.take(3)
+internal fun numberInput(text: String): String = plainDigits(text).take(3)
 
 /** A year or a full date ("2001-05-03"), which an untouched tag keeps (spec §3.4). */
-internal fun yearInput(text: String): String = text.filter { it in '0'..'9' || it == '-' }.take(10)
+internal fun yearInput(text: String): String = plainDigits(text, also = "-").take(10)

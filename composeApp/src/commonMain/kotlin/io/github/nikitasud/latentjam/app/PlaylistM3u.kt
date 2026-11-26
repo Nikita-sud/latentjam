@@ -80,12 +80,7 @@ internal suspend fun exportTracksAsM3u(
     } catch (_: Exception) {
         emptyMap()
     }
-    val safeName = name
-        .trim()
-        .replace('/', '-')
-        .replace('\\', '-')
-        .take(120)
-        .ifEmpty { "playlist" }
+    val safeName = fileNameStem(name.onOneLine()).ifEmpty { "playlist" }
     val relative = relativePlaylistPathsAvailable && relativePaths
     // Encoded off the main thread, once the picker has said where the file goes: a relative path
     // is only meaningful from the folder the playlist ends up in.

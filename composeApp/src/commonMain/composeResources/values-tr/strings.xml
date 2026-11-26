@@ -780,7 +780,10 @@
     <string name="stats_comparison_first">Önceki %1$d günde dinleme yok</string>
     <string name="stats_under_minute">&lt; 1 dk</string>
     <string name="stats_activity">Günlük ritminiz</string>
-    <string name="stats_calendar_days">Son %1$d takvim günü · dinleme süresi</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Son %1$d takvim günü · dinleme süresi</item>
+        <item quantity="other">Son %1$d takvim günü · dinleme süresi</item>
+    </plurals>
     <string name="stats_today">Bugün</string>
     <string name="stats_yesterday">Dün</string>
     <string name="stats_new_tracks">İlk kez dinledikleriniz</string>

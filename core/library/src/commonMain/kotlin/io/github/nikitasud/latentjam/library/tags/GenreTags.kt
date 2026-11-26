@@ -25,6 +25,9 @@ public object GenreTags {
     /** A single value longer than this is prose (or an essay-length tag), not a genre. */
     private const val MAX_GENRE_LENGTH = 64
 
+    /** As many characters as a "(17)" reference is read for: any number an Int holds, and nothing longer. */
+    private const val MAX_REFERENCE_DIGITS = 10
+
     /**
      * Splits a raw genre string into its individual genres: separators first, then ID3v1
      * numeric references — both the bare `(17)` form and v1 index strings — mapped to names.
@@ -39,9 +42,13 @@ public object GenreTags {
             while (index < raw.length) {
                 val char = raw[index]
                 if (char == '(') {
-                    val close = raw.indexOf(')', index)
-                    val inner = if (close > index) raw.substring(index + 1, close) else null
-                    val number = inner?.toIntOrNull()
+                    // A reference is a number in brackets, so only digits (and a sign) are read on from here, and
+                    // no further than a number is long. It used to be "everything up to the next ')'", looked for
+                    // from every "(": a field of nothing but "(" was read once per bracket.
+                    var close = index + 1
+                    if (close < raw.length && (raw[close] == '+' || raw[close] == '-')) close++
+                    while (close < raw.length && close - index <= MAX_REFERENCE_DIGITS && raw[close].isDigit()) close++
+                    val number = if (close < raw.length && raw[close] == ')') raw.substring(index + 1, close).toIntOrNull() else null
                     if (number != null) {
                         append('\u0000')
                         append(ID3V1_GENRES.getOrNull(number) ?: "")

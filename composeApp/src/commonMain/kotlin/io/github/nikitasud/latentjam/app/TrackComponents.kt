@@ -397,11 +397,13 @@ private fun AnimatedTrackTitle(text: AnnotatedString, targetColor: Color, reduce
     )
 }
 
+/** "3:07", and from an hour on "2:05:07": a long mix read "125:07" here while the widget showed its hours. */
 internal fun formatDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000).coerceAtLeast(0)
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "$minutes:${seconds.toString().padStart(2, '0')}"
+    val hours = totalSeconds / 3600
+    val minutes = totalSeconds / 60 % 60
+    val seconds = (totalSeconds % 60).toString().padStart(2, '0')
+    return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:$seconds" else "$minutes:$seconds"
 }
 
 /**

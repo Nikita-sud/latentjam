@@ -789,7 +789,10 @@
     <string name="stats_comparison_first">Nessun ascolto nei %1$d giorni precedenti</string>
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Il tuo ritmo quotidiano</string>
-    <string name="stats_calendar_days">Ultimi %1$d giorni di calendario · tempo di ascolto</string>
+    <plurals name="stats_calendar_days">
+        <item quantity="one">Ultimo %1$d giorno di calendario · tempo di ascolto</item>
+        <item quantity="other">Ultimi %1$d giorni di calendario · tempo di ascolto</item>
+    </plurals>
     <string name="stats_today">Oggi</string>
     <string name="stats_yesterday">Ieri</string>
     <string name="stats_new_tracks">Primi ascolti</string>
