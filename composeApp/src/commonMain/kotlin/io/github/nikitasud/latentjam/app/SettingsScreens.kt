@@ -1901,6 +1901,11 @@ private fun ArtistVarietyRow(level: Int, onLevel: (Int) -> Unit) {
             onValueChange = { onLevel(it.roundToInt()) },
             valueRange = 0f..ARTIST_VARIETY_PENALTIES.lastIndex.toFloat(),
             steps = ARTIST_VARIETY_PENALTIES.size - 2,
+            // Named, and valued by the level's own name: it read a percentage.
+            modifier = Modifier.named(
+                stringResource(Res.string.intelligence_artist_variety),
+                stringResource(names[sanitizeArtistVariety(level)]),
+            ),
         )
     }
 }

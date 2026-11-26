@@ -210,7 +210,15 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                         Text(if (crossfade == 0) stringResource(Res.string.state_off) else stringResource(Res.string.settings_crossfade_value, crossfade))
                     }
                     Text(stringResource(Res.string.settings_crossfade_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    AppSlider(value = crossfade.toFloat(), onValueChange = { settings.setCrossfadeSeconds(it.roundToInt()) }, valueRange = 0f..MAX_CROSSFADE_SECONDS.toFloat(), steps = MAX_CROSSFADE_SECONDS - 1)
+                    AppSlider(
+                        value = crossfade.toFloat(), onValueChange = { settings.setCrossfadeSeconds(it.roundToInt()) },
+                        valueRange = 0f..MAX_CROSSFADE_SECONDS.toFloat(), steps = MAX_CROSSFADE_SECONDS - 1,
+                        // Named and valued in words: it read "slider, 42 percent".
+                        modifier = Modifier.named(
+                            stringResource(Res.string.settings_crossfade),
+                            if (crossfade == 0) stringResource(Res.string.state_off) else stringResource(Res.string.settings_crossfade_value, crossfade),
+                        ),
+                    )
                     // The slider becomes the longest blend; SMART shortens it across a change. With the
                     // slider at 0 there is nothing to shorten, so the switch waits for it.
                     Row(
