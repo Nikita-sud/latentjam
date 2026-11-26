@@ -94,7 +94,8 @@ public interface Playlists {
      * Replaces the playlists with what [transform] makes of them, as one step: nothing else changes them between
      * the reading and the writing. A restore that merges a backup read them, merged, and wrote the result with
      * [replaceAll]; a track added to a playlist in between (the restore outlives its page) was written over. The
-     * default, for implementations with no lock of their own, is that reading and writing.
+     * default, for implementations with no lock of their own, is that reading and writing. [transform] runs under
+     * the store's lock and must not call back into the store.
      */
     public suspend fun update(transform: (List<Playlist>) -> List<Playlist>) {
         replaceAll(transform(all()))
