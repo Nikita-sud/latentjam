@@ -68,8 +68,11 @@ internal class AndroidTrackIdentities(
     /**
      * Whether the set of all audio rows a scan is given ([resolve]) holds the rows in the system's trash and those
      * still being written. MediaStore lets an app ask for them from Android 11. Before, a row that is in neither
-     * set may be a file the listener can still bring back, and nothing is superseded on such a device: superseding
-     * moves what was kept for a track, and must know that its file is gone.
+     * set may be a file the listener can still bring back, and a copy made on another day supersedes nothing on
+     * such a device: superseding moves what was kept for a track, and must know that its file is gone. Only a
+     * successor first seen in the very scan that first missed the track does ([sameScan]): that is what a
+     * relocation goes by on every device, as it did in 0.9.6, and such a pair is a relocation the scan's cap on
+     * reads put off.
      */
     private val allRowsIncludeTrash: Boolean = true,
     /**
@@ -287,8 +290,8 @@ internal class AndroidTrackIdentities(
      * Whether one of [missing] may have a successor among the rows [ids] (see [resolve]), by what the registry holds
      * and without opening a file: exactly one other registered entry that counts carries its evidence, and that one
      * is a row of the scan, on the same volume and in the same format, first seen after it and within
-     * [SUPERSEDING_WINDOW_MS] of the day it left the library. Never where a row that is gone cannot be told from
-     * one in the trash.
+     * [SUPERSEDING_WINDOW_MS] of the day it left the library. Where a row that is gone cannot be told from one in
+     * the trash, only a successor first seen in the scan that first missed it.
      *
      * Every answer is settled by what is on record once that day is: a pair that cannot qualify (a successor first
      * seen too early, too far from that day, or at no known time) asks for nothing, at this scan or at a later one.
@@ -300,7 +303,6 @@ internal class AndroidTrackIdentities(
         records: Map<String, Superseding>,
         standing: Map<String, Superseding>,
     ): Boolean {
-        if (!allRowsIncludeTrash) return false
         val candidates = missing.filter { it.source.isNotEmpty() }
         if (candidates.isEmpty()) return false
         val time = now()
@@ -318,7 +320,8 @@ internal class AndroidTrackIdentities(
             val other = if (group[0] === old) group[1] else group[0]
             return other.source in ids && old.volume.isNotEmpty() && old.volume == other.volume &&
                 old.extension.isNotEmpty() && old.extension == other.extension &&
-                (mayFollow(old, other, time) || returnedFrom(records, old, other))
+                if (allRowsIncludeTrash) mayFollow(old, other, time) || returnedFrom(records, old, other)
+                else sameScan(old, other) && mayFollow(old, other, time)
         }
         // By the release-track id only while the two marks are not known to differ (see [resolve]).
         fun successorByTag(old: Entry, group: List<Entry>?): Boolean {
@@ -478,9 +481,11 @@ internal class AndroidTrackIdentities(
             return old.mark ?: ContentMark.NONE
         }
         // A registered file that is gone may also have its successor among the rows that were registered before
-        // this scan: see below. Not where the rows in the trash cannot be asked for ([allRowsIncludeTrash]).
-        val canSupersede = allRowsIncludeTrash &&
-            gone.any { it.source.isNotEmpty() && (it.tags?.releaseTrack != null || it.markSize > 0) }
+        // this scan: see below. Where the rows in the trash cannot be asked for ([allRowsIncludeTrash]), only
+        // one first seen in the scan that first missed it.
+        val canSupersede = gone.any {
+            it.source.isNotEmpty() && (it.tags?.releaseTrack != null || it.markSize > 0) && (allRowsIncludeTrash || it.left > 0)
+        }
         val matching = canRelocate || canSupersede
         // By release-track id: the registered and the current files that carry each, and the current files whose
         // tags are not known (see [Unread]).
@@ -597,7 +602,10 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 val other = if (group[0] === old) group[1] else if (group[1] === old) group[0] else return null
                 val track = current?.singleOrNull() ?: return null
                 if (retained(track) !== other || !fits(old, track, tagsOf(track)?.recording) || unreadCopy(track)) return null
-                return other.takeIf { mayFollow(old, it, time) || returnedFrom(records, old, it) }
+                return other.takeIf {
+                    if (allRowsIncludeTrash) mayFollow(old, it, time) || returnedFrom(records, old, it)
+                    else sameScan(old, it) && mayFollow(old, it, time)
+                }
             }
             for (old in gone) {
                 if (old.source.isEmpty() || old.id in relocated) continue
@@ -1213,6 +1221,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             if (time < seen || time < left) return false
             return kotlin.math.abs(left - seen) <= SUPERSEDING_WINDOW_MS
         }
+
+        /**
+         * Whether [successor] was first seen in the very scan that first missed [gone]: one scan stamps both with
+         * one reading of the clock. The file went and its copy came between two scans, a move as a relocation
+         * knows it.
+         */
+        fun sameScan(gone: Entry, successor: Entry): Boolean = gone.left > 0 && gone.left == successor.firstSeen
 
         /** How far MediaStore's length for one file moves between two readings of it (a retag, another extractor). */
         private const val SAME_FILE_DURATION_MS = 1_000L

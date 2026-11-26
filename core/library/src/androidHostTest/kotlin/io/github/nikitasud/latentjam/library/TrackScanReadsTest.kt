@@ -31,8 +31,8 @@ internal class TrackScanReadsTest {
      */
     private class Reorganised(val fixture: IdentityFixture, val before: List<TrackDescriptor>, val after: List<TrackDescriptor>)
 
-    private fun reorganised(size: (Int) -> Long): Reorganised {
-        val f = IdentityFixture(untagged)
+    private fun reorganised(trashVisible: Boolean = true, size: (Int) -> Long): Reorganised {
+        val f = IdentityFixture(untagged, trashVisible)
         val before = (0 until moved).map { row(1000 + it, size(it)) }
         f.scan(*before.toTypedArray()); f.remember()
         f.later(days = 1)
@@ -80,6 +80,24 @@ internal class TrackScanReadsTest {
             assertEquals(pair.gone.value.toInt() + 4000, pair.successor.value.toInt())
             assertTrue(pair.successor in newIds)
         }
+    }
+
+    @Test fun belowAndroid11TheRowsLeftByTheCapAreLinkedTooBecauseOneScanSawBothEnds() {
+        // There a row that is gone cannot be told from one in a trash, and a copy made on another day supersedes
+        // nothing. These files went and came in one scan, which is all a relocation ever asks: only the cap
+        // kept them from being followed in it.
+        val library = reorganised(trashVisible = false) { 4_000_000L + it }
+        val f = library.fixture
+        val after = library.after.toTypedArray()
+        val resolved = f.scan(*after)
+        assertEquals(SCAN_MARK_READS, assertNoWrongMatch(resolved, library.after))
+        f.remember()
+        f.later(days = 3)
+        f.restart()
+        assertEquals(resolved.map { it.id }, f.scan(*after).map { it.id })
+        val pairs = f.registry.superseded()
+        assertEquals(moved - SCAN_MARK_READS, pairs.size)
+        for (pair in pairs) assertEquals(pair.gone.value.toInt() + 4000, pair.successor.value.toInt())
     }
 
     @Test fun rowsLeftUnreadByTheCapVetoLikeAnyUnreadFileThatMayBeACopy() {

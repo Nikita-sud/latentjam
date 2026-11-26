@@ -324,9 +324,10 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), g.registry.superseded())
     }
 
-    @Test fun belowAndroid11NothingIsSuperseded() {
+    @Test fun belowAndroid11ACopyMadeOnAnotherDaySupersedesNothing() {
         // There the set of all audio rows does not hold the rows in the trash: a row that is not in it may be a
-        // file the listener can still restore.
+        // file the listener can still restore. (Rows that went and came in one scan are another matter: see
+        // TrackScanReadsTest.)
         val f = bothSeen(trashVisible = false)
         assertFalse(f.registry.needsRelocationProbe(listOf(track("20"))))
         f.scan(track("20"))
