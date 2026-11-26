@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -104,7 +105,6 @@ import org.jetbrains.compose.resources.stringResource
  *   snapshot and see them. That track keeps the revision the library held at the tap even when a
  *   reload during the save has moved [track] on: SMART's carry-over is keyed by the old one.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TrackInfoSheet(
     track: TrackDescriptor,
@@ -112,12 +112,22 @@ internal fun TrackInfoSheet(
     onSaved: (TrackDescriptor, TagSaveResult) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
+    // Everything the sheet saves is saved inside this key ([savedEditKey]): an edit left open for a track that did
+    // not come back after a restart is not handed to the next track's sheet.
+    key(savedEditKey("info", listOf(track.id))) { TrackInfoSheetContent(track, initiallyEditing, onSaved, onDismiss) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackInfoSheetContent(
+    track: TrackDescriptor,
+    initiallyEditing: Boolean,
+    onSaved: (TrackDescriptor, TagSaveResult) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val lyricsSource = track.lyricsSourceIdentity()
     val reduceMotion = rememberReduceMotion()
-    // Saved under the track itself ([savedEditKey]): an edit left open for a track that did not come back after a
-    // restart is not handed to the next track's sheet.
-    val editKey = remember(track.id) { savedEditKey("info", listOf(track.id)) }
-    var editing by rememberSaveable(track.id.value, key = "$editKey:editing") { mutableStateOf(initiallyEditing) }
+    var editing by rememberSaveable(track.id.value) { mutableStateOf(initiallyEditing) }
     var lyrics by remember(lyricsSource) { mutableStateOf<String?>(null) }
     val readLyrics = rememberLyricsReader()
     val lyricsSources = rememberLyricsSourcesRevision()
@@ -139,10 +149,10 @@ internal fun TrackInfoSheet(
         save = { it?.toSaveable() ?: emptyList() },
         restore = { TagEditorForm.fromSaveable(it) },
     )
-    var form by rememberSaveable(track.id.value, stateSaver = formSaver, key = "$editKey:form") { mutableStateOf(null) }
+    var form by rememberSaveable(track.id.value, stateSaver = formSaver) { mutableStateOf(null) }
     // The file as it was when the form was built from it. Edits are measured against this, never
     // against a newer reading, so a field the user did not touch is never written.
-    var baseline by rememberSaveable(track.id.value, stateSaver = formSaver, key = "$editKey:baseline") { mutableStateOf(null) }
+    var baseline by rememberSaveable(track.id.value, stateSaver = formSaver) { mutableStateOf(null) }
     // A restored form keeps the user's typing; a fresh one starts from what the file holds. When
     // the file changed since (a rescan, another app, a finished recovery), untouched fields follow it.
     LaunchedEffect(fileForm) {
@@ -164,7 +174,7 @@ internal fun TrackInfoSheet(
     // The track's revision when Save was tapped, kept across recreation (see onSaved).
     var tappedRevision by rememberSaveable(track.id.value) { mutableStateOf<String?>(null) }
     var revisionTapped by rememberSaveable(track.id.value) { mutableStateOf(false) }
-    val saver = rememberTagSaver(stateKey = editKey) { result ->
+    val saver = rememberTagSaver { result ->
         val entry = result.entries.singleOrNull()
         when {
             entry == null -> failure = if (result.lost) TagProblem.LOST else TagProblem.FAILED

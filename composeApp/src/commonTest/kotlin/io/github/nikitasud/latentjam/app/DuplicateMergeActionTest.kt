@@ -213,6 +213,42 @@ internal class DuplicateMergeActionTest {
     }
 
     @Test
+    fun aMergeThePageWasLeftUnderMovesEverythingAndAsksToDeleteNothing() = runTest {
+        // The page's own call: the references move to the end whatever happens to the page, and the system's
+        // prompt to delete files is not opened over whatever screen the listener went to.
+        val playlists = DefaultPlaylists(PlaylistMemory())
+        playlists.create("Mix", listOf(TrackId("2")))
+        var published = false
+        var deleteRequested = false
+        val operation = launch {
+            val operationContext = currentCoroutineContext()
+            mergeDuplicatesToTheEnd(
+                listOf(selection(track("1"), track("2"))), true,
+                playlists, DefaultFavorites(FavoritesMemory()), historyOf(),
+                onHideTracks = { error("must not hide") },
+                onDeleteTracks = { deleteRequested = true },
+                onDataChanged = { published = true },
+                onCopiesMerged = { operationContext.cancel() },
+            )
+        }
+        operation.join()
+        assertTrue(operation.isCancelled)
+        assertTrue(published, "the merge went on to its end")
+        assertEquals(listOf("1"), playlists.all().single().trackIds)
+        assertFalse(deleteRequested)
+
+        // On a page that is still there the prompt opens as before.
+        mergeDuplicatesToTheEnd(
+            listOf(selection(track("1"), track("2"))), true,
+            DefaultPlaylists(PlaylistMemory()), DefaultFavorites(FavoritesMemory()), historyOf(),
+            onHideTracks = { error("must not hide") },
+            onDeleteTracks = { deleteRequested = true },
+            onDataChanged = {},
+        )
+        assertTrue(deleteRequested)
+    }
+
+    @Test
     fun committedHidePublishesLibraryEvenWhenSettingsCloses() = runTest {
         val events = mutableListOf<String>()
         val operation = launch {

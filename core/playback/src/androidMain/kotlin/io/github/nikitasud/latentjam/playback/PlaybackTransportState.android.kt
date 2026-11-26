@@ -19,7 +19,8 @@ internal fun showPauseButton(
  * Android 13) has to be acted on as Play here. Media3 decides a toggle from `playWhenReady` alone. A player whose
  * queue ended, or that a controller stopped, keeps that intent while nothing plays and the button shows Play
  * ([showPauseButton]): the toggle then paused it, so the first press did nothing and only the second played.
- * Only that case; everything else is Media3's.
+ * Only that case; everything else is Media3's, and so is a press on an empty queue: Play has nothing to start
+ * there, and Media3's own handling asks the app for the queue it last had.
  */
 internal fun toggleKeyMeansPlay(
     keyCode: Int,
@@ -28,8 +29,9 @@ internal fun toggleKeyMeansPlay(
     playWhenReady: Boolean,
     playbackState: Int,
     pausePending: Boolean,
+    queueEmpty: Boolean = false,
 ): Boolean = (keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == android.view.KeyEvent.KEYCODE_HEADSETHOOK) &&
-    action == android.view.KeyEvent.ACTION_DOWN && repeatCount == 0 &&
+    action == android.view.KeyEvent.ACTION_DOWN && repeatCount == 0 && !queueEmpty &&
     playWhenReady && !showPauseButton(playWhenReady, playbackState, pausePending)
 
 /**

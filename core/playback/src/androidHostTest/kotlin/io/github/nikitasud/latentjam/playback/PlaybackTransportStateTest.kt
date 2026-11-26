@@ -54,6 +54,11 @@ class PlaybackTransportStateTest {
             assertFalse(toggleKeyMeansPlay(key, down, 1, true, Player.STATE_ENDED, false))
         }
         assertFalse(toggleKeyMeansPlay(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, down, 0, true, Player.STATE_ENDED, false))
+        // With nothing in the queue there is nothing for Play to start: the press is Media3's, which asks the app
+        // for the queue it last had.
+        assertFalse(
+            toggleKeyMeansPlay(android.view.KeyEvent.KEYCODE_HEADSETHOOK, down, 0, true, Player.STATE_ENDED, false, queueEmpty = true),
+        )
         // The in-app button asks the same question the other way round.
         assertFalse(showPauseButton(true, Player.STATE_IDLE, pausePending = false))
     }

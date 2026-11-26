@@ -100,3 +100,34 @@ internal suspend fun performDuplicateMerge(
     currentCoroutineContext().ensureActive()
     if (deleteFiles && losers.isNotEmpty()) onDeleteTracks(losers.distinctBy { it.id })
 }
+
+/**
+ * [performDuplicateMerge] for a page that may be left while it runs. The references move to the end: this scope
+ * ends when the page is left, and a merge cut off there had moved the copy's playlist rows, heart and listens to
+ * the kept track while the copy itself stayed in the library, with nothing left of its own and no word about it.
+ * The files are another matter. Deleting them opens the system's prompt, and that is asked only of a listener who
+ * is still on the page: the copies of a merge that outlived it stay, and are listed as duplicates again.
+ */
+internal suspend fun mergeDuplicatesToTheEnd(
+    merges: List<Pair<DuplicateGroup, DuplicateCopy>>,
+    deleteFiles: Boolean,
+    playlists: Playlists,
+    favorites: Favorites,
+    history: ListeningHistory,
+    onHideTracks: suspend (List<TrackDescriptor>) -> Unit,
+    onDeleteTracks: (List<TrackDescriptor>) -> Unit,
+    onDataChanged: suspend () -> Unit,
+    onListensMoved: () -> Unit = {},
+    onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
+) {
+    var toDelete: List<TrackDescriptor>? = null
+    runToTheEnd {
+        performDuplicateMerge(
+            merges, deleteFiles, playlists, favorites, history, onHideTracks,
+            onDeleteTracks = { toDelete = it },
+            onDataChanged, onListensMoved, onCopiesMerged,
+        )
+    }
+    currentCoroutineContext().ensureActive()
+    toDelete?.let(onDeleteTracks)
+}

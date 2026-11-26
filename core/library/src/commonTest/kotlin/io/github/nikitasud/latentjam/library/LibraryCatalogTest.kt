@@ -233,15 +233,30 @@ internal class LibraryCatalogTest {
     }
 
     @Test
-    fun twoArtistsAlbumsOfOneTitleInOneFolderAreStillTwo() {
-        // A flat Download folder: the folder says nothing about whose album a file belongs to.
+    fun aGuestsCoverlessTrackInTheAlbumsFolderStaysInTheAlbum() {
+        // No album artist; twelve tracks by the band carry the cover, the one with a guest has none.
         val catalog = LibraryCatalog.build(
             listOf(
-                track("1", title = "a", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = "Download"),
-                track("2", title = "c", artist = "ABBA", album = "Greatest Hits", folderPath = "Download"),
+                track("1", title = "a", artist = "Queen", album = "Jazz", artworkUri = "art://j", folderPath = "Music/Jazz"),
+                track("2", title = "b", artist = "Queen", album = "Jazz", artworkUri = "art://j", folderPath = "Music/Jazz"),
+                track("3", title = "c", artist = "Queen & David Bowie", album = "Jazz", folderPath = "Music/Jazz"),
+                track("4", title = "d", album = "Jazz", folderPath = "Music/Elsewhere"),
             ),
         )
-        assertEquals(2, catalog.albums.size)
+        // The track that names no artist cannot be said to be someone else's.
+        assertEquals(1, catalog.albums.size)
+    }
+
+    @Test
+    fun aCompilationWhoseOneCoveredTrackIsByOneArtistStaysWhole() {
+        val catalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "One", album = "Summer Mix", artworkUri = "art://mix", folderPath = "Music/Summer Mix"),
+                track("2", title = "b", artist = "Two", album = "Summer Mix", folderPath = "Music/Summer Mix"),
+                track("3", title = "c", artist = "Three", album = "Summer Mix", folderPath = "Music/Summer Mix"),
+            ),
+        )
+        assertEquals(1, catalog.albums.size)
     }
 
     @Test

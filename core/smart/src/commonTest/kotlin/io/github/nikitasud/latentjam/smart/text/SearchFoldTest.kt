@@ -67,6 +67,21 @@ internal class SearchFoldTest {
     }
 
     @Test
+    fun lettersWithNoDecompositionFoldToTheirPlainForm() {
+        // Turkish dotless ı has no accent to strip: "Işık" read "isık" and its own lower case "ısık", so the word
+        // typed in lower case did not find the title. The same goes for ø, ł, đ, æ, œ and ß.
+        assertEquals(SearchFold.fold("Işık"), SearchFold.fold("ışık"))
+        assertEquals("isik", SearchFold.fold("IŞIK"))
+        assertEquals("mo", SearchFold.fold("MØ"))
+        assertEquals("lodz", SearchFold.fold("Łódź"))
+        assertEquals("strasse", SearchFold.fold("Straße"))
+        assertEquals("aerosmith", SearchFold.fold("Ærosmith"))
+        assertEquals("oeuvre", SearchFold.fold("Œuvre"))
+        assertTrue(matches("bjork", "Björk"))
+        assertTrue(matches("sigur ros", "Sigur Rós"))
+    }
+
+    @Test
     fun idempotentOnFoldedInput() {
         val once = SearchFold.fold("Гурцкая")
         assertEquals(once, SearchFold.fold(once))

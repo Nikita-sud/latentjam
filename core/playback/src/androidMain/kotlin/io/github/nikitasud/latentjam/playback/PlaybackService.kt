@@ -222,6 +222,7 @@ public class PlaybackService : MediaLibraryService() {
             if (keyEvent != null && toggleKeyMeansPlay(
                     keyEvent.keyCode, keyEvent.action, keyEvent.repeatCount,
                     player.playWhenReady, player.playbackState, AndroidTransportFade.pausePending.value,
+                    queueEmpty = player.mediaItemCount == 0,
                 )
             ) {
                 // What the Play button does: the ended queue's last track starts again, a stopped player prepares.

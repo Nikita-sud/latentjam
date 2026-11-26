@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.history
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -73,6 +75,39 @@ internal class RecentSearchesTest {
         searches.record("aria")
         searches.clear()
         assertTrue(searches.recent().isEmpty())
+        assertTrue(store.queries.isEmpty())
+    }
+
+    @Test
+    fun aChangeCancelledDuringItsWriteLeavesTheListAndItsFileAgreeing() = runTest {
+        // The screen that asked is left while the file is being replaced. The write still lands; the list in
+        // memory has to follow it, or a cleared search stays on screen and the next search writes them all back.
+        class SlowStore(var queries: List<String>) : RecentSearchStore {
+            var written = CompletableDeferred<Unit>()
+            var release = CompletableDeferred<Unit>()
+            override suspend fun read(): List<String> = queries
+            override suspend fun write(queries: List<String>) {
+                this.queries = queries
+                written.complete(Unit)
+                release.await()
+            }
+        }
+        suspend fun cancelledMidWrite(store: SlowStore, searches: DefaultRecentSearches, change: suspend () -> Unit) {
+            store.written = CompletableDeferred()
+            store.release = CompletableDeferred()
+            val job = launch { change() }
+            store.written.await()
+            job.cancel()
+            store.release.complete(Unit)
+            job.join()
+            assertEquals(store.queries, searches.recent())
+        }
+        val store = SlowStore(listOf("aria", "bolero"))
+        val searches = DefaultRecentSearches(store)
+        assertEquals(listOf("aria", "bolero"), searches.recent())
+        cancelledMidWrite(store, searches) { searches.record("canon") }
+        cancelledMidWrite(store, searches) { searches.remove("aria") }
+        cancelledMidWrite(store, searches) { searches.clear() }
         assertTrue(store.queries.isEmpty())
     }
 

@@ -171,7 +171,7 @@ class AnalysisInFlightTest {
         }
 
         assertFalse(pass(), "its chunk runs out of memory")
-        assertEquals(null, store.inFlight)
+        // What ran out of memory is noted for a process that may come next; this one charges it itself.
         assertEquals(8, inFlight.alone.size)
         // The chunk's tracks one by one: three get through, the file runs out of memory alone.
         assertFalse(pass())
@@ -181,6 +181,41 @@ class AnalysisInFlightTest {
         assertTrue(ledger.holding(poison))
         assertEquals(tracks.size - 1, analysed.size)
         assertEquals(setOf(poison.id), inFlight.alone)
+    }
+
+    @Test
+    fun `a file that runs the pass out of memory is held also when every pass is a new process`() {
+        // The app is closed after each failed pass: nothing of the process that ran out of memory is left but what
+        // it stored. Without a stored note the file got no attempt, ran alone first in every new process, and
+        // stopped the pass there each time: nothing after it was ever analysed.
+        fun pass(): Boolean {
+            val inFlight = AnalysisInFlight(store, pid = { 7 }, exitOf = { LastExit.OTHER })
+            val charged = inFlight.charged(tracks, authoritative = true)
+            val exhausted = charged.filter(ledger::timedOut)
+            failed += exhausted.map { it.id }
+            inFlight.forget(exhausted.map { it.id })
+            val order = tracks.filterNot { ledger.holding(it) || it.id in failed }
+            for (chunk in analysisChunks(order, inFlight.alone)) {
+                val todo = chunk.filter { it.id !in analysed }
+                if (todo.isNotEmpty()) inFlight.begin(chunk)
+                if (poison in todo) {
+                    inFlight.crashed(chunk)
+                    inFlight.end(chunk, completed = false)
+                    return false
+                }
+                analysed += todo.map { it.id }
+                todo.forEach { ledger.forget(it.id) }
+                inFlight.end(chunk, completed = true)
+            }
+            return true
+        }
+
+        var finished = false
+        repeat(5) { if (!finished) finished = pass() }
+        assertTrue(finished, "a pass gets past the file")
+        assertEquals(tracks.size - 1, analysed.size)
+        // The note is spent once: a process that starts after a clean pass charges nothing.
+        assertTrue(AnalysisInFlight(store, pid = { 7 }, exitOf = { LastExit.OTHER }).charged(tracks, true).isEmpty())
     }
 
     private fun ids(range: IntRange) = range.mapTo(LinkedHashSet()) { TrackId("t$it") }

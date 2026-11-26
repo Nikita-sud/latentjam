@@ -265,11 +265,12 @@ internal class TagSaver(
 }
 
 /**
- * The key an editor's saved state is kept under: [kind] and the tracks it edits, in any order. Saved state is
- * restored by where in the code it was saved, not by what it was saved for. An editor left open when the process
- * died does not always come back (a bulk selection is not kept); its typed fields then waited, and the next edit
- * opened at that place took them: another selection began with the old one's album typed in, its genre marked for
- * removal and Save enabled. Under this key they come back only to the same tracks.
+ * The key an editor is composed under (`key(savedEditKey(…)) { … }`): [kind] and the tracks it edits, in any order.
+ * Saved state is restored by where in the composition it was saved, not by what it was saved for. An editor left
+ * open when the process died does not always come back (a bulk selection is not kept); its typed fields then
+ * waited, and the next edit opened at that place took them: another selection began with the old one's album typed
+ * in, its genre marked for removal and Save enabled. Composed under this key, the place itself differs from one
+ * set of tracks to the next, and the fields come back only to the same tracks.
  */
 internal fun savedEditKey(kind: String, trackIds: List<TrackId>): String {
     val ids = trackIds.map { it.value }.sorted()
@@ -278,13 +279,10 @@ internal fun savedEditKey(kind: String, trackIds: List<TrackId>): String {
 
 /** A [TagSaver] for this editor, or null where saving is impossible. Its request ids survive recreation. */
 @Composable
-internal fun rememberTagSaver(stateKey: String? = null, onFinished: (TagSaveResult) -> Unit): TagSaver? {
+internal fun rememberTagSaver(onFinished: (TagSaveResult) -> Unit): TagSaver? {
     val access = rememberTagWriteAccess() ?: return null
     val current by rememberUpdatedState(onFinished)
-    val mine = rememberSaveable(
-        saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() }),
-        key = stateKey?.let { "$it:requests" },
-    ) {
+    val mine = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) {
         mutableStateListOf<Long>()
     }
     val saver = remember(access, mine) { TagSaver(access, mine) { current(it) } }

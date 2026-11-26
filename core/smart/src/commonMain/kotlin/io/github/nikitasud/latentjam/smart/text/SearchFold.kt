@@ -36,7 +36,8 @@ public object SearchFold {
         for (ch in decomposed) {
             if (isAccent(ch.code)) continue
             if (isAsciiPunctuation(ch)) continue
-            stripped.append(ch)
+            val plain = LATIN_FOLD[ch]
+            if (plain != null) stripped.append(plain) else stripped.append(ch)
         }
         if (stripped.none { it in CYRILLIC_RANGE }) return collapsePh(stripped.toString())
         val out = StringBuilder(stripped.length)
@@ -56,6 +57,15 @@ public object SearchFold {
      */
     private fun collapsePh(value: String): String =
         if (value.contains("ph")) value.replace("ph", "f") else value
+
+    /**
+     * Latin letters that are a letter and its mark in one, with no decomposition to strip the mark from. Without
+     * this the dotless ı of Turkish stayed while its capital I folded to i, so "ışık" did not find "Işık"; and
+     * "MØ", "Łódź" and "Straße" were reached only by typing those letters.
+     */
+    private val LATIN_FOLD = mapOf(
+        'ı' to "i", 'ø' to "o", 'ł' to "l", 'đ' to "d", 'ð' to "d", 'þ' to "th", 'ß' to "ss", 'æ' to "ae", 'œ' to "oe",
+    )
 
     /**
      * A combining mark that only decorates its letter: the accents of Latin, Greek and Cyrillic, Hebrew points,

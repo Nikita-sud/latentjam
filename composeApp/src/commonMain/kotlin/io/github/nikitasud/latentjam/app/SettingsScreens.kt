@@ -1617,9 +1617,13 @@ private fun SourcesSettings(
                 onCheckedChange = { enabled ->
                     scope.launch {
                         snackbarHostState.showAfterBusy({ changingSourceId = if (it) source.id else null }, failureMessage) {
-                            library.setSourceEnabled(source.id, enabled)
-                            sources = library.sources()
-                            onRefreshLibrary()
+                            // To its end: left half-way, the folder was switched on storage and the library
+                            // on screen was never read again.
+                            runToTheEnd {
+                                library.setSourceEnabled(source.id, enabled)
+                                sources = library.sources()
+                                onRefreshLibrary()
+                            }
                             null
                         }
                     }
@@ -1782,9 +1786,11 @@ private fun HiddenTracksSettings(
                                 snackbarHostState.showAfterBusy(
                                     { restoringTrackId = if (it) RESTORE_ALL_OPERATION_ID else null }, failureMessage,
                                 ) {
-                                    library.unhideAll()
-                                    hiddenTracks = emptyList()
-                                    onRefreshLibrary()
+                                    runToTheEnd {
+                                        library.unhideAll()
+                                        hiddenTracks = emptyList()
+                                        onRefreshLibrary()
+                                    }
                                     null
                                 }
                             }
@@ -1803,9 +1809,11 @@ private fun HiddenTracksSettings(
                 onRestore = {
                     scope.launch {
                         snackbarHostState.showAfterBusy({ restoringTrackId = if (it) track.id.value else null }, failureMessage) {
-                            library.unhide(track.id)
-                            hiddenTracks = hiddenTracks.orEmpty().filterNot { it.id == track.id }
-                            onRefreshLibrary()
+                            runToTheEnd {
+                                library.unhide(track.id)
+                                hiddenTracks = hiddenTracks.orEmpty().filterNot { it.id == track.id }
+                                onRefreshLibrary()
+                            }
                             null
                         }
                     }
@@ -2450,7 +2458,7 @@ private fun DuplicatesSettings(
     var scanning by remember { mutableStateOf(true) }
     var scanProgress by remember { mutableStateOf(0f) }
     var groups by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
-    var chosen by remember { mutableStateOf<Map<String, TrackId>>(emptyMap()) }
+    var chosen by remember { mutableStateOf<Set<TrackId>>(emptySet()) }
     var busy by remember { mutableStateOf(false) }
     var scanFailed by remember { mutableStateOf(false) }
     var scanRevision by remember { mutableIntStateOf(0) }
@@ -2529,7 +2537,7 @@ private fun DuplicatesSettings(
             }
             if (scanGeneration == generation) {
                 groups = computed
-                chosen = survivorChoicesAfterScan(chosen, computed)
+                chosen = picksAfterScan(chosen, computed)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -2549,17 +2557,19 @@ private fun DuplicatesSettings(
     }
 
     fun survivorOf(group: DuplicateGroup): DuplicateCopy =
-        chosen[group.key]?.let(group::copy) ?: group.recommended
+        chosenSurvivor(group, chosen)
 
     fun finishMerge(merges: List<Pair<DuplicateGroup, DuplicateCopy>>, delete: Boolean) {
-        if (busy) return
+        if (busy || duplicateMergeRunning) return
         busy = true
+        duplicateMergeRunning = true
         scope.launch {
             // The screen unlocks before the snackbar shows: showSnackbar suspends for the
             // message's whole lifetime, and the next merge must not wait for it.
             var message: String? = null
             try {
-                performDuplicateMerge(
+                // To its end, like hiding and restoring, but for the prompt to delete files.
+                mergeDuplicatesToTheEnd(
                     merges = merges,
                     deleteFiles = delete,
                     playlists = AppGraph.playlists,
@@ -2584,6 +2594,7 @@ private fun DuplicatesSettings(
                 message = manageFailed
             } finally {
                 busy = false
+                duplicateMergeRunning = false
             }
             message?.let { snackbarHostState.showSnackbar(it) }
         }
@@ -2698,7 +2709,7 @@ private fun DuplicatesSettings(
                                 FilledTonalButton(
                                     // An explicit survivor selection still wins over the recommendation.
                                     onClick = { pendingMerge = groups.map { it to survivorOf(it) } },
-                                    enabled = !busy,
+                                    enabled = !busy && !duplicateMergeRunning,
                                     modifier = Modifier.widthIn(max = 150.dp).heightIn(min = 48.dp),
                                 ) {
                                     Text(stringResource(Res.string.duplicates_keep_recommended))
@@ -2714,8 +2725,8 @@ private fun DuplicatesSettings(
             DuplicateGroupCard(
                 group = group,
                 survivor = survivorOf(group),
-                enabled = !busy,
-                onChoose = { id -> chosen = chosen + (group.key to id) },
+                enabled = !busy && !duplicateMergeRunning,
+                onChoose = { id -> chosen = picksAfterChoosing(chosen, group, id) },
                 onKeep = { survivor -> pendingMerge = listOf(group to survivor) },
                 onDismiss = { dismissGroup(group) },
                 onHideCopy = { copy -> hideCopy(group, copy) },
@@ -3211,6 +3222,9 @@ private fun BackupSettings(
             // learn that playlists or history were rewritten. A restore is one durable operation,
             // so it and its report run to completion even when Back or a dismiss closes the screen.
             withContext(NonCancellable) {
+                // Lowered once, by this restore, before its message: lowered again when the message leaves, it
+                // took the flag from an export or another restore started while the message was up.
+                var lowered = false
                 try {
                     val outcome = localBackupRestoreOutcome(
                         try {
@@ -3238,6 +3252,7 @@ private fun BackupSettings(
                     // The flag goes down before the message comes up (see showAfterBusy): showSnackbar returns only
                     // when the message has left, and until then the progress bar ran over a finished restore.
                     busy = false
+                    lowered = true
                     snackbarHostState.showSnackbar(
                         if (notKept == 0) {
                             message
@@ -3252,10 +3267,13 @@ private fun BackupSettings(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
-                    busy = false
-                    snackbarHostState.showSnackbar(failedMessage)
+                    if (!lowered) {
+                        busy = false
+                        lowered = true
+                        snackbarHostState.showSnackbar(failedMessage)
+                    }
                 } finally {
-                    busy = false
+                    if (!lowered) busy = false
                 }
             }
         }
@@ -3442,6 +3460,13 @@ private enum class PrivacyRecording { LISTENING, SEARCHES }
  * screen in the middle left the log deleted on disk and still read from memory, and the rest never cleared.
  */
 internal suspend fun runToTheEnd(block: suspend () -> Unit): Unit = withContext(NonCancellable) { block() }
+
+/**
+ * Whether a merge of duplicates is at work. It outlives the page it was started on ([mergeDuplicatesToTheEnd]),
+ * so the page's own flag does not know of it when the page is opened again: a second merge of the same copies
+ * would run beside the first.
+ */
+private var duplicateMergeRunning by mutableStateOf(false)
 
 @Composable
 private fun PrivacySettings(

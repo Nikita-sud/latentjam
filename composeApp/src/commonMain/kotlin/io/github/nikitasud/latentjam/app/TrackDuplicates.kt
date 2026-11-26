@@ -651,15 +651,22 @@ internal fun recommendedCopy(copies: List<DuplicateCopy>): DuplicateCopy = copie
 ).first()
 
 /**
- * The copy to keep in each of [groups] after the page read them again: the one the listener had chosen
- * ([previous], by group key) while that copy is still in the group, else the recommended one. A group's key is its
- * copies, so a choice follows its group across a rescan and is dropped when the group changed.
+ * The copy of [group] to keep: the one the listener picked ([picks] holds the copies they picked, by id), else the
+ * recommended one. Picks are kept by copy and not by group, so one stays with its copy when the group is read again
+ * after a rescan or loses another copy to "Hide this copy"; and only what was picked is kept, so a group nobody
+ * touched follows its recommendation when that changes.
  */
-internal fun survivorChoicesAfterScan(
-    previous: Map<String, TrackId>,
-    groups: List<DuplicateGroup>,
-): Map<String, TrackId> = groups.associate { group ->
-    group.key to (previous[group.key]?.takeIf { group.copy(it) != null } ?: group.recommended.track.id)
+internal fun chosenSurvivor(group: DuplicateGroup, picks: Set<TrackId>): DuplicateCopy =
+    group.copies.singleOrNull { it.track.id in picks } ?: group.recommended
+
+/** [picks] after the listener chose [chosen] in [group]: that copy, and no other of the group. */
+internal fun picksAfterChoosing(picks: Set<TrackId>, group: DuplicateGroup, chosen: TrackId): Set<TrackId> =
+    picks - group.copies.mapTo(HashSet()) { it.track.id } + chosen
+
+/** [picks] after the page read its [groups] again: those whose copy is still listed. */
+internal fun picksAfterScan(picks: Set<TrackId>, groups: List<DuplicateGroup>): Set<TrackId> {
+    val listed = groups.flatMapTo(HashSet()) { group -> group.copies.map { it.track.id } }
+    return picks.filterTo(LinkedHashSet()) { it in listed }
 }
 
 internal fun describeDuplicateGroup(
