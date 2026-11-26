@@ -165,6 +165,28 @@ internal class TrackContentMarksTest {
         assertTrue(line.startsWith("r|10|${io.github.nikitasud.latentjam.smart.PayloadHex.encode("relocated:10:0")}|-|"), line)
     }
 
+    @Test fun aReadingThatFailedOnceDoesNotCostTheFileBesideTheRegistry() {
+        // An error of the storage that the next reading does not meet: the file is intact, and taking it for lost
+        // had the next save write an empty one over it, with every time and every pair gone.
+        val f = IdentityFixture(tags)
+        f.scan(track("10")); f.remember()
+        val saved = f.marks.payload
+        f.later(days = 2)
+        f.restart()
+        f.marksReadFailure = java.io.IOException("EIO")
+        f.scan(track("10")); f.remember()
+        assertEquals(1, f.reads, "nothing is read again")
+        assertEquals(saved, f.marks.payload)
+        // And a reading that ended the scan (no memory for it) leaves nothing half loaded: the next scan reads
+        // the registry and the file beside it again, as if the first had not been.
+        f.restart()
+        f.marksReadFailure = OutOfMemoryError("no memory")
+        assertFailsWith<OutOfMemoryError> { f.scan(track("10")) }
+        f.scan(track("10")); f.remember()
+        assertEquals(1, f.reads, "nothing is read again")
+        assertEquals(saved, f.marks.payload)
+    }
+
     @Test fun marksThatCannotBeSavedFailNeitherTheScanNorThePass() {
         val f = IdentityFixture(tags)
         val rows = arrayOf(track("10"), track("11"))

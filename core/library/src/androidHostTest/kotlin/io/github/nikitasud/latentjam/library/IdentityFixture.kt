@@ -40,6 +40,9 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
      */
     val marks = IdentityDisk()
 
+    /** What the next reading of that file fails with, once. */
+    var marksReadFailure: Throwable? = null
+
     /** The clock, which stands still until a test moves it. */
     var now = 1_700_000_000_000L
 
@@ -65,7 +68,10 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
         { contents -> disk.save(StringWriter().also(contents).toString()) },
         readUnchecked = { unchecked },
         writeUnchecked = { if (uncheckedFails) throw IOException("full"); unchecked = it },
-        readSidecar = { marks.payload?.let(::StringReader) },
+        readSidecar = {
+            marksReadFailure?.let { failure -> marksReadFailure = null; throw failure }
+            marks.payload?.let(::StringReader)
+        },
         writeSidecar = { contents -> marks.save(StringWriter().also(contents).toString()) },
         now = { now },
         allRowsIncludeTrash = trashVisible,

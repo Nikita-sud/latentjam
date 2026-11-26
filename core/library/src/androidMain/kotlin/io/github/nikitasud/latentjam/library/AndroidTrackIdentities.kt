@@ -938,10 +938,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
 
     private fun load(): MutableMap<String, Entry> {
         entries?.let { return it }
-        return (read()?.use { decode(it, ::shared) } ?: LinkedHashMap()).also {
-            publish(it)
-            attachSidecar(it)
-        }
+        val read = read()?.use { decode(it, ::shared) } ?: LinkedHashMap()
+        // Before anything is published: a reading that fails with an Error (no memory for the file) must leave
+        // nothing loaded. Entries published without what is kept beside them had the next save write that file
+        // anew, empty of every time and pair.
+        attachSidecar(read)
+        publish(read)
+        return read
     }
 
     /**
@@ -958,11 +961,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
      */
     private fun attachSidecar(known: MutableMap<String, Entry>) {
         supersedings = emptyMap()
-        val saved = try {
-            readSidecar()?.use(::decodeSidecar)
-        } catch (_: Exception) {
-            null
-        } ?: return
+        val saved = savedSidecar() ?: return
         val changed = ArrayList<Entry>()
         for (entry in known.values) {
             if (entry.source.isEmpty()) continue
@@ -979,6 +978,24 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         for (entry in changed) known[entry.id] = entry
         // A pair names two registered tracks, or it is not this registry's.
         supersedings = saved.pairs.filter { (gone, pair) -> gone != pair.successor && gone in known && pair.successor in known }
+    }
+
+    /**
+     * The file beside the registry as [readSidecar] gives it; null when there is none or it is damaged. A reading
+     * that fails is tried once more before the file counts as lost: the next save replaces it, and an error of the
+     * storage that passes must not cost what an intact file holds.
+     */
+    private fun savedSidecar(): Sidecar? {
+        repeat(2) {
+            try {
+                return readSidecar()?.use(::decodeSidecar)
+            } catch (_: IOException) {
+                // Once more.
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        return null
     }
 
     /**
