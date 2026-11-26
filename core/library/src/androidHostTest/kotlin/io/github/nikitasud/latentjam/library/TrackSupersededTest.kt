@@ -671,6 +671,32 @@ internal class TrackSupersededTest {
         assertEquals(listOf(pair("10", "20")), k.registry.superseded())
     }
 
+    @Test fun anUnreadRowVetoesOnlyWhenItIsAsLargeAsTheFileThatWent() {
+        // Rows as MediaStore reports them, with their sizes. A file can hold the bytes of another only when it is
+        // as large to the byte.
+        fun moved(third: Long) = IdentityFixture(untagged).also { f ->
+            val original = identityRow("10", "song.m4a", seconds = 180, size = 4_000_000)
+            val copy = identityRow("20", "song.m4a", seconds = 180, size = 4_000_000, generation = 8)
+            f.scan(original); f.remember()
+            f.later(days = 1)
+            f.marker = {
+                when (it.id.value) {
+                    "20" -> IdentityFixture.ownMark(original)
+                    "21" -> throw IOException("unreadable")
+                    else -> IdentityFixture.ownMark(it)
+                }
+            }
+            f.scan(original, copy); f.remember()
+            f.later(days = 1)
+            // A third file arrives with the original's going, and cannot be read.
+            val reads = f.reads
+            f.scan(copy, identityRow("21", "new.m4a", seconds = 180, size = third))
+            assertEquals(if (third == 4_000_000L) 1 else 0, f.reads - reads, "only a file of that size is opened at all")
+        }
+        assertEquals(emptyList(), moved(third = 4_000_000).registry.superseded())
+        assertEquals(listOf(pair("10", "20")), moved(third = 4_000_001).registry.superseded())
+    }
+
     @Test fun theSuccessorMustHoldTheEvidenceNow() {
         // The copy was changed in place after it was read, and not read since: what it held is not what it holds.
         val f = bothSeen()
