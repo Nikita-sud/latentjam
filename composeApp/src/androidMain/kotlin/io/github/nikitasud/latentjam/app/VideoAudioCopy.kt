@@ -1,0 +1,180 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.app
+
+import io.github.nikitasud.latentjam.library.tags.ByteSink
+import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
+import io.github.nikitasud.latentjam.library.tags.TagEdits
+import io.github.nikitasud.latentjam.library.tags.writeEditedCopy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.io.RandomAccessFile
+
+/** What the video's own container says the recording is; null or blank where it says nothing. */
+internal class VideoTags(val title: String? = null, val artist: String? = null, val album: String? = null)
+
+/** The video the listener picked, as the import reads it. Nothing here needs the platform, so tests stand in for it. */
+internal interface PickedVideo {
+    /** The file's name as its provider shows it; null when it gives none. */
+    val fileName: String?
+
+    /** The MIME type of every track of the container, in its order. Throws when the file is no media container. */
+    fun trackMimes(): List<String?>
+
+    fun tags(): VideoTags
+
+    /**
+     * Writes track [index], its samples as they are, into an MPEG-4 file at [target], which exists and is empty.
+     * [checkActive] is called between samples and throws when the import was cancelled.
+     */
+    fun copyTrack(index: Int, target: File, checkActive: () -> Unit)
+}
+
+/** Where an imported track is put: the folder the library reads. */
+internal interface ImportedAudioPlace {
+    /** Starts a file named [fileName], or a free name next to it, that no one sees until it is published. */
+    fun begin(fileName: String): PendingAudio
+}
+
+/** A track being written. Exactly one of [publish] and [discard] ends it. */
+internal interface PendingAudio {
+    fun output(): OutputStream
+
+    /** Makes the written file a track of the library. */
+    fun publish()
+
+    /** Removes what was written. Never throws. */
+    fun discard()
+}
+
+/**
+ * The audio codecs an `.m4a` made here may hold: AAC in all its profiles, which is what phones, cameras and nearly
+ * every `.mp4` and `.mov` carry. The platform's muxer would also write AMR; Dolby, Opus, PCM and MP3 it refuses.
+ */
+private val M4A_AUDIO_MIMES = setOf("audio/mp4a-latm")
+
+/** The track of a container whose sound is taken. */
+internal sealed interface VideoAudioTrack {
+    data class Found(val index: Int) : VideoAudioTrack
+
+    /** The container has no audio track at all. */
+    data object None : VideoAudioTrack
+
+    /** It has audio, none of it in a codec of [M4A_AUDIO_MIMES]. */
+    data object Unsupported : VideoAudioTrack
+}
+
+/** The first audio track of [trackMimes] an `.m4a` can hold. */
+internal fun audioTrackToCopy(trackMimes: List<String?>): VideoAudioTrack {
+    val audio = trackMimes.withIndex().filter { it.value?.startsWith("audio/", ignoreCase = true) == true }
+    if (audio.isEmpty()) return VideoAudioTrack.None
+    val fitting = audio.firstOrNull { it.value?.lowercase() in M4A_AUDIO_MIMES } ?: return VideoAudioTrack.Unsupported
+    return VideoAudioTrack.Found(fitting.index)
+}
+
+/**
+ * Takes the sound of [video] into [place] as one `.m4a`, without decoding it.
+ *
+ * The track is first copied into a file of [stagingDirectory], which is private to the app: the platform's muxer
+ * wants a file it can seek in, and the staged file is where the video's title, artist and album are added on the
+ * way to the library's folder. Only a complete file is published; a failure or a cancellation at any point removes
+ * the staged file and discards what [place] had begun, so the library never shows half a track.
+ */
+internal suspend fun importAudioOfVideo(
+    video: PickedVideo,
+    place: ImportedAudioPlace,
+    stagingDirectory: File,
+): VideoAudioImportOutcome {
+    val context = currentCoroutineContext()
+    val checkActive = { context.ensureActive() }
+    val index = try {
+        when (val track = audioTrackToCopy(video.trackMimes())) {
+            VideoAudioTrack.None -> return VideoAudioImportOutcome.NO_AUDIO
+            VideoAudioTrack.Unsupported -> return VideoAudioImportOutcome.UNSUPPORTED_AUDIO
+            is VideoAudioTrack.Found -> track.index
+        }
+    } catch (failure: Exception) {
+        println("VideoAudioImport: the picked file could not be read as a video: $failure")
+        return VideoAudioImportOutcome.FAILED
+    }
+    var staged: File? = null
+    var pending: PendingAudio? = null
+    try {
+        stagingDirectory.mkdirs()
+        val file = File.createTempFile("video-audio-", ".m4a", stagingDirectory).also { staged = it }
+        video.copyTrack(index, file, checkActive)
+        checkActive()
+        if (file.length() <= 0L) throw IOException("the copy wrote no audio")
+        val edits = try {
+            video.tags().asEdits()
+        } catch (failure: Exception) {
+            // The sound is what was asked for; without tags the track goes by the video's name.
+            println("VideoAudioImport: the video's tags could not be read: $failure")
+            TagEdits()
+        }
+        val track = place.begin(audioFileNameOfVideo(video.fileName)).also { pending = it }
+        track.output().use { output -> writeTagged(file, edits, output, checkActive) }
+        checkActive()
+        track.publish()
+        return VideoAudioImportOutcome.IMPORTED
+    } catch (cancelled: CancellationException) {
+        pending?.discard()
+        throw cancelled
+    } catch (failure: Exception) {
+        pending?.discard()
+        // The failure's kind only: a message can carry the name of the listener's file.
+        println("VideoAudioImport: failed with ${failure::class.simpleName}")
+        return VideoAudioImportOutcome.FAILED
+    } finally {
+        staged?.delete()
+    }
+}
+
+private fun VideoTags.asEdits(): TagEdits = TagEdits(
+    title = title?.trim()?.ifEmpty { null },
+    artist = artist?.trim()?.ifEmpty { null },
+    album = album?.trim()?.ifEmpty { null },
+)
+
+/** [staged] with [edits] written into it, or as it is when it has none or its container takes none. */
+private fun writeTagged(staged: File, edits: TagEdits, output: OutputStream, checkActive: () -> Unit) {
+    RandomAccessFile(staged, "r").use { file ->
+        val source = FileSource(file)
+        val sink = object : ByteSink {
+            override fun write(bytes: ByteArray, offset: Int, count: Int) {
+                checkActive()
+                output.write(bytes, offset, count)
+            }
+        }
+        if (edits.isEmpty || !writeEditedCopy(source, edits, sink)) {
+            var position = 0L
+            while (position < source.length) {
+                val count = minOf(COPY_CHUNK_BYTES.toLong(), source.length - position).toInt()
+                val chunk = source.read(position, count) ?: throw IOException("the staged file ended early")
+                sink.write(chunk)
+                position += count
+            }
+        }
+    }
+    output.flush()
+}
+
+private class FileSource(private val file: RandomAccessFile) : RandomAccessSource {
+    override val length: Long = file.length()
+
+    override fun read(offset: Long, count: Int): ByteArray? {
+        if (offset < 0 || count < 0 || offset + count > length) return null
+        val bytes = ByteArray(count)
+        file.seek(offset)
+        file.readFully(bytes)
+        return bytes
+    }
+}
+
+private const val COPY_CHUNK_BYTES = 256 * 1024
