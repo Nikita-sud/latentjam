@@ -437,7 +437,7 @@
     <string name="settings_library_refresh">लाइब्रेरी रीफ़्रेश करें</string>
     <string name="settings_library_refresh_body">नया संगीत खोजें और अब उपलब्ध न रही फ़ाइलों की प्रविष्टियाँ हटाएँ।</string>
     <string name="settings_library_import">संगीत इंपोर्ट करें</string>
-    <string name="settings_library_import_body">LatentJam में कॉपी करने के लिए ऑडियो फ़ाइलें चुनें।</string>
+    <string name="settings_library_import_body">LatentJam में कॉपी करने के लिए ऑडियो फ़ाइलें चुनें। वीडियो से सिर्फ़ आवाज़ रखी जाती है।</string>
     <string name="settings_library_restore">छिपे गाने वापस लाएँ</string>
     <string name="settings_library_restore_body">LatentJam से हटाए गए सभी गाने फिर लाइब्रेरी में दिखाएँ। डिवाइस की फ़ाइलें नहीं बदलेंगी।</string>
     <string name="settings_playlist_relative_paths">निर्यात की गई प्लेलिस्ट में सापेक्ष पथ</string>

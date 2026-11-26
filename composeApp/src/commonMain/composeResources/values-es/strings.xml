@@ -444,7 +444,7 @@
     <string name="settings_library_refresh">Actualizar biblioteca</string>
     <string name="settings_library_refresh_body">Busca música nueva y elimina las entradas de archivos que ya no están disponibles.</string>
     <string name="settings_library_import">Importar música</string>
-    <string name="settings_library_import_body">Elige archivos de audio para copiarlos en LatentJam.</string>
+    <string name="settings_library_import_body">Elige archivos de audio para copiarlos en LatentJam. De un vídeo solo se conserva el sonido.</string>
     <string name="settings_library_restore">Restaurar canciones ocultas</string>
     <string name="settings_library_restore_body">Devuelve a la biblioteca todas las canciones eliminadas de LatentJam. Los archivos del dispositivo no se modifican.</string>
     <string name="settings_playlist_relative_paths">Rutas relativas en listas exportadas</string>

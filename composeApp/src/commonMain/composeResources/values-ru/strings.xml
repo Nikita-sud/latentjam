@@ -468,7 +468,7 @@
     <string name="settings_library_refresh">Обновить медиатеку</string>
     <string name="settings_library_refresh_body">Найти новую музыку и убрать записи о файлах, которые больше недоступны.</string>
     <string name="settings_library_import">Импортировать музыку</string>
-    <string name="settings_library_import_body">Выбрать аудиофайлы и скопировать их в LatentJam.</string>
+    <string name="settings_library_import_body">Выбрать аудиофайлы и скопировать их в LatentJam. От видео сохраняется только звук.</string>
     <string name="settings_library_restore">Восстановить скрытые треки</string>
     <string name="settings_library_restore_body">Снова показать в медиатеке все треки, удалённые из LatentJam. Файлы на устройстве не изменятся.</string>
     <string name="settings_playlist_relative_paths">Относительные пути в экспортированных плейлистах</string>

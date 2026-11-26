@@ -423,7 +423,7 @@
     <string name="settings_library_refresh">Perbarui pustaka</string>
     <string name="settings_library_refresh_body">Temukan musik yang baru ditambahkan dan hapus entri file yang sudah tidak tersedia.</string>
     <string name="settings_library_import">Impor musik</string>
-    <string name="settings_library_import_body">Pilih file audio untuk disalin ke LatentJam.</string>
+    <string name="settings_library_import_body">Pilih file audio untuk disalin ke LatentJam. Dari video, hanya suaranya yang disimpan.</string>
     <string name="settings_library_restore">Pulihkan lagu tersembunyi</string>
     <string name="settings_library_restore_body">Kembalikan semua lagu yang dihapus dari LatentJam ke pustaka. File di perangkat tidak berubah.</string>
     <string name="settings_playlist_relative_paths">Jalur relatif di playlist yang diekspor</string>
