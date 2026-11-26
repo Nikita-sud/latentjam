@@ -73,12 +73,12 @@ internal class SupersededTracks(
         // Whether listens moved, or may have: a pass cancelled while the history was written cannot tell.
         var listensMoved = false
         var found = false
+        val settled = ArrayList<SupersededTrack>()
         try {
             val pairs = library.supersededTracks().filter { it.gone != it.successor }
             if (pairs.isEmpty()) return
             found = true
             val hidden = library.hiddenTrackIds()
-            val settled = ArrayList<SupersededTrack>()
             for ((successor, group) in pairs.groupBy { it.successor }) {
                 // A track the listener hid is not superseded: hiding was a decision about that file, and what was
                 // kept for it is not its copy's. And nothing is moved onto a successor the listener hid: no list
@@ -116,7 +116,6 @@ internal class SupersededTracks(
                     println("Library: could not move what was kept for ${moving.size} track(s) whose files were replaced: $problem")
                 }
             }
-            if (settled.isNotEmpty()) library.forgetSuperseded(settled)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (problem: Exception) {
@@ -125,6 +124,16 @@ internal class SupersededTracks(
         } finally {
             if (found) {
                 withContext(NonCancellable) {
+                    // Also of a pass that was cancelled among many pairs: what it moved is moved, and left unsaid
+                    // it would be gone over again by every pass after it.
+                    if (settled.isNotEmpty()) {
+                        try {
+                            library.forgetSuperseded(settled)
+                        } catch (problem: Exception) {
+                            // Reported again after the next scan; acting on a pair twice changes nothing.
+                            println("Library: could not settle the tracks whose files were replaced: $problem")
+                        }
+                    }
                     if (listensMoved) onListensMoved()
                     mutablePasses.value += 1
                 }

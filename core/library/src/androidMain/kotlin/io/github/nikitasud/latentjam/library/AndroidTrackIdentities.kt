@@ -264,15 +264,29 @@ internal class AndroidTrackIdentities(
      *
      * True also while a pair waits for the app to act on it: the scan must then be told every audio row, so that a
      * track whose row is back as one that is not music, or in the trash, is found there before anything kept for
-     * it is moved ([resolve]). Once the app has acted, only the scan's own rows end a pair.
+     * it is moved ([resolve]). Only while its successor is among [tracks], though: without it nobody acts on the
+     * pair ([superseded]), and a successor that is gone for good must not make every scan from now on ask. Once
+     * the app has acted, only the scan's own rows end a pair.
+     *
+     * A pair these rows are about to end (the track that went is among them again) counts as ended here already,
+     * as it will in [resolve]: the same scan may have to follow that track's successor back to it.
      */
     @Synchronized
     fun needsRelocationProbe(tracks: List<TrackDescriptor>, rowIds: RowIds = RowIds.UNVERSIONED): Boolean {
         val known = load()
         val records = supersedings
-        val standing = standing(records)
-        if (standing.values.any { !it.told }) return true
         val ids = tracks.mapTo(HashSet()) { it.id.value }
+        var standing = standing(records)
+        var back = emptySet<String>()
+        if (standing.isNotEmpty()) {
+            back = standing.keys.filterTo(HashSet()) { id -> known[id]?.source.orEmpty().let { it.isNotEmpty() && it in ids } }
+            if (back.isNotEmpty()) standing = standing - back
+        }
+        val pairs = standing
+        if (pairs.values.any { pair ->
+                !pair.told && lastSuccessor(pairs, pair)?.let(known::get)?.source.orEmpty().let { it.isNotEmpty() && it in ids }
+            }
+        ) return true
         val missing = known.values.filter {
             it.source !in ids && (it.tags?.releaseTrack != null || it.markSize > 0) && it.id !in standing
         }
@@ -283,7 +297,7 @@ internal class AndroidTrackIdentities(
             entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null &&
                 (tagged || sizes.mayBe(revision(track).bytes))
         }
-        return unregistered || mayBeSuperseded(known, missing, ids, records, standing)
+        return unregistered || mayBeSuperseded(known, missing, ids, records, standing, back)
     }
 
     /**
@@ -302,6 +316,7 @@ internal class AndroidTrackIdentities(
         ids: Set<String>,
         records: Map<String, Superseding>,
         standing: Map<String, Superseding>,
+        back: Set<String>,
     ): Boolean {
         val candidates = missing.filter { it.source.isNotEmpty() }
         if (candidates.isEmpty()) return false
@@ -318,10 +333,19 @@ internal class AndroidTrackIdentities(
         fun successor(old: Entry, group: List<Entry>?): Boolean {
             if (group?.size != 2) return false
             val other = if (group[0] === old) group[1] else group[0]
+            // What a scan asks of the two files and the registry already knows: their lengths, and their recording
+            // ids. A pair it would refuse for these is refused at every scan, and must not make each one ask.
+            val length = old.duration
+            val otherLength = other.duration
+            if (length == null || otherLength == null || length <= 0 || otherLength <= 0 ||
+                kotlin.math.abs(length - otherLength) > SAME_TRACK_DURATION_MS) return false
+            val recording = old.tags?.recording
+            val otherRecording = other.tags?.recording
+            if (recording != null && otherRecording != null && recording != otherRecording) return false
             return other.source in ids && old.volume.isNotEmpty() && old.volume == other.volume &&
                 old.extension.isNotEmpty() && old.extension == other.extension &&
-                if (allRowsIncludeTrash) mayFollow(old, other, time) || returnedFrom(records, old, other)
-                else sameScan(old, other) && mayFollow(old, other, time)
+                (returnedFrom(records, old, other, back) ||
+                    (allRowsIncludeTrash || sameScan(old, other)) && mayFollow(old, other, time))
         }
         // By the release-track id only while the two marks are not known to differ (see [resolve]).
         fun successorByTag(old: Entry, group: List<Entry>?): Boolean {
@@ -481,11 +505,8 @@ internal class AndroidTrackIdentities(
             return old.mark ?: ContentMark.NONE
         }
         // A registered file that is gone may also have its successor among the rows that were registered before
-        // this scan: see below. Where the rows in the trash cannot be asked for ([allRowsIncludeTrash]), only
-        // one first seen in the scan that first missed it.
-        val canSupersede = gone.any {
-            it.source.isNotEmpty() && (it.tags?.releaseTrack != null || it.markSize > 0) && (allRowsIncludeTrash || it.left > 0)
-        }
+        // this scan: see below.
+        val canSupersede = gone.any { it.source.isNotEmpty() && (it.tags?.releaseTrack != null || it.markSize > 0) }
         val matching = canRelocate || canSupersede
         // By release-track id: the registered and the current files that carry each, and the current files whose
         // tags are not known (see [Unread]).
@@ -603,8 +624,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 val track = current?.singleOrNull() ?: return null
                 if (retained(track) !== other || !fits(old, track, tagsOf(track)?.recording) || unreadCopy(track)) return null
                 return other.takeIf {
-                    if (allRowsIncludeTrash) mayFollow(old, it, time) || returnedFrom(records, old, it)
-                    else sameScan(old, it) && mayFollow(old, it, time)
+                    returnedFrom(records, old, it) || (allRowsIncludeTrash || sameScan(old, it)) && mayFollow(old, it, time)
                 }
             }
             for (old in gone) {
@@ -1195,10 +1215,16 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * back. By then the app may have moved what was kept for it to [gone], and with [gone] going it must find
          * its way back: 0.9.6 never moved it, and the track that returned had everything. So for these two the
          * times are not asked ([mayFollow]), which would refuse it: the track that came back is the older one.
-         * Every other rule of a superseding holds.
+         * Every other rule of a superseding holds. On every device: where a pair can be made (below Android 11
+         * only for the rows of one scan), what it moved must be able to come back.
          */
-        fun returnedFrom(records: Map<String, Superseding>, gone: Entry, successor: Entry): Boolean =
-            records[successor.id]?.let { it.ended && it.successor == gone.id } == true
+        fun returnedFrom(
+            records: Map<String, Superseding>,
+            gone: Entry,
+            successor: Entry,
+            /** The tracks whose pairs the scan at hand ends, where [records] do not say so yet. */
+            endingNow: Set<String> = emptySet(),
+        ): Boolean = records[successor.id]?.let { (it.ended || successor.id in endingNow) && it.successor == gone.id } == true
 
         /** Whether two files are known to hold different bytes: both have a mark, and the marks differ. */
         fun differentBytes(one: ContentMark?, other: ContentMark?): Boolean =

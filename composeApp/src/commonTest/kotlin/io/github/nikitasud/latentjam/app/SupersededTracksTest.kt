@@ -388,6 +388,35 @@ internal class SupersededTracksTest {
     }
 
     @Test
+    fun aPassCancelledAmongManyPairsSettlesTheOnesItMoved() = runTest {
+        // Hundreds of files reorganised at once, and the library is published again while the pass is at work:
+        // what was moved before the cancellation is said to the library, or every pass would start from the first.
+        val kept = kept()
+        kept.playlists.create("Second", ids("second", "a"))
+        kept.history.record(listen("second", 7_000))
+        val library = Library(listOf(pair("original", "copy"), pair("second", "third")))
+        var merges = 0
+        val history = object : ListeningHistory by kept.history {
+            override suspend fun merge(
+                imported: List<ListenEvent>,
+                maxEvents: Int,
+                combine: (existing: List<ListenEvent>, imported: List<ListenEvent>) -> List<ListenEvent>,
+            ): Int {
+                val size = kept.history.merge(imported, maxEvents, combine)
+                if (++merges == 2) throw CancellationException("the library was published again")
+                return size
+            }
+        }
+        val mover = SupersededTracks(library, kept.playlists, kept.favorites, history)
+
+        assertFailsWith<CancellationException> { mover.settle(authoritative = true) }
+
+        assertEquals(1, library.forgotten.size, "the pair that was moved is settled: ${library.forgotten}")
+        mover.settle(authoritative = true)
+        assertEquals(setOf(pair("original", "copy"), pair("second", "third")), library.forgotten.toSet())
+    }
+
+    @Test
     fun aLibraryThatFailsEndsThePassWithoutAnError() = runTest {
         val kept = kept()
         val failing = object : MusicLibrary by Library(emptyList()) {
