@@ -349,4 +349,29 @@ internal class PlaylistsTest {
         assertTrue(auto.isEmpty())
         assertTrue(AutoPlaylists.build(emptyList(), emptyMap(), emptyMap()).isEmpty())
     }
+
+    @Test
+    fun aLineThisVersionCannotReadIsKeptThroughEveryLaterSave() = runTest {
+        // A playlist written by a later version of the app (after a downgrade), or one damaged line: it was left
+        // out when the store was read, and the next edit of any other playlist wrote the file without it.
+        val seed = FakeStore()
+        val road = DefaultPlaylists(seed).create("Road", listOf(TrackId("1")))
+        val later = "v9\u001fsomething a later version wrote"
+        val store = FakeStore(seed.lines + later + "" + "   ")
+        val playlists = DefaultPlaylists(store)
+        // It is no playlist here, and nothing shows it.
+        assertEquals(listOf("Road"), playlists.all().map { it.name })
+
+        playlists.rename(road.id, "Road trip")
+        playlists.create("New")
+        playlists.addTracks(road.id, listOf(TrackId("2")))
+        assertEquals(1, store.lines.count { it == later }, store.lines.toString())
+        // Blank lines are nothing to keep.
+        assertEquals(3, store.lines.size)
+        // And the playlists read back as they were saved.
+        assertEquals(setOf("Road trip", "New"), DefaultPlaylists(store).all().mapTo(HashSet()) { it.name })
+        // A restore that replaces every playlist does not throw it away either.
+        playlists.replaceAll(emptyList())
+        assertEquals(listOf(later), store.lines)
+    }
 }

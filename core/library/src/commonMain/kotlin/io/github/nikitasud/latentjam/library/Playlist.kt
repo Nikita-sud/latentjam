@@ -298,11 +298,19 @@ public class DefaultPlaylists(
         persist(replacement)
     }
 
+    /**
+     * The lines of the store that this version cannot read: a playlist a later version wrote (the app was put
+     * back to an older one), or a damaged line. They are no playlists here, and they are written back with every
+     * save exactly as they were read. Left out, the next edit of any other playlist erased them, and a day later
+     * the cover of a playlist that was only unreadable was swept away as nobody's.
+     */
+    private val unread = mutableListOf<String>()
+
     private suspend fun ensureLoaded() {
         if (loaded) return
         val seenIds = mutableSetOf<String>()
         val restored = store.read()
-            .mapNotNull(PlaylistSerializer::parse)
+            .mapNotNull { line -> PlaylistSerializer.parse(line).also { if (it == null && line.isNotBlank()) unread += line } }
             .filter { it.id.isNotBlank() }
             .map { playlist -> playlist.normalizedForRestore() }
             // A legacy/corrupt store can contain the same playlist more than
@@ -320,7 +328,7 @@ public class DefaultPlaylists(
      * A failed write still leaves the cache untouched.
      */
     private suspend fun persist(replacement: List<Playlist>): Unit = withContext(NonCancellable) {
-        store.write(replacement.map(PlaylistSerializer::serialize))
+        store.write(replacement.map(PlaylistSerializer::serialize) + unread)
         playlists.clear()
         playlists += replacement
     }
