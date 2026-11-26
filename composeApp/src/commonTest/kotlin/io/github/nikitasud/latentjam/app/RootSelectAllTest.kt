@@ -60,4 +60,13 @@ internal class RootSelectAllTest {
         assertEquals(selected, selectionAfterAdding(selected, listOf(TrackId("a1"))))
         assertEquals(emptySet(), selectionAfterAdding(emptySet(), listOf(TrackId("b1"))))
     }
+
+    @Test
+    fun aWholeLibraryAddedAtOnceIsAnsweredAtOnce() {
+        // A list searched once per selected track froze the tap for a library of tens of thousands.
+        val all = (0 until 60_000).map { TrackId("t$it") }
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        assertEquals(emptySet(), selectionAfterAdding(all.toSet(), all.reversed()))
+        assertTrue(started.elapsedNow().inWholeMilliseconds < 2_000, "took ${started.elapsedNow()}")
+    }
 }

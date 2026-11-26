@@ -54,4 +54,5 @@ internal fun toggledAll(selected: Set<TrackId>, scope: List<TrackDescriptor>): S
  * selection that waits under the player as it was: it used to be cleared whatever had been added.
  */
 internal fun selectionAfterAdding(selected: Set<TrackId>, added: Collection<TrackId>): Set<TrackId> =
-    if (selected.isEmpty() || (added.size >= selected.size && added.containsAll(selected))) emptySet() else selected
+    // Against a set: "Select all" then "Add to playlist" asks this of a whole library, in the tap's own handler.
+    if (selected.isEmpty() || (added.size >= selected.size && added.toHashSet().containsAll(selected))) emptySet() else selected
