@@ -46,9 +46,9 @@ internal class TrackContentMarksTest {
         // numbers.
         val own = IdentityFixture.ownMark(track("3"))
         val lines = f.marks.payload!!.split('\n')
-        assertEquals("latentjam-track-evidence-v2", lines[0])
+        assertEquals("latentjam-track-evidence-v3", lines[0])
         assertEquals(5, lines.size - 2)
-        assertTrue("r|3|${f.now}|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
+        assertTrue("r|3||${f.now}|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
         assertEquals(5, f.markLines().size)
     }
 
@@ -115,10 +115,15 @@ internal class TrackContentMarksTest {
             whole.substringBeforeLast('\n'), whole.replace("|v1|", "|v1||"), whole.replaceFirst("1000", "1001"),
             // Marks of the scheme before this one (three slices of 64 KiB) are not this scheme's: a file that says
             // it holds them holds nothing that can be compared.
-            whole.replaceFirst("latentjam-track-evidence-v2", "latentjam-track-evidence-v1"),
-            whole.replaceFirst("latentjam-track-evidence-v2", "latentjam-content-marks-v1"),
+            whole.replaceFirst("latentjam-track-evidence-v3", "latentjam-track-evidence-v1"),
+            whole.replaceFirst("latentjam-track-evidence-v3", "latentjam-content-marks-v1"),
+            // And a file whose lines are laid out as they were before each named its track.
+            whole.replaceFirst("latentjam-track-evidence-v3", "latentjam-track-evidence-v2"),
         )
-        assertEquals(listOf("latentjam-track-evidence-v1", "latentjam-content-marks-v1"), damaged.takeLast(2).map { it!!.substringBefore('\n') })
+        assertEquals(
+            listOf("latentjam-track-evidence-v1", "latentjam-content-marks-v1", "latentjam-track-evidence-v2"),
+            damaged.takeLast(3).map { it!!.substringBefore('\n') },
+        )
         for (lost in damaged) {
             val f = IdentityFixture(tags)
             f.scan(*rows); f.remember()
@@ -134,6 +139,30 @@ internal class TrackContentMarksTest {
             assertEquals(mapOf("10" to "0", "11" to "0"), f.firstSeen(), "$lost")
             assertEquals(registry, f.disk.payload)
         }
+    }
+
+    @Test fun whatIsKeptForARowIsKeptForItsTrackAndGivenToNoOther() {
+        // MediaStore rebuilt its database and numbers the files anew: row 10 is another file now, and so another
+        // track. The file beside the registry could not be written then, and the process died. What it still holds
+        // for row 10 is the old track's: the new one was not first seen when that one was.
+        val f = IdentityFixture(tags)
+        f.rowIds = RowIds.NEW_DATABASE
+        f.scan(identityRow("10", "song.m4a", seconds = 180, size = 4_000_000)); f.remember()
+        val first = f.now
+        assertEquals(mapOf("10" to first.toString()), f.firstSeen())
+        f.later(days = 5)
+        f.marks.fail = true
+        val other = identityRow("10", "other.mp3", seconds = 240, size = 6_000_000, generation = 9)
+        assertEquals("relocated:10:0", f.scan(other).single().id.value)
+        f.marks.fail = false
+        f.restart()
+        assertEquals("relocated:10:0", f.scan(other).single().id.value)
+        f.remember()
+        assertEquals(mapOf("10" to "-"), f.firstSeen())
+        assertEquals(1, f.markLines().size)
+        // The line names the track where its id is not the row's number, as the registry writes an id.
+        val line = f.marks.payload!!.split('\n').single { it.startsWith("r|") }
+        assertTrue(line.startsWith("r|10|${io.github.nikitasud.latentjam.smart.PayloadHex.encode("relocated:10:0")}|-|"), line)
     }
 
     @Test fun marksThatCannotBeSavedFailNeitherTheScanNorThePass() {

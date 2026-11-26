@@ -900,10 +900,10 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     /**
      * Gives the entries of [known] what is kept beside the registry for their rows, and reads the superseded pairs.
      *
-     * A mark is given for the row and the revision the entry holds now, and for no other. The time a row was first
-     * seen is the one saved for it; a row the file does not name was registered while the file could not be
-     * written, or by release 0.9.6 during a stay on it, and its time is [SEEN_UNKNOWN], not "before any on record":
-     * such a row may be newer than every row that has a time.
+     * A mark is given for the track, the row and the revision the entry holds now, and for no other. The time a
+     * track was first seen is the one saved for it under its row; a track the file does not name there was
+     * registered while the file could not be written, or by release 0.9.6 during a stay on it, and its time is
+     * [SEEN_UNKNOWN], not "before any on record": such a track may be newer than every one that has a time.
      *
      * A file that is missing, cannot be read or is damaged anywhere gives nothing: no marks, no pairs, and every
      * row as one from before times were kept ([SEEN_BEFORE_RECORDS]), which is what the rows of a registry of 0.9.6
@@ -919,7 +919,9 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         val changed = ArrayList<Entry>()
         for (entry in known.values) {
             if (entry.source.isEmpty()) continue
-            val row = saved.rows[entry.source]
+            // What is saved for a row is saved for the track that had it: after a rebuilt database the number may be
+            // another track's, and a file that could not be written since still speaks of the old one.
+            val row = saved.rows[entry.source]?.takeIf { it.id == entry.id }
             val seen = row?.firstSeen ?: SEEN_UNKNOWN
             val mark = row?.mark?.takeIf { row.revision == entry.revision }
             if (mark != null || seen != entry.firstSeen) changed += (mark?.let(entry::marked) ?: entry).copy(firstSeen = seen)
@@ -1178,10 +1180,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
          * were made by ([contentMarkOf]): a file of another number is not read at all, so marks of two schemes are
          * never compared. The times and the pairs go with it, which is the loss [readSidecar] describes.
          */
-        const val SIDECAR_HEADER = "latentjam-track-evidence-v2"
+        const val SIDECAR_HEADER = "latentjam-track-evidence-v3"
 
-        /** A registered row as that file holds it: when it was first seen and, for [revision], its [mark]. */
-        class SavedRow(val firstSeen: Long, val revision: Revision?, val mark: ContentMark?)
+        /**
+         * A registered row as that file holds it: the track [id] that had it, when that track was first seen and,
+         * for [revision], its [mark].
+         */
+        class SavedRow(val id: String, val firstSeen: Long, val revision: Revision?, val mark: ContentMark?)
 
         /** What that file holds: its rows by their sources, and the superseded pairs by the track that went. */
         class Sidecar(val rows: Map<String, SavedRow>, val pairs: Map<String, Superseding>)
@@ -1189,15 +1194,18 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         fun plain(value: String): Boolean = value.none { it == '|' || it == '\n' || it == '\r' }
 
         /**
-         * `r|source|seen` for an entry with a row, and `|revision|size|high|low` after it when the row was read for
-         * its mark at that revision (the digest's halves as signed decimals). `seen` is the time in milliseconds,
-         * `0` for a row from before times were kept and `-` for a time that is not known. Null for an entry with
-         * no row, or one this plain line cannot hold: such a row has no known time when it is read back.
+         * `r|source|id|seen` for an entry with a row, and `|revision|size|high|low` after it when the row was read
+         * for its mark at that revision (the digest's halves as signed decimals). `id` is empty for a track that
+         * goes by its row's number, which nearly all do, and written as the registry writes its fields otherwise.
+         * `seen` is the time in milliseconds, `0` for a track from before times were kept and `-` for a time that
+         * is not known. Null for an entry with no row, or one this plain line cannot hold: such a track has no
+         * known time when it is read back.
          */
         fun rowLine(entry: Entry): String? {
             if (entry.source.isEmpty() || !plain(entry.source)) return null
             val seen = if (entry.firstSeen == SEEN_UNKNOWN || entry.firstSeen < 0) "-" else entry.firstSeen.toString()
-            val row = "r|${entry.source}|$seen"
+            val id = if (entry.id == entry.source) "" else PayloadHex.encode(entry.id)
+            val row = "r|${entry.source}|$id|$seen"
             if (!entry.marked || entry.revision.isEmpty()) return row
             val revision = entry.revision.toString()
             if (!plain(revision)) return row
@@ -1255,14 +1263,17 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 val fields = line.split('|')
                 when (fields[0]) {
                     "r" -> {
-                        if ((fields.size != 3 && fields.size != 7) || fields[1].isEmpty()) return null
-                        val seen = if (fields[2] == "-") SEEN_UNKNOWN else fields[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-                        val row = if (fields.size == 3) SavedRow(seen, null, null) else {
-                            if (fields[3].isEmpty()) return null
-                            val size = fields[4].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-                            val high = fields[5].toLongOrNull() ?: return null
-                            val low = fields[6].toLongOrNull() ?: return null
-                            SavedRow(seen, Revision.of(fields[3]), ContentMark(size, high, low))
+                        if ((fields.size != 4 && fields.size != 8) || fields[1].isEmpty()) return null
+                        val id = if (fields[2].isEmpty()) fields[1] else {
+                            PayloadHex.decode(fields[2])?.takeIf(String::isNotEmpty) ?: return null
+                        }
+                        val seen = if (fields[3] == "-") SEEN_UNKNOWN else fields[3].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+                        val row = if (fields.size == 4) SavedRow(id, seen, null, null) else {
+                            if (fields[4].isEmpty()) return null
+                            val size = fields[5].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+                            val high = fields[6].toLongOrNull() ?: return null
+                            val low = fields[7].toLongOrNull() ?: return null
+                            SavedRow(id, seen, Revision.of(fields[4]), ContentMark(size, high, low))
                         }
                         if (rows.put(fields[1], row) != null) return null
                     }
