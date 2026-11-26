@@ -142,16 +142,25 @@ public class PlaybackWidgetActionReceiver : BroadcastReceiver() {
             }
             return
         }
+        // With the process dead, Play takes the seconds a start and a scan take, and nothing on the widget moves
+        // meanwhile: the listener taps again. That second tap waited for the first and then paused what it had
+        // just started. A toggle that arrives while one is still at work is the same wish, not its opposite.
+        val toggle = intent.action == ACTION_PLAY_PAUSE
+        if (toggle && !widgetToggle.enter()) return
         val pending = goAsync()
         AppGraph.appScope.launchWidgetAction(pending) {
-            val playback = AppGraph.playback
-            if (intent.action in QUEUE_ACTIONS && !playback.ensureWidgetQueue()) return@launchWidgetAction
-            when (intent.action) {
-                ACTION_PREVIOUS -> playback.previous()
-                ACTION_PLAY_PAUSE -> playback.togglePlayPause()
-                ACTION_NEXT -> playback.next()
-                ACTION_CYCLE_REPEAT -> playback.cycleRepeatMode()
-                ACTION_CYCLE_SHUFFLE -> playback.cycleShuffleMode()
+            try {
+                val playback = AppGraph.playback
+                if (intent.action in QUEUE_ACTIONS && !playback.ensureWidgetQueue()) return@launchWidgetAction
+                when (intent.action) {
+                    ACTION_PREVIOUS -> playback.previous()
+                    ACTION_PLAY_PAUSE -> playback.togglePlayPause()
+                    ACTION_NEXT -> playback.next()
+                    ACTION_CYCLE_REPEAT -> playback.cycleRepeatMode()
+                    ACTION_CYCLE_SHUFFLE -> playback.cycleShuffleMode()
+                }
+            } finally {
+                if (toggle) widgetToggle.leave()
             }
         }
     }
@@ -217,6 +226,19 @@ private fun kotlinx.coroutines.CoroutineScope.launchWidgetAction(
 }
 
 private val widgetRestoreMutex = Mutex()
+
+/** One Play/Pause tap of the widget at work at a time: see [PlaybackWidgetActionReceiver]. */
+private val widgetToggle = OneAtATime()
+
+/** Lets one in until it leaves; whoever comes meanwhile is turned away. */
+internal class OneAtATime {
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** True for the one that may go ahead, and must [leave] when done. */
+    fun enter(): Boolean = busy.compareAndSet(false, true)
+
+    fun leave() = busy.set(false)
+}
 
 internal enum class WidgetStyle(
     val layout: Int,
