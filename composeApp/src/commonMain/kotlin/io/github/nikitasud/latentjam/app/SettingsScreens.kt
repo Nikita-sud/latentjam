@@ -2560,30 +2560,27 @@ private fun DuplicatesSettings(
         chosenSurvivor(group, chosen)
 
     fun finishMerge(merges: List<Pair<DuplicateGroup, DuplicateCopy>>, delete: Boolean) {
-        if (busy) return
+        if (busy || duplicateMergeRunning) return
         busy = true
+        duplicateMergeRunning = true
         scope.launch {
             // The screen unlocks before the snackbar shows: showSnackbar suspends for the
             // message's whole lifetime, and the next merge must not wait for it.
             var message: String? = null
             try {
-                // To its end, like hiding and restoring: this scope ends when the page is left, and a merge cut
-                // off there had moved the copy's playlist rows, heart and listens to the kept track while the
-                // copy itself stayed in the library, with nothing left of its own and no word about it.
-                runToTheEnd {
-                    performDuplicateMerge(
-                        merges = merges,
-                        deleteFiles = delete,
-                        playlists = AppGraph.playlists,
-                        favorites = AppGraph.favorites,
-                        history = AppGraph.history,
-                        onHideTracks = onHideTracks,
-                        onDeleteTracks = onDeleteTracks,
-                        onDataChanged = onDuplicateDataChanged,
-                        onListensMoved = AppGraph::noteHistoryImported,
-                        onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
-                    )
-                }
+                // To its end, like hiding and restoring, but for the prompt to delete files.
+                mergeDuplicatesToTheEnd(
+                    merges = merges,
+                    deleteFiles = delete,
+                    playlists = AppGraph.playlists,
+                    favorites = AppGraph.favorites,
+                    history = AppGraph.history,
+                    onHideTracks = onHideTracks,
+                    onDeleteTracks = onDeleteTracks,
+                    onDataChanged = onDuplicateDataChanged,
+                    onListensMoved = AppGraph::noteHistoryImported,
+                    onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
+                )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }
                     groups = groups.filterNot { it.key in mergedKeys }
@@ -2597,6 +2594,7 @@ private fun DuplicatesSettings(
                 message = manageFailed
             } finally {
                 busy = false
+                duplicateMergeRunning = false
             }
             message?.let { snackbarHostState.showSnackbar(it) }
         }
@@ -2711,7 +2709,7 @@ private fun DuplicatesSettings(
                                 FilledTonalButton(
                                     // An explicit survivor selection still wins over the recommendation.
                                     onClick = { pendingMerge = groups.map { it to survivorOf(it) } },
-                                    enabled = !busy,
+                                    enabled = !busy && !duplicateMergeRunning,
                                     modifier = Modifier.widthIn(max = 150.dp).heightIn(min = 48.dp),
                                 ) {
                                     Text(stringResource(Res.string.duplicates_keep_recommended))
@@ -2727,7 +2725,7 @@ private fun DuplicatesSettings(
             DuplicateGroupCard(
                 group = group,
                 survivor = survivorOf(group),
-                enabled = !busy,
+                enabled = !busy && !duplicateMergeRunning,
                 onChoose = { id -> chosen = picksAfterChoosing(chosen, group, id) },
                 onKeep = { survivor -> pendingMerge = listOf(group to survivor) },
                 onDismiss = { dismissGroup(group) },
@@ -3462,6 +3460,13 @@ private enum class PrivacyRecording { LISTENING, SEARCHES }
  * screen in the middle left the log deleted on disk and still read from memory, and the rest never cleared.
  */
 internal suspend fun runToTheEnd(block: suspend () -> Unit): Unit = withContext(NonCancellable) { block() }
+
+/**
+ * Whether a merge of duplicates is at work. It outlives the page it was started on ([mergeDuplicatesToTheEnd]),
+ * so the page's own flag does not know of it when the page is opened again: a second merge of the same copies
+ * would run beside the first.
+ */
+private var duplicateMergeRunning by mutableStateOf(false)
 
 @Composable
 private fun PrivacySettings(
