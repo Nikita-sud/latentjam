@@ -387,7 +387,7 @@ fun NowPlayingScreen(
         if (flipped && currentTrackId != null) {
             // stats() snapshots all track aggregates. Suspending does not itself move that copy
             // off Main, and the first read can additionally load/aggregate the listening log.
-            trackStats = withContext(Dispatchers.Default) { AppGraph.history.stats()[currentTrackId] }
+            trackStats = withContext(Dispatchers.Default) { AppGraph.history.statsOrNone()[currentTrackId] }
         }
     }
     // The lyrics button exists only for songs that carry lyrics, so every track is probed for

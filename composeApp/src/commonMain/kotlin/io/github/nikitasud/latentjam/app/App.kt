@@ -2864,7 +2864,7 @@ private fun AppShell(
                                             onPlayUnheardRegion = { region ->
                                                 mapPage.mapRegions.getOrNull(region)?.let { world ->
                                                     scope.launch {
-                                                        val stats = AppGraph.history.stats()
+                                                        val stats = AppGraph.history.statsOrNone()
                                                         val unheard = world.tracks
                                                             .mapNotNull { tracksById[it.id] }
                                                             .filter { (stats[it.id]?.plays ?: 0) == 0 }

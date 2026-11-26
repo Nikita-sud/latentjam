@@ -51,3 +51,14 @@ internal suspend fun firstFailureOf(vararg steps: suspend () -> Unit): Throwable
     }
     return first
 }
+
+/** The listening statistics, or none when the log cannot be read: a card that shows them must not end the app. */
+internal suspend fun io.github.nikitasud.latentjam.history.ListeningHistory.statsOrNone():
+    Map<io.github.nikitasud.latentjam.smart.TrackId, io.github.nikitasud.latentjam.history.TrackStats> = try {
+    stats()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Throwable) {
+    emptyMap()
+}
+
