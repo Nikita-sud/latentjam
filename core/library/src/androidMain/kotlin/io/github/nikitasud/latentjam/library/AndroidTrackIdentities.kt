@@ -104,6 +104,13 @@ internal class AndroidTrackIdentities(
          * Kept beside the registry with the mark, under the row the track has.
          */
         val firstSeen: Long = SEEN_BEFORE_RECORDS,
+        /**
+         * When a scan first found the row [source] missing from its rows, in milliseconds since 1970; 0 while the
+         * row is among them, and for a row no scan has missed yet. A file may be out of the library long before
+         * it is gone (the system's trash holds it for thirty days), and a move is dated by this day, not by that
+         * one ([mayFollow]). A row that is back has not left. Kept beside the registry.
+         */
+        val left: Long = 0,
     ) {
         val duration: Long? get() = durationValue.takeIf { it != NO_DURATION }
 
@@ -120,9 +127,9 @@ internal class AndroidTrackIdentities(
             extension == other.extension && durationValue == other.durationValue && revision == other.revision &&
             checked == other.checked && tags == other.tags
 
-        /** Whether [other] is kept beside the registry as this entry is: its mark and when it was first seen. */
+        /** Whether [other] is kept beside the registry as this entry is: its mark and its two times. */
         fun sameSidecar(other: Entry): Boolean = markSize == other.markSize && markHigh == other.markHigh &&
-            markLow == other.markLow && firstSeen == other.firstSeen
+            markLow == other.markLow && firstSeen == other.firstSeen && left == other.left
     }
 
     /** The track that took the place of one that went, by its id, and whether the app has acted on the pair. */
@@ -269,11 +276,11 @@ internal class AndroidTrackIdentities(
      * Whether one of [missing] may have a successor among the rows [ids] (see [resolve]), by what the registry holds
      * and without opening a file: exactly one other registered entry that counts carries its evidence, and that one
      * is a row of the scan, on the same volume and in the same format, first seen after it and within
-     * [SUPERSEDING_WINDOW_MS] of now. Never where a row that is gone cannot be told from one in the trash.
+     * [SUPERSEDING_WINDOW_MS] of the day it left the library. Never where a row that is gone cannot be told from
+     * one in the trash.
      *
-     * Every answer but the last is settled by what is on record, and the last by the clock: a pair that cannot
-     * qualify (a successor first seen too early or too long ago, or at no known time) asks for nothing, at this scan
-     * or at a later one.
+     * Every answer is settled by what is on record once that day is: a pair that cannot qualify (a successor first
+     * seen too early, too far from that day, or at no known time) asks for nothing, at this scan or at a later one.
      */
     private fun mayBeSuperseded(
         known: Map<String, Entry>,
@@ -543,8 +550,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // and holds the evidence at its revision of now, same volume, same format, both lengths known and within
         // the tolerance, no differing recording id, and no current file of unknown evidence that may be a second
         // copy. And it is a move ([mayFollow]): the successor was first seen after the track that went, and not
-        // long before this scan. Nothing is opened for it: a row not read yet counts as unknown, and the background
-        // pass reads it before the next scan.
+        // far from the day that track left the library. Nothing is opened for it: a row not read yet counts as
+        // unknown, and the background pass reads it before the next scan.
         //
         // The release-track id is held to more here than in a relocation. There the file went and came within one
         // scan, retagged on the way perhaps, and the id is what says so: the original use, kept as it was. Here two
@@ -593,11 +600,19 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         }
 
         val next = LinkedHashMap<String, Entry>(previous)
+        // A row this scan misses for the first time left the library now: in the trash, on a card that is out,
+        // or gone. An entry that gets a row below is made anew, and has not left.
+        var timesChanged = false
+        if (time > 0) for (entry in previous.values) {
+            if (entry.left == 0L && entry.source.isNotEmpty() && entry.source !in currentIds) {
+                next[entry.id] = entry.copy(left = time)
+                timesChanged = true
+            }
+        }
         // IDs taken: every registered one, every current source, and those minted in this pass.
         val minted = HashSet<String>()
         val rows = arrayOfNulls<Entry>(tracks.size)
         var audio: Array<String?>? = null
-        var rowsSeen = false
         val resolved = tracks.mapIndexed { index, track ->
             cancellationCheck()
             val source = track.id.value
@@ -611,7 +626,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             // The mark goes with the row: it is kept for a row at a revision, and an entry with no row has none
             // after a restart either.
             bySource(source)?.takeIf { it.id != id }?.let {
-                next[it.id] = it.copy(source = "", markSize = UNMARKED, markHigh = 0, markLow = 0)
+                next[it.id] = it.copy(source = "", markSize = UNMARKED, markHigh = 0, markLow = 0, left = 0)
             }
             val tags = if (facts.containsKey(source)) facts[source] else old?.tags
             val read = marks[source]
@@ -625,7 +640,8 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             // A row the registry holds no track for is first seen now; a clock that names no time gives none. The
             // file of a track that moved within this scan is no new copy: the time goes with the track, or a track
             // that was there all along would pass for the copy of one deleted long ago.
-            if (kept == null) rowsSeen = true
+            // And a row that is back among the scan's rows has not left: that is saved too.
+            if (kept == null || kept.left != 0L) timesChanged = true
             val entry = Entry(
                 id, source, volume(track), extension(track), track.durationMs ?: NO_DURATION, revision, checked, tags,
                 read?.size ?: marked?.markSize ?: UNMARKED,
@@ -655,7 +671,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 for ((id, successor) in superseded) all[id] = Superseding(successor.id, told = false)
             }
         }
-        commit(next, pairs, unsaved = marks.isNotEmpty() || rowsSeen || pairs !== standingBefore)
+        commit(next, pairs, unsaved = marks.isNotEmpty() || timesChanged || pairs !== standingBefore)
         @Suppress("UNCHECKED_CAST")
         currentRows = rows as Array<Entry>
         currentAudio = audio
@@ -923,8 +939,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             // another track's, and a file that could not be written since still speaks of the old one.
             val row = saved.rows[entry.source]?.takeIf { it.id == entry.id }
             val seen = row?.firstSeen ?: SEEN_UNKNOWN
+            val left = row?.left ?: 0
             val mark = row?.mark?.takeIf { row.revision == entry.revision }
-            if (mark != null || seen != entry.firstSeen) changed += (mark?.let(entry::marked) ?: entry).copy(firstSeen = seen)
+            if (mark != null || seen != entry.firstSeen || left != entry.left) {
+                changed += (mark?.let(entry::marked) ?: entry).copy(firstSeen = seen, left = left)
+            }
         }
         for (entry in changed) known[entry.id] = entry
         // A pair names two registered tracks, or it is not this registry's.
@@ -1106,15 +1125,19 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         /**
          * Whether [successor] taking the place of [gone], at a scan at [time], is a move made by copying and
          * deleting, as far as the times on record say: the successor was first seen at a known time, after the
-         * track that went (two rows first seen in one scan are neither's copy), and no longer than
-         * [SUPERSEDING_WINDOW_MS] before the scan. A clock that went back behind the successor's time says nothing
-         * of how old it is, and nothing is superseded then.
+         * track that went (two tracks first seen in one scan are neither's copy), and no further than
+         * [SUPERSEDING_WINDOW_MS] from the day the track that went left the library ([Entry.left]; this scan, when
+         * it is the first to miss it). Before that day, the usual order, or after it, while the original still lay
+         * in a trash. A clock that went back behind either time says nothing of how far apart they are, and
+         * nothing is superseded then.
          */
         fun mayFollow(gone: Entry, successor: Entry, time: Long): Boolean {
             val seen = successor.firstSeen
             if (seen <= SEEN_BEFORE_RECORDS || seen == SEEN_UNKNOWN) return false
             if (seen <= gone.firstSeen) return false
-            return time >= seen && time - seen <= SUPERSEDING_WINDOW_MS
+            val left = if (gone.left > 0) gone.left else time
+            if (time < seen || time < left) return false
+            return kotlin.math.abs(left - seen) <= SUPERSEDING_WINDOW_MS
         }
 
         /** How far MediaStore's length for one file moves between two readings of it (a retag, another extractor). */
@@ -1183,10 +1206,10 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         const val SIDECAR_HEADER = "latentjam-track-evidence-v3"
 
         /**
-         * A registered row as that file holds it: the track [id] that had it, when that track was first seen and,
-         * for [revision], its [mark].
+         * A registered row as that file holds it: the track [id] that had it, when that track was first seen, when
+         * the row [left] the library (0 for one that has not) and, for [revision], its [mark].
          */
-        class SavedRow(val id: String, val firstSeen: Long, val revision: Revision?, val mark: ContentMark?)
+        class SavedRow(val id: String, val firstSeen: Long, val left: Long, val revision: Revision?, val mark: ContentMark?)
 
         /** What that file holds: its rows by their sources, and the superseded pairs by the track that went. */
         class Sidecar(val rows: Map<String, SavedRow>, val pairs: Map<String, Superseding>)
@@ -1194,18 +1217,19 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         fun plain(value: String): Boolean = value.none { it == '|' || it == '\n' || it == '\r' }
 
         /**
-         * `r|source|id|seen` for an entry with a row, and `|revision|size|high|low` after it when the row was read
-         * for its mark at that revision (the digest's halves as signed decimals). `id` is empty for a track that
-         * goes by its row's number, which nearly all do, and written as the registry writes its fields otherwise.
-         * `seen` is the time in milliseconds, `0` for a track from before times were kept and `-` for a time that
-         * is not known. Null for an entry with no row, or one this plain line cannot hold: such a track has no
-         * known time when it is read back.
+         * `r|source|id|seen|left` for an entry with a row, and `|revision|size|high|low` after it when the row was
+         * read for its mark at that revision (the digest's halves as signed decimals). `id` is empty for a track
+         * that goes by its row's number, which nearly all do, and written as the registry writes its fields
+         * otherwise. `seen` is the time in milliseconds, `0` for a track from before times were kept and `-` for a
+         * time that is not known; `left` is the time the row left the library, empty for one that is in it. Null
+         * for an entry with no row, or one this plain line cannot hold: such a track has no known time when it is
+         * read back.
          */
         fun rowLine(entry: Entry): String? {
             if (entry.source.isEmpty() || !plain(entry.source)) return null
             val seen = if (entry.firstSeen == SEEN_UNKNOWN || entry.firstSeen < 0) "-" else entry.firstSeen.toString()
             val id = if (entry.id == entry.source) "" else PayloadHex.encode(entry.id)
-            val row = "r|${entry.source}|$id|$seen"
+            val row = "r|${entry.source}|$id|$seen|${if (entry.left > 0) entry.left.toString() else ""}"
             if (!entry.marked || entry.revision.isEmpty()) return row
             val revision = entry.revision.toString()
             if (!plain(revision)) return row
@@ -1263,17 +1287,18 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 val fields = line.split('|')
                 when (fields[0]) {
                     "r" -> {
-                        if ((fields.size != 4 && fields.size != 8) || fields[1].isEmpty()) return null
+                        if ((fields.size != 5 && fields.size != 9) || fields[1].isEmpty()) return null
                         val id = if (fields[2].isEmpty()) fields[1] else {
                             PayloadHex.decode(fields[2])?.takeIf(String::isNotEmpty) ?: return null
                         }
                         val seen = if (fields[3] == "-") SEEN_UNKNOWN else fields[3].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-                        val row = if (fields.size == 4) SavedRow(id, seen, null, null) else {
-                            if (fields[4].isEmpty()) return null
-                            val size = fields[5].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-                            val high = fields[6].toLongOrNull() ?: return null
-                            val low = fields[7].toLongOrNull() ?: return null
-                            SavedRow(id, seen, Revision.of(fields[4]), ContentMark(size, high, low))
+                        val left = if (fields[4].isEmpty()) 0 else fields[4].toLongOrNull()?.takeIf { it > 0 } ?: return null
+                        val row = if (fields.size == 5) SavedRow(id, seen, left, null, null) else {
+                            if (fields[5].isEmpty()) return null
+                            val size = fields[6].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+                            val high = fields[7].toLongOrNull() ?: return null
+                            val low = fields[8].toLongOrNull() ?: return null
+                            SavedRow(id, seen, left, Revision.of(fields[5]), ContentMark(size, high, low))
                         }
                         if (rows.put(fields[1], row) != null) return null
                     }
@@ -1391,14 +1416,6 @@ internal fun marksPerCommit(rows: Int): Int = maxOf(REMEMBER_MARKS_PER_COMMIT, r
 private const val REMEMBER_MARK_COMMITS = 64
 
 /**
- * How long before the scan that finds a track's file gone its successor may have been first seen. Superseding is
- * for a move made by copying a file and deleting the original, and a move is over soon: the copy is made, the app
- * may scan in between, and the original is deleted or, at the latest, falls out of a trash that held it. The
- * system's trash keeps a file for 30 days, and the recycle bins of file managers about as long. A copy first seen
- * longer ago than that is a second copy the listener keeps, not a move in progress, and what was kept for the one
- * that is deleted then is not the other's.
- */
-/**
  * How many files one scan opens for their content marks, at most. A scan holds the registry's monitor and the
  * library's scan lock until it returns, and release 0.9.6 opened no file at all for a library without MusicBrainz
  * ids: with no bound, a library of 5,000 such files reorganised by copy and delete had one scan open all 5,000.
@@ -1407,6 +1424,15 @@ private const val REMEMBER_MARK_COMMITS = 64
  */
 internal const val SCAN_MARK_READS = 32
 
+/**
+ * How far apart the day a track left the library and the day its successor was first seen may lie. Superseding is
+ * for a move made by copying a file and deleting the original, and a move is over soon: the copy is made, the app
+ * may scan in between, and the original is deleted. A copy first seen longer before that is a second copy the
+ * listener kept, not a move in progress, and what was kept for the one that is deleted then is not the other's.
+ * The other way round, a copy can turn up while the original still lies in a trash, and the system's trash keeps a
+ * file for 30 days. How long the original then stays there is no part of this: it left the library on the day it
+ * was put there.
+ */
 internal const val SUPERSEDING_WINDOW_MS = 30L * 24 * 60 * 60 * 1000
 
 /** What a scan knows of whether MediaStore's row ids still name the files they named when the registry was saved. */

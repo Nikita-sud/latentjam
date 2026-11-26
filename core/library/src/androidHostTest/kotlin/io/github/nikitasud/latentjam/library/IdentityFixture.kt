@@ -87,11 +87,15 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
 
     /** The marks on storage, each as `source|revision|size|high|low`. */
     fun markLines(): List<String> = sidecarLines().filter { it.startsWith("r|") }.map { it.split('|') }
-        .filter { it.size == 8 }.map { it.drop(4).joinToString("|", prefix = it[1] + "|") }
+        .filter { it.size == 9 }.map { it.drop(5).joinToString("|", prefix = it[1] + "|") }
 
     /** When each row was first seen, as storage holds it: `0` for before any time was kept, `-` for not known. */
     fun firstSeen(): Map<String, String> = sidecarLines().filter { it.startsWith("r|") }.map { it.split('|') }
         .associate { it[1] to it[3] }
+
+    /** When a scan first found each row missing, as storage holds it: empty for a row that is in the library. */
+    fun left(): Map<String, String> = sidecarLines().filter { it.startsWith("r|") }.map { it.split('|') }
+        .associate { it[1] to it[4] }
 
     /** The superseded pairs on storage, each as gone to successor, and whether the app was told. */
     fun pairLines(): Map<Pair<String, String>, Boolean> = sidecarLines().filter { it.startsWith("p|") }.map { it.split('|') }

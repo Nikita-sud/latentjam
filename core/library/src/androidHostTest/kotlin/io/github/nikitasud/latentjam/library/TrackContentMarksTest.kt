@@ -48,7 +48,7 @@ internal class TrackContentMarksTest {
         val lines = f.marks.payload!!.split('\n')
         assertEquals("latentjam-track-evidence-v3", lines[0])
         assertEquals(5, lines.size - 2)
-        assertTrue("r|3||${f.now}|v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
+        assertTrue("r|3||${f.now}||v1|${own.size}|${own.high}|${own.low}" in lines, f.marks.payload)
         assertEquals(5, f.markLines().size)
     }
 

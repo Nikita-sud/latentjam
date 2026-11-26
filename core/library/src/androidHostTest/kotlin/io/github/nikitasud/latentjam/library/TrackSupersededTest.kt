@@ -178,6 +178,52 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), back.registry.superseded())
     }
 
+    @Test fun theWindowRunsToTheDayTheOriginalLeftTheLibraryNotToTheDayItsFileIsGone() {
+        // Deleted on the phone, the original lies in the system's trash for thirty days: an audio row still, and so
+        // not gone. When the trash lets go the copy is thirty days older, and it is the same move.
+        val f = bothSeen()
+        f.scan(track("20"), present = setOf("10", "20"))
+        assertEquals(emptyList(), f.registry.superseded())
+        assertEquals(mapOf("10" to f.now.toString(), "20" to ""), f.left())
+        f.later(days = 30)
+        f.restart()
+        assertTrue(f.registry.needsRelocationProbe(listOf(track("20"))))
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        // A row that is in the library again has not left it: the time is the one of its last leaving.
+        val g = bothSeen()
+        g.scan(track("20"), present = setOf("10", "20"))
+        g.scan(track("10"), track("20"))
+        assertEquals(mapOf("10" to "", "20" to ""), g.left())
+        g.later(days = 30)
+        assertFalse(g.registry.needsRelocationProbe(listOf(track("20"))))
+        g.scan(track("20"))
+        assertEquals(emptyList(), g.registry.superseded())
+    }
+
+    @Test fun aCopyFirstSeenWhileTheOriginalLayInTheTrashIsItsSuccessor() {
+        fun copiedAfter(days: Int) = IdentityFixture(untagged).also { f ->
+            f.scan(track("10")); f.remember()
+            f.later(days = 1)
+            // In the trash: out of the library, and an audio row still.
+            f.scan(present = setOf("10"))
+            f.later(days = days)
+            f.copy(of = track("10"), "20")
+            assertEquals(TrackId("20"), f.scan(track("20"), present = setOf("10", "20")).single().id)
+            f.remember()
+            f.later(days = 1)
+        }
+        val soon = copiedAfter(days = 2)
+        assertTrue(soon.registry.needsRelocationProbe(listOf(track("20"))))
+        soon.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), soon.registry.superseded())
+        // A file that turns up longer after the original left than a trash holds anything is not its move.
+        val late = copiedAfter(days = 31)
+        assertFalse(late.registry.needsRelocationProbe(listOf(track("20"))))
+        late.scan(track("20"))
+        assertEquals(emptyList(), late.registry.superseded())
+    }
+
     @Test fun nothingIsSupersededAmongTheRowsOfARegistryFromBeforeTimesWereKept() {
         // Two files with one release-track id, there since 0.9.6, and one of them deleted long ago: at the first
         // scan after the upgrade, and at every later one, they are what they were.
