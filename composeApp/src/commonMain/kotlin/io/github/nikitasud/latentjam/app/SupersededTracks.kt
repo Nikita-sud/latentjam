@@ -134,8 +134,8 @@ internal class SupersededTracks(
 }
 
 /**
- * Runs [SupersededTracks.settle] after every scan of the library, under the condition the identity pass runs
- * under, and then shows the playlists as the store holds them: they are read once at launch and after the
+ * Runs [SupersededTracks.settle] after every scan of the library that changed it or found a pair, under the
+ * condition the identity pass runs under, and then shows the playlists as the store holds them: they are read once at launch and after the
  * listener's own edits, and this rewrite is neither. The favourites and the listening history announce their own
  * changes.
  */
@@ -148,7 +148,9 @@ internal fun SupersededTracksEffect(
     val superseded = remember(library) {
         SupersededTracks(library, AppGraph.playlists, AppGraph.favorites, AppGraph.history, AppGraph::noteHistoryImported)
     }
-    LaunchedEffect(superseded, request) {
+    // Also when a scan found a pair and the list of tracks is what it was (see MusicLibrary.supersededChanges).
+    val found by library.supersededChanges.collectAsState()
+    LaunchedEffect(superseded, request, found) {
         // The ids of a whole library are put in a set only when there is a pair to ask about.
         val shown by lazy { request?.tracks.orEmpty().mapTo(HashSet()) { it.id } }
         superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })

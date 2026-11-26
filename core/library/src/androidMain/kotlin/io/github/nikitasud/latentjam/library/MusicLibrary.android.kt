@@ -121,6 +121,9 @@ internal class MediaStoreMusicLibrary(
         }
     }
 
+    private val supersededSeen = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    override val supersededChanges: kotlinx.coroutines.flow.StateFlow<Long> get() = supersededSeen
+
     override suspend fun supersededTracks(): List<SupersededTrack> = withContext(Dispatchers.IO) {
         try {
             identities.superseded()
@@ -378,6 +381,16 @@ internal class MediaStoreMusicLibrary(
                     // screen and SMART's. The rows go by the ids already on storage, and the scan is not complete.
                     durable = false
                     identities.durable(tracks, rowIds)
+                }
+                // A pair waits for the app, new from this scan or left over by a pass that could not finish: said
+                // here, because the list of tracks may be the same as before and tells nobody.
+                if (durable) {
+                    val waiting = try {
+                        identities.superseded().isNotEmpty()
+                    } catch (_: java.io.IOException) {
+                        false
+                    }
+                    if (waiting) supersededSeen.value += 1
                 }
                 // Only now that the registry holds this scan's rows and has listed the ones it did not hold: recorded
                 // before, a scan that then failed would leave the next one believing ids it never checked. Not while a

@@ -7,6 +7,8 @@ package io.github.nikitasud.latentjam.library
 import io.github.nikitasud.latentjam.library.tags.CoverEdit
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.koin.core.module.Module
 
 /** A user-manageable place from which LatentJam discovers music. */
@@ -54,6 +56,8 @@ public data class LibraryScan(
  * changed hands yet: what is kept under [gone] (playlists, favourites, listens) is still under it.
  */
 public data class SupersededTrack(public val gone: TrackId, public val successor: TrackId)
+
+private val noSupersededChanges: StateFlow<Long> = MutableStateFlow(0L)
 
 /** [LibraryScan.notShown] for a scan that found [known] and lists [shown] of them. */
 internal fun notShownIds(known: Iterable<TrackDescriptor>, shown: Collection<TrackDescriptor>): Set<TrackId> {
@@ -138,6 +142,14 @@ public interface MusicLibrary {
      * the device again. The default knows of none.
      */
     public suspend fun supersededTracks(): List<SupersededTrack> = emptyList()
+
+    /**
+     * Changes after every scan that leaves [supersededTracks] something to report. The scan that finds a pair need
+     * not change the library at all: an original that lay in the trash was out of the list long before its file
+     * was gone, and the list of tracks is then the same before and after. Whoever acts on the pairs cannot wait
+     * for the list to change. The default never changes.
+     */
+    public val supersededChanges: StateFlow<Long> get() = noSupersededChanges
 
     /**
      * [tracks] were acted on, or are not to be: they are not reported again. Each as it was reported: a pair that
