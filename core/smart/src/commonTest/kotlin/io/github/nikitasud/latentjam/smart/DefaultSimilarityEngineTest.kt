@@ -113,6 +113,31 @@ internal class DefaultSimilarityEngineTest {
     }
 
     @Test
+    fun aSmartPressReadsAStoredIndexThatTheLaunchAndThePassCouldNotRead() = runTest {
+        val first = Harness()
+        first.registerTriangle()
+        first.engine.initialize()
+        first.engine.indexLibrary(listOf(seed, near, far))
+        val store = first.store
+        // Out of memory on launch and on the indexing pass's one retry.
+        store.loadFailuresRemaining = 2
+        val backend = FakeEmbeddingBackend().apply { vectors.putAll(first.backend.vectors) }
+        val engine = engine(backend, store).apply { restoreRetryGap = kotlin.time.Duration.ZERO }
+        engine.initialize()
+        assertEquals(0, engine.indexLibrary(listOf(seed, near, far)).indexed)
+        assertTrue(engine.audioIndexUnreadable)
+
+        val queue = engine.smartQueue(seed, listOf(seed, near, far), length = 2)
+
+        // The press read the file: nothing was embedded for it, and the index is whole for the rest of the session.
+        assertEquals(0, backend.embedCalls)
+        assertFalse(engine.audioIndexUnreadable)
+        assertEquals(EngineState.Ready(indexedCount = 3), engine.state.value)
+        // And the queue is the one an engine that read the file at launch builds.
+        assertEquals(first.engine.smartQueue(seed, listOf(seed, near, far), length = 2), queue)
+    }
+
+    @Test
     fun aRestoreRetryStillReadsAfterASeedWasEmbeddedOnDemand() = runTest {
         val first = Harness()
         first.registerTriangle()
