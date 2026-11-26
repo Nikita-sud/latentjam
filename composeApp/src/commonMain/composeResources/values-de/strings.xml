@@ -793,7 +793,7 @@
     <string name="stats_under_minute">&lt; 1 Min.</string>
     <string name="stats_activity">Dein täglicher Rhythmus</string>
     <plurals name="stats_calendar_days">
-        <item quantity="one">Letzter Kalendertag · Hörzeit</item>
+        <item quantity="one">Letzter %1$d Kalendertag · Hörzeit</item>
         <item quantity="other">Letzte %1$d Kalendertage · Hörzeit</item>
     </plurals>
     <string name="stats_today">Heute</string>

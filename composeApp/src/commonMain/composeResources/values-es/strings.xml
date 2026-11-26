@@ -790,7 +790,7 @@
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Tu ritmo diario</string>
     <plurals name="stats_calendar_days">
-        <item quantity="one">Último día natural · tiempo de escucha</item>
+        <item quantity="one">Último %1$d día natural · tiempo de escucha</item>
         <item quantity="other">Últimos %1$d días naturales · tiempo de escucha</item>
     </plurals>
     <string name="stats_today">Hoy</string>

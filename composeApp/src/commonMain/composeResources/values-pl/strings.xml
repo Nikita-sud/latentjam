@@ -857,7 +857,7 @@
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Twój codzienny rytm</string>
     <plurals name="stats_calendar_days">
-        <item quantity="one">Ostatni dzień kalendarzowy · czas słuchania</item>
+        <item quantity="one">Ostatni %1$d dzień kalendarzowy · czas słuchania</item>
         <item quantity="few">Ostatnie %1$d dni kalendarzowe · czas słuchania</item>
         <item quantity="many">Ostatnie %1$d dni kalendarzowych · czas słuchania</item>
         <item quantity="other">Ostatnie %1$d dni kalendarzowych · czas słuchania</item>

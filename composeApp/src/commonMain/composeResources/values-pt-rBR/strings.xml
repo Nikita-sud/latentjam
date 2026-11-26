@@ -790,7 +790,7 @@
     <string name="stats_under_minute">&lt; 1 min</string>
     <string name="stats_activity">Seu ritmo diário</string>
     <plurals name="stats_calendar_days">
-        <item quantity="one">Último dia do calendário · tempo de reprodução</item>
+        <item quantity="one">Último %1$d dia do calendário · tempo de reprodução</item>
         <item quantity="other">Últimos %1$d dias do calendário · tempo de reprodução</item>
     </plurals>
     <string name="stats_today">Hoje</string>
