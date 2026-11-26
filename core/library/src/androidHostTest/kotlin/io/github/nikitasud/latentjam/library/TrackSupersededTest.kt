@@ -425,6 +425,16 @@ internal class TrackSupersededTest {
         f.scan(track("20"), present = setOf("10", "20"))
         assertEquals(emptyList(), f.registry.superseded())
         assertEquals(emptyMap(), f.pairLines())
+        // Once the app has acted there is nothing left to hold back, and a scan no longer asks for every audio
+        // row on the pair's account: it stands until the row is in the library again.
+        val g = bothSeen()
+        g.scan(track("20"))
+        g.forget("10")
+        assertFalse(g.registry.needsRelocationProbe(listOf(track("20"))))
+        g.scan(track("20"), present = setOf("10", "20"))
+        assertEquals(mapOf(("10" to "20") to true), g.pairLines())
+        g.scan(track("10"), track("20"))
+        assertEquals(emptyMap(), g.pairLines())
     }
 
     @Test fun whileThePairStandsTheTrackThatWentDoesNotVetoWhatItsSuccessorDoesNext() {
@@ -438,8 +448,10 @@ internal class TrackSupersededTest {
             f.copy(of = track("10"), "30")
             assertEquals(TrackId("20"), f.scan(track("30")).single().id, "told: $told")
             assertEquals(if (told) emptyList() else listOf(pair("10", "20")), f.registry.superseded())
-            assertFalse(f.registry.needsRelocationProbe(listOf(track("30"))), "the track that went is not looked for again")
-            assertFalse(f.registry.needsRelocationProbe(listOf(track("30"), track("40"))))
+            // The track that went is not looked for again. While the app has not acted, a scan still asks which
+            // rows exist: the pair must end if that track's row is anywhere again.
+            assertEquals(!told, f.registry.needsRelocationProbe(listOf(track("30"))))
+            assertEquals(!told, f.registry.needsRelocationProbe(listOf(track("30"), track("40"))))
         }
     }
 

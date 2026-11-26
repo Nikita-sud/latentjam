@@ -77,8 +77,16 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
     }
     var registry = fresh()
     var rowIds = RowIds.UNVERSIONED
-    fun scan(vararg tracks: TrackDescriptor, present: Set<String>? = tracks.map { it.id.value }.toSet(), storage: Boolean = true) =
-        registry.resolve(tracks.toList(), present, storage, rowIds)
+    /**
+     * A scan as the library runs one: the registry is first asked whether it has anything to look for, and only
+     * then told which audio rows exist at all ([present], null when the provider could not be asked) and whether
+     * all storage is there.
+     */
+    fun scan(vararg tracks: TrackDescriptor, present: Set<String>? = tracks.map { it.id.value }.toSet(), storage: Boolean = true): List<TrackDescriptor> {
+        val rows = tracks.toList()
+        val probe = registry.needsRelocationProbe(rows, rowIds)
+        return registry.resolve(rows, if (probe) present else null, probe && storage, rowIds)
+    }
     fun remember() = registry.remember()
     fun restart() { registry = fresh() }
 

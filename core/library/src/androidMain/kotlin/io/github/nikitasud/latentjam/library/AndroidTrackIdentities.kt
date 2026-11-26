@@ -258,12 +258,17 @@ internal class AndroidTrackIdentities(
      * A track that is superseded is not looked for again while its pair stands, and a successor is looked for only
      * where one can still qualify ([mayBeSuperseded]): a pair that never can must not make every scan from now on
      * ask for all the audio rows.
+     *
+     * True also while a pair waits for the app to act on it: the scan must then be told every audio row, so that a
+     * track whose row is back as one that is not music, or in the trash, is found there before anything kept for
+     * it is moved ([resolve]). Once the app has acted, only the scan's own rows end a pair.
      */
     @Synchronized
     fun needsRelocationProbe(tracks: List<TrackDescriptor>, rowIds: RowIds = RowIds.UNVERSIONED): Boolean {
         val known = load()
         val records = supersedings
         val standing = standing(records)
+        if (standing.values.any { !it.told }) return true
         val ids = tracks.mapTo(HashSet()) { it.id.value }
         val missing = known.values.filter {
             it.source !in ids && (it.tags?.releaseTrack != null || it.markSize > 0) && it.id !in standing
@@ -388,7 +393,8 @@ internal class AndroidTrackIdentities(
         fun retained(track: TrackDescriptor): Entry? = bySource(track.id.value)?.takeIf { sameFile(it, track, rowIds) }
         val unknown = tracks.filter { retained(it) == null }
         // The superseded pairs that stand after this scan. A pair ends when the row number of the track that went
-        // names a row again, in this scan or among all the audio rows: with the file it was registered for
+        // names a row again, in this scan or among all the audio rows (which a scan is told while a pair waits
+        // for the app, [needsRelocationProbe], or when it has something else to look for): with the file it was registered for
         // ([sameFile]) the track is itself again, under its id and with everything kept under it (in 0.9.6 a row
         // that left the audio table and came back did so too), and with any other file, or as a row that is not
         // music or lies in the trash, nothing says any more that it is gone. Either way its entry was never
