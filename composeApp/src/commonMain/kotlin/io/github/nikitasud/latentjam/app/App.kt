@@ -605,7 +605,7 @@ private fun AppShell(
             infoTargetId = id.value
         }
         var showNowPlaying by rememberSaveable { mutableStateOf(false) }
-        var showSearch by remember { mutableStateOf(false) }
+        var showSearch by rememberSaveable { mutableStateOf(false) }
         var selectedCollection by remember { mutableStateOf<CollectionSelection?>(null) }
         val openPageRefresh = remember { Mutex() }
         var collectionRevision by remember { mutableLongStateOf(0L) }
