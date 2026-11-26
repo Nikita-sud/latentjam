@@ -49,4 +49,15 @@ internal class RootSelectAllTest {
         assertFalse(allSelected(ids("a1"), emptyList()))
         assertEquals(emptySet(), toggledAll(emptySet(), emptyList()))
     }
+
+    @Test
+    fun addingSomethingElseToAPlaylistLeavesTheSelectionAlone() {
+        val selected = ids("a1", "a2")
+        // The selection itself went to the playlist: it is spent.
+        assertEquals(emptySet(), selectionAfterAdding(selected, listOf(TrackId("a2"), TrackId("a1"))))
+        // A row of the queue, added from the player over the library: the selection is still there after.
+        assertEquals(selected, selectionAfterAdding(selected, listOf(TrackId("b1"))))
+        assertEquals(selected, selectionAfterAdding(selected, listOf(TrackId("a1"))))
+        assertEquals(emptySet(), selectionAfterAdding(emptySet(), listOf(TrackId("b1"))))
+    }
 }

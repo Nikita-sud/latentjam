@@ -4469,7 +4469,7 @@ private fun AppShell(
                     if (sheets.playlistMutationInProgress) return@AddToPlaylistSheet
                     val selectedBefore = selectedTrackIds
                     val sourceCollectionRevision = collectionRevision
-                    updateTrackSelection(emptySet())
+                    updateTrackSelection(selectionAfterAdding(selectedTrackIds, selection.map(TrackDescriptor::id)))
                     val commandSelectionRevision = selectionRevision
                     sheets.playlistMutationInProgress = true
                     sheets.playlistMutationFailed = false
@@ -4543,7 +4543,7 @@ private fun AppShell(
                     if (sheets.playlistMutationInProgress) return@PlaylistNameDialog
                     val selectedBefore = selectedTrackIds
                     val sourceCollectionRevision = collectionRevision
-                    updateTrackSelection(emptySet())
+                    updateTrackSelection(selectionAfterAdding(selectedTrackIds, tracksToSeed.map(::TrackId)))
                     val commandSelectionRevision = selectionRevision
                     sheets.playlistMutationInProgress = true
                     sheets.playlistMutationFailed = false

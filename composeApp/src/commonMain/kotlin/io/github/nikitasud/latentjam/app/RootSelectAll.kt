@@ -47,3 +47,11 @@ internal fun allSelected(selected: Set<TrackId>, scope: List<TrackDescriptor>): 
 /** The selection after a tap on "Select all": nothing when all of [scope] was selected, else all of it. */
 internal fun toggledAll(selected: Set<TrackId>, scope: List<TrackDescriptor>): Set<TrackId> =
     if (allSelected(selected, scope)) emptySet() else scope.mapTo(LinkedHashSet()) { it.id }
+
+/**
+ * The library selection after [added] went to a playlist. It is spent when it is what was added. A track added
+ * from somewhere else (a row of the queue, the whole queue saved from the player, a track's own menu) leaves a
+ * selection that waits under the player as it was: it used to be cleared whatever had been added.
+ */
+internal fun selectionAfterAdding(selected: Set<TrackId>, added: Collection<TrackId>): Set<TrackId> =
+    if (selected.isEmpty() || (added.size >= selected.size && added.containsAll(selected))) emptySet() else selected
