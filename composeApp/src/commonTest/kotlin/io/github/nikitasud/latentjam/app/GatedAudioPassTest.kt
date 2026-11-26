@@ -66,7 +66,9 @@ class GatedAudioPassTest {
             if (staged.size == stalledAt) {
                 return IndexReport(indexed = 0, failed = stalledErrors.size, errors = stalledErrors, stalled = true)
             }
-            return IndexReport(indexed = todo.size, failed = 0, errors = emptyMap())
+            // As the engine does: a failure it remembers is in the chunk's report, though nothing was done for it.
+            val known = chunk.filter { it.id in remembered }.associate { it.id to remembered.getValue(it.id) }
+            return IndexReport(indexed = todo.size, failed = known.size, errors = known)
         }
         private fun stageWithHungTracks(chunk: List<TrackDescriptor>): IndexReport {
             val errors = LinkedHashMap<TrackId, EngineError>()
@@ -109,7 +111,7 @@ class GatedAudioPassTest {
     private val shows = ArrayList<String>()
     private var firstShows = 0
 
-    private fun TestScope.pass() = GatedAudioPass(
+    private fun TestScope.pass(yieldMs: Long = 0) = GatedAudioPass(
         engine = engine,
         control = control,
         state = state,
@@ -126,7 +128,7 @@ class GatedAudioPassTest {
         onFirstShow = { firstShows++ },
         nowMs = { wall },
         elapsedMs = { wall },
-        yieldMs = 0,
+        yieldMs = yieldMs,
     )
 
     private suspend fun GatedAudioPass.go(gated: Boolean = true, shown: Boolean = true) = run(
@@ -449,6 +451,29 @@ class GatedAudioPassTest {
         assertFalse(device.held)
         assertEquals(1, decodeWakeLockSpans(store.wakeLockSpans).size)
         assertNull(store.wakeLockHeldSince)
+    }
+
+    @Test
+    fun aChunkThatOnlyRepeatsARememberedFailureCostsNoPause() = runTest {
+        // Everything is analysed except the one file the engine remembers it cannot read.
+        engine.indexed += tracks.dropLast(1).map { it.id }
+        val pass = pass(yieldMs = 75)
+        val before = testScheduler.currentTime
+
+        assertEquals(AudioPassEnd.COMPLETED, pass.go(gated = false))
+
+        assertEquals(0, testScheduler.currentTime - before)
+    }
+
+    @Test
+    fun aChunkWithWorkStillLeavesItsPause() = runTest {
+        val pass = pass(yieldMs = 75)
+        val before = testScheduler.currentTime
+
+        assertEquals(AudioPassEnd.COMPLETED, pass.go(gated = false))
+
+        // Three chunks of 8, 8 and 4.
+        assertEquals(225, testScheduler.currentTime - before)
     }
 
     @Test
