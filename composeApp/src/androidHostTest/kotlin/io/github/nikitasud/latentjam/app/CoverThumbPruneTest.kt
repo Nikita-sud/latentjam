@@ -52,4 +52,27 @@ class CoverThumbPruneTest {
 
         assertEquals(listOf("fresh.none", "mid-256.jpg", "new-256.jpg"), directory.list()!!.sorted())
     }
+
+    @Test
+    fun aFilesTimeIsReadOnceSoThatACoverTouchedMeanwhileCannotBreakTheOrder() = withCache { directory ->
+        // Covers are touched, written and pruned from several threads. A time read anew at every comparison
+        // gives the sort an order that changes under it: it may throw, or delete the covers used last.
+        var reads = 0
+        val files = (0 until 64).map { index ->
+            val real = directory.entry("cover$index-256.jpg", 100, age = (index + 1) * day)
+            object : File(real.path) {
+                override fun lastModified(): Long {
+                    reads++
+                    // Every later reading says "just used".
+                    return if (reads <= 64) super.lastModified() else now + reads
+                }
+            }
+        }
+
+        pruneCoverThumbs(files, now, maxBytes = 3_200, markerTtlMs = day)
+
+        assertEquals(64, reads)
+        // Down to four fifths of the bound, oldest first: the 25 newest stay.
+        assertEquals((0 until 25).map { "cover$it-256.jpg" }.sorted(), directory.list()!!.sorted())
+    }
 }

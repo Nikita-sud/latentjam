@@ -145,15 +145,26 @@ private const val MARKER_SUFFIX = ".none"
  * asked again. Markers are empty files, so the size bound never reached them either: each one stayed for good.
  */
 internal fun pruneCoverThumbs(directory: File, now: Long, maxBytes: Long, markerTtlMs: Long) {
-    val files = directory.listFiles()?.filter { it.isFile } ?: return
-    val kept = files.filterNot { file ->
-        file.name.endsWith(MARKER_SUFFIX) && now - file.lastModified() > markerTtlMs && file.delete()
+    pruneCoverThumbs(directory.listFiles()?.filter { it.isFile } ?: return, now, maxBytes, markerTtlMs)
+}
+
+/**
+ * The same over [files]. Each file's time and size are read once, before anything is ordered: other threads touch,
+ * write and prune these files meanwhile, and a time read anew at every comparison is an order that changes under
+ * the sort, which then throws or picks the wrong files.
+ */
+internal fun pruneCoverThumbs(files: List<File>, now: Long, maxBytes: Long, markerTtlMs: Long) {
+    class Seen(val file: File, val modified: Long, val bytes: Long)
+    val kept = files.mapNotNull { file ->
+        val modified = file.lastModified()
+        if (file.name.endsWith(MARKER_SUFFIX) && now - modified > markerTtlMs && file.delete()) null
+        else Seen(file, modified, file.length())
     }
-    var total = kept.sumOf { it.length() }
+    var total = kept.sumOf { it.bytes }
     if (total <= maxBytes) return
-    for (file in kept.sortedBy { it.lastModified() }) {
+    for (seen in kept.sortedBy { it.modified }) {
         if (total <= maxBytes * 8 / 10) break
-        total -= file.length()
-        file.delete()
+        total -= seen.bytes
+        seen.file.delete()
     }
 }
