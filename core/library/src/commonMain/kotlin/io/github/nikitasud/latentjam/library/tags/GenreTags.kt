@@ -25,8 +25,8 @@ public object GenreTags {
     /** A single value longer than this is prose (or an essay-length tag), not a genre. */
     private const val MAX_GENRE_LENGTH = 64
 
-    /** The digits a "(17)" reference to the ID3v1 genre list can have: the list ends below 1000. */
-    private const val MAX_REFERENCE_DIGITS = 3
+    /** As many characters as a "(17)" reference is read for: any number an Int holds, and nothing longer. */
+    private const val MAX_REFERENCE_DIGITS = 10
 
     /**
      * Splits a raw genre string into its individual genres: separators first, then ID3v1
@@ -39,16 +39,16 @@ public object GenreTags {
         // split. NEVER a space separator here — "Trip Hop" is one genre, not two.
         val expanded = buildString {
             var index = 0
-            // The next ")" at or after [index], looked for once and kept while it is still ahead: -1 when there
-            // is none. Looked for anew at every "(", a field of nothing but "(" was read once per bracket.
-            var close = -2
             while (index < raw.length) {
                 val char = raw[index]
                 if (char == '(') {
-                    if (close != -1 && close < index) close = raw.indexOf(')', index)
-                    // A reference is a number of the genre list: a few digits and nothing more.
-                    val inner = if (close > index && close - index <= MAX_REFERENCE_DIGITS + 1) raw.substring(index + 1, close) else null
-                    val number = inner?.toIntOrNull()
+                    // A reference is a number in brackets, so only digits (and a sign) are read on from here, and
+                    // no further than a number is long. It used to be "everything up to the next ')'", looked for
+                    // from every "(": a field of nothing but "(" was read once per bracket.
+                    var close = index + 1
+                    if (close < raw.length && (raw[close] == '+' || raw[close] == '-')) close++
+                    while (close < raw.length && close - index <= MAX_REFERENCE_DIGITS && raw[close].isDigit()) close++
+                    val number = if (close < raw.length && raw[close] == ')') raw.substring(index + 1, close).toIntOrNull() else null
                     if (number != null) {
                         append('\u0000')
                         append(ID3V1_GENRES.getOrNull(number) ?: "")

@@ -235,5 +235,11 @@ class GenreTagsTest {
         // References still read as they did.
         assertEquals(listOf("Rock", "Custom"), GenreTags.split("(17)Custom"))
         assertEquals(listOf("(Live) Jazz"), GenreTags.split("(Live) Jazz"))
+        // A number the list does not have is still a reference to nothing, however many digits it has.
+        assertEquals(listOf("Indie"), GenreTags.split("(2010)Indie"))
+        assertEquals(listOf("Rock"), GenreTags.split("(0017)"))
+        assertEquals(listOf("Rock"), GenreTags.split("(+17)"))
+        assertEquals(emptyList(), GenreTags.split("(1234)"))
+        assertEquals(listOf("(17"), GenreTags.split("(17"))
     }
 }
