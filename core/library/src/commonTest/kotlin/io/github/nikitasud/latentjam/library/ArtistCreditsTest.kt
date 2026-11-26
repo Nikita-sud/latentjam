@@ -96,4 +96,23 @@ internal class ArtistCreditsTest {
     fun aCreditNamingOneArtistIsReturnedAsWritten() {
         assertEquals(listOf("Gorillaz"), ArtistCredits.split("Gorillaz", nobody))
     }
+
+    @Test
+    fun aNameThatEndsInASeparatorWordKeepsItAndTheNextSeparatorSplits() {
+        // "X" and "Feat" are words of these names. Read as separators they cut the name, and swallowed the space
+        // the real separator after them needs: the Artists tab listed "Lil Nas" and "& Jack Harlow".
+        val known = { _: String -> false }
+        assertEquals(listOf("Lil Nas X", "Jack Harlow"), ArtistCredits.split("Lil Nas X & Jack Harlow", known))
+        assertEquals(listOf("Lil Nas X", "Billy Ray Cyrus"), ArtistCredits.split("Lil Nas X feat. Billy Ray Cyrus", known))
+        assertEquals(
+            listOf("Jack Harlow", "Lil Nas X", "Billy Ray Cyrus"),
+            ArtistCredits.split("Jack Harlow feat. Lil Nas X & Billy Ray Cyrus", known),
+        )
+        assertEquals(listOf("Little Feat", "Bonnie Raitt"), ArtistCredits.split("Little Feat & Bonnie Raitt", known))
+        assertEquals(listOf("Lil Nas X", "Jack Harlow"), ArtistCredits.split("Lil Nas X, Jack Harlow", known))
+        // Between two names the same words still separate.
+        assertEquals(listOf("Skrillex", "Diplo"), ArtistCredits.split("Skrillex x Diplo", known))
+        assertEquals(listOf("Jay", "Kanye"), ArtistCredits.split("Jay feat. Kanye", known))
+        assertEquals(listOf("Billy Ray Cyrus", "Lil Nas X"), ArtistCredits.split("Billy Ray Cyrus & Lil Nas X", known))
+    }
 }

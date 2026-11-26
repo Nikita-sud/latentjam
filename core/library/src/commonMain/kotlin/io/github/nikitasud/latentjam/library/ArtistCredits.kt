@@ -45,12 +45,20 @@ public object ArtistCredits {
         val pieces = ArrayList<IntRange>()
         val weak = ArrayList<Boolean>() // per boundary: was the separator after piece i weak
         var start = 0
-        for (match in SEPARATOR.findAll(credit)) {
+        val matches = SEPARATOR.findAll(credit).toList()
+        for ((position, match) in matches.withIndex()) {
             if (depthAt(credit, match.range.first) != 0) continue
-            if (credit.substring(start, match.range.first).isBlank()) continue
+            // A separator WORD with another separator right behind it is the last word of a name: the "X" of
+            // "Lil Nas X & Jack Harlow", the "Feat" of "Little Feat & Bonnie Raitt". Taken for a separator it cut
+            // the name short, and the "&" after it was left at the head of the next one.
+            val next = matches.getOrNull(position + 1)
+            if (next != null && next.range.first == match.range.last + 1 && match.value.isSeparatorWord()) continue
+            if (match.range.first <= start || credit.substring(start, match.range.first).isBlank()) continue
             pieces += start until match.range.first
             weak += match.groups[WEAK_GROUP] != null
             start = match.range.last + 1
+            // The word separators leave the space behind them for the next separator to be seen by.
+            while (start < credit.length && credit[start].isWhitespace()) start++
         }
         if (credit.substring(start).isNotBlank()) {
             pieces += start until credit.length
@@ -106,11 +114,19 @@ public object ArtistCredits {
         return depth
     }
 
+    /** "x", "feat.", "and", "with": a separator that is spelled like a word, and so may be a word of a name. */
+    private fun String.isSeparatorWord(): Boolean = trim().let { word -> word.isNotEmpty() && word.all { it.isLetter() || it == '.' } }
+
     private const val WEAK_GROUP = 3
+
+    /**
+     * The word and symbol separators need a space on both sides but take only the one before: the one behind
+     * stays, so that a separator following directly is still found (see [split]).
+     */
     private val SEPARATOR = Regex(
         "(\\s*[,;]\\s*)" +
-            "|(\\s+(?:feat\\.?|ft\\.?|featuring|vs\\.?|versus|x|×)\\s+)" +
-            "|(\\s+(?:&|and|и|\\+|/|with)\\s+)",
+            "|(\\s+(?:feat\\.?|ft\\.?|featuring|vs\\.?|versus|x|×)(?=\\s))" +
+            "|(\\s+(?:&|and|и|\\+|/|with)(?=\\s))",
         RegexOption.IGNORE_CASE,
     )
     private val AMPERSAND = Regex("\\s+&\\s+")
