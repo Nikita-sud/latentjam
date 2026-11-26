@@ -400,6 +400,54 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), g.registry.superseded())
     }
 
+    @Test fun theOriginalBackAndTheCopyGoneInOneScanIsFollowedInThatScan() {
+        // Restored from a bin and the needless copy deleted before the app looked again: the scan that ends the
+        // pair is the one that must find the way back, and it has to know to ask which rows exist.
+        val f = bothSeen()
+        f.scan(track("20"))
+        f.forget("10")
+        f.later(days = 100)
+        assertEquals(TrackId("10"), f.scan(track("10")).single().id)
+        assertEquals(listOf(pair("20", "10")), f.registry.superseded())
+    }
+
+    @Test fun belowAndroid11AReturnedOriginalTakesBackWhatWentToItsCopyToo() {
+        // There a pair is made only for a copy first seen in the scan that first missed the original. What the app
+        // moved for it must find its way back all the same.
+        val f = IdentityFixture(untagged, trashVisible = false)
+        f.scan(track("10")); f.remember()
+        f.later(days = 1)
+        f.copy(of = track("10"), "20")
+        // The provider could not say which rows exist: nothing is relocated in this scan.
+        assertEquals(TrackId("20"), f.scan(track("20"), present = null).single().id)
+        f.remember()
+        f.later(days = 1)
+        f.scan(track("20"))
+        assertEquals(listOf(pair("10", "20")), f.registry.superseded())
+        f.forget("10")
+        f.scan(track("10"), track("20"))
+        f.scan(track("10"))
+        assertEquals(listOf(pair("20", "10")), f.registry.superseded())
+    }
+
+    @Test fun aPairThatCanNeverBeMadeDoesNotMakeEveryScanAskForAllRows() {
+        // The copy is a second longer than the original: a scan refuses it, at this scan and at every later one,
+        // and what the registry holds says so beforehand.
+        val longer = track("20").copy(durationMs = 181_100)
+        val f = bothSeen(copy = longer)
+        assertFalse(f.registry.needsRelocationProbe(listOf(longer)))
+        f.scan(longer)
+        assertEquals(emptyList(), f.registry.superseded())
+        // A pair that waits, with its successor gone too: nobody will act on it, and nothing is asked for it.
+        val g = bothSeen()
+        g.scan(track("20"))
+        g.scan()
+        g.later(days = 400)
+        assertFalse(g.registry.needsRelocationProbe(emptyList()))
+        // Back in the library, it waits for the app again, and the scans ask again.
+        assertTrue(g.registry.needsRelocationProbe(listOf(track("20"))))
+    }
+
     @Test fun anAcknowledgementIsForThePairThatWasReported() {
         // The app read the pair, and before it was done the copy was copied again and deleted in its turn: what the
         // app moved lies under the first copy, and saying so must not settle the pair that now ends elsewhere.
@@ -659,6 +707,10 @@ internal class TrackSupersededTest {
         assertEquals(emptyList(), h.registry.superseded())
         h.scan(track("20"), track("21").copy(durationMs = 303_000))
         assertEquals(listOf(pair("10", "20")), h.registry.superseded())
+        val there = track("21").copy(storageVolume = "1234-5678")
+        h.scan(track("10"), track("20"), there); h.remember()
+        h.scan(track("20"), there)
+        assertEquals(emptyList(), h.registry.superseded(), "a file of unreadable tags on another volume")
         // On another volume too. Once read there, a third copy vetoes as a third registered file; the answer
         // must not depend on how far the background pass has got.
         val card = track("21").copy(storageVolume = "1234-5678")
