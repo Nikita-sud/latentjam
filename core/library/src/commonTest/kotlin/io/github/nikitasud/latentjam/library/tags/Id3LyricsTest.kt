@@ -60,4 +60,22 @@ internal class Id3LyricsTest {
 
         assertNull(Id3Tags.lyrics(ByteArray(3)))
     }
+
+    @Test
+    fun utf16LyricsWithNoMarkOfTheirOwnTakeTheDescriptorsByteOrder() {
+        // Some writers put the byte order mark once, before the descriptor, and none before the text. Read with
+        // the default order instead, every letter came out as another one.
+        val unmarked = utf16le("Так хочется жить").drop(2).toByteArray()
+        val body = byteArrayOf(1) + latin1("rus") + utf16le("описание") + byteArrayOf(0, 0) + unmarked
+        val tag = Id3TestTags.build(major = 3, frames = listOf(TestFrame("USLT", body)))
+        assertEquals("Так хочется жить", Id3Tags.lyrics(tag))
+        // The same in a user text frame: the credited artists, a genre, a MusicBrainz id.
+        val plain = utf16le("A; B").drop(2).toByteArray()
+        val user = byteArrayOf(1) + utf16le("ARTISTS") + byteArrayOf(0, 0) + plain
+        val userTag = Id3TestTags.build(major = 3, frames = listOf(TestFrame("TXXX", user)))
+        assertEquals(listOf("ARTISTS" to "A; B"), Id3Tags.userTexts(userTag))
+        // A descriptor with no mark either is big-endian, as before.
+        val be = byteArrayOf(1) + byteArrayOf(0, 'D'.code.toByte()) + byteArrayOf(0, 0) + byteArrayOf(0, 'X'.code.toByte(), 0, 'Y'.code.toByte())
+        assertEquals(listOf("D" to "XY"), Id3Tags.userTexts(Id3TestTags.build(major = 3, frames = listOf(TestFrame("TXXX", be)))))
+    }
 }

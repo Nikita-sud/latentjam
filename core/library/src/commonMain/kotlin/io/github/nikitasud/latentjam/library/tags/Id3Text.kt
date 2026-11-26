@@ -46,6 +46,25 @@ internal object Id3Text {
     }
 
     /**
+     * [decode] for a string that follows another one in the same frame, the one that begins at [first]: the value
+     * behind a `TXXX` description, the text behind a `USLT` or `COMM` descriptor. Some writers put the byte order
+     * mark once, before that first string, and none before this one. It then has the first string's order; read
+     * with the default instead, every letter of the lyrics, the credited artists or a MusicBrainz id came out as
+     * another character. With a mark of its own, or with none on either, this is [decode].
+     */
+    fun decodeAfter(encoding: Int, bytes: ByteArray, first: Int, from: Int, to: Int): String? {
+        if (encoding != UTF_16_WITH_BOM || from >= to || from - first < 2) return decode(encoding, bytes, from, to)
+        val a = bytes[first].toInt() and 0xFF
+        val b = bytes[first + 1].toInt() and 0xFF
+        val firstIsBigEndian = when {
+            a == 0xFF && b == 0xFE -> false
+            a == 0xFE && b == 0xFF -> true
+            else -> return decode(encoding, bytes, from, to)
+        }
+        return decodeUtf16WithBom(bytes, from, to, unmarkedBigEndian = firstIsBigEndian)
+    }
+
+    /**
      * Builds a text frame body: the encoding byte followed by the encoded text.
      *
      * The encoding is chosen per version, and this choice is the whole reason
@@ -168,7 +187,7 @@ internal object Id3Text {
         return sb.toString()
     }
 
-    private fun decodeUtf16WithBom(bytes: ByteArray, from: Int, to: Int): String {
+    private fun decodeUtf16WithBom(bytes: ByteArray, from: Int, to: Int, unmarkedBigEndian: Boolean = true): String {
         if (to - from < 2) return ""
         val a = bytes[from].toInt() and 0xFF
         val b = bytes[from + 1].toInt() and 0xFF
@@ -176,8 +195,9 @@ internal object Id3Text {
             a == 0xFF && b == 0xFE -> decodeUtf16(bytes, from + 2, to, bigEndian = false)
             a == 0xFE && b == 0xFF -> decodeUtf16(bytes, from + 2, to, bigEndian = true)
             // The BOM is mandatory but plenty of tags omit it. Big-endian is the
-            // Unicode default and what other readers assume in this situation.
-            else -> decodeUtf16(bytes, from, to, bigEndian = true)
+            // Unicode default and what other readers assume in this situation, unless an
+            // earlier string of the same frame said otherwise ([decodeAfter]).
+            else -> decodeUtf16(bytes, from, to, bigEndian = unmarkedBigEndian)
         }
         // A frame of several strings may carry the mark before each of them, in the frame's one byte order.
         // Decoded in one pass, every mark after the first is U+FEFF at the head of its string: invisible, not

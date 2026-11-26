@@ -273,7 +273,7 @@ public object Id3Tags {
                 offset += 1
             }
             if (offset >= body.size) continue
-            val text = Id3Text.decode(encoding, body, offset, body.size)
+            val text = Id3Text.decodeAfter(encoding, body, 4, offset, body.size)
                 ?.trim('\u0000')
                 ?.trim()
             if (!text.isNullOrEmpty()) return text
@@ -562,7 +562,7 @@ public object Id3Tags {
         val end = terminatorIndex(body, 1, encoding)
         val description = Id3Text.decode(encoding, body, 1, end)?.trim('\u0000')?.trim() ?: return null
         val valueStart = minOf(body.size, end + terminatorLength(encoding))
-        val value = Id3Text.decode(encoding, body, valueStart, body.size)?.trim('\u0000') ?: return null
+        val value = Id3Text.decodeAfter(encoding, body, 1, valueStart, body.size)?.trim('\u0000') ?: return null
         return description to value
     }
 
@@ -606,7 +606,7 @@ public object Id3Tags {
         val end = terminatorIndex(body, 4, encoding)
         val descriptor = Id3Text.decode(encoding, body, 4, end)?.trim('\u0000') ?: return null
         val textStart = minOf(body.size, end + terminatorLength(encoding))
-        val text = Id3Text.decode(encoding, body, textStart, body.size)?.trim('\u0000') ?: return null
+        val text = Id3Text.decodeAfter(encoding, body, 4, textStart, body.size)?.trim('\u0000') ?: return null
         return LyricsParts(language, descriptor, text)
     }
 
@@ -872,7 +872,7 @@ public object Id3Tags {
                     Id3Text.decode(encoding, body, descriptionStart, offset)
                 offset += 2
                 if (offset > body.size) continue
-                val value = Id3Text.decode(encoding, body, offset, body.size)
+                val value = Id3Text.decodeAfter(encoding, body, descriptionStart, offset, body.size)
                 if (description != null && value != null) {
                     result.add(description.trim('\u0000').trim() to value.trim('\u0000'))
                 }
