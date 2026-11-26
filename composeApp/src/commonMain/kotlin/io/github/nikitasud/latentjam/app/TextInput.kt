@@ -10,14 +10,17 @@ package io.github.nikitasud.latentjam.app
  * a tag or a file name, with its line break.
  */
 internal fun String.onOneLine(): String =
-    if (none { it in LINE_BREAKS }) this else replace("\r\n", " ").map { if (it in LINE_BREAKS) ' ' else it }.joinToString("")
+    // Character for character, so that the text is as long as what was typed or pasted and the cursor stays
+    // where the field put it.
+    if (none { it in LINE_BREAKS }) this else map { if (it in LINE_BREAKS) ' ' else it }.joinToString("")
 
 private const val LINE_BREAKS = "\n\r\t\u000B\u000C\u0085\u2028\u2029"
 
 /** Whether [text] has anything to see: a name made only of spaces and zero-width characters has not. */
 internal fun hasVisibleText(text: String): Boolean = text.any { !it.isWhitespace() && it !in INVISIBLE }
 
-private const val INVISIBLE = "\u200B\u200C\u200D\u2060\uFEFF\u00AD"
+private const val INVISIBLE = "\u200B\u200C\u200D\u200E\u200F\u2060\uFEFF\u00AD\u115F\u1160\u3164\u2800" +
+    "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
 
 /**
  * The digits of [text] as the plain ones, in whatever script they were typed: a number pad set to Arabic or Hindi

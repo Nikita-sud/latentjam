@@ -31,7 +31,8 @@ internal class TextInputTest {
     @Test
     fun aFieldOfOneLineHoldsOneLine() {
         assertEquals("Road trip", "Road\ntrip".onOneLine())
-        assertEquals("Road trip", "Road\r\ntrip".onOneLine())
+        // Character for character: the text stays as long as it was, and the cursor where it was.
+        assertEquals("Road  trip", "Road\r\ntrip".onOneLine())
         assertEquals("A B C", "A\tB\u2028C".onOneLine())
         val plain = "Nothing to change"
         assertTrue(plain.onOneLine() === plain)
@@ -43,6 +44,9 @@ internal class TextInputTest {
         assertFalse(hasVisibleText("  \n"))
         assertFalse(hasVisibleText("\u200B\u200B"))
         assertFalse(hasVisibleText(" \uFEFF\u200D "))
+        assertFalse(hasVisibleText("\u200E\u200F"))
+        assertFalse(hasVisibleText("\u3164"))
+        assertFalse(hasVisibleText("\u2800\u2066\u2069"))
         assertTrue(hasVisibleText("\u200Ba"))
         assertTrue(hasVisibleText("!!!"))
     }
