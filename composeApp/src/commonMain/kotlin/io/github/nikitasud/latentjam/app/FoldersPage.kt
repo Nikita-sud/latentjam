@@ -49,6 +49,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -416,6 +417,11 @@ private fun FolderTreeBrowser(
     }
     val shown = tree ?: return
     val current = shown.nearest(placeKey)
+    // For the app bar's "Select all", which covers this folder and not the library (RootSelectAll).
+    DisposableEffect(current) {
+        RootSelectAll.treeFolder = current
+        onDispose { if (RootSelectAll.treeFolder === current) RootSelectAll.treeFolder = null }
+    }
     val trail = remember(shown, current) { shown.trail(current) }
     val parent = trail.getOrNull(trail.size - 2)
     // A selection keeps Back for itself (App clears it), as do the screens over this page.

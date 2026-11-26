@@ -2543,8 +2543,10 @@ private fun AppShell(
                                     targetState = SelectionBarPresentation(
                                         selecting = selectionMode && selectedCollection == null,
                                         count = selectedTrackIds.size,
-                                        allSelected =
-                                            selectedTrackIds.size == catalog?.songs?.size,
+                                        allSelected = selectionMode && allSelected(
+                                            selectedTrackIds,
+                                            RootSelectAll.tracks(selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
+                                        ),
                                         commands = selectionCommands,
                                     ),
                                     contentKey = { it.selecting },
@@ -2567,14 +2569,10 @@ private fun AppShell(
                                         commands = bar.commands,
                                         onClose = { updateTrackSelection(emptySet()) },
                                         onToggleAll = {
-                                            updateTrackSelection(if (
-                                                selectedTrackIds.size == catalog?.songs?.size
-                                            ) {
-                                                emptySet()
-                                            } else {
-                                                catalog?.songs.orEmpty()
-                                                    .mapTo(LinkedHashSet()) { it.id }
-                                            })
+                                            updateTrackSelection(toggledAll(
+                                                selectedTrackIds,
+                                                RootSelectAll.tracks(selectedTab, catalog?.songs.orEmpty(), albumTabTracks),
+                                            ))
                                         },
                                     )
                                 } else {
