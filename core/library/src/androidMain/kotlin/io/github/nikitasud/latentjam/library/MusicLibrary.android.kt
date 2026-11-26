@@ -132,7 +132,7 @@ internal class MediaStoreMusicLibrary(
 
     override suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>): Unit = withContext(Dispatchers.IO) {
         try {
-            identities.forgetSuperseded(tracks.map { it.gone })
+            identities.forgetSuperseded(tracks)
         } catch (_: java.io.IOException) {
             // Still on record as waiting: reported again, and acting on a pair twice changes nothing.
         }

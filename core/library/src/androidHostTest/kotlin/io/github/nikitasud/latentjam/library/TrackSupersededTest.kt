@@ -27,7 +27,6 @@ internal class TrackSupersededTest {
     private val tagged = TrackIdentityTags("7058f71b-a82e-32b4-99fd-15a408ecb732", "b1a9c0e9-d987-4042-ae91-78d6a3267d69")
     private fun track(id: String, revision: String = "v1") = identityTrack(id, revision)
     private fun pair(gone: String, successor: String) = SupersededTrack(TrackId(gone), TrackId(successor))
-    private fun ids(vararg gone: String) = gone.map(::TrackId)
 
     private fun IdentityFixture.copy(of: TrackDescriptor, vararg copies: String) {
         val original = IdentityFixture.ownMark(of)
@@ -78,7 +77,7 @@ internal class TrackSupersededTest {
         f.scan(track("20"))
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         // And never after.
-        f.registry.forgetSuperseded(ids("10"))
+        f.forget("10")
         assertEquals(emptyList(), f.registry.superseded())
         assertEquals(mapOf(("10" to "20") to true), f.pairLines())
         f.scan(track("20"))
@@ -103,7 +102,7 @@ internal class TrackSupersededTest {
         f.scan(track("20"))
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         assertEquals(as096, f.disk.payload, "a pair that waits")
-        f.registry.forgetSuperseded(ids("10"))
+        f.forget("10")
         f.scan(track("20")); f.remember()
         assertEquals(as096, f.disk.payload, "a pair the app was told of")
         assertEquals(as096, Registry096.rewritten(f.disk.payload!!))
@@ -116,7 +115,7 @@ internal class TrackSupersededTest {
         f.disk.payload = Registry096.rewritten(f.disk.payload!!)
         f.restart()
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
-        f.registry.forgetSuperseded(ids("10"))
+        f.forget("10")
         f.disk.payload = Registry096.rewritten(f.disk.payload!!)
         f.restart()
         assertEquals(emptyList(), f.registry.superseded())
@@ -348,7 +347,7 @@ internal class TrackSupersededTest {
             val f = bothSeen()
             f.scan(track("20"))
             assertEquals(listOf(pair("10", "20")), f.registry.superseded())
-            if (told) f.registry.forgetSuperseded(ids("10"))
+            if (told) f.forget("10")
             val registry = f.disk.payload
             assertEquals(listOf(TrackId("10"), TrackId("20")), f.scan(track("10"), track("20")).map { it.id }, "told: $told")
             assertEquals(registry, f.disk.payload)
@@ -370,6 +369,53 @@ internal class TrackSupersededTest {
         }
     }
 
+    @Test fun whatWentToTheCopyComesBackToAReturnedOriginalWhenTheCopyIsDeleted() {
+        // The original's row left the audio table (a .nomedia, a file manager's bin) while its copy was new: a
+        // pair, and the app moved the playlists and listens to the copy. The row comes back, and the listener
+        // deletes the copy that is no longer needed. In 0.9.6 the original still had everything; here it gets it
+        // back, however long the two then lay side by side.
+        for (told in listOf(true, false)) {
+            val f = bothSeen()
+            f.scan(track("20"))
+            if (told) f.forget("10")
+            f.scan(track("10"), track("20"))
+            assertEquals(emptyList(), f.registry.superseded(), "told: $told")
+            assertEquals(setOf("10" to "20"), f.endedPairs())
+            f.later(days = 100)
+            f.restart()
+            assertTrue(f.registry.needsRelocationProbe(listOf(track("10"))), "told: $told")
+            assertEquals(TrackId("10"), f.scan(track("10")).single().id)
+            assertEquals(listOf(pair("20", "10")), f.registry.superseded(), "told: $told")
+            f.forget("20")
+            assertEquals(emptyList(), f.registry.superseded())
+        }
+        // Every other rule still holds for it: a third file with these bytes vetoes.
+        val g = bothSeen()
+        g.scan(track("20"))
+        g.forget("10")
+        g.copy(of = track("10"), "30")
+        g.scan(track("10"), track("20"), track("30")); g.remember()
+        g.scan(track("10"), track("30"))
+        assertEquals(emptyList(), g.registry.superseded())
+    }
+
+    @Test fun anAcknowledgementIsForThePairThatWasReported() {
+        // The app read the pair, and before it was done the copy was copied again and deleted in its turn: what the
+        // app moved lies under the first copy, and saying so must not settle the pair that now ends elsewhere.
+        val f = bothSeen()
+        f.scan(track("20"))
+        val read = f.registry.superseded()
+        assertEquals(listOf(pair("10", "20")), read)
+        f.copy(of = track("10"), "30")
+        f.scan(track("20"), track("30")); f.remember()
+        f.later(days = 1)
+        f.scan(track("30"))
+        val writes = f.marks.writes
+        f.registry.forgetSuperseded(read)
+        assertEquals(writes, f.marks.writes)
+        assertEquals(setOf(pair("10", "30"), pair("20", "30")), f.registry.superseded().toSet())
+    }
+
     @Test fun aRowThatIsBackInAnyAudioRowEndsThePairToo() {
         // Back as a row that is not music, or in the system's trash: not a row of the scan, and yet a file that is
         // there. What was kept for it is not moved while it is.
@@ -387,7 +433,7 @@ internal class TrackSupersededTest {
         for (told in listOf(true, false)) {
             val f = bothSeen()
             f.scan(track("20"))
-            if (told) f.registry.forgetSuperseded(ids("10"))
+            if (told) f.forget("10")
             // The copy is moved in its turn, by copy and delete within one scan.
             f.copy(of = track("10"), "30")
             assertEquals(TrackId("20"), f.scan(track("30")).single().id, "told: $told")
@@ -641,11 +687,11 @@ internal class TrackSupersededTest {
         f.later(days = 1)
         f.scan(track("30"))
         assertEquals(setOf(pair("10", "30"), pair("20", "30")), f.registry.superseded().toSet())
-        f.registry.forgetSuperseded(ids("20"))
+        f.forget("20")
         assertEquals(listOf(pair("10", "30")), f.registry.superseded())
         f.restart()
         assertEquals(listOf(pair("10", "30")), f.registry.superseded())
-        f.registry.forgetSuperseded(ids("10"))
+        f.forget("10")
         assertEquals(emptyList(), f.registry.superseded())
     }
 
@@ -672,7 +718,7 @@ internal class TrackSupersededTest {
         f.scan(track("20"))
         val saved = f.marks.payload
         f.marks.fail = true
-        assertFailsWith<IOException> { f.registry.forgetSuperseded(ids("10")) }
+        assertFailsWith<IOException> { f.forget("10") }
         assertEquals(saved, f.marks.payload)
         assertEquals(listOf(pair("10", "20")), f.registry.superseded())
         f.marks.fail = false
@@ -681,10 +727,10 @@ internal class TrackSupersededTest {
         // What is not a pair that waits is not touched, and nothing is written for it.
         val writes = f.marks.writes
         val registryWrites = f.disk.writes
-        f.registry.forgetSuperseded(ids("20", "never-seen"))
+        f.forget("20", "never-seen")
         assertEquals(writes, f.marks.writes)
-        f.registry.forgetSuperseded(ids("10"))
-        f.registry.forgetSuperseded(ids("10"))
+        f.forget("10")
+        f.forget("10")
         assertEquals(writes + 1, f.marks.writes)
         assertEquals(registryWrites, f.disk.writes, "the registry is not written for it")
     }

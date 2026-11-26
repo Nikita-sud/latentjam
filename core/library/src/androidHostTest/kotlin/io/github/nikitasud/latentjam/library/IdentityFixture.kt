@@ -97,9 +97,16 @@ internal open class IdentityFixture(val tags: TrackIdentityTags, val trashVisibl
     fun left(): Map<String, String> = sidecarLines().filter { it.startsWith("r|") }.map { it.split('|') }
         .associate { it[1] to it[4] }
 
-    /** The superseded pairs on storage, each as gone to successor, and whether the app was told. */
+    /** The superseded pairs that stand, as storage holds them: each as gone to successor, and whether the app was told. */
     fun pairLines(): Map<Pair<String, String>, Boolean> = sidecarLines().filter { it.startsWith("p|") }.map { it.split('|') }
-        .associate { (PayloadHex.decode(it[1])!! to PayloadHex.decode(it[2])!!) to (it[3] == "1") }
+        .filter { it[3] != "2" }.associate { (PayloadHex.decode(it[1])!! to PayloadHex.decode(it[2])!!) to (it[3] == "1") }
+
+    /** The pairs on storage that ended when the row of the track that went came back, each as gone to successor. */
+    fun endedPairs(): Set<Pair<String, String>> = sidecarLines().filter { it.startsWith("p|") }.map { it.split('|') }
+        .filter { it[3] == "2" }.mapTo(HashSet()) { PayloadHex.decode(it[1])!! to PayloadHex.decode(it[2])!! }
+
+    /** The app acted on the pairs it was told of for [gone]. */
+    fun forget(vararg gone: String) = registry.forgetSuperseded(registry.superseded().filter { it.gone.value in gone })
 
     companion object {
         const val DAY_MS = 24L * 60 * 60 * 1000

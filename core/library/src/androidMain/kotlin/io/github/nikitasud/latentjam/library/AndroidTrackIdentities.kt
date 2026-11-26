@@ -132,14 +132,19 @@ internal class AndroidTrackIdentities(
             markLow == other.markLow && firstSeen == other.firstSeen && left == other.left
     }
 
-    /** The track that took the place of one that went, by its id, and whether the app has acted on the pair. */
-    private class Superseding(val successor: String, val told: Boolean)
+    /**
+     * The track that took the place of one that went, by its id; whether the app has acted on the pair; and whether
+     * the pair has [ended], because the row of the track that went came back. An ended pair is no pair any more.
+     * It stays on record for one thing: what was kept for the track that came back may lie under its former
+     * successor by now, and if that one goes, it is this track that takes its place ([returnedFrom]).
+     */
+    private class Superseding(val successor: String, val told: Boolean, val ended: Boolean = false)
 
     /**
      * The superseded pairs, by the id of the track that went: kept beside the registry, replaced and never changed
-     * in place. While a pair stands, the track that went is no "known duplicate": it takes no part in the counts
-     * that veto a relocation or a superseding of its successor (see [resolve]). Its entry is left as it is, and the
-     * pair ends at the scan that finds its row number among the audio rows again.
+     * in place. While a pair stands ([standing]), the track that went is no "known duplicate": it takes no part in
+     * the counts that veto a relocation or a superseding of its successor (see [resolve]). Its entry is left as it
+     * is, and the pair ends at the scan that finds its row number among the audio rows again.
      */
     private var supersedings: Map<String, Superseding> = emptyMap()
 
@@ -257,7 +262,8 @@ internal class AndroidTrackIdentities(
     @Synchronized
     fun needsRelocationProbe(tracks: List<TrackDescriptor>, rowIds: RowIds = RowIds.UNVERSIONED): Boolean {
         val known = load()
-        val standing = supersedings
+        val records = supersedings
+        val standing = standing(records)
         val ids = tracks.mapTo(HashSet()) { it.id.value }
         val missing = known.values.filter {
             it.source !in ids && (it.tags?.releaseTrack != null || it.markSize > 0) && it.id !in standing
@@ -269,7 +275,7 @@ internal class AndroidTrackIdentities(
             entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null &&
                 (tagged || sizes.mayBe(revision(track).bytes))
         }
-        return unregistered || mayBeSuperseded(known, missing, ids, standing)
+        return unregistered || mayBeSuperseded(known, missing, ids, records, standing)
     }
 
     /**
@@ -286,6 +292,7 @@ internal class AndroidTrackIdentities(
         known: Map<String, Entry>,
         missing: List<Entry>,
         ids: Set<String>,
+        records: Map<String, Superseding>,
         standing: Map<String, Superseding>,
     ): Boolean {
         if (!allRowsIncludeTrash) return false
@@ -305,7 +312,8 @@ internal class AndroidTrackIdentities(
             if (group?.size != 2) return false
             val other = if (group[0] === old) group[1] else group[0]
             return other.source in ids && old.volume.isNotEmpty() && old.volume == other.volume &&
-                old.extension.isNotEmpty() && old.extension == other.extension && mayFollow(old, other, time)
+                old.extension.isNotEmpty() && old.extension == other.extension &&
+                (mayFollow(old, other, time) || returnedFrom(records, old, other))
         }
         // By the release-track id only while the two marks are not known to differ (see [resolve]).
         fun successorByTag(old: Entry, group: List<Entry>?): Boolean {
@@ -385,14 +393,22 @@ internal class AndroidTrackIdentities(
         // that left the audio table and came back did so too), and with any other file, or as a row that is not
         // music or lies in the trash, nothing says any more that it is gone. Either way its entry was never
         // changed, and from here on it is the known duplicate it was. What the app already moved stays moved.
-        val standingBefore = supersedings
+        val recorded = supersedings
+        val standingBefore = standing(recorded)
         var standing = standingBefore
+        // Every pair on record after this scan, the ended ones too.
+        var records = recorded
         if (standingBefore.isNotEmpty()) {
             val back = standingBefore.keys.filterTo(HashSet()) { id ->
                 val source = previous[id]?.source.orEmpty()
                 source.isNotEmpty() && (source in currentIds || allAudioIds?.contains(source) == true)
             }
-            if (back.isNotEmpty()) standing = standingBefore - back
+            if (back.isNotEmpty()) {
+                standing = standingBefore - back
+                records = HashMap(recorded).also { all ->
+                    for (id in back) all[id] = standingBefore.getValue(id).let { Superseding(it.successor, it.told, ended = true) }
+                }
+            }
         }
         // While its pair stands a track that went is counted nowhere: it is not looked for, and it is no duplicate
         // of its successor. Its evidence stays on record for the day the pair ends, or is lost with the file beside
@@ -550,8 +566,9 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // and holds the evidence at its revision of now, same volume, same format, both lengths known and within
         // the tolerance, no differing recording id, and no current file of unknown evidence that may be a second
         // copy. And it is a move ([mayFollow]): the successor was first seen after the track that went, and not
-        // far from the day that track left the library. Nothing is opened for it: a row not read yet counts as
-        // unknown, and the background pass reads it before the next scan.
+        // far from the day that track left the library. Or it is a move taken back ([returnedFrom]): the successor
+        // is a track that was itself superseded by this one, and came back. Nothing is opened for it: a row not
+        // read yet counts as unknown, and the background pass reads it before the next scan.
         //
         // The release-track id is held to more here than in a relocation. There the file went and came within one
         // scan, retagged on the way perhaps, and the id is what says so: the original use, kept as it was. Here two
@@ -573,7 +590,7 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                 val other = if (group[0] === old) group[1] else if (group[1] === old) group[0] else return null
                 val track = current?.singleOrNull() ?: return null
                 if (retained(track) !== other || !fits(old, track, tagsOf(track)?.recording) || unreadCopy(track)) return null
-                return other.takeIf { mayFollow(old, it, time) }
+                return other.takeIf { mayFollow(old, it, time) || returnedFrom(records, old, it) }
             }
             for (old in gone) {
                 if (old.source.isEmpty() || old.id in relocated) continue
@@ -665,13 +682,13 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         // track can come back as itself. The pair is kept beside the registry, and saved after it: a pair is never
         // on storage without the registry it was read from, and one that could not be saved is found again by the
         // next scan for as long as it qualifies.
-        var pairs = standing
+        var pairs = records
         if (superseded.isNotEmpty()) {
-            pairs = HashMap(standing).also { all ->
+            pairs = HashMap(records).also { all ->
                 for ((id, successor) in superseded) all[id] = Superseding(successor.id, told = false)
             }
         }
-        commit(next, pairs, unsaved = marks.isNotEmpty() || timesChanged || pairs !== standingBefore)
+        commit(next, pairs, unsaved = marks.isNotEmpty() || timesChanged || pairs !== recorded)
         @Suppress("UNCHECKED_CAST")
         currentRows = rows as Array<Entry>
         currentAudio = audio
@@ -830,15 +847,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     @Synchronized
     fun superseded(): List<SupersededTrack> {
         val known = load()
-        val pairs = supersedings
+        val pairs = standing(supersedings)
         val reported = ArrayList<SupersededTrack>()
         for ((gone, pair) in pairs) {
-            if (pair.told) continue
-            var successor = pair.successor
-            // A chain is no longer than the pairs: a ring (a file changed by hand) ends here, unreported.
-            var steps = pairs.size
-            while (steps-- > 0) successor = pairs[successor]?.successor ?: break
-            if (successor in pairs || gone !in known) continue
+            if (pair.told || gone !in known) continue
+            val successor = lastSuccessor(pairs, pair) ?: continue
             val last = known[successor] ?: continue
             if (last.source.isEmpty() || last.left != 0L) continue
             reported += SupersededTrack(gone = TrackId(gone), successor = TrackId(successor))
@@ -848,16 +861,23 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
     }
 
     /**
-     * [gone] were acted on: they are not reported again. An IOException when that cannot be saved, and then they
+     * [acted] were acted on: they are not reported again. An IOException when that cannot be saved, and then they
      * are. The pairs stay on record, so that the tracks that went keep out of their successors' way.
+     *
+     * Each is acknowledged as it was reported and not otherwise: a pair that has ended since, or whose track is
+     * followed to another successor by now (a scan ran while the app was at work), is not the pair the app acted
+     * on, and what it would be told of next is not settled by this.
      */
     @Synchronized
-    fun forgetSuperseded(gone: Collection<TrackId>) {
+    fun forgetSuperseded(acted: Collection<SupersededTrack>) {
         val known = load()
         val pairs = supersedings
+        val standing = standing(pairs)
         var told: HashMap<String, Superseding>? = null
-        for (id in gone) {
-            val pair = pairs[id.value]?.takeIf { !it.told } ?: continue
+        for (one in acted) {
+            val id = one.gone
+            val pair = standing[id.value]?.takeIf { !it.told } ?: continue
+            if (lastSuccessor(standing, pair) != one.successor.value) continue
             val all = told ?: HashMap(pairs).also { told = it }
             all[id.value] = Superseding(pair.successor, told = true)
         }
@@ -1122,6 +1142,32 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
         fun lastReleaseTrack(entry: Entry): String? =
             entry.tags?.releaseTrack?.takeIf { !entry.revision.isEmpty() && entry.checked == entry.revision }
 
+        /** The pairs of [all] that stand: all of them, but for the few that ended. */
+        fun standing(all: Map<String, Superseding>): Map<String, Superseding> =
+            if (all.values.none { it.ended }) all else all.filterValues { !it.ended }
+
+        /**
+         * The track that what was kept for a track comes to rest on, [pair] being its pair among the [standing]
+         * ones: its successor, or the last one where that track was superseded in its turn. A chain is no longer
+         * than the pairs; a ring (a file changed by hand) has no end, and null says so.
+         */
+        fun lastSuccessor(standing: Map<String, Superseding>, pair: Superseding): String? {
+            var successor = pair.successor
+            var steps = standing.size
+            while (steps-- > 0) successor = standing[successor]?.successor ?: return successor
+            return successor.takeIf { it !in standing }
+        }
+
+        /**
+         * Whether [successor] is a track that was once superseded by [gone], in a pair that ended when its row came
+         * back. By then the app may have moved what was kept for it to [gone], and with [gone] going it must find
+         * its way back: 0.9.6 never moved it, and the track that returned had everything. So for these two the
+         * times are not asked ([mayFollow]), which would refuse it: the track that came back is the older one.
+         * Every other rule of a superseding holds.
+         */
+        fun returnedFrom(records: Map<String, Superseding>, gone: Entry, successor: Entry): Boolean =
+            records[successor.id]?.let { it.ended && it.successor == gone.id } == true
+
         /** Whether two files are known to hold different bytes: both have a mark, and the marks differ. */
         fun differentBytes(one: ContentMark?, other: ContentMark?): Boolean =
             one != null && other != null && one.size > 0 && other.size > 0 && one != other
@@ -1240,9 +1286,12 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
             return "$row|$revision|${entry.markSize}|${entry.markHigh}|${entry.markLow}"
         }
 
-        /** `p|gone|successor|told`, the two ids as the registry writes its fields and `told` as 0 or 1. */
+        /**
+         * `p|gone|successor|state`, the two ids as the registry writes its fields; the state is 0 for a pair that
+         * waits, 1 for one the app was told of, and 2 for one that ended.
+         */
         fun pairLine(gone: String, pair: Superseding): String =
-            "p|${PayloadHex.encode(gone)}|${PayloadHex.encode(pair.successor)}|${if (pair.told) 1 else 0}"
+            "p|${PayloadHex.encode(gone)}|${PayloadHex.encode(pair.successor)}|${if (pair.ended) 2 else if (pair.told) 1 else 0}"
 
         /**
          * `SIDECAR_HEADER \n sha256(body) \n body`: one [rowLine] per entry with a row, sorted by ID, then one
@@ -1307,10 +1356,11 @@ previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy {
                         if (rows.put(fields[1], row) != null) return null
                     }
                     "p" -> {
-                        if (fields.size != 4 || (fields[3] != "0" && fields[3] != "1")) return null
+                        if (fields.size != 4 || (fields[3] != "0" && fields[3] != "1" && fields[3] != "2")) return null
                         val gone = PayloadHex.decode(fields[1])?.takeIf(String::isNotEmpty) ?: return null
                         val successor = PayloadHex.decode(fields[2])?.takeIf(String::isNotEmpty) ?: return null
-                        if (pairs.put(gone, Superseding(successor, told = fields[3] == "1")) != null) return null
+                        val pair = Superseding(successor, told = fields[3] == "1", ended = fields[3] == "2")
+                        if (pairs.put(gone, pair) != null) return null
                     }
                     else -> return null
                 }
