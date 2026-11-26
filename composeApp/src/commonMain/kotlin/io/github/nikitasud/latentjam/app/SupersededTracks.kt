@@ -15,11 +15,14 @@ import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -32,6 +35,9 @@ import kotlinx.coroutines.withContext
  * Every step can be repeated: a pair is acknowledged to the library only after all that was kept for it has moved,
  * so a process that died in between, or a playlist that was edited under the rewrite, leaves the pair to the next
  * scan, which moves what is left and nothing twice.
+ *
+ * One pass at a time, and each pair is asked for again right before it is acted on: the library is scanned while
+ * this runs, and a scan may end a pair (the original's row is back) or lead it on to another successor.
  */
 internal class SupersededTracks(
     private val library: MusicLibrary,
@@ -43,6 +49,9 @@ internal class SupersededTracks(
 ) {
     private val mutablePasses = MutableStateFlow(0L)
 
+    /** A pass that was cancelled for the next one may still be finishing a write: the next one waits for it. */
+    private val pass = Mutex()
+
     /** Counts the passes that had a track to move: after one, a playlist may differ from what a screen holds. */
     val passes: StateFlow<Long> = mutablePasses.asStateFlow()
 
@@ -50,9 +59,17 @@ internal class SupersededTracks(
      * After a scan of the library whose snapshot is [authoritative]. A scan that cannot vouch for what it does not
      * show (no media permission, storage that is away: an empty or partial library) moves nothing and does not even
      * ask: the pairs wait in the library until a scan can.
+     *
+     * [shown] says whether a track is in the library the listener sees. A successor that is not (its folder is
+     * switched off as a source) is in no list, like a hidden one, and nothing is moved onto it; but its pair waits,
+     * unsettled: the folder switched on again brings the track back, and what was kept for the original with it.
      */
-    suspend fun settle(authoritative: Boolean) {
+    suspend fun settle(authoritative: Boolean, shown: (TrackId) -> Boolean = { true }) {
         if (!authoritative) return
+        pass.withLock { settleOnce(shown) }
+    }
+
+    private suspend fun settleOnce(shown: (TrackId) -> Boolean) {
         // Whether listens moved, or may have: a pass cancelled while the history was written cannot tell.
         var listensMoved = false
         var found = false
@@ -68,8 +85,12 @@ internal class SupersededTracks(
                 // shows a hidden track, so the playlists would lose a song and the listens would count for a track
                 // out of sight. Either pair is acknowledged all the same, so that it is not asked about at every
                 // scan from now on; what was kept for the track that went stays under its id.
-                val (leftAlone, moving) = group.partition { it.gone in hidden || successor in hidden }
+                val (leftAlone, kept) = group.partition { it.gone in hidden || successor in hidden }
                 settled += leftAlone
+                if (kept.isEmpty() || !shown(successor)) continue
+                // As the library holds them now, not as they were read above: see the class.
+                val standing = library.supersededTracks().toSet()
+                val moving = kept.filter { it in standing }
                 if (moving.isEmpty()) continue
                 val survivor = TrackDescriptor(id = successor)
                 val movedBefore = listensMoved
@@ -128,7 +149,9 @@ internal fun SupersededTracksEffect(
         SupersededTracks(library, AppGraph.playlists, AppGraph.favorites, AppGraph.history, AppGraph::noteHistoryImported)
     }
     LaunchedEffect(superseded, request) {
-        superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true)
+        // The ids of a whole library are put in a set only when there is a pair to ask about.
+        val shown by lazy { request?.tracks.orEmpty().mapTo(HashSet()) { it.id } }
+        superseded.settle(authoritative = request?.librarySnapshotAuthoritative == true, shown = { it in shown })
     }
     val passes by superseded.passes.collectAsState()
     // Not before the launch read published: it may have read the store before the rewrite, and is shown after it.

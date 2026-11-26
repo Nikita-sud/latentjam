@@ -19,6 +19,7 @@ import io.github.nikitasud.latentjam.library.SupersededTrack
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -215,6 +216,83 @@ internal class SupersededTracksTest {
         assertEquals(listOf("third", "a"), kept.rows("Second"))
         assertEquals(setOf(pair("original", "copy"), pair("second", "third")), library.forgotten.toSet())
         assertEquals(0, kept.announced)
+    }
+
+    @Test
+    fun aSuccessorInAFolderSwitchedOffWaitsUntilItIsShown() = runTest {
+        // The files were moved into a folder the listener switched off as a source: the copy is in no list. Nothing
+        // is moved onto it, and the pair is not settled either: switched on again, the folder brings the track
+        // back, and what was kept for the original with it.
+        val kept = kept()
+        kept.playlists.create("Second", ids("second", "a"))
+        val library = Library(listOf(pair("original", "copy"), pair("second", "third")))
+        val mover = kept.mover(library)
+
+        mover.settle(authoritative = true, shown = { it != id("copy") })
+
+        assertEquals(listOf("a", "original", "b"), kept.rows("Morning"))
+        assertEquals(ids("a", "original"), kept.favorites.all())
+        assertEquals(3, kept.plays("original"))
+        // The other pair is moved all the same.
+        assertEquals(listOf("third", "a"), kept.rows("Second"))
+        assertEquals(listOf(pair("second", "third")), library.forgotten)
+
+        mover.settle(authoritative = true, shown = { true })
+        assertEquals(listOf("a", "copy", "b"), kept.rows("Morning"))
+        assertEquals(4, kept.plays("copy"))
+        assertEquals(setOf(pair("second", "third"), pair("original", "copy")), library.forgotten.toSet())
+    }
+
+    @Test
+    fun aPairThatEndedSinceItWasReadIsNotActedOn() = runTest {
+        // A scan ran between the reading of the pairs and the move, and found the original's row again: the pair
+        // is over, the track is itself, and what is kept for it stays its own.
+        val kept = kept()
+        val library = object : MusicLibrary by Library(emptyList()) {
+            var asked = 0
+            val forgotten = mutableListOf<SupersededTrack>()
+            override suspend fun supersededTracks(): List<SupersededTrack> =
+                if (asked++ == 0) listOf(pair("original", "copy")) else emptyList()
+            override suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>) { forgotten += tracks }
+        }
+
+        kept.mover(library).settle(authoritative = true)
+
+        assertEquals(listOf("a", "original", "b"), kept.rows("Morning"))
+        assertEquals(ids("a", "original"), kept.favorites.all())
+        assertEquals(3, kept.plays("original"))
+        assertTrue(library.forgotten.isEmpty())
+        assertEquals(0, kept.announced)
+    }
+
+    @Test
+    fun twoPassesDoNotMoveAtOnce() = runTest {
+        // The library is published twice in a row; the second pass starts while the first is inside its move.
+        val kept = kept()
+        val library = Library(listOf(pair("original", "copy")))
+        val inside = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var running = 0
+        var most = 0
+        val slow = object : Playlists by kept.playlists {
+            override suspend fun all(): List<io.github.nikitasud.latentjam.library.Playlist> {
+                running++; most = maxOf(most, running)
+                inside.complete(Unit)
+                release.await()
+                return kept.playlists.all().also { running-- }
+            }
+        }
+        val mover = kept.mover(library, slow)
+        val first = launch { mover.settle(authoritative = true) }
+        inside.await()
+        val second = launch { mover.settle(authoritative = true) }
+        kotlinx.coroutines.yield()
+        release.complete(Unit)
+        first.join(); second.join()
+        assertEquals(1, most)
+        assertEquals(listOf("a", "copy", "b"), kept.rows("Morning"))
+        assertEquals(4, kept.plays("copy"))
+        assertEquals(listOf(pair("original", "copy")), library.forgotten)
     }
 
     @Test
