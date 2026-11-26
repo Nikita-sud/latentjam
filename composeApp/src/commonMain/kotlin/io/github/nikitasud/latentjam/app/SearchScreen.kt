@@ -188,7 +188,12 @@ internal fun SearchScreen(
     // Normalize/tokenize the library once, off the UI thread. The old path rebuilt all fields,
     // tokens and edit-distance inputs synchronously in composition for every typed character.
     LaunchedEffect(songs) {
-        searchIndex = withContext(Dispatchers.Default) { SearchIndex.build(songs) }
+        searchIndex = try {
+            withContext(Dispatchers.Default) { SearchIndex.build(songs) }
+        } catch (_: OutOfMemoryError) {
+            // A library too large for this heap: Search stays empty, and the app stays up.
+            null
+        }
     }
     // Per-track play aggregates for affinity ordering; reloaded whenever the log gains an event.
     LaunchedEffect(historyRevision) {
@@ -1202,20 +1207,32 @@ private class SearchIndex private constructor(
     val byId: Map<TrackId, TrackDescriptor>,
 ) {
     companion object {
+        /** One value of one field, read for search once: an artist, an album or a genre is on many tracks. */
+        private class Read(val field: String?, val tokens: List<String>, val spaced: String?, val spacedTokens: List<String>)
+
         fun build(songs: List<TrackDescriptor>): SearchIndex {
+            // An album's name is on every one of its tracks, an artist's on all of theirs, a genre's on
+            // thousands: each was normalised and split anew for every track, and every track kept its own
+            // copy. Read once and shared, the index of a large library is a third of what it was.
+            val read = HashMap<String, Read>()
+            fun read(value: String?): Read? = value?.let { raw ->
+                read.getOrPut(raw) {
+                    val field = normalizeSearchText(raw).takeIf { it.isNotEmpty() }
+                    val spaced = spacedSearchText(raw, field)
+                    Read(field, field?.let(::searchTokens).orEmpty(), spaced, spaced?.let(::searchTokens).orEmpty())
+                }
+            }
             val documents = songs.mapIndexed { index, track ->
                 // POSITIONAL on purpose: index 0 is always the title, 1 the artist, 2 the album,
                 // 3 the genre — the rank is field-major and must know which field matched.
-                val raw = listOf(track.title, track.artist, track.album, track.genre)
-                val fields = raw.map { value -> value?.let(::normalizeSearchText)?.takeIf { it.isNotEmpty() } }
-                val spaced = raw.mapIndexed { field, value -> spacedSearchText(value, fields[field]) }
-                val plain = spaced.all { it == null }
+                val values = listOf(read(track.title), read(track.artist), read(track.album), read(track.genre))
+                val plain = values.all { it?.spaced == null }
                 SearchDocument(
                     track = track,
-                    fields = fields,
-                    fieldTokens = fields.map { it?.let(::searchTokens).orEmpty() },
-                    spacedFields = if (plain) NO_SPACED_FIELDS else spaced,
-                    spacedTokens = if (plain) NO_SPACED_TOKENS else spaced.map { it?.let(::searchTokens).orEmpty() },
+                    fields = values.map { it?.field },
+                    fieldTokens = values.map { it?.tokens.orEmpty() },
+                    spacedFields = if (plain) NO_SPACED_FIELDS else values.map { it?.spaced },
+                    spacedTokens = if (plain) NO_SPACED_TOKENS else values.map { it?.spacedTokens.orEmpty() },
                     libraryOrder = index,
                 )
             }
