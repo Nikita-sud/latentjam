@@ -3054,10 +3054,12 @@ private fun AppShell(
                                                     disablePlaylistShortcut(playlist.id, deletedMessage)
                                                     // One tap deletes, with no question asked first, so the
                                                     // notice carries the way back. The playlist's own cover
-                                                    // is kept until that way is closed.
+                                                    // is kept until that way is closed. Not showUndo: this
+                                                    // way back must not close because another edit followed,
+                                                    // and its Undo stays valid whatever was done since.
                                                     var restored = false
                                                     try {
-                                                        val result = snackbar.showUndo(
+                                                        val result = snackbar.showSnackbar(
                                                             message = deletedMessage,
                                                             actionLabel = getString(Res.string.action_undo),
                                                             withDismissAction = true,
