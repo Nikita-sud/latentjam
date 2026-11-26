@@ -25,12 +25,16 @@ internal fun rankMediaSearch(
     tracks: List<TrackDescriptor>,
     query: String,
 ): List<TrackDescriptor> {
-    val needle = normalizedSearchText(query)
+    // A request made only of signs ("!!!", "+", "?") folds to nothing: it is compared as written, lower-cased,
+    // which is how it found the artist or the album of that name before the fold.
+    val folded = normalizedSearchText(query)
+    val normalize: (String?) -> String = if (folded.isEmpty()) ::plainSearchText else ::normalizedSearchText
+    val needle = if (folded.isEmpty()) plainSearchText(query) else folded
     if (needle.isEmpty()) return emptyList()
     return tracks
         .distinctBy { it.id }
         .mapIndexedNotNull { index, track ->
-            mediaSearchRank(track, needle)?.let { rank -> RankedTrack(track, rank, index) }
+            mediaSearchRank(track, needle, normalize)?.let { rank -> RankedTrack(track, rank, index) }
         }
         .sortedWith(compareBy<RankedTrack>({ it.rank }, { it.inputIndex }))
         .map(RankedTrack::track)
@@ -42,11 +46,11 @@ private data class RankedTrack(
     val inputIndex: Int,
 )
 
-private fun mediaSearchRank(track: TrackDescriptor, needle: String): Int? {
-    val title = normalizedSearchText(track.title)
-    val artist = normalizedSearchText(track.artist)
-    val album = normalizedSearchText(track.album)
-    val genre = normalizedSearchText(track.genre)
+private fun mediaSearchRank(track: TrackDescriptor, needle: String, normalize: (String?) -> String): Int? {
+    val title = normalize(track.title)
+    val artist = normalize(track.artist)
+    val album = normalize(track.album)
+    val genre = normalize(track.genre)
     return when {
         title == needle -> 0
         artist.isNotEmpty() && title.isNotEmpty() &&
@@ -85,6 +89,14 @@ private fun spansFields(needle: String, vararg fields: String): Boolean {
 private fun normalizedSearchText(value: String?): String = value
     ?.replace(MediaSearchJoiners, " ")
     ?.let(SearchFold::fold)
+    ?.split(MediaSearchWhitespace)
+    ?.filter(String::isNotEmpty)
+    ?.joinToString(" ")
+    .orEmpty()
+
+/** Lower-cased, with runs of whitespace as one space, and nothing else changed. */
+private fun plainSearchText(value: String?): String = value
+    ?.lowercase()
     ?.split(MediaSearchWhitespace)
     ?.filter(String::isNotEmpty)
     ?.joinToString(" ")

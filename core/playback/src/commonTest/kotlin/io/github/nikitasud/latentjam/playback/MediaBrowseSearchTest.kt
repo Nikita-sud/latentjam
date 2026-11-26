@@ -93,6 +93,17 @@ internal class MediaBrowseSearchTest {
         assertEquals(listOf(swift), rankMediaSearch(all, "anti hero taylor swift"))
     }
 
+    @Test
+    fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
+        val band = track("1", title = "Myth Takes", artist = "!!!")
+        val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")
+        val other = track("3", title = "Hello", artist = "Adele")
+        val all = listOf(band, plus, other)
+        assertEquals(listOf(band), rankMediaSearch(all, "!!!"))
+        assertEquals(listOf(plus), rankMediaSearch(all, "+"))
+        assertEquals(emptyList(), rankMediaSearch(all, "   "))
+    }
+
     private fun track(
         id: String,
         title: String,
