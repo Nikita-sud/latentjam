@@ -1877,7 +1877,7 @@ private fun AppShell(
                 playlistsState.playlists = playlistsState.playlists.map { stored ->
                     if (stored.id == playlistId) change.appliedTo(stored) else stored
                 }
-                val result = snackbar.showSnackbar(
+                val result = snackbar.showUndo(
                     message = getString(
                         Res.string.snack_playlist_track_removed,
                         bidiWrap(title, layoutDirection),
@@ -2172,7 +2172,7 @@ private fun AppShell(
         ) {
             scope.launch {
                 if (!applySmartExclusion(change)) return@launch
-                val result = snackbar.showSnackbar(
+                val result = snackbar.showUndo(
                     message = getString(successMessage),
                     actionLabel = getString(Res.string.action_undo),
                     withDismissAction = true,
@@ -2433,7 +2433,7 @@ private fun AppShell(
                                         }
                                     }
                                     refreshPlaylistStatsBestEffort()
-                                    val result = snackbar.showSnackbar(
+                                    val result = snackbar.showUndo(
                                         message = getString(
                                             Res.string.snack_playlist_track_removed,
                                             bidiWrap(playlist.title, layoutDirection),
@@ -3057,7 +3057,7 @@ private fun AppShell(
                                                     // is kept until that way is closed.
                                                     var restored = false
                                                     try {
-                                                        val result = snackbar.showSnackbar(
+                                                        val result = snackbar.showUndo(
                                                             message = deletedMessage,
                                                             actionLabel = getString(Res.string.action_undo),
                                                             withDismissAction = true,
@@ -4121,7 +4121,7 @@ private fun AppShell(
                                 }
                             }
                             refreshPlaylistStatsBestEffort()
-                            val result = snackbar.showSnackbar(
+                            val result = snackbar.showUndo(
                                 message = getString(
                                     Res.string.snack_playlist_track_removed,
                                     bidiWrap(request.sourcePlaylistTitle.orEmpty(), layoutDirection),
@@ -4268,7 +4268,7 @@ private fun AppShell(
                             } else {
                                 null
                             }
-                        val result = snackbar.showSnackbar(
+                        val result = snackbar.showUndo(
                             message = getString(Res.string.snack_removed_from_latentjam),
                             actionLabel = getString(Res.string.action_undo),
                             withDismissAction = true,
@@ -4374,7 +4374,7 @@ private fun AppShell(
                             } else {
                                 null
                             }
-                        val result = snackbar.showSnackbar(
+                        val result = snackbar.showUndo(
                             message = getString(Res.string.snack_removed_from_latentjam),
                             actionLabel = getString(Res.string.action_undo),
                             withDismissAction = true,
