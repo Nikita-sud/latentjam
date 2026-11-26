@@ -2942,6 +2942,7 @@ private fun AppShell(
                                                 }
                                             },
                                             tracksOf = ::tracksOf,
+                                            tracksKey = tracksById,
                                             contentPadding = listPadding,
                                             // Building a selection resolves a track count, and a
                                             // count is a plural — so it happens in a coroutine
