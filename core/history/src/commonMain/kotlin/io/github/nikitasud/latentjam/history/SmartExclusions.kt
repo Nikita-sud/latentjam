@@ -99,6 +99,14 @@ public class SmartExclusions(
         update { state.normalized() }
     }
 
+    /**
+     * Adds [imported] to both sets in one locked step, for a restore that merges: an exclusion made while the
+     * restore ran is part of what it adds to, not written over.
+     */
+    public suspend fun merge(imported: SmartExclusionState) {
+        update { SmartExclusionState(it.trackIds + imported.trackIds, it.artists + imported.artists).normalized() }
+    }
+
     private suspend fun update(transform: (SmartExclusionState) -> SmartExclusionState) = mutex.withLock {
         ensureLoaded()
         val previous = mutableState.value

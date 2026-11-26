@@ -2022,6 +2022,56 @@ internal class LocalBackupTest {
         duplicateDecisions = false,
     )
 
+    @Test
+    fun aMergeRestoreChangesEachStoreInOneStepAndKeepsAnEditMadeMeanwhile() = runTest {
+        // The restore outlives its page. It read the playlists, merged, and wrote the result back: a track added
+        // to a playlist between the reading and the writing was written over. The same for hidden tracks.
+        val a = TrackDescriptor(id = TrackId("a"), title = "A")
+        val b = TrackDescriptor(id = TrackId("b"), title = "B")
+        val c = TrackDescriptor(id = TrackId("c"), title = "C")
+        val source = fixture(listOf(a, b, c))
+        source.playlists.replaceAll(listOf(io.github.nikitasud.latentjam.library.Playlist("p", "Mix", listOf("a"))))
+        source.library.hide(a.id)
+        source.searches.record("from the backup")
+        source.exclusions.excludeTrack(a.id)
+        val encoded = source.service.exportEncoded()
+
+        val device = fixture(listOf(a, b, c))
+        device.playlists.replaceAll(listOf(io.github.nikitasud.latentjam.library.Playlist("p", "Mix", listOf("a"))))
+        var blindReplaces = 0
+        var armed = true
+        // An edit made right after the playlists were read, and a count of writes that take no notice of it.
+        val playlists = object : io.github.nikitasud.latentjam.library.Playlists by device.playlists {
+            override suspend fun all(): List<io.github.nikitasud.latentjam.library.Playlist> = device.playlists.all().also {
+                if (armed) {
+                    armed = false
+                    device.playlists.addTracks("p", listOf(b.id))
+                }
+            }
+            override suspend fun replaceAll(playlists: List<io.github.nikitasud.latentjam.library.Playlist>) {
+                blindReplaces++
+                device.playlists.replaceAll(playlists)
+            }
+        }
+        device.library.hide(c.id)
+        device.searches.record("typed here")
+        device.exclusions.excludeTrack(c.id)
+        val service = LocalBackupService(
+            device.settings, playlists, device.history, device.searches, device.library, device.exclusions, device.favorites,
+        )
+
+        service.importEncoded(encoded, LocalBackupRestoreMode.MERGE)
+
+        // Whether or not the restore read the list first, what it wrote took the edit along.
+        if (armed) device.playlists.addTracks("p", listOf(b.id))
+        assertEquals(0, blindReplaces)
+        assertEquals(listOf("a", "b"), device.playlists.all().single().trackIds)
+        assertEquals(setOf(a.id, c.id), device.library.hiddenTrackIds())
+        assertEquals(0, device.library.hiddenReplaced, "hidden tracks are added to, not read and replaced")
+        assertEquals(listOf("from the backup", "typed here"), device.searches.recent(Int.MAX_VALUE))
+        assertEquals(setOf(a.id, c.id), device.exclusions.load().trackIds)
+    }
+
     private fun fixture(
         tracks: List<TrackDescriptor>,
         visibleTrackIds: Set<TrackId> = tracks.mapTo(linkedSetOf()) { it.id },
@@ -2109,7 +2159,9 @@ internal class LocalBackupTest {
         override suspend fun hiddenTrackIds(): Set<TrackId> = hidden.toSet()
         override suspend fun hasHiddenTracks(): Boolean = hidden.isNotEmpty()
         override suspend fun unhideAll() { hidden.clear() }
+        var hiddenReplaced = 0
         override suspend fun replaceHidden(trackIds: Set<TrackId>) {
+            hiddenReplaced++
             hidden.clear()
             hidden += trackIds
         }

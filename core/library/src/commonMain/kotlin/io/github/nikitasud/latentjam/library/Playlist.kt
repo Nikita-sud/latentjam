@@ -91,6 +91,16 @@ public interface Playlists {
     public suspend fun replaceAll(playlists: List<Playlist>)
 
     /**
+     * Replaces the playlists with what [transform] makes of them, as one step: nothing else changes them between
+     * the reading and the writing. A restore that merges a backup read them, merged, and wrote the result with
+     * [replaceAll]; a track added to a playlist in between (the restore outlives its page) was written over. The
+     * default, for implementations with no lock of their own, is that reading and writing.
+     */
+    public suspend fun update(transform: (List<Playlist>) -> List<Playlist>) {
+        replaceAll(transform(all()))
+    }
+
+    /**
      * Puts a deleted [playlist] back as it was, at [index] in the user's ordering (clamped): the undo
      * of [delete]. Nothing changes when a playlist with its id is there already.
      *
@@ -271,6 +281,15 @@ public class DefaultPlaylists(
 
     override suspend fun replaceAll(playlists: List<Playlist>): Unit = mutex.withLock {
         ensureLoaded()
+        replaceLocked(playlists)
+    }
+
+    override suspend fun update(transform: (List<Playlist>) -> List<Playlist>): Unit = mutex.withLock {
+        ensureLoaded()
+        replaceLocked(transform(playlists.toList()))
+    }
+
+    private suspend fun replaceLocked(playlists: List<Playlist>) {
         val replacement = playlists.map { it.normalizedForRestore() }
         require(replacement.map(Playlist::id).toSet().size == replacement.size) {
             "Playlist ids must be unique"

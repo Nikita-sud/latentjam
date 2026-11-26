@@ -31,6 +31,14 @@ public interface RecentSearches {
     /** Replaces the local list with [queries], which must be ordered newest first. */
     public suspend fun replace(queries: List<String>)
 
+    /**
+     * Puts [imported] (newest first) in front of the local list, for a restore that merges. One step where the
+     * implementation has a lock: a query recorded meanwhile is kept. The default reads and then replaces.
+     */
+    public suspend fun merge(imported: List<String>) {
+        replace(imported + recent(Int.MAX_VALUE))
+    }
+
     public companion object {
         public const val DEFAULT_LIMIT: Int = 8
     }
@@ -87,6 +95,11 @@ public class DefaultRecentSearches(
         ensureLoaded()
         val replacement = normalize(queries)
         commit(replacement)
+    }
+
+    override suspend fun merge(imported: List<String>): Unit = mutex.withLock {
+        ensureLoaded()
+        commit(normalize(imported + queries))
     }
 
     private suspend fun ensureLoaded() {
