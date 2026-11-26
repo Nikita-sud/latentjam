@@ -725,7 +725,12 @@ object AppGraph {
         // starts never runs its body, and would otherwise leave this run going beside the newest.
         existing?.cancel()
         pauseStopPublished = false
-        automaticIndexingJob = appScope.launch {
+        // Started even when it is cancelled before it first runs: such a run has one thing to do, which is to wait
+        // for the one before it (the catch below). Not started at all, it was "done" at once, and the run after it,
+        // which joins only this one, went ahead beside the oldest run's teardown: that released the wake lock
+        // under the new run and published "stopped" over its state.
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+        automaticIndexingJob = appScope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             // Opened before the old run is cancelled: its close then leaves the foreground service to
             // this run instead of stopping it, and a background start is never needed for the handover.
             val notifier = indexingNotifier.open()
