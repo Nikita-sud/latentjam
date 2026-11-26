@@ -253,8 +253,13 @@ internal class MediaStoreMusicLibrary(
             // MediaStore answers for mounted volumes only. A card that is out keeps its rows, and
             // its songs come back under the same ids when it returns: nothing is certain until then.
             if (storageMayBeMissing()) return@withContext emptySet()
-            val present = audioRowIds()?.mapTo(HashSet()) { identities.logicalId(it.value) }
-                ?: return@withContext emptySet()
+            val present = try {
+                audioRowIds()?.mapTo(HashSet()) { identities.logicalId(it.value) }
+            } catch (_: java.io.IOException) {
+                // A registry that cannot be read names no track for any row: nothing is certain, and a restore
+                // that asks what this device still holds must not fail on it.
+                null
+            } ?: return@withContext emptySet()
             provablyMissing(ids, present) { true }
         }
 
