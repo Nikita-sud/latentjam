@@ -971,12 +971,14 @@ private fun lexicalRanking(
     checkCancelled: () -> Unit,
 ): List<RankedTrack> {
     val queryTokens = searchTokens(normalizedNeedle)
-    val spacedWords = spacedNeedle?.let(::searchTokens).orEmpty()
+    val spacedQuery = spacedNeedle?.let(::SpacedQuery)
     return index.documents.mapIndexedNotNull { documentIndex, document ->
         if (documentIndex % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled()
         val joined = document.lexicalRank(normalizedNeedle, queryTokens)
-        val spaced = spacedNeedle?.let { phrase ->
-            listOfNotNull(document.phraseRank(phrase), document.wholeWordsRank(spacedWords)).minOrNull()
+        val spaced = spacedQuery?.let { query ->
+            val phrase = document.phraseRank(query)
+            val words = document.wholeWordsRank(query.words)
+            if (phrase != null && words != null) minOf(phrase, words) else phrase ?: words
         }
         // The better of the two readings.
         (if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced)?.let { rank ->
@@ -1073,9 +1075,11 @@ private fun SearchDocument.lexicalRank(
     if (queryTokens.size > 1) {
         val identityTokens = fieldTokens.take(3).flatten() + spacedTokens.take(3).flatten()
         // A typed "and" stands for the ampersand of a name here too ("simon and garfunkel the boxer"): the word
-        // is in no field's words (see SearchIndex.build), only in the phrase a field is read as.
-        val spokenAnd = "and" in queryTokens && spacedFields.take(3).any { it != null && " $it ".contains(" and ") }
-        if (queryTokens.all { query -> (spokenAnd && query == "and") || identityTokens.any { it.startsWith(query) } }) {
+        // is in no field's words (see SearchIndex.build), only in the phrase a field is read as ([spokenAnd]).
+        if (queryTokens.indices.all { at ->
+                identityTokens.any { it.startsWith(queryTokens[at]) } || (queryTokens[at] == "and" && spokenAnd(queryTokens, at))
+            }
+        ) {
             val titleTokens = fieldTokens[0]
             val spacedTitle = spacedTokens[0]
             val completeTitle = (titleTokens.isNotEmpty() && titleTokens.all { it in queryTokens }) ||
@@ -1104,21 +1108,18 @@ private fun SearchDocument.lexicalRank(
  * match there is ([UNFINISHED_PHRASE_RANK]): the list must not empty between two keystrokes, and a name typed in
  * full ("a-ha") stays above a title that only begins the same way ("A Hard Day's Night").
  */
-private fun SearchDocument.phraseRank(phrase: String): Int? {
+private fun SearchDocument.phraseRank(query: SpacedQuery): Int? {
     var best: Int? = null
     var unfinished = false
     for (fieldIndex in fields.indices) {
-        val readings = listOfNotNull(fields[fieldIndex], spacedFields[fieldIndex])
-        val quality = readings.mapNotNull { text ->
-            when {
-                text == phrase -> 0
-                text.startsWith("$phrase ") -> 1
-                " $text ".contains(" $phrase ") -> 4
-                else -> null
-            }
-        }.minOrNull()
+        val quality = minOfNotNull(
+            fields[fieldIndex]?.let(query::quality),
+            spacedFields[fieldIndex]?.let(query::quality),
+        )
         if (quality == null) {
-            if (!unfinished) unfinished = readings.any { " $it".contains(" $phrase") }
+            if (!unfinished) {
+                unfinished = fields[fieldIndex]?.let(query::begins) == true || spacedFields[fieldIndex]?.let(query::begins) == true
+            }
             continue
         }
         val rank = FIELD_TIERS[fieldIndex] * QUALITY_SPAN + quality
@@ -1127,14 +1128,59 @@ private fun SearchDocument.phraseRank(phrase: String): Int? {
     return best ?: UNFINISHED_PHRASE_RANK.takeIf { unfinished }
 }
 
+private fun minOfNotNull(first: Int?, second: Int?): Int? =
+    if (first != null && second != null) minOf(first, second) else first ?: second
+
+/**
+ * A query read with its hyphens and slashes as spaces, with what every document is asked about it made once: this
+ * runs for each field of each track at each keystroke.
+ */
+private class SpacedQuery(val phrase: String) {
+    val words: List<String> = searchTokens(phrase)
+    private val atStart = "$phrase "
+    private val atEnd = " $phrase"
+    private val inside = " $phrase "
+
+    /** 0 the whole of [text], 1 its first words, 4 words inside it; null when it does not hold the phrase. */
+    fun quality(text: String): Int? = when {
+        text == phrase -> 0
+        text.startsWith(atStart) -> 1
+        text.endsWith(atEnd) || text.contains(inside) -> 4
+        else -> null
+    }
+
+    /** Whether [text] holds the phrase with its last word still unfinished. */
+    fun begins(text: String): Boolean = text.startsWith(phrase) || text.contains(atEnd)
+}
+
+/**
+ * Whether the "and" at [at] of [queryTokens] is the ampersand of a name: a field read with "&" as "and" holds it
+ * beside the query's word before or after it ("simon and", "and garfunkel"). Not any ampersand anywhere: "black and
+ * white" is not "White Christmas" by "Black Eyed Peas & Friends".
+ */
+private fun SearchDocument.spokenAnd(queryTokens: List<String>, at: Int): Boolean {
+    val before = queryTokens.getOrNull(at - 1)
+    val after = queryTokens.getOrNull(at + 1)
+    for (fieldIndex in 0 until 3) {
+        val spaced = spacedFields[fieldIndex] ?: continue
+        if (before != null && (spaced.startsWith("$before and ") || spaced.contains(" $before and "))) return true
+        if (after != null && (spaced.contains(" and $after"))) return true
+    }
+    return false
+}
+
 /**
  * The rank of a query read with its hyphens and slashes as spaces whose words are spread over the title, the
  * artist and the album, as [lexicalRank] lets a typed query be ("anti-hero taylor" for "Anti Hero" by Taylor
  * Swift, "ac/dc thunderstruck" for "AC DC"). Each word must be a whole word of a field, not the start of one:
  * that is what keeps the "a" and "ha" of "a-ha" from finding "Hallelujah" by Alexandra Burke.
+ *
+ * From three words on. A hyphenated pair alone ("go-go", "x-ray", "a-ha") names no recording across fields: it
+ * was any title with the word "go", or Lil Nas X with Billy Ray Cyrus, above the band it names. A pair is looked
+ * for as a phrase only ([phraseRank]).
  */
 private fun SearchDocument.wholeWordsRank(words: List<String>): Int? {
-    if (words.size < 2) return null
+    if (words.size < 3) return null
     fun held(word: String, field: Int) = word in fieldTokens[field] || word in spacedTokens[field]
     if (!words.all { held(it, 0) || held(it, 1) || held(it, 2) }) return null
     val title = fieldTokens[0]
