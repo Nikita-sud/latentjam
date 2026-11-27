@@ -54,6 +54,7 @@ import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
+import platform.Foundation.NSUserDefaults
 import platform.CoreGraphics.CGContextAddLineToPoint
 import platform.CoreGraphics.CGContextBeginPath
 import platform.CoreGraphics.CGContextFillRect
@@ -713,7 +714,7 @@ internal class IosPlaybackController(
 
     // The last row of the newest curated start (playInOrder), which a SMART policy change keeps.
     private var curatedTailId: String? = null
-    private var repeat: RepeatMode = RepeatMode.OFF
+    private var repeat: RepeatMode = storedRepeatMode()
     private var playing: Boolean = false
 
     /**
@@ -1186,6 +1187,7 @@ internal class IosPlaybackController(
             return repeat
         }
         repeat = requested
+        storeRepeatMode(requested)
         syncRemotePlaybackModes()
         pushState()
         return repeat
@@ -2835,3 +2837,18 @@ internal fun overlapOutrunsIncoming(
     incomingMs: Long,
     overlapMs: Long,
 ): Boolean = incomingMs - anchors.incomingStartMs < overlapMs + anchors.trailMs(outgoingDurationMs)
+
+private const val REPEAT_MODE_KEY = "latentjam.playback.repeatMode"
+
+/**
+ * The repeat mode chosen before the app was last closed. Android keeps it across process death; here a launch
+ * brought the queue and the shuffle mode back with repeat off.
+ */
+private fun storedRepeatMode(): RepeatMode =
+    NSUserDefaults.standardUserDefaults.stringForKey(REPEAT_MODE_KEY)
+        ?.let { name -> RepeatMode.entries.firstOrNull { it.name == name } }
+        ?: RepeatMode.OFF
+
+private fun storeRepeatMode(mode: RepeatMode) {
+    NSUserDefaults.standardUserDefaults.setObject(mode.name, REPEAT_MODE_KEY)
+}
