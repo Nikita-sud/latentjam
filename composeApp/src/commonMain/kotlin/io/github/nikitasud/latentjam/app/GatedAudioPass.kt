@@ -248,8 +248,9 @@ internal class GatedAudioPass(
                 if (report.stalled) throw AnalysisPassStalled()
                 // A short scheduling gap also gives thermal management a chance to settle;
                 // 75 ms per model batch is invisible beside audio inference but materially
-                // improves gesture latency on mid-range phones.
-                if (report.indexed > 0 || report.failed > 0) delay(yieldMs)
+                // improves gesture latency on mid-range phones. Only after a chunk that had work: one whose report
+                // only repeats failures the engine remembers (unreadable files, protected Music rows) ran no model.
+                if (missingBefore > 0 && (report.indexed > 0 || report.failed > 0)) delay(yieldMs)
             }
         } finally {
             withContext(NonCancellable) {

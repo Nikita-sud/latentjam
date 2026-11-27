@@ -143,6 +143,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.info_cover_remove
+import io.github.nikitasud.latentjam.app.generated.resources.cd_track_options_for
+import io.github.nikitasud.latentjam.app.generated.resources.cd_now_playing
 import io.github.nikitasud.latentjam.app.generated.resources.action_cancel
 import io.github.nikitasud.latentjam.app.generated.resources.action_close
 import io.github.nikitasud.latentjam.app.generated.resources.action_next
@@ -1665,6 +1668,11 @@ private fun QueueRow(
     canMoveDown: Boolean = false,
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
+    /**
+     * Takes the row out of the queue: offered as an action of the row, because the swipe that does it is a
+     * gesture a screen reader, a switch or a keyboard cannot make, and there was no other way.
+     */
+    onRemove: (() -> Unit)? = null,
     /** SMART could not recommend here and kept playing instead. Said plainly, not implied. */
     isContinuation: Boolean = false,
 ) {
@@ -1680,14 +1688,18 @@ private fun QueueRow(
     val title = track.title ?: stringResource(Res.string.track_untitled)
     val moveUpLabel = stringResource(Res.string.settings_page_move_up, title)
     val moveDownLabel = stringResource(Res.string.settings_page_move_down, title)
+    val removeLabel = stringResource(Res.string.info_cover_remove)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            // Which row plays is otherwise told by bars and a colour.
+            .stated(if (isCurrent) stringResource(Res.string.cd_now_playing) else null)
             .semantics {
                 customActions = buildList {
                     if (canMoveUp) add(CustomAccessibilityAction(moveUpLabel) { onMoveUp(); true })
                     if (canMoveDown) add(CustomAccessibilityAction(moveDownLabel) { onMoveDown(); true })
+                    if (onRemove != null) add(CustomAccessibilityAction(removeLabel) { onRemove(); true })
                 }
             }
             .padding(start = 20.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
@@ -1735,7 +1747,8 @@ private fun QueueRow(
             IconButton(onClick = onMenu, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(Res.string.action_track_options),
+                    // Named for its track, as in every other list: twenty rows each said "Track options".
+                    contentDescription = stringResource(Res.string.cd_track_options_for, title),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -2006,6 +2019,12 @@ private fun QueueSheetContent(
                             isPlaying = isPlaying,
                             onClick = { onPlayAt(index) },
                             onMenu = onTrackMenu?.let { menu -> { menu(track) } },
+                            onRemove = {
+                                if (!removalRequested) {
+                                    removalRequested = true
+                                    onRemoveAt(currentRowIndex)
+                                }
+                            },
                             canMoveUp = canReorder && index > 0,
                             canMoveDown = canReorder && index < queue.lastIndex,
                             onMoveUp = {

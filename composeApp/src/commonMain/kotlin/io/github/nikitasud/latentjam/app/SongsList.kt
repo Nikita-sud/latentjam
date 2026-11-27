@@ -531,7 +531,7 @@ internal fun RailScrubPreviewTrackRow(
 @Composable
 private fun SectionHeader(bucket: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).padding(start = 28.dp, end = 20.dp),
+        modifier = Modifier.fillMaxWidth().asHeading().heightIn(min = 22.dp).padding(start = 28.dp, end = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

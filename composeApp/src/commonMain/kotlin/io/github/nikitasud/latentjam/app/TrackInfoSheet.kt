@@ -386,6 +386,7 @@ private fun TrackInfoSheetContent(
                                     text = tagProblemText(TagProblem.BAD_NUMBER),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.announced(),
                                 )
                             }
                             if (edits?.yearIsValid == false) {
@@ -393,6 +394,7 @@ private fun TrackInfoSheetContent(
                                     text = stringResource(Res.string.tag_problem_bad_year),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.announced(),
                                 )
                             }
                         }
@@ -408,7 +410,7 @@ private fun TrackInfoSheetContent(
                                 text = tagProblemText(it),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(top = 12.dp),
+                                modifier = Modifier.padding(top = 12.dp).announced(),
                             )
                         }
                     }
@@ -519,7 +521,7 @@ internal fun TrackDescriptor.lyricsSourceIdentity(): List<String?> =
 private fun InfoRow(label: String, value: String?, showDivider: Boolean = true) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().readAsOne().padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(

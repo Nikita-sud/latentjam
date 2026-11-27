@@ -37,7 +37,14 @@ internal class IosFileIndexStore(
         withContext(Dispatchers.Default) {
             val path = indexPath(fileName) ?: return@withContext null
             val bytes = readBoundedSnapshot(path) ?: return@withContext null
-            val snapshot = runCatching { decodeIosIndexSnapshot(bytes, modelVersion) }.getOrNull() ?: return@withContext null
+            val snapshot = try {
+                decodeIosIndexSnapshot(bytes, modelVersion)
+            } catch (damage: Exception) {
+                null
+            } catch (failure: Error) {
+                // Out of memory while decoding says nothing about the file: it stays (see readBoundedSnapshot).
+                throw IndexRestoreFailure(failure)
+            } ?: return@withContext null
             if (half && snapshotFormatVersion(bytes) != HALF_FORMAT_VERSION) migrateToHalves(path, modelVersion, snapshot)
             snapshot
         }
@@ -117,6 +124,11 @@ internal class IosFileIndexStore(
  * Reads a regenerable cache only after its metadata proves the one-copy load
  * is bounded. The second size check also turns a concurrent replacement into a cache miss rather
  * than decoding a truncated or extended snapshot.
+ *
+ * Null is "no snapshot": no file, one outside the envelope, one that changed under the read, one that can never be
+ * opened ([isLastingOpenError]). A file that is there but cannot be opened or read now (data protection before the
+ * first unlock, an I/O error) is [IndexRestoreFailure], as on Android: taken for "no snapshot", the audio index was
+ * analysed again from nothing and the next save replaced the whole stored one.
  */
 @OptIn(ExperimentalForeignApi::class)
 private fun readBoundedSnapshot(path: String): ByteArray? {
@@ -127,7 +139,11 @@ private fun readBoundedSnapshot(path: String): ByteArray? {
     // Read straight into one array of the declared size (no NSData copy beside it), plus a one-byte probe: a file that
     // grew or shrank since the preflight is a cache miss, never a truncated or extended decode.
     val fd = platform.posix.open(path, platform.posix.O_RDONLY)
-    if (fd < 0) return null
+    if (fd < 0) {
+        val code = platform.posix.errno
+        if (isLastingOpenError(code)) return null
+        throw IndexRestoreFailure(IllegalStateException("the file cannot be opened now (errno $code)"))
+    }
     try {
         val output = ByteArray(declaredSize.toInt())
         var read = 0
@@ -135,7 +151,13 @@ private fun readBoundedSnapshot(path: String): ByteArray? {
             val got = output.usePinned { pinned ->
                 platform.posix.read(fd, pinned.addressOf(read), (output.size - read).convert())
             }
-            if (got <= 0L) return null
+            if (got < 0L) {
+                val code = platform.posix.errno
+                if (isLastingOpenError(code)) return null
+                throw IndexRestoreFailure(IllegalStateException("the file cannot be read now (errno $code)"))
+            }
+            // Shorter than it was a moment ago: replaced meanwhile.
+            if (got == 0L) return null
             read += got.toInt()
         }
         val probe = ByteArray(1)
@@ -347,6 +369,9 @@ private val INDEX_STORE_PREFIXES = listOf("smart_index", "smart_text_index", "ma
 private const val INDEX_DIRECTORY_NAME = "smart"
 private const val MOVED_MARKER = ".moved-from-caches"
 private val SKIPPED_OPEN_ERRORS = setOf(platform.posix.ENOENT, platform.posix.EACCES, platform.posix.EISDIR, platform.posix.ELOOP)
+
+/** Whether a failed open or read with this errno will fail the same way every time; any other failure may pass. */
+internal fun isLastingOpenError(code: Int): Boolean = code in SKIPPED_OPEN_ERRORS
 
 @OptIn(ExperimentalForeignApi::class)
 private fun ensureDirectory(directory: String) {

@@ -145,6 +145,11 @@ internal fun PlayerSeekBar(
                     .fillMaxWidth()
                     .height(BAND_HEIGHT)
                     .onSizeChanged { bandWidth = it.width }
+                    // The place in minutes and seconds, not "37 percent".
+                    .stated(
+                        if (durationMs > 0) "${formatDuration(elapsedMs)} / ${formatDuration(durationMs)}"
+                        else formatDuration(elapsedMs),
+                    )
                     .semantics {
                         contentDescription = seekDescription
                         progressBarRangeInfo = ProgressBarRangeInfo(

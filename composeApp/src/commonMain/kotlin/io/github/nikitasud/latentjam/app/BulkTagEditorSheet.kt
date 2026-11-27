@@ -307,6 +307,7 @@ private fun BulkTagEditorSheetContent(
                                 tagProblemText(it),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.announced(),
                             )
                         }
                     }
@@ -417,6 +418,7 @@ private fun BulkFields(
             stringResource(Res.string.tag_problem_bad_year),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.announced(),
         )
     }
     if (!form.edits(baseline).numbersAreValid) {
@@ -424,6 +426,7 @@ private fun BulkFields(
             tagProblemText(TagProblem.BAD_NUMBER),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.announced(),
         )
     }
 }

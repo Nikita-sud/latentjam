@@ -186,7 +186,7 @@ internal class DefaultSimilarityEngine(
     /**
      * A stored index that could not be READ this session (out of memory, an I/O error — not damage): it stays on disk
      * untouched — nothing is saved over it and nothing re-embeds the library — and the read is retried once, before the
-     * next indexing pass (then at the next launch). A press's audio read also reads it again when one is due (at most
+     * next indexing pass (then at the next launch). A press (its queue, its audio read) also reads it again when one is due (at most
      * [RESTORE_RETRIES] times, [RESTORE_RETRY_GAP] after the last failure: a launch's own peak is what usually failed
      * it); those reads never use up the indexing pass's one retry. SMART meanwhile works without those vectors.
      */
@@ -199,7 +199,7 @@ internal class DefaultSimilarityEngine(
 
     override val audioIndexUnreadable: Boolean
         get() = audioIndexUnreadableNow
-    /** Reads of the unreadable stored index made by presses ([audioRows]); never the indexing pass's one retry. */
+    /** Reads of the unreadable stored index made by presses ([planAudioQueue], [audioRows]); never the indexing pass's one retry. */
     private var pressRestoreRetries = 0
     /** How long after a failed read a press's retry is due (tests shorten it). */
     internal var restoreRetryGap: kotlin.time.Duration = RESTORE_RETRY_GAP
@@ -1118,6 +1118,8 @@ internal class DefaultSimilarityEngine(
     ): List<TrackId> = withContext(dispatcher) {
         mutex.withLock {
             if (mutableState.value !is EngineState.Ready) return@withLock emptyList()
+            // Before the seed is looked up: a stored index that is readable now spares embedding the seed again.
+            retryRestoreIfDue()
             rememberTracks(library)
             rememberTracks(listOf(seed))
             // Metadata is cheap enough to create on demand and gives first launch an honest local
