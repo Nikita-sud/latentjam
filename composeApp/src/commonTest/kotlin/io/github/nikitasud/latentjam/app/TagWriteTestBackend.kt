@@ -51,6 +51,9 @@ internal class TestTagWriteBackend(override val strategy: TagWriteStrategy) : Ta
     /** Files whose reading runs the process out of memory (a tag with a cover of many megabytes, three at a time). */
     val exhausting = HashSet<String>()
 
+    /** Files whose save runs out of memory after its first bytes are written: at the force that follows them. */
+    val exhaustingAtForce = HashSet<String>()
+
     /** What the platform throws then: an Error, which common Kotlin cannot name. */
     class OutOfMemoryError : Error("out of memory")
 
@@ -110,6 +113,7 @@ internal class TestTagWriteBackend(override val strategy: TagWriteStrategy) : Ta
                 object : TargetFile by files.track(key) {
                     override fun force() {
                         if (key in forceFails) throw IllegalStateException("process died")
+                        if (key in exhaustingAtForce) throw OutOfMemoryError()
                         files.track(key).force()
                     }
 

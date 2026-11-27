@@ -917,8 +917,9 @@ internal class TagWriteCoordinator<C>(
                 } catch (_: Throwable) {
                     // An Error too: a tag with a cover of many megabytes is held several times over while its save is
                     // planned, three files at a time, and running out of memory there ended the app mid-batch with
-                    // no report. This file failed; one that was mid-save keeps its record and is put right by Finish.
-                    FileWriteResult(key, FileWriteStatus.FAILED)
+                    // no report. This file failed; one that was mid-save keeps its record and is put right by Finish,
+                    // and is reported as interrupted: its bytes may already hold the edit.
+                    FileWriteResult(key, if (hasOpenRecord(key)) FileWriteStatus.RECOVERY_PENDING else FileWriteStatus.FAILED)
                 }
             })
             is WriteOpen.NeedsConsent -> Attempt.Consent(opened.consent)
@@ -927,6 +928,13 @@ internal class TagWriteCoordinator<C>(
             WriteOpen.ReadOnly -> Attempt.Done(FileWriteResult(key, FileWriteStatus.READ_ONLY))
             WriteOpen.Failed -> Attempt.Done(FileWriteResult(key, FileWriteStatus.FAILED))
         }
+    }
+
+    /** Whether a save of [key] is journaled and not finished; "no" when that cannot be read now. */
+    private fun hasOpenRecord(key: String): Boolean = try {
+        backend.recovery.pending().any { it.target == key }
+    } catch (_: Throwable) {
+        false
     }
 
     private fun saved(key: String, result: WriteResult): FileWriteResult = when (result) {
