@@ -10,6 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import io.github.nikitasud.latentjam.history.Favorites
+import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.ListeningHistory
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.library.Playlists
@@ -46,6 +47,12 @@ internal class SupersededTracks(
     private val history: ListeningHistory,
     /** Listens became another track's: what reads the listening history has to read it again. */
     private val onListensMoved: () -> Unit = {},
+    /**
+     * The pairs whose playlist rows, hearts and listens have just moved, each as the track that went and the one
+     * that took its place: for whatever else is kept by a track's id outside these three stores. Not the pairs left
+     * alone for a hidden track. Told once, before the library is; a failure here does not undo the move.
+     */
+    private val onMoved: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
 ) {
     private val mutablePasses = MutableStateFlow(0L)
 
@@ -74,11 +81,16 @@ internal class SupersededTracks(
         var listensMoved = false
         var found = false
         val settled = ArrayList<SupersededTrack>()
+        // The pairs whose playlist rows and hearts are moved and whose listens are still to move: they move together,
+        // in one rewrite of the log, when the pass ends. One rewrite a pair it was: a library reorganised by copying
+        // and deleting has hundreds of pairs at once, and each of them wrote the whole listening history again.
+        val listensDue = ArrayList<SupersededTrack>()
         try {
             val pairs = library.supersededTracks().filter { it.gone != it.successor }
             if (pairs.isEmpty()) return
             found = true
             val hidden = library.hiddenTrackIds()
+            val listensLater = ListensLeftForLater(history)
             for ((successor, group) in pairs.groupBy { it.successor }) {
                 // A track the listener hid is not superseded: hiding was a decision about that file, and what was
                 // kept for it is not its copy's. And nothing is moved onto a successor the listener hid: no list
@@ -93,26 +105,22 @@ internal class SupersededTracks(
                 val moving = kept.filter { it in standing }
                 if (moving.isEmpty()) continue
                 val survivor = TrackDescriptor(id = successor)
-                val movedBefore = listensMoved
-                listensMoved = true
                 try {
-                    val listens = mergeDuplicateGroup(
+                    mergeDuplicateGroup(
                         group = moving.map { TrackDescriptor(id = it.gone) } + survivor,
                         survivor = survivor,
                         playlists = playlists,
                         favorites = favorites,
-                        history = history,
+                        history = listensLater,
                         onHideTrack = {},
                     )
-                    listensMoved = movedBefore || listens > 0
-                    settled += moving
+                    listensDue += moving
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (problem: Exception) {
                     // A playlist or the favourites changed under the rewrite, or a store could not be written. What
-                    // was rewritten stays valid, and these tracks are reported again after the next scan. The listens
-                    // move last, so none of these tracks' did.
-                    listensMoved = movedBefore
+                    // was rewritten stays valid, and these tracks are reported again after the next scan. Their
+                    // listens are not among those that move below.
                     println("Library: could not move what was kept for ${moving.size} track(s) whose files were replaced: $problem")
                 }
             }
@@ -126,6 +134,24 @@ internal class SupersededTracks(
                 withContext(NonCancellable) {
                     // Also of a pass that was cancelled among many pairs: what it moved is moved, and left unsaid
                     // it would be gone over again by every pass after it.
+                    if (listensDue.isNotEmpty()) {
+                        try {
+                            listensMoved = true
+                            listensMoved = history.moveListens(listensDue.associate { it.gone to it.successor }) > 0
+                            settled += listensDue
+                            try {
+                                onMoved(listensDue.map { it.gone to it.successor })
+                            } catch (problem: Exception) {
+                                println("Library: could not pass on ${listensDue.size} track(s) whose files were replaced: $problem")
+                            }
+                        } catch (cancelled: CancellationException) {
+                            // The write may have landed all the same: what reads the history reads it again, and
+                            // the pairs, not acknowledged, are gone over once more (which then moves nothing).
+                        } catch (problem: Exception) {
+                            listensMoved = false
+                            println("Library: could not move the listens of ${listensDue.size} track(s) whose files were replaced: $problem")
+                        }
+                    }
                     if (settled.isNotEmpty()) {
                         try {
                             library.forgetSuperseded(settled)
@@ -140,6 +166,35 @@ internal class SupersededTracks(
             }
         }
     }
+}
+
+/**
+ * The history as [mergeDuplicateGroup] is handed it by the pass: its rewrite of the log is left out, because the
+ * pass moves the listens of all its pairs in one ([moveListens] with a map).
+ */
+private class ListensLeftForLater(history: ListeningHistory) : ListeningHistory by history {
+    override suspend fun merge(
+        imported: List<ListenEvent>,
+        maxEvents: Int,
+        combine: (existing: List<ListenEvent>, imported: List<ListenEvent>) -> List<ListenEvent>,
+    ): Int = 0
+}
+
+/**
+ * Gives every listen of a track that is a key of [moves] to that key's track, in one indivisible rewrite of the log,
+ * and says how many it moved. As [ListeningHistory.moveListens] for one track: each listen keeps its place, its time
+ * and its length; repeating it moves nothing, and a log with no such listen is not written.
+ */
+internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>): Int {
+    val leaving = moves.filter { (from, to) -> from != to }
+    if (leaving.isEmpty()) return 0
+    var moved = 0
+    merge(imported = emptyList(), maxEvents = Int.MAX_VALUE) { existing, _ ->
+        // Counted afresh on every call: an implementation may run this more than once.
+        moved = existing.count { it.trackId in leaving }
+        if (moved == 0) existing else existing.map { event -> leaving[event.trackId]?.let { event.copy(trackId = it) } ?: event }
+    }
+    return moved
 }
 
 /**

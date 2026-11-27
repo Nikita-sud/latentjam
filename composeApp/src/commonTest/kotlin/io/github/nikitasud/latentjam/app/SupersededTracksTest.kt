@@ -374,7 +374,9 @@ internal class SupersededTracksTest {
         var announced = 0
         val mover = SupersededTracks(library, kept.playlists, kept.favorites, history, onListensMoved = { announced++ })
 
-        assertFailsWith<CancellationException> { mover.settle(authoritative = true) }
+        // The listens move when the pass ends, out of reach of a cancellation; one that the write itself reports
+        // leaves the pass not knowing whether they landed.
+        mover.settle(authoritative = true)
 
         assertEquals(4, kept.plays("copy"))
         assertEquals(1, announced, "what reads the history must read it again")
@@ -395,25 +397,69 @@ internal class SupersededTracksTest {
         kept.playlists.create("Second", ids("second", "a"))
         kept.history.record(listen("second", 7_000))
         val library = Library(listOf(pair("original", "copy"), pair("second", "third")))
-        var merges = 0
+        var groups = 0
+        val playlists = object : Playlists by kept.playlists {
+            override suspend fun all(): List<io.github.nikitasud.latentjam.library.Playlist> {
+                // Read once a group: the second group is where the cancellation arrives.
+                if (++groups == 2) throw CancellationException("the library was published again")
+                return kept.playlists.all()
+            }
+        }
+        val mover = kept.mover(library, playlists)
+
+        assertFailsWith<CancellationException> { mover.settle(authoritative = true) }
+
+        assertEquals(1, library.forgotten.size, "the pair that was moved is settled: ${library.forgotten}")
+        // With its listens: they are not left for a pass that may never come.
+        assertEquals(4, kept.plays("copy"))
+        assertEquals(1, kept.plays("second"))
+        mover.settle(authoritative = true)
+        assertEquals(setOf(pair("original", "copy"), pair("second", "third")), library.forgotten.toSet())
+        assertEquals(1, kept.plays("third"))
+    }
+
+    @Test
+    fun theListensOfEveryPairOfAPassMoveInOneRewriteOfTheLog() = runTest {
+        val kept = kept()
+        kept.history.record(listen("second", 7_000))
+        kept.history.record(listen("fourth", 8_000))
+        val library = Library(listOf(pair("original", "copy"), pair("second", "third"), pair("fourth", "fifth")))
+        var rewrites = 0
         val history = object : ListeningHistory by kept.history {
             override suspend fun merge(
                 imported: List<ListenEvent>,
                 maxEvents: Int,
                 combine: (existing: List<ListenEvent>, imported: List<ListenEvent>) -> List<ListenEvent>,
             ): Int {
-                val size = kept.history.merge(imported, maxEvents, combine)
-                if (++merges == 2) throw CancellationException("the library was published again")
-                return size
+                rewrites++
+                return kept.history.merge(imported, maxEvents, combine)
             }
         }
         val mover = SupersededTracks(library, kept.playlists, kept.favorites, history)
 
-        assertFailsWith<CancellationException> { mover.settle(authoritative = true) }
-
-        assertEquals(1, library.forgotten.size, "the pair that was moved is settled: ${library.forgotten}")
         mover.settle(authoritative = true)
-        assertEquals(setOf(pair("original", "copy"), pair("second", "third")), library.forgotten.toSet())
+
+        // One a pass, not one a pair: each is the whole listening history written again.
+        assertEquals(1, rewrites)
+        assertEquals(listOf(4, 1, 1), listOf(kept.plays("copy"), kept.plays("third"), kept.plays("fifth")))
+        assertEquals(3, library.forgotten.size)
+    }
+
+    @Test
+    fun whoeverKeepsMoreForATrackIsToldWhichTracksMoved() = runTest {
+        val kept = kept()
+        kept.history.record(listen("second", 7_000))
+        // One pair is moved; the other's original is hidden, and is left alone.
+        val library = Library(listOf(pair("original", "copy"), pair("second", "third")), hidden = ids("second").toSet())
+        val told = ArrayList<Pair<TrackId, TrackId>>()
+        val mover = SupersededTracks(library, kept.playlists, kept.favorites, kept.history, onMoved = { told += it })
+
+        mover.settle(authoritative = true)
+
+        assertEquals(listOf(TrackId("original") to TrackId("copy")), told)
+        // Told once: the pass that follows has nothing to move.
+        mover.settle(authoritative = true)
+        assertEquals(1, told.size)
     }
 
     @Test
