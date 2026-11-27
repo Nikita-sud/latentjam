@@ -381,9 +381,27 @@ private suspend fun writeDocument(
     }
 }
 
+/**
+ * Deletes the staged backups an earlier process left in [scratchDir]. A staged file is deleted by the export that
+ * made it, in the same coroutine: a process that died in between left the whole backup there in plain text, the
+ * listening history in it, until the system trimmed its caches. Only files old enough ([STALE_SCRATCH_MS]) that no
+ * export still running can be writing them.
+ */
+internal fun sweepStaleBackupScratch(scratchDir: File, nowMs: Long = System.currentTimeMillis()) {
+    scratchDir.listFiles { file ->
+        file.name.startsWith(SCRATCH_PREFIX) && file.name.endsWith(SCRATCH_SUFFIX) &&
+            nowMs - file.lastModified() > STALE_SCRATCH_MS
+    }?.forEach { it.delete() }
+}
+
+private const val SCRATCH_PREFIX = "latentjam-backup"
+private const val SCRATCH_SUFFIX = ".tmp"
+private const val STALE_SCRATCH_MS = 60L * 60 * 1000
+
 /** Writes the payload to a private scratch document on the caller's IO dispatcher. */
 private suspend fun stageDocument(encoded: String, scratchDir: File): File {
-    val staged = File.createTempFile("latentjam-backup", ".tmp", scratchDir)
+    runCatching { sweepStaleBackupScratch(scratchDir) }
+    val staged = File.createTempFile(SCRATCH_PREFIX, SCRATCH_SUFFIX, scratchDir)
     try {
         staged.outputStream().bufferedWriter(Charsets.UTF_8).use { writer ->
             var offset = 0
