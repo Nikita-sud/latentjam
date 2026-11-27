@@ -167,6 +167,7 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
             // A container may date its first sample before zero (an edit list); the muxer takes no negative time.
             var shift = 0L
             var first = true
+            var earliest = 0L
             var last = 0L
             while (true) {
                 checkActive()
@@ -180,6 +181,7 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
                 val time = source.sampleTime
                 if (first) {
                     shift = if (time < 0) -time else 0L
+                    earliest = time
                     first = false
                 }
                 val flags = if (source.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
@@ -196,7 +198,7 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
             val declared = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else null
             val reader = readerName(source)
             val lengthIsTheTracks = declaredLengthIsTheTracks(reader, if (reader == null) firstBytes() else ByteArray(0))
-            if (lengthIsTheTracks && copyEndedEarly(last, declared)) {
+            if (lengthIsTheTracks && copyEndedEarly(earliest, last, declared)) {
                 throw IOException("the track ended before its declared length")
             }
             muxer.stop()

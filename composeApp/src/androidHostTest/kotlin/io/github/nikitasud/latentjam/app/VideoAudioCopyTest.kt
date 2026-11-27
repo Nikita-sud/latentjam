@@ -193,17 +193,33 @@ class VideoAudioCopyTest {
     fun `a copy that stopped well before the track's declared end did not reach it`() {
         val minute = 60_000_000L
         // The last sample starts one frame before the end: a few hundredths of a second, a quarter at the most.
-        assertFalse(copyEndedEarly(lastSampleUs = 40 * minute - 23_220, declaredUs = 40 * minute))
-        assertFalse(copyEndedEarly(lastSampleUs = 40 * minute - 256_000, declaredUs = 40 * minute))
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 40 * minute - 23_220, declaredUs = 40 * minute))
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 40 * minute - 256_000, declaredUs = 40 * minute))
         // A reader that stopped ten minutes in, as it does when what it reads from fails under it.
-        assertTrue(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = 40 * minute))
-        assertTrue(copyEndedEarly(lastSampleUs = 40 * minute - 3_000_000, declaredUs = 40 * minute))
+        assertTrue(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 10 * minute, declaredUs = 40 * minute))
+        assertTrue(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 40 * minute - 3_000_000, declaredUs = 40 * minute))
         // Samples that run past what the container declared are a whole track.
-        assertFalse(copyEndedEarly(lastSampleUs = 41 * minute, declaredUs = 40 * minute))
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 41 * minute, declaredUs = 40 * minute))
         // A container that declares no length, or none that means anything, is taken at its word.
-        assertFalse(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = null))
-        assertFalse(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = 0))
-        assertFalse(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = -1))
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 10 * minute, declaredUs = null))
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 10 * minute, declaredUs = 0))
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 10 * minute, declaredUs = -1))
+    }
+
+    @Test
+    fun `a video whose start was trimmed away is a whole track however its times are counted`() {
+        // 40 s of sound of which a trim hides the first 12, as three Android versions were measured to report it:
+        // Android 7 counts from the first sample and declares all 40 s;
+        assertFalse(copyEndedEarly(firstSampleUs = 0, lastSampleUs = 40_007_981, declaredUs = 40_023_219))
+        // Android 10 and 17 count from the trim, the hidden part before zero, and declare the 28 s left.
+        assertFalse(copyEndedEarly(firstSampleUs = -12_023_219, lastSampleUs = 27_984_761, declaredUs = 28_000_000))
+        // A reader that counted from the trim and still declared all 40 s must not make a whole copy look 12 s short:
+        // what was copied before zero is sound too.
+        assertFalse(copyEndedEarly(firstSampleUs = -12_023_219, lastSampleUs = 27_984_761, declaredUs = 40_023_219))
+        // Sound that begins late and is declared with its delay is whole when it reaches the declared end.
+        assertFalse(copyEndedEarly(firstSampleUs = 5_000_000, lastSampleUs = 39_984_761, declaredUs = 40_000_000))
+        // A copy of the trimmed file that broke off early is still one that broke off.
+        assertTrue(copyEndedEarly(firstSampleUs = -12_023_219, lastSampleUs = 2_000_000, declaredUs = 28_000_000))
     }
 
     @Test

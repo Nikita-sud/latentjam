@@ -99,17 +99,24 @@ internal fun audioTrackToCopy(tracks: List<ContainerTrack>): VideoAudioTrack {
 }
 
 /**
- * Whether a copy whose last sample starts at [lastSampleUs] stopped before the end of a track its container declares
- * [declaredUs] long (null where it declares none).
+ * Whether a copy that ran from a sample at [firstSampleUs] to one starting at [lastSampleUs] stopped before the end
+ * of a track its container declares [declaredUs] long (null where it declares none).
  *
  * The platform's reader reports the end of a track and a failure of what it reads from (a provider whose download
  * broke off, a drive that was pulled) in the same way, so the declared length is what tells them apart, where it is
- * the track's own ([declaredLengthIsTheTracks]). A whole track
- * ends one frame before it, a quarter of a second at the longest frame AAC has; [COPY_END_SLACK_US] is several times
- * that, for containers that count an encoder's lead-in or round their lengths, and far below any cut worth the name.
+ * the track's own ([declaredLengthIsTheTracks]). A whole track ends one frame before it, a quarter of a second at the
+ * longest frame AAC has; [COPY_END_SLACK_US] is several times that, for containers that count an encoder's lead-in or
+ * round their lengths, and far below any cut worth the name.
+ *
+ * A video whose start was trimmed away keeps the sound of that start, and readers count it differently: from the
+ * first sample, or from the trim with the hidden samples before zero. What was copied before zero counts as copied,
+ * so a whole copy is whole whichever way the reader counts and whichever length it declares.
  */
-internal fun copyEndedEarly(lastSampleUs: Long, declaredUs: Long?): Boolean =
-    declaredUs != null && declaredUs > 0 && declaredUs - lastSampleUs > COPY_END_SLACK_US
+internal fun copyEndedEarly(firstSampleUs: Long, lastSampleUs: Long, declaredUs: Long?): Boolean {
+    if (declaredUs == null || declaredUs <= 0) return false
+    val reached = lastSampleUs - minOf(firstSampleUs, 0L)
+    return declaredUs - reached > COPY_END_SLACK_US
+}
 
 private const val COPY_END_SLACK_US = 2_000_000L
 
