@@ -184,9 +184,27 @@ private class ListensLeftForLater(history: ListeningHistory) : ListeningHistory 
  * Gives every listen of a track that is a key of [moves] to that key's track, in one indivisible rewrite of the log,
  * and says how many it moved. As [ListeningHistory.moveListens] for one track: each listen keeps its place, its time
  * and its length; repeating it moves nothing, and a log with no such listen is not written.
+ *
+ * A track whose own successor is a key too is followed to the end of that chain: one pass can hold "the original
+ * went, its copy stands for it" beside "that copy went, a second stands for it", and one hop left the original's
+ * listens with a track that is gone as well. Tracks that name each other in a circle have no end and keep theirs.
  */
 internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>): Int {
-    val leaving = moves.filter { (from, to) -> from != to }
+    val leaving = buildMap {
+        for ((from, first) in moves) {
+            var to = first
+            var hops = 0
+            while (to != from) {
+                val next = moves[to] ?: break
+                if (++hops > moves.size) {
+                    to = from
+                    break
+                }
+                to = next
+            }
+            if (to != from) put(from, to)
+        }
+    }
     if (leaving.isEmpty()) return 0
     var moved = 0
     merge(imported = emptyList(), maxEvents = Int.MAX_VALUE) { existing, _ ->
