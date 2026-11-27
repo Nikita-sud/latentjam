@@ -525,7 +525,9 @@ internal fun SearchScreen(
                     ) {
                         item(key = "result-count", contentType = "result-count") {
                             Text(
-                                text = pluralStringResource(
+                                // A list cut at its limit says nothing: "80 tracks" there read as all there are,
+                                // for a query that matches thousands. The row stays, for the space it gives.
+                                text = if (shown.results.size >= SEARCH_RESULT_LIMIT) "" else pluralStringResource(
                                     Res.plurals.count_tracks, shown.results.size, shown.results.size,
                                 ).uppercaseForDisplay(),
                                 style = MaterialTheme.typography.labelSmall.copy(
