@@ -35,8 +35,15 @@ internal fun refreshedItems(
     queueIds: List<String>,
     previousArtworkUris: Map<TrackId, String?>,
     updates: Map<TrackId, TrackDescriptor>,
+    /**
+     * The tracks as they were held before the refresh, where known. A library pass hands over every track, and each
+     * queue row then got a command of its own though nothing in it had changed: ten thousand of them, on the main
+     * thread, after one retagged song with the whole library queued. A row whose track is as it was is left out.
+     */
+    previousTracks: Map<TrackId, TrackDescriptor?> = emptyMap(),
 ): List<Pair<Int, Boolean>> = queueIds.mapIndexedNotNull { index, id ->
     val fresh = updates[TrackId(id)] ?: return@mapIndexedNotNull null
+    if (previousTracks[fresh.id] == fresh) return@mapIndexedNotNull null
     val unchangedCover = fresh.id in previousArtworkUris && previousArtworkUris[fresh.id] == fresh.artworkUri
     index to !unchangedCover
 }

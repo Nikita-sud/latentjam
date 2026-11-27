@@ -27,7 +27,9 @@ internal actual fun rememberTrackSharer(): (List<TrackDescriptor>) -> Unit {
     val host = LocalUIViewController.current
     return remember(host) {
         { tracks ->
-            val urls = tracks.mapNotNull { it.audioUri?.let(NSURL::URLWithString) }.distinct()
+            // Files only: a Music-library song's address is one no other app can open, and the sheet came up for it
+            // with nothing any target could take.
+            val urls = tracks.mapNotNull { it.audioUri?.let(NSURL::URLWithString) }.filter { it.isFileURL() }.distinct()
             val presenter = host.view.window?.let { window ->
                 (window.rootViewController ?: host).sharePresenter()
             }

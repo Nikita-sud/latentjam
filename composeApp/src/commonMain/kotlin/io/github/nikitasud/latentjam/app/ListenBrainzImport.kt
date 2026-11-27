@@ -518,17 +518,22 @@ internal class ListenBrainzLibraryEmptyException : IllegalStateException("The li
 internal fun mergedCopyRedirects(
     tracks: List<TrackDescriptor>,
     hidden: Set<TrackId>,
-    mergedInto: (TrackId) -> TrackId,
+    /**
+     * Where [DuplicateMerges] leads from a copy. A chain of merges stops at a track that is shown: in the library
+     * and not hidden. One that is only gone (its files deleted by a later merge) is passed through, as a play is.
+     */
+    mergedInto: (copy: TrackId, shown: (TrackId) -> Boolean) -> TrackId,
 ): IntArray? {
     if (hidden.isEmpty()) return null
     val indexOf = HashMap<TrackId, Int>(tracks.size * 2)
     tracks.forEachIndexed { index, track -> indexOf[track.id] = index }
+    val shown = { id: TrackId -> id in indexOf && id !in hidden }
     var redirects: IntArray? = null
     tracks.forEachIndexed { index, track ->
         if (track.id !in hidden) return@forEachIndexed
         // Also into a kept track the listener has hidden since: a play of the copy and the merge's own move of its
         // listens go there too.
-        val kept = indexOf[mergedInto(track.id)] ?: return@forEachIndexed
+        val kept = indexOf[mergedInto(track.id, shown)] ?: return@forEachIndexed
         if (kept == index) return@forEachIndexed
         val all = redirects ?: IntArray(tracks.size) { it }.also { redirects = it }
         all[index] = kept
@@ -562,7 +567,7 @@ internal class ListenBrainzImporter(
      * shows, and written again by every later import, since the copy's earlier listens had moved to the kept
      * track and no longer stood beside it. It is written to the kept track, as a play of the copy is.
      */
-    private val mergedInto: (TrackId) -> TrackId = { it },
+    private val mergedInto: (copy: TrackId, shown: (TrackId) -> Boolean) -> TrackId = { copy, _ -> copy },
 ) {
     /**
      * Reads [source] (closed here), matches and merges. Parsing runs on the default dispatcher;
@@ -657,10 +662,15 @@ internal class ListenBrainzImporter(
         val inAppStarts = HashMap<Int, PackedLongs>()
         val importedStarts = HashMap<Int, PackedLongs>()
         for (event in existing) {
-            val index = indexById[event.trackId.value]?.let { groups[writtenAs?.get(it) ?: it] } ?: continue
-            allStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
-            if (!event.isImported) inAppStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
-            else importedStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
+            val own = indexById[event.trackId.value] ?: continue
+            // A stored listen of a merged-away copy stands in its own group, where a row that fits a shown track of
+            // the same name finds it, and in the kept track's, where a redirected row does.
+            val kept = writtenAs?.get(own) ?: own
+            for (index in if (groups[kept] == groups[own]) intArrayOf(groups[own]) else intArrayOf(groups[own], groups[kept])) {
+                allStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
+                if (!event.isImported) inAppStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
+                else importedStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
+            }
         }
         val sortedAll = allStarts.mapValues { it.value.sorted() }
         val sortedInApp = inAppStarts.mapValues { it.value.sorted() }

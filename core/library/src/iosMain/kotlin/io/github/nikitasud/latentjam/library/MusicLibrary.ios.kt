@@ -501,6 +501,7 @@ internal class IosMusicLibrary(
         val found = mutableListOf<TrackDescriptor>()
         val live = mutableSetOf<String>()
         var changed = false
+        var readSinceStored = 0
 
         while (true) {
             val entry = walker.nextObject() ?: break
@@ -510,7 +511,10 @@ internal class IosMusicLibrary(
             // AppleDouble sidecars ("._Track.mp3") appear whenever a file is copied
             // across a non-native filesystem. They carry the extension but none of
             // the audio, so they would otherwise show up as unplayable rows.
-            if (relativePath.substringAfterLast('/').startsWith(".")) continue
+            // A hidden folder is not the listener's either. The Files app keeps what was deleted in ".Trash" inside
+            // this very folder for thirty days: a deleted song stayed in the library from there, under a new id, with
+            // its history, heart and playlist rows left on the old one.
+            if (relativePath.split('/').any { it.startsWith(".") }) continue
 
             val absolutePath = IosPaths.child(documents, relativePath)
             val attributes = manager.attributesOfItemAtPath(absolutePath, null)
@@ -537,6 +541,13 @@ internal class IosMusicLibrary(
             val descriptor = descriptorOf(documents, scanned)
             cache[relativePath] = CachedTrack(scanned, descriptor)
             changed = true
+            // Stored as it goes. The first read of a large library, and the one after every update, opens each
+            // file and takes minutes; stored only at the end, a listener who switched away and had the suspended
+            // app ended by the system started from the first file again at every launch.
+            if (++readSinceStored >= STORE_SCAN_EVERY_FILES) {
+                readSinceStored = 0
+                storeScan()
+            }
             if (descriptor.isLikelyMusic(relativePath)) found += descriptor
         }
 
@@ -785,6 +796,9 @@ internal class IosMusicLibrary(
     }
 
     private companion object {
+        /** How many newly read files go between two saves of the scan while it runs. */
+        const val STORE_SCAN_EVERY_FILES = 200
+
         /**
          * Container extensions AVFoundation can decode on iOS.
          *
