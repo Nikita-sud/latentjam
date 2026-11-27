@@ -288,7 +288,7 @@ private fun readDocument(url: NSURL, budget: ImportReadBudget): LocalBackupFileR
 )
 
 @OptIn(ExperimentalForeignApi::class)
-private fun ByteArray.toNSData(): NSData {
+internal fun ByteArray.toNSData(): NSData {
     if (isEmpty()) return NSData()
     return usePinned { pinned -> NSData.dataWithBytes(pinned.addressOf(0), size.toULong()) }
 }

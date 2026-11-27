@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.app
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -72,5 +73,49 @@ internal class TagCoverPickerTest {
         assertEquals(1, coverDecodeSample(1000, 800, TAG_COVER_MAX_EDGE))
         assertEquals(4, coverDecodeSample(4032, 3024, TAG_COVER_MAX_EDGE))
         assertEquals(playlistCoverDecodeSample(4032, 3024), coverDecodeSample(4032, 3024, PLAYLIST_COVER_MAX_EDGE))
+    }
+
+    private val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+    private fun chunk(type: String, data: ByteArray): ByteArray {
+        val length = byteArrayOf((data.size ushr 24).toByte(), (data.size ushr 16).toByte(), (data.size ushr 8).toByte(), data.size.toByte())
+        // The check value is not read here; four bytes stand in its place.
+        return length + type.encodeToByteArray() + data + byteArrayOf(1, 2, 3, 4)
+    }
+
+    @Test
+    fun aKeptPngLosesWhatItSaysAboutThePhotoAndKeepsItsPicture() {
+        val header = chunk("IHDR", ByteArray(13) { it.toByte() })
+        val palette = chunk("PLTE", byteArrayOf(1, 2, 3))
+        val colour = chunk("sRGB", byteArrayOf(0))
+        val pixels = chunk("IDAT", ByteArray(40) { (it * 7).toByte() })
+        val morePixels = chunk("IDAT", ByteArray(9) { 5 })
+        val end = chunk("IEND", ByteArray(0))
+        val picked = signature + header +
+            chunk("eXIf", "GPS 47.0,28.8".encodeToByteArray()) +
+            chunk("tEXt", "Author\u0000Someone".encodeToByteArray()) +
+            palette + colour +
+            chunk("iTXt", "XML:com.adobe.xmp".encodeToByteArray()) +
+            chunk("tIME", ByteArray(7)) +
+            chunk("zzZz", byteArrayOf(9)) +
+            pixels + morePixels + end
+
+        assertContentEquals(signature + header + palette + colour + pixels + morePixels + end, pngWithoutItsNotes(picked))
+        // Nothing to drop: the same bytes.
+        val plain = signature + header + pixels + end
+        assertContentEquals(plain, pngWithoutItsNotes(plain))
+    }
+
+    @Test
+    fun aPngThatCannotBeWalkedIsNotKeptAsItIs() {
+        val header = chunk("IHDR", ByteArray(13))
+        val pixels = chunk("IDAT", ByteArray(8))
+        val end = chunk("IEND", ByteArray(0))
+        // No end chunk, a chunk running past the file, bytes after the end, no picture, not a PNG.
+        assertNull(pngWithoutItsNotes(signature + header + pixels))
+        assertNull(pngWithoutItsNotes((signature + header + pixels + end).copyOf(signature.size + header.size + 10)))
+        assertNull(pngWithoutItsNotes(signature + header + pixels + end + byteArrayOf(0)))
+        assertNull(pngWithoutItsNotes(signature + header + end))
+        assertNull(pngWithoutItsNotes(ByteArray(64)))
     }
 }

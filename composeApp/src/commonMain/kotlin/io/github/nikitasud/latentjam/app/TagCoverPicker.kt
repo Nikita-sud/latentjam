@@ -25,8 +25,8 @@ internal const val TAG_COVER_DIRECTORY = "tag-covers"
 internal const val TAG_COVER_STALE_MS = 24L * 60 * 60 * 1000
 
 /**
- * A PNG already within 1000×1000 and under 500 KB is written byte for byte. Every other image is
- * re-encoded as JPEG q90, which also drops its EXIF, including GPS.
+ * A PNG already within 1000×1000 and under 500 KB keeps its picture byte for byte, without the notes it carries
+ * ([pngWithoutItsNotes]). Every other image is re-encoded as JPEG q90, which also drops its EXIF, including GPS.
  */
 internal fun keepsPickedPng(width: Int, height: Int, byteSize: Long): Boolean =
     width in 1..TAG_COVER_MAX_EDGE && height in 1..TAG_COVER_MAX_EDGE && byteSize in 1 until TAG_COVER_PNG_KEEP_BYTES
@@ -40,6 +40,49 @@ internal fun keepsPickedPngBytes(bytes: ByteArray, statedSize: Long): Boolean {
     if (bytes.size.toLong() != statedSize) return false
     val size = pngSize(bytes) ?: return false
     return keepsPickedPng(size.first, size.second, statedSize)
+}
+
+/** The chunks of a PNG that make its picture and its colours; every other one is a note about it. */
+private val PNG_PICTURE_CHUNKS = setOf(
+    "IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs", "cICP",
+    "acTL", "fcTL", "fdAT",
+)
+
+/**
+ * [png] without the chunks that are not its picture: text (tEXt, zTXt, iTXt: author, software, a description, XMP),
+ * eXIf with the place and the camera, the time it was saved, and whatever else an editor left. A small PNG is kept
+ * as it was picked, so that its pixels are not encoded twice, and it was kept whole: those notes then went into
+ * every audio file the cover was saved to, and from there to whoever the track was shared with. The JPEG path loses
+ * them by being encoded again. Null for bytes that cannot be walked chunk by chunk to their end: such a file is
+ * not kept as it is, and takes the other path.
+ */
+internal fun pngWithoutItsNotes(png: ByteArray): ByteArray? {
+    if (pngSize(png) == null) return null
+    var at = 8
+    var picture = false
+    var ended = false
+    val kept = ArrayList<IntRange>()
+    while (at < png.size) {
+        if (ended || png.size - at < 12) return null
+        val length = (0 until 4).fold(0L) { value, i -> (value shl 8) or (png[at + i].toLong() and 0xff) }
+        val next = at + 12L + length
+        if (next > png.size) return null
+        val type = png.decodeToString(at + 4, at + 8)
+        if (type in PNG_PICTURE_CHUNKS) kept += at until next.toInt()
+        if (type == "IDAT") picture = true
+        if (type == "IEND") ended = true
+        at = next.toInt()
+    }
+    if (!ended || !picture) return null
+    if (kept.sumOf { it.last - it.first + 1 } + 8 == png.size) return png
+    val out = ByteArray(8 + kept.sumOf { it.last - it.first + 1 })
+    png.copyInto(out, 0, 0, 8)
+    var to = 8
+    for (range in kept) {
+        png.copyInto(out, to, range.first, range.last + 1)
+        to += range.last - range.first + 1
+    }
+    return out
 }
 
 private val TAG_COVER_REFERENCE = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png)")
