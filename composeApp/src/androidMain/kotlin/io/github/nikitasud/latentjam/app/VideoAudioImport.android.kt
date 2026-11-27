@@ -111,9 +111,13 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
             null
         } ?: uri.lastPathSegment
 
-    override fun trackMimes(): List<String?> {
+    override fun tracks(): List<ContainerTrack> {
         val source = opened()
-        return List(source.trackCount) { index -> source.getTrackFormat(index).getString(MediaFormat.KEY_MIME) }
+        return List(source.trackCount) { index ->
+            val format = source.getTrackFormat(index)
+            val adts = format.containsKey(MediaFormat.KEY_IS_ADTS) && format.getInteger(MediaFormat.KEY_IS_ADTS) == 1
+            ContainerTrack(mime = format.getString(MediaFormat.KEY_MIME), bareFrames = !adts)
+        }
     }
 
     override fun tags(): VideoTags {
@@ -156,6 +160,10 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
                 checkActive()
                 val size = source.readSampleData(buffer, 0)
                 if (size < 0) break
+                // Protected sound shows only here: the track's format is the one of the sound it would decrypt to.
+                if (source.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED != 0) {
+                    throw UnsupportedAudioException("the samples are encrypted")
+                }
                 val time = source.sampleTime
                 if (first) {
                     shift = if (time < 0) -time else 0L

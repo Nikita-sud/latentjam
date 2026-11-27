@@ -24,17 +24,28 @@ internal interface PickedVideo {
     /** The file's name as its provider shows it; null when it gives none. */
     val fileName: String?
 
-    /** The MIME type of every track of the container, in its order. Throws when the file is no media container. */
-    fun trackMimes(): List<String?>
+    /** Every track of the container, in its order. Throws when the file is no media container. */
+    fun tracks(): List<ContainerTrack>
 
     fun tags(): VideoTags
 
     /**
      * Writes track [index], its samples as they are, into an MPEG-4 file at [target], which exists and is empty.
-     * [checkActive] is called between samples and throws when the import was cancelled.
+     * [checkActive] is called between samples and throws when the import was cancelled. Throws
+     * [UnsupportedAudioException] when the samples turn out to be nothing such a file can hold.
      */
     fun copyTrack(index: Int, target: File, checkActive: () -> Unit)
 }
+
+/**
+ * One track of a container: its MIME type, and whether its samples are [bareFrames], as an MPEG-4 file holds them.
+ * A transport or program stream (`.ts`, `.mpg`) carries AAC with a header before every frame; copied as they are,
+ * those samples make a file no player reads.
+ */
+internal class ContainerTrack(val mime: String?, val bareFrames: Boolean = true)
+
+/** The track's samples are nothing an `.m4a` can hold, which only reading them showed: protected sound. */
+internal class UnsupportedAudioException(message: String) : IOException(message)
 
 /** Where an imported track is put: the folder the library reads. */
 internal interface ImportedAudioPlace {
@@ -66,15 +77,16 @@ internal sealed interface VideoAudioTrack {
     /** The container has no audio track at all. */
     data object None : VideoAudioTrack
 
-    /** It has audio, none of it in a codec of [M4A_AUDIO_MIMES]. */
+    /** It has audio, none of it bare frames in a codec of [M4A_AUDIO_MIMES]. */
     data object Unsupported : VideoAudioTrack
 }
 
-/** The first audio track of [trackMimes] an `.m4a` can hold. */
-internal fun audioTrackToCopy(trackMimes: List<String?>): VideoAudioTrack {
-    val audio = trackMimes.withIndex().filter { it.value?.startsWith("audio/", ignoreCase = true) == true }
+/** The first audio track of [tracks] an `.m4a` can hold. */
+internal fun audioTrackToCopy(tracks: List<ContainerTrack>): VideoAudioTrack {
+    val audio = tracks.withIndex().filter { it.value.mime?.startsWith("audio/", ignoreCase = true) == true }
     if (audio.isEmpty()) return VideoAudioTrack.None
-    val fitting = audio.firstOrNull { it.value?.lowercase() in M4A_AUDIO_MIMES } ?: return VideoAudioTrack.Unsupported
+    val fitting = audio.firstOrNull { it.value.bareFrames && it.value.mime?.lowercase() in M4A_AUDIO_MIMES }
+        ?: return VideoAudioTrack.Unsupported
     return VideoAudioTrack.Found(fitting.index)
 }
 
@@ -97,7 +109,7 @@ internal suspend fun importAudioOfVideo(
     stagingDirectory.listFiles { file -> file.name.startsWith(STAGED_PREFIX) && file.name.endsWith(STAGED_SUFFIX) }
         ?.forEach { it.delete() }
     val index = try {
-        when (val track = audioTrackToCopy(video.trackMimes())) {
+        when (val track = audioTrackToCopy(video.tracks())) {
             VideoAudioTrack.None -> return VideoAudioImportOutcome.NO_AUDIO
             VideoAudioTrack.Unsupported -> return VideoAudioImportOutcome.UNSUPPORTED_AUDIO
             is VideoAudioTrack.Found -> track.index
@@ -133,6 +145,8 @@ internal suspend fun importAudioOfVideo(
         return VideoAudioImportOutcome.IMPORTED
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (_: UnsupportedAudioException) {
+        return VideoAudioImportOutcome.UNSUPPORTED_AUDIO
     } catch (failure: Exception) {
         // The failure's kind only: a message can carry the name of the listener's file.
         println("VideoAudioImport: failed with ${failure::class.simpleName}")

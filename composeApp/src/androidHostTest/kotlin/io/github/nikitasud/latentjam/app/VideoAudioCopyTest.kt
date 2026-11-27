@@ -41,12 +41,13 @@ class VideoAudioCopyTest {
     private inner class FakeVideo(
         override val fileName: String? = "Evening talk.mp4",
         val mimes: List<String?> = listOf("video/avc", "audio/mp4a-latm"),
+        val tracks: List<ContainerTrack> = mimes.map { ContainerTrack(it) },
         val tags: () -> VideoTags = { VideoTags() },
         val copy: (File, () -> Unit) -> Unit = { target, _ -> target.writeBytes(sound) },
     ) : PickedVideo {
         val copied = ArrayList<Int>()
 
-        override fun trackMimes(): List<String?> = mimes
+        override fun tracks(): List<ContainerTrack> = tracks
 
         override fun tags(): VideoTags = tags.invoke()
 
@@ -135,6 +136,45 @@ class VideoAudioCopyTest {
     }
 
     @Test
+    fun `sound framed for a broadcast stream imports nothing`() = runTest {
+        // AAC as a transport stream carries it: every frame behind a header of its own, which an m4a does not hold.
+        val video = FakeVideo(tracks = listOf(ContainerTrack("video/avc"), ContainerTrack("audio/mp4a-latm", bareFrames = false)))
+        val place = FakePlace()
+
+        assertEquals(VideoAudioImportOutcome.UNSUPPORTED_AUDIO, importAudioOfVideo(video, place, staging))
+
+        assertEquals(emptyList(), video.copied)
+        assertEquals(emptyList(), place.begun)
+        assertNothingStaged()
+    }
+
+    @Test
+    fun `a track of bare frames is taken past one that is not`() = runTest {
+        val video = FakeVideo(
+            tracks = listOf(ContainerTrack("audio/mp4a-latm", bareFrames = false), ContainerTrack("audio/mp4a-latm")),
+        )
+
+        assertEquals(VideoAudioImportOutcome.IMPORTED, importAudioOfVideo(video, FakePlace(), staging))
+
+        assertEquals(listOf(1), video.copied)
+    }
+
+    @Test
+    fun `sound the copy finds it cannot keep imports nothing and says which kind of nothing`() = runTest {
+        // Protected sound is only known by its samples, once the copy reads them.
+        val video = FakeVideo(copy = { target, _ ->
+            target.writeBytes(sound.copyOf(100))
+            throw UnsupportedAudioException("the samples are encrypted")
+        })
+        val place = FakePlace()
+
+        assertEquals(VideoAudioImportOutcome.UNSUPPORTED_AUDIO, importAudioOfVideo(video, place, staging))
+
+        assertEquals(emptyList(), place.begun)
+        assertNothingStaged()
+    }
+
+    @Test
     fun `the first audio track that fits is the one taken`() = runTest {
         val video = FakeVideo(mimes = listOf("video/hevc", "audio/eac3", "AUDIO/MP4A-LATM", "audio/mp4a-latm"))
 
@@ -147,7 +187,7 @@ class VideoAudioCopyTest {
     fun `a file that cannot be read as a video fails and leaves nothing`() = runTest {
         val video = object : PickedVideo {
             override val fileName: String? = "notes.mp4"
-            override fun trackMimes(): List<String?> = throw IOException("not a media file")
+            override fun tracks(): List<ContainerTrack> = throw IOException("not a media file")
             override fun tags(): VideoTags = VideoTags()
             override fun copyTrack(index: Int, target: File, checkActive: () -> Unit) = error("never copied")
         }
@@ -345,7 +385,7 @@ class VideoAudioCopyTest {
             override val fileName: String?
                 get() = if (copying) null else "Evening talk.mp4"
 
-            override fun trackMimes(): List<String?> = listOf("audio/mp4a-latm")
+            override fun tracks(): List<ContainerTrack> = listOf(ContainerTrack("audio/mp4a-latm"))
 
             override fun tags(): VideoTags =
                 if (copying) throw SecurityException("no access to the video any more") else VideoTags(title = "An evening talk")
