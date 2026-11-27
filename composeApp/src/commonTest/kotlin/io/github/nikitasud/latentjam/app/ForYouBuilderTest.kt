@@ -196,6 +196,22 @@ class ForYouBuilderTest {
     }
 
     @Test
+    fun `each unfinished recording under the hero keeps the place it was left at`() {
+        val newer = track("1", artist = "A")
+        val older = track("2", artist = "B")
+        fun left(track: TrackDescriptor, daysAgo: Int, at: Long) = ListenEvent(
+            trackId = track.id, startedAtMs = now - daysAgo * day, playedMs = at, trackDurationMs = 4_800_000,
+            completed = false, skipped = false,
+        )
+        val result = page(library = listOf(newer, older), events = listOf(left(newer, 1, 900_000), left(older, 2, 1_500_000)))
+
+        // The newer one is the hero; the other stands under "Still unfinished", and a tap there restarted it.
+        assertEquals(newer.id, result.hero?.track?.id)
+        val card = result.sections.single { it.kind == ForYouSectionKind.CONTINUE }.cards.single()
+        assertEquals(older.id to 1_500_000L, card.track.id to card.resumeAtMs)
+    }
+
+    @Test
     fun `a recording finished after it was abandoned is no longer resumable`() {
         val set = track("1")
         val result = page(
