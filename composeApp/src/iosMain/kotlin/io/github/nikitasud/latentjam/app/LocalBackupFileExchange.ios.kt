@@ -15,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSData
+import platform.Foundation.timeIntervalSince1970
+import platform.Foundation.NSFileModificationDate
+import platform.Foundation.NSDate
 import platform.Foundation.NSFileHandle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
@@ -187,12 +190,34 @@ private class BackupDocumentDelegate(
     }
 }
 
+/**
+ * Deletes the staged backups an earlier process left in [directory]. A staged file is removed when its share sheet
+ * closes; an app killed with the sheet up left the whole backup there in plain text, the listening history in it,
+ * until iOS purged the folder, and each export has a name of its own, so the next one did not replace it. Only files
+ * old enough that no sheet still open can be waiting on them.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun sweepStaleBackupScratch(directory: String, nowSeconds: Double = NSDate().timeIntervalSince1970) {
+    val manager = NSFileManager.defaultManager
+    for (name in manager.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>()) {
+        if (!name.startsWith(STAGED_BACKUP_PREFIX)) continue
+        val path = "$directory/$name"
+        val modified = (manager.attributesOfItemAtPath(path, null)?.get(NSFileModificationDate) as? NSDate)
+            ?.timeIntervalSince1970 ?: continue
+        if (nowSeconds - modified > STALE_STAGED_SECONDS) manager.removeItemAtPath(path, null)
+    }
+}
+
+private const val STAGED_BACKUP_PREFIX = "latentjam-backup"
+private const val STALE_STAGED_SECONDS = 3600.0
+
 @OptIn(ExperimentalForeignApi::class)
 private fun prepareExport(
     payload: () -> String,
     fileName: String,
 ): LocalBackupFileResult<NSURL> {
     val path = NSTemporaryDirectory().trimEnd('/') + "/" + fileName
+    runCatching { sweepStaleBackupScratch(NSTemporaryDirectory().trimEnd('/')) }
     return runCatching {
         val encoded = payload()
         check(encoded.length <= MAX_LOCAL_BACKUP_DOCUMENT_CHARS) { "Backup exceeds the supported size" }

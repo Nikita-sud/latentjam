@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
+import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSTemporaryDirectory
@@ -48,6 +49,30 @@ class PickedDocumentCopyTest {
             assertTrue(manager.fileExistsAtPath(path))
         } finally {
             manager.removeItemAtPath(path, null)
+        }
+    }
+
+    @Test
+    fun aStagedBackupLeftByAnAppThatWasKilledIsSweptAndAFreshOneStays() {
+        val folder = NSTemporaryDirectory() + "latentjam-sweep-${NSUUID().UUIDString}"
+        assertTrue(manager.createDirectoryAtPath(folder, true, null, null))
+        try {
+            val staged = "$folder/latentjam-backup-1700000000000.ljbackup"
+            val other = "$folder/Road trip.m3u8"
+            assertTrue(manager.createFileAtPath(staged, NSData(), null))
+            assertTrue(manager.createFileAtPath(other, NSData(), null))
+            val now = platform.Foundation.NSDate().timeIntervalSince1970
+
+            // Written a moment ago: a sheet may still be open on it.
+            sweepStaleBackupScratch(folder, nowSeconds = now)
+            assertTrue(manager.fileExistsAtPath(staged))
+
+            // Two hours on, nothing can be waiting for it; a file of another name is not this sweep's.
+            sweepStaleBackupScratch(folder, nowSeconds = now + 7200.0)
+            assertFalse(manager.fileExistsAtPath(staged))
+            assertTrue(manager.fileExistsAtPath(other))
+        } finally {
+            manager.removeItemAtPath(folder, null)
         }
     }
 }
