@@ -2105,7 +2105,7 @@ internal class LocalBackupTest {
         assertEquals(listOf("a", "b"), device.playlists.all().single().trackIds)
         assertEquals(setOf(a.id, c.id), device.library.hiddenTrackIds())
         assertEquals(0, device.library.hiddenReplaced, "hidden tracks are added to, not read and replaced")
-        assertEquals(listOf("from the backup", "typed here"), device.searches.recent(Int.MAX_VALUE))
+        assertEquals(listOf("typed here", "from the backup"), device.searches.recent(Int.MAX_VALUE))
         assertEquals(setOf(a.id, c.id), device.exclusions.load().trackIds)
     }
 

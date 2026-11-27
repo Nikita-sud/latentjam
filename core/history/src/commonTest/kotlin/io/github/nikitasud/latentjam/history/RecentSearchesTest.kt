@@ -53,6 +53,18 @@ internal class RecentSearchesTest {
     }
 
     @Test
+    fun aMergeKeepsThisDevicesSearchesAheadOfTheImportedOnes() = runTest {
+        val searches = DefaultRecentSearches(FakeStore(), cap = 3)
+        searches.record("older here")
+        searches.record("newest here")
+
+        searches.merge(listOf("from a backup", "Newest Here", "another from a backup"))
+
+        // What was typed on this device is the more recent; the imported fill what room is left.
+        assertContentEquals(listOf("newest here", "older here", "from a backup"), searches.recent(Int.MAX_VALUE))
+    }
+
+    @Test
     fun removeForgetsOneQuery() = runTest {
         val searches = DefaultRecentSearches(FakeStore())
         searches.record("aria")
