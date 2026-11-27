@@ -476,6 +476,42 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a hyphenated name is not buried under tracks that only share its letters`() {
+        // "a-ha" read with a space is the words "a" and "ha": every title with a word in "ha…" beside any word in
+        // "a…" matched them, and in a library of any size the band itself fell off the list.
+        val takeOnMe = track("a", "Take On Me", "a-ha")
+        val decoy = track("d", "Hallelujah", "Alexandra Burke")
+        val pain = track("p", "Pain", "The War on Drugs")
+        val tpain = track("t", "Buy U a Drank", "T-Pain")
+        val romeo = track("r", "Romeo and Juliet", "Dire Straits", album = "Best of")
+        val rnb = track("g", "No Scrubs", "TLC", genre = "R&B")
+        val songs = listOf(decoy, pain, romeo, takeOnMe, tpain, rnb)
+
+        assertEquals(listOf(takeOnMe.id), hybridSearch(songs, "a-ha", emptyList()).map { it.id })
+        assertEquals(tpain.id, hybridSearch(songs, "t-pain", emptyList()).first().id)
+        assertEquals(rnb.id, hybridSearch(songs, "r&b", emptyList()).first().id)
+    }
+
+    @Test
+    fun `the word and typed alone does not find every ampersand`() {
+        val boxer = track("s", "The Boxer", "Simon & Garfunkel")
+        val angie = track("a", "Andy", "The Killers")
+        val results = hybridSearch(listOf(boxer, angie), "and", emptyList()).map { it.id }
+        assertEquals(angie.id, results.first())
+        // The "and" an ampersand is read as belongs to the phrase, not to the words: "an" is the start of "Andy" only.
+        assertEquals(listOf(angie.id), hybridSearch(listOf(boxer, angie), "an", emptyList()).map { it.id })
+        assertEquals(listOf(boxer.id), hybridSearch(listOf(boxer, angie), "simon and garfunkel", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a title typed with its hyphen is the whole of that title`() {
+        // The artist is not in the query, so the song is found by its title alone and leads its own artist's others.
+        val forever = track("f", "Wu Tang Forever", "Drake")
+        val other = track("o", "Hold On", "Drake")
+        assertEquals(listOf(forever.id), hybridSearch(listOf(other, forever), "wu-tang forever", emptyList()).map { it.id })
+    }
+
+    @Test
     fun `the typographic hyphen of a tagger is a hyphen`() {
         val cream = track("w", "C.R.E.A.M.", "Wu\u2010Tang Clan")
         val takeOnMe = track("a", "Take On Me", "a\u2011ha")

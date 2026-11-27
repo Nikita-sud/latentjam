@@ -831,7 +831,9 @@ private fun hybridSearch(
         return symbolNameMatches(index, needle).filter { yearFilter?.admits(it) != false }
     }
     // A query is read both ways too: "hip-hop" typed for a tag written "Hip Hop", "ac/dc" for "AC DC".
-    val lexical = lexicalRanking(index, normalizedNeedle, spacedSearchText(needle, normalizedNeedle), stats, nowMs, checkCancelled)
+    val lexical = lexicalRanking(
+        index, normalizedNeedle, spacedSearchText(needle, normalizedNeedle, spoken = false), stats, nowMs, checkCancelled,
+    )
     val (strong, weak) = lexical.partition { it.rank % QUALITY_SPAN <= 2 }
 
     val years = if (readYears) SearchYears.parse(needle) else null
@@ -879,8 +881,12 @@ private fun hybridSearch(
     val namesMoreThanTheTitle = titleHits.any { hit ->
         val title = hit.track.title.orEmpty()
         val normalized = normalizeSearchText(title)
+        val titleWords = searchTokens(normalized) + spacedSearchText(title, normalized)?.let(::searchTokens).orEmpty()
+        // The query's own two readings: "wu-tang forever" is the whole of "Wu Tang Forever".
+        val asSpaced = spacedSearchText(needle, normalizedNeedle, spoken = false)?.let(::searchTokens)
         !searchTokens(normalized).containsAll(queryTokens) &&
-            spacedSearchText(title, normalized)?.let(::searchTokens)?.containsAll(queryTokens) != true
+            spacedSearchText(title, normalized)?.let(::searchTokens)?.containsAll(queryTokens) != true &&
+            asSpaced?.let(titleWords::containsAll) != true
     }
     if (namesMoreThanTheTitle) {
         return strong.asSequence().map { it.track }
@@ -965,11 +971,10 @@ private fun lexicalRanking(
     checkCancelled: () -> Unit,
 ): List<RankedTrack> {
     val queryTokens = searchTokens(normalizedNeedle)
-    val spacedTokens = spacedNeedle?.let(::searchTokens)
     return index.documents.mapIndexedNotNull { documentIndex, document ->
         if (documentIndex % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled()
         val joined = document.lexicalRank(normalizedNeedle, queryTokens)
-        val spaced = if (spacedNeedle != null && spacedTokens != null) document.lexicalRank(spacedNeedle, spacedTokens) else null
+        val spaced = spacedNeedle?.let(document::phraseRank)
         // The better of the two readings.
         (if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced)?.let { rank ->
             val stat = stats[document.track.id]
@@ -1083,6 +1088,29 @@ private fun SearchDocument.lexicalRank(
     return best
 }
 
+/**
+ * The rank of a query read with its hyphens and slashes as spaces ([spacedSearchText]), where a field holds that
+ * phrase as whole words: the field is it, starts with it, or has it inside. Only as a phrase. Read as loose words
+ * the way a typed query is, "a-ha" was "a" and "ha", which every title with a word in "ha…" beside any word in
+ * "a…" matched across its fields, and the band itself was pushed off the list.
+ */
+private fun SearchDocument.phraseRank(phrase: String): Int? {
+    var best: Int? = null
+    for (fieldIndex in fields.indices) {
+        val quality = listOfNotNull(fields[fieldIndex], spacedFields[fieldIndex]).mapNotNull { text ->
+            when {
+                text == phrase -> 0
+                text.startsWith("$phrase ") -> 1
+                " $text ".contains(" $phrase ") -> 4
+                else -> null
+            }
+        }.minOrNull() ?: continue
+        val rank = FIELD_TIERS[fieldIndex] * QUALITY_SPAN + quality
+        if (best == null || rank < best) best = rank
+    }
+    return best
+}
+
 /** Title first; artist and album share a tier ("or" in the spec is deliberate); genre last. */
 private val FIELD_TIERS = intArrayOf(0, 1, 1, 2)
 private const val QUALITY_SPAN = 5
@@ -1111,7 +1139,9 @@ private fun fieldQuality(
     ) {
         return 3
     }
-    if (field.contains(normalizedNeedle) || spaced?.contains(normalizedNeedle) == true) return 4
+    // Inside the spaced reading only a query of several words is looked for: one word found there and not in the
+    // field itself can only be a piece of the "and" an ampersand is read as.
+    if (field.contains(normalizedNeedle) || (' ' in normalizedNeedle && spaced?.contains(normalizedNeedle) == true)) return 4
     return null
 }
 
@@ -1121,13 +1151,14 @@ private fun fieldQuality(
  * "anti hero", "wu tang", "hip hop" or "ac dc", or as an untagged file's name with spaces for its underscores, the
  * name found nothing.
  */
-private fun spacedSearchText(value: String?, normalized: String?): String? {
+private fun spacedSearchText(value: String?, normalized: String?, spoken: Boolean = true): String? {
     if (value == null || normalized == null) return null
-    if (value.none { it in SEARCH_JOINERS || it == '&' } && SPACED_PLUS !in value) return null
+    val said = spoken && ('&' in value || SPACED_PLUS in value)
+    if (!said && value.none { it in SEARCH_JOINERS }) return null
     // "&" and a "+" that stands between two words are said "and", and typed so: "simon and garfunkel",
     // "florence and the machine". The fold deletes both signs, so the word found nothing.
-    val spoken = value.replace(SPACED_PLUS, " and ").replace("&", " and ")
-    val spaced = normalizeSearchText(spoken.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
+    val text = if (said) value.replace(SPACED_PLUS, " and ").replace("&", " and ") else value
+    val spaced = normalizeSearchText(text.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
     return spaced.takeIf { it.isNotEmpty() && it != normalized }
 }
 
@@ -1239,7 +1270,11 @@ private class SearchIndex private constructor(
                 read.getOrPut(raw) {
                     val field = normalizeSearchText(raw).takeIf { it.isNotEmpty() }
                     val spaced = spacedSearchText(raw, field)
-                    Read(field, field?.let(::searchTokens).orEmpty(), spaced, spaced?.let(::searchTokens).orEmpty())
+                    // The words of the spaced reading leave the spoken "and" out: it is found as part of the
+                    // phrase ("simon and garfunkel"), and as a word of its own it made every name with an
+                    // ampersand a match for a query that only begins "an…".
+                    val words = spacedSearchText(raw, field, spoken = false)
+                    Read(field, field?.let(::searchTokens).orEmpty(), spaced, words?.let(::searchTokens).orEmpty())
                 }
             }
             val documents = songs.mapIndexed { index, track ->
