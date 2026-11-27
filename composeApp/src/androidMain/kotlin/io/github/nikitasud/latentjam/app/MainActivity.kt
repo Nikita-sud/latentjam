@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
         applyStoredWindowTheme()
         // Every launch intent is consumed once: a recreation or a relaunch from recents replays the
         // stored copy, which must not open a file or playlist again or undo a later Pause or "Not now".
+        dropUnreadableExtras(intent)
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         // SavedStateHandle already owns any unfinished request after recreation. Re-reading the
         // launch intent here would replay an already consumed file after a locale/rotation change.
@@ -153,12 +154,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        dropUnreadableExtras(intent)
         setIntent(intent)
         reopenAudioGateIfAsked(intent)
         externalAudioOpener.submit(intent.action, intent.dataString, intent.resolveType(contentResolver))
         consumeContinueAnalysis(intent)
         consumePlaylistShortcut(intent)
         takePlayRequest(intent)
+    }
+
+    /**
+     * This activity is the launcher's and any app may start it with extras of its own. Before Android 13 a Bundle is
+     * unparcelled whole at its first read, and a value of a class this app does not have throws there: one such
+     * start ended the process, and the music with it. Extras that cannot be read are dropped, and the start is a
+     * plain one.
+     */
+    private fun dropUnreadableExtras(intent: Intent?) {
+        try {
+            intent?.hasExtra(EXTRA_REQUEST_AUDIO_ACCESS)
+        } catch (_: RuntimeException) {
+            intent?.replaceExtras(Bundle())
+        }
     }
 
     /** The analysis notice's Continue: persisted at once, then the pass is started from the app. */
