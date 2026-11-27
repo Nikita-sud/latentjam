@@ -222,8 +222,8 @@ public object EmbeddedLyrics {
      */
     private val TIMESTAMP = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:,](\d{1,3}))?\]""")
 
-    /** Enhanced-LRC word timing inside a line. */
-    private val INLINE_STAMP = Regex("""<\d{1,3}:\d{1,2}(?:[.:,]\d{1,3})?>""")
+    /** Enhanced-LRC word timing inside a line, with hours too (`<01:02:03.45>`), as [HOUR_STAMP] reads the line's. */
+    private val INLINE_STAMP = Regex("""<\d{1,3}:\d{1,2}(?:[.:,]\d{1,3}){0,2}>""")
 
     /** A whole-line ID tag: `[ar:…]`, `[ti:…]`, `[by:@LosslessRobot]`, `[offset:+500]`. */
     private val ID_TAG = Regex("""^\[([A-Za-z#][A-Za-z0-9_#]*):([^\]]*)\]$""")
