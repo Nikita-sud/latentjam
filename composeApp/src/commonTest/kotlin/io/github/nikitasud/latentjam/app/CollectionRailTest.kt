@@ -145,6 +145,16 @@ internal class CollectionRailTest {
     }
 
     @Test
+    fun aFolderTreePageKeepsItsPathWhenItsTracksAreCountedAgain() {
+        // "Music/Rock • 12 tracks" became "11 tracks" when one of its tracks was hidden: the path line was lost.
+        assertEquals("Music/Rock • 11 tracks", recountedFolderSubtitle("Music/Rock • 12 tracks", "11 tracks"))
+        // The card's root has no path, and a path may hold the separator itself.
+        assertEquals("11 tracks", recountedFolderSubtitle("12 tracks", "11 tracks"))
+        assertEquals("A • B • 1 track", recountedFolderSubtitle("A • B • 2 tracks", "1 track"))
+        assertEquals("1 track", recountedFolderSubtitle(null, "1 track"))
+    }
+
+    @Test
     fun aFolderPageListsItsTracksInFolderOrder() {
         fun numbered(id: String, title: String, number: Int) =
             TrackDescriptor(id = TrackId(id), title = title, trackNumber = number)

@@ -473,7 +473,7 @@ internal fun selectedInOrder(
 /**
  * A page that lost tracks, with its subtitle counting again. An album's subtitle is its artist and stays: its header
  * counts the tracks itself, and used to read "9 tracks • 2019 • 9 tracks". An artist's keeps its albums beside the
- * tracks. Every other page's subtitle is the track count.
+ * tracks. A folder page of the tree keeps its path. Every other page's subtitle is the track count.
  */
 internal suspend fun CollectionSelection.recounted(): CollectionSelection = when {
     routeId.startsWith("album:") -> this
@@ -484,7 +484,16 @@ internal suspend fun CollectionSelection.recounted(): CollectionSelection = when
                 getPluralString(Res.plurals.count_albums, albums, albums),
         )
     }
+    // A folder of the tree, and a folder's own tracks: the path stands before the count and nothing else shows it.
+    routeId.startsWith(FOLDER_TREE_ROUTE_PREFIX) || routeId.startsWith(FOLDER_TRACKS_ROUTE_PREFIX) ->
+        copy(subtitle = recountedFolderSubtitle(subtitle, trackCountLabel(tracks.size)))
     else -> copy(subtitle = trackCountLabel(tracks.size))
+}
+
+/** "Music/Rock • 12 tracks" with the count written again as [count]; a subtitle with no path is the count alone. */
+internal fun recountedFolderSubtitle(subtitle: String?, count: String): String {
+    val path = subtitle.orEmpty().substringBeforeLast(SUBTITLE_SEPARATOR, missingDelimiterValue = "")
+    return if (path.isEmpty()) count else path + SUBTITLE_SEPARATOR + count
 }
 
 /**
