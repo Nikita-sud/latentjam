@@ -151,6 +151,15 @@ internal class LibraryCatalogAlbumOrderTest {
     }
 
     @Test
+    fun unnumberedAlbumTracksCountTheNumbersInTheirTitles() {
+        // No track numbers in the tags, the numbers in the titles: "Chapter 10" came before "Chapter 2".
+        val tracks = listOf(10, 2, 1, 11).map { track("$it", "Chapter $it", album = "Book") }
+        val expected = listOf("Chapter 1", "Chapter 2", "Chapter 10", "Chapter 11")
+        assertContentEquals(expected, LibraryCatalog.build(tracks).albums.single().tracks.map { it.title })
+        assertContentEquals(expected, LibraryCatalog.inAlbumOrder(tracks).map { it.title })
+    }
+
+    @Test
     fun unnumberedAlbumTracksUseTheSameTitleOrderAsTheAlphabetRail() {
         val tracks = listOf(
             track("1", "The Beginning", album = "Record"),

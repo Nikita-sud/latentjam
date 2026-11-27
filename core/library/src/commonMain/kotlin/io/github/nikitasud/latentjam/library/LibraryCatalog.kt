@@ -259,8 +259,11 @@ public data class LibraryCatalog(
             val title: String,
         )
 
+        // Titles in natural order, as file names are in a folder: an album nobody numbered, whose titles carry
+        // the numbers ("Chapter 2", "Chapter 10"), listed and played 1, 10, 11, 2.
         private val ALBUM_PLACE_ORDER: Comparator<AlbumPlace> =
-            compareBy({ it.unnumbered }, { it.disc }, { it.number }, { it.title })
+            compareBy<AlbumPlace>({ it.unnumbered }, { it.disc }, { it.number })
+                .then { left, right -> compareNatural(left.title, right.title) }
 
         /** Sorts by a key computed once per element instead of once per comparison. */
         private inline fun <T> List<T>.sortedByKey(key: (T) -> String): List<T> =
