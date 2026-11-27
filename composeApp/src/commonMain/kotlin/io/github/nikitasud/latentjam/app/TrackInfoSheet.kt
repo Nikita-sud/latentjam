@@ -138,9 +138,13 @@ private fun TrackInfoSheetContent(
 
     val scope = rememberCoroutineScope()
     val access = rememberTagWriteAccess()
-    // Read only once editing starts: the info view never opens the file for tags it does not show.
-    var read by remember(track.id, track.sourceRevision) { mutableStateOf<TagFileRead?>(null) }
-    LaunchedEffect(editing, track.id, track.sourceRevision) {
+    val pending = access?.coordinator?.pendingRecovery?.collectAsState()?.value.orEmpty()
+    val interrupted = access?.keyOf(track)?.let { key -> pending.any { it.target == key } } == true
+    // Read only once editing starts: the info view never opens the file for tags it does not show. Read again
+    // when an interrupted save of this file is finished from inside the editor: the fields were the file as it
+    // stood before the recovery, and nothing else rescans while the editor is open.
+    var read by remember(track.id, track.sourceRevision, interrupted) { mutableStateOf<TagFileRead?>(null) }
+    LaunchedEffect(editing, track.id, track.sourceRevision, interrupted) {
         if (editing && read == null) read = readTagFile(track)
     }
     val snapshot = (read as? TagFileRead.Ready)?.snapshot
@@ -163,8 +167,6 @@ private fun TrackInfoSheetContent(
         baseline = now
     }
     var failure by remember(track.id) { mutableStateOf<TagProblem?>(null) }
-    val pending = access?.coordinator?.pendingRecovery?.collectAsState()?.value.orEmpty()
-    val interrupted = access?.keyOf(track)?.let { key -> pending.any { it.target == key } } == true
 
     // On the app's scope: the sheet's own is cancelled as it leaves, which would keep the file.
     fun forgetPickedCover() {
