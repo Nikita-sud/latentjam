@@ -142,7 +142,9 @@ internal class ResumeStart(val index: Int, val positionMs: Long)
  * saved row is not among them, with one exception. A saved track that is gone for good (the scan can vouch for
  * itself, [authoritative], and the library does not have it at all, not [trackKnown]) took the whole queue with
  * it: the player was empty at every launch until another queue was started. The rest of the queue starts on the
- * row that followed it, from the beginning, or on the last row when none followed.
+ * row that followed it, from the beginning, or on the last row when none followed. A track the library has but
+ * does not show now (hidden, its folder switched off, its file being repaired after an interrupted save) is
+ * [trackKnown]: its queue is not touched, and comes back with it.
  */
 internal fun resumeStart(
     saved: ResumePlayback,

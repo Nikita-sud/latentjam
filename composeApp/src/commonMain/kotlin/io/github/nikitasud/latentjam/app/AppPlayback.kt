@@ -58,7 +58,12 @@ internal fun PlaybackRestoreEffect(
             if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) {
                 return@LaunchedEffect
             }
-            restoreSavedQueue(playback, saved, loaded, authoritative, playlistsState)
+            restoreSavedQueue(
+                playback, saved, loaded, authoritative, playlistsState,
+                // The list on screen leaves out more than deleted files: a file whose save is being repaired, a
+                // hidden track, a folder switched off. The library still knows those.
+                onDevice = { id -> library.allKnownTracks().any { it.id.value == id } },
+            )
         } catch (cancelled: CancellationException) {
             // The library is published again a moment after a launch that found new or retagged files (their
             // genres are read and the list goes out richer), and that restarts this effect: the restore was
@@ -162,6 +167,12 @@ private suspend fun restoreSavedQueue(
      * writer ends it once the player has the new queue. The mode is the player's own already and is not set again.
      */
     stillWanted: (() -> Boolean)? = null,
+    /**
+     * Whether the device still has the track of this id though [loaded] does not show it. Asked only when the
+     * saved track is not in [loaded]; a track that is only out of sight is not gone, and its queue waits for it
+     * ([resumeStart]). The default says it is there, which keeps the queue as it is stored.
+     */
+    onDevice: suspend (String) -> Boolean = { true },
 ) {
     val assignHold = stillWanted == null
     // The mode is the more important half — restore it even when the track is gone
@@ -179,7 +190,8 @@ private suspend fun restoreSavedQueue(
         byId[id]?.let { persistedIndex to it }
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
-    val start = resumeStart(saved, resolvedSavedQueue, authoritative, trackKnown = saved.trackId in byId)
+    val trackKnown = saved.trackId in byId || onDevice(saved.trackId)
+    val start = resumeStart(saved, resolvedSavedQueue, authoritative, trackKnown)
     val savedQueueIndex = start?.index ?: -1
     // Oversized sources are omitted from frequently-written preferences. Tracks rebuild
     // from the library; a stable playlist id rebuilds current membership. A deleted

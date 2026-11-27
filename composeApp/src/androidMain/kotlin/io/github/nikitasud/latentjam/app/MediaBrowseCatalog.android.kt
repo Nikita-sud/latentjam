@@ -173,7 +173,10 @@ private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
         byId[id]?.let { persistedIndex to it }
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
-    val start = resumeStart(saved, resolvedSavedQueue, authoritative = scan.complete, trackKnown = saved.trackId in byId)
+    // Known also when it is only out of sight (hidden, its folder switched off): gone is a file the scan does not have.
+    val trackKnown = saved.trackId in byId || scan.tracks.any { it.id.value == saved.trackId } ||
+        AppGraph.library.hiddenTrackIds().any { it.value == saved.trackId }
+    val start = resumeStart(saved, resolvedSavedQueue, authoritative = scan.complete, trackKnown = trackKnown)
     val savedQueueIndex = start?.index ?: -1
 
     if (savedQueueIndex >= 0) {
