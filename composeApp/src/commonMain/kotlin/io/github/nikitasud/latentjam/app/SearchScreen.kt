@@ -516,7 +516,7 @@ internal fun SearchScreen(
                     SearchContentMode.Loading -> SearchLoading()
 
                     SearchContentMode.NoMatches ->
-                        CenteredHint(stringResource(Res.string.search_no_matches, bidiWrap(shown.query)))
+                        CenteredHint(stringResource(Res.string.search_no_matches, bidiWrap(shown.query)), announce = true)
 
                     SearchContentMode.Results -> LazyColumn(
                         state = resultsListState,
@@ -744,15 +744,16 @@ private fun RecentSearchList(
 }
 
 @Composable
-private fun CenteredHint(text: String) {
+private fun CenteredHint(text: String, announce: Boolean = false) {
     Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            // "No matches" follows what is typed, and was only seen.
-            modifier = Modifier.announced(),
+            // "No matches" follows what is typed, and was only seen. The blank page's count of songs is not spoken
+            // each time a scan changes it.
+            modifier = if (announce) Modifier.announced() else Modifier,
         )
     }
 }
