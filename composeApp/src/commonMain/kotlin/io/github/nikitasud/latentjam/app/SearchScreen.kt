@@ -843,7 +843,7 @@ private fun hybridSearch(
                 .sortedWith(
                     compareByDescending<TrackDescriptor> { track ->
                         val stat = stats[track.id]
-                        SearchAffinity.affinity(stat?.plays ?: 0, stat?.lastPlayedAtMs ?: 0L, nowMs)
+                        SearchAffinity.affinity(stat?.listens ?: 0, stat?.lastListenedAtMs ?: 0L, nowMs)
                     }.thenBy { it.title.orEmpty().lowercase() },
                 )
                 .toList()
@@ -974,7 +974,8 @@ private fun lexicalRanking(
             RankedTrack(
                 track = document.track,
                 rank = rank,
-                affinity = SearchAffinity.affinity(stat?.plays ?: 0, stat?.lastPlayedAtMs ?: 0L, nowMs),
+                // By listens, not starts: a track skipped five times this week climbed above one heard through.
+                affinity = SearchAffinity.affinity(stat?.listens ?: 0, stat?.lastListenedAtMs ?: 0L, nowMs),
                 nameKey = document.fields.firstOrNull { it != null } ?: "",
                 libraryOrder = document.libraryOrder,
             )

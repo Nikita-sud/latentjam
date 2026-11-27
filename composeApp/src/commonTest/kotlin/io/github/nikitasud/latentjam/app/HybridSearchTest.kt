@@ -508,6 +508,22 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a track started and skipped does not climb above one that was heard`() {
+        val skipped = track("s", "Love Song", "A")
+        val heard = track("h", "Love Story", "B")
+        val now = 1_800_000_000_000L
+        val stats = mapOf(
+            // Five starts this week, every one skipped.
+            skipped.id to TrackStats(plays = 5, completions = 0, skips = 5, totalPlayedMs = 10_000, lastPlayedAtMs = now - 1_000, listens = 0, lastListenedAtMs = 0),
+            heard.id to TrackStats(plays = 2, completions = 2, skips = 0, totalPlayedMs = 400_000, lastPlayedAtMs = now - 86_400_000, listens = 2, lastListenedAtMs = now - 86_400_000),
+        )
+        assertEquals(
+            listOf(heard.id, skipped.id),
+            hybridSearch(listOf(skipped, heard), "love", emptyList(), stats = stats, nowMs = now).map { it.id },
+        )
+    }
+
+    @Test
     fun `a name joined by a hyphen a slash or an underscore is found typed with a space`() {
         val antiHero = track("a", "Anti-Hero", "Taylor Swift")
         val cream = track("w", "C.R.E.A.M.", "Wu-Tang Clan")
