@@ -1076,18 +1076,21 @@ internal class IosPlaybackController(
         pendingAdvance.invalidate()
         if (queue.isEmpty()) return@withContext
         // Decided at the press, as on Android: the change runs after its fade-out, and a press in the last moments
-        // before "restart instead" took hold was carried over that line by the fade and restarted the track.
-        val pressedAtMs = positionMs()
-        val restarts = previousPlaybackQueueIndex(queue.size, queueIndex, pressedAtMs, repeat) == queueIndex
+        // before "restart instead" took hold was carried over that line by the fade and restarted the track. Only
+        // for the first change of a batch: behind a Next or a pick still fading, the track this press will meet is
+        // not the one sounding now, and its place is read when the change runs.
+        val now = positionMs()
+        val restarts = previousPlaybackQueueIndex(queue.size, queueIndex, now, repeat) == queueIndex
+        val pressedAtMs = now.takeUnless { changeFades.pending }
         runChange(if (restarts) ManualChange.SEEK else ManualChange.TRACK) { skipToPrevious(pressedAtMs) }
     }
 
-    private fun skipToPrevious(pressedAtMs: Long) {
+    private fun skipToPrevious(pressedAtMs: Long?) {
         if (queue.isEmpty()) return
         val previousIndex = queueIndex
         val previousPositionMs = positionMs()
         val wasPlaying = playing
-        val targetIndex = previousPlaybackQueueIndex(queue.size, queueIndex, pressedAtMs, repeat)
+        val targetIndex = previousPlaybackQueueIndex(queue.size, queueIndex, pressedAtMs ?: previousPositionMs, repeat)
         if (targetIndex < 0) return
         // Player-standard: restart the track unless you are already at its start.
         if (targetIndex == previousIndex) {
