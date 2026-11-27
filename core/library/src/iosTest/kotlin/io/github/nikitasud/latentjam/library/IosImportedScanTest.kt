@@ -82,4 +82,19 @@ class IosImportedScanTest {
 
         assertSame(first, library.scan(root).single())
     }
+
+    @Test
+    fun aFileTheFilesAppMovedToItsTrashIsNotASong() = withDocuments { root ->
+        val bytes = wave(seconds = 31)
+        write("$root/Album/Kept.wav", bytes)
+        // "Recently Deleted" of the Files app is a hidden folder inside the app's own Documents.
+        assertTrue(manager.createDirectoryAtPath("$root/.Trash", true, null, null))
+        write("$root/.Trash/Deleted.wav", bytes)
+        assertTrue(manager.createDirectoryAtPath("$root/Album/.hidden", true, null, null))
+        write("$root/Album/.hidden/Inside.wav", bytes)
+
+        val tracks = IosMusicLibrary().scan(root)
+
+        assertEquals(listOf("Album/Kept.wav"), tracks.map { it.id.value })
+    }
 }

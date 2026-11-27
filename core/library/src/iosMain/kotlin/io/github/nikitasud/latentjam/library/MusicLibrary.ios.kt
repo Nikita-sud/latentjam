@@ -510,7 +510,10 @@ internal class IosMusicLibrary(
             // AppleDouble sidecars ("._Track.mp3") appear whenever a file is copied
             // across a non-native filesystem. They carry the extension but none of
             // the audio, so they would otherwise show up as unplayable rows.
-            if (relativePath.substringAfterLast('/').startsWith(".")) continue
+            // A hidden folder is not the listener's either. The Files app keeps what was deleted in ".Trash" inside
+            // this very folder for thirty days: a deleted song stayed in the library from there, under a new id, with
+            // its history, heart and playlist rows left on the old one.
+            if (relativePath.split('/').any { it.startsWith(".") }) continue
 
             val absolutePath = IosPaths.child(documents, relativePath)
             val attributes = manager.attributesOfItemAtPath(absolutePath, null)
