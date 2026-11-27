@@ -147,7 +147,7 @@ public class TagRecovery(
     }
 
     /** §5.3 steps 5–7 and their recovery: finish forward from the staged copy, else put the backup back. */
-    internal fun finishCopyOver(record: JournalRecord, target: TargetFile): Outcome = try {
+    internal fun finishCopyOver(record: JournalRecord, target: TargetFile, ownCopy: Boolean = false): Outcome = try {
         target.force() // What is read next must be what storage holds (see the class notes).
         when {
             matches(target, record.finalLength, record.stagedCrc) -> close(record, JournalState.DONE, Outcome.COMPLETED)
@@ -158,7 +158,8 @@ public class TagRecovery(
             // was writing: its key names another file now (a media database rebuilt, its numbers given out again)
             // or another app has written it whole. Nothing is copied over it, and what the interrupted file can be
             // repaired from stays in the store: the save shows as one that could not be finished.
-            record.state == JournalState.REPLACING && notLeftByThisCopy(record, target) -> Outcome.STUCK
+            // ([ownCopy]: the writer itself, about to copy over the file it has just read; there is nothing to ask.)
+            record.state == JournalState.REPLACING && !ownCopy && notLeftByThisCopy(record, target) -> Outcome.STUCK
             copyVerified(record.stagedName, record.finalLength, record.stagedCrc, record, target) ->
                 close(record, JournalState.DONE, Outcome.COMPLETED)
             matches(target, record.originalLength, record.originalCrc) ->
@@ -221,9 +222,13 @@ public class TagRecovery(
 
     /**
      * Whether [target] cannot be what a copy-over of this save (forward from the staged copy, or back from the
-     * backup) left behind, cut off anywhere: some byte of it is neither the staged copy's nor the original's at that
-     * place, nor a zero a file system leaves where a write was lost. Judged only while both store files are what the
-     * record says; with one of them damaged or gone there is nothing to compare with, and the answer is no.
+     * backup) left behind, cut off anywhere. Where all three files have bytes, each of the target's is the staged
+     * copy's or the original's at that place, or a zero a file system leaves where a write was lost; another song
+     * agrees with them almost nowhere. Judged leniently, by the share of bytes that fit neither ([FOREIGN_SHARE]),
+     * and only over that common part: past the original's end a file system may leave whatever lay in the blocks
+     * it added, and a torn copy of ours that was taken for a stranger could never be finished. Judged only while
+     * both store files are what the record says; with one damaged or gone there is nothing to compare with, and
+     * the answer is no.
      */
     private fun notLeftByThisCopy(record: JournalRecord, target: RandomAccessSource): Boolean {
         val staged = directory.open(record.stagedName) ?: return false
@@ -232,32 +237,25 @@ public class TagRecovery(
             backup.use {
                 if (!matches(staged, record.finalLength, record.stagedCrc)) return@use false
                 if (!matches(backup, record.originalLength, record.originalCrc)) return@use false
-                if (target.length > maxOf(staged.length, backup.length)) return@use true
+                val common = minOf(target.length, staged.length, backup.length)
+                val allowed = common / FOREIGN_SHARE
+                var unexplained = 0L
                 var position = 0L
-                while (position < target.length) {
-                    val count = minOf(WritePlans.COPY_CHUNK.toLong(), target.length - position).toInt()
+                while (position < common) {
+                    val count = minOf(WritePlans.COPY_CHUNK.toLong(), common - position).toInt()
                     val bytes = target.read(position, count) ?: return@use false
-                    val fromStaged = partAt(staged, position, count)
-                    val fromBackup = partAt(backup, position, count)
+                    val fromStaged = staged.read(position, count) ?: return@use false
+                    val fromBackup = backup.read(position, count) ?: return@use false
                     for (i in 0 until count) {
                         val byte = bytes[i]
-                        if (byte == 0.toByte()) continue
-                        if (i < fromStaged.size && fromStaged[i] == byte) continue
-                        if (i < fromBackup.size && fromBackup[i] == byte) continue
-                        return@use true
+                        if (byte != 0.toByte() && byte != fromStaged[i] && byte != fromBackup[i]) unexplained++
                     }
+                    if (unexplained > allowed) return@use true
                     position += count
                 }
                 false
             }
         }
-    }
-
-    /** Up to [count] bytes of [source] at [offset]: fewer, or none, past its end. */
-    private fun partAt(source: RandomAccessSource, offset: Long, count: Int): ByteArray {
-        val available = minOf(count.toLong(), source.length - offset).toInt()
-        if (available <= 0) return ByteArray(0)
-        return source.read(offset, available) ?: throw IllegalStateException("store file could not be read")
     }
 
     /** Copies store file [name] over [target] if it still is what the record says, and checks the result. */
@@ -273,3 +271,6 @@ public class TagRecovery(
         false
     }
 }
+
+/** One byte in this many may fit neither of a save's own files before the file is taken for another one. */
+private const val FOREIGN_SHARE = 16L
