@@ -162,6 +162,9 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
+import androidx.compose.ui.text.style.TextAlign
+import io.github.nikitasud.latentjam.app.generated.resources.permission_audio_rationale
+import io.github.nikitasud.latentjam.app.generated.resources.permission_grant
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.layout.layout
@@ -172,11 +175,28 @@ internal fun EmptyLibraryPage(
     canImportAudio: Boolean,
     onImportAudio: () -> Unit,
 ) {
+    val permissions = remember { AppGraph.permissions }
+    val access by permissions.audioLibraryStatus.collectAsState()
     Column(
         modifier = Modifier.fillMaxSize().padding(contentPadding),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (emptyLibraryOffersAccess(permissions.canRequestAudioAccess, access)) {
+            // Not "no music found": nothing was looked at. The way to grant access, which "Not now" took away.
+            Text(
+                text = stringResource(Res.string.permission_audio_rationale),
+                modifier = Modifier.padding(horizontal = 32.dp),
+                textAlign = TextAlign.Center,
+            )
+            Button(
+                onClick = permissions::requestAudioAccess,
+                modifier = Modifier.padding(top = 20.dp),
+            ) {
+                Text(stringResource(Res.string.permission_grant))
+            }
+            return@Column
+        }
         Text(stringResource(Res.string.library_empty))
         if (canImportAudio) {
             Text(

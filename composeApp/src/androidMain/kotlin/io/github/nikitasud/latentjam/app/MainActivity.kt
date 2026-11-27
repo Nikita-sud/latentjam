@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
             AUDIO_GATE_PREFERENCES,
             Context.MODE_PRIVATE,
         ).getBoolean(KEY_AUDIO_GATE_DISMISSED, false)
+        forgetGateDismissalOnceGranted()
         // A recreation keeps the launch intent: asking again would undo a later "Not now".
         if (savedInstanceState == null && !fromHistory) reopenAudioGateIfAsked(intent)
         // Access granted in the system settings while widgets were drawn without it: give them their controls back
@@ -253,6 +254,7 @@ class MainActivity : ComponentActivity() {
         audioPermissionGranted = hasAudioPermission()
         // Widgets drawn without access send their controls to this activity; give them back.
         if (audioPermissionGranted && !wasGranted) refreshPlaybackWidgets(this)
+        forgetGateDismissalOnceGranted()
         AppGraph.permissions.refresh()
         externalAudioOpener.setActive(true)
         // On screen the app may start the playback service in the foreground, which Android 14
@@ -277,6 +279,15 @@ class MainActivity : ComponentActivity() {
         } else {
             setAudioGateDismissed(false)
         }
+    }
+
+    /**
+     * "Not now" is an answer to one request. Once access has been granted (in the system's settings, since the
+     * first page was skipped), it is forgotten: when the grant is lost again, revoked or reset by the system for an
+     * app left unused, the next launch asks, where it used to open on an empty library with nothing said.
+     */
+    private fun forgetGateDismissalOnceGranted() {
+        if (audioPermissionGranted && audioPermissionGateDismissed) setAudioGateDismissed(false)
     }
 
     private fun setAudioGateDismissed(dismissed: Boolean) {

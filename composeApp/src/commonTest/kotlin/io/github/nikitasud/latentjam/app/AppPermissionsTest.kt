@@ -84,4 +84,14 @@ class AppPermissionsTest {
 
         assertFalse(ambiguous == confirmedEmpty)
     }
+
+    @Test
+    fun theEmptyLibraryOffersAccessWhereItCanBeAskedForAndIsMissing() {
+        assertEquals(true, emptyLibraryOffersAccess(canRequest = true, status = AppPermissionStatus.DENIED))
+        assertEquals(true, emptyLibraryOffersAccess(canRequest = true, status = AppPermissionStatus.NOT_DETERMINED))
+        // With access the library is simply empty; iOS has its own Import on that page.
+        assertEquals(false, emptyLibraryOffersAccess(canRequest = true, status = AppPermissionStatus.GRANTED))
+        assertEquals(false, emptyLibraryOffersAccess(canRequest = true, status = AppPermissionStatus.NOT_REQUIRED))
+        assertEquals(false, emptyLibraryOffersAccess(canRequest = false, status = AppPermissionStatus.DENIED))
+    }
 }
