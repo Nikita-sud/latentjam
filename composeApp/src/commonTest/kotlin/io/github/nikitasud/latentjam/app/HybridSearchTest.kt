@@ -508,7 +508,44 @@ class HybridSearchTest {
         // The artist is not in the query, so the song is found by its title alone and leads its own artist's others.
         val forever = track("f", "Wu Tang Forever", "Drake")
         val other = track("o", "Hold On", "Drake")
-        assertEquals(listOf(forever.id), hybridSearch(listOf(other, forever), "wu-tang forever", emptyList()).map { it.id })
+        // A song whose words hold the query follows the title; read as "names more than the title", it was dropped.
+        val results = hybridSearch(listOf(other, forever), "wu-tang forever", emptyList(), lyricMatches = setOf(other.id))
+        assertEquals(listOf(forever.id, other.id), results.map { it.id })
+    }
+
+    @Test
+    fun `a spoken and with a word of another field still finds the song`() {
+        val boxer = track("s", "The Boxer", "Simon & Garfunkel")
+        val bobby = track("j", "Me & Bobby McGee", "Janis Joplin")
+        val other = track("o", "Hello", "Adele")
+        val songs = listOf(other, boxer, bobby)
+        assertEquals(listOf(boxer.id), hybridSearch(songs, "simon and garfunkel the boxer", emptyList()).map { it.id })
+        assertEquals(listOf(bobby.id), hybridSearch(songs, "me and bobby mcgee janis joplin", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a hyphenated query with a word of another field finds a name written with a space`() {
+        val antiHero = track("h", "Anti Hero", "Taylor Swift")
+        val thunder = track("t", "Thunderstruck", "AC DC")
+        val takeOnMe = track("a", "Take On Me", "A Ha")
+        val decoy = track("d", "Hallelujah", "Alexandra Burke", album = "Take On Me Covers")
+        val songs = listOf(decoy, antiHero, thunder, takeOnMe)
+        assertEquals(listOf(antiHero.id), hybridSearch(songs, "anti-hero taylor", emptyList()).map { it.id })
+        assertEquals(listOf(thunder.id), hybridSearch(songs, "ac/dc thunderstruck", emptyList()).map { it.id })
+        assertEquals(listOf(takeOnMe.id), hybridSearch(songs, "a-ha take on me", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a hyphenated name being typed keeps its results`() {
+        val cream = track("w", "C.R.E.A.M.", "Wu Tang Clan")
+        val hard = track("b", "A Hard Day's Night", "The Beatles")
+        val takeOnMe = track("a", "Take On Me", "a-ha")
+        val songs = listOf(hard, cream, takeOnMe)
+        for (typed in listOf("wu-t", "wu-ta", "wu-tan", "wu-tang")) {
+            assertEquals(listOf(cream.id), hybridSearch(songs, typed, emptyList()).map { it.id }, typed)
+        }
+        // An unfinished last word is the weakest match there is: the name typed in full stays first.
+        assertEquals(listOf(takeOnMe.id, hard.id), hybridSearch(songs, "a-ha", emptyList()).map { it.id })
     }
 
     @Test

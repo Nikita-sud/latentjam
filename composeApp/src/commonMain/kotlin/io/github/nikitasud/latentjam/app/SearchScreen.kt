@@ -971,10 +971,13 @@ private fun lexicalRanking(
     checkCancelled: () -> Unit,
 ): List<RankedTrack> {
     val queryTokens = searchTokens(normalizedNeedle)
+    val spacedWords = spacedNeedle?.let(::searchTokens).orEmpty()
     return index.documents.mapIndexedNotNull { documentIndex, document ->
         if (documentIndex % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled()
         val joined = document.lexicalRank(normalizedNeedle, queryTokens)
-        val spaced = spacedNeedle?.let(document::phraseRank)
+        val spaced = spacedNeedle?.let { phrase ->
+            listOfNotNull(document.phraseRank(phrase), document.wholeWordsRank(spacedWords)).minOrNull()
+        }
         // The better of the two readings.
         (if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced)?.let { rank ->
             val stat = stats[document.track.id]
@@ -1069,7 +1072,10 @@ private fun SearchDocument.lexicalRank(
     // artist + title. Genre is excluded so an unrelated genre tag cannot identify a song.
     if (queryTokens.size > 1) {
         val identityTokens = fieldTokens.take(3).flatten() + spacedTokens.take(3).flatten()
-        if (queryTokens.all { query -> identityTokens.any { it.startsWith(query) } }) {
+        // A typed "and" stands for the ampersand of a name here too ("simon and garfunkel the boxer"): the word
+        // is in no field's words (see SearchIndex.build), only in the phrase a field is read as.
+        val spokenAnd = "and" in queryTokens && spacedFields.take(3).any { it != null && " $it ".contains(" and ") }
+        if (queryTokens.all { query -> (spokenAnd && query == "and") || identityTokens.any { it.startsWith(query) } }) {
             val titleTokens = fieldTokens[0]
             val spacedTitle = spacedTokens[0]
             val completeTitle = (titleTokens.isNotEmpty() && titleTokens.all { it in queryTokens }) ||
@@ -1093,27 +1099,61 @@ private fun SearchDocument.lexicalRank(
  * phrase as whole words: the field is it, starts with it, or has it inside. Only as a phrase. Read as loose words
  * the way a typed query is, "a-ha" was "a" and "ha", which every title with a word in "ha…" beside any word in
  * "a…" matched across its fields, and the band itself was pushed off the list.
+ *
+ * A phrase whose last word is still being typed ("wu-ta" on the way to "wu-tang") is found too, as the weakest
+ * match there is ([UNFINISHED_PHRASE_RANK]): the list must not empty between two keystrokes, and a name typed in
+ * full ("a-ha") stays above a title that only begins the same way ("A Hard Day's Night").
  */
 private fun SearchDocument.phraseRank(phrase: String): Int? {
     var best: Int? = null
+    var unfinished = false
     for (fieldIndex in fields.indices) {
-        val quality = listOfNotNull(fields[fieldIndex], spacedFields[fieldIndex]).mapNotNull { text ->
+        val readings = listOfNotNull(fields[fieldIndex], spacedFields[fieldIndex])
+        val quality = readings.mapNotNull { text ->
             when {
                 text == phrase -> 0
                 text.startsWith("$phrase ") -> 1
                 " $text ".contains(" $phrase ") -> 4
                 else -> null
             }
-        }.minOrNull() ?: continue
+        }.minOrNull()
+        if (quality == null) {
+            if (!unfinished) unfinished = readings.any { " $it".contains(" $phrase") }
+            continue
+        }
         val rank = FIELD_TIERS[fieldIndex] * QUALITY_SPAN + quality
         if (best == null || rank < best) best = rank
     }
-    return best
+    return best ?: UNFINISHED_PHRASE_RANK.takeIf { unfinished }
+}
+
+/**
+ * The rank of a query read with its hyphens and slashes as spaces whose words are spread over the title, the
+ * artist and the album, as [lexicalRank] lets a typed query be ("anti-hero taylor" for "Anti Hero" by Taylor
+ * Swift, "ac/dc thunderstruck" for "AC DC"). Each word must be a whole word of a field, not the start of one:
+ * that is what keeps the "a" and "ha" of "a-ha" from finding "Hallelujah" by Alexandra Burke.
+ */
+private fun SearchDocument.wholeWordsRank(words: List<String>): Int? {
+    if (words.size < 2) return null
+    fun held(word: String, field: Int) = word in fieldTokens[field] || word in spacedTokens[field]
+    if (!words.all { held(it, 0) || held(it, 1) || held(it, 2) }) return null
+    val title = fieldTokens[0]
+    val spacedTitle = spacedTokens[0]
+    val completeTitle = (title.isNotEmpty() && title.all { it in words }) ||
+        (spacedTitle.isNotEmpty() && spacedTitle.all { it in words })
+    return when {
+        completeTitle -> 0
+        words.any { held(it, 0) } -> 2
+        else -> QUALITY_SPAN + 2
+    }
 }
 
 /** Title first; artist and album share a tier ("or" in the spec is deliberate); genre last. */
 private val FIELD_TIERS = intArrayOf(0, 1, 1, 2)
 private const val QUALITY_SPAN = 5
+
+/** Below every other match: the last field tier's weakest quality. */
+private const val UNFINISHED_PHRASE_RANK = 2 * QUALITY_SPAN + 4
 
 /**
  * How well the query matches one field. The field is read both ways it can be typed: as the fold leaves it
@@ -1140,7 +1180,7 @@ private fun fieldQuality(
         return 3
     }
     // Inside the spaced reading only a query of several words is looked for: one word found there and not in the
-    // field itself can only be a piece of the "and" an ampersand is read as.
+    // field itself is nearly always a piece of the "and" an ampersand is read as.
     if (field.contains(normalizedNeedle) || (' ' in normalizedNeedle && spaced?.contains(normalizedNeedle) == true)) return 4
     return null
 }
