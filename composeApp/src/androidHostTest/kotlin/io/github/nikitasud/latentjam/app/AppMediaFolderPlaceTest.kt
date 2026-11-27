@@ -91,6 +91,21 @@ class AppMediaFolderPlaceTest {
     }
 
     @Test
+    fun `an unfinished track of an import the app did not survive is removed by the next one`() {
+        val first = place.begin("Talk.m4a")
+        write(first, byteArrayOf(1, 2, 3))
+        folder.mkdirs()
+        File(folder, "Other.m4a").writeBytes(byteArrayOf(9))
+        // The process ends here: neither publish nor discard.
+
+        val second = AppMediaFolderPlace(folder) { indexed += it }.begin("Walk.m4a")
+        write(second, byteArrayOf(4))
+        second.publish()
+
+        assertEquals(listOf("Other.m4a", "Walk.m4a"), names())
+    }
+
+    @Test
     fun `a folder that cannot be made takes no track`() {
         val blocked = File(root, "a-file").apply { writeBytes(byteArrayOf(1)) }
 

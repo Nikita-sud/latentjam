@@ -216,6 +216,19 @@ class VideoAudioCopyTest {
     }
 
     @Test
+    fun `what an import the app did not survive left staged is removed by the next one`() = runTest {
+        staging.mkdirs()
+        val leftover = File(staging, "video-audio-4711.m4a").apply { writeBytes(sound) }
+        val unrelated = File(staging, "cover-thumbs.bin").apply { writeBytes(sound) }
+
+        // Before anything else: a video that cannot be imported clears it as well.
+        assertEquals(VideoAudioImportOutcome.NO_AUDIO, importAudioOfVideo(FakeVideo(mimes = emptyList()), FakePlace(), staging))
+
+        assertEquals(false, leftover.exists())
+        assertEquals(true, unrelated.exists())
+    }
+
+    @Test
     fun `a library folder that cannot take a file fails the import`() = runTest {
         val place = object : ImportedAudioPlace {
             override fun begin(fileName: String): PendingAudio = throw IOException("no shared storage")

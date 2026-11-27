@@ -93,6 +93,9 @@ internal suspend fun importAudioOfVideo(
 ): VideoAudioImportOutcome {
     val context = currentCoroutineContext()
     val checkActive = { context.ensureActive() }
+    // One import runs at a time, so a staged file that is here now is of one the process did not survive.
+    stagingDirectory.listFiles { file -> file.name.startsWith(STAGED_PREFIX) && file.name.endsWith(STAGED_SUFFIX) }
+        ?.forEach { it.delete() }
     val index = try {
         when (val track = audioTrackToCopy(video.trackMimes())) {
             VideoAudioTrack.None -> return VideoAudioImportOutcome.NO_AUDIO
@@ -118,7 +121,7 @@ internal suspend fun importAudioOfVideo(
             TagEdits()
         }
         stagingDirectory.mkdirs()
-        val file = File.createTempFile("video-audio-", ".m4a", stagingDirectory).also { staged = it }
+        val file = File.createTempFile(STAGED_PREFIX, STAGED_SUFFIX, stagingDirectory).also { staged = it }
         video.copyTrack(index, file, checkActive)
         checkActive()
         if (file.length() <= 0L) throw IOException("the copy wrote no audio")
@@ -183,6 +186,8 @@ private class FileSource(private val file: RandomAccessFile) : RandomAccessSourc
 }
 
 private const val COPY_CHUNK_BYTES = 256 * 1024
+private const val STAGED_PREFIX = "video-audio-"
+private const val STAGED_SUFFIX = ".m4a"
 
 /**
  * The library's folder before Android 10, where an app writes its files itself: [folder] is a directory of the app's
@@ -203,6 +208,8 @@ internal class AppMediaFolderPlace(
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("the folder for imported tracks could not be made")
         }
+        // One import runs at a time, so an unfinished track that is here now is of one the process did not survive.
+        directory.listFiles { file -> file.name.endsWith(PARTIAL_SUFFIX) }?.forEach { it.delete() }
         val partial = File(directory, "$fileName.${java.util.UUID.randomUUID()}$PARTIAL_SUFFIX")
         return object : PendingAudio {
             override fun output(): OutputStream = java.io.FileOutputStream(partial)
