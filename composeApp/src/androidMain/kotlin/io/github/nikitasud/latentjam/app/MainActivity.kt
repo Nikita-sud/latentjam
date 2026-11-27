@@ -13,6 +13,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
@@ -93,6 +94,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The pages are laid out edge to edge, which Android 15 enforces by itself. Below it the window stayed between
+        // the platform theme's own bars: a grey status bar over the page, and with the app's light theme on a dark
+        // system a black one with dark icons, the clock and the battery unreadable.
+        enableEdgeToEdge()
         applyStoredWindowTheme()
         // Every launch intent is consumed once: a recreation or a relaunch from recents replays the
         // stored copy, which must not open a file or playlist again or undo a later Pause or "Not now".
