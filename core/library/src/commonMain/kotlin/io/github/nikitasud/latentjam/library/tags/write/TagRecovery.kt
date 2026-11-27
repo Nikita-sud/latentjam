@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.library.tags.write
 
 import io.github.nikitasud.latentjam.library.tags.RandomAccessSource
+import io.github.nikitasud.latentjam.library.tags.WritePlans
 
 /**
  * Finishes saves a crash interrupted (spec §5.4).
@@ -153,6 +154,11 @@ public class TagRecovery(
             // Not one byte of ours was written before REPLACING; a different file is someone else's.
             record.state == JournalState.REPLACE_PREPARED && !matches(target, record.originalLength, record.originalCrc) ->
                 close(record, JournalState.ABANDONED, Outcome.FOREIGN)
+            // Mid-replace the file is part new copy, part original. One that is neither is not the file this save
+            // was writing: its key names another file now (a media database rebuilt, its numbers given out again)
+            // or another app has written it whole. Nothing is copied over it, and what the interrupted file can be
+            // repaired from stays in the store: the save shows as one that could not be finished.
+            record.state == JournalState.REPLACING && notLeftByThisCopy(record, target) -> Outcome.STUCK
             copyVerified(record.stagedName, record.finalLength, record.stagedCrc, record, target) ->
                 close(record, JournalState.DONE, Outcome.COMPLETED)
             matches(target, record.originalLength, record.originalCrc) ->
@@ -212,6 +218,47 @@ public class TagRecovery(
 
     private fun storeFileMatches(name: String, length: Long, crc: Long): Boolean =
         directory.open(name)?.use { matches(it, length, crc) } ?: false
+
+    /**
+     * Whether [target] cannot be what a copy-over of this save (forward from the staged copy, or back from the
+     * backup) left behind, cut off anywhere: some byte of it is neither the staged copy's nor the original's at that
+     * place, nor a zero a file system leaves where a write was lost. Judged only while both store files are what the
+     * record says; with one of them damaged or gone there is nothing to compare with, and the answer is no.
+     */
+    private fun notLeftByThisCopy(record: JournalRecord, target: RandomAccessSource): Boolean {
+        val staged = directory.open(record.stagedName) ?: return false
+        return staged.use {
+            val backup = directory.open(record.backupName) ?: return@use false
+            backup.use {
+                if (!matches(staged, record.finalLength, record.stagedCrc)) return@use false
+                if (!matches(backup, record.originalLength, record.originalCrc)) return@use false
+                if (target.length > maxOf(staged.length, backup.length)) return@use true
+                var position = 0L
+                while (position < target.length) {
+                    val count = minOf(WritePlans.COPY_CHUNK.toLong(), target.length - position).toInt()
+                    val bytes = target.read(position, count) ?: return@use false
+                    val fromStaged = partAt(staged, position, count)
+                    val fromBackup = partAt(backup, position, count)
+                    for (i in 0 until count) {
+                        val byte = bytes[i]
+                        if (byte == 0.toByte()) continue
+                        if (i < fromStaged.size && fromStaged[i] == byte) continue
+                        if (i < fromBackup.size && fromBackup[i] == byte) continue
+                        return@use true
+                    }
+                    position += count
+                }
+                false
+            }
+        }
+    }
+
+    /** Up to [count] bytes of [source] at [offset]: fewer, or none, past its end. */
+    private fun partAt(source: RandomAccessSource, offset: Long, count: Int): ByteArray {
+        val available = minOf(count.toLong(), source.length - offset).toInt()
+        if (available <= 0) return ByteArray(0)
+        return source.read(offset, available) ?: throw IllegalStateException("store file could not be read")
+    }
 
     /** Copies store file [name] over [target] if it still is what the record says, and checks the result. */
     private fun copyVerified(name: String, length: Long, crc: Long, record: JournalRecord, target: TargetFile): Boolean = try {

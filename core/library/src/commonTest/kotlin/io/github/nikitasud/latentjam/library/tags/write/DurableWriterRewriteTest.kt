@@ -147,6 +147,23 @@ internal class DurableWriterRewriteTest {
     }
 
     @Test
+    fun aCopyOverIsNotFinishedOverAFileThatIsNotTheOneItWasWriting() {
+        val case = WriteFixtures.rewrites.first()
+        val files = setUp(case).apply { crashAtTrackWrite = 1 }
+        runCatching { writer(files, atomic = false).write(track, files.track(track), case.edits, null) }
+        files.powerLoss(keep = 100)
+        // The key names another song now: the media database was rebuilt and its numbers were given out again.
+        val other = WriteFixtures.rewrites[1].original
+        files.put(track, other)
+
+        assertEquals(listOf(TagRecovery.Outcome.STUCK), CrashHarness.recoverAll(files, atomic = false))
+
+        assertContentEquals(other, files.trackBytes(track))
+        // What the interrupted file can be repaired from stays, for the listener to decide.
+        assertTrue(files.storeNames().containsAll(setOf("w1.staged", "w1.backup")), "${files.storeNames()}")
+    }
+
+    @Test
     fun aFileChangedByAnotherAppBeforeTheReplaceIsLeftAlone() {
         for (atomic in listOf(false, true)) {
             val case = WriteFixtures.rewrites.first()
