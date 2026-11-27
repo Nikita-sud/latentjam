@@ -145,6 +145,22 @@ internal class CollectionRailTest {
     }
 
     @Test
+    fun aFolderPageListsItsTracksInFolderOrder() {
+        fun numbered(id: String, title: String, number: Int) =
+            TrackDescriptor(id = TrackId(id), title = title, trackNumber = number)
+        val album = listOf(numbered("1", "Come Together", 1), numbered("2", "Something", 2), numbered("3", "Because", 3))
+        // The folder as the catalog hands it over is in folder order already; the page sorted it A to Z again.
+        val page = folderPageTracks(album.reversed(), byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("1", "2", "3"), page.first.map { it.id.value })
+        assertEquals(CollectionRailMode.NONE, page.second)
+        // Loose files with no numbers come out by name, and keep the letter rail.
+        val loose = listOf(track("b", "Beta"), track("a", "Alpha"))
+        val loosePage = folderPageTracks(loose, byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("a", "b"), loosePage.first.map { it.id.value })
+        assertEquals(CollectionRailMode.TRACK_TITLES, loosePage.second)
+    }
+
+    @Test
     fun anArtistPageLeftWithOneNumberedAlbumGetsNoTitleRail() {
         fun numbered(id: String, title: String, number: Int) =
             TrackDescriptor(id = TrackId(id), title = title, artworkUri = "cover:$id", trackNumber = number)

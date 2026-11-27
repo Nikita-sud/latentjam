@@ -416,19 +416,31 @@ internal suspend fun GenreGroup.toSelection(): CollectionSelection {
     )
 }
 
+/**
+ * A folder page's tracks and its rail: the order the Folders tab shows and plays ([currentFolderTrackOrder]), which
+ * is folder order (disc, track number, file name) unless the tab sorts by a date. The page used to sort A to Z
+ * again, so an album folder opened from the flat list read and played "Because, Carry That Weight, Come Together"
+ * while the tree and "play folder" kept the album's order. The letter rail stays where that order is alphabetical.
+ */
+internal fun folderPageTracks(
+    tracks: List<TrackDescriptor>,
+    byDate: Boolean,
+    order: Comparator<TrackDescriptor>,
+): Pair<List<TrackDescriptor>, CollectionRailMode> {
+    val ordered = tracks.sortedWith(order)
+    return ordered to if (byDate) CollectionRailMode.NONE else trackRailModeFor(ordered)
+}
+
 internal suspend fun FolderGroup.toSelection(): CollectionSelection {
-    // A–Z, unless the Folders tab orders each folder's tracks by a date: then that order, without a letter rail.
     val byDate = currentFolderSortIsDate()
     val order = currentFolderTrackOrder()
-    val ordered = withContext(Dispatchers.Default) {
-        if (byDate) tracks.sortedWith(order) else SongSorting.sort(tracks, SongSort.TITLE, SongSortDirection.ASCENDING)
-    }
+    val (ordered, rail) = withContext(Dispatchers.Default) { folderPageTracks(tracks, byDate, order) }
     return CollectionSelection(
         title = name,
         subtitle = path + SUBTITLE_SEPARATOR + trackCountLabel(tracks.size),
         artworkUri = ordered.firstNotNullOfOrNull { it.artworkUri },
         tracks = ordered,
-        railMode = if (byDate) CollectionRailMode.NONE else CollectionRailMode.TRACK_TITLES,
+        railMode = rail,
         allowsTrackSelection = true,
         routeId = "folder:$path",
     )
