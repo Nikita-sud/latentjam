@@ -471,4 +471,27 @@ internal class SupersededTracksTest {
         kept.mover(failing).settle(authoritative = true)
         assertEquals(listOf("a", "original", "b"), kept.rows("Morning"))
     }
+
+    @Test
+    fun listensFollowAChainOfMovesToItsEnd() = runTest {
+        // One pass can name "original went, copy stands for it" and "copy went, second stands for it". One hop left
+        // the first track's listens with the copy, which is gone too.
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        listOf(listen("original", 1_000), listen("copy", 2_000), listen("second", 3_000), listen("a", 4_000))
+            .forEach { history.record(it) }
+
+        val moved = history.moveListens(
+            mapOf(TrackId("original") to TrackId("copy"), TrackId("copy") to TrackId("second")),
+        )
+
+        assertEquals(2, moved)
+        assertEquals(listOf("second", "second", "second", "a"), history.allEvents().map { it.trackId.value })
+        // Two tracks that name each other have no end: their listens stay where they are.
+        val loop = mapOf(TrackId("second") to TrackId("a"), TrackId("a") to TrackId("second"))
+        assertEquals(0, history.moveListens(loop))
+        assertEquals(listOf("second", "second", "second", "a"), history.allEvents().map { it.trackId.value })
+        // A track named as its own successor is an end like any other: what leads to it still moves there.
+        assertEquals(1, history.moveListens(mapOf(TrackId("a") to TrackId("b"), TrackId("b") to TrackId("b"))))
+        assertEquals(listOf("second", "second", "second", "b"), history.allEvents().map { it.trackId.value })
+    }
 }
