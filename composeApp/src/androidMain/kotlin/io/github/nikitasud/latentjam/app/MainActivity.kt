@@ -190,14 +190,17 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * This activity is the launcher's and any app may start it with extras of its own. Before Android 13 a Bundle is
-     * unparcelled whole at its first read, and a value of a class this app does not have throws there: one such
-     * start ended the process, and the music with it. Extras that cannot be read are dropped, and the start is a
-     * plain one.
+     * This activity is the launcher's and any app may start it with extras of its own. A value of a class this app
+     * does not have throws when it is read: before Android 13 at the first read of any extra, later when that value
+     * is asked for. One such start ended the process, and the music with it; a file manager that attaches a value
+     * of its own to "open with" is enough. Extras that cannot be read are dropped, and the start is a plain one.
      */
     private fun dropUnreadableExtras(intent: Intent?) {
         try {
-            intent?.hasExtra(EXTRA_REQUEST_AUDIO_ACCESS)
+            // Every value, not one key: from Android 13 a Bundle reads each value when it is asked for, and the
+            // saved-state handle of the file opener asks for all of them.
+            @Suppress("DEPRECATION")
+            intent?.extras?.let { extras -> for (key in extras.keySet()) extras.get(key) }
         } catch (_: RuntimeException) {
             intent?.replaceExtras(Bundle())
         }

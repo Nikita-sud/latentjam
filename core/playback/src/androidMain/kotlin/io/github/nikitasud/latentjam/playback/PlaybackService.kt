@@ -1387,6 +1387,9 @@ public class PlaybackService : MediaLibraryService() {
             // The service is exported, and the extras are whatever the sender put there: ones that cannot be read
             // (see [isAppController]) are dropped, here and for Media3, and the start is a plain one.
             val key = try {
+                // Every value: from Android 13 each is read when asked for, and Media3 asks for others than this one.
+                @Suppress("DEPRECATION")
+                intent.extras?.let { extras -> for (name in extras.keySet()) extras.get(name) }
                 mediaButtonKeyEvent(intent)
             } catch (_: RuntimeException) {
                 intent.replaceExtras(android.os.Bundle())
