@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -201,7 +202,8 @@ class MainActivity : ComponentActivity() {
             // saved-state handle of the file opener asks for all of them.
             @Suppress("DEPRECATION")
             intent?.extras?.let { extras -> for (key in extras.keySet()) extras.get(key) }
-        } catch (_: RuntimeException) {
+        } catch (_: Throwable) {
+            // An Error too: a parcel made to nest without end runs the stack out while it is read.
             intent?.replaceExtras(Bundle())
         }
     }
@@ -417,7 +419,9 @@ private fun AudioPermissionGate(
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
+                // Clear of the bars: the window is edge to edge, and in landscape the text ran under the
+                // navigation buttons at the side.
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

@@ -1373,13 +1373,14 @@ public class PlaybackService : MediaLibraryService() {
             contains(Player.EVENT_REPEAT_MODE_CHANGED) ||
             contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
 
-    @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33+.
+    /**
+     * The key of a media-button start. Read untyped and cast on every version: Media3 does the same with no handler
+     * of its own, and the typed getter of Android 13 answers null for a value of another class instead of throwing,
+     * which let such a start through to it.
+     */
+    @Suppress("DEPRECATION")
     private fun mediaButtonKeyEvent(intent: Intent): KeyEvent? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
-        } else {
-            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
-        }
+        intent.extras?.get(Intent.EXTRA_KEY_EVENT) as KeyEvent?
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
@@ -1391,7 +1392,8 @@ public class PlaybackService : MediaLibraryService() {
                 @Suppress("DEPRECATION")
                 intent.extras?.let { extras -> for (name in extras.keySet()) extras.get(name) }
                 mediaButtonKeyEvent(intent)
-            } catch (_: RuntimeException) {
+            } catch (_: Throwable) {
+                // An Error too: a parcel made to nest without end runs the stack out while it is read.
                 intent.replaceExtras(android.os.Bundle())
                 null
             }
