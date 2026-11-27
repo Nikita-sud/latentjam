@@ -158,6 +158,8 @@ internal object ListenBrainzExportReader {
             while (at + 4 <= extraLength) {
                 val id = bytes.le16(at)
                 val length = bytes.le16(at + 2)
+                // A field that says it runs past the extra data is not read: what lies there is the next header's.
+                if (at + 4 + length > extraLength) break
                 if (id == 0x0001) {
                     zip64 = true
                     var field = at + 4
