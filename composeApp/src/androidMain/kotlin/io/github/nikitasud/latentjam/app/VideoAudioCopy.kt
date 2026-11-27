@@ -91,6 +91,20 @@ internal fun audioTrackToCopy(tracks: List<ContainerTrack>): VideoAudioTrack {
 }
 
 /**
+ * Whether a copy whose last sample starts at [lastSampleUs] stopped before the end of a track its container declares
+ * [declaredUs] long (null where it declares none).
+ *
+ * The platform's reader reports the end of a track and a failure of what it reads from (a provider whose download
+ * broke off, a drive that was pulled) in the same way, so the declared length is what tells them apart. A whole track
+ * ends one frame before it, a quarter of a second at the longest frame AAC has; [COPY_END_SLACK_US] is several times
+ * that, for containers that count an encoder's lead-in or round their lengths, and far below any cut worth the name.
+ */
+internal fun copyEndedEarly(lastSampleUs: Long, declaredUs: Long?): Boolean =
+    declaredUs != null && declaredUs > 0 && declaredUs - lastSampleUs > COPY_END_SLACK_US
+
+private const val COPY_END_SLACK_US = 2_000_000L
+
+/**
  * Takes the sound of [video] into [place] as one `.m4a`, without decoding it.
  *
  * The track is first copied into a file of [stagingDirectory], which is private to the app: the platform's muxer

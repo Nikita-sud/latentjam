@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -172,6 +173,23 @@ class VideoAudioCopyTest {
 
         assertEquals(emptyList(), place.begun)
         assertNothingStaged()
+    }
+
+    @Test
+    fun `a copy that stopped well before the track's declared end did not reach it`() {
+        val minute = 60_000_000L
+        // The last sample starts one frame before the end: a few hundredths of a second, a quarter at the most.
+        assertFalse(copyEndedEarly(lastSampleUs = 40 * minute - 23_220, declaredUs = 40 * minute))
+        assertFalse(copyEndedEarly(lastSampleUs = 40 * minute - 256_000, declaredUs = 40 * minute))
+        // A reader that stopped ten minutes in, as it does when what it reads from fails under it.
+        assertTrue(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = 40 * minute))
+        assertTrue(copyEndedEarly(lastSampleUs = 40 * minute - 3_000_000, declaredUs = 40 * minute))
+        // Samples that run past what the container declared are a whole track.
+        assertFalse(copyEndedEarly(lastSampleUs = 41 * minute, declaredUs = 40 * minute))
+        // A container that declares no length, or none that means anything, is taken at its word.
+        assertFalse(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = null))
+        assertFalse(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = 0))
+        assertFalse(copyEndedEarly(lastSampleUs = 10 * minute, declaredUs = -1))
     }
 
     @Test

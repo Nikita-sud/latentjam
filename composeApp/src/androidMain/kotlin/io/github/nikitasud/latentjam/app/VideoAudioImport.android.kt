@@ -146,16 +146,17 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
         try {
             val track = muxer.addTrack(format)
             muxer.start()
-            val declared = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            val largestSample = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                 format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
             } else {
                 0
             }
-            val buffer = ByteBuffer.allocateDirect(maxOf(declared, SAMPLE_BUFFER_BYTES))
+            val buffer = ByteBuffer.allocateDirect(maxOf(largestSample, SAMPLE_BUFFER_BYTES))
             val info = MediaCodec.BufferInfo()
             // A container may date its first sample before zero (an edit list); the muxer takes no negative time.
             var shift = 0L
             var first = true
+            var last = 0L
             while (true) {
                 checkActive()
                 val size = source.readSampleData(buffer, 0)
@@ -176,9 +177,12 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
                 }
                 info.set(0, size, time + shift, flags)
                 muxer.writeSampleData(track, buffer, info)
+                last = time
                 source.advance()
             }
             if (first) throw IOException("the audio track has no samples")
+            val declared = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else null
+            if (copyEndedEarly(last, declared)) throw IOException("the track ended before its declared length")
             muxer.stop()
         } finally {
             try {
