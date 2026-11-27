@@ -255,9 +255,12 @@ internal fun importCoverImage(resolver: ContentResolver, uri: Uri, directory: Fi
         val size = resolver.openInputStream(uri)?.use { pngSize(it.readAtMost(PNG_HEAD_BYTES)) }
         if (size != null && keepsPickedPng(size.first, size.second, encodedSize)) {
             val png = resolver.openInputStream(uri)?.use { it.readAtMost(TAG_COVER_PNG_KEEP_BYTES.toInt()) }
-            if (png != null && keepsPickedPngBytes(png, encodedSize)) {
+            // Its picture as picked, without what the file says about the photo; one that cannot be walked takes
+            // the other path, and is encoded again like any larger image.
+            val clean = png?.takeIf { keepsPickedPngBytes(it, encodedSize) }?.let(::pngWithoutItsNotes)
+            if (clean != null) {
                 return storeCover(directory, "png") { output ->
-                    output.write(png)
+                    output.write(clean)
                     true
                 }
             }

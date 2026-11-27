@@ -93,9 +93,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        layOutEdgeToEdge()
         applyStoredWindowTheme()
         // Every launch intent is consumed once: a recreation or a relaunch from recents replays the
         // stored copy, which must not open a file or playlist again or undo a later Pause or "Not now".
+        dropUnreadableExtras(intent)
         val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         // SavedStateHandle already owns any unfinished request after recreation. Re-reading the
         // launch intent here would replay an already consumed file after a locale/rotation change.
@@ -153,12 +155,55 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        dropUnreadableExtras(intent)
         setIntent(intent)
         reopenAudioGateIfAsked(intent)
         externalAudioOpener.submit(intent.action, intent.dataString, intent.resolveType(contentResolver))
         consumeContinueAnalysis(intent)
         consumePlaylistShortcut(intent)
         takePlayRequest(intent)
+    }
+
+    /**
+     * The pages are laid out edge to edge, which Android 15 enforces by itself. Below it the window stayed between
+     * the platform theme's own bars: a grey status bar over the page, and with the app's light theme on a dark system
+     * a black one with dark icons, the clock and the battery unreadable.
+     *
+     * Not androidx's `enableEdgeToEdge()`. That also leaves a listener in the window which, at every configuration
+     * change (this activity handles rotation and the rest itself), sets the bar icons and the navigation scrim again
+     * from the SYSTEM's light or dark mode, over what [applyStoredWindowTheme] and the theme effect set from the
+     * app's own; and on Android 8 and 9 it paints the navigation bar near-white whatever the app's theme. Only the
+     * layout and the two bar colours are set here, once, and nothing where the system already does it.
+     */
+    @Suppress("DEPRECATION")
+    private fun layOutEdgeToEdge() {
+        if (Build.VERSION.SDK_INT >= EDGE_TO_EDGE_ENFORCED_SDK) return
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        // The navigation buttons can be tinted for a light page from Android 8 on. Below it they are always white,
+        // and stand on a dark veil.
+        window.navigationBarColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.graphics.Color.TRANSPARENT
+        } else {
+            LEGACY_NAVIGATION_VEIL
+        }
+    }
+
+    /**
+     * This activity is the launcher's and any app may start it with extras of its own. A value of a class this app
+     * does not have throws when it is read: before Android 13 at the first read of any extra, later when that value
+     * is asked for. One such start ended the process, and the music with it; a file manager that attaches a value
+     * of its own to "open with" is enough. Extras that cannot be read are dropped, and the start is a plain one.
+     */
+    private fun dropUnreadableExtras(intent: Intent?) {
+        try {
+            // Every value, not one key: from Android 13 a Bundle reads each value when it is asked for, and the
+            // saved-state handle of the file opener asks for all of them.
+            @Suppress("DEPRECATION")
+            intent?.extras?.let { extras -> for (key in extras.keySet()) extras.get(key) }
+        } catch (_: RuntimeException) {
+            intent?.replaceExtras(Bundle())
+        }
     }
 
     /** The analysis notice's Continue: persisted at once, then the pass is started from the app. */
@@ -366,6 +411,9 @@ private fun AudioPermissionGate(
         }
     }
 
+    // This page is always the light scheme. The window's bar icons were set for the stored theme: on a dark system
+    // they were white over it, the clock, the battery and the navigation buttons unreadable.
+    PlatformThemeEffect(darkTheme = false)
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -441,3 +489,9 @@ private const val KEY_LAST_REFUSAL_WAS_DISMISSAL = "last-refusal-was-dismissal"
 
 /** No one answers a dialog faster than this; an answer that fast was given without one. */
 private const val PERMISSION_DIALOG_SHOWN_MS = 300L
+
+/** Android 15: from here on the system lays every window out edge to edge by itself. */
+private const val EDGE_TO_EDGE_ENFORCED_SDK = 35
+
+/** What white navigation buttons stand on where they cannot be tinted (Android 7). */
+private const val LEGACY_NAVIGATION_VEIL = 0x801B1B1B.toInt()

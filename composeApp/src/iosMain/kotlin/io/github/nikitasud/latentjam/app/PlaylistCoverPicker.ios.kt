@@ -263,8 +263,13 @@ internal fun importCoverImage(
     if (keepSmallPng && bytes != null) {
         val size = readFileStart(sourcePath, PNG_HEAD_BYTES)?.toByteArray()?.let(::pngSize)
         if (size != null && keepsPickedPng(size.first, size.second, bytes.toLong())) {
-            val png = readFileStart(sourcePath, TAG_COVER_PNG_KEEP_BYTES.toInt())
-            if (png != null && keepsPickedPngBytes(png.toByteArray(), bytes.toLong())) {
+            // Its picture as picked, without what the file says about the photo; one that cannot be walked takes
+            // the other path, and is encoded again like any larger image.
+            val png = readFileStart(sourcePath, TAG_COVER_PNG_KEEP_BYTES.toInt())?.toByteArray()
+                ?.takeIf { keepsPickedPngBytes(it, bytes.toLong()) }
+                ?.let(::pngWithoutItsNotes)
+                ?.toNSData()
+            if (png != null) {
                 // Written, not copied: a copy would carry the photo's old modification date,
                 // and the tag-cover prune would then take the fresh pick for an abandoned one.
                 val reference = "${NSUUID().UUIDString.lowercase()}.png"

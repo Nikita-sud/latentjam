@@ -459,4 +459,25 @@ internal class DuplicateMergeActionTest {
         assertEquals(listOf("1"), history.allEvents().map { it.trackId.value })
         assertEquals(1, announced)
     }
+
+    @Test
+    fun notInSmartSetOnACopyThatWentFollowsTheSongToTheTrackThatWasKept() = kotlinx.coroutines.test.runTest {
+        val store = object : io.github.nikitasud.latentjam.history.SmartExclusionStore {
+            var lines = emptyList<String>()
+            override suspend fun read(): List<String> = lines
+            override suspend fun write(lines: List<String>) { this.lines = lines }
+        }
+        val exclusions = io.github.nikitasud.latentjam.history.SmartExclusions(store)
+        exclusions.excludeTrack(TrackId("mp3"))
+        exclusions.excludeTrack(TrackId("other"))
+
+        carrySmartExclusions(
+            exclusions,
+            merged = listOf(TrackId("mp3") to TrackId("flac"), TrackId("live") to TrackId("studio")),
+        )
+
+        // The listener excluded the song, not that file. A pair with no mark adds none; the copy keeps its own, for
+        // a copy that is shown again.
+        assertEquals(setOf(TrackId("mp3"), TrackId("other"), TrackId("flac")), exclusions.state.value.trackIds)
+    }
 }

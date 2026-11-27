@@ -249,6 +249,80 @@ class ListenBrainzFixesTest {
     }
 
     @Test
+    fun aListenThatFitsOnlyAMergedAwayCopyIsWrittenToTheTrackThatWasKept() = runTest {
+        // Two copies the duplicate finder joined though their titles differ; the listener kept the second.
+        val merged = TrackId("mp3")
+        val kept = TrackId("flac")
+        val copies = listOf(
+            track("mp3", "Band", "Song", durationMs = 200_000L),
+            track("flac", "Band", "Song (Album Version)", durationMs = 200_000L),
+        )
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        // Its earlier listens were moved to the kept copy by the merge.
+        history.record(
+            io.github.nikitasud.latentjam.history.ListenEvent(
+                kept, 1_700_000_000_000L, playedMs = 200_000L, trackDurationMs = 200_000L, completed = true, skipped = false,
+            ),
+        )
+        fun importer() = ListenBrainzImporter(
+            history, FakeLibrary(copies, hidden = setOf(merged)), now = { now },
+            mergedInto = { id -> if (id == merged) kept else id },
+        )
+        val export = listOf(
+            ListenBrainzTestExports.listen(1_700_000_000, "Band", "Song"),
+            ListenBrainzTestExports.listen(1_700_050_000, "Band", "Song"),
+        ).joinToString("\n").encodeToByteArray()
+
+        val report = importer().import(source = { ListenBrainzTestExports.input(export, chunk = 4096) })
+
+        // The row names the merged-away copy alone; no page shows that copy, and its listens live under the kept one.
+        assertEquals(1, report.imported)
+        assertEquals(1, report.alreadyPresent)
+        assertEquals(listOf(kept, kept), history.allEvents().map { it.trackId })
+        // The same file again adds nothing.
+        assertEquals(0, importer().import(source = { ListenBrainzTestExports.input(export, chunk = 4096) }).imported)
+    }
+
+    @Test
+    fun aListenAnEarlierBuildWroteUnderTheMergedAwayCopyIsNotAddedAgainUnderTheKeptTrack() = runTest {
+        val merged = TrackId("mp3")
+        val kept = TrackId("flac")
+        val copies = listOf(
+            track("mp3", "Band", "Song", durationMs = 200_000L),
+            track("flac", "Band", "Song (Album Version)", durationMs = 200_000L),
+        )
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        // An import made after the merge by a build that still wrote to the hidden copy.
+        history.record(
+            io.github.nikitasud.latentjam.history.ListenEvent(
+                merged, 1_700_050_000_000L, playedMs = 200_000L, trackDurationMs = 200_000L, completed = true, skipped = false,
+            ),
+        )
+        val export = ListenBrainzTestExports.listen(1_700_050_000, "Band", "Song").encodeToByteArray()
+
+        val report = ListenBrainzImporter(
+            history, FakeLibrary(copies, hidden = setOf(merged)), now = { now },
+            mergedInto = { id -> if (id == merged) kept else id },
+        ).import(source = { ListenBrainzTestExports.input(export, chunk = 4096) })
+
+        assertEquals(0, report.imported)
+        assertEquals(1, report.alreadyPresent)
+        assertEquals(1, history.allEvents().size)
+    }
+
+    @Test
+    fun aMergedCopyIsWrittenAsTheTrackThatWasKeptAlsoWhenThatOneIsHiddenAndOnlyWhenItIsHiddenItself() {
+        val tracks = listOf(track("a", "Band", "Song"), track("b", "Band", "Song 2"), track("c", "Band", "Song 3"))
+        val into: (TrackId) -> TrackId = { if (it == TrackId("a")) TrackId("b") else it }
+        // A hidden copy goes to the kept track, hidden or not.
+        assertEquals(listOf(1, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a")), into)?.toList())
+        assertEquals(listOf(1, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a"), TrackId("b")), into)?.toList())
+        // A copy that is shown again is itself; a kept track that is not in the library takes nothing.
+        assertNull(mergedCopyRedirects(tracks, setOf(TrackId("c")), into))
+        assertNull(mergedCopyRedirects(tracks, setOf(TrackId("a"))) { TrackId("gone") })
+    }
+
+    @Test
     fun rowsAheadOfNowBeyondTenMinutesAreRefused() = runTest {
         val nowSeconds = now / 1000
         val (report, _) = import(
@@ -288,12 +362,15 @@ class ListenBrainzFixesTest {
         override suspend fun clear() { lines.clear() }
     }
 
-    private class FakeLibrary(private val all: List<TrackDescriptor>) : MusicLibrary {
-        override suspend fun tracks(): List<TrackDescriptor> = all
+    private class FakeLibrary(
+        private val all: List<TrackDescriptor>,
+        private val hidden: Set<TrackId> = emptySet(),
+    ) : MusicLibrary {
+        override suspend fun tracks(): List<TrackDescriptor> = all.filter { it.id !in hidden }
         override suspend fun allKnownTracks(): List<TrackDescriptor> = all
         override suspend fun hide(trackId: TrackId) = Unit
         override suspend fun unhide(trackId: TrackId) = Unit
-        override suspend fun hiddenTracks(): List<TrackDescriptor> = emptyList()
+        override suspend fun hiddenTracks(): List<TrackDescriptor> = all.filter { it.id in hidden }
         override suspend fun hasHiddenTracks(): Boolean = false
         override suspend fun unhideAll() = Unit
         override suspend fun sources(): List<LibrarySource> = emptyList()

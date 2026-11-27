@@ -158,6 +158,8 @@ internal object ListenBrainzExportReader {
             while (at + 4 <= extraLength) {
                 val id = bytes.le16(at)
                 val length = bytes.le16(at + 2)
+                // A field that says it runs past the extra data is not read: what lies there is the next header's.
+                if (at + 4 + length > extraLength) break
                 if (id == 0x0001) {
                     zip64 = true
                     var field = at + 4
@@ -425,6 +427,8 @@ internal object ListenBrainzExportReader {
             recordStart = bytes.consumed
         }
 
+        private val BUDGET_STEP = 4096
+
         private fun budget() {
             if (bytes.consumed - recordStart > MAX_RECORD_BYTES) throw JsonSyntaxError("Record too large")
         }
@@ -571,6 +575,9 @@ internal object ListenBrainzExportReader {
         fun string(): String {
             bytes.next()
             size = 0
+            // Asked every 4096 bytes of the string, wherever its length passes that: asked only at an exact multiple,
+            // a string of two-byte characters after one single byte never met one, and grew to the end of its entry.
+            var askAt = BUDGET_STEP
             while (true) {
                 val c = bytes.next()
                 when {
@@ -606,7 +613,10 @@ internal object ListenBrainzExportReader {
                     c < 0x20 -> throw JsonSyntaxError("Control character in a string")
                     else -> append(c)
                 }
-                if ((size and 0xFFF) == 0) budget()
+                if (size >= askAt) {
+                    budget()
+                    askAt = size + BUDGET_STEP
+                }
             }
             budget()
             return text.decodeToString(0, size)

@@ -930,8 +930,11 @@ internal fun mediaStoreFolderPath(rawPath: String?, relativePath: Boolean): Stri
     // turned the mount path into one, and such a file was listed under a folder named "sdcard", or
     // "0" for /storage/emulated/0.
     if (parent.isBlank() || isVolumeRoot(parent)) return null
+    // The device's own storage as each user sees it: /storage/emulated/<user>. Read as user 0's alone, a second
+    // user, a work profile or a "second space" got its user number as the top folder of every track.
+    val ownStorage = EMULATED_USER_ROOT.find(parent)
     val relative = when {
-        parent.startsWith("/storage/emulated/0/") -> parent.removePrefix("/storage/emulated/0/")
+        ownStorage != null -> parent.substring(ownStorage.value.length)
         parent.startsWith("/sdcard/") -> parent.removePrefix("/sdcard/")
         parent.startsWith("/storage/") -> {
             // `/storage/<volume-id>/…`: remove both the mount root and opaque volume segment.
@@ -961,10 +964,13 @@ internal fun mediaStoreStorageVolume(volumeName: String?, dataPath: String?): St
  * `/mnt/sdcard` aliases that older `DATA` values hold.
  */
 private fun isVolumeRoot(parent: String): Boolean = when {
-    parent == "/sdcard" || parent == "/mnt/sdcard" || parent == "/storage/emulated/0" -> true
+    parent == "/sdcard" || parent == "/mnt/sdcard" || EMULATED_USER_ROOT.matches("$parent/") -> true
     parent.startsWith("/storage/") -> !parent.removePrefix("/storage/").contains('/')
     else -> false
 }
+
+/** `/storage/emulated/<user>/`, the start of a path on the device's own storage. */
+private val EMULATED_USER_ROOT = Regex("^/storage/emulated/\\d+/")
 
 /** Versioned and delimiter-safe because every component is a nullable decimal integer. */
 internal fun androidMediaSourceRevision(

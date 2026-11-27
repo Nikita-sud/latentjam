@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.library
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -81,5 +82,17 @@ class MediaStorePathTest {
         assertEquals(emptyList(), scan.tracks)
         assertTrue(scan.complete)
         assertTrue(scan.answered)
+    }
+
+    @Test
+    fun anotherUsersStorageIsTheDevicesOwnStorageNotAFolderNamedAfterItsNumber() {
+        // A second user, a work profile or a "second space" on Android 9 and below: /storage/emulated/<user>.
+        assertEquals("Music/Album", mediaStoreFolderPath("/storage/emulated/10/Music/Album/song.mp3", relativePath = false))
+        assertEquals("Music", mediaStoreFolderPath("/storage/emulated/999/Music/song.mp3", relativePath = false))
+        // At that storage's root the file is in no folder, as for user 0.
+        assertNull(mediaStoreFolderPath("/storage/emulated/10/song.mp3", relativePath = false))
+        assertNull(mediaStoreFolderPath("/storage/emulated/0/song.mp3", relativePath = false))
+        // A folder that only looks like one stays a folder.
+        assertEquals("emulated", mediaStoreFolderPath("/storage/1234-ABCD/emulated/song.mp3", relativePath = false))
     }
 }

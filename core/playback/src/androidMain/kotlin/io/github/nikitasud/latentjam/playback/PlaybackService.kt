@@ -536,7 +536,7 @@ public class PlaybackService : MediaLibraryService() {
     private fun pickShuffleMode(): ShuffleMode {
         val saved = coldPickMode(
             appControllerConnected = mediaSession?.connectedControllers
-                ?.any { it.connectionHints.getBoolean(APP_CONTROLLER_HINT, false) } == true,
+                ?.any(::isAppController) == true,
             playerEmpty = (playbackPlayer?.mediaItemCount ?: 0) == 0,
             saved = PlaybackWidgetStateStore.read(this),
         )
@@ -1071,7 +1071,19 @@ public class PlaybackService : MediaLibraryService() {
      */
     private fun commandMayWaitForFade(): Boolean {
         val caller = mediaSession?.controllerForCurrentRequest ?: return false
-        return !caller.connectionHints.getBoolean(APP_CONTROLLER_HINT, false)
+        return !isAppController(caller)
+    }
+
+    /**
+     * Whether [controller] is the app's own, by the hint it connects with. The hints are a Bundle the connecting app
+     * filled, and before Android 13 a Bundle is unparcelled whole at its first read: a value of a class this app
+     * does not have throws there, so any app that connected with such a hint ended the process, and the music, with
+     * one command. Hints that cannot be read are not the app's.
+     */
+    private fun isAppController(controller: MediaSession.ControllerInfo): Boolean = try {
+        controller.connectionHints.getBoolean(APP_CONTROLLER_HINT, false)
+    } catch (_: RuntimeException) {
+        false
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
@@ -1372,7 +1384,17 @@ public class PlaybackService : MediaLibraryService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         if (intent != null) {
-            val key = mediaButtonKeyEvent(intent)
+            // The service is exported, and the extras are whatever the sender put there: ones that cannot be read
+            // (see [isAppController]) are dropped, here and for Media3, and the start is a plain one.
+            val key = try {
+                // Every value: from Android 13 each is read when asked for, and Media3 asks for others than this one.
+                @Suppress("DEPRECATION")
+                intent.extras?.let { extras -> for (name in extras.keySet()) extras.get(name) }
+                mediaButtonKeyEvent(intent)
+            } catch (_: RuntimeException) {
+                intent.replaceExtras(android.os.Bundle())
+                null
+            }
             val promotes = promotesForMediaButton(
                 action = intent.action,
                 keyCode = key?.keyCode,
