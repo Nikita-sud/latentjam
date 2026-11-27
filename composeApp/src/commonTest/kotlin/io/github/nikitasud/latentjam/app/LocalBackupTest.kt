@@ -1275,6 +1275,43 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aSongHeldTwiceIsRestoredOnAnotherPhoneToTheCopyOfItsExactLength() = runTest {
+        // The same song as FLAC and as MP3: one tag set, lengths a fraction of a second apart.
+        val source = fixture(
+            listOf(track("11", "Song", "Artist", "Album", 215_000), track("12", "Song", "Artist", "Album", 215_040)),
+        )
+        source.favorites.toggle(TrackId("11"))
+        source.history.record(event(TrackId("12"), 100))
+        val encoded = source.service.exportEncoded()
+
+        // Another phone: the same two files under other numbers.
+        val flac = track("801", "Song", "Artist", "Album", 215_000)
+        val mp3 = track("802", "Song", "Artist", "Album", 215_040)
+        val device = fixture(listOf(flac, mp3))
+        val report = device.service.importEncoded(encoded = encoded, mode = LocalBackupRestoreMode.REPLACE)
+
+        assertEquals(0, report.unresolvedTrackReferences)
+        assertEquals(listOf(flac.id), device.favorites.all())
+        assertContentEquals(listOf(mp3.id), device.history.recentEvents(Int.MAX_VALUE).map { it.trackId })
+    }
+
+    @Test
+    fun twoCopiesOfOneLengthStayUnresolvedOnAnotherPhone() = runTest {
+        val source = fixture(listOf(track("11", "Song", "Artist", "Album", 215_000)))
+        source.favorites.toggle(TrackId("11"))
+        val encoded = source.service.exportEncoded()
+
+        val device = fixture(
+            listOf(track("801", "Song", "Artist", "Album", 215_000), track("802", "Song", "Artist", "Album", 215_000)),
+        )
+        val report = device.service.importEncoded(encoded = encoded, mode = LocalBackupRestoreMode.MERGE)
+
+        // Nothing says which of the two it was.
+        assertEquals(1, report.unresolvedTrackReferences)
+        assertEquals(emptyList(), device.favorites.all())
+    }
+
+    @Test
     fun indexedResolverHandlesLargeMetadataFallbackWithoutLibraryWideScanPerReference() = runTest {
         val count = 5_000
         val destinationTracks = List(count) { index ->
