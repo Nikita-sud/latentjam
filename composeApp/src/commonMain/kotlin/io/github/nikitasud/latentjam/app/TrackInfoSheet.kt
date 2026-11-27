@@ -479,8 +479,10 @@ private fun TrackInfoSheetContent(
                     },
                     onConfirm = {
                         val current = form
-                        // canSave holds only with a baseline, so base is known non-null here.
-                        if (canSave && current != null) {
+                        // canSave holds only with a baseline, so base is known non-null here. It is a value of the
+                        // last composition: a second tap before the next one read it as still true and asked for
+                        // the same save again, so what a tap may start is read at the tap, as the bulk editor does.
+                        if (canSave && !starting && saver?.busy != true && current != null) {
                             focus.clearFocus()
                             keyboard?.hide()
                             failure = null
