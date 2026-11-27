@@ -38,13 +38,21 @@ internal interface PickedVideo {
 }
 
 /**
- * One track of a container: its MIME type, and whether its samples are [bareFrames], as an MPEG-4 file holds them.
- * A transport or program stream (`.ts`, `.mpg`) carries AAC with a header before every frame; copied as they are,
- * those samples make a file no player reads.
+ * One track of a container: its MIME type, and whether its samples are [bareFrames], as an MPEG-4 file holds them
+ * ([framesAreBare]). Samples that are not, copied as they are, make a file no player reads.
  */
 internal class ContainerTrack(val mime: String?, val bareFrames: Boolean = true)
 
-/** The track's samples are nothing an `.m4a` can hold, which only reading them showed: protected sound. */
+/**
+ * Whether a track's samples are bare frames, by what the platform's reader says of the track: [adts] is the format's
+ * "is-adts", 1 where every frame is behind a header of its own, as a transport or program stream (`.ts`, `.mpg`)
+ * carries AAC; [cryptoMode] its "crypto-mode", above 0 for protected sound, and [namesKey] whether it names the key
+ * of such sound ("crypto-key"). The codec's name is the same in all these cases.
+ */
+internal fun framesAreBare(adts: Int?, cryptoMode: Int?, namesKey: Boolean): Boolean =
+    adts != 1 && (cryptoMode ?: 0) == 0 && !namesKey
+
+/** The track's samples are nothing an `.m4a` can hold, which only reading them showed: encrypted samples. */
 internal class UnsupportedAudioException(message: String) : IOException(message)
 
 /** Where an imported track is put: the folder the library reads. */

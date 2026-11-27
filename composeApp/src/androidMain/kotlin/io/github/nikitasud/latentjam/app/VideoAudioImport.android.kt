@@ -120,8 +120,14 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
         val source = opened()
         return List(source.trackCount) { index ->
             val format = source.getTrackFormat(index)
-            val adts = format.containsKey(MediaFormat.KEY_IS_ADTS) && format.getInteger(MediaFormat.KEY_IS_ADTS) == 1
-            ContainerTrack(mime = format.getString(MediaFormat.KEY_MIME), bareFrames = !adts)
+            ContainerTrack(
+                mime = format.getString(MediaFormat.KEY_MIME),
+                bareFrames = framesAreBare(
+                    adts = format.integerOrNull(MediaFormat.KEY_IS_ADTS),
+                    cryptoMode = format.integerOrNull(FORMAT_CRYPTO_MODE),
+                    namesKey = format.containsKey(FORMAT_CRYPTO_KEY),
+                ),
+            )
         }
     }
 
@@ -166,7 +172,8 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
                 checkActive()
                 val size = source.readSampleData(buffer, 0)
                 if (size < 0) break
-                // Protected sound shows only here: the track's format is the one of the sound it would decrypt to.
+                // Protected sound is known by its track's format where the reader says so there; a reader that
+                // marks the samples instead is believed as well.
                 if (source.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED != 0) {
                     throw UnsupportedAudioException("the samples are encrypted")
                 }
@@ -202,6 +209,13 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
         extractor?.release()
         extractor = null
     }
+}
+
+private fun MediaFormat.integerOrNull(key: String): Int? = try {
+    if (containsKey(key)) getInteger(key) else null
+} catch (_: Exception) {
+    // A key of another type than the platform documents: nothing is known from it.
+    null
 }
 
 /**
@@ -266,6 +280,10 @@ private fun awaitIndexed(context: Context, file: File) {
 }
 
 private const val VIDEO_MIME_TYPES = "video/*"
+
+/** What the platform's reader puts into the format of a protected track; the platform names neither in its API. */
+private const val FORMAT_CRYPTO_MODE = "crypto-mode"
+private const val FORMAT_CRYPTO_KEY = "crypto-key"
 private const val M4A_MIME_TYPE = "audio/mp4"
 private const val IMPORTED_FOLDER = "LatentJam"
 private const val IMPORTED_RELATIVE_PATH = "Music/$IMPORTED_FOLDER/"

@@ -150,6 +150,20 @@ class VideoAudioCopyTest {
     }
 
     @Test
+    fun `a track's format says whether its frames can be copied as they are`() {
+        // What an ordinary MP4 or MOV says of its sound: nothing of either kind.
+        assertTrue(framesAreBare(adts = null, cryptoMode = null, namesKey = false))
+        assertTrue(framesAreBare(adts = 0, cryptoMode = 0, namesKey = false))
+        // A transport stream: every frame behind a header.
+        assertFalse(framesAreBare(adts = 1, cryptoMode = null, namesKey = false))
+        // Protected sound, as Android 17 reports a file encrypted with ffmpeg: a mode and a key in the format, and
+        // nothing on the samples themselves.
+        assertFalse(framesAreBare(adts = null, cryptoMode = 1, namesKey = true))
+        assertFalse(framesAreBare(adts = null, cryptoMode = 2, namesKey = false))
+        assertFalse(framesAreBare(adts = null, cryptoMode = null, namesKey = true))
+    }
+
+    @Test
     fun `a track of bare frames is taken past one that is not`() = runTest {
         val video = FakeVideo(
             tracks = listOf(ContainerTrack("audio/mp4a-latm", bareFrames = false), ContainerTrack("audio/mp4a-latm")),
