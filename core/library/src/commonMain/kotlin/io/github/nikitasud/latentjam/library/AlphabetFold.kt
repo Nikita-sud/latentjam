@@ -19,7 +19,7 @@ internal object AlphabetFold {
     /** [text] folded; the same instance when nothing in it folds, which is nearly every name. */
     fun fold(text: String): String {
         var plain = 0
-        while (plain < text.length && text[plain].code < FIRST) plain++
+        while (plain < text.length && text[plain].code < MICRO) plain++
         if (plain == text.length) return text
         val out = StringBuilder(text.length + 2)
         var changed = false
@@ -39,6 +39,9 @@ internal object AlphabetFold {
     private fun foldOf(ch: Char, before: CharSequence): String? {
         val code = ch.code
         return when {
+            // The micro sign of "µ-Ziq": below the letters of the table, and upper-cased it is the Greek capital mu,
+            // which filed the name after Z under a header that only looks like M.
+            code == MICRO -> "m"
             code < FIRST -> null
             code <= LATIN_END -> LATIN[code - FIRST].takeIf { it != KEEP }?.toString() ?: LETTERS[ch]
             code in MARKS -> {
@@ -58,6 +61,7 @@ internal object AlphabetFold {
     }
 
     private const val FIRST = 0xC0
+    private const val MICRO = 0xB5
     private const val LATIN_END = 0x24F
     private const val ADDITIONAL_START = 0x1E00
     private const val ADDITIONAL_END = 0x1EFF

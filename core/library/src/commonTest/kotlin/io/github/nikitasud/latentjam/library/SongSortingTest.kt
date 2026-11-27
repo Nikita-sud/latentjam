@@ -72,6 +72,15 @@ internal class SongSortingTest {
     }
 
     @Test
+    fun aNameThatBeginsWithTheMicroSignIsFiledUnderM() {
+        // "µ-Ziq" is said "mu-ziq" and written with U+00B5. It was listed after the Z's, under a header that looks
+        // like M and is the Greek capital mu.
+        assertEquals("M", SongSorting.bucket("\u00B5-Ziq"))
+        val keys = listOf("Nirvana", "\u00B5-Ziq", "Lorde", "ZZ Top").sortedBy { SongSorting.sortKey(it) }
+        assertEquals(listOf("Lorde", "\u00B5-Ziq", "Nirvana", "ZZ Top"), keys)
+    }
+
+    @Test
     fun artistSortShelvesTheBandUnderItsName() {
         val sorted = SongSorting.sort(
             listOf(

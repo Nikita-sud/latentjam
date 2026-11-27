@@ -536,6 +536,27 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a hyphenated pair alone is not spread over the fields`() {
+        // Two words are too few to name a recording by: "go" twice was any title with the word "go", and "x" and
+        // "ray" were Lil Nas X with Billy Ray Cyrus, each above the band the query names.
+        val vacation = track("g", "Vacation", "The Go-Go's")
+        val letItGo = track("l", "Let It Go", "Idina Menzel")
+        val oldTown = track("o", "Old Town Road (feat. Billy Ray Cyrus)", "Lil Nas X")
+        val spex = track("x", "Identity", "X-Ray Spex")
+        val songs = listOf(letItGo, oldTown, vacation, spex)
+        assertEquals(listOf(vacation.id), hybridSearch(songs, "go-go", emptyList()).map { it.id })
+        assertEquals(listOf(spex.id), hybridSearch(songs, "x-ray", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `a spoken and counts only beside the words of its own name`() {
+        val christmas = track("c", "White Christmas", "Black Eyed Peas & Friends")
+        val blackAndWhite = track("b", "Black & White", "Three Dog Night")
+        val results = hybridSearch(listOf(christmas, blackAndWhite), "black and white", emptyList()).map { it.id }
+        assertEquals(listOf(blackAndWhite.id), results)
+    }
+
+    @Test
     fun `a hyphenated name being typed keeps its results`() {
         val cream = track("w", "C.R.E.A.M.", "Wu Tang Clan")
         val hard = track("b", "A Hard Day's Night", "The Beatles")
