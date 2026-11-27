@@ -974,6 +974,9 @@ object AppGraph {
                     alone = analysisInFlight.alone,
                     inFlight = analysisInFlight,
                 )
+                // Read here, not at the pass's end: a press that reads the index while the steps below still run
+                // would leave the flag clear by then, and the list of failures in place until the next launch.
+                val indexWasUnreadable = engine.audioIndexUnreadable
                 if (end == AudioPassEnd.PAUSED) {
                     pauseStopPublished = true
                     store.stopReason = AnalysisStopReason.USER
@@ -1048,7 +1051,7 @@ object AppGraph {
                 // track as failed. A SMART press may read the file later in the sitting (the engine's own retry): the
                 // pass is entered again then, to reconcile the rows with the library, analyse what is new and drop
                 // that list. Until 0.9.7 nothing read it before the next launch.
-                if (engine.audioIndexUnreadable) reenterOnceTheIndexIsRead(key)
+                if (indexWasUnreadable) reenterOnceTheIndexIsRead(key)
             }
         }
     }
