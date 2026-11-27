@@ -512,6 +512,29 @@ internal data class ListenBrainzImportReport(
 internal class ListenBrainzLibraryEmptyException : IllegalStateException("The library holds no tracks")
 
 /**
+ * For each of [tracks], the index of the track its listens are written to: its own, or for a hidden copy that a
+ * duplicate merge joined to another of [tracks], that one's. Null when no track is redirected.
+ */
+internal fun mergedCopyRedirects(
+    tracks: List<TrackDescriptor>,
+    hidden: Set<TrackId>,
+    mergedInto: (TrackId) -> TrackId,
+): IntArray? {
+    if (hidden.isEmpty()) return null
+    val indexOf = HashMap<TrackId, Int>(tracks.size * 2)
+    tracks.forEachIndexed { index, track -> indexOf[track.id] = index }
+    var redirects: IntArray? = null
+    tracks.forEachIndexed { index, track ->
+        if (track.id !in hidden) return@forEachIndexed
+        val kept = indexOf[mergedInto(track.id)] ?: return@forEachIndexed
+        if (kept == index || tracks[kept].id in hidden) return@forEachIndexed
+        val all = redirects ?: IntArray(tracks.size) { it }.also { redirects = it }
+        all[index] = kept
+    }
+    return redirects
+}
+
+/**
  * Loads a ListenBrainz export into the listening history.
  *
  * Every matched listen is written in the shape the rest of the app reads as an import (ListenEvent.isImported): no
@@ -531,6 +554,13 @@ internal class ListenBrainzImporter(
     private val now: () -> Long = ::epochMillis,
     /** The most listens the history may hold after the import. */
     private val maxHistoryEvents: Int = MAX_HISTORY_EVENTS,
+    /**
+     * The track a merged-away copy went into ([DuplicateMerges]), or the id itself. A listen that fits only such a
+     * copy (its tags differ from the kept one's, so no tier offers both) was written under the copy, which no page
+     * shows, and written again by every later import, since the copy's earlier listens had moved to the kept
+     * track and no longer stood beside it. It is written to the kept track, as a play of the copy is.
+     */
+    private val mergedInto: (TrackId) -> TrackId = { it },
 ) {
     /**
      * Reads [source] (closed here), matches and merges. Parsing runs on the default dispatcher;
@@ -549,6 +579,8 @@ internal class ListenBrainzImporter(
     ): ListenBrainzImportReport {
         val matcher = ListenBrainzMatcher(library.allKnownTracks(), hidden = library.hiddenTrackIds())
         if (matcher.tracks.isEmpty()) throw ListenBrainzLibraryEmptyException()
+        // Only a copy that is hidden, and only into a track the library has: a copy shown again is itself.
+        val writtenAs = mergedCopyRedirects(matcher.tracks, library.hiddenTrackIds(), mergedInto)
         val job = coroutineContext[Job]
         val latestSecond = (now() + FUTURE_TOLERANCE_MS) / 1000
         val matched = PackedListens(maxHistoryEvents)
@@ -561,7 +593,7 @@ internal class ListenBrainzImporter(
                     unreadableRows++
                 } else {
                     val index = matcher.match(row)
-                    if (index >= 0) matched.add(row.listenedAtSeconds, index) else notInLibrary++
+                    if (index >= 0) matched.add(row.listenedAtSeconds, writtenAs?.get(index) ?: index) else notInLibrary++
                 }
                 val read = matched.added + notInLibrary + unreadableRows
                 if (read % PROGRESS_EVERY == 0L) {
