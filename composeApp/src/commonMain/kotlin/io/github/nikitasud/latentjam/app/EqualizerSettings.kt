@@ -116,7 +116,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                     response?.let { curve ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.equalizer_response), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            val rate = (curve.sampleRateHz / 1000f).toString().removeSuffix(".0")
+                            val rate = kilohertzLabel(curve.sampleRateHz.toFloat())
                             Text(
                                 if (processing.sampleRateHz == null) stringResource(Res.string.equalizer_response_preview, rate) else "$rate kHz",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -289,11 +289,23 @@ private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
     }
     Row(Modifier.fillMaxWidth().padding(start = 40.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("${response.points.first().frequencyHz.roundToInt()} Hz", style = MaterialTheme.typography.labelSmall, color = labelColor)
-        Text("${response.points.last().frequencyHz.roundToInt() / 1000f} kHz".replace(".0 ", " "), style = MaterialTheme.typography.labelSmall, color = labelColor)
+        Text("${kilohertzLabel(response.points.last().frequencyHz.roundToInt().toFloat())} kHz", style = MaterialTheme.typography.labelSmall, color = labelColor)
     }
 }
 
-private fun formatReductionDb(value: Float): String = ((value * 10).roundToInt() / 10f).toString()
+/**
+ * The numbers of this page as the language writes them: [currentDecimalSeparator], the rule every size label of
+ * the app follows ("44,1 kHz" where a comma is the decimal sign), and a minus sign for a negative value, as the
+ * curve's scale has. They were written with a full stop and a hyphen in every language.
+ */
+private fun localNumber(text: String, separator: Char): String = text.replace('.', separator).replace('-', '−')
+
+internal fun formatReductionDb(value: Float, separator: Char = currentDecimalSeparator()): String =
+    localNumber(((value * 10).roundToInt() / 10f).toString(), separator)
+
+/** Hertz as kilohertz with no trailing ".0": 44100 is "44.1", 48000 is "48". */
+internal fun kilohertzLabel(hertz: Float, separator: Char = currentDecimalSeparator()): String =
+    localNumber((hertz / 1000f).toString().removeSuffix(".0"), separator)
 
 @Composable
 private fun EqualizerBandSlider(label: String, description: String, value: Float, range: ClosedFloatingPointRange<Float>, enabled: Boolean, onChange: (Float) -> Unit) {
@@ -346,10 +358,10 @@ private fun EqualizerBandSlider(label: String, description: String, value: Float
     }
 }
 
-private fun formatEqualizerDb(value: Float): String {
+internal fun formatEqualizerDb(value: Float, separator: Char = currentDecimalSeparator()): String {
     val half = (value / 50).roundToInt()
     val text = if (half % 2 == 0) (half / 2).toString() else (half / 2f).toString()
-    return (if (half > 0) "+" else "") + text
+    return (if (half > 0) "+" else "") + localNumber(text, separator)
 }
 
 @Composable
