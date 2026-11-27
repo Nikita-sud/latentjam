@@ -266,7 +266,7 @@ class ListenBrainzFixesTest {
         )
         fun importer() = ListenBrainzImporter(
             history, FakeLibrary(copies, hidden = setOf(merged)), now = { now },
-            mergedInto = { id -> if (id == merged) kept else id },
+            mergedInto = { id, _ -> if (id == merged) kept else id },
         )
         val export = listOf(
             ListenBrainzTestExports.listen(1_700_000_000, "Band", "Song"),
@@ -302,7 +302,7 @@ class ListenBrainzFixesTest {
 
         val report = ListenBrainzImporter(
             history, FakeLibrary(copies, hidden = setOf(merged)), now = { now },
-            mergedInto = { id -> if (id == merged) kept else id },
+            mergedInto = { id, _ -> if (id == merged) kept else id },
         ).import(source = { ListenBrainzTestExports.input(export, chunk = 4096) })
 
         assertEquals(0, report.imported)
@@ -313,13 +313,54 @@ class ListenBrainzFixesTest {
     @Test
     fun aMergedCopyIsWrittenAsTheTrackThatWasKeptAlsoWhenThatOneIsHiddenAndOnlyWhenItIsHiddenItself() {
         val tracks = listOf(track("a", "Band", "Song"), track("b", "Band", "Song 2"), track("c", "Band", "Song 3"))
-        val into: (TrackId) -> TrackId = { if (it == TrackId("a")) TrackId("b") else it }
+        val into: (TrackId, (TrackId) -> Boolean) -> TrackId = { id, _ -> if (id == TrackId("a")) TrackId("b") else id }
         // A hidden copy goes to the kept track, hidden or not.
         assertEquals(listOf(1, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a")), into)?.toList())
         assertEquals(listOf(1, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a"), TrackId("b")), into)?.toList())
         // A copy that is shown again is itself; a kept track that is not in the library takes nothing.
         assertNull(mergedCopyRedirects(tracks, setOf(TrackId("c")), into))
-        assertNull(mergedCopyRedirects(tracks, setOf(TrackId("a"))) { TrackId("gone") })
+        assertNull(mergedCopyRedirects(tracks, setOf(TrackId("a"))) { _, _ -> TrackId("gone") })
+        // A chain a → b → c where b was deleted by the later merge and never hidden: it is not "shown", so the
+        // chain runs on to c; were b back in the library and not hidden, it would stop there.
+        val chain = mapOf(TrackId("a") to TrackId("gone"), TrackId("gone") to TrackId("c"))
+        val follow: (TrackId, (TrackId) -> Boolean) -> TrackId = { start, shown ->
+            var at = start
+            while (true) {
+                val next = chain[at] ?: break
+                at = next
+                if (shown(at)) break
+            }
+            at
+        }
+        assertEquals(listOf(2, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a")), follow)?.toList())
+    }
+
+    @Test
+    fun aStoredListenOfAMergedAwayCopyStillStandsBesideAShownTrackOfItsOwnName() = runTest {
+        // The hidden mp3 went into the flac; a third, shown track carries the mp3's own name.
+        val merged = TrackId("mp3")
+        val copies = listOf(
+            track("mp3", "Band", "Song", durationMs = 200_000L),
+            track("flac", "Band", "Song (Album Version)", durationMs = 200_000L),
+            track("x", "Band", "Song", durationMs = 200_000L),
+        )
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        // Written under the mp3 by an earlier build's import.
+        history.record(
+            io.github.nikitasud.latentjam.history.ListenEvent(
+                merged, 1_700_050_000_000L, playedMs = 200_000L, trackDurationMs = 200_000L, completed = true, skipped = false,
+            ),
+        )
+        val export = ListenBrainzTestExports.listen(1_700_050_000, "Band", "Song").encodeToByteArray()
+
+        val report = ListenBrainzImporter(
+            history, FakeLibrary(copies, hidden = setOf(merged)), now = { now },
+            mergedInto = { id, _ -> if (id == merged) TrackId("flac") else id },
+        ).import(source = { ListenBrainzTestExports.input(export, chunk = 4096) })
+
+        // The row now fits the shown track of that name, in the mp3's own group: the stored listen is found there.
+        assertEquals(0, report.imported)
+        assertEquals(1, history.allEvents().size)
     }
 
     @Test

@@ -121,14 +121,10 @@ internal fun ListenBrainzImportSection(
                     // reports, even when the screen closes, so the log is never left half-told.
                     withContext(NonCancellable) {
                         try {
-                            // Read once: the merges as they stand when the import starts. A chain stops at a copy
-                            // that is shown again, which is a track of its own.
+                            // Read once: the merges as they stand when the import starts.
                             val merges = DuplicateMerges.read(AppGraph.settings)
-                            val hidden = library.hiddenTrackIds()
                             val importer = ListenBrainzImporter(
-                                history = AppGraph.history,
-                                library = library,
-                                mergedInto = { copy -> merges.survivorOf(copy) { it != copy && it !in hidden } },
+                                history = AppGraph.history, library = library, mergedInto = merges::survivorOf,
                             )
                             val outcome = importer.import(
                                 source = result.value::open,
