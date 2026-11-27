@@ -30,10 +30,11 @@ internal class LyricsTimeline(private val lines: List<LyricLine>) {
     }
 
     /**
-     * The rows lit at [positionMs]: the active line with every line of its own time, and the unstamped lines right
+     * The rows lit at [positionMs]: the active line with every line of its own time, and one unstamped line right
      * under them. A text in two languages has each line twice, with one stamp ("[00:12.00]原文" and
      * "[00:12.00]translation") or with the translation unstamped below: only the last row of such a group was lit
-     * and scrolled to. Empty before the first cue.
+     * and scrolled to. Several unstamped lines in a row are not a translation (the credits under the last cue, a
+     * stanza with one stamp) and stay unlit. Empty before the first cue.
      */
     fun litAt(positionMs: Long): IntRange {
         val active = activeIndexAt(positionMs)
@@ -41,10 +42,9 @@ internal class LyricsTimeline(private val lines: List<LyricLine>) {
         var first = active
         while (first > 0 && lines[first - 1].timeMs == time) first--
         var last = active
-        while (last + 1 < lines.size) {
-            val next = lines[last + 1]
-            if (next.timeMs == time || (next.timeMs == null && next.text.isNotBlank())) last++ else break
-        }
+        while (last + 1 < lines.size && lines[last + 1].timeMs == time) last++
+        fun unstamped(index: Int) = lines.getOrNull(index)?.let { it.timeMs == null && it.text.isNotBlank() } == true
+        if (unstamped(last + 1) && !unstamped(last + 2)) last++
         return first..last
     }
 }
