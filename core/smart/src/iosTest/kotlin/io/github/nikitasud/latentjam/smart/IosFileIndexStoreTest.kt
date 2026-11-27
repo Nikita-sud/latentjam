@@ -97,6 +97,36 @@ internal class IosFileIndexStoreTest {
         }
     }
 
+    @Test
+    fun onlyAFailureThatLastsIsNoSnapshot() {
+        // Gone, never readable, not a file: the same answer every time, so there is nothing to keep.
+        for (code in listOf(platform.posix.ENOENT, platform.posix.EACCES, platform.posix.EISDIR, platform.posix.ELOOP)) {
+            assertTrue(isLastingOpenError(code), "errno $code")
+        }
+        // Data protection before the first unlock, a storage error, no descriptors left: these pass.
+        for (code in listOf(platform.posix.EPERM, platform.posix.EIO, platform.posix.EMFILE, platform.posix.EINTR)) {
+            assertFalse(isLastingOpenError(code), "errno $code")
+        }
+    }
+
+    @Test
+    fun aFileThatCanNeverBeReadIsNoSnapshotAndAMissingOneIsNone() = kotlinx.coroutines.test.runTest {
+        val name = "smart-test-unreadable-${kotlin.random.Random.nextLong()}.bin"
+        val store = IosFileIndexStore(name)
+        val path = assertNotNull(iosIndexFilePath(name))
+        try {
+            assertEquals(null, store.loadSnapshot("model"))
+            store.saveSnapshot("model", halfFixture)
+            assertEquals(0, platform.posix.chmod(path, 0u))
+            assertEquals(null, store.loadSnapshot("model"))
+            assertEquals(0, platform.posix.chmod(path, 0x180u))
+            assertNotNull(store.loadSnapshot("model"))
+        } finally {
+            platform.posix.chmod(path, 0x180u)
+            store.clear()
+        }
+    }
+
     /** Several rows wider than any buffer, ids and identities of many lengths, and failures. */
     private fun bigSnapshot(): StoredIndexSnapshot {
         val random = kotlin.random.Random(94)
