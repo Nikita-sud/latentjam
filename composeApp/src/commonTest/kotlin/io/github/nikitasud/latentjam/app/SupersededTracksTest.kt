@@ -490,5 +490,8 @@ internal class SupersededTracksTest {
         val loop = mapOf(TrackId("second") to TrackId("a"), TrackId("a") to TrackId("second"))
         assertEquals(0, history.moveListens(loop))
         assertEquals(listOf("second", "second", "second", "a"), history.allEvents().map { it.trackId.value })
+        // A track named as its own successor is an end like any other: what leads to it still moves there.
+        assertEquals(1, history.moveListens(mapOf(TrackId("a") to TrackId("b"), TrackId("b") to TrackId("b"))))
+        assertEquals(listOf("second", "second", "second", "b"), history.allEvents().map { it.trackId.value })
     }
 }

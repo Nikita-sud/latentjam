@@ -185,9 +185,12 @@ private class ListensLeftForLater(history: ListeningHistory) : ListeningHistory 
  * and says how many it moved. As [ListeningHistory.moveListens] for one track: each listen keeps its place, its time
  * and its length; repeating it moves nothing, and a log with no such listen is not written.
  *
- * A track whose own successor is a key too is followed to the end of that chain: one pass can hold "the original
- * went, its copy stands for it" beside "that copy went, a second stands for it", and one hop left the original's
- * listens with a track that is gone as well. Tracks that name each other in a circle have no end and keep theirs.
+ * A track whose own successor is a key too is followed to the end of that chain: a map that holds "the original
+ * went, its copy stands for it" beside "that copy went, a second stands for it" would otherwise leave the
+ * original's listens with a track that is gone as well. Tracks that name each other in a circle have no end, and
+ * they and whatever leads into the circle keep their listens. The library reports each gone track with its last
+ * successor already ([AndroidTrackIdentities]), so the pass does not hand over such a map today: this guards the
+ * function, it does not repair a failure that was seen.
  */
 internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>): Int {
     val leaving = buildMap {
@@ -195,7 +198,7 @@ internal suspend fun ListeningHistory.moveListens(moves: Map<TrackId, TrackId>):
             var to = first
             var hops = 0
             while (to != from) {
-                val next = moves[to] ?: break
+                val next = moves[to]?.takeIf { it != to } ?: break
                 if (++hops > moves.size) {
                     to = from
                     break
