@@ -10,6 +10,8 @@ import io.github.nikitasud.latentjam.playback.ShuffleMode
 import io.github.nikitasud.latentjam.playback.allowed
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** One unconditional composition owner for launch restore and external playback requests. */
 @Composable
@@ -47,16 +49,20 @@ internal fun PlaybackRestoreEffect(
         if (loaded.isEmpty()) return@LaunchedEffect
         restoreAttempt.spendOnRestore()
         val saved = AppGraph.settings.resumePlayback.value ?: return@LaunchedEffect
-        // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
-        // session before this composition existed. Import that state before deciding whether
-        // launch restore is needed; replacing it here would pause live playback.
-        playback.synchronizeWithPlatformSession()
-        if (externalAudioOpener?.pending?.value != null) return@LaunchedEffect
-        // Something already sounding (an external controller, a fast user) wins outright.
-        if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) {
-            return@LaunchedEffect
+        // Whole or not at all, now that the one attempt is spent. The library is published again a moment after a
+        // launch that found new or retagged files (their genres are read and the list goes out richer), and that
+        // restarts this effect: the restore was cancelled while it connected to the platform session, the new run
+        // found the attempt spent, and that launch had no saved queue at all.
+        withContext(NonCancellable) {
+            // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
+            // session before this composition existed. Import that state before deciding whether
+            // launch restore is needed; replacing it here would pause live playback.
+            playback.synchronizeWithPlatformSession()
+            if (externalAudioOpener?.pending?.value != null) return@withContext
+            // Something already sounding (an external controller, a fast user) wins outright.
+            if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) return@withContext
+            restoreSavedQueue(playback, saved, loaded, authoritative, playlistsState)
         }
-        restoreSavedQueue(playback, saved, loaded, authoritative, playlistsState)
     }
 
     // A restore from a scan that could not see every song gave the player the rows it found and kept the stored
