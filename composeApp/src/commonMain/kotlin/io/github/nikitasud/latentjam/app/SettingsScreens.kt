@@ -2584,7 +2584,11 @@ private fun DuplicatesSettings(
                     onDeleteTracks = onDeleteTracks,
                     onDataChanged = onDuplicateDataChanged,
                     onListensMoved = AppGraph::noteHistoryImported,
-                    onCopiesMerged = { DuplicateMerges.rememberIn(settings, it) },
+                    onCopiesMerged = { merged ->
+                        // Each on its own: where the copies went is remembered whatever becomes of the mark.
+                        runCatching { carrySmartExclusions(AppGraph.smartExclusions, merged) }
+                        DuplicateMerges.rememberIn(settings, merged)
+                    },
                 )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }

@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.history.Favorites
 import io.github.nikitasud.latentjam.history.ListeningHistory
+import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.library.Playlists
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -130,4 +131,16 @@ internal suspend fun mergeDuplicatesToTheEnd(
     }
     currentCoroutineContext().ensureActive()
     toDelete?.let(onDeleteTracks)
+}
+
+/**
+ * "Not in SMART" set on a copy that went is the listener's word about the song, not about that file: after a merge
+ * that kept the other copy, SMART suggested the song again under the kept track's id. The kept track takes the mark.
+ * The copy keeps its own, for a copy that is shown again. [merged]: each copy with the track that took its place.
+ */
+internal suspend fun carrySmartExclusions(exclusions: SmartExclusions, merged: List<Pair<TrackId, TrackId>>) {
+    val excluded = exclusions.load().trackIds
+    merged.filter { (copy, kept) -> copy in excluded && kept !in excluded }
+        .mapTo(LinkedHashSet()) { it.second }
+        .forEach { exclusions.excludeTrack(it) }
 }
