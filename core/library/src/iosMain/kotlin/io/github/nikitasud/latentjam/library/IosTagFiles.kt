@@ -77,7 +77,12 @@ internal class PosixTargetFile(private var fd: Int) : TargetFile {
                 when {
                     n > 0 -> done += n.toInt()
                     n < 0 && errno == EINTR -> continue
-                    else -> return null
+                    // Shorter than it was a moment ago: the range is not there.
+                    n == 0L -> return null
+                    // A read that failed says nothing about the bytes. Null is "not there" to recovery, which then
+                    // took the file for one another app had changed and deleted the only copy to repair it from; an
+                    // error leaves the save waiting, as Android's does.
+                    else -> throw IllegalStateException("pread failed: errno $errno")
                 }
             }
         }
