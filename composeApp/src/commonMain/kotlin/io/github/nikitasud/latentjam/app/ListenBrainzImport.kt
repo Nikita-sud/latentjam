@@ -526,8 +526,10 @@ internal fun mergedCopyRedirects(
     var redirects: IntArray? = null
     tracks.forEachIndexed { index, track ->
         if (track.id !in hidden) return@forEachIndexed
+        // Also into a kept track the listener has hidden since: a play of the copy and the merge's own move of its
+        // listens go there too.
         val kept = indexOf[mergedInto(track.id)] ?: return@forEachIndexed
-        if (kept == index || tracks[kept].id in hidden) return@forEachIndexed
+        if (kept == index) return@forEachIndexed
         val all = redirects ?: IntArray(tracks.size) { it }.also { redirects = it }
         all[index] = kept
     }

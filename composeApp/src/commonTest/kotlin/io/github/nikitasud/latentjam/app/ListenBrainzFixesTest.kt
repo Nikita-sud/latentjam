@@ -311,6 +311,18 @@ class ListenBrainzFixesTest {
     }
 
     @Test
+    fun aMergedCopyIsWrittenAsTheTrackThatWasKeptAlsoWhenThatOneIsHiddenAndOnlyWhenItIsHiddenItself() {
+        val tracks = listOf(track("a", "Band", "Song"), track("b", "Band", "Song 2"), track("c", "Band", "Song 3"))
+        val into: (TrackId) -> TrackId = { if (it == TrackId("a")) TrackId("b") else it }
+        // A hidden copy goes to the kept track, hidden or not.
+        assertEquals(listOf(1, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a")), into)?.toList())
+        assertEquals(listOf(1, 1, 2), mergedCopyRedirects(tracks, setOf(TrackId("a"), TrackId("b")), into)?.toList())
+        // A copy that is shown again is itself; a kept track that is not in the library takes nothing.
+        assertNull(mergedCopyRedirects(tracks, setOf(TrackId("c")), into))
+        assertNull(mergedCopyRedirects(tracks, setOf(TrackId("a"))) { TrackId("gone") })
+    }
+
+    @Test
     fun rowsAheadOfNowBeyondTenMinutesAreRefused() = runTest {
         val nowSeconds = now / 1000
         val (report, _) = import(
