@@ -1075,16 +1075,19 @@ internal class IosPlaybackController(
     override suspend fun previous(): Unit = withContext(Dispatchers.Main) {
         pendingAdvance.invalidate()
         if (queue.isEmpty()) return@withContext
-        val restarts = previousPlaybackQueueIndex(queue.size, queueIndex, positionMs(), repeat) == queueIndex
-        runChange(if (restarts) ManualChange.SEEK else ManualChange.TRACK) { skipToPrevious() }
+        // Decided at the press, as on Android: the change runs after its fade-out, and a press in the last moments
+        // before "restart instead" took hold was carried over that line by the fade and restarted the track.
+        val pressedAtMs = positionMs()
+        val restarts = previousPlaybackQueueIndex(queue.size, queueIndex, pressedAtMs, repeat) == queueIndex
+        runChange(if (restarts) ManualChange.SEEK else ManualChange.TRACK) { skipToPrevious(pressedAtMs) }
     }
 
-    private fun skipToPrevious() {
+    private fun skipToPrevious(pressedAtMs: Long) {
         if (queue.isEmpty()) return
         val previousIndex = queueIndex
         val previousPositionMs = positionMs()
         val wasPlaying = playing
-        val targetIndex = previousPlaybackQueueIndex(queue.size, queueIndex, previousPositionMs, repeat)
+        val targetIndex = previousPlaybackQueueIndex(queue.size, queueIndex, pressedAtMs, repeat)
         if (targetIndex < 0) return
         // Player-standard: restart the track unless you are already at its start.
         if (targetIndex == previousIndex) {
