@@ -189,7 +189,9 @@ internal fun CollectionSelection.filterTracksForCollection(
     val retainedTracks = retainedSections
         ?.flatMap { it.tracks }
         ?: tracks.filter(retain)
-    if (retainedTracks.isEmpty()) return null
+    // A playlist with nothing left to show is still a playlist: its page stays, empty, and is the one that says how
+    // many of its tracks are not on this device. Any other page has nothing to be a page of.
+    if (retainedTracks.isEmpty()) return if (playlistId != null) copy(tracks = emptyList(), sections = null) else null
 
     // A single section no longer needs a header; its tracks keep the rail a lone album would get.
     val shownSections = retainedSections?.takeIf { it.size > 1 }

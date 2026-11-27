@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
@@ -126,6 +127,21 @@ internal class CollectionRailTest {
             playlistId = "pl-1",
         )
         assertEquals(empty, empty.filterTracksForCollection { false })
+    }
+
+    @Test
+    fun aPlaylistPageThatLosesItsLastTrackStaysOpenAndEmpty() {
+        // Its card pulled out, or its only track hidden: the playlist is still there, and its empty page is the one
+        // that says how many of its tracks are not on this device. An album with nothing left has no page.
+        val playlist = CollectionSelection(
+            title = "Road trip",
+            subtitle = null,
+            artworkUri = null,
+            tracks = listOf(track("a", "Alpha")),
+            playlistId = "pl-1",
+        )
+        val emptied = playlist.filterTracksForCollection { false }
+        assertEquals(playlist.copy(tracks = emptyList()), emptied)
     }
 
     @Test
