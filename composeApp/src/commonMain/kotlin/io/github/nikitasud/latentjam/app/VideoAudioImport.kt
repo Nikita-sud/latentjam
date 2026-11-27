@@ -41,8 +41,12 @@ private const val VIDEO_AUDIO_FALLBACK_NAME = "Video"
 private const val VIDEO_AUDIO_EXTENSION = ".m4a"
 private const val MAX_EXTENSION_LENGTH = 5
 
-/** The containers whose sound an import takes; anything else is copied as the audio file it is. */
-private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov")
+/**
+ * The containers whose sound an import takes, MPEG-4 and QuickTime, under every name the system knows them by;
+ * anything else is copied as the audio file it is. The iOS picker offers files by type, so a name of those types
+ * that is missing here would be a movie moved into the library's folder whole, and never listed.
+ */
+private val VIDEO_EXTENSIONS = setOf("mp4", "mpg4", "m4v", "mov", "qt")
 
 /** Whether [fileName] is named as a video ([VIDEO_EXTENSIONS]). */
 internal fun isVideoFileName(fileName: String?): Boolean {

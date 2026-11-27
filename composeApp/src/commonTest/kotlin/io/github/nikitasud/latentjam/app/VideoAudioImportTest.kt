@@ -81,6 +81,9 @@ class VideoAudioImportTest {
         assertTrue(isVideoFileName("talk.mp4"))
         assertTrue(isVideoFileName("TALK.MOV"))
         assertTrue(isVideoFileName("clip.m4v"))
+        // The other names of the same two containers: a picker that offers MPEG-4 and QuickTime movies offers these.
+        assertTrue(isVideoFileName("clip.mpg4"))
+        assertTrue(isVideoFileName("clip.QT"))
         assertFalse(isVideoFileName("song.m4a"))
         assertFalse(isVideoFileName("song.mp3"))
         assertFalse(isVideoFileName("mp4"))
