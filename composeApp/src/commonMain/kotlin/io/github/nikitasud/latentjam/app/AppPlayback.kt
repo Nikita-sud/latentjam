@@ -10,6 +10,7 @@ import io.github.nikitasud.latentjam.playback.ShuffleMode
 import io.github.nikitasud.latentjam.playback.allowed
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.CancellationException
 
 /** One unconditional composition owner for launch restore and external playback requests. */
 @Composable
@@ -49,16 +50,31 @@ internal fun PlaybackRestoreEffect(
         if (loaded.isEmpty()) return@LaunchedEffect
         restoreAttempt.spendOnRestore()
         val saved = AppGraph.settings.resumePlayback.value ?: return@LaunchedEffect
-        // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
-        // session before this composition existed. Import that state before deciding whether
-        // launch restore is needed; replacing it here would pause live playback.
-        playback.synchronizeWithPlatformSession()
-        if (externalAudioOpener?.pending?.value != null) return@LaunchedEffect
-        // Something already sounding (an external controller, a fast user) wins outright.
-        if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) {
-            return@LaunchedEffect
+        try {
+            // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
+            // session before this composition existed. Import that state before deciding whether
+            // launch restore is needed; replacing it here would pause live playback.
+            playback.synchronizeWithPlatformSession()
+            if (externalAudioOpener?.pending?.value != null) return@LaunchedEffect
+            // Something already sounding (an external controller, a fast user) wins outright.
+            if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) {
+                return@LaunchedEffect
+            }
+            restoreSavedQueue(
+                playback, saved, loaded, authoritative, playlistsState,
+                // The list on screen leaves out more than deleted files: a file whose save is being repaired, a
+                // hidden track, a folder switched off. The library still knows those.
+                onDevice = { id -> library.allKnownTracks().any { it.id.value == id } },
+            )
+        } catch (cancelled: CancellationException) {
+            // The library is published again a moment after a launch that found new or retagged files (their
+            // genres are read and the list goes out richer), and that restarts this effect: the restore was
+            // cancelled while it connected to the platform session, the new run found the attempt spent, and that
+            // launch had no saved queue at all. A restore cut short is owed again; the run that replaces this one
+            // makes it, from the newer list, unless a file from another app is waiting by then.
+            restoreAttempt.restoreCutShort()
+            throw cancelled
         }
-        restoreSavedQueue(playback, saved, loaded, authoritative, playlistsState)
     }
 
     // A restore from a scan that could not see every song gave the player the rows it found and kept the stored
@@ -121,6 +137,13 @@ internal class LaunchRestoreAttempt {
         spentOnExternalOpen = true
     }
 
+    /** The restore was cancelled on its way: the attempt it spent is given back, and the effect runs again. */
+    fun restoreCutShort() {
+        if (!spent || spentOnExternalOpen) return
+        spent = false
+        givenBack++
+    }
+
     fun externalOpenFoundNothing() {
         if (!spentOnExternalOpen) return
         spentOnExternalOpen = false
@@ -146,6 +169,12 @@ private suspend fun restoreSavedQueue(
      * writer ends it once the player has the new queue. The mode is the player's own already and is not set again.
      */
     stillWanted: (() -> Boolean)? = null,
+    /**
+     * Whether the device still has the track of this id though [loaded] does not show it. Asked only when the
+     * saved track is not in [loaded]; a track that is only out of sight is not gone, and its queue waits for it
+     * ([resumeStart]). The default says it is there, which keeps the queue as it is stored.
+     */
+    onDevice: suspend (String) -> Boolean = { true },
 ) {
     val assignHold = stillWanted == null
     // The mode is the more important half — restore it even when the track is gone
@@ -163,9 +192,9 @@ private suspend fun restoreSavedQueue(
         byId[id]?.let { persistedIndex to it }
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
-    val savedQueueIndex = resolvedSavedQueue.indexOfFirst { (persistedIndex, track) ->
-        persistedIndex == saved.queueIndex && track.id.value == saved.trackId
-    }.takeIf { it >= 0 } ?: savedQueue.indexOfFirst { it.id.value == saved.trackId }
+    val trackKnown = saved.trackId in byId || onDevice(saved.trackId)
+    val start = resumeStart(saved, resolvedSavedQueue, authoritative, trackKnown)
+    val savedQueueIndex = start?.index ?: -1
     // Oversized sources are omitted from frequently-written preferences. Tracks rebuild
     // from the library; a stable playlist id rebuilds current membership. A deleted
     // playlist resolves to known-empty, never to the generated SMART tail.
@@ -192,7 +221,7 @@ private suspend fun restoreSavedQueue(
         playback.restoreQueue(
             tracks = savedQueue,
             startIndex = savedQueueIndex,
-            positionMs = saved.positionMs,
+            positionMs = start?.positionMs ?: saved.positionMs,
             // Null is the legacy state (no source was ever persisted); an empty v2 source
             // is meaningful when every original playlist row was deleted while a
             // generated SMART current row survived.
@@ -212,7 +241,9 @@ private suspend fun restoreSavedQueue(
         playback.restoreQueue(
             tracks = fallback.liveQueue,
             startIndex = fallback.currentIndex,
-            positionMs = saved.positionMs,
+            positionMs = restoredPositionMs(
+                saved.positionMs, loaded[index], lastRow = fallback.currentIndex == fallback.liveQueue.lastIndex,
+            ),
             sourceTracks = fallbackSource,
         )
     }

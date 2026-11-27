@@ -60,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -721,6 +722,7 @@ object AppGraph {
         automaticIndexingKey = key
         // The pass about to start answers for the waiting tracks; its end marks them again if they still wait.
         heldRetry = null
+        unreadIndexJob?.cancel()
         // Cancelled here as well as joined below: a replacement that is itself replaced before it
         // starts never runs its body, and would otherwise leave this run going beside the newest.
         existing?.cancel()
@@ -972,6 +974,9 @@ object AppGraph {
                     alone = analysisInFlight.alone,
                     inFlight = analysisInFlight,
                 )
+                // Read here, not at the pass's end: a press that reads the index while the steps below still run
+                // would leave the flag clear by then, and the list of failures in place until the next launch.
+                val indexWasUnreadable = engine.audioIndexUnreadable
                 if (end == AudioPassEnd.PAUSED) {
                     pauseStopPublished = true
                     store.stopReason = AnalysisStopReason.USER
@@ -1042,6 +1047,11 @@ object AppGraph {
                 // Retry, until the app was restarted (issue #27). The pass is entered once more when the wait ends.
                 // Decided by the tracks left out when this pass began: a wait that ran out while it worked is due now.
                 if (holding.isNotEmpty()) retryHeldTracksAfter(key, analysisRetries.nextReleaseInMs(tracks) ?: 0L)
+                // A pass that ran while the stored audio index could not be read analysed nothing and listed every
+                // track as failed. A SMART press may read the file later in the sitting (the engine's own retry): the
+                // pass is entered again then, to reconcile the rows with the library, analyse what is new and drop
+                // that list. Until 0.9.7 nothing read it before the next launch.
+                if (indexWasUnreadable) reenterOnceTheIndexIsRead(key)
             }
         }
     }
@@ -1068,6 +1078,17 @@ object AppGraph {
      */
     fun noteAppOnScreen() {
         appInForeground = true
+    }
+
+    private var unreadIndexJob: Job? = null
+
+    /** Enters the finished pass for [key] once more when the engine has read its stored audio index after all. */
+    private fun reenterOnceTheIndexIsRead(key: AutomaticIndexingRequest) {
+        unreadIndexJob?.cancel()
+        unreadIndexJob = appScope.launch {
+            awaitAudioIndexRead(engine.state) { engine.audioIndexUnreadable }
+            retryHeldTracksAfter(key, 0L)
+        }
     }
 
     /** Whether the finished pass for [key] is to be entered once more: its waiting tracks may be tried again now. */
@@ -1512,6 +1533,14 @@ internal suspend fun runAutomaticIndexingSafely(
             onStopped()
         }
     }
+}
+
+/**
+ * Suspends until the stored audio index, [unreadable] so far, has been read. The engine clears that flag before it
+ * publishes the state that reports the rows, so each new [state] is a moment to look again.
+ */
+internal suspend fun awaitAudioIndexRead(state: kotlinx.coroutines.flow.Flow<*>, unreadable: () -> Boolean) {
+    state.first { !unreadable() }
 }
 
 /** Whether this is the platform's OutOfMemoryError, by its name: common Kotlin has no such class. */

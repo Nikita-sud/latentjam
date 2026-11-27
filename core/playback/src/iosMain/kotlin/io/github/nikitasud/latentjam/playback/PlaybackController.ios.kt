@@ -54,6 +54,7 @@ import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
+import platform.Foundation.NSUserDefaults
 import platform.CoreGraphics.CGContextAddLineToPoint
 import platform.CoreGraphics.CGContextBeginPath
 import platform.CoreGraphics.CGContextFillRect
@@ -713,7 +714,7 @@ internal class IosPlaybackController(
 
     // The last row of the newest curated start (playInOrder), which a SMART policy change keeps.
     private var curatedTailId: String? = null
-    private var repeat: RepeatMode = RepeatMode.OFF
+    private var repeat: RepeatMode = storedRepeatMode()
     private var playing: Boolean = false
 
     /**
@@ -1074,16 +1075,22 @@ internal class IosPlaybackController(
     override suspend fun previous(): Unit = withContext(Dispatchers.Main) {
         pendingAdvance.invalidate()
         if (queue.isEmpty()) return@withContext
-        val restarts = previousPlaybackQueueIndex(queue.size, queueIndex, positionMs(), repeat) == queueIndex
-        runChange(if (restarts) ManualChange.SEEK else ManualChange.TRACK) { skipToPrevious() }
+        // Decided at the press, as on Android: the change runs after its fade-out, and a press in the last moments
+        // before "restart instead" took hold was carried over that line by the fade and restarted the track. Only
+        // for the first change of a batch: behind a Next or a pick still fading, the track this press will meet is
+        // not the one sounding now, and its place is read when the change runs.
+        val now = positionMs()
+        val restarts = previousPlaybackQueueIndex(queue.size, queueIndex, now, repeat) == queueIndex
+        val pressedAtMs = now.takeUnless { changeFades.pending }
+        runChange(if (restarts) ManualChange.SEEK else ManualChange.TRACK) { skipToPrevious(pressedAtMs) }
     }
 
-    private fun skipToPrevious() {
+    private fun skipToPrevious(pressedAtMs: Long?) {
         if (queue.isEmpty()) return
         val previousIndex = queueIndex
         val previousPositionMs = positionMs()
         val wasPlaying = playing
-        val targetIndex = previousPlaybackQueueIndex(queue.size, queueIndex, previousPositionMs, repeat)
+        val targetIndex = previousPlaybackQueueIndex(queue.size, queueIndex, pressedAtMs ?: previousPositionMs, repeat)
         if (targetIndex < 0) return
         // Player-standard: restart the track unless you are already at its start.
         if (targetIndex == previousIndex) {
@@ -1186,6 +1193,7 @@ internal class IosPlaybackController(
             return repeat
         }
         repeat = requested
+        storeRepeatMode(requested)
         syncRemotePlaybackModes()
         pushState()
         return repeat
@@ -2835,3 +2843,18 @@ internal fun overlapOutrunsIncoming(
     incomingMs: Long,
     overlapMs: Long,
 ): Boolean = incomingMs - anchors.incomingStartMs < overlapMs + anchors.trailMs(outgoingDurationMs)
+
+private const val REPEAT_MODE_KEY = "latentjam.playback.repeatMode"
+
+/**
+ * The repeat mode chosen before the app was last closed. Android keeps it across process death; here a launch
+ * brought the queue and the shuffle mode back with repeat off.
+ */
+private fun storedRepeatMode(): RepeatMode =
+    NSUserDefaults.standardUserDefaults.stringForKey(REPEAT_MODE_KEY)
+        ?.let { name -> RepeatMode.entries.firstOrNull { it.name == name } }
+        ?: RepeatMode.OFF
+
+private fun storeRepeatMode(mode: RepeatMode) {
+    NSUserDefaults.standardUserDefaults.setObject(mode.name, REPEAT_MODE_KEY)
+}

@@ -1671,7 +1671,14 @@ internal class LocalBackupService(
             }
             val first = sorted.lowerBound(minimum)
             val afterLast = sorted.upperBound(maximum)
-            return if (afterLast - first == 1) sorted[first].track.id else null
+            if (afterLast - first == 1) return sorted[first].track.id
+            // Several tracks of one title within the tolerance: a song held twice (FLAC beside MP3, a copy the
+            // duplicate finder hid). Unresolved, it left its playlists, its heart and its listens on every restore to
+            // another phone. The one copy of exactly the saved length is the file the reference was made from; two
+            // of that length stay unresolved. (Playlist import breaks the same tie the same way.)
+            val exactFirst = sorted.lowerBound(durationMs)
+            val exactAfterLast = sorted.upperBound(durationMs)
+            return if (exactAfterLast - exactFirst == 1) sorted[exactFirst].track.id else null
         }
 
         private fun List<IndexedTrack>.lowerBound(target: Long): Int {

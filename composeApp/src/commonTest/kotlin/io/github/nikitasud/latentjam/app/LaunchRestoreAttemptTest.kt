@@ -54,4 +54,31 @@ class LaunchRestoreAttemptTest {
         attempt.externalOpenFoundNothing()
         assertTrue(attempt.spent)
     }
+
+    @Test
+    fun aRestoreCutShortBeforeThePlayerHadItsQueueIsOwedAgain() {
+        // The library was published again while the restore connected to the platform session.
+        val attempt = LaunchRestoreAttempt()
+        attempt.spendOnRestore()
+        attempt.restoreCutShort()
+        assertFalse(attempt.spent)
+        assertEquals(1, attempt.givenBack)
+        // The run that replaced it restores, and nothing gives that one back.
+        attempt.spendOnRestore()
+        attempt.externalOpenFoundNothing()
+        assertTrue(attempt.spent)
+        assertEquals(1, attempt.givenBack)
+    }
+
+    @Test
+    fun onlyARestoreCanBeCutShort() {
+        val attempt = LaunchRestoreAttempt()
+        attempt.restoreCutShort()
+        assertEquals(0, attempt.givenBack)
+        // A file from another app holds the attempt: its own outcome decides, not a cancelled effect.
+        attempt.spendOnExternalOpen()
+        attempt.restoreCutShort()
+        assertTrue(attempt.spent)
+        assertEquals(0, attempt.givenBack)
+    }
 }

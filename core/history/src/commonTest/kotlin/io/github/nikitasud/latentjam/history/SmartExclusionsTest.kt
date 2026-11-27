@@ -90,6 +90,19 @@ class SmartExclusionsTest {
         )
     }
 
+    @Test
+    fun aMergeOrAReplaceKeepsOneRowForAnArtistWrittenInTwoCases() = runTest {
+        val exclusions = SmartExclusions(FakeStore())
+        exclusions.excludeArtist("Queen")
+
+        exclusions.merge(SmartExclusionState(artists = setOf("queen", "ABBA")))
+        // The device's own spelling stays; the backup's adds nothing for that artist.
+        assertEquals(setOf("Queen", "ABBA"), exclusions.state.value.artists)
+
+        exclusions.replace(SmartExclusionState(artists = setOf("Muse", "MUSE ", "muse")))
+        assertEquals(setOf("Muse"), exclusions.state.value.artists)
+    }
+
     private class FakeStore(
         private var lines: List<String> = emptyList(),
         private val failWrites: Boolean = false,

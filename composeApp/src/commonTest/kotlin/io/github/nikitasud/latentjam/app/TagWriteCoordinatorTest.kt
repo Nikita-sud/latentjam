@@ -772,6 +772,40 @@ internal class TagWriteCoordinatorTest {
     }
 
     @Test
+    fun aFileThatRunsTheWriterOutOfMemoryFailsAloneAndTheBatchGoesOn() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
+        listOf("a", "b", "c").forEach { backend.files.put(it, testMp3()) }
+        backend.exhausting += "b"
+        val harness = Harness(backend, this)
+        harness.enqueue(listOf("a", "b", "c"), TagEdits(title = "New"))
+        runCurrent()
+        harness.deliver()
+
+        assertEquals(
+            mapOf("a" to FileWriteStatus.SAVED, "b" to FileWriteStatus.FAILED, "c" to FileWriteStatus.SAVED),
+            harness.reports.single().results.associate { it.key to it.status },
+        )
+        assertContentEquals(testMp3(), backend.files.bytes("b"))
+        assertEquals(0, backend.inFlight)
+    }
+
+    @Test
+    fun aSaveThatRunsOutOfMemoryAfterItsFirstBytesIsReportedAsInterruptedNotAsFailed() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
+        backend.files.put("a", testMp3())
+        backend.exhaustingAtForce += "a"
+        val harness = Harness(backend, this)
+        harness.enqueue(listOf("a"), TagEdits(title = "New"))
+        runCurrent()
+        harness.deliver()
+
+        // The file may hold the edit and its record is open: "failed" would say nothing was touched.
+        assertEquals(FileWriteStatus.RECOVERY_PENDING, harness.reports.single().results.single().status)
+        assertEquals(listOf("a"), backend.recovery.pending().map { it.target })
+        assertEquals(0, backend.inFlight)
+    }
+
+    @Test
     fun aSystemRequestNamesOnlyTheFilesThatAreThere() = runTest {
         val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
         listOf("a", "c", "d").forEach { backend.files.put(it, testMp3()) }

@@ -32,11 +32,12 @@ public interface RecentSearches {
     public suspend fun replace(queries: List<String>)
 
     /**
-     * Puts [imported] (newest first) in front of the local list, for a restore that merges. One step where the
-     * implementation has a lock: a query recorded meanwhile is kept. The default reads and then replaces.
+     * Adds [imported] (newest first) after the local list, for a restore that merges: what was typed on this device
+     * is the more recent, and in front of it a backup's twelve pushed every one of the device's own out. One step
+     * where the implementation has a lock: a query recorded meanwhile is kept. The default reads and then replaces.
      */
     public suspend fun merge(imported: List<String>) {
-        replace(imported + recent(Int.MAX_VALUE))
+        replace(recent(Int.MAX_VALUE) + imported)
     }
 
     public companion object {
@@ -99,7 +100,7 @@ public class DefaultRecentSearches(
 
     override suspend fun merge(imported: List<String>): Unit = mutex.withLock {
         ensureLoaded()
-        commit(normalize(imported + queries))
+        commit(normalize(queries + imported))
     }
 
     private suspend fun ensureLoaded() {

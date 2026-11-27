@@ -54,6 +54,38 @@ internal class PlaybackStartsTest {
     }
 
     @Test
+    fun `a row that takes the place of one taken out begins with no cause`() {
+        val ledger = PlaybackStartLedger()
+        ledger.begin(a, observed = StartCause.USER_PICK)
+        ledger.queuedByHand(b)
+
+        // A is swiped out of the queue while it plays; the player is sent to B, which it reports as a skip.
+        ledger.announceUnchosen(target = b)
+        assertEquals(PlaybackStart(2, b, cause = null), ledger.begin(b, observed = StartCause.SKIP_NEXT))
+
+        // As where the player makes that move by itself: the mark of a hand-queued row is spent on it.
+        assertEquals(StartCause.AUTO_ADVANCE, ledger.begin(b, observed = StartCause.AUTO_ADVANCE).cause)
+    }
+
+    @Test
+    fun `an unchosen move that never came true labels nothing later`() {
+        val ledger = PlaybackStartLedger()
+        ledger.announceUnchosen(target = b)
+        ledger.begin(c, observed = StartCause.USER_PICK)
+
+        assertEquals(StartCause.SKIP_NEXT, ledger.begin(b, observed = StartCause.SKIP_NEXT).cause)
+    }
+
+    @Test
+    fun `a new queue forgets an unchosen move that was never made`() {
+        val ledger = PlaybackStartLedger()
+        ledger.announceUnchosen(target = b)
+        ledger.forgetQueued()
+
+        assertEquals(StartCause.USER_PICK, ledger.begin(b, observed = StartCause.USER_PICK).cause)
+    }
+
+    @Test
     fun `a return that never came true labels nothing later`() {
         val ledger = PlaybackStartLedger()
         val first = ledger.begin(a, observed = StartCause.USER_PICK)

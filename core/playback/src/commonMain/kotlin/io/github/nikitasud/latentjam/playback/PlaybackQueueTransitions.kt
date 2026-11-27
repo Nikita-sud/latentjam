@@ -70,6 +70,28 @@ internal fun rowAfterRemovingCurrent(sizeAfter: Int, survivorsBefore: Int, repea
     else -> RowAfterRemoval((sizeAfter - 1).coerceAtLeast(0), keepsPlaying = false)
 }
 
+/** The row (as the queue shows it before the removal) a player is sent to before its own row is taken out. */
+internal data class MoveBeforeRemoval(val row: Int, val keepsPlaying: Boolean)
+
+/**
+ * For a player that moves on by itself when its current row is removed (Media3): the move to make first, in the
+ * cases where its own would be the wrong one; null where its own is right. Its own follows its "next row", which
+ * under repeat one is the removed row itself and after the last row, without repeat all, is none: it then ends and
+ * rests on the queue's first row, so swiping the playing track away stopped the music and showed the first track.
+ * The row is the one [rowAfterRemovingCurrent] names: the first that stays after the playing one, which plays on,
+ * or with none after it the last that stays, at rest.
+ *
+ * [current] is the playing row among [size] rows as the queue shows them, [removed] says which of them go.
+ */
+internal fun moveBeforeRemovingCurrent(size: Int, current: Int, removed: (Int) -> Boolean, repeat: RepeatMode): MoveBeforeRemoval? {
+    if (current !in 0 until size || !removed(current)) return null
+    val next = (current + 1 until size).firstOrNull { !removed(it) }
+    if (next != null) return if (repeat == RepeatMode.ONE) MoveBeforeRemoval(next, keepsPlaying = true) else null
+    if (repeat == RepeatMode.ALL) return null
+    val last = (current - 1 downTo 0).firstOrNull { !removed(it) } ?: return null
+    return MoveBeforeRemoval(last, keepsPlaying = false)
+}
+
 /** Complete launch-resume inputs shared by both platform controllers. */
 internal data class PlaybackResumePlan(
     val liveQueue: List<TrackDescriptor>,

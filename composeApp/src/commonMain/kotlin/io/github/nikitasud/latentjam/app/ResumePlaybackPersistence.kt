@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.app
 import io.github.nikitasud.latentjam.playback.NowPlaying
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.PlaybackStart
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,6 +115,50 @@ internal fun heldResumeQueue(
     if (authoritative || restoredIndices.isEmpty()) return null
     val shortened = restoredIndices.size < saved.queueTrackIds.size || saved.sourceQueueTrackIds.any { !known(it) }
     return if (shortened) HeldResumeQueue(saved, restoredIndices, madeAt) else null
+}
+
+/**
+ * Where a restored session starts in its track. A queue that played out with repeat off was saved at the very end
+ * of its last track. Restored there, Play sounded nothing (iOS played one frame and paused; on Android a headset,
+ * tile or widget press after the process had gone ended at once) and only a second press started the track again.
+ * Such a session starts its last track from the beginning. Any other row keeps its place, its end too: Play there
+ * moves on to the next track.
+ */
+internal fun restoredPositionMs(savedMs: Long, track: TrackDescriptor?, lastRow: Boolean): Long {
+    val saved = savedMs.coerceAtLeast(0L)
+    val duration = track?.durationMs?.takeIf { it > 0 } ?: return saved
+    val playedOutFrom = (duration - PLAYED_OUT_MARGIN_MS).coerceAtLeast(duration / 2)
+    return if (lastRow && saved >= playedOutFrom) 0L else saved
+}
+
+private const val PLAYED_OUT_MARGIN_MS = 1_500L
+
+/** The row a restored queue starts on, among the rows the library still has, and the place in its track. */
+internal class ResumeStart(val index: Int, val positionMs: Long)
+
+/**
+ * Where [saved]'s queue starts when it is restored with [resolved], its stored rows the library still has (each
+ * with its place in the stored queue): on the saved row, at the saved place ([restoredPositionMs]). Null when the
+ * saved row is not among them, with one exception. A saved track that is gone for good (the scan can vouch for
+ * itself, [authoritative], and the library does not have it at all, not [trackKnown]) took the whole queue with
+ * it: the player was empty at every launch until another queue was started. The rest of the queue starts on the
+ * row that followed it, from the beginning, or on the last row when none followed. A track the library has but
+ * does not show now (hidden, its folder switched off, its file being repaired after an interrupted save) is
+ * [trackKnown]: its queue is not touched, and comes back with it.
+ */
+internal fun resumeStart(
+    saved: ResumePlayback,
+    resolved: List<Pair<Int, TrackDescriptor>>,
+    authoritative: Boolean,
+    trackKnown: Boolean,
+): ResumeStart? {
+    val own = resolved.indexOfFirst { (stored, track) -> stored == saved.queueIndex && track.id.value == saved.trackId }
+        .takeIf { it >= 0 } ?: resolved.indexOfFirst { it.second.id.value == saved.trackId }
+    if (own >= 0) {
+        return ResumeStart(own, restoredPositionMs(saved.positionMs, resolved[own].second, lastRow = own == resolved.lastIndex))
+    }
+    if (!authoritative || trackKnown || resolved.isEmpty() || saved.queueIndex < 0) return null
+    return ResumeStart(resolved.count { it.first < saved.queueIndex }.coerceAtMost(resolved.lastIndex), 0L)
 }
 
 /**

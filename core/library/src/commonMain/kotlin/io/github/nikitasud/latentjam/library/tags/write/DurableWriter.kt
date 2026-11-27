@@ -209,7 +209,7 @@ public class DurableWriter(
             } catch (_: Exception) {
                 return WriteResult.RecoveryPending(prepared.writeId)
             }
-            recovery.finishCopyOver(replacing, target)
+            recovery.finishCopyOver(replacing, target, ownCopy = true)
         }
         return when (outcome) {
             TagRecovery.Outcome.COMPLETED -> WriteResult.Saved(newLength, rewritten = true)

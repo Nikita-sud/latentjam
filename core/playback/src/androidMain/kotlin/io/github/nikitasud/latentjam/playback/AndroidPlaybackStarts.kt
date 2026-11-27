@@ -78,6 +78,11 @@ internal object AndroidPlaybackStarts {
         ledger.announceReturn(target, earlier)
     }
 
+    /** See [PlaybackStartLedger.announceUnchosen]. */
+    fun announceUnchosen(target: TrackId) {
+        ledger.announceUnchosen(target)
+    }
+
     /** See [PlaybackStartLedger.queuedByHand]. */
     fun queuedByHand(trackId: TrackId) {
         ledger.queuedByHand(trackId)

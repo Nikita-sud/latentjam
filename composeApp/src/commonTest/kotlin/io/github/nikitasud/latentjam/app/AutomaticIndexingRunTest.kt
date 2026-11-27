@@ -189,4 +189,28 @@ class AutomaticIndexingRunTest {
                 released,
             )
         }
+
+    @Test
+    fun aPassIsEnteredAgainOnlyOnceTheIndexHasBeenRead() = runTest {
+        val state = kotlinx.coroutines.flow.MutableStateFlow(0)
+        var unreadable = true
+        val waiting = launch { awaitAudioIndexRead(state) { unreadable } }
+        yield()
+        assertTrue(waiting.isActive)
+
+        // The engine's state moved, but the index is still not read.
+        state.value = 1
+        yield()
+        assertTrue(waiting.isActive)
+
+        // A press read it: the flag is cleared before the state that reports it.
+        unreadable = false
+        state.value = 2
+        waiting.join()
+    }
+
+    @Test
+    fun anIndexAlreadyReadIsNotWaitedFor() = runTest {
+        awaitAudioIndexRead(kotlinx.coroutines.flow.MutableStateFlow(0)) { false }
+    }
 }

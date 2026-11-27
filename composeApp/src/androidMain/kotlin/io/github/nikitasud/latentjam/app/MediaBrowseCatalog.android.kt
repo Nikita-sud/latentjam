@@ -173,9 +173,11 @@ private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
         byId[id]?.let { persistedIndex to it }
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
-    val savedQueueIndex = resolvedSavedQueue.indexOfFirst { (persistedIndex, track) ->
-        persistedIndex == saved.queueIndex && track.id.value == saved.trackId
-    }.takeIf { it >= 0 } ?: savedQueue.indexOfFirst { it.id.value == saved.trackId }
+    // Known also when it is only out of sight (hidden, its folder switched off): gone is a file the scan does not have.
+    val trackKnown = saved.trackId in byId || scan.tracks.any { it.id.value == saved.trackId } ||
+        AppGraph.library.hiddenTrackIds().any { it.value == saved.trackId }
+    val start = resumeStart(saved, resolvedSavedQueue, authoritative = scan.complete, trackKnown = trackKnown)
+    val savedQueueIndex = start?.index ?: -1
 
     if (savedQueueIndex >= 0) {
         heldResumeQueue(saved, resolvedSavedQueue.map { it.first }, byId::containsKey, scan.complete)
@@ -183,7 +185,7 @@ private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
         return MediaPlaybackResume(
             tracks = savedQueue,
             startIndex = savedQueueIndex,
-            positionMs = saved.positionMs.coerceAtLeast(0L),
+            positionMs = start?.positionMs ?: saved.positionMs.coerceAtLeast(0L),
             shuffleMode = mode,
             sourceTracks = source,
             // Its rows are plain rows when the saved SMART mode was not kept.
@@ -198,7 +200,7 @@ private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
     return MediaPlaybackResume(
         tracks = fallback.liveQueue,
         startIndex = fallback.currentIndex,
-        positionMs = saved.positionMs.coerceAtLeast(0L),
+        positionMs = restoredPositionMs(saved.positionMs, current, lastRow = fallback.currentIndex == fallback.liveQueue.lastIndex),
         shuffleMode = mode,
         sourceTracks = fallbackSource,
     )

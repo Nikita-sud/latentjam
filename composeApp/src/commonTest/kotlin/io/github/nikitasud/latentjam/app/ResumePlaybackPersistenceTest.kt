@@ -181,4 +181,57 @@ class ResumePlaybackPersistenceTest {
         assertEquals(0L, resumePositionMs(-1, isPlaying = true))
         assertEquals(0L, resumePositionMs(-1, isPlaying = false))
     }
+
+    private fun song(id: String, durationMs: Long? = 200_000) = io.github.nikitasud.latentjam.smart.TrackDescriptor(
+        id = io.github.nikitasud.latentjam.smart.TrackId(id), title = id, durationMs = durationMs,
+    )
+
+    @Test
+    fun `a queue that played out is restored at the start of its last track`() {
+        // Saved at the very end of the last row: restored there, Play sounded nothing.
+        assertEquals(0L, restoredPositionMs(200_000, song("last"), lastRow = true))
+        assertEquals(0L, restoredPositionMs(199_000, song("last"), lastRow = true))
+        // A place the listener paused at stays, also near the end.
+        assertEquals(150_000L, restoredPositionMs(150_000, song("last"), lastRow = true))
+        // A row with more after it keeps its end: Play there moves on to the next track.
+        assertEquals(200_000L, restoredPositionMs(200_000, song("middle"), lastRow = false))
+        // No length known, nothing to judge by; a negative place is none.
+        assertEquals(5_000L, restoredPositionMs(5_000, song("unknown", durationMs = null), lastRow = true))
+        assertEquals(0L, restoredPositionMs(-7, song("last"), lastRow = true))
+        // A track shorter than the margin is not always "at its end".
+        assertEquals(300L, restoredPositionMs(300, song("jingle", durationMs = 1_000), lastRow = true))
+    }
+
+    private val queued = ResumePlayback("b", "OFF", 42_000, queueTrackIds = listOf("a", "b", "c", "d"), queueIndex = 1)
+
+    @Test
+    fun `a restored queue starts on its saved row at its saved place`() {
+        val rows = listOf(0 to song("a"), 1 to song("b"), 2 to song("c"), 3 to song("d"))
+        val start = resumeStart(queued, rows, authoritative = true, trackKnown = true)!!
+        assertEquals(1 to 42_000L, start.index to start.positionMs)
+    }
+
+    @Test
+    fun `a queue whose saved track is gone for good starts on the row that followed it`() {
+        // "b" was deleted: the scan can vouch for that.
+        val rows = listOf(0 to song("a"), 2 to song("c"), 3 to song("d"))
+        val start = resumeStart(queued, rows, authoritative = true, trackKnown = false)!!
+        assertEquals(1 to 0L, start.index to start.positionMs)
+        assertEquals("c", rows[start.index].second.id.value)
+
+        // It was the last row: the one before it, from its beginning.
+        val last = queued.copy(trackId = "d", queueIndex = 3)
+        val left = listOf(0 to song("a"), 1 to song("b"), 2 to song("c"))
+        assertEquals(2, resumeStart(last, left, authoritative = true, trackKnown = false)!!.index)
+    }
+
+    @Test
+    fun `a saved track that may only be out of sight is not replaced by another row`() {
+        // A card that is out: the stored queue is kept for when it is back.
+        val rows = listOf(0 to song("a"), 2 to song("c"), 3 to song("d"))
+        assertEquals(null, resumeStart(queued, rows, authoritative = false, trackKnown = false))
+        // The track is in the library but not among the queue's rows: the whole-library fallback is for that.
+        assertEquals(null, resumeStart(queued, rows, authoritative = true, trackKnown = true))
+        assertEquals(null, resumeStart(queued, emptyList(), authoritative = true, trackKnown = false))
+    }
 }

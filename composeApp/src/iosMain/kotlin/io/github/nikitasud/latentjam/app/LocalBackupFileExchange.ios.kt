@@ -227,7 +227,7 @@ private fun discardTemporaryBackup(path: String) {
  */
 private fun readDocuments(urls: List<NSURL>): LocalBackupFileResult<ImportedLocalDocuments> {
     val budget = ImportReadBudget(textOnly = urls.size > 1)
-    val results = urls.map { readDocument(it, budget) }
+    val results = urls.map { url -> try { readDocument(url, budget) } finally { discardPickersCopy(url) } }
     val documents = results.mapNotNull { (it as? LocalBackupFileResult.Success)?.value }
     return if (documents.isNotEmpty()) {
         LocalBackupFileResult.Success(ImportedLocalDocuments(documents, unreadableCount = urls.size - documents.size))
@@ -235,6 +235,18 @@ private fun readDocuments(urls: List<NSURL>): LocalBackupFileResult<ImportedLoca
         results.firstNotNullOfOrNull { it as? LocalBackupFileResult.Failure }
             ?: LocalBackupFileResult.Failure("Could not import backup")
     }
+}
+
+/**
+ * With `asCopy` the picker hands over a private copy in this app's temporary directory, and nothing removes it for
+ * the app: a backup that was read stayed there, the whole listening history in it, until iOS purged the folder. Only
+ * a file really in there goes.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun discardPickersCopy(url: NSURL) {
+    val temporary = NSURL.fileURLWithPath(NSTemporaryDirectory(), isDirectory = true).URLByResolvingSymlinksInPath?.path
+    val path = url.URLByResolvingSymlinksInPath?.path ?: return
+    if (isInsideDirectory(path, temporary)) NSFileManager.defaultManager.removeItemAtPath(path, null)
 }
 
 @OptIn(ExperimentalForeignApi::class)

@@ -20,6 +20,7 @@ internal class PlaybackStartLedger {
     private var sequence = 0L
     private var announced: Announcement? = null
     private var returning: Return? = null
+    private var unchosen: TrackId? = null
 
     /** The start of the instance at the playhead; null until the first one begins. */
     var current: PlaybackStart? = null
@@ -56,6 +57,8 @@ internal class PlaybackStartLedger {
     /** A new queue replaced the one the listener edited. */
     fun forgetQueued() {
         queuedByHand.clear()
+        // A move announced for a row of the old queue names nothing in the new one.
+        unchosen = null
     }
 
     /**
@@ -65,6 +68,15 @@ internal class PlaybackStartLedger {
      */
     fun announceReturn(target: TrackId, earlier: PlaybackStart?) {
         returning = Return(target, earlier?.takeIf { it.trackId == target }?.sequence)
+    }
+
+    /**
+     * The command about to run makes [target] current though nobody chose it and nothing played up to it: its row
+     * takes the place of the playing one, which is being taken out of the queue. It begins with no cause, as it does
+     * where the player makes that move by itself ([playlistChanged]).
+     */
+    fun announceUnchosen(target: TrackId) {
+        unchosen = target
     }
 
     /**
@@ -81,11 +93,17 @@ internal class PlaybackStartLedger {
     fun begin(trackId: TrackId, observed: StartCause?): PlaybackStart {
         val back = returning
         returning = null
+        val nobodys = unchosen
+        unchosen = null
         if (back != null && back.target == trackId) {
             announced = null
             return PlaybackStart(back.sequence ?: ++sequence, trackId, cause = null).also { current = it }
         }
         val queued = queuedByHand.remove(trackId)
+        if (nobodys == trackId) {
+            announced = null
+            return PlaybackStart(++sequence, trackId, cause = null).also { current = it }
+        }
         val cause = (announced?.takeIf { it.target == trackId }?.cause ?: observed)
             .let { if (queued && it == StartCause.AUTO_ADVANCE) StartCause.QUEUED else it }
         announced = null

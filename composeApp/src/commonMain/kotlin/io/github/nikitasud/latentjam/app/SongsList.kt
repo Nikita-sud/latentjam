@@ -531,7 +531,7 @@ internal fun RailScrubPreviewTrackRow(
 @Composable
 private fun SectionHeader(bucket: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().asHeading().heightIn(min = 22.dp).padding(start = 28.dp, end = 20.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).padding(start = 28.dp, end = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -541,6 +541,8 @@ private fun SectionHeader(bucket: String) {
                 letterSpacing = 0.7.sp,
             ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // On the text, which is what a screen reader stops at; the row around it is not a node of its own.
+            modifier = Modifier.asHeading(),
         )
         Box(
             modifier = Modifier.weight(1f).height(1.dp)

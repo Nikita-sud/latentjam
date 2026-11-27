@@ -809,4 +809,35 @@ internal class PlaybackQueueTransitionsTest {
         assertEquals(RowAfterRemoval(0, keepsPlaying = true), rowAfterRemovingCurrent(sizeAfter = 2, survivorsBefore = 0, repeatAll = false))
         assertEquals(RowAfterRemoval(0, keepsPlaying = false), rowAfterRemovingCurrent(sizeAfter = 1, survivorsBefore = 1, repeatAll = false))
     }
+
+    @Test
+    fun thePlayerIsSentOnBeforeItsRowIsRemovedOnlyWhereItsOwnMoveWouldBeWrong() {
+        fun only(vararg rows: Int): (Int) -> Boolean = { it in rows }
+        // The player's own move is the right one: the row is not the playing one, another row follows, or all go.
+        assertEquals(null, moveBeforeRemovingCurrent(size = 3, current = 1, removed = only(0), repeat = RepeatMode.ONE))
+        assertEquals(null, moveBeforeRemovingCurrent(size = 3, current = 1, removed = only(1), repeat = RepeatMode.OFF))
+        assertEquals(null, moveBeforeRemovingCurrent(size = 3, current = 2, removed = only(2), repeat = RepeatMode.ALL))
+        assertEquals(null, moveBeforeRemovingCurrent(size = 2, current = 0, removed = only(0, 1), repeat = RepeatMode.ONE))
+        assertEquals(null, moveBeforeRemovingCurrent(size = 3, current = -1, removed = only(1), repeat = RepeatMode.ONE))
+
+        // Repeat one: the player's "next" is the removed row itself, and it would end on the first row instead.
+        assertEquals(
+            MoveBeforeRemoval(row = 2, keepsPlaying = true),
+            moveBeforeRemovingCurrent(size = 3, current = 1, removed = only(1), repeat = RepeatMode.ONE),
+        )
+        // Several rows go at once (deleted files): the first that stays after the playing one.
+        assertEquals(
+            MoveBeforeRemoval(row = 3, keepsPlaying = true),
+            moveBeforeRemovingCurrent(size = 4, current = 1, removed = only(1, 2), repeat = RepeatMode.ONE),
+        )
+        // The last row, no repeat-all: the queue has ended and rests on the last row that is left.
+        assertEquals(
+            MoveBeforeRemoval(row = 1, keepsPlaying = false),
+            moveBeforeRemovingCurrent(size = 3, current = 2, removed = only(2), repeat = RepeatMode.OFF),
+        )
+        assertEquals(
+            MoveBeforeRemoval(row = 0, keepsPlaying = false),
+            moveBeforeRemovingCurrent(size = 3, current = 2, removed = only(1, 2), repeat = RepeatMode.ONE),
+        )
+    }
 }

@@ -153,7 +153,10 @@ public class SmartExclusions(
 
     private fun SmartExclusionState.normalized(): SmartExclusionState = copy(
         trackIds = trackIds.filterTo(LinkedHashSet()) { it.value.isNotBlank() },
-        artists = artists.mapNotNullTo(LinkedHashSet()) { it.trim().takeIf(String::isNotEmpty) },
+        // One row an artist, as excludeArtist keeps it: the first spelling stays, a second in another case adds nothing.
+        artists = artists.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            .distinctBy(String::lowercase)
+            .toCollection(LinkedHashSet()),
     )
 }
 
