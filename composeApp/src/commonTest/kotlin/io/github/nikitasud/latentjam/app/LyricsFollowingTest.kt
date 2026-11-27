@@ -23,6 +23,27 @@ import kotlin.time.TimeMark
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class LyricsFollowingTest {
     @Test
+    fun aLineAndItsTranslationAreLitTogether() {
+        val timeline = LyricsTimeline(
+            listOf(
+                LyricLine(null, "Intro"),
+                LyricLine(1_000, "原文"),
+                LyricLine(1_000, "translation of the same line"),
+                LyricLine(2_000, "Second"),
+                LyricLine(null, "its translation, with no stamp of its own"),
+                LyricLine(null, ""),
+                LyricLine(5_000, "Last"),
+            ),
+        )
+        // Two lines of one time: both, from the first. Before, only the second was lit and scrolled to.
+        assertEquals(1..2, timeline.litAt(1_000))
+        // An unstamped line under a stamped one belongs to it; the stanza break after it does not.
+        assertEquals(3..4, timeline.litAt(2_000))
+        assertEquals(6..6, timeline.litAt(9_000))
+        assertEquals(IntRange.EMPTY, timeline.litAt(0))
+    }
+
+    @Test
     fun seeksResolveBeforeFirstCueAcrossTranslationsAndDuplicateTimes() {
         val timeline = LyricsTimeline(
             listOf(

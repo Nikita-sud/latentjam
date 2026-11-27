@@ -525,7 +525,9 @@ internal fun SearchScreen(
                     ) {
                         item(key = "result-count", contentType = "result-count") {
                             Text(
-                                text = pluralStringResource(
+                                // A list cut at its limit says nothing: "80 tracks" there read as all there are,
+                                // for a query that matches thousands. The row stays, for the space it gives.
+                                text = if (shown.results.size >= SEARCH_RESULT_LIMIT) "" else pluralStringResource(
                                     Res.plurals.count_tracks, shown.results.size, shown.results.size,
                                 ).uppercaseForDisplay(),
                                 style = MaterialTheme.typography.labelSmall.copy(
@@ -828,7 +830,8 @@ private fun hybridSearch(
         checkCancelled()
         return symbolNameMatches(index, needle).filter { yearFilter?.admits(it) != false }
     }
-    val lexical = lexicalRanking(index, normalizedNeedle, stats, nowMs, checkCancelled)
+    // A query is read both ways too: "hip-hop" typed for a tag written "Hip Hop", "ac/dc" for "AC DC".
+    val lexical = lexicalRanking(index, normalizedNeedle, spacedSearchText(needle, normalizedNeedle), stats, nowMs, checkCancelled)
     val (strong, weak) = lexical.partition { it.rank % QUALITY_SPAN <= 2 }
 
     val years = if (readYears) SearchYears.parse(needle) else null
@@ -842,7 +845,7 @@ private fun hybridSearch(
                 .sortedWith(
                     compareByDescending<TrackDescriptor> { track ->
                         val stat = stats[track.id]
-                        SearchAffinity.affinity(stat?.plays ?: 0, stat?.lastPlayedAtMs ?: 0L, nowMs)
+                        SearchAffinity.affinity(stat?.listens ?: 0, stat?.lastListenedAtMs ?: 0L, nowMs)
                     }.thenBy { it.title.orEmpty().lowercase() },
                 )
                 .toList()
@@ -955,19 +958,26 @@ private fun symbolNameMatches(index: SearchIndex, needle: String): List<TrackDes
 private fun lexicalRanking(
     index: SearchIndex,
     normalizedNeedle: String,
+    /** The query with its hyphens and slashes read as spaces, where that is another reading ([spacedSearchText]). */
+    spacedNeedle: String?,
     stats: Map<TrackId, TrackStats>,
     nowMs: Long,
     checkCancelled: () -> Unit,
 ): List<RankedTrack> {
     val queryTokens = searchTokens(normalizedNeedle)
+    val spacedTokens = spacedNeedle?.let(::searchTokens)
     return index.documents.mapIndexedNotNull { documentIndex, document ->
         if (documentIndex % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled()
-        document.lexicalRank(normalizedNeedle, queryTokens)?.let { rank ->
+        val joined = document.lexicalRank(normalizedNeedle, queryTokens)
+        val spaced = if (spacedNeedle != null && spacedTokens != null) document.lexicalRank(spacedNeedle, spacedTokens) else null
+        // The better of the two readings.
+        (if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced)?.let { rank ->
             val stat = stats[document.track.id]
             RankedTrack(
                 track = document.track,
                 rank = rank,
-                affinity = SearchAffinity.affinity(stat?.plays ?: 0, stat?.lastPlayedAtMs ?: 0L, nowMs),
+                // By listens, not starts: a track skipped five times this week climbed above one heard through.
+                affinity = SearchAffinity.affinity(stat?.listens ?: 0, stat?.lastListenedAtMs ?: 0L, nowMs),
                 nameKey = document.fields.firstOrNull { it != null } ?: "",
                 libraryOrder = document.libraryOrder,
             )
@@ -1112,12 +1122,17 @@ private fun fieldQuality(
  * name found nothing.
  */
 private fun spacedSearchText(value: String?, normalized: String?): String? {
-    if (value == null || normalized == null || value.none { it in SEARCH_JOINERS }) return null
-    val spaced = normalizeSearchText(value.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
+    if (value == null || normalized == null) return null
+    if (value.none { it in SEARCH_JOINERS || it == '&' } && SPACED_PLUS !in value) return null
+    // "&" and a "+" that stands between two words are said "and", and typed so: "simon and garfunkel",
+    // "florence and the machine". The fold deletes both signs, so the word found nothing.
+    val spoken = value.replace(SPACED_PLUS, " and ").replace("&", " and ")
+    val spaced = normalizeSearchText(spoken.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
     return spaced.takeIf { it.isNotEmpty() && it != normalized }
 }
 
-private const val SEARCH_JOINERS = "-/_"
+private const val SEARCH_JOINERS = "-/_\u2010\u2011"
+private const val SPACED_PLUS = " + "
 
 // Fold first (NFD diacritic strip + Cyrillic→Latin transliteration, applied symmetrically to the
 // index and the query), then collapse the folded text to single-spaced alphanumeric tokens. The

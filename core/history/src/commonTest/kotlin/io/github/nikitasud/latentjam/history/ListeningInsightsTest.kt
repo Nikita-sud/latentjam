@@ -558,6 +558,22 @@ internal class ListeningInsightsTest {
     }
 
     @Test
+    fun aPlayOfATrackOfTwoGenresCountsForEachAsItsGenrePagesListIt() {
+        val tagged = { id: TrackId ->
+            TrackDescriptor(id = id, artist = "A", genre = if (id.value == "1") "Electronic; Trip Hop; electronic" else "Electronic")
+        }
+        val history = ListeningNormalization.normalize(listOf(play("1", dayAt(1)), play("2", dayAt(2))), now)
+
+        val insights = ListeningInsights.period(
+            history, tagged, null, now, utc,
+            genresOf = { it.genre.orEmpty().split(';').map(String::trim) },
+        )
+
+        // Trip Hop's page lists track 1, and its plays are counted there; a genre named twice on one track is one.
+        assertEquals(listOf("Electronic" to 2, "Trip Hop" to 1), insights.topGenres?.map { it.name to it.plays })
+    }
+
+    @Test
     fun civilMonthsMatchTheCalendar() {
         assertEquals(1970 to 1, ListeningInsights.civilYearMonth(0))
         assertEquals(2000 to 2, ListeningInsights.civilYearMonth(11_016)) // 2000-02-29

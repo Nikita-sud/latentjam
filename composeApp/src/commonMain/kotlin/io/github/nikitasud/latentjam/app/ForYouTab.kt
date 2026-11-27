@@ -276,6 +276,10 @@ fun ForYouTab(
                                                 // Browsing a collection should not replace playback. Its
                                                 // detail page's play control is the commitment to a new queue.
                                                 card.collection != null -> onOpenCollection(card.collection)
+                                                // An unfinished recording goes on from where it was left, as the
+                                                // hero's does.
+                                                card.resumeAtMs != null ->
+                                                    onPlayHero(ForYouHero(card.track, ForYouKicker.Resume, card.resumeAtMs))
                                                 else -> {
                                                     val tracks = section.cards
                                                         .filter { it.collection == null }

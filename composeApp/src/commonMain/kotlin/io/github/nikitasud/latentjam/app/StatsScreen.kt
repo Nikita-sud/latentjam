@@ -462,8 +462,10 @@ internal fun ListeningStatsSettings(
                         nowMs = now,
                         cancellationCheck = { loadContext.ensureActive() },
                         playlists = statsPlaylists,
-                        // As the Genres tab counts them: "Rock; Pop" is Rock.
-                        genreOf = { GenreTags.split(it.genre).firstOrNull() },
+                        // As the Genres tab lists them: a track tagged "Rock; Pop" is on both pages, and its plays
+                        // count for both. Counted for the first alone, a genre that is always second on its tracks
+                        // never reached Top genres though its page was full.
+                        genresOf = { GenreTags.split(it.genre) },
                         // As the Artists tab counts them: a collaboration counts for each artist (#35).
                         artistsOf = statsCredits(),
                         albumOf = { albums[it.id] },

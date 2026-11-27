@@ -99,6 +99,8 @@ data class ForYouCard(
     val caption: ForYouCaption? = null,
     /** When set, this card stands for a whole playlist or album rather than one track. */
     val collection: ForYouCollection? = null,
+    /** Where an unfinished recording was left ([ForYouSectionKind.CONTINUE]): a tap goes on from there. */
+    val resumeAtMs: Long? = null,
 )
 
 /**
@@ -562,15 +564,16 @@ object ForYouBuilder {
         nowMs: Long,
         used: MutableSet<TrackId>,
     ): ForYouSection? {
-        val picked = capPerArtist(
-            resumable(recentEvents, nowMs)
-                .filter { it.trackId !in used }
-                .mapNotNull { byId[it.trackId] },
-        )
+        val left = resumable(recentEvents, nowMs).filter { it.trackId !in used }
+        val picked = capPerArtist(left.mapNotNull { byId[it.trackId] })
         if (picked.isEmpty()) return null
+        // Newest first, so the first event of a track is where it was last left.
+        val leftAt = HashMap<TrackId, Long>()
+        for (event in left) if (event.trackId !in leftAt) leftAt[event.trackId] = event.playedMs
         return ForYouSection(
             kind = ForYouSectionKind.CONTINUE,
-            cards = picked.map { ForYouCard(it) }.onEach { used.add(it.track.id) },
+            // The hero resumed, and the cards under it started the same kind of recording from 0:00.
+            cards = picked.map { ForYouCard(it, resumeAtMs = leftAt[it.id]) }.onEach { used.add(it.track.id) },
         )
     }
 

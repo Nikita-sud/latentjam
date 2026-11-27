@@ -289,4 +289,24 @@ class EmbeddedLyricsTest {
         assertEquals(listOf("Hello", "there friend"), lyrics.lines.map { it.text })
         assertEquals(listOf(12_340L, 20_500L), lyrics.lines.map { it.timeMs })
     }
+
+    @Test
+    fun aStampWithHoursIsATimeAndNotTextInBrackets() {
+        // A long recording, written by a tool that counts hours: hours, minutes, seconds and a fraction.
+        val lyrics = EmbeddedLyrics.parse("[00:59:58.00]before the hour\n[01:02:03.45]after it\n[01:02:04,5]and on")!!
+        assertEquals(
+            listOf(3_598_000L to "before the hour", 3_723_450L to "after it", 3_724_500L to "and on"),
+            lyrics.lines.map { it.timeMs to it.text },
+        )
+        // Three parts with no fraction stay minutes, seconds and hundredths, as before.
+        assertEquals(62_030L, EmbeddedLyrics.parse("[01:02:03]line")!!.lines.single().timeMs)
+    }
+
+    @Test
+    fun aByteOrderMarkLeftAtTheStartOfAnEmbeddedValueIsNotPartOfItsFirstLine() {
+        val lyrics = EmbeddedLyrics.parse("\uFEFF[00:12.00]first\n[00:15.00]second")!!
+        assertEquals(listOf(12_000L to "first", 15_000L to "second"), lyrics.lines.map { it.timeMs to it.text })
+        // And a tag line there is still a tag.
+        assertEquals(listOf("words"), EmbeddedLyrics.parse("\uFEFF[ar:Someone]\nwords")!!.lines.map { it.text })
+    }
 }

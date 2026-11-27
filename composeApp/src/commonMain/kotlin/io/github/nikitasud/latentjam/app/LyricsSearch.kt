@@ -69,6 +69,15 @@ internal class LyricsSearchCache(private val clock: TimeSource = TimeSource.Mono
         reading: (Boolean) -> Unit = {},
         publish: (Map<TrackId, LyricSearchDocument>) -> Unit,
     ) = mutex.withLock {
+        // No songs is "the library is not here yet" as well as "there is none": Search that came back open after
+        // the process had gone is composed before its library. Pruned against that, the whole index went, in
+        // memory and on disk, and every track's lyrics were read again once the library arrived. An index kept
+        // for a library that really is empty costs nothing, and is pruned by the next one that is not.
+        if (songs.isEmpty()) {
+            publish(emptyMap())
+            reading(false)
+            return@withLock
+        }
         val cache = entries ?: try {
             decode(storage.read()).also { entries = it }
         } catch (cancelled: CancellationException) {

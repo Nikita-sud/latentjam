@@ -36,6 +36,8 @@ public object SearchFold {
         for (ch in decomposed) {
             if (isAccent(ch.code)) continue
             if (isAsciiPunctuation(ch)) continue
+            // Tatweel only stretches an Arabic word across a line; it is no letter of it.
+            if (ch == '\u0640') continue
             val plain = LATIN_FOLD[ch]
             if (plain != null) stripped.append(plain) else stripped.append(ch)
         }
@@ -94,7 +96,9 @@ public object SearchFold {
             // The typographic apostrophe family strips exactly like the ASCII one. Left as
             // ordinary characters they became SPACES downstream, and "Can\u2019t" tokenized to
             // ["can", "t"] — the orphan "t" then fuzzy-matched every query starting with t.
-            ch == '\u2018' || ch == '\u2019' || ch == '\u02BC'
+            ch == '\u2018' || ch == '\u2019' || ch == '\u02BC' ||
+            // The typographic hyphens a tagger writes ("Wu\u2010Tang", "a\u2011ha") are the ASCII one to whoever types.
+            ch == '\u2010' || ch == '\u2011'
 
     private val CYRILLIC_RANGE = 'Ѐ'..'ӿ'
 
