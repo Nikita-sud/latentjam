@@ -10,8 +10,7 @@ import io.github.nikitasud.latentjam.playback.ShuffleMode
 import io.github.nikitasud.latentjam.playback.allowed
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 /** One unconditional composition owner for launch restore and external playback requests. */
 @Composable
@@ -49,19 +48,25 @@ internal fun PlaybackRestoreEffect(
         if (loaded.isEmpty()) return@LaunchedEffect
         restoreAttempt.spendOnRestore()
         val saved = AppGraph.settings.resumePlayback.value ?: return@LaunchedEffect
-        // Whole or not at all, now that the one attempt is spent. The library is published again a moment after a
-        // launch that found new or retagged files (their genres are read and the list goes out richer), and that
-        // restarts this effect: the restore was cancelled while it connected to the platform session, the new run
-        // found the attempt spent, and that launch had no saved queue at all.
-        withContext(NonCancellable) {
+        try {
             // A widget, Quick Settings, Bluetooth, or Android Auto may have resumed the platform
             // session before this composition existed. Import that state before deciding whether
             // launch restore is needed; replacing it here would pause live playback.
             playback.synchronizeWithPlatformSession()
-            if (externalAudioOpener?.pending?.value != null) return@withContext
+            if (externalAudioOpener?.pending?.value != null) return@LaunchedEffect
             // Something already sounding (an external controller, a fast user) wins outright.
-            if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) return@withContext
+            if (!shouldApplySavedPlaybackAfterPlatformSync(playback.state.value)) {
+                return@LaunchedEffect
+            }
             restoreSavedQueue(playback, saved, loaded, authoritative, playlistsState)
+        } catch (cancelled: CancellationException) {
+            // The library is published again a moment after a launch that found new or retagged files (their
+            // genres are read and the list goes out richer), and that restarts this effect: the restore was
+            // cancelled while it connected to the platform session, the new run found the attempt spent, and that
+            // launch had no saved queue at all. A restore cut short is owed again; the run that replaces this one
+            // makes it, from the newer list, unless a file from another app is waiting by then.
+            restoreAttempt.restoreCutShort()
+            throw cancelled
         }
     }
 
@@ -123,6 +128,13 @@ internal class LaunchRestoreAttempt {
         if (spent) return
         spent = true
         spentOnExternalOpen = true
+    }
+
+    /** The restore was cancelled on its way: the attempt it spent is given back, and the effect runs again. */
+    fun restoreCutShort() {
+        if (!spent || spentOnExternalOpen) return
+        spent = false
+        givenBack++
     }
 
     fun externalOpenFoundNothing() {
