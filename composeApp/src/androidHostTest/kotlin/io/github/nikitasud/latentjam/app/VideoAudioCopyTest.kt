@@ -19,6 +19,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -201,6 +202,17 @@ class VideoAudioCopyTest {
 
         assertEquals(listOf("Evening talk.m4a"), place.discarded)
         assertEquals(emptyMap(), place.published)
+    }
+
+    @Test
+    fun `an error that is no exception still leaves no track behind`() = runTest {
+        val place = FakePlace(onWrite = { throw OutOfMemoryError("no room for the track's index") })
+
+        assertFailsWith<OutOfMemoryError> { importAudioOfVideo(FakeVideo(), place, staging) }
+
+        assertEquals(listOf("Evening talk.m4a"), place.discarded)
+        assertEquals(emptyMap(), place.published)
+        assertNothingStaged()
     }
 
     @Test

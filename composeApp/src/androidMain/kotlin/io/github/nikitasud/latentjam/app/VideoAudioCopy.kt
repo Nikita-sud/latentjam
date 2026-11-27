@@ -105,6 +105,7 @@ internal suspend fun importAudioOfVideo(
     }
     var staged: File? = null
     var pending: PendingAudio? = null
+    var published = false
     try {
         // Asked before the copy: what the system lets the app read of the picked file can end while a long copy
         // runs, and the copy alone goes on then, from the file it has open.
@@ -125,16 +126,17 @@ internal suspend fun importAudioOfVideo(
         track.output().use { output -> writeTagged(file, edits, output, checkActive) }
         checkActive()
         track.publish()
+        published = true
         return VideoAudioImportOutcome.IMPORTED
     } catch (cancelled: CancellationException) {
-        pending?.discard()
         throw cancelled
     } catch (failure: Exception) {
-        pending?.discard()
         // The failure's kind only: a message can carry the name of the listener's file.
         println("VideoAudioImport: failed with ${failure::class.simpleName}")
         return VideoAudioImportOutcome.FAILED
     } finally {
+        // Whatever ended the import, an error that is no exception included: only a published track stays.
+        if (!published) pending?.discard()
         staged?.delete()
     }
 }
