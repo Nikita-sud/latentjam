@@ -16,6 +16,12 @@ class GroupSortOrdersTest {
         assertEquals(groups, reverseNamedGroups(groups, SongSortDirection.ASCENDING) { it })
     }
 
+    @Test fun aNameOfSignsOnlyStaysWithTheUnnamedInBothDirections() {
+        // "!!!" has nothing to sort by and is filed last, like a missing name; Z to A put it first, under "?".
+        val groups = listOf("Abba", "Zappa", "!!!", null)
+        assertEquals(listOf("Zappa", "Abba", "!!!", null), reverseNamedGroups(groups, SongSortDirection.DESCENDING) { it })
+    }
+
     @Test fun eachPageRetainsItsOwnOrderAndDamagedPreferencesUseDefaults() {
         val order = GroupSortOrders(genres = SongSortDirection.DESCENDING)
         assertEquals(order, groupSortOrdersFromPersisted(encodeGroupSortOrders(order)))
