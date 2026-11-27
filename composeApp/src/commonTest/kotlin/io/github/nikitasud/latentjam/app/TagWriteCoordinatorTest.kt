@@ -772,6 +772,24 @@ internal class TagWriteCoordinatorTest {
     }
 
     @Test
+    fun aFileThatRunsTheWriterOutOfMemoryFailsAloneAndTheBatchGoesOn() = runTest {
+        val backend = TestTagWriteBackend(TagWriteStrategy.NO_CONSENT)
+        listOf("a", "b", "c").forEach { backend.files.put(it, testMp3()) }
+        backend.exhausting += "b"
+        val harness = Harness(backend, this)
+        harness.enqueue(listOf("a", "b", "c"), TagEdits(title = "New"))
+        runCurrent()
+        harness.deliver()
+
+        assertEquals(
+            mapOf("a" to FileWriteStatus.SAVED, "b" to FileWriteStatus.FAILED, "c" to FileWriteStatus.SAVED),
+            harness.reports.single().results.associate { it.key to it.status },
+        )
+        assertContentEquals(testMp3(), backend.files.bytes("b"))
+        assertEquals(0, backend.inFlight)
+    }
+
+    @Test
     fun aSystemRequestNamesOnlyTheFilesThatAreThere() = runTest {
         val backend = TestTagWriteBackend(TagWriteStrategy.SYSTEM_WRITE_REQUEST)
         listOf("a", "c", "d").forEach { backend.files.put(it, testMp3()) }

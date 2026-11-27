@@ -48,6 +48,12 @@ internal class TestTagWriteBackend(override val strategy: TagWriteStrategy) : Ta
     /** Files on a volume with room for only this many bytes of them: a write past it lands in part and fails. */
     val volumeFullAt = HashMap<String, Long>()
 
+    /** Files whose reading runs the process out of memory (a tag with a cover of many megabytes, three at a time). */
+    val exhausting = HashSet<String>()
+
+    /** What the platform throws then: an Error, which common Kotlin cannot name. */
+    class OutOfMemoryError : Error("out of memory")
+
     /** The keys each read-only look before a consent was asked about. */
     val probes = ArrayList<List<String>>()
 
@@ -113,6 +119,11 @@ internal class TestTagWriteBackend(override val strategy: TagWriteStrategy) : Ta
                         val fits = maxOf(0L, limit - offset).toInt()
                         if (fits > 0) files.track(key).write(offset, bytes, from, fits)
                         throw StorageFullException("volume full")
+                    }
+
+                    override fun read(offset: Long, count: Int): ByteArray? {
+                        if (key in exhausting) throw OutOfMemoryError()
+                        return files.track(key).read(offset, count)
                     }
 
                     override fun close() {

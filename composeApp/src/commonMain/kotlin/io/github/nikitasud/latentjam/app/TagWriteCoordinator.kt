@@ -800,7 +800,7 @@ internal class TagWriteCoordinator<C>(
                             record(if (step is Attempt.Done) step.result else FileWriteResult(key, FileWriteStatus.DENIED))
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (_: Exception) {
+                        } catch (_: Throwable) {
                             // A result already recorded in memory stands; otherwise this file failed.
                             safely { record(FileWriteResult(key, FileWriteStatus.FAILED)) }
                         } finally {
@@ -912,7 +912,12 @@ internal class TagWriteCoordinator<C>(
             is WriteOpen.Opened -> Attempt.Done(withContext(io) {
                 try {
                     opened.file.use { action(it, opened.freeBytes, opened.path) }
-                } catch (_: Exception) {
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // An Error too: a tag with a cover of many megabytes is held several times over while its save is
+                    // planned, three files at a time, and running out of memory there ended the app mid-batch with
+                    // no report. This file failed; one that was mid-save keeps its record and is put right by Finish.
                     FileWriteResult(key, FileWriteStatus.FAILED)
                 }
             })
