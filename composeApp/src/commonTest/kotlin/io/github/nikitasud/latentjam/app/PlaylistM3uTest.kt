@@ -603,6 +603,35 @@ internal class PlaylistM3uTest {
     }
 
     @Test
+    fun aMediaRowAddressFromAnotherPhoneIsNotBelievedAgainstTheRowsOwnLength() {
+        // Exported where the file's path could not be read: the row is the song's media address on that phone.
+        val text = "#EXTM3U\n#EXTINF:215,Daft Punk - Aerodynamic\ncontent://media/external/audio/media/42\n"
+        // On this phone that number is another song, and the listed one has another number.
+        val other = TrackDescriptor(
+            id = TrackId("42"), title = "Interlude", artist = "Someone", durationMs = 61_000,
+            audioUri = "content://media/external/audio/media/42",
+        )
+        val listed = TrackDescriptor(
+            id = TrackId("977"), title = "Aerodynamic", artist = "Daft Punk", durationMs = 215_300,
+            audioUri = "content://media/external/audio/media/977",
+        )
+
+        assertEquals(listOf(listed.id), matchM3uEntries(parseM3u(text), listOf(other, listed)).map { it?.id })
+    }
+
+    @Test
+    fun aMediaRowAddressOfThisPhoneIsStillBelieved() {
+        val text = "#EXTM3U\n#EXTINF:215,Daft Punk - Aerodynamic\ncontent://media/external/audio/media/42\n"
+        // Retagged since the export: only the address and the length still say it is this file.
+        val retagged = TrackDescriptor(
+            id = TrackId("42"), title = "Aerodynamic (2021 remaster)", artist = "Daft Punk", durationMs = 215_300,
+            audioUri = "content://media/external/audio/media/42",
+        )
+
+        assertEquals(listOf(retagged.id), matchM3uEntries(parseM3u(text), listOf(retagged)).map { it?.id })
+    }
+
+    @Test
     fun relativeRowsComeBackOnImport() {
         val untitled = TrackDescriptor(
             id = TrackId("untitled"),

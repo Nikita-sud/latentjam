@@ -431,9 +431,12 @@ internal fun matchM3uEntries(
                 ?.let { return@map it }
         }
 
-        // An exact URI is identity-like and stronger than filename or tag heuristics.
+        // An exact URI is identity-like and stronger than filename or tag heuristics. Unless the row's own length
+        // rules the track out: a media address is a number another phone has given to another song (the export
+        // writes one when it could not read the file's path), and the row's words below may still find the song.
         byLocator[entry.path]?.let { candidates ->
-            return@map resolve(candidates, entry.durationSeconds)
+            val track = resolve(candidates, entry.durationSeconds)
+            if (track == null || !contradicts(entry, track, fromTags = false)) return@map track
         }
 
         // The path as written, or percent-decoded where that fits a library file better: some
