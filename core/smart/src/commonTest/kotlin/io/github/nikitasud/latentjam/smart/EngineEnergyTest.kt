@@ -126,6 +126,28 @@ class EngineEnergyTest {
     }
 
     @Test
+    fun theStoredScoresAreNotWrittenOverWhileTheIndexCannotBeRead() = runTest {
+        val store = FakeIndexStore()
+        val energyStore = FakeIndexStore()
+        val before = scoredLibrary(store, energyStore)
+        // Out of memory at launch and at the pass's one retry; a press then embeds its seed into the empty index.
+        store.loadFailuresRemaining = 2
+        val again = HeadBackend().also { it.fake.vectors.putAll(before.fake.vectors) }
+        val engine = engine(again, store, energyStore)
+        engine.initialize().getOrThrow()
+        engine.indexLibrary(listOf(seed, near, far))
+        engine.smartQueue(seed, listOf(seed, near, far), length = 2)
+        // The end of a pass scores what the index holds: the one live row.
+        assertEquals(1, engine.ensureEnergies())
+
+        // The next launch reads the index, and finds the scores of the whole library still stored.
+        val next = HeadBackend().also { it.fake.vectors.putAll(before.fake.vectors) }
+        val relaunched = engine(next, store, energyStore)
+        relaunched.initialize().getOrThrow()
+        assertEquals(3 to 3, relaunched.energyCoverage())
+    }
+
+    @Test
     fun aColdProcessPlansWithTheStoredEnergyWithoutLoadingTheHead() = runTest {
         // The snapshot's width: vectors whose first two values carry the head's energy.high / energy.low.
         val dim = io.github.nikitasud.latentjam.smart.chain.SmartSnapshot.AUDIO_DIM

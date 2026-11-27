@@ -846,6 +846,9 @@ internal class DefaultSimilarityEngine(
     }
 
     private suspend fun persistEnergies() {
+        // As the index itself: while the stored one cannot be read, the scores in memory are those of the few rows
+        // embedded since, and saved they replaced the whole library's, which the head then had to compute again.
+        if (audioRestoreFailed) return
         val target = energyStore ?: return
         runCatching {
             target.saveSnapshot(
