@@ -196,7 +196,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                             NormalizationPhase.MEASURING -> stringResource(Res.string.normalization_measuring)
                             NormalizationPhase.UNAVAILABLE -> stringResource(Res.string.normalization_unavailable)
                             NormalizationPhase.READY -> if (normalization.reductionDb < 0.05f) stringResource(Res.string.normalization_unchanged)
-                                else stringResource(Res.string.normalization_reduced, ((normalization.reductionDb * 10).roundToInt() / 10f).toString())
+                                else stringResource(Res.string.normalization_reduced, formatReductionDb(normalization.reductionDb))
                         }
                         if (normalization.phase == NormalizationPhase.MEASURING) AppLinearProgress(Modifier.fillMaxWidth())
                         Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
