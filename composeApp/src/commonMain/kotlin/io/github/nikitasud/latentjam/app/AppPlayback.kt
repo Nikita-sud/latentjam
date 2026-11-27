@@ -167,9 +167,8 @@ private suspend fun restoreSavedQueue(
         byId[id]?.let { persistedIndex to it }
     }
     val savedQueue = resolvedSavedQueue.map { it.second }
-    val savedQueueIndex = resolvedSavedQueue.indexOfFirst { (persistedIndex, track) ->
-        persistedIndex == saved.queueIndex && track.id.value == saved.trackId
-    }.takeIf { it >= 0 } ?: savedQueue.indexOfFirst { it.id.value == saved.trackId }
+    val start = resumeStart(saved, resolvedSavedQueue, authoritative, trackKnown = saved.trackId in byId)
+    val savedQueueIndex = start?.index ?: -1
     // Oversized sources are omitted from frequently-written preferences. Tracks rebuild
     // from the library; a stable playlist id rebuilds current membership. A deleted
     // playlist resolves to known-empty, never to the generated SMART tail.
@@ -196,7 +195,7 @@ private suspend fun restoreSavedQueue(
         playback.restoreQueue(
             tracks = savedQueue,
             startIndex = savedQueueIndex,
-            positionMs = saved.positionMs,
+            positionMs = start?.positionMs ?: saved.positionMs,
             // Null is the legacy state (no source was ever persisted); an empty v2 source
             // is meaningful when every original playlist row was deleted while a
             // generated SMART current row survived.
@@ -216,7 +215,9 @@ private suspend fun restoreSavedQueue(
         playback.restoreQueue(
             tracks = fallback.liveQueue,
             startIndex = fallback.currentIndex,
-            positionMs = saved.positionMs,
+            positionMs = restoredPositionMs(
+                saved.positionMs, loaded[index], lastRow = fallback.currentIndex == fallback.liveQueue.lastIndex,
+            ),
             sourceTracks = fallbackSource,
         )
     }
