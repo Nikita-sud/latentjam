@@ -93,6 +93,28 @@ class LyricsSearchTest {
         assertNotNull(restored[songs.first().id]?.snippet("silver moon"))
     }
 
+    @Test fun aLibraryThatHasNotArrivedYetDoesNotEmptyTheIndex() = runTest {
+        val storage = MemoryStorage()
+        val songs = listOf(track("one"), track("two"))
+        var reads = 0
+        val reader: suspend (TrackDescriptor) -> Lyrics? = { reads++; lyrics("silver moon") }
+        val cache = LyricsSearchCache()
+        cache.load(songs, storage, reader, sourcesRevision = "") {}
+        assertEquals(2, reads)
+
+        // Search composed before the library is there (it came back open after the process had gone): no songs.
+        var shown: Map<TrackId, LyricSearchDocument>? = null
+        cache.load(emptyList(), storage, reader, sourcesRevision = "") { shown = it }
+        assertEquals(emptyMap(), shown)
+
+        // The library arrives: nothing is read again, in this process or the next.
+        var result = emptyMap<TrackId, LyricSearchDocument>()
+        cache.load(songs, storage, reader, sourcesRevision = "") { result = it }
+        LyricsSearchCache().load(songs, storage, reader, sourcesRevision = "") {}
+        assertEquals(2, reads)
+        assertEquals(songs.map { it.id }.toSet(), result.keys)
+    }
+
     @Test fun revisionAndUriChangesInvalidateLyricsAndRemovedTracksArePruned() = runTest {
         val cache = LyricsSearchCache()
         val storage = MemoryStorage()
