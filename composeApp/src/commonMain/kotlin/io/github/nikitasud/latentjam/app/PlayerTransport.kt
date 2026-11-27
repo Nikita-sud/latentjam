@@ -87,8 +87,6 @@ import io.github.nikitasud.latentjam.app.generated.resources.player_mode_title
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.ShuffleMode
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -183,9 +181,6 @@ internal fun SkipButton(
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val currentDuration by rememberUpdatedState(durationMs)
-    val trackIdentity by remember(playback) {
-        playback.state.map { it.track?.id to it.queueIndex }.distinctUntilChanged()
-    }.collectPlayerState(playback.state.value.let { it.track?.id to it.queueIndex }, active)
     var scan by remember { mutableStateOf<Job?>(null) }
     val description = stringResource(
         if (forward) Res.string.cd_skip_next_hold else Res.string.cd_skip_previous_hold,
@@ -208,7 +203,11 @@ internal fun SkipButton(
             .tapOrHold(
                 interactionSource = interaction,
                 holdMs = SKIP_HOLD_MS,
-                gestureKey = trackIdentity to active,
+                // Not keyed on the track: a change of track restarted the handler under a finger already down, and
+                // that press was then never a tap, so the second of a quick run of taps on Next (the change of the
+                // first lands about a fade later) did nothing. A held scan ends by itself at a track change
+                // ([scanPlayerTrack]).
+                gestureKey = active,
                 onTap = skip,
                 onHoldStart = {
                     scan?.cancel()

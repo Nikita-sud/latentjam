@@ -303,6 +303,12 @@ class EmbeddedLyricsTest {
     }
 
     @Test
+    fun aWordTimeWithHoursIsNotLeftInTheLine() {
+        val lyrics = EmbeddedLyrics.parse("[01:02:03.45]<01:02:03.45>after <01:02:03.90>it")!!
+        assertEquals(listOf("after it"), lyrics.lines.map { it.text })
+    }
+
+    @Test
     fun aByteOrderMarkLeftAtTheStartOfAnEmbeddedValueIsNotPartOfItsFirstLine() {
         val lyrics = EmbeddedLyrics.parse("\uFEFF[00:12.00]first\n[00:15.00]second")!!
         assertEquals(listOf(12_000L to "first", 15_000L to "second"), lyrics.lines.map { it.timeMs to it.text })

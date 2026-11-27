@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.SongSortDirection
+import io.github.nikitasud.latentjam.library.SongSorting
 
 data class GroupSortOrders(
     val artists: SongSortDirection = SongSortDirection.ASCENDING,
@@ -22,10 +23,13 @@ internal fun groupSortOrdersFromPersisted(value: String?): GroupSortOrders {
     return GroupSortOrders(directions[0], directions[1], directions[2])
 }
 
-/** Catalog groups are already alphabetic; reversing keeps untagged entries at the end. */
+/**
+ * Catalog groups are already alphabetic; reversing keeps untagged entries at the end, and with them a name that has
+ * nothing to sort by ("!!!", "†††"), which the catalog files last like a missing one.
+ */
 internal fun <T> reverseNamedGroups(groups: List<T>, direction: SongSortDirection, name: (T) -> String?): List<T> =
     if (direction == SongSortDirection.ASCENDING) groups else {
-        val (named, unknown) = groups.partition { !name(it).isNullOrBlank() }
+        val (named, unknown) = groups.partition { SongSorting.bucket(name(it)) != "?" }
         named.asReversed() + unknown
     }
 

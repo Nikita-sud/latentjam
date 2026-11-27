@@ -162,6 +162,9 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
+import androidx.compose.ui.text.style.TextAlign
+import io.github.nikitasud.latentjam.app.generated.resources.permission_audio_rationale
+import io.github.nikitasud.latentjam.app.generated.resources.permission_grant
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.layout.layout
@@ -172,11 +175,28 @@ internal fun EmptyLibraryPage(
     canImportAudio: Boolean,
     onImportAudio: () -> Unit,
 ) {
+    val permissions = remember { AppGraph.permissions }
+    val access by permissions.audioLibraryStatus.collectAsState()
     Column(
         modifier = Modifier.fillMaxSize().padding(contentPadding),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (emptyLibraryOffersAccess(permissions.canRequestAudioAccess, access)) {
+            // Not "no music found": nothing was looked at. The way to grant access, which "Not now" took away.
+            Text(
+                text = stringResource(Res.string.permission_audio_rationale),
+                modifier = Modifier.padding(horizontal = 32.dp),
+                textAlign = TextAlign.Center,
+            )
+            Button(
+                onClick = permissions::requestAudioAccess,
+                modifier = Modifier.padding(top = 20.dp),
+            ) {
+                Text(stringResource(Res.string.permission_grant))
+            }
+            return@Column
+        }
         Text(stringResource(Res.string.library_empty))
         if (canImportAudio) {
             Text(
@@ -416,19 +436,31 @@ internal suspend fun GenreGroup.toSelection(): CollectionSelection {
     )
 }
 
+/**
+ * A folder page's tracks and its rail: the order the Folders tab shows and plays ([currentFolderTrackOrder]), which
+ * is folder order (disc, track number, file name) unless the tab sorts by a date. The page used to sort A to Z
+ * again, so an album folder opened from the flat list read and played "Because, Carry That Weight, Come Together"
+ * while the tree and "play folder" kept the album's order. The letter rail stays where that order is alphabetical.
+ */
+internal fun folderPageTracks(
+    tracks: List<TrackDescriptor>,
+    byDate: Boolean,
+    order: Comparator<TrackDescriptor>,
+): Pair<List<TrackDescriptor>, CollectionRailMode> {
+    val ordered = tracks.sortedWith(order)
+    return ordered to if (byDate) CollectionRailMode.NONE else trackRailModeFor(ordered)
+}
+
 internal suspend fun FolderGroup.toSelection(): CollectionSelection {
-    // A–Z, unless the Folders tab orders each folder's tracks by a date: then that order, without a letter rail.
     val byDate = currentFolderSortIsDate()
     val order = currentFolderTrackOrder()
-    val ordered = withContext(Dispatchers.Default) {
-        if (byDate) tracks.sortedWith(order) else SongSorting.sort(tracks, SongSort.TITLE, SongSortDirection.ASCENDING)
-    }
+    val (ordered, rail) = withContext(Dispatchers.Default) { folderPageTracks(tracks, byDate, order) }
     return CollectionSelection(
         title = name,
         subtitle = path + SUBTITLE_SEPARATOR + trackCountLabel(tracks.size),
         artworkUri = ordered.firstNotNullOfOrNull { it.artworkUri },
         tracks = ordered,
-        railMode = if (byDate) CollectionRailMode.NONE else CollectionRailMode.TRACK_TITLES,
+        railMode = rail,
         allowsTrackSelection = true,
         routeId = "folder:$path",
     )
@@ -461,7 +493,7 @@ internal fun selectedInOrder(
 /**
  * A page that lost tracks, with its subtitle counting again. An album's subtitle is its artist and stays: its header
  * counts the tracks itself, and used to read "9 tracks • 2019 • 9 tracks". An artist's keeps its albums beside the
- * tracks. Every other page's subtitle is the track count.
+ * tracks. A folder page of the tree keeps its path. Every other page's subtitle is the track count.
  */
 internal suspend fun CollectionSelection.recounted(): CollectionSelection = when {
     routeId.startsWith("album:") -> this
@@ -472,7 +504,16 @@ internal suspend fun CollectionSelection.recounted(): CollectionSelection = when
                 getPluralString(Res.plurals.count_albums, albums, albums),
         )
     }
+    // A folder of the tree, and a folder's own tracks: the path stands before the count and nothing else shows it.
+    routeId.startsWith(FOLDER_TREE_ROUTE_PREFIX) || routeId.startsWith(FOLDER_TRACKS_ROUTE_PREFIX) ->
+        copy(subtitle = recountedFolderSubtitle(subtitle, trackCountLabel(tracks.size)))
     else -> copy(subtitle = trackCountLabel(tracks.size))
+}
+
+/** "Music/Rock • 12 tracks" with the count written again as [count]; a subtitle with no path is the count alone. */
+internal fun recountedFolderSubtitle(subtitle: String?, count: String): String {
+    val path = subtitle.orEmpty().substringBeforeLast(SUBTITLE_SEPARATOR, missingDelimiterValue = "")
+    return if (path.isEmpty()) count else path + SUBTITLE_SEPARATOR + count
 }
 
 /**

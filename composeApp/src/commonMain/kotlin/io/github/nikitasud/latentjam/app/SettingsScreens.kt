@@ -1452,7 +1452,9 @@ private fun LibrarySettings(
                             Res.string.settings_library_refresh_body
                         },
                     ),
-                    enabled = !loading && !refreshing,
+                    // Not held back while the library has not been read yet: when the first scan fails the library
+                    // stays "loading" for good, and this row was the retry that could not be pressed.
+                    enabled = !refreshing,
                     onClick = onRefreshLibrary,
                 )
                 if (canImportAudio) {
@@ -1739,6 +1741,9 @@ private fun HiddenTracksSettings(
     var hiddenTracks by remember { mutableStateOf<List<TrackDescriptor>?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var restoringTrackId by remember { mutableStateOf<String?>(null) }
+    // Asked first, as "Clear exclusions" is: the row is the first on the page, above the track the listener came
+    // to bring back, and what it undoes (every hidden track, every merged copy) comes back only from a backup.
+    var confirmRestoreAll by remember { mutableStateOf(false) }
     val failureMessage = stringResource(Res.string.settings_library_manage_failed)
 
     suspend fun loadHiddenTracks() {
@@ -1781,7 +1786,18 @@ private fun HiddenTracksSettings(
                         title = stringResource(Res.string.settings_restore_all),
                         subtitle = stringResource(Res.string.settings_library_restore_body),
                         enabled = restoringTrackId == null,
-                        onClick = {
+                        onClick = { confirmRestoreAll = true },
+                    )
+                }
+            }
+            if (confirmRestoreAll) {
+                ConfirmSettingsAction(
+                    title = stringResource(Res.string.settings_restore_all),
+                    body = stringResource(Res.string.settings_library_restore_body),
+                    confirmLabel = stringResource(Res.string.settings_restore),
+                    onConfirm = {
+                        confirmRestoreAll = false
+                        if (restoringTrackId == null) {
                             scope.launch {
                                 snackbarHostState.showAfterBusy(
                                     { restoringTrackId = if (it) RESTORE_ALL_OPERATION_ID else null }, failureMessage,
@@ -1794,9 +1810,10 @@ private fun HiddenTracksSettings(
                                     null
                                 }
                             }
-                        },
-                    )
-                }
+                        }
+                    },
+                    onDismiss = { confirmRestoreAll = false },
+                )
             }
         }
         items(

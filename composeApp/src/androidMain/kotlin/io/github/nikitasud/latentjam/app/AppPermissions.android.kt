@@ -66,6 +66,16 @@ internal class AndroidAppPermissions(private val context: Context) : AppPermissi
         mutableNotificationPromptPending.value = false
     }
 
+    override val canRequestAudioAccess: Boolean get() = true
+
+    /** The route a widget control takes when it is tapped without access: [MainActivity] shows its first page again. */
+    override fun requestAudioAccess() {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_REQUEST_AUDIO_ACCESS, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { context.startActivity(intent) }
+    }
+
     override fun openAppSettings() {
         launchSettings(
             Intent(

@@ -44,6 +44,25 @@ internal class LyricsFollowingTest {
     }
 
     @Test
+    fun aBlockOfUnstampedLinesUnderTheLastCueIsNotLitWithIt() {
+        // One unstamped line under a cue is its translation. Several are something else: the credits a tagger
+        // leaves at the end, or a stanza that has one stamp for its first line; lit together they filled the page.
+        val timeline = LyricsTimeline(
+            listOf(
+                LyricLine(1_000, "First line of the stanza"),
+                LyricLine(null, "second"),
+                LyricLine(null, "third"),
+                LyricLine(5_000, "Last line"),
+                LyricLine(null, "Written by A"),
+                LyricLine(null, "Produced by B"),
+                LyricLine(null, "Published by C"),
+            ),
+        )
+        assertEquals(0..0, timeline.litAt(1_000))
+        assertEquals(3..3, timeline.litAt(9_000))
+    }
+
+    @Test
     fun seeksResolveBeforeFirstCueAcrossTranslationsAndDuplicateTimes() {
         val timeline = LyricsTimeline(
             listOf(

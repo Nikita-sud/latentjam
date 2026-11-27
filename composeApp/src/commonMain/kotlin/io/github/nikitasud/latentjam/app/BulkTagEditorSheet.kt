@@ -189,7 +189,11 @@ private fun BulkTagEditorSheetContent(
     }
     val saving = saver?.busy == true
     val progress = saver?.progress()
+    // True from "Replace" until the pick reports back: the image is decoded after the picker has closed, and a
+    // save started meanwhile went without it (see the single-track editor).
+    var picking by remember { mutableStateOf(false) }
     val pickCover = rememberTagCoverPicker { pick ->
+        picking = false
         when (pick) {
             is TagCoverPick.Picked -> {
                 forgetPickedCover()
@@ -264,7 +268,12 @@ private fun BulkTagEditorSheetContent(
                 val shownResult = result
                 val shownTargets = targets
                 when {
-                    shownResult != null -> ResultList(shownResult, tracks, access)
+                    shownResult != null -> {
+                        ResultList(shownResult, tracks, access)
+                        // Still listed: the result counts only the files that could be edited, and without this
+                        // list "Saved 9 of 10" stood under a header of 12 files with the other two unexplained.
+                        if (shownTargets?.notEditable?.isNotEmpty() == true) NotEditableList(shownTargets.notEditable)
+                    }
                     shownTargets == null || baseline == null -> Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -285,8 +294,12 @@ private fun BulkTagEditorSheetContent(
                                 currentUri = editable.firstNotNullOfOrNull { it.artworkUri },
                                 canRemove = shownTargets.editable.any { (_, snapshot) -> snapshot.cover != null },
                                 otherPictures = 0,
-                                enabled = !busy,
-                                onReplace = pickCover,
+                                enabled = !busy && !picking,
+                                picking = picking,
+                                onReplace = {
+                                    picking = true
+                                    pickCover()
+                                },
                                 onRemove = { form = form.copy(cover = CoverChoice.Remove) },
                                 onKeep = {
                                     forgetPickedCover()
@@ -341,7 +354,7 @@ private fun BulkTagEditorSheetContent(
                         } else {
                             stringResource(Res.string.bulk_save, fields, files)
                         },
-                        confirmEnabled = fieldCount > 0 && numbersValid && editable.isNotEmpty(),
+                        confirmEnabled = fieldCount > 0 && numbersValid && editable.isNotEmpty() && !picking,
                         busy = starting,
                         // Cancel says what it does: the changes go without a second question.
                         onCancel = { if (!sheetBusy()) discard() },
@@ -352,7 +365,7 @@ private fun BulkTagEditorSheetContent(
                             val base = baseline
                             val current = form
                             val to = editable
-                            val ready = !starting && saver?.busy != true && base != null && to.isNotEmpty() &&
+                            val ready = !starting && !picking && saver?.busy != true && base != null && to.isNotEmpty() &&
                                 current.changedFieldCount(base) > 0 &&
                                     current.edits(base).run { numbersAreValid && yearIsValid }
                             if (ready) {

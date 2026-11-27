@@ -189,6 +189,15 @@ public object SongSorting {
     }
 
     /**
+     * Whether a track with the sort key [next] may follow one with [previous] in a list ordered by title: in plain
+     * key order, which a list sorted A to Z is in, or in natural order ("chapter 2" before "chapter 10"), which the
+     * tracks of an album nobody numbered are in ([LibraryCatalog.inAlbumOrder]). Either way the letters of the
+     * alphabet rail stand in one run each.
+     */
+    public fun followsInTitleOrder(previous: String, next: String): Boolean =
+        previous <= next || compareNatural(previous, next) <= 0
+
+    /**
      * Index bucket: uppercase initial, "#" for digits, or "?" when no indexable name exists. The initial is the
      * plain letter a marked one is filed under, as in [sortKey]: one "E" for "Eagle" and "Élan".
      */

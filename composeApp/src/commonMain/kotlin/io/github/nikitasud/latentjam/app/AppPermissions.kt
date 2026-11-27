@@ -22,6 +22,15 @@ enum class AppPermissionStatus {
     DENIED,
 }
 
+/**
+ * Whether the empty library should offer the way to grant access rather than say that no music was found: the
+ * platform can ask again ([AppPermissions.canRequestAudioAccess]) and access is not there. After "Not now" on
+ * Android's first page the app opened on "No music found on this device." with no button, and the system's own
+ * request was never offered again although the system would still have shown it.
+ */
+internal fun emptyLibraryOffersAccess(canRequest: Boolean, status: AppPermissionStatus): Boolean =
+    canRequest && (status == AppPermissionStatus.DENIED || status == AppPermissionStatus.NOT_DETERMINED)
+
 /** Pure status projection shared by platform stores and covered independently of system APIs. */
 internal fun permissionStatus(
     required: Boolean,
@@ -80,6 +89,15 @@ interface AppPermissions {
 
     /** Clears a transient request when the analysis that caused it has stopped. */
     fun cancelNotificationPrompt()
+
+    /**
+     * Whether [requestAudioAccess] can put the request for the music library in front of the listener again. Android
+     * only: there the request has a page of its own, which "Not now" closes for good.
+     */
+    val canRequestAudioAccess: Boolean get() = false
+
+    /** Shows the page that asks for access to the music library; nothing where [canRequestAudioAccess] is false. */
+    fun requestAudioAccess() {}
 
     /** Opens this app's operating-system settings page. */
     fun openAppSettings()

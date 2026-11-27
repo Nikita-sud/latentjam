@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
@@ -126,6 +127,73 @@ internal class CollectionRailTest {
             playlistId = "pl-1",
         )
         assertEquals(empty, empty.filterTracksForCollection { false })
+    }
+
+    @Test
+    fun aPlaylistPageThatLosesItsLastTrackStaysOpenAndEmpty() {
+        // Its card pulled out, or its only track hidden: the playlist is still there, and its empty page is the one
+        // that says how many of its tracks are not on this device. An album with nothing left has no page.
+        val playlist = CollectionSelection(
+            title = "Road trip",
+            subtitle = null,
+            artworkUri = null,
+            tracks = listOf(track("a", "Alpha")),
+            playlistId = "pl-1",
+        )
+        val emptied = playlist.filterTracksForCollection { false }
+        assertEquals(playlist.copy(tracks = emptyList()), emptied)
+    }
+
+    @Test
+    fun aFolderTreePageKeepsItsPathWhenItsTracksAreCountedAgain() {
+        // "Music/Rock • 12 tracks" became "11 tracks" when one of its tracks was hidden: the path line was lost.
+        assertEquals("Music/Rock • 11 tracks", recountedFolderSubtitle("Music/Rock • 12 tracks", "11 tracks"))
+        // The card's root has no path, and a path may hold the separator itself.
+        assertEquals("11 tracks", recountedFolderSubtitle("12 tracks", "11 tracks"))
+        assertEquals("A • B • 1 track", recountedFolderSubtitle("A • B • 2 tracks", "1 track"))
+        assertEquals("1 track", recountedFolderSubtitle(null, "1 track"))
+    }
+
+    @Test
+    fun aFolderPageListsItsTracksInFolderOrder() {
+        fun numbered(id: String, title: String, number: Int) =
+            TrackDescriptor(id = TrackId(id), title = title, trackNumber = number)
+        val album = listOf(numbered("1", "Come Together", 1), numbered("2", "Something", 2), numbered("3", "Because", 3))
+        // The folder as the catalog hands it over is in folder order already; the page sorted it A to Z again.
+        val page = folderPageTracks(album.reversed(), byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("1", "2", "3"), page.first.map { it.id.value })
+        assertEquals(CollectionRailMode.NONE, page.second)
+        // Loose files with no numbers come out by file name, as the tree lists them. The letter rail is kept
+        // where the titles are in order that way, and dropped where the file names lead elsewhere.
+        fun file(id: String, title: String, name: String) = TrackDescriptor(id = TrackId(id), title = title, fileName = name)
+        val named = listOf(file("b", "Beta", "02 beta.mp3"), file("a", "Alpha", "01 alpha.mp3"))
+        val namedPage = folderPageTracks(named, byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("a", "b"), namedPage.first.map { it.id.value })
+        assertEquals(CollectionRailMode.TRACK_TITLES, namedPage.second)
+        val downloads = listOf(file("z", "Alpha", "Zed - Alpha.mp3"), file("y", "Beta", "Abba - Beta.mp3"))
+        val downloadsPage = folderPageTracks(downloads, byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("y", "z"), downloadsPage.first.map { it.id.value })
+        assertEquals(CollectionRailMode.NONE, downloadsPage.second)
+    }
+
+    @Test
+    fun titlesInNaturalOrderKeepTheLetterRail() {
+        // An album nobody numbered is in natural order since its titles count their numbers ("Chapter 2" before
+        // "Chapter 10"); the rail's test knew plain key order only and took the rail away from such a page.
+        assertEquals(
+            CollectionRailMode.TRACK_TITLES,
+            trackRailModeFor(listOf(track("a", "7 Rings"), track("b", "99 Luftballons"), track("c", "1979"))),
+        )
+        assertEquals(
+            CollectionRailMode.TRACK_TITLES,
+            trackRailModeFor(listOf(track("a", "Chapter 2"), track("b", "Chapter 10"), track("c", "Dawn"))),
+        )
+        // Plain key order, which a playlist sorted by title uses, is still an order.
+        assertEquals(
+            CollectionRailMode.TRACK_TITLES,
+            trackRailModeFor(listOf(track("a", "Chapter 10"), track("b", "Chapter 2"), track("c", "Dawn"))),
+        )
+        assertEquals(CollectionRailMode.NONE, trackRailModeFor(listOf(track("a", "Zebra"), track("b", "Apple"))))
     }
 
     @Test

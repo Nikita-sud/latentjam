@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -80,6 +81,8 @@ internal fun CoverEditRow(
     onReplace: () -> Unit,
     onRemove: () -> Unit,
     onKeep: () -> Unit,
+    /** A picked image is still being read: a spinner stands beside the buttons, which the caller disables. */
+    picking: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -106,7 +109,7 @@ internal fun CoverEditRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onReplace, enabled = enabled) { Text(stringResource(Res.string.info_cover_replace)) }
                 when {
                     choice != CoverChoice.Keep ->
@@ -114,6 +117,7 @@ internal fun CoverEditRow(
                     canRemove ->
                         TextButton(onClick = onRemove, enabled = enabled) { Text(stringResource(Res.string.info_cover_remove)) }
                 }
+                if (picking) AppSpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
             }
             if (otherPictures > 0) {
                 Text(
