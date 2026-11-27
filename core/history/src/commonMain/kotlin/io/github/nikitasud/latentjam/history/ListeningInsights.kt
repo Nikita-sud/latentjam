@@ -494,8 +494,13 @@ public object ListeningInsights {
         timePointOf: (Long) -> LocalTimePoint = ::localTimePoint,
         cancellationCheck: () -> Unit = {},
         playlists: List<StatsPlaylist> = emptyList(),
-        /** The genre a track counts under; the app passes the first of its split genre tags. */
+        /** The genre a track counts under, where [genresOf] is not given. */
         genreOf: (TrackDescriptor) -> String? = { it.genre },
+        /**
+         * The genres a track counts under, each of them: the app passes its split genre tags, so a play of a track
+         * tagged "Electronic; Trip Hop" counts for both, as both genre pages list the track.
+         */
+        genresOf: ((TrackDescriptor) -> List<String>)? = null,
         /**
          * The artists a track is credited to; each of them gets its plays. The app passes the
          * library's own split, so "A, B & C" counts for A, B and C as on their artist pages.
@@ -610,11 +615,12 @@ public object ListeningInsights {
                     NameTotal(album, subtitle = albumArtist, trackId = event.trackId)
                 }.add(listened)
             }
-            val genre = genreOf(descriptor)?.trim()?.takeIf(String::isNotEmpty)
-            if (genre != null) {
-                genreTagged++
-                genreTotals.getOrPut(genre.lowercase()) { NameTotal(genre) }.add(listened)
-            }
+            val genres = (genresOf?.invoke(descriptor) ?: listOfNotNull(genreOf(descriptor)))
+                .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                .distinctBy(String::lowercase)
+            // Once a play, however many genres it counts for: the share of tagged plays is of plays.
+            if (genres.isNotEmpty()) genreTagged++
+            for (genre in genres) genreTotals.getOrPut(genre.lowercase()) { NameTotal(genre) }.add(listened)
         }
 
         cancellationCheck()
