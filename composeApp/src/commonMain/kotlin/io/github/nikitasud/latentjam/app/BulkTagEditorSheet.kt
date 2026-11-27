@@ -264,7 +264,12 @@ private fun BulkTagEditorSheetContent(
                 val shownResult = result
                 val shownTargets = targets
                 when {
-                    shownResult != null -> ResultList(shownResult, tracks, access)
+                    shownResult != null -> {
+                        ResultList(shownResult, tracks, access)
+                        // Still listed: the result counts only the files that could be edited, and without this
+                        // list "Saved 9 of 10" stood under a header of 12 files with the other two unexplained.
+                        if (shownTargets?.notEditable?.isNotEmpty() == true) NotEditableList(shownTargets.notEditable)
+                    }
                     shownTargets == null || baseline == null -> Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
