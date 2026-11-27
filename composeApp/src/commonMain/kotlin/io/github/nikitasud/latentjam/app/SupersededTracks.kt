@@ -231,7 +231,15 @@ internal fun SupersededTracksEffect(
     playlistsState: PlaylistsState,
 ) {
     val superseded = remember(library) {
-        SupersededTracks(library, AppGraph.playlists, AppGraph.favorites, AppGraph.history, AppGraph::noteHistoryImported)
+        SupersededTracks(
+            library, AppGraph.playlists, AppGraph.favorites, AppGraph.history, AppGraph::noteHistoryImported,
+            // What a duplicate merge passes on, for the same reason: the listener's "not in SMART" follows the song,
+            // and the record of where a copy went leads on to the track that took the place of the one it went to.
+            onMoved = { moved ->
+                runCatching { carrySmartExclusions(AppGraph.smartExclusions, moved) }
+                DuplicateMerges.rememberIn(AppGraph.settings, moved)
+            },
+        )
     }
     // Also when a scan found a pair and the list of tracks is what it was (see MusicLibrary.supersededChanges).
     val found by library.supersededChanges.collectAsState()
