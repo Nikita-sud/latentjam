@@ -94,6 +94,16 @@ internal class MediaBrowseSearchTest {
     }
 
     @Test
+    fun theTypographicHyphenOfATaggerPartsWordsLikeTheKeyboardOne() {
+        // MusicBrainz Picard writes U+2010 where a keyboard writes "-". The fold deletes it, so "Wu\u2010Tang" was
+        // the one word "wutang" and a spoken "wu tang clan" found nothing.
+        val cream = track("1", title = "C.R.E.A.M.", artist = "Wu\u2010Tang Clan")
+        val other = track("2", title = "Hello", artist = "Adele")
+        assertEquals(listOf(cream), rankMediaSearch(listOf(cream, other), "wu tang clan"))
+        assertEquals(listOf(cream), rankMediaSearch(listOf(cream, other), "Wu-Tang Clan"))
+    }
+
+    @Test
     fun aNameMadeOnlyOfSignsIsStillFoundByTypingIt() {
         val band = track("1", title = "Myth Takes", artist = "!!!")
         val plus = track("2", title = "Perfect", artist = "Ed Sheeran", album = "+")

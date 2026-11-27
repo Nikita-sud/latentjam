@@ -103,4 +103,5 @@ private fun plainSearchText(value: String?): String = value
     .orEmpty()
 
 private val MediaSearchWhitespace = Regex("\\s+")
-private val MediaSearchJoiners = Regex("[-/_]")
+// With the typographic hyphens a tagger writes ("Wu\u2010Tang"), which the fold deletes like the ASCII one.
+private val MediaSearchJoiners = Regex("[-/_\u2010\u2011]")
