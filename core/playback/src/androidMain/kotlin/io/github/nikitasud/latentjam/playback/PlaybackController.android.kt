@@ -885,7 +885,7 @@ internal class AndroidPlaybackController(
         val player = controller
         if (player != null) {
             val queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
-            for ((index, coverChanged) in refreshedItems(queueIds, previousArtworkUris, updates)) {
+            for ((index, coverChanged) in refreshedItems(queueIds, previousArtworkUris, updates, previousTracks)) {
                 val item = player.getMediaItemAt(index)
                 val id = TrackId(item.mediaId)
                 player.refreshTrackAt(index, updates.getValue(id), coverChanged, previousTracks[id]?.audioUri)

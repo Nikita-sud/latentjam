@@ -57,4 +57,18 @@ internal class QueueRefreshTest {
         )
         assertEquals(listOf(0 to true, 1 to true), refreshedItems(queue, previous, updates))
     }
+
+    @Test
+    fun aTrackTheRefreshLeavesAsItWasIsNotRefreshedInTheQueue() {
+        // A library pass hands every track over; only one was retagged.
+        val a = TrackDescriptor(TrackId("a"), title = "A", artworkUri = albumArt)
+        val b = TrackDescriptor(TrackId("b"), title = "B", artworkUri = albumArt)
+        val queue = listOf("a", "b", "a")
+        val held = mapOf(TrackId("a") to a, TrackId("b") to b)
+        val updates = mapOf(TrackId("a") to a, TrackId("b") to b.copy(title = "B (2021)"))
+
+        assertEquals(listOf(1 to false), refreshedItems(queue, held.mapValues { it.value.artworkUri }, updates, held))
+        // Nothing known of what was held: every named row is refreshed, as before.
+        assertEquals(3, refreshedItems(queue, held.mapValues { it.value.artworkUri }, updates).size)
+    }
 }
