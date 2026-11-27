@@ -9,6 +9,8 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMediaTypeVideo
+import platform.AVFoundation.AVMetadataCommonKeyAlbumName
+import platform.AVFoundation.AVMetadataCommonKeyArtist
 import platform.AVFoundation.AVMetadataCommonKeyTitle
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVURLAsset
@@ -24,6 +26,7 @@ import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.dataWithBytes
+import platform.posix.memcpy
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,6 +53,14 @@ class VideoAudioImportIosTest {
     private fun write(path: String, bytes: ByteArray) {
         val data = bytes.usePinned { NSData.dataWithBytes(it.addressOf(0), bytes.size.toULong()) }
         assertTrue(manager.createFileAtPath(path, data, null))
+    }
+
+    /** The file's bytes as text of one character each, to look for what must and must not be in it. */
+    private fun fileText(path: String): String {
+        val data = manager.contentsAtPath(path) ?: return ""
+        val bytes = ByteArray(data.length.toInt())
+        if (bytes.isNotEmpty()) bytes.usePinned { memcpy(it.addressOf(0), data.bytes, data.length) }
+        return CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString()
     }
 
     private fun names(directory: String): List<String> =
@@ -139,6 +150,25 @@ class VideoAudioImportIosTest {
         assertEquals(3UL, manager.contentsAtPath("$target/talk.m4a")?.length)
     }
 
+    @Test
+    fun onlyTheTitleArtistAndAlbumOfTheVideoGoIntoTheTrack() = withFiles { source, target ->
+        write("$source/walk.mov", Base64.decode(CAMERA_VIDEO))
+
+        assertEquals(ImportOutcome.IMPORTED, importVideo(source, target, "walk.mov"))
+
+        val track = AVURLAsset(NSURL.fileURLWithPath("$target/walk.m4a"), null)
+        val common = track.commonMetadata.map { it as AVMetadataItem }
+        assertEquals("A walk", common.firstOrNull { it.commonKey == AVMetadataCommonKeyTitle }?.stringValue)
+        assertEquals("The walker", common.firstOrNull { it.commonKey == AVMetadataCommonKeyArtist }?.stringValue)
+        assertEquals("Walks", common.firstOrNull { it.commonKey == AVMetadataCommonKeyAlbumName }?.stringValue)
+        // Where, when and with what the video was recorded stays with the video: a track gets shared.
+        val text = fileText("$target/walk.m4a")
+        for (kept in listOf("A walk", "The walker", "Walks")) assertTrue(text.contains(kept), "the track lacks $kept")
+        for (private in listOf("48.8584", "TestMake", "TestModel", "2026-01-02", "TestComment")) {
+            assertFalse(text.contains(private), "the track holds $private")
+        }
+    }
+
     private companion object {
         /** ffmpeg: 2 s, H.264 16x16 at 1 fps, AAC 8 kHz mono, title "An evening talk", artist "The speaker". */
         const val VIDEO_WITH_SOUND =
@@ -195,6 +225,43 @@ class VideoAudioImportIosTest {
             "AAAAAAAAAwAAADAAAAPWAAAGagAAABpzZ3BkAQAAAHJvbGwAAAACAAAAAf//AAAAHHNiZ3AAAAAAcm9sbAAAAAEAAAARAAAAAQAAAId1ZHRhAA" +
             "AAf21ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAAUmlsc3QAAAAnqW5hbQAAAB9kYXRhAAAAAQAAAABBbiBldmVu" +
             "aW5nIHRhbGsAAAAjqUFSVAAAABtkYXRhAAAAAQAAAABUaGUgc3BlYWtlcg=="
+
+        /**
+         * ffmpeg: 1 s of AAC 8 kHz mono in a QuickTime file tagged the way a camera tags its videos: title "A walk",
+         * artist, album, and with them a place, the camera's make and model, the day of the recording and a comment.
+         */
+        const val CAMERA_VIDEO =
+            "AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAABXFtZGF03gIATGF2YzYyLjExLjEwMAACFGVRmHAk01xW5+2V49pLlyREiRIkSQGjJoya" +
+            "MtmrZq2a5VlOVZTlWU4rE4rE4rEx0bHRs9O2Kw2Kw4rEs7Ozs7Ozs7SY4Co//2xImSiSgiBgYGBgY2DAxuU3LLKDSyyyyyyyyyyyyyyyyyyy" +
+            "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" +
+            "yyyyyyyyyyyyyyyyyyyyyyyyyyyyy8AA1DKA7BsTDBQhAIhAwhALisL9f/9H/67vxXH31+4WFiy70S3wZAJk9BAKbpqo6jQSiRIyLCbf2d/Z" +
+            "ksLCwsLBkTEgoCI6QBu7WAG7jgE+3AC/m6YCcT4OW36CYOIOIOP9HgUqrhhxBxBxGL3dREHEH4AA2DKA6BsSDBQhAIhAxhALisL6//q//nvj" +
+            "c49tfcTTf5quyTqLfPbWhyuKZku1YuD/J/m/zTTTTTHjgMQZoB3RydoB0drADPvpAR9GQFfedsAUvUJbQ2iygKLB7lEZAQlgCiwLAEO8GQAA" +
+            "cADWMoD2NhgwQgMQgIwgFxWF8f/1f/1vnvXHtf6g0wVEzRUrnrhvaXusmNRT8omyNI5YRr3a91Pn11010kZG7LAuE04CfdHE2gK8nBgBv8AA" +
+            "n1UAK+doAFKfAy2t9GmAYBgnMlSx49KAAADXrkdCaABwANQygPY2GDBCAxCAhCAXFYXt//V//dU9+p97+4EHERoE9OYnxp639QrVCO0ykpz5" +
+            "6XhNlnlnlnCwsLCwsKgBNIJRHGgBXk0QDU9TACPkyAeH5gD1x5Q5ZqAAAAynYOVwJwAAADGe1BjAAOAA1DKA9jYYBEIIEIBEIGMThsTj/+l/" +
+            "+s55m/vz9/vsFijHTx1xQ2qsc7C1+L9xIWg1QuDhJo1aNXHVNJNIgoLDYFhYMsR36BEAaewBXkxANb0cgAAAD/pSwAAAAD3Jo3WAAAABlGdB" +
+            "rwAAAC2OWgLywAAADISaAAHAAOIygKIQDY0GChCARCBjCAXFYX0//vf/nl7r64n+gKM2TNk9qTdhUk19XtcAep2Xg8iSwDtv9X+olevXr14s" +
+            "KhkiO/gHSAV5MwDf1wBHg5gHWc4BvVoaX4kfDmGmGmTmdW5MY5DTDTDTDVOogKBphpnAAM4yrVRWGk1ZNv01v/9v/urzlJtEiRIkSBLhSYzW" +
+            "8C7D5XP+6IEBJ46HEQCT6GxyXQDqm7weee4ZPB89Ug8hk+1Y8JUY/9/wG8fQ/1HFv7/1DnH//6WoALnTOhzq0Ekmk8+Rjl/RENxe4L17X6EN" +
+            "m+shniw9P5F1jn73nDzW64pj4CU3GWMysZRw2IgaeuKVaSU3dLGY2d1Gds9jz2DlfVc0tyZ20WOWR1CxFJXIlkdQtRSVyNKOoWowVyKQfULI" +
+            "4K5GlHULI4K5FJHULI8K5FJjULI8K5FJjULIxFcikH4FkdSuRSV8i1GpXIpK7BZHUDiKSuw2jqNkUldgsjqNkUldgsjqNkSldgsj8BsikrsU" +
+            "kdQsZSVyNKU4WopK+00kdQsjSV+AARwyi+YVTM9fP78a1LkkkkSJERAa58rTnNuca58rTObc4rnytMm3OBL7sIytM5tyIYMrTc25yGB9pubc" +
+            "5DBlabmdchgfa55nXOaB9rnmdc5oH2uebc5zbn2ueZ1zm3Ptc+VbnNufa58q3Obchrnyrc5tyGufK05zbnGufK0zm3IVz5Wmc25xXPlaZzbn" +
+            "FQZWm+bc5Dz5Wm5tzkMGVpubc5DBlabm3OQwZWm5tznNA+03M65zQPtc83AAAAQFbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gA" +
+            "AQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAA" +
+            "AsV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAEBAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAA" +
+            "AAAAAABAAAAAAAAAAAAAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAEAAABAAAAAAI9bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAA" +
+            "AAAfQAAAI0B//wAAAAAALWhkbHIAAAAAbWhscnNvdW4AAAAAAAAAAAAAAAAMU291bmRIYW5kbGVyAAAB6G1pbmYAAAAQc21oZAAAAAAAAAAA" +
+            "AAAALGhkbHIAAAAAZGhscnVybCAAAAAAAAAAAAAAAAALRGF0YUhhbmRsZXIAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEA" +
+            "AAGAc3RibAAAALpzdHNkAAAAAAAAAAEAAACqbXA0YQAAAAAAAAABAAEAAAAAAAAAAQAQ//4AAB9AAAAAAAQAAAAAAAAAAAAAAAACAAAAXndh" +
+            "dmUAAAAMZnJtYW1wNGEAAAAMbXA0YQAAAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAACZeAAAmXgWAgIAFFYhW5QAGgICAAQIA" +
+            "AAAIAAAAAAAAABhjaGFuAAAAAABkAAEAAAAAAAAAAAAAACBzdHRzAAAAAAAAAAIAAAAIAAAEAAAAAAEAAANAAAAAHHN0c2MAAAAAAAAAAQAA" +
+            "AAEAAAAJAAAAAQAAADhzdHN6AAAAAAAAAAAAAAAJAAAA5gAAAHIAAABrAAAAcQAAAGsAAAB5AAAAcgAAASYAAAC5AAAAFHN0Y28AAAAAAAAA" +
+            "AQAAACQAAAAac2dwZAEAAAByb2xsAAAAAgAAAAH//wAAABxzYmdwAAAAAHJvbGwAAAABAAAACQAAAAEAAADMdWR0YQAAABapQVJUAApVxFRo" +
+            "ZSB3YWxrZXIAAAASqW5hbQAGVcRBIHdhbGsAAAARqWFsYgAFVcRXYWxrcwAAABapZGF5AApVxDIwMjYtMDEtMDIAAAAXqWRlcwALVcRUZXN0" +
+            "Q29tbWVudAAAABepY210AAtVxFRlc3RDb21tZW50AAAAFKltYWsACFXEVGVzdE1ha2UAAAAVqW1vZAAJVcRUZXN0TW9kZWwAAAAeqXh5egAS" +
+            "VcQrNDguODU4NCswMDIuMjk0NS8="
 
         /** The same picture with no audio track. */
         const val VIDEO_WITHOUT_SOUND =

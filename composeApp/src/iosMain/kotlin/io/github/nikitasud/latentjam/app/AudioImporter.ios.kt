@@ -27,6 +27,16 @@ import platform.AVFoundation.AVAssetExportSessionStatusCompleted
 import platform.AVFoundation.AVAssetTrack
 import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVMediaTypeAudio
+import platform.AVFoundation.AVMetadataCommonKeyAlbumName
+import platform.AVFoundation.AVMetadataCommonKeyArtist
+import platform.AVFoundation.AVMetadataCommonKeyTitle
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataSongName
+import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMutableMetadataItem
+import platform.AVFoundation.commonKey
+import platform.AVFoundation.stringValue
 import platform.AVFoundation.AVMutableComposition
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.addMutableTrackWithMediaType
@@ -41,6 +51,8 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSNumber
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSString
+import platform.Foundation.create
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
@@ -219,9 +231,9 @@ internal fun importSoundOfVideo(
  * unchanged; false when there is no such track or the export does not complete.
  *
  * A session over the video itself would have to put its picture into a file type that holds none, so the audio
- * track goes into a composition of its own first. The video's metadata (title, artist, album where it has them) is
- * handed to the session, which writes what an `.m4a` can carry. The call returns when the export has ended: it runs
- * on the importer's background thread, like the copies beside it.
+ * track goes into a composition of its own first. Of the video's metadata the session is handed [trackTagsOf] and
+ * nothing else. The call returns when the export has ended: it runs on the importer's background thread, like the
+ * copies beside it.
  */
 @OptIn(ExperimentalForeignApi::class)
 private fun exportAudioTrack(source: NSURL, target: NSURL): Boolean {
@@ -240,7 +252,7 @@ private fun exportAudioTrack(source: NSURL, target: NSURL): Boolean {
     val session = AVAssetExportSession(asset = composition, presetName = AVAssetExportPresetPassthrough)
     session.outputURL = target
     session.outputFileType = AVFileTypeAppleM4A
-    session.metadata = asset.metadata
+    session.metadata = trackTagsOf(asset)
     val done = dispatch_semaphore_create(0)
     session.exportAsynchronouslyWithCompletionHandler { dispatch_semaphore_signal(done) }
     // Copying samples is bounded by reading the file. An export that says nothing for this long is stuck, and
@@ -256,6 +268,34 @@ private fun exportAudioTrack(source: NSURL, target: NSURL): Boolean {
     if (!completed) println("IOS_IMPORT: audio export failed: ${session.error?.localizedDescription ?: "unknown error"}")
     return completed
 }
+
+/**
+ * What of the video's metadata becomes the track's tags: its title, artist and album, where it has them, written the
+ * way an `.m4a` holds them whatever way the video did.
+ *
+ * Not the video's metadata as it is. A camera also writes where, when and with what a video was recorded, and the
+ * export carries all it is handed: the place of the recording ended up in the track, which, unlike the video, is a
+ * thing the listener passes on as music.
+ */
+@OptIn(BetaInteropApi::class)
+private fun trackTagsOf(asset: AVURLAsset): List<AVMetadataItem> {
+    val source = asset.metadata.mapNotNull { it as? AVMetadataItem }
+    return TRACK_TAGS.mapNotNull { (commonKey, identifier) ->
+        val text = source.firstOrNull { it.commonKey == commonKey }?.stringValue?.trim()
+        if (text.isNullOrEmpty()) return@mapNotNull null
+        AVMutableMetadataItem().apply {
+            setIdentifier(identifier)
+            setValue(NSString.create(string = text))
+        }
+    }
+}
+
+/** The video's common tags a track keeps, each with the iTunes tag it is written as. */
+private val TRACK_TAGS = listOf(
+    AVMetadataCommonKeyTitle to AVMetadataIdentifieriTunesMetadataSongName,
+    AVMetadataCommonKeyArtist to AVMetadataIdentifieriTunesMetadataArtist,
+    AVMetadataCommonKeyAlbumName to AVMetadataIdentifieriTunesMetadataAlbum,
+)
 
 @OptIn(ExperimentalForeignApi::class)
 private fun placeOne(
