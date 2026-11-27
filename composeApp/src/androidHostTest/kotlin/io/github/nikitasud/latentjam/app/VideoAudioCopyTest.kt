@@ -296,6 +296,34 @@ class VideoAudioCopyTest {
     }
 
     @Test
+    fun `the name and the tags are asked for while the video still answers`() = runTest {
+        // What the system lets the app read of a picked file can end while a long copy runs. The copy itself goes on
+        // from the file it has open; the name and the tags are other questions to the same provider.
+        var copying = false
+        val staged = TinyMp4.file()
+        val video = object : PickedVideo {
+            override val fileName: String?
+                get() = if (copying) null else "Evening talk.mp4"
+
+            override fun trackMimes(): List<String?> = listOf("audio/mp4a-latm")
+
+            override fun tags(): VideoTags =
+                if (copying) throw SecurityException("no access to the video any more") else VideoTags(title = "An evening talk")
+
+            override fun copyTrack(index: Int, target: File, checkActive: () -> Unit) {
+                copying = true
+                target.writeBytes(staged)
+            }
+        }
+        val place = FakePlace()
+
+        assertEquals(VideoAudioImportOutcome.IMPORTED, importAudioOfVideo(video, place, staging))
+
+        val track = place.published.getValue("Evening talk.m4a")
+        assertEquals("An evening talk", assertNotNull(TagCodecs.read(ByteArraySource(track))).title)
+    }
+
+    @Test
     fun `a video with no name of its own still becomes a track`() = runTest {
         val place = FakePlace()
 

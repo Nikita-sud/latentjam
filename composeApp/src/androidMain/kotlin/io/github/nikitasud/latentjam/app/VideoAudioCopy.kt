@@ -106,11 +106,9 @@ internal suspend fun importAudioOfVideo(
     var staged: File? = null
     var pending: PendingAudio? = null
     try {
-        stagingDirectory.mkdirs()
-        val file = File.createTempFile("video-audio-", ".m4a", stagingDirectory).also { staged = it }
-        video.copyTrack(index, file, checkActive)
-        checkActive()
-        if (file.length() <= 0L) throw IOException("the copy wrote no audio")
+        // Asked before the copy: what the system lets the app read of the picked file can end while a long copy
+        // runs, and the copy alone goes on then, from the file it has open.
+        val name = audioFileNameOfVideo(video.fileName)
         val edits = try {
             video.tags().asEdits()
         } catch (failure: Exception) {
@@ -118,7 +116,12 @@ internal suspend fun importAudioOfVideo(
             println("VideoAudioImport: the video's tags could not be read: $failure")
             TagEdits()
         }
-        val track = place.begin(audioFileNameOfVideo(video.fileName)).also { pending = it }
+        stagingDirectory.mkdirs()
+        val file = File.createTempFile("video-audio-", ".m4a", stagingDirectory).also { staged = it }
+        video.copyTrack(index, file, checkActive)
+        checkActive()
+        if (file.length() <= 0L) throw IOException("the copy wrote no audio")
+        val track = place.begin(name).also { pending = it }
         track.output().use { output -> writeTagged(file, edits, output, checkActive) }
         checkActive()
         track.publish()
