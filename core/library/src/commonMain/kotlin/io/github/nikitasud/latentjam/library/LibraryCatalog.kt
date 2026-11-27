@@ -194,8 +194,8 @@ public data class LibraryCatalog(
         /**
          * Release order: disc, then track number, as the tags state them. A disc number is
          * assumed to be 1 when only the track is tagged, so a half-tagged set still interleaves
-         * correctly. Tracks without a number follow the numbered ones by title, which is also the
-         * whole order of an album nobody numbered.
+         * correctly. Tracks without a number follow the numbered ones by title in natural order
+         * ("Chapter 2" before "Chapter 10"), which is also the whole order of an album nobody numbered.
          */
         public fun inAlbumOrder(tracks: List<TrackDescriptor>): List<TrackDescriptor> =
             tracks
@@ -206,7 +206,8 @@ public data class LibraryCatalog(
                         disc = track.discNumber ?: 1,
                         number = track.trackNumber ?: 0,
                         // The title rail uses this same article/punctuation folding when an
-                        // album has no track numbers and falls back to alphabetical order.
+                        // album has no track numbers and falls back to its titles' order
+                        // ([SongSorting.followsInTitleOrder]).
                         title = SongSorting.sortKey(track.title),
                     )
                 }

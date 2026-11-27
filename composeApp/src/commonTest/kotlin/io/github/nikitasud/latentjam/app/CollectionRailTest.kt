@@ -163,11 +163,37 @@ internal class CollectionRailTest {
         val page = folderPageTracks(album.reversed(), byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
         assertContentEquals(listOf("1", "2", "3"), page.first.map { it.id.value })
         assertEquals(CollectionRailMode.NONE, page.second)
-        // Loose files with no numbers come out by name, and keep the letter rail.
-        val loose = listOf(track("b", "Beta"), track("a", "Alpha"))
-        val loosePage = folderPageTracks(loose, byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
-        assertContentEquals(listOf("a", "b"), loosePage.first.map { it.id.value })
-        assertEquals(CollectionRailMode.TRACK_TITLES, loosePage.second)
+        // Loose files with no numbers come out by file name, as the tree lists them. The letter rail is kept
+        // where the titles are in order that way, and dropped where the file names lead elsewhere.
+        fun file(id: String, title: String, name: String) = TrackDescriptor(id = TrackId(id), title = title, fileName = name)
+        val named = listOf(file("b", "Beta", "02 beta.mp3"), file("a", "Alpha", "01 alpha.mp3"))
+        val namedPage = folderPageTracks(named, byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("a", "b"), namedPage.first.map { it.id.value })
+        assertEquals(CollectionRailMode.TRACK_TITLES, namedPage.second)
+        val downloads = listOf(file("z", "Alpha", "Zed - Alpha.mp3"), file("y", "Beta", "Abba - Beta.mp3"))
+        val downloadsPage = folderPageTracks(downloads, byDate = false, order = LibraryCatalog.FOLDER_TRACK_ORDER)
+        assertContentEquals(listOf("y", "z"), downloadsPage.first.map { it.id.value })
+        assertEquals(CollectionRailMode.NONE, downloadsPage.second)
+    }
+
+    @Test
+    fun titlesInNaturalOrderKeepTheLetterRail() {
+        // An album nobody numbered is in natural order since its titles count their numbers ("Chapter 2" before
+        // "Chapter 10"); the rail's test knew plain key order only and took the rail away from such a page.
+        assertEquals(
+            CollectionRailMode.TRACK_TITLES,
+            trackRailModeFor(listOf(track("a", "7 Rings"), track("b", "99 Luftballons"), track("c", "1979"))),
+        )
+        assertEquals(
+            CollectionRailMode.TRACK_TITLES,
+            trackRailModeFor(listOf(track("a", "Chapter 2"), track("b", "Chapter 10"), track("c", "Dawn"))),
+        )
+        // Plain key order, which a playlist sorted by title uses, is still an order.
+        assertEquals(
+            CollectionRailMode.TRACK_TITLES,
+            trackRailModeFor(listOf(track("a", "Chapter 10"), track("b", "Chapter 2"), track("c", "Dawn"))),
+        )
+        assertEquals(CollectionRailMode.NONE, trackRailModeFor(listOf(track("a", "Zebra"), track("b", "Apple"))))
     }
 
     @Test

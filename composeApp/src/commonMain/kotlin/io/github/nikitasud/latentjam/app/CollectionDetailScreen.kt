@@ -189,8 +189,10 @@ internal fun CollectionSelection.filterTracksForCollection(
     val retainedTracks = retainedSections
         ?.flatMap { it.tracks }
         ?: tracks.filter(retain)
-    // A playlist with nothing left to show is still a playlist: its page stays, empty, and is the one that says how
-    // many of its tracks are not on this device. Any other page has nothing to be a page of.
+    // A playlist with nothing left to show is still a playlist: its page stays, empty, as a new playlist's does.
+    // Any other page has nothing to be a page of. (Tracks deleted from the device are counted on that page as
+    // "not on this device"; hidden ones and a card that is out are not.) The page is not filled again when the
+    // tracks come back, any more than a page that lost some of them is: it is read afresh when opened.
     if (retainedTracks.isEmpty()) return if (playlistId != null) copy(tracks = emptyList(), sections = null) else null
 
     // A single section no longer needs a header; its tracks keep the rail a lone album would get.
@@ -214,7 +216,7 @@ internal fun CollectionSelection.filterTracksForCollection(
  */
 internal fun trackRailModeFor(tracks: List<TrackDescriptor>): CollectionRailMode {
     val keys = tracks.map { SongSorting.sortKey(it.title) }
-    val alphabetical = keys.zipWithNext().all { (previous, next) -> previous <= next }
+    val alphabetical = keys.zipWithNext().all { (previous, next) -> SongSorting.followsInTitleOrder(previous, next) }
     return if (alphabetical) CollectionRailMode.TRACK_TITLES else CollectionRailMode.NONE
 }
 
