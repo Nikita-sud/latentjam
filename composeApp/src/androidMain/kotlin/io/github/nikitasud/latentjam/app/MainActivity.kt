@@ -397,9 +397,14 @@ private fun AudioPermissionGate(
     // What the request at hand was begun with: plain state, so an Activity recreated under the system's sheet
     // forgets it and the answer reads as "not for good", which only costs one more tap.
     val asked = remember { longArrayOf(0L, 0L) }
+    // A request is out and not answered. A second tap before the system's sheet covers the page asked again: the
+    // system answers a second request at once with a refusal, which read as "refused for good" and turned one
+    // dismissed dialog into "blocked, open settings" for the session.
+    val requesting = remember { booleanArrayOf(false) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        requesting[0] = false
         permissions.refresh()
         if (granted) {
             gate.edit().remove(KEY_LAST_REFUSAL_WAS_DISMISSAL).apply()
@@ -450,7 +455,8 @@ private fun AudioPermissionGate(
                     onClick = {
                         if (permanentlyDenied) {
                             permissions.openAppSettings()
-                        } else {
+                        } else if (!requesting[0]) {
+                            requesting[0] = true
                             // Persist before launching: the Activity may be recreated while the
                             // operating-system permission sheet owns the screen.
                             permissions.markAudioPermissionRequested()
