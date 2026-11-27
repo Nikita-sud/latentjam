@@ -169,6 +169,21 @@ class VideoAudioImportIosTest {
         }
     }
 
+    @Test
+    fun tagsWithNoCommonNameDoNotReachTheTrack() = withFiles { source, target ->
+        // The other way a place gets into a video. Handed over as they are, these tags were all in the track; the
+        // track is built from the three common names only, so none of them is, the title included: the track then
+        // goes by the video's file name.
+        write("$source/keyed.mov", Base64.decode(KEYED_TAGS_VIDEO))
+
+        assertEquals(ImportOutcome.IMPORTED, importVideo(source, target, "keyed.mov"))
+
+        val text = fileText("$target/keyed.m4a")
+        for (private in listOf("48.8584", "TestMake", "TestModel", "2026-01-02")) {
+            assertFalse(text.contains(private), "the track holds $private")
+        }
+    }
+
     private companion object {
         /** ffmpeg: 2 s, H.264 16x16 at 1 fps, AAC 8 kHz mono, title "An evening talk", artist "The speaker". */
         const val VIDEO_WITH_SOUND =
@@ -262,6 +277,48 @@ class VideoAudioImportIosTest {
             "ZSB3YWxrZXIAAAASqW5hbQAGVcRBIHdhbGsAAAARqWFsYgAFVcRXYWxrcwAAABapZGF5AApVxDIwMjYtMDEtMDIAAAAXqWRlcwALVcRUZXN0" +
             "Q29tbWVudAAAABepY210AAtVxFRlc3RDb21tZW50AAAAFKltYWsACFXEVGVzdE1ha2UAAAAVqW1vZAAJVcRUZXN0TW9kZWwAAAAeqXh5egAS" +
             "VcQrNDguODU4NCswMDIuMjk0NS8="
+
+        /**
+         * ffmpeg (`-movflags use_metadata_tags`): the same second of sound with the same facts written as keyed tags
+         * (`com.apple.quicktime.location.ISO6709`, `.make`, `.model`, `.creationdate`, `.title`). AVFoundation reads
+         * every one of them as a tag with no common name.
+         */
+        const val KEYED_TAGS_VIDEO =
+            "AAAAFGZ0eXBxdCAgAAACAHF0ICAAAAAId2lkZQAABXFtZGF03gIATGF2YzYyLjExLjEwMAACFGVRmHAk01xW5+2V49pLlyREiRIkSQGjJoya" +
+            "MtmrZq2a5VlOVZTlWU4rE4rE4rEx0bHRs9O2Kw2Kw4rEs7Ozs7Ozs7SY4Co//2xImSiSgiBgYGBgY2DAxuU3LLKDSyyyyyyyyyyyyyyyyyyy" +
+            "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" +
+            "yyyyyyyyyyyyyyyyyyyyyyyyyyyyy8AA1DKA7BsTDBQhAIhAwhALisL9f/9H/67vxXH31+4WFiy70S3wZAJk9BAKbpqo6jQSiRIyLCbf2d/Z" +
+            "ksLCwsLBkTEgoCI6QBu7WAG7jgE+3AC/m6YCcT4OW36CYOIOIOP9HgUqrhhxBxBxGL3dREHEH4AA2DKA6BsSDBQhAIhAxhALisL6//q//nvj" +
+            "c49tfcTTf5quyTqLfPbWhyuKZku1YuD/J/m/zTTTTTHjgMQZoB3RydoB0drADPvpAR9GQFfedsAUvUJbQ2iygKLB7lEZAQlgCiwLAEO8GQAA" +
+            "cADWMoD2NhgwQgMQgIwgFxWF8f/1f/1vnvXHtf6g0wVEzRUrnrhvaXusmNRT8omyNI5YRr3a91Pn11010kZG7LAuE04CfdHE2gK8nBgBv8AA" +
+            "n1UAK+doAFKfAy2t9GmAYBgnMlSx49KAAADXrkdCaABwANQygPY2GDBCAxCAhCAXFYXt//V//dU9+p97+4EHERoE9OYnxp639QrVCO0ykpz5" +
+            "6XhNlnlnlnCwsLCwsKgBNIJRHGgBXk0QDU9TACPkyAeH5gD1x5Q5ZqAAAAynYOVwJwAAADGe1BjAAOAA1DKA9jYYBEIIEIBEIGMThsTj/+l/" +
+            "+s55m/vz9/vsFijHTx1xQ2qsc7C1+L9xIWg1QuDhJo1aNXHVNJNIgoLDYFhYMsR36BEAaewBXkxANb0cgAAAD/pSwAAAAD3Jo3WAAAABlGdB" +
+            "rwAAAC2OWgLywAAADISaAAHAAOIygKIQDY0GChCARCBjCAXFYX0//vf/nl7r64n+gKM2TNk9qTdhUk19XtcAep2Xg8iSwDtv9X+olevXr14s" +
+            "KhkiO/gHSAV5MwDf1wBHg5gHWc4BvVoaX4kfDmGmGmTmdW5MY5DTDTDTDVOogKBphpnAAM4yrVRWGk1ZNv01v/9v/urzlJtEiRIkSBLhSYzW" +
+            "8C7D5XP+6IEBJ46HEQCT6GxyXQDqm7weee4ZPB89Ug8hk+1Y8JUY/9/wG8fQ/1HFv7/1DnH//6WoALnTOhzq0Ekmk8+Rjl/RENxe4L17X6EN" +
+            "m+shniw9P5F1jn73nDzW64pj4CU3GWMysZRw2IgaeuKVaSU3dLGY2d1Gds9jz2DlfVc0tyZ20WOWR1CxFJXIlkdQtRSVyNKOoWowVyKQfULI" +
+            "4K5GlHULI4K5FJHULI8K5FJjULI8K5FJjULIxFcikH4FkdSuRSV8i1GpXIpK7BZHUDiKSuw2jqNkUldgsjqNkUldgsjqNkSldgsj8BsikrsU" +
+            "kdQsZSVyNKU4WopK+00kdQsjSV+AARwyi+YVTM9fP78a1LkkkkSJERAa58rTnNuca58rTObc4rnytMm3OBL7sIytM5tyIYMrTc25yGB9pubc" +
+            "5DBlabmdchgfa55nXOaB9rnmdc5oH2uebc5zbn2ueZ1zm3Ptc+VbnNufa58q3Obchrnyrc5tyGufK05zbnGufK0zm3IVz5Wmc25xXPlaZzbn" +
+            "FQZWm+bc5Dz5Wm5tzkMGVpubc5DBlabm3OQwZWm5tznNA+03M65zQPtc83AAAAV3bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gA" +
+            "AQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAA" +
+            "AsV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAEBAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAA" +
+            "AAAAAABAAAAAAAAAAAAAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAEAAABAAAAAAI9bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAA" +
+            "AAAfQAAAI0B//wAAAAAALWhkbHIAAAAAbWhscnNvdW4AAAAAAAAAAAAAAAAMU291bmRIYW5kbGVyAAAB6G1pbmYAAAAQc21oZAAAAAAAAAAA" +
+            "AAAALGhkbHIAAAAAZGhscnVybCAAAAAAAAAAAAAAAAALRGF0YUhhbmRsZXIAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEA" +
+            "AAGAc3RibAAAALpzdHNkAAAAAAAAAAEAAACqbXA0YQAAAAAAAAABAAEAAAAAAAAAAQAQ//4AAB9AAAAAAAQAAAAAAAAAAAAAAAACAAAAXndh" +
+            "dmUAAAAMZnJtYW1wNGEAAAAMbXA0YQAAAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAACZeAAAmXgWAgIAFFYhW5QAGgICAAQIA" +
+            "AAAIAAAAAAAAABhjaGFuAAAAAABkAAEAAAAAAAAAAAAAACBzdHRzAAAAAAAAAAIAAAAIAAAEAAAAAAEAAANAAAAAHHN0c2MAAAAAAAAAAQAA" +
+            "AAEAAAAJAAAAAQAAADhzdHN6AAAAAAAAAAAAAAAJAAAA5gAAAHIAAABrAAAAcQAAAGsAAAB5AAAAcgAAASYAAAC5AAAAFHN0Y28AAAAAAAAA" +
+            "AQAAACQAAAAac2dwZAEAAAByb2xsAAAAAgAAAAH//wAAABxzYmdwAAAAAHJvbGwAAAABAAAACQAAAAEAAAI+dWR0YQAAAjZtZXRhAAAAAAAA" +
+            "ACFoZGxyAAAAAAAAAABtZHRhAAAAAAAAAAAAAAAAAAAAAQlrZXlzAAAAAAAAAAcAAAAhbWR0YWNvbS5hcHBsZS5xdWlja3RpbWUudGl0bGUA" +
+            "AAAibWR0YWNvbS5hcHBsZS5xdWlja3RpbWUuYXJ0aXN0AAAAIW1kdGFjb20uYXBwbGUucXVpY2t0aW1lLmFsYnVtAAAALG1kdGFjb20uYXBw" +
+            "bGUucXVpY2t0aW1lLmxvY2F0aW9uLklTTzY3MDkAAAAgbWR0YWNvbS5hcHBsZS5xdWlja3RpbWUubWFrZQAAACFtZHRhY29tLmFwcGxlLnF1" +
+            "aWNrdGltZS5tb2RlbAAAAChtZHRhY29tLmFwcGxlLnF1aWNrdGltZS5jcmVhdGlvbmRhdGUAAAEAaWxzdAAAAB4AAAABAAAAFmRhdGEAAAAB" +
+            "AAAAAEEgd2FsawAAACIAAAACAAAAGmRhdGEAAAABAAAAAFRoZSB3YWxrZXIAAAAdAAAAAwAAABVkYXRhAAAAAQAAAABXYWxrcwAAACoAAAAE" +
+            "AAAAImRhdGEAAAABAAAAACs0OC44NTg0KzAwMi4yOTQ1LwAAACAAAAAFAAAAGGRhdGEAAAABAAAAAFRlc3RNYWtlAAAAIQAAAAYAAAAZZGF0" +
+            "YQAAAAEAAAAAVGVzdE1vZGVsAAAAMAAAAAcAAAAoZGF0YQAAAAEAAAAAMjAyNi0wMS0wMlQwMzowNDowNSswMTAw"
 
         /** The same picture with no audio track. */
         const val VIDEO_WITHOUT_SOUND =
