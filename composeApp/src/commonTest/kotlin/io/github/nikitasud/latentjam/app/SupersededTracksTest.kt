@@ -446,6 +446,23 @@ internal class SupersededTracksTest {
     }
 
     @Test
+    fun whoeverKeepsMoreForATrackIsToldWhichTracksMoved() = runTest {
+        val kept = kept()
+        kept.history.record(listen("second", 7_000))
+        // One pair is moved; the other's original is hidden, and is left alone.
+        val library = Library(listOf(pair("original", "copy"), pair("second", "third")), hidden = ids("second").toSet())
+        val told = ArrayList<Pair<TrackId, TrackId>>()
+        val mover = SupersededTracks(library, kept.playlists, kept.favorites, kept.history, onMoved = { told += it })
+
+        mover.settle(authoritative = true)
+
+        assertEquals(listOf(TrackId("original") to TrackId("copy")), told)
+        // Told once: the pass that follows has nothing to move.
+        mover.settle(authoritative = true)
+        assertEquals(1, told.size)
+    }
+
+    @Test
     fun aLibraryThatFailsEndsThePassWithoutAnError() = runTest {
         val kept = kept()
         val failing = object : MusicLibrary by Library(emptyList()) {

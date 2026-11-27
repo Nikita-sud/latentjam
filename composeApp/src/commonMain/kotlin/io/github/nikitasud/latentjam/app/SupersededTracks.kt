@@ -47,6 +47,12 @@ internal class SupersededTracks(
     private val history: ListeningHistory,
     /** Listens became another track's: what reads the listening history has to read it again. */
     private val onListensMoved: () -> Unit = {},
+    /**
+     * The pairs whose playlist rows, hearts and listens have just moved, each as the track that went and the one
+     * that took its place: for whatever else is kept by a track's id outside these three stores. Not the pairs left
+     * alone for a hidden track. Told once, before the library is; a failure here does not undo the move.
+     */
+    private val onMoved: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
 ) {
     private val mutablePasses = MutableStateFlow(0L)
 
@@ -133,6 +139,11 @@ internal class SupersededTracks(
                             listensMoved = true
                             listensMoved = history.moveListens(listensDue.associate { it.gone to it.successor }) > 0
                             settled += listensDue
+                            try {
+                                onMoved(listensDue.map { it.gone to it.successor })
+                            } catch (problem: Exception) {
+                                println("Library: could not pass on ${listensDue.size} track(s) whose files were replaced: $problem")
+                            }
                         } catch (cancelled: CancellationException) {
                             // The write may have landed all the same: what reads the history reads it again, and
                             // the pairs, not acknowledged, are gone over once more (which then moves nothing).
