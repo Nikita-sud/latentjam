@@ -74,6 +74,57 @@ class EngineEnergyTest {
         assertEquals(3 to 3, second.energyCoverage())
     }
 
+    /** A library analysed and scored by an earlier process: its index and energy stores, and the backend's vectors. */
+    private suspend fun scoredLibrary(store: FakeIndexStore, energyStore: FakeIndexStore): HeadBackend {
+        val backend = HeadBackend()
+        backend.fake.vectors[seed.id] = floatArrayOf(0.9f, 0.1f, 0f)
+        backend.fake.vectors[near.id] = floatArrayOf(0.5f, 0.5f, 0.1f)
+        backend.fake.vectors[far.id] = floatArrayOf(0.1f, 0.8f, 0.2f)
+        val first = engine(backend, store, energyStore)
+        first.initialize().getOrThrow()
+        first.indexLibrary(listOf(seed, near, far))
+        assertEquals(3, first.ensureEnergies())
+        return backend
+    }
+
+    @Test
+    fun anIndexReadLateByThePassComesBackWithItsStoredEnergy() = runTest {
+        val store = FakeIndexStore()
+        val energyStore = FakeIndexStore()
+        val before = scoredLibrary(store, energyStore)
+        // Out of memory at launch: the index is not read, and so no stored score matches a vector.
+        store.loadFailuresRemaining = 1
+        val again = HeadBackend().also { it.fake.vectors.putAll(before.fake.vectors) }
+        val engine = engine(again, store, energyStore)
+        engine.initialize().getOrThrow()
+        assertEquals(0 to 0, engine.energyCoverage())
+
+        // The pass's one retry reads the file.
+        engine.indexLibrary(listOf(seed, near, far))
+
+        assertEquals(3 to 3, engine.energyCoverage())
+        assertEquals(0, again.classified, "the stored scores are read, not computed again")
+    }
+
+    @Test
+    fun anIndexReadLateByAPressComesBackWithItsStoredEnergy() = runTest {
+        val store = FakeIndexStore()
+        val energyStore = FakeIndexStore()
+        val before = scoredLibrary(store, energyStore)
+        // Out of memory at launch and at the pass's one retry.
+        store.loadFailuresRemaining = 2
+        val again = HeadBackend().also { it.fake.vectors.putAll(before.fake.vectors) }
+        val engine = engine(again, store, energyStore).apply { restoreRetryGap = kotlin.time.Duration.ZERO }
+        engine.initialize().getOrThrow()
+        engine.indexLibrary(listOf(seed, near, far))
+        assertEquals(0 to 0, engine.energyCoverage())
+
+        engine.smartQueue(seed, listOf(seed, near, far), length = 2)
+
+        assertEquals(3 to 3, engine.energyCoverage())
+        assertEquals(0, again.classified, "the stored scores are read, not computed again")
+    }
+
     @Test
     fun aColdProcessPlansWithTheStoredEnergyWithoutLoadingTheHead() = runTest {
         // The snapshot's width: vectors whose first two values carry the head's energy.high / energy.low.

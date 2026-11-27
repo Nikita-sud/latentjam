@@ -332,6 +332,7 @@ internal class DefaultSimilarityEngine(
                 // Counted only once the read returned: one cancelled mid-read (a new indexing request) is tried again.
                 audioRestoreRetried = true
                 audioIndexUnreadableNow = audioRestoreFailed
+                if (!audioRestoreFailed) restoreEnergiesAfterALateRead()
             }
             if (mutableState.value !is EngineState.Ready || audioRestoreFailed) return@withLock null
             // Resumability: tracks already in the index keep their embedding. A file that the
@@ -832,6 +833,16 @@ internal class DefaultSimilarityEngine(
             energies[id] = v[0]
             energyIdentities[id] = identity
         }
+    }
+
+    /**
+     * The stored scores for an index read after the launch (the pass's retry, a press's): at launch none of them
+     * matched a vector, so none was taken, and the energy term stayed off until the head ran over the library again.
+     */
+    private suspend fun restoreEnergiesAfterALateRead() {
+        restoreEnergies()
+        // The snapshot reads these scores (withEnergy) but is keyed on the index and the semantic cache only.
+        snapshotCache = null
     }
 
     private suspend fun persistEnergies() {
@@ -1531,11 +1542,13 @@ internal class DefaultSimilarityEngine(
     private suspend fun retryRestoreIfDue() {
         if (!audioRestoreFailed || pressRestoreRetries >= RESTORE_RETRIES) return
         if ((audioRestoreFailedAt?.elapsedNow() ?: restoreRetryGap) < restoreRetryGap) return
-        pressRestoreRetries++
         restorePersistedIndex()
+        // Counted only once the read returned, as the pass's retry is: a press cancelled mid-read used none up.
+        pressRestoreRetries++
         if (!audioRestoreFailed) {
             println("SMART: the stored audio index was read on a press's retry $pressRestoreRetries (${index.size} tracks)")
             audioIndexUnreadableNow = false
+            restoreEnergiesAfterALateRead()
             if (mutableState.value is EngineState.Ready) mutableState.value = EngineState.Ready(indexedCount = shownVectors())
         }
     }
