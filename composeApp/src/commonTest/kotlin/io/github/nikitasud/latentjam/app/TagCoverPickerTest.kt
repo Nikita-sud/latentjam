@@ -92,7 +92,6 @@ internal class TagCoverPickerTest {
         val morePixels = chunk("IDAT", ByteArray(9) { 5 })
         val end = chunk("IEND", ByteArray(0))
         val picked = signature + header +
-            chunk("eXIf", "GPS 47.0,28.8".encodeToByteArray()) +
             chunk("tEXt", "Author\u0000Someone".encodeToByteArray()) +
             palette + colour +
             chunk("iTXt", "XML:com.adobe.xmp".encodeToByteArray()) +
@@ -104,6 +103,9 @@ internal class TagCoverPickerTest {
         // Nothing to drop: the same bytes.
         val plain = signature + header + pixels + end
         assertContentEquals(plain, pngWithoutItsNotes(plain))
+        // One with EXIF is not kept as it is at all: the camera's turn of the picture is in there, and the other
+        // path applies it before it drops the rest.
+        assertNull(pngWithoutItsNotes(signature + header + chunk("eXIf", "GPS 47.0,28.8".encodeToByteArray()) + pixels + end))
     }
 
     @Test

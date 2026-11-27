@@ -50,11 +50,12 @@ private val PNG_PICTURE_CHUNKS = setOf(
 
 /**
  * [png] without the chunks that are not its picture: text (tEXt, zTXt, iTXt: author, software, a description, XMP),
- * eXIf with the place and the camera, the time it was saved, and whatever else an editor left. A small PNG is kept
+ * the time it was saved, and whatever else an editor left. A small PNG is kept
  * as it was picked, so that its pixels are not encoded twice, and it was kept whole: those notes then went into
  * every audio file the cover was saved to, and from there to whoever the track was shared with. The JPEG path loses
- * them by being encoded again. Null for bytes that cannot be walked chunk by chunk to their end: such a file is
- * not kept as it is, and takes the other path.
+ * them by being encoded again. Null for bytes that cannot be walked chunk by chunk to their end, and for a PNG
+ * with EXIF (the place, the camera, and the turn of the picture): such a file is not kept as it is, and takes the
+ * other path.
  */
 internal fun pngWithoutItsNotes(png: ByteArray): ByteArray? {
     if (pngSize(png) == null) return null
@@ -68,6 +69,9 @@ internal fun pngWithoutItsNotes(png: ByteArray): ByteArray? {
         val next = at + 12L + length
         if (next > png.size) return null
         val type = png.decodeToString(at + 4, at + 8)
+        // EXIF holds how the camera turned the picture, and a viewer that reads it there showed the cover on its
+        // side once it was gone. The other path turns the pixels first.
+        if (type == "eXIf") return null
         if (type in PNG_PICTURE_CHUNKS) kept += at until next.toInt()
         if (type == "IDAT") picture = true
         if (type == "IEND") ended = true
