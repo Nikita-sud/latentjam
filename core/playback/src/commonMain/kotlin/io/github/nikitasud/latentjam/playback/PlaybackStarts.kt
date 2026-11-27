@@ -20,6 +20,7 @@ internal class PlaybackStartLedger {
     private var sequence = 0L
     private var announced: Announcement? = null
     private var returning: Return? = null
+    private var unchosen: TrackId? = null
 
     /** The start of the instance at the playhead; null until the first one begins. */
     var current: PlaybackStart? = null
@@ -68,6 +69,15 @@ internal class PlaybackStartLedger {
     }
 
     /**
+     * The command about to run makes [target] current though nobody chose it and nothing played up to it: its row
+     * takes the place of the playing one, which is being taken out of the queue. It begins with no cause, as it does
+     * where the player makes that move by itself ([playlistChanged]).
+     */
+    fun announceUnchosen(target: TrackId) {
+        unchosen = target
+    }
+
+    /**
      * A new playback instance of [trackId] began. An announcement naming this track wins over
      * [observed]; either way the announcement is spent, so one that never came true — Next pressed
      * just as the track ended on its own — cannot label a later transition. An automatic advance onto
@@ -81,11 +91,17 @@ internal class PlaybackStartLedger {
     fun begin(trackId: TrackId, observed: StartCause?): PlaybackStart {
         val back = returning
         returning = null
+        val nobodys = unchosen
+        unchosen = null
         if (back != null && back.target == trackId) {
             announced = null
             return PlaybackStart(back.sequence ?: ++sequence, trackId, cause = null).also { current = it }
         }
         val queued = queuedByHand.remove(trackId)
+        if (nobodys == trackId) {
+            announced = null
+            return PlaybackStart(++sequence, trackId, cause = null).also { current = it }
+        }
         val cause = (announced?.takeIf { it.target == trackId }?.cause ?: observed)
             .let { if (queued && it == StartCause.AUTO_ADVANCE) StartCause.QUEUED else it }
         announced = null

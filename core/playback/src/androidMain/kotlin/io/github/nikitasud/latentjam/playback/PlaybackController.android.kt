@@ -850,9 +850,10 @@ internal class AndroidPlaybackController(
         val keep = trackIds.mapTo(HashSet()) { it.value }
         // Backwards, so surviving indices stay valid while earlier ones are removed, and in runs of
         // neighbouring rows: one command each. Media3 treats removing the current item as that item
-        // ending: playback advances on its own.
+        // ending: playback advances on its own, except where [leaveRowBeforeItsRemoval] has to send it on.
         val ranges = queueRemovalRanges(List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }) { it in keep }
         if (ranges.isEmpty()) return@withContext
+        leaveRowBeforeItsRemoval(player) { mediaIndex -> player.getMediaItemAt(mediaIndex).mediaId !in keep }
         // Every command reports the changed queue at once; the snapshot is rebuilt and published once, below.
         bulkQueueEdit = true
         try {
@@ -1031,7 +1032,9 @@ internal class AndroidPlaybackController(
         val removedId = player.getMediaItemAt(mediaItemIndex).mediaId
         queueGeneration++
         recordSmartRemoval(smartRemovedIds, TrackId(removedId))
-        // Media3 treats removing the current item as that item ending: playback advances alone.
+        // Media3 treats removing the current item as that item ending: playback advances alone, except where
+        // [leaveRowBeforeItsRemoval] has to send it on.
+        leaveRowBeforeItsRemoval(player) { it == mediaItemIndex }
         player.removeMediaItem(mediaItemIndex)
         val stillQueued = (0 until player.mediaItemCount).any {
             player.getMediaItemAt(it).mediaId == removedId
@@ -1349,6 +1352,27 @@ internal class AndroidPlaybackController(
             "smart abstain engine=$engineState candidates=$candidateCount " +
                 "queue=$queueSize continued=$continued",
         )
+    }
+
+    /**
+     * Main-thread only, right before the rows [removedMedia] names (by media index) are taken out. Where the playing
+     * row is among them and Media3's own move would be the wrong one ([moveBeforeRemovingCurrent]: repeat one, or
+     * no row after it without repeat all), the player is sent on first: to the row that follows, playing on, or to
+     * the last row that stays, at rest. The row it goes to was chosen by nobody ([AndroidPlaybackStarts]).
+     */
+    private fun leaveRowBeforeItsRemoval(player: MediaController, removedMedia: (Int) -> Boolean) {
+        val rows = cachedQueueMediaIndices
+        val move = moveBeforeRemovingCurrent(
+            size = rows.size,
+            current = rows.indexOf(player.currentMediaItemIndex),
+            removed = { removedMedia(rows[it]) },
+            repeat = repeat,
+        ) ?: return
+        val target = rows[move.row]
+        if (target !in 0 until player.mediaItemCount) return
+        if (!move.keepsPlaying) player.pause()
+        AndroidPlaybackStarts.announceUnchosen(TrackId(player.getMediaItemAt(target).mediaId))
+        player.seekToDefaultPosition(target)
     }
 
     /**
