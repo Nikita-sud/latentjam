@@ -284,6 +284,33 @@ class ListenBrainzFixesTest {
     }
 
     @Test
+    fun aListenAnEarlierBuildWroteUnderTheMergedAwayCopyIsNotAddedAgainUnderTheKeptTrack() = runTest {
+        val merged = TrackId("mp3")
+        val kept = TrackId("flac")
+        val copies = listOf(
+            track("mp3", "Band", "Song", durationMs = 200_000L),
+            track("flac", "Band", "Song (Album Version)", durationMs = 200_000L),
+        )
+        val history = DefaultListeningHistory(MemoryHistoryStore())
+        // An import made after the merge by a build that still wrote to the hidden copy.
+        history.record(
+            io.github.nikitasud.latentjam.history.ListenEvent(
+                merged, 1_700_050_000_000L, playedMs = 200_000L, trackDurationMs = 200_000L, completed = true, skipped = false,
+            ),
+        )
+        val export = ListenBrainzTestExports.listen(1_700_050_000, "Band", "Song").encodeToByteArray()
+
+        val report = ListenBrainzImporter(
+            history, FakeLibrary(copies, hidden = setOf(merged)), now = { now },
+            mergedInto = { id -> if (id == merged) kept else id },
+        ).import(source = { ListenBrainzTestExports.input(export, chunk = 4096) })
+
+        assertEquals(0, report.imported)
+        assertEquals(1, report.alreadyPresent)
+        assertEquals(1, history.allEvents().size)
+    }
+
+    @Test
     fun rowsAheadOfNowBeyondTenMinutesAreRefused() = runTest {
         val nowSeconds = now / 1000
         val (report, _) = import(

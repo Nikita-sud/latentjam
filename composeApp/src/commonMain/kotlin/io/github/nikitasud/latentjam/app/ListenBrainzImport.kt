@@ -613,7 +613,7 @@ internal class ListenBrainzImporter(
         var overLimit = matched.trimmed.toInt()
         if (candidates.isNotEmpty()) {
             history.merge(imported = emptyList(), maxEvents = maxHistoryEvents) { existing, _ ->
-                val fold = fold(existing, candidates, matcher.tracks, matcher.groups, summary.minutePrecision)
+                val fold = fold(existing, candidates, matcher.tracks, matcher.groups, summary.minutePrecision, writtenAs)
                 imported = fold.added.size
                 songs = fold.songs
                 alreadyPresent = matched.duplicates.toInt() + fold.alreadyPresent
@@ -644,6 +644,8 @@ internal class ListenBrainzImporter(
         groups: IntArray,
         /** The rows' times are whole minutes (a Last.fm CSV): two of them may be up to a minute closer than they were. */
         minutePrecision: Boolean,
+        /** [mergedCopyRedirects]: a listen already stored under a merged-away copy stands beside its kept track's. */
+        writtenAs: IntArray? = null,
     ): Fold {
         val indexById = HashMap<String, Int>(tracks.size * 2)
         tracks.forEachIndexed { index, track -> indexById[track.id.value] = index }
@@ -653,7 +655,7 @@ internal class ListenBrainzImporter(
         val inAppStarts = HashMap<Int, PackedLongs>()
         val importedStarts = HashMap<Int, PackedLongs>()
         for (event in existing) {
-            val index = indexById[event.trackId.value]?.let { groups[it] } ?: continue
+            val index = indexById[event.trackId.value]?.let { groups[writtenAs?.get(it) ?: it] } ?: continue
             allStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
             if (!event.isImported) inAppStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
             else importedStarts.getOrPut(index) { PackedLongs() }.add(event.startedAtMs)
