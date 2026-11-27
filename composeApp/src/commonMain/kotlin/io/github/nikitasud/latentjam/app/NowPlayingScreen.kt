@@ -1319,8 +1319,14 @@ private fun SyncedLyricsBody(
     }
     val lines = lyrics.lines
     val timeline = remember(lines) { LyricsTimeline(lines) }
+    // The lit rows, and the first of them: what the view follows.
+    val lit by remember(timeline) {
+        derivedStateOf { timeline.litAt(shownPositionMs) }
+    }
+    // A state of its own, read inside the follower's snapshotFlow: a plain value there would be the one of the
+    // composition that started the follower, and the view would stop following.
     val activeIndex by remember(timeline) {
-        derivedStateOf { timeline.activeIndexAt(shownPositionMs) }
+        derivedStateOf { if (lit.isEmpty()) -1 else lit.first }
     }
 
     val listState = rememberLazyListState()
@@ -1389,7 +1395,7 @@ private fun SyncedLyricsBody(
             LyricsSheetHeader(track = track, dismissEnabled = dismissEnabled, onDismiss = onDismiss)
         }
         itemsIndexed(items = lines, key = { index, _ -> index }, contentType = { _, _ -> "lyric-line" }) { index, line ->
-            val active = index == activeIndex
+            val active = index in lit
             val color by animateColorAsState(
                 targetValue = if (active) {
                     MaterialTheme.colorScheme.onSurface

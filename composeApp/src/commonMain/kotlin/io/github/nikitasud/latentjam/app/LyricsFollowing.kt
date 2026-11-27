@@ -12,7 +12,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 
 /** Build once per lyrics source; position ticks only need a binary search through timed rows. */
-internal class LyricsTimeline(lines: List<LyricLine>) {
+internal class LyricsTimeline(private val lines: List<LyricLine>) {
     private val timedLines = lines.mapIndexedNotNull { index, line ->
         line.timeMs?.let { it to index }
     }.sortedBy { it.first }
@@ -27,6 +27,25 @@ internal class LyricsTimeline(lines: List<LyricLine>) {
             if (timedLines[middle].first <= cue) low = middle + 1 else high = middle
         }
         return timedLines.getOrNull(low - 1)?.second ?: -1
+    }
+
+    /**
+     * The rows lit at [positionMs]: the active line with every line of its own time, and the unstamped lines right
+     * under them. A text in two languages has each line twice, with one stamp ("[00:12.00]原文" and
+     * "[00:12.00]translation") or with the translation unstamped below: only the last row of such a group was lit
+     * and scrolled to. Empty before the first cue.
+     */
+    fun litAt(positionMs: Long): IntRange {
+        val active = activeIndexAt(positionMs)
+        val time = lines.getOrNull(active)?.timeMs ?: return IntRange.EMPTY
+        var first = active
+        while (first > 0 && lines[first - 1].timeMs == time) first--
+        var last = active
+        while (last + 1 < lines.size) {
+            val next = lines[last + 1]
+            if (next.timeMs == time || (next.timeMs == null && next.text.isNotBlank())) last++ else break
+        }
+        return first..last
     }
 }
 
