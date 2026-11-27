@@ -10,6 +10,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * One import of a video's sound at a time, in a [scope] that outlives the screen that started it.
@@ -17,8 +19,15 @@ import kotlinx.coroutines.launch
  * A long video read from a slow provider takes a while, and the listener may leave Settings meanwhile: the copy
  * goes on, and its [finished] outcome waits here until a screen shows it and [acknowledge]s it. A cancelled import
  * has no outcome: the listener asked for that and needs no message.
+ *
+ * The work runs in [context], which is where its thread is chosen: work that moved itself to another dispatcher
+ * would lose what it returns if the cancel came as it finished, and a track that was published by then would be in
+ * the library with nobody told. What the work returns is its outcome, cancelled meanwhile or not.
  */
-internal class VideoAudioImportRun(private val scope: CoroutineScope) {
+internal class VideoAudioImportRun(
+    private val scope: CoroutineScope,
+    private val context: CoroutineContext = EmptyCoroutineContext,
+) {
     private val lock = Any()
     private var job: Job? = null
     private val running = MutableStateFlow(false)
@@ -33,7 +42,7 @@ internal class VideoAudioImportRun(private val scope: CoroutineScope) {
             if (running.value) return false
             running.value = true
             outcome.value = null
-            val launched = scope.launch {
+            val launched = scope.launch(context) {
                 var result: VideoAudioImportOutcome? = null
                 try {
                     result = work()

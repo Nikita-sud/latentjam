@@ -29,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -41,7 +40,7 @@ import java.util.concurrent.TimeUnit
 internal actual val videoAudioImportAvailable: Boolean = true
 
 /** The one import of the process: it goes on while Settings is closed, so no screen can own it. */
-private val videoAudioImportRun by lazy { VideoAudioImportRun(AppGraph.appScope) }
+private val videoAudioImportRun by lazy { VideoAudioImportRun(AppGraph.appScope, Dispatchers.IO) }
 
 /**
  * The picker is the system's own, opened for one document: what the listener picks there is readable by the app for
@@ -79,15 +78,15 @@ internal actual fun rememberVideoAudioImporter(onResult: (VideoAudioImportOutcom
     }
 }
 
-private suspend fun importPickedVideo(context: Context, uri: Uri): VideoAudioImportOutcome =
-    withContext(Dispatchers.IO) {
-        val place = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStoreAudioPlace(context.contentResolver)
-        } else {
-            AppMediaFolderPlace(appMediaFolder(context)) { file -> awaitIndexed(context, file) }
-        }
-        ContentPickedVideo(context, uri).use { video -> importAudioOfVideo(video, place, context.cacheDir) }
+/** Blocks its thread for as long as the copy takes: the run that starts it puts it on one meant for that. */
+private suspend fun importPickedVideo(context: Context, uri: Uri): VideoAudioImportOutcome {
+    val place = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStoreAudioPlace(context.contentResolver)
+    } else {
+        AppMediaFolderPlace(appMediaFolder(context)) { file -> awaitIndexed(context, file) }
     }
+    return ContentPickedVideo(context, uri).use { video -> importAudioOfVideo(video, place, context.cacheDir) }
+}
 
 /** A document of another app's provider, read through the platform's own demuxer. */
 private class ContentPickedVideo(private val context: Context, private val uri: Uri) : PickedVideo, Closeable {

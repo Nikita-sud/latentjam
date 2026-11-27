@@ -6,8 +6,11 @@ package io.github.nikitasud.latentjam.app
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -84,5 +87,31 @@ class VideoAudioImportRunTest {
 
         assertFalse(run.busy.value)
         assertEquals(VideoAudioImportOutcome.FAILED, run.finished.value)
+    }
+
+    @Test
+    fun `a track published as the listener cancelled is an imported one`() = runTest {
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "import-worker") }.asCoroutineDispatcher()
+        try {
+            val run = VideoAudioImportRun(backgroundScope, worker)
+            val ranOn = CompletableDeferred<String>()
+
+            assertTrue(
+                run.start {
+                    // The tap lands while the track is being published: too late, it is in the library.
+                    run.cancel()
+                    ranOn.complete(Thread.currentThread().name)
+                    VideoAudioImportOutcome.IMPORTED
+                },
+            )
+
+            // The work runs where the run puts it, with nothing in between that could drop what it returned.
+            // (With coroutine debugging on, the thread's name carries the coroutine's after it.)
+            assertTrue(ranOn.await().startsWith("import-worker"))
+            run.busy.first { !it }
+            assertEquals(VideoAudioImportOutcome.IMPORTED, run.finished.value)
+        } finally {
+            worker.close()
+        }
     }
 }

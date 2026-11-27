@@ -277,6 +277,21 @@ class VideoAudioCopyTest {
     }
 
     @Test
+    fun `a cancel that comes as the track is published is too late`() = runTest {
+        lateinit var job: Job
+        val place = FakePlace(onPublish = { job.cancel() })
+        var outcome: VideoAudioImportOutcome? = null
+
+        job = launch(start = CoroutineStart.LAZY) { outcome = importAudioOfVideo(FakeVideo(), place, staging) }
+        job.join()
+
+        // The track is in the library, and the import says so: it is not one more thing the listener has to find.
+        assertEquals(VideoAudioImportOutcome.IMPORTED, outcome)
+        assertEquals(listOf("Evening talk.m4a"), place.published.keys.toList())
+        assertEquals(emptyList(), place.discarded)
+    }
+
+    @Test
     fun `the title artist and album of the video go into the track`() = runTest {
         val staged = TinyMp4.file()
         val video = FakeVideo(
