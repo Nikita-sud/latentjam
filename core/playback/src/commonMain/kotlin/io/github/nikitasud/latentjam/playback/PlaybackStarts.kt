@@ -57,6 +57,8 @@ internal class PlaybackStartLedger {
     /** A new queue replaced the one the listener edited. */
     fun forgetQueued() {
         queuedByHand.clear()
+        // A move announced for a row of the old queue names nothing in the new one.
+        unchosen = null
     }
 
     /**

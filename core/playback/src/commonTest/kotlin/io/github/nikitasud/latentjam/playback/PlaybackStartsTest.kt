@@ -77,6 +77,15 @@ internal class PlaybackStartsTest {
     }
 
     @Test
+    fun `a new queue forgets an unchosen move that was never made`() {
+        val ledger = PlaybackStartLedger()
+        ledger.announceUnchosen(target = b)
+        ledger.forgetQueued()
+
+        assertEquals(StartCause.USER_PICK, ledger.begin(b, observed = StartCause.USER_PICK).cause)
+    }
+
+    @Test
     fun `a return that never came true labels nothing later`() {
         val ledger = PlaybackStartLedger()
         val first = ledger.begin(a, observed = StartCause.USER_PICK)
