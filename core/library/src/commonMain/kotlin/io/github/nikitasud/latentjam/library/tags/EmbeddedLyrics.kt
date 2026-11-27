@@ -125,7 +125,9 @@ public object EmbeddedLyrics {
         var offsetMs = 0L
         class Raw(val times: List<Long>, val text: String)
         val raws = ArrayList<Raw>()
-        for (rawLine in value.lineSequence()) {
+        // A byte-order mark a tag reader left at the start of the value is no character of the first line: with it
+        // there, a first line that is a stamp or a tag was shown as text in brackets (trim() does not take it).
+        for (rawLine in value.removePrefix("\uFEFF").lineSequence()) {
             val line = rawLine.trim()
             // Only what LRC itself names is a tag. A section header of plain lyrics has the same shape ("[Chorus:
             // Rihanna]", "[Intro: Dr. Dre]"), and is a line of the lyrics.
@@ -139,8 +141,9 @@ public object EmbeddedLyrics {
             val times = ArrayList<Long>()
             var cursor = 0
             while (true) {
-                val match = TIMESTAMP.matchAt(line, cursor) ?: break
-                times += stampMs(match)
+                val hours = HOUR_STAMP.matchAt(line, cursor)
+                val match = hours ?: TIMESTAMP.matchAt(line, cursor) ?: break
+                times += if (hours != null) hourStampMs(hours) else stampMs(match)
                 cursor = match.range.last + 1
                 while (cursor < line.length && line[cursor].isWhitespace()) cursor++
             }
@@ -191,18 +194,27 @@ public object EmbeddedLyrics {
         return Lyrics(lines)
     }
 
-    private fun stampMs(match: MatchResult): Long {
-        val minutes = match.groupValues[1].toLong()
-        val seconds = match.groupValues[2].toLong()
-        val fraction = match.groupValues[3]
-        val fractionMs = when (fraction.length) {
-            0 -> 0L
-            1 -> fraction.toLong() * 100
-            2 -> fraction.toLong() * 10
-            else -> fraction.take(3).toLong()
-        }
-        return minutes * 60_000L + seconds * 1_000L + fractionMs
+    private fun hourStampMs(match: MatchResult): Long =
+        match.groupValues[1].toLong() * 3_600_000L +
+            match.groupValues[2].toLong() * 60_000L +
+            match.groupValues[3].toLong() * 1_000L +
+            fractionMs(match.groupValues[4])
+
+    private fun stampMs(match: MatchResult): Long =
+        match.groupValues[1].toLong() * 60_000L + match.groupValues[2].toLong() * 1_000L + fractionMs(match.groupValues[3])
+
+    private fun fractionMs(fraction: String): Long = when (fraction.length) {
+        0 -> 0L
+        1 -> fraction.toLong() * 100
+        2 -> fraction.toLong() * 10
+        else -> fraction.take(3).toLong()
     }
+
+    /**
+     * `[hh:mm:ss.xx]`, as tools that count hours write a long recording. Only with a decimal point or comma before the
+     * fraction: three parts joined by colons alone are minutes, seconds and hundredths ([TIMESTAMP]).
+     */
+    private val HOUR_STAMP = Regex("""\[(\d{1,2}):(\d{1,2}):(\d{1,2})[.,](\d{1,3})\]""")
 
     /**
      * `[mm:ss.xx]`, `[mm:ss]`, `[mm:ss:xx]`, and `[mm:ss,xx]` as tools set to a decimal comma write it; minutes may
