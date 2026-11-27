@@ -47,18 +47,10 @@ private val videoAudioImportRun by lazy { VideoAudioImportRun(AppGraph.appScope,
  * as long as the activity lives, with no storage permission, and nothing else on the device becomes visible to it.
  */
 @Composable
-internal actual fun rememberVideoAudioImporter(onResult: (VideoAudioImportOutcome) -> Unit): VideoAudioImporter {
+internal actual fun rememberVideoAudioImporter(): VideoAudioImporter {
     val context = LocalContext.current.applicationContext
     val run = videoAudioImportRun
-    val currentOnResult by rememberUpdatedState(onResult)
     val busy by run.busy.collectAsState()
-    val finished by run.finished.collectAsState()
-    LaunchedEffect(finished) {
-        val outcome = finished ?: return@LaunchedEffect
-        // Taken before it is told, so that a recomposition cannot tell it twice.
-        run.acknowledge()
-        currentOnResult(outcome)
-    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) run.start { importPickedVideo(context, uri) }
     }
@@ -69,12 +61,25 @@ internal actual fun rememberVideoAudioImporter(onResult: (VideoAudioImportOutcom
                 try {
                     picker.launch(arrayOf(VIDEO_MIME_TYPES))
                 } catch (_: Exception) {
-                    // No app on the device answers the system's "open a document" request.
-                    currentOnResult(VideoAudioImportOutcome.FAILED)
+                    // No app on the device answers the system's "open a document" request: an import that failed.
+                    run.start { VideoAudioImportOutcome.FAILED }
                 }
             },
             cancel = run::cancel,
         )
+    }
+}
+
+@Composable
+internal actual fun VideoAudioImportOutcomes(onOutcome: (VideoAudioImportOutcome) -> Unit) {
+    val run = videoAudioImportRun
+    val currentOnOutcome by rememberUpdatedState(onOutcome)
+    val finished by run.finished.collectAsState()
+    LaunchedEffect(finished) {
+        val outcome = finished ?: return@LaunchedEffect
+        // Taken before it is told, so that a recomposition cannot tell it twice.
+        run.acknowledge()
+        currentOnOutcome(outcome)
     }
 }
 

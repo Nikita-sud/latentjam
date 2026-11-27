@@ -34,21 +34,12 @@ internal fun videoAudioImportMessage(outcome: VideoAudioImportOutcome): StringRe
  * "Import audio from a video" in Settings → Library, on the platforms that have it.
  *
  * A tap opens the system's picker for one video. While its sound is being copied the row says so, and a tap then
- * cancels the copy. [onImported] is told when a new track is in the library's folder, so the library is read again.
+ * cancels the copy. What Settings does when the copy ends is [VideoAudioImportReports].
  */
 @Composable
-internal fun VideoAudioImportRow(
-    enabled: Boolean,
-    snackbarHostState: SnackbarHostState,
-    onImported: () -> Unit,
-) {
+internal fun VideoAudioImportRow(enabled: Boolean) {
     if (!videoAudioImportAvailable) return
-    val scope = rememberCoroutineScope()
-    val currentOnImported by rememberUpdatedState(onImported)
-    val importer = rememberVideoAudioImporter { outcome ->
-        if (outcome == VideoAudioImportOutcome.IMPORTED) currentOnImported()
-        scope.launch { snackbarHostState.showSnackbar(getString(videoAudioImportMessage(outcome))) }
-    }
+    val importer = rememberVideoAudioImporter()
     SettingsActionRow(
         title = stringResource(Res.string.video_audio_import),
         subtitle = stringResource(
@@ -58,4 +49,23 @@ internal fun VideoAudioImportRow(
         enabled = enabled || importer.busy,
         onClick = { if (importer.busy) importer.cancel() else importer.pick() },
     )
+}
+
+/**
+ * What Settings does when an import of a video's sound ends: says how, and has the library read again through
+ * [onImported] when a new track is in its folder.
+ *
+ * It belongs to Settings as a whole, not to the row: a long copy ends while the listener is on another page of
+ * Settings, or has scrolled the row away, and the message and the new track must not wait for the row to be on
+ * screen again. An import that ends while Settings is closed is told when it next opens.
+ */
+@Composable
+internal fun VideoAudioImportReports(snackbarHostState: SnackbarHostState, onImported: () -> Unit) {
+    if (!videoAudioImportAvailable) return
+    val scope = rememberCoroutineScope()
+    val currentOnImported by rememberUpdatedState(onImported)
+    VideoAudioImportOutcomes { outcome ->
+        if (outcome == VideoAudioImportOutcome.IMPORTED) currentOnImported()
+        scope.launch { snackbarHostState.showSnackbar(getString(videoAudioImportMessage(outcome))) }
+    }
 }

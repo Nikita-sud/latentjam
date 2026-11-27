@@ -10,5 +10,9 @@ import androidx.compose.runtime.Composable
 internal actual val videoAudioImportAvailable: Boolean = false
 
 @Composable
-internal actual fun rememberVideoAudioImporter(onResult: (VideoAudioImportOutcome) -> Unit): VideoAudioImporter =
+internal actual fun rememberVideoAudioImporter(): VideoAudioImporter =
     VideoAudioImporter(busy = false, pick = {}, cancel = {})
+
+@Composable
+internal actual fun VideoAudioImportOutcomes(onOutcome: (VideoAudioImportOutcome) -> Unit) {
+}

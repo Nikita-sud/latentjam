@@ -520,6 +520,7 @@ internal fun SettingsScreen(
     }
 
     PlatformBackHandler(enabled = active, onBack = ::goBack)
+    VideoAudioImportReports(snackbarHostState, onImported = onLibraryChanged)
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).browseCloud(accent)) {
         Scaffold(
@@ -624,9 +625,7 @@ internal fun SettingsScreen(
                         canImportAudio = canImportAudio,
                         permissions = permissions,
                         onRefreshLibrary = onRefreshLibrary,
-                        onLibraryChanged = onLibraryChanged,
                         onImportAudio = onImportAudio,
-                        snackbarHostState = snackbarHostState,
                         interruptedSaves = interruptedSaves,
                         onFinishInterruptedSaves = onFinishInterruptedSaves,
                         onForgetInterruptedSave = onForgetInterruptedSave,
@@ -1345,9 +1344,7 @@ private fun LibrarySettings(
     canImportAudio: Boolean,
     permissions: AppPermissions,
     onRefreshLibrary: () -> Unit,
-    onLibraryChanged: () -> Unit,
     onImportAudio: () -> Unit,
-    snackbarHostState: SnackbarHostState,
     interruptedSaves: List<InterruptedSave>,
     onFinishInterruptedSaves: () -> Unit,
     onForgetInterruptedSave: (InterruptedSave) -> Unit,
@@ -1466,11 +1463,7 @@ private fun LibrarySettings(
                         onClick = onImportAudio,
                     )
                 }
-                VideoAudioImportRow(
-                    enabled = !loading,
-                    snackbarHostState = snackbarHostState,
-                    onImported = onLibraryChanged,
-                )
+                VideoAudioImportRow(enabled = !loading)
                 SettingsRow(
                     title = stringResource(Res.string.settings_sources),
                     subtitle = stringResource(Res.string.settings_sources_body),

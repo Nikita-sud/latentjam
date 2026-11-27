@@ -104,16 +104,23 @@ private const val FORBIDDEN_NAME_CHARACTERS = "\\/:*?\"<>|"
  */
 internal expect val videoAudioImportAvailable: Boolean
 
-/** The import as a screen holds it: [pick] opens the system's picker, [cancel] stops a copy that is [busy]. */
+/** The import as the row that starts it holds it: [pick] opens the system's picker, [cancel] stops a copy that is [busy]. */
 internal class VideoAudioImporter(
     val busy: Boolean,
     val pick: () -> Unit,
     val cancel: () -> Unit,
 )
 
+/** The import of one picked video's sound, for the row that starts it. How it ends is told to [VideoAudioImportOutcomes]. */
+@androidx.compose.runtime.Composable
+internal expect fun rememberVideoAudioImporter(): VideoAudioImporter
+
 /**
- * The import of one picked video's sound. [onResult] is told how each import ended, except one the listener
- * cancelled; an import that ended while no screen was there to hear of it is reported to the next one.
+ * Tells [onOutcome] how each import ended, except one the listener cancelled.
+ *
+ * It is apart from the row that starts an import because a copy goes on after the listener has left that row: its
+ * end is heard wherever this is composed, and an import that ended while nothing composed it is told to the next
+ * that does.
  */
 @androidx.compose.runtime.Composable
-internal expect fun rememberVideoAudioImporter(onResult: (VideoAudioImportOutcome) -> Unit): VideoAudioImporter
+internal expect fun VideoAudioImportOutcomes(onOutcome: (VideoAudioImportOutcome) -> Unit)
