@@ -103,7 +103,8 @@ internal fun audioTrackToCopy(tracks: List<ContainerTrack>): VideoAudioTrack {
  * [declaredUs] long (null where it declares none).
  *
  * The platform's reader reports the end of a track and a failure of what it reads from (a provider whose download
- * broke off, a drive that was pulled) in the same way, so the declared length is what tells them apart. A whole track
+ * broke off, a drive that was pulled) in the same way, so the declared length is what tells them apart, where it is
+ * the track's own ([declaredLengthIsTheTracks]). A whole track
  * ends one frame before it, a quarter of a second at the longest frame AAC has; [COPY_END_SLACK_US] is several times
  * that, for containers that count an encoder's lead-in or round their lengths, and far below any cut worth the name.
  */
@@ -111,6 +112,28 @@ internal fun copyEndedEarly(lastSampleUs: Long, declaredUs: Long?): Boolean =
     declaredUs != null && declaredUs > 0 && declaredUs - lastSampleUs > COPY_END_SLACK_US
 
 private const val COPY_END_SLACK_US = 2_000_000L
+
+/**
+ * Whether the length the platform declares for a track of this file is that track's own, which is what
+ * [copyEndedEarly] needs: [reader] is the name the platform gives its reader of the file (null before Android 8,
+ * which names none), [head] the file's first bytes.
+ *
+ * The platform's MPEG-4 reader (`.mp4`, `.m4v`, `.mov`, `.3gp`) declares for each track what that track's own header
+ * says. Its Matroska reader declares the length of the whole file for every track: a video whose sound ends before
+ * its picture, which is an ordinary file, would be taken for a cut-short copy. So only the MPEG-4 reader is believed,
+ * and any other, one a phone's maker put in its place included, is not: such a file's sound is copied as far as it
+ * reads. Where the reader has no name, the file is MPEG-4 by its own first box.
+ */
+internal fun declaredLengthIsTheTracks(reader: String?, head: ByteArray): Boolean =
+    if (reader != null) reader == MPEG4_READER else startsAsMpeg4(head)
+
+private const val MPEG4_READER = "MPEG4Extractor"
+
+/** The boxes an MPEG-4 or QuickTime file begins with: its type in bytes 4 to 8, after the box's size. */
+private val MPEG4_FIRST_BOXES = setOf("ftyp", "moov", "mdat", "free", "skip", "wide", "pnot")
+
+private fun startsAsMpeg4(head: ByteArray): Boolean =
+    head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) in MPEG4_FIRST_BOXES
 
 /**
  * Takes the sound of [video] into [place] as one `.m4a`, without decoding it.

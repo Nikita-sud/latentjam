@@ -207,6 +207,28 @@ class VideoAudioCopyTest {
     }
 
     @Test
+    fun `only an MPEG-4 file's declared length is taken for the length of its sound`() {
+        fun head(type: String) = byteArrayOf(0, 0, 0, 32) + type.encodeToByteArray() + ByteArray(8)
+        val matroska = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()) + ByteArray(12)
+
+        // The platform says which of its readers has the file, from Android 8 on: its MPEG-4 one gives every track
+        // its own length. Its Matroska one gives every track the length of the whole file, so a video whose sound
+        // ends before its picture would look cut short there (measured on Android 17: 40 s declared, 10 s of sound).
+        assertTrue(declaredLengthIsTheTracks(reader = "MPEG4Extractor", head = head("ftyp")))
+        assertFalse(declaredLengthIsTheTracks(reader = "MatroskaExtractor", head = matroska))
+        // A reader this was not measured with is not trusted, whatever the file is.
+        assertFalse(declaredLengthIsTheTracks(reader = "VendorParser", head = head("ftyp")))
+        // Before Android 8 nothing names the reader, and the file's own first bytes have to say what it is.
+        for (type in listOf("ftyp", "moov", "mdat", "free", "skip", "wide", "pnot")) {
+            assertTrue(declaredLengthIsTheTracks(reader = null, head = head(type)), type)
+        }
+        assertFalse(declaredLengthIsTheTracks(reader = null, head = matroska))
+        assertFalse(declaredLengthIsTheTracks(reader = null, head = byteArrayOf(0x47, 0x40, 0x11, 0x10, 0, 0, 0, 0)))
+        assertFalse(declaredLengthIsTheTracks(reader = null, head = head("ftyp").copyOf(7)))
+        assertFalse(declaredLengthIsTheTracks(reader = null, head = ByteArray(0)))
+    }
+
+    @Test
     fun `the first audio track that fits is the one taken`() = runTest {
         val video = FakeVideo(mimes = listOf("video/hevc", "audio/eac3", "AUDIO/MP4A-LATM", "audio/mp4a-latm"))
 

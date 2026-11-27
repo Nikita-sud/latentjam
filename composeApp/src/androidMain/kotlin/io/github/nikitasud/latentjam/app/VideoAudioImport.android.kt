@@ -194,7 +194,11 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
             }
             if (first) throw IOException("the audio track has no samples")
             val declared = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else null
-            if (copyEndedEarly(last, declared)) throw IOException("the track ended before its declared length")
+            val reader = readerName(source)
+            val lengthIsTheTracks = declaredLengthIsTheTracks(reader, if (reader == null) firstBytes() else ByteArray(0))
+            if (lengthIsTheTracks && copyEndedEarly(last, declared)) {
+                throw IOException("the track ended before its declared length")
+            }
             muxer.stop()
         } finally {
             try {
@@ -203,6 +207,33 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
                 // A muxer that never started, or that already failed: the staged file is removed by the caller.
             }
         }
+    }
+
+    /** The platform's name for its reader of this file; null where it gives none (before Android 8). */
+    private fun readerName(source: MediaExtractor): String? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            source.metrics?.getString(MediaExtractor.MetricsConstants.FORMAT)
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The first bytes of the file, enough to tell its container; empty when they cannot be read. */
+    private fun firstBytes(): ByteArray = try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val head = ByteArray(CONTAINER_HEAD_BYTES)
+            var filled = 0
+            while (filled < head.size) {
+                val read = input.read(head, filled, head.size - filled)
+                if (read < 0) break
+                filled += read
+            }
+            head.copyOf(filled)
+        } ?: ByteArray(0)
+    } catch (_: Exception) {
+        ByteArray(0)
     }
 
     override fun close() {
@@ -291,3 +322,4 @@ private const val IMPORTED_RELATIVE_PATH = "Music/$IMPORTED_FOLDER/"
 /** An AAC frame is a few kilobytes at most; this is room to spare when the container declares no size. */
 private const val SAMPLE_BUFFER_BYTES = 256 * 1024
 private const val INDEX_WAIT_SECONDS = 30L
+private const val CONTAINER_HEAD_BYTES = 12
