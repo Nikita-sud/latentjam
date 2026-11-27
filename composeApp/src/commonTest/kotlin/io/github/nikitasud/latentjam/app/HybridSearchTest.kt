@@ -464,6 +464,50 @@ class HybridSearchTest {
     }
 
     @Test
+    fun `a name written with spaces is found typed with a hyphen or a slash`() {
+        val juicy = track("h", "Juicy", "The Notorious B.I.G.", genre = "Hip Hop")
+        val cream = track("w", "C.R.E.A.M.", "Wu Tang Clan")
+        val tnt = track("t", "T.N.T.", "AC DC")
+        val songs = listOf(juicy, cream, tnt)
+
+        assertEquals(listOf(juicy.id), hybridSearch(songs, "hip-hop", emptyList()).map { it.id })
+        assertEquals(listOf(cream.id), hybridSearch(songs, "wu-tang", emptyList()).map { it.id })
+        assertEquals(listOf(tnt.id), hybridSearch(songs, "ac/dc", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `the typographic hyphen of a tagger is a hyphen`() {
+        val cream = track("w", "C.R.E.A.M.", "Wu\u2010Tang Clan")
+        val takeOnMe = track("a", "Take On Me", "a\u2011ha")
+        val songs = listOf(cream, takeOnMe)
+
+        for (query in listOf("wu-tang", "wutang", "wu tang")) {
+            assertEquals(listOf(cream.id), hybridSearch(songs, query, emptyList()).map { it.id }, query)
+        }
+        assertEquals(listOf(takeOnMe.id), hybridSearch(songs, "a-ha", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `and typed for an ampersand or a plus finds the name`() {
+        val boxer = track("s", "The Boxer", "Simon & Garfunkel")
+        val dogDays = track("f", "Dog Days Are Over", "Florence + the Machine")
+        val bobby = track("b", "Me & Bobby McGee", "Janis Joplin")
+        val songs = listOf(boxer, dogDays, bobby)
+
+        assertEquals(listOf(boxer.id), hybridSearch(songs, "simon and garfunkel", emptyList()).map { it.id })
+        assertEquals(listOf(dogDays.id), hybridSearch(songs, "florence and the machine", emptyList()).map { it.id })
+        assertEquals(listOf(bobby.id), hybridSearch(songs, "me and bobby mcgee", emptyList()).map { it.id })
+        // Typed without the word, it is found as before.
+        assertEquals(listOf(boxer.id), hybridSearch(songs, "simon garfunkel", emptyList()).map { it.id })
+    }
+
+    @Test
+    fun `an arabic word stretched with tatweel is found by its letters`() {
+        val love = track("l", "ح\u0640\u0640ب", "X")
+        assertEquals(listOf(love.id), hybridSearch(listOf(love), "حب", emptyList()).map { it.id })
+    }
+
+    @Test
     fun `a name joined by a hyphen a slash or an underscore is found typed with a space`() {
         val antiHero = track("a", "Anti-Hero", "Taylor Swift")
         val cream = track("w", "C.R.E.A.M.", "Wu-Tang Clan")

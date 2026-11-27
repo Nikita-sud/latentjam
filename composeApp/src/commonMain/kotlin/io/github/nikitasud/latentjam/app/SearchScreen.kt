@@ -828,7 +828,8 @@ private fun hybridSearch(
         checkCancelled()
         return symbolNameMatches(index, needle).filter { yearFilter?.admits(it) != false }
     }
-    val lexical = lexicalRanking(index, normalizedNeedle, stats, nowMs, checkCancelled)
+    // A query is read both ways too: "hip-hop" typed for a tag written "Hip Hop", "ac/dc" for "AC DC".
+    val lexical = lexicalRanking(index, normalizedNeedle, spacedSearchText(needle, normalizedNeedle), stats, nowMs, checkCancelled)
     val (strong, weak) = lexical.partition { it.rank % QUALITY_SPAN <= 2 }
 
     val years = if (readYears) SearchYears.parse(needle) else null
@@ -955,14 +956,20 @@ private fun symbolNameMatches(index: SearchIndex, needle: String): List<TrackDes
 private fun lexicalRanking(
     index: SearchIndex,
     normalizedNeedle: String,
+    /** The query with its hyphens and slashes read as spaces, where that is another reading ([spacedSearchText]). */
+    spacedNeedle: String?,
     stats: Map<TrackId, TrackStats>,
     nowMs: Long,
     checkCancelled: () -> Unit,
 ): List<RankedTrack> {
     val queryTokens = searchTokens(normalizedNeedle)
+    val spacedTokens = spacedNeedle?.let(::searchTokens)
     return index.documents.mapIndexedNotNull { documentIndex, document ->
         if (documentIndex % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled()
-        document.lexicalRank(normalizedNeedle, queryTokens)?.let { rank ->
+        val joined = document.lexicalRank(normalizedNeedle, queryTokens)
+        val spaced = if (spacedNeedle != null && spacedTokens != null) document.lexicalRank(spacedNeedle, spacedTokens) else null
+        // The better of the two readings.
+        (if (joined != null && spaced != null) minOf(joined, spaced) else joined ?: spaced)?.let { rank ->
             val stat = stats[document.track.id]
             RankedTrack(
                 track = document.track,
@@ -1112,12 +1119,17 @@ private fun fieldQuality(
  * name found nothing.
  */
 private fun spacedSearchText(value: String?, normalized: String?): String? {
-    if (value == null || normalized == null || value.none { it in SEARCH_JOINERS }) return null
-    val spaced = normalizeSearchText(value.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
+    if (value == null || normalized == null) return null
+    if (value.none { it in SEARCH_JOINERS || it == '&' } && SPACED_PLUS !in value) return null
+    // "&" and a "+" that stands between two words are said "and", and typed so: "simon and garfunkel",
+    // "florence and the machine". The fold deletes both signs, so the word found nothing.
+    val spoken = value.replace(SPACED_PLUS, " and ").replace("&", " and ")
+    val spaced = normalizeSearchText(spoken.map { if (it in SEARCH_JOINERS) ' ' else it }.joinToString(""))
     return spaced.takeIf { it.isNotEmpty() && it != normalized }
 }
 
-private const val SEARCH_JOINERS = "-/_"
+private const val SEARCH_JOINERS = "-/_\u2010\u2011"
+private const val SPACED_PLUS = " + "
 
 // Fold first (NFD diacritic strip + Cyrillic→Latin transliteration, applied symmetrically to the
 // index and the query), then collapse the folded text to single-spaced alphanumeric tokens. The
