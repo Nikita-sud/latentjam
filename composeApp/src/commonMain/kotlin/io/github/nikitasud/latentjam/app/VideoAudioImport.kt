@@ -29,6 +29,14 @@ internal enum class VideoAudioImportOutcome {
 /** Longest name, without its extension, a track made from a video gets. */
 internal const val VIDEO_AUDIO_NAME_LENGTH: Int = 100
 
+/**
+ * And the most bytes of UTF-8 that name may take. A file name holds 255 bytes on the file systems of a phone, whatever
+ * the script: of those the extension takes 4, a number for a taken name (" (100)") 6, and what MediaStore puts
+ * before the name of a file still being written 20. 200 leaves room beside that, and is the whole
+ * [VIDEO_AUDIO_NAME_LENGTH] for every script of one or two bytes a character.
+ */
+internal const val VIDEO_AUDIO_NAME_BYTES: Int = 200
+
 private const val VIDEO_AUDIO_FALLBACK_NAME = "Video"
 private const val VIDEO_AUDIO_EXTENSION = ".m4a"
 private const val MAX_EXTENSION_LENGTH = 5
@@ -48,8 +56,8 @@ internal fun isVideoFileName(fileName: String?): Boolean {
  *
  * The name comes from another app's provider, so nothing is assumed of it: a path keeps its last part, characters a
  * file name cannot hold become `_`, dots and spaces at either end go (a leading dot would hide the file from the
- * media scanner), and what is left is cut to [VIDEO_AUDIO_NAME_LENGTH] characters. A name with nothing left is
- * "Video".
+ * media scanner), and what is left is cut to [VIDEO_AUDIO_NAME_LENGTH] characters and [VIDEO_AUDIO_NAME_BYTES]
+ * bytes. A name with nothing left is "Video".
  */
 internal fun audioFileNameOfVideo(videoName: String?): String {
     val last = videoName.orEmpty().substringAfterLast('/')
@@ -63,8 +71,28 @@ internal fun audioFileNameOfVideo(videoName: String?): String {
     }.trim { it == '.' || it.isWhitespace() }
     var cut = clean.take(VIDEO_AUDIO_NAME_LENGTH)
     if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut = cut.dropLast(1)
-    cut = cut.trimEnd { it == '.' || it.isWhitespace() }
+    cut = cut.substring(0, lengthWithinUtf8Bytes(cut, VIDEO_AUDIO_NAME_BYTES)).trimEnd { it == '.' || it.isWhitespace() }
     return cut.ifEmpty { VIDEO_AUDIO_FALLBACK_NAME } + VIDEO_AUDIO_EXTENSION
+}
+
+/** How much of [text], in whole characters from its start, takes no more than [limit] bytes as UTF-8. */
+private fun lengthWithinUtf8Bytes(text: String, limit: Int): Int {
+    var bytes = 0
+    var index = 0
+    while (index < text.length) {
+        val char = text[index]
+        val pair = char.isHighSurrogate() && index + 1 < text.length && text[index + 1].isLowSurrogate()
+        val size = when {
+            pair -> 4
+            char.code < 0x80 -> 1
+            char.code < 0x800 -> 2
+            else -> 3
+        }
+        if (bytes + size > limit) break
+        bytes += size
+        index += if (pair) 2 else 1
+    }
+    return index
 }
 
 /** What FAT, and with it Android's shared storage, refuses in a file name. */

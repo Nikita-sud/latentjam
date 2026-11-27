@@ -106,6 +106,18 @@ class AppMediaFolderPlaceTest {
     }
 
     @Test
+    fun `a name as long as a file name may be is written under it`() {
+        // 251 bytes of the 255 a name may have: the unfinished file must not need more than the track itself.
+        val name = "x".repeat(247) + ".m4a"
+
+        val pending = place.begin(name)
+        write(pending, byteArrayOf(1, 2, 3))
+        pending.publish()
+
+        assertEquals(listOf(name), names())
+    }
+
+    @Test
     fun `a folder that cannot be made takes no track`() {
         val blocked = File(root, "a-file").apply { writeBytes(byteArrayOf(1)) }
 

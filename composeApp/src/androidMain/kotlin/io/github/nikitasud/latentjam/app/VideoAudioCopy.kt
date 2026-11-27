@@ -238,7 +238,8 @@ internal class AppMediaFolderPlace(
         }
         // One import runs at a time, so an unfinished track that is here now is of one the process did not survive.
         directory.listFiles { file -> file.name.endsWith(PARTIAL_SUFFIX) }?.forEach { it.delete() }
-        val partial = File(directory, "$fileName.${java.util.UUID.randomUUID()}$PARTIAL_SUFFIX")
+        // Not named after the track: a name as long as a file name may be would leave no room for the suffix.
+        val partial = File(directory, "${java.util.UUID.randomUUID()}$PARTIAL_SUFFIX")
         return object : PendingAudio {
             override fun output(): OutputStream = java.io.FileOutputStream(partial)
 

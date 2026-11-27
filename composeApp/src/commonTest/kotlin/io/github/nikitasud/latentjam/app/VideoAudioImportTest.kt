@@ -64,6 +64,19 @@ class VideoAudioImportTest {
     }
 
     @Test
+    fun `a long name in a script of many bytes a character still fits a file name`() {
+        // A file name is limited in bytes, not characters, and these scripts take three for each.
+        for (character in listOf("語", "한", "क", "ก")) {
+            val stem = audioFileNameOfVideo(character.repeat(100) + ".mp4").removeSuffix(".m4a")
+            assertEquals(character.repeat(VIDEO_AUDIO_NAME_BYTES / 3), stem)
+            assertTrue(stem.encodeToByteArray().size <= VIDEO_AUDIO_NAME_BYTES)
+        }
+        // Four bytes each, two UTF-16 units each: the cut keeps whole characters.
+        val notes = audioFileNameOfVideo("\uD83C\uDFB5".repeat(80) + ".mp4").removeSuffix(".m4a")
+        assertEquals("\uD83C\uDFB5".repeat(VIDEO_AUDIO_NAME_BYTES / 4), notes)
+    }
+
+    @Test
     fun `only files named as videos are taken for their sound`() {
         assertTrue(isVideoFileName("talk.mp4"))
         assertTrue(isVideoFileName("TALK.MOV"))
