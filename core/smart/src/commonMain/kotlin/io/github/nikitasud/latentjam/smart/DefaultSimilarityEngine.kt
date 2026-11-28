@@ -96,6 +96,8 @@ internal class DefaultSimilarityEngine(
     private val scratchRows: RowStoreFactory = RowStoreFactory.Heap,
     /** Where the [SmartEngineConfig.backgroundHub] pass computes, so its products never hold [dispatcher]. */
     private val hubDispatcher: CoroutineDispatcher = dispatcher,
+    /** STAND ONLY, with [SmartEngineConfig.engineB]: artist-free text vectors for the semantic z's text half. */
+    private val semanticText: Map<TrackId, FloatArray>? = null,
 ) : SimilarityEngine {
 
     private val mutex = Mutex()
@@ -1791,11 +1793,15 @@ internal class DefaultSimilarityEngine(
             language = language,
             artistLanguage = facts?.language,
             artistDecade = facts?.decade,
+            includeArtist = !config.engineB,
         )
     }
 
     /** The string itself: a vector is current exactly when it encodes what the track would encode now. */
-    private fun TrackDescriptor.textVectorIdentity(): String = vectorIdentity(TEXT_IDENTITY_VERSION, textString())
+    private fun TrackDescriptor.textVectorIdentity(): String = vectorIdentity(
+        if (config.engineB) "${TEXT_IDENTITY_VERSION}-b" else TEXT_IDENTITY_VERSION,
+        textString(),
+    )
 
     /** Container roots older builds' absolute URLs were in ([rememberLegacyContainerRoots]); the current one is always tried. */
     private val legacyContainerRoots = LinkedHashSet<String>()
@@ -2318,6 +2324,7 @@ internal class DefaultSimilarityEngine(
         id = id,
         audioRow = audio,
         textRow = text,
+        semTextRow = if (config.engineB) semanticText?.get(id)?.let(::ArrayVectorRow) else null,
         energy = energy ?: Float.NaN,
         meta = TrackMeta(
             title, artist, rankingAlbum, genre, year, durationMs,

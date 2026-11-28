@@ -274,15 +274,16 @@ object AppGraph {
                                 themeBonus = SMART_THEME_BONUS,
                                 // c095: no learned correction — the queue theme replaces it.
                                 judgedCorrection = SMART_JUDGED_CORRECTION,
-                                // SMART v2 validated improvements (Track 1 + Track 4 + Apache-2.0 MoodClashHead):
-                                // engineB theme unit + no energy double-count, MiniLM text retrieval alongside
-                                // descriptors, completed-anchored session steering, energy/genre sequencing, and
-                                // 8-axis mood clash hinge (< -0.5 SD) trained on Apache-2.0 Qwen2-Audio clean FMA.
+                                // SMART v2 verified improvements (blind A/B + FMA guard):
+                                // engineB theme unit + no energy double-count + artist-free semantic text,
+                                // completed-anchored session steering, and 8-axis mood clash hinge (< -0.5 SD)
+                                // trained on Apache-2.0 Qwen2-Audio clean FMA.
+                                // (textPoolChannel & sequencerEnergy/Genre stay off after failing blind A/B.)
                                 engineB = true,
-                                textPoolChannel = true,
+                                textPoolChannel = false,
                                 sessionSteering = 0.8f,
-                                sequencerEnergyWeight = 1.0f,
-                                sequencerGenreWeight = 0.5f,
+                                sequencerEnergyWeight = 0f,
+                                sequencerGenreWeight = 0f,
                                 moodClashWeight = 1.5f,
                             )
                         }

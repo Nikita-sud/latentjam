@@ -572,6 +572,10 @@ class SmartStandRunner {
             store(versioned(files, "smart_energy", "semantic-energy-v1-$AUDIO_MODEL_VERSION").name), knowledge,
             // LJ_STAND_FP32=1: the float32 audio index of builds before the half vectors (the fp16 comparison).
             half = System.getenv("LJ_STAND_FP32") != "1",
+            semanticText = System.getenv("LJ_STAND_ENGINE_B_TEXT")?.takeIf { config.engineB && it.isNotBlank() }?.let { rawPath ->
+                val f = File(rawPath).let { if (it.isDirectory) File(it, dir.name + ".bin") else it }
+                readIndexSnapshotFile(f, "student-s256x3m-emb4-int8-trusted-v1")?.entries
+            },
         )
         engine.initialize().getOrThrow()
         engine.synchronizeLibrary(library = library, pruneMissing = false)
