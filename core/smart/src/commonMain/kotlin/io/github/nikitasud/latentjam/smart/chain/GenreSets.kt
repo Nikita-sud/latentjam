@@ -41,7 +41,7 @@ internal object GenreSets {
 
     private val WORDS: Map<String, Set<String>> = buildMap {
         fun put(families: Set<String>, vararg words: String) = words.forEach { put(it, families) }
-        put(f("rock"), "rock", "grunge", "krautrock", "shoegaze", "garage", "alternative", "psychedelic", "stoner", "britrock")
+        put(f("rock"), "rock", "grunge", "krautrock", "shoegaze", "garage", "alternative", "indie", "psychedelic", "stoner", "britrock")
         put(f("metal", "rock"), "metal", "metalcore", "deathcore", "doom", "sludge", "thrash", "djent")
         put(f("punk", "rock"), "punk", "hardcore", "emo", "screamo", "grindcore", "oi")
         put(f("pop"), "pop", "europop", "kpop", "jpop", "cpop", "schlager")
@@ -73,7 +73,7 @@ internal object GenreSets {
         put(f("spoken"), "spoken", "poetry", "comedy", "audiobook", "podcast")
         put(f("industrial"), "industrial")
         put(f("hiphop"), "nerdcore", "horrorcore")
-        put(f("electronic"), "speedcore", "gabber", "breakcore")
+        put(f("electronic"), "speedcore", "gabber")
         put(f("electronic", "experimental"), "electroacoustic")
         put(f("electronic"), "bigbeat")
         put(f("easylistening"), "lounge", "exotica")

@@ -123,6 +123,12 @@ weights fitted on the clean A0 track vectors of licence-filtered FMA tracks,
 offered under Apache-2.0 like the encoder. SMART uses the head to keep an
 instrumental soundtrack or classical queue instrumental.
 
+MoodClashHead (core/smart MoodClashHead.kt, embedded Apache-2.0 weights) is an
+8-axis mood/character linear head (valence, darkness, intensity, playful,
+vocal, acoustic, groove, cinematic) fitted on clean A0 track vectors of
+licence-filtered FMA tracks (CC BY, CC0 or public domain only) with zero-shot
+labels from Qwen/Qwen2-Audio-7B-Instruct (Apache-2.0). Offered under Apache-2.0.
+
 smart_ranker.json holds the weights of a linear ranker LatentJam fitted on
 the same ListenBrainz listens (CC0) to order SMART's candidate tracks; no
 listener's library went into it.

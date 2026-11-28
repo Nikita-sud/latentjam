@@ -1251,15 +1251,25 @@ internal class DefaultSimilarityEngine(
                     // Artist variety Off (no run penalty) means no per-queue artist cap either.
                     artistQueueCap = runPenalty > 0f,
                     queueClasses = config.queueClassPenalty.takeIf { it > 0f }?.let(::QueueClasses),
-                    theme = config.themeWeights?.let { ThemePool(it.toFloatArray(), config.themeSlots, config.themeBonus) },
+                    theme = config.themeWeights?.let {
+                        val base = ThemePool(it.toFloatArray(), config.themeSlots, config.themeBonus)
+                        if (config.engineB) base.withoutEnergyGap() else base
+                    },
                     themeDump = SmartTraceHook.themeSink?.let { sink -> { reference: Int, features: FloatArray -> sink(SmartTraceHook.themeLine(snapshot, reference, features)) } },
                     companionPoints = Rerank.COMPANION_POINTS,
                     personal = personal?.let { PersonalTerm(snapshot, it) },
+                    engineB = config.engineB,
+                    textPoolChannel = config.textPoolChannel,
+                    sessionSteering = config.sessionSteering,
+                    moodClashWeight = config.moodClashWeight,
                 )
             } else {
                 ChainTuning(
                     continueAfterExhaustion = config.continueAfterExhaustion,
                     personal = personal?.let { PersonalTerm(snapshot, it) },
+                    textPoolChannel = config.textPoolChannel,
+                    sessionSteering = config.sessionSteering,
+                    moodClashWeight = config.moodClashWeight,
                 )
             }
             val planner = SmartChain(
@@ -1295,12 +1305,18 @@ internal class DefaultSimilarityEngine(
             // continued walk is bridged from the queue's last track, which plays right before it.
             val continuedFrom = if (continued != null) snapshot.rowOf(seed.id).takeIf { it >= 0 } else null
             val rows = if (companionGroups.isEmpty()) {
-                JourneySequencer.order(snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty)
+                JourneySequencer.order(
+                    snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
+                    energyWeight = config.sequencerEnergyWeight,
+                    genreWeight = config.sequencerGenreWeight,
+                )
             } else if (judged) {
                 JourneySequencer.order(
                     snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
                     companions = CompanionMembership.build(snapshot.tracks.map { it.id }, companionGroups),
                     togetherCost = Rerank.COMPANION_POINTS.together,
+                    energyWeight = config.sequencerEnergyWeight,
+                    genreWeight = config.sequencerGenreWeight,
                 )
             } else {
                 chain.rows

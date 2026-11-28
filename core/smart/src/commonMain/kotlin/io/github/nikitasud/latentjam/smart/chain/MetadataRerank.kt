@@ -22,6 +22,8 @@ internal object MetadataRerank {
     const val CROSS_LANGUAGE_PENALTY = 0.75f
     const val SAME_ALBUM_PENALTY = 0.15f
     const val ERA_DECADE_PENALTY = 0.04f
+    /** Floor on the era multiplier so multi-century gaps (classical vs. modern, or bad tags) never go negative. */
+    const val ERA_MULTIPLIER_FLOOR = 0.50f
 
     /**
      * A listener who explicitly starts from one track expects the beginning of the queue to sound
@@ -145,7 +147,7 @@ internal object MetadataRerank {
         val anchorYear = anchor.eraYear
         val candidateYear = candidate.eraYear
         if (anchorYear != null && candidateYear != null) {
-            multiplier *= 1f - ERA_DECADE_PENALTY * abs(anchorYear - candidateYear) / 10f
+            multiplier *= (1f - ERA_DECADE_PENALTY * abs(anchorYear - candidateYear) / 10f).coerceAtLeast(ERA_MULTIPLIER_FLOOR)
         }
         return multiplier
     }

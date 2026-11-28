@@ -69,11 +69,13 @@ public interface TextEncoder {
             language: String? = null,
             artistLanguage: String? = null,
             artistDecade: Int? = null,
+            /** False (engine B's semantic text): the same string without the artist field. */
+            includeArtist: Boolean = true,
         ): String {
             val knownYear = originalYear?.takeIf { it > 0 } ?: year?.takeIf { it > 0 }
             return listOfNotNull(
                 genre?.takeIf { it.isNotBlank() },
-                artist?.takeIf { it.isNotBlank() },
+                artist?.takeIf { includeArtist && it.isNotBlank() },
                 knownYear?.toString(),
                 TextLanguage.word(language, title, artist, artistLanguage),
                 artistDecade?.takeIf { knownYear == null }?.let { "${it}s" },

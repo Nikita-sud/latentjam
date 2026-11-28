@@ -86,4 +86,16 @@ public data class SmartEngineConfig(
      * app no longer calls (a snapshot at every launch cost memory for listeners who never press SMART).
      */
     public val backgroundHub: Boolean = false,
+    /** Engine B: fixed theme unit (2.4), no theme energy double-count, artist-free semantic text when available. */
+    public val engineB: Boolean = false,
+    /** SMART v2: allow MiniLM text retrieval alongside artist descriptors in the candidate pool. */
+    public val textPoolChannel: Boolean = false,
+    /** SMART v2: real-time in-session skip/completion steering weight in centered audio space (0 = off). */
+    public val sessionSteering: Float = 0f,
+    /** SMART v2: energy continuity weight in JourneySequencer 2-opt cost (0 = legacy audio+descriptor only). */
+    public val sequencerEnergyWeight: Float = 0f,
+    /** SMART v2: genre-family continuity weight in JourneySequencer 2-opt cost (0 = off). */
+    public val sequencerGenreWeight: Float = 0f,
+    /** SMART v2: Apache-2.0 8-axis mood clash-hinge weight in hop scoring (0 = off). */
+    public val moodClashWeight: Float = 0f,
 )

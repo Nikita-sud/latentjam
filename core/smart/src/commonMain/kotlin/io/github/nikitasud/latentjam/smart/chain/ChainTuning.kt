@@ -117,6 +117,23 @@ internal data class ChainTuning(
      * tie-breaker within δ of the core's best. Null keeps the old chain: recency as a multiplier inside the score.
      */
     val personal: PersonalTerm? = null,
+    /** Engine B: theme on a fixed scale, artist-free semantic text when snapshot carries it. */
+    val engineB: Boolean = false,
+    /**
+     * Allow MiniLM text retrieval alongside artist descriptors in the pool (filling the unused state channel turn
+     * when no predictor runtime is loaded). Even when false, seeds without a descriptor now correctly use text retrieval.
+     */
+    val textPoolChannel: Boolean = false,
+    /**
+     * Real-time in-session skip/completion steering weight in centered audio space (Rocchio-style query shift away
+     * from skipped session tracks and gently toward completed ones). 0 is off (legacy static seed ranking).
+     */
+    val sessionSteering: Float = 0f,
+    /**
+     * Apache-2.0 8-axis mood clash-hinge weight in hop scoring (`MoodClashHead`, Qwen2-Audio on clean FMA).
+     * Penalizes only genuine mood clashes (< -0.5 SD vs reference mood profile). 0 is off.
+     */
+    val moodClashWeight: Float = 0f,
 )
 
 /**
