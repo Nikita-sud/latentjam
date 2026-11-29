@@ -102,11 +102,13 @@ LyricMoodHead (core/smart LyricMoodHead.kt):
 A compact 3-axis lyric mood linear head (valence, sad/melancholic,
 party/dance; 3 x 391 weights plus 3 intercepts = 1,176 floats) combining the
 shipped 384-dimensional TextEncoder document embedding with 7 bilingual EN+RU
-emotion stem-density features. Fitted offline to DeepSeek-V4.1-Flash
-track-level mood tags over the private evaluation library without bundling any
-third-party lyrics or external sentiment datasets. At runtime all inference
-executes locally over the listener's own lyrics and persists only 3 floats
-per track. Offered under Apache-2.0 by LatentJam.
+emotion stem-density features. Fitted deterministically via
+tools/research/train_lyric_mood_head.py strictly on permissively licensed
+public emotion passages constructed from google-research-datasets/go_emotions
+(Apache-2.0) and seara/ru_go_emotions (MIT), with zero copyrighted song
+lyrics, zero listening history, and zero proprietary LLM API labels. At
+runtime all inference executes locally over the listener's own lyrics and
+persists only 3 floats per track. Offered under Apache-2.0 by LatentJam.
 
 Artist knowledge, adapter, entity index, and text encoder
 ---------------------------------------------------------

@@ -284,7 +284,7 @@ object AppGraph {
                                 sequencerEnergyWeight = 0f,
                                 sequencerGenreWeight = 0f,
                                 moodClashWeight = 1.5f,
-                                lyricMoodWeight = 0.20f,
+                                lyricMoodWeight = 0.15f,
                             )
                         }
                         // SMART's personal evidence, one cache for SMART and the Statistics page's strong links.
