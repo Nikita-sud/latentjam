@@ -19,6 +19,8 @@ internal object MoodClashHead {
     const val INPUT_DIM: Int = 960
     const val AXES: Int = 8
     const val CLASH_THRESHOLD_Z: Float = -0.5f
+    private const val AFFECT_DEADBAND: Float = 0.80f
+    private const val AFFECT_CLASH_WEIGHT: Float = 0.35f
 
     private const val MU_Y_B64 = "Vyf9PgJjAT8zlAA/eSQAP+3F/T7f6f4+CFn9Ph7d/D4="
     private const val MU_X_B64 = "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"
@@ -34,7 +36,7 @@ internal object MoodClashHead {
     )
 
     @OptIn(ExperimentalEncodingApi::class)
-    private fun decodeFloats(b64: String, count: Int): FloatArray {
+    internal fun decodeFloats(b64: String, count: Int): FloatArray {
         val bytes = Base64.decode(b64)
         require(bytes.size == count * 4)
         return FloatArray(count) { i ->
@@ -127,9 +129,15 @@ internal object MoodClashHead {
         if (sd <= 1e-6f) return out
         for (i in 0 until n) {
             if (i == referenceRow) continue
+            val b = i * AXES
             val z = (sim[i] - mean) / sd
             val h = z - CLASH_THRESHOLD_Z
-            if (h < 0f) out[i] = h
+            var total = if (h < 0f) h else 0f
+            val valenceOver = kotlin.math.abs(profiles[b] - profiles[refBase]) - AFFECT_DEADBAND
+            if (valenceOver > 0f) total -= AFFECT_CLASH_WEIGHT * valenceOver
+            val intensityOver = kotlin.math.abs(profiles[b + 2] - profiles[refBase + 2]) - AFFECT_DEADBAND
+            if (intensityOver > 0f) total -= 0.5f * AFFECT_CLASH_WEIGHT * intensityOver
+            if (total < 0f) out[i] = total
         }
         return out
     }

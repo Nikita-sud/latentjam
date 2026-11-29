@@ -259,20 +259,40 @@ internal object AverageLinkageClustering {
         require(distanceCut.isFinite() && distanceCut in 0.0..2.0)
         for (index in 0 until n * dim) require(rows[index].isFinite())
         if (n == 0) return IntArray(0)
-        val norms = DoubleArray(n) { row ->
-            directionNorm(rows, row, dim).also {
-                require(it > MIN_DIRECTION_NORM) { "A zero row has no direction" }
-            }
+        val invNorms = DoubleArray(n) { row ->
+            val norm = directionNorm(rows, row, dim)
+            require(norm > MIN_DIRECTION_NORM) { "A zero row has no direction" }
+            1.0 / norm
         }
         val distances = Distances(n)
+        val distValues = distances.values
+        val distOffsets = distances.offsets
+        val dim4 = dim and -4
         for (i in 1 until n) {
             checkActive(isActive)
             val bi = i * dim
+            val invI = invNorms[i]
+            val outBase = distOffsets[i]
             for (j in 0 until i) {
-                var dot = 0.0
                 val bj = j * dim
-                for (d in 0 until dim) dot += rows[bi + d].toDouble() * rows[bj + d]
-                distances[i, j] = (1.0 - dot / (norms[i] * norms[j])).coerceIn(0.0, 2.0)
+                var s0 = 0.0
+                var s1 = 0.0
+                var s2 = 0.0
+                var s3 = 0.0
+                var d = 0
+                while (d < dim4) {
+                    s0 += rows[bi + d].toDouble() * rows[bj + d]
+                    s1 += rows[bi + d + 1].toDouble() * rows[bj + d + 1]
+                    s2 += rows[bi + d + 2].toDouble() * rows[bj + d + 2]
+                    s3 += rows[bi + d + 3].toDouble() * rows[bj + d + 3]
+                    d += 4
+                }
+                var dot = (s0 + s1) + (s2 + s3)
+                while (d < dim) {
+                    dot += rows[bi + d].toDouble() * rows[bj + d]
+                    d++
+                }
+                distValues[outBase + j] = (1.0 - dot * (invI * invNorms[j])).coerceIn(0.0, 2.0)
             }
         }
         return link(distances, IntArray(n) { 1 }, n, distanceCut, isActive)
@@ -295,6 +315,8 @@ internal object AverageLinkageClustering {
             while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }
             return r
         }
+        val offsets = distances.offsets
+        val values = distances.values
         val chain = IntArray(n)
         var length = 0
         repeat(n - 1) {
@@ -309,9 +331,15 @@ internal object AverageLinkageClustering {
                 // can grow the chain indefinitely. Input order breaks all remaining ties.
                 b = if (length > 1) chain[length - 2] else -1
                 separation = if (b >= 0) distances[a, b] else Double.POSITIVE_INFINITY
-                for (j in 0 until n) {
-                    if (j == a || sizes[j] == 0) continue
-                    val d = distances[a, j]
+                val aOff = offsets[a]
+                for (j in 0 until a) {
+                    if (sizes[j] == 0) continue
+                    val d = values[aOff + j]
+                    if (d < separation) { separation = d; b = j }
+                }
+                for (j in a + 1 until n) {
+                    if (sizes[j] == 0) continue
+                    val d = values[offsets[j] + a]
                     if (d < separation) { separation = d; b = j }
                 }
                 if (length > 1 && b == chain[length - 2]) break
@@ -328,12 +356,24 @@ internal object AverageLinkageClustering {
                 val right = root(drop)
                 parent[maxOf(left, right)] = minOf(left, right)
             }
-            for (j in 0 until n) {
-                if (sizes[j] == 0 || j == keep || j == drop) continue
-                distances[keep, j] =
-                    (keepSize * distances[keep, j] + dropSize * distances[drop, j]) / (keepSize + dropSize)
+            val totalSize = keepSize + dropSize
+            val keepOff = offsets[keep]
+            val dropOff = offsets[drop]
+            for (j in 0 until keep) {
+                if (sizes[j] == 0) continue
+                values[keepOff + j] = (keepSize * values[keepOff + j] + dropSize * values[dropOff + j]) / totalSize
             }
-            sizes[keep] += dropSize
+            for (j in keep + 1 until drop) {
+                if (sizes[j] == 0) continue
+                val jOff = offsets[j]
+                values[jOff + keep] = (keepSize * values[jOff + keep] + dropSize * values[dropOff + j]) / totalSize
+            }
+            for (j in drop + 1 until n) {
+                if (sizes[j] == 0) continue
+                val jOff = offsets[j]
+                values[jOff + keep] = (keepSize * values[jOff + keep] + dropSize * values[jOff + drop]) / totalSize
+            }
+            sizes[keep] = totalSize
             sizes[drop] = 0
             // Do not stop at the first merge above the cut: another part of the chain can still
             // contain a tighter group. Average linkage has no inversions within a subtree.
@@ -356,8 +396,8 @@ internal object AverageLinkageClustering {
     }
 
     private class Distances(n: Int) {
-        private val offsets = IntArray(n) { it * (it - 1) / 2 }
-        private val values = DoubleArray(n * (n - 1) / 2)
+        val offsets = IntArray(n) { it * (it - 1) / 2 }
+        val values = DoubleArray(n * (n - 1) / 2)
         operator fun get(a: Int, b: Int): Double =
             values[if (a > b) offsets[a] + b else offsets[b] + a]
         operator fun set(a: Int, b: Int, value: Double) {

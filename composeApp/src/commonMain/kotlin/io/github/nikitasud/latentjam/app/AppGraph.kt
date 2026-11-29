@@ -285,6 +285,7 @@ object AppGraph {
                                 sequencerEnergyWeight = 0f,
                                 sequencerGenreWeight = 0f,
                                 moodClashWeight = 1.5f,
+                                lyricMoodWeight = 0.20f,
                             )
                         }
                         // SMART's personal evidence, one cache for SMART and the Statistics page's strong links.
@@ -1021,6 +1022,19 @@ object AppGraph {
                     throw cancelled
                 } catch (failure: Exception) {
                     println("SMART: energy pass failed (${failure::class.simpleName})")
+                }
+                try {
+                    val readLyrics = createLyricsReader(koin, reportReadFailures = false)
+                    stageMetadataInChunks(
+                        tracks = tracks,
+                        stage = { chunk -> engine.stageLyricMoods(chunk) { track -> readLyrics(track)?.text } },
+                        checkpoint = engine::persistPendingAnalysis,
+                        pause = { delay(AUTOMATIC_INDEX_YIELD_MS) },
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    println("SMART: lyric mood pass failed (${failure::class.simpleName})")
                 }
                 // Audits 04 #2 / 05 #5: the audio tagger's output for every indexed track, once (no plan-time budget).
                 try {

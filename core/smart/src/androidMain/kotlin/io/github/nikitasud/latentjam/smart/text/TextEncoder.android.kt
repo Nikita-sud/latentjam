@@ -58,8 +58,17 @@ internal class OnnxTextEncoder(
 
     override fun encode(metadata: String): FloatArray? {
         if (metadata.isBlank()) return null
-        val activeSession = session ?: return null
         val ids = (tokenizer ?: return null).encode(metadata)
+        return encodeIds(ids)
+    }
+
+    override fun encodeDocument(text: String, maxChunks: Int): FloatArray? {
+        val tok = tokenizer ?: return null
+        return encodeDocumentChunks(text, tok, maxChunks, ::encodeIds)
+    }
+
+    private fun encodeIds(ids: IntArray): FloatArray? {
+        val activeSession = session ?: return null
         val environment = offlineOrtEnvironment()
         val shape = longArrayOf(1L, ids.size.toLong())
 
@@ -137,9 +146,6 @@ public actual fun smartTextEncoderModule(): Module = module {
         ArtistKnowledge(
             get(),
             loadPack = { context.assets.assetBytes(ARTIST_KNOWLEDGE_ASSET) },
-            loadAdapter = {
-                runCatching { context.assets.open(ARTIST_ADAPTER_ASSET).use { it.readBytes() } }.getOrNull()
-            },
         )
     }
     single {
@@ -158,4 +164,3 @@ public actual fun smartTextEncoderModule(): Module = module {
 
 internal const val MUSIC_ENTITY_ASSET = "ml/music_entities_250k.bin"
 internal const val ARTIST_KNOWLEDGE_ASSET = "ml/artist_knowledge.bin"
-internal const val ARTIST_ADAPTER_ASSET = "ml/artist_adapter.bin"

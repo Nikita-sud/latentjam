@@ -58,4 +58,12 @@ class GenresTest {
         assertEquals(emptySet<String>(), Genres.families("<unknown>"))
         assertEquals(emptySet<String>(), Genres.nameFamilies("<unknown>"))
     }
+
+    @Test
+    fun `ost and video game tags map to soundtrack without token collisions`() {
+        assertEquals("soundtrack", Genres.normalize("Anime OST"))
+        assertEquals("soundtrack", Genres.normalize("Video Game Music"))
+        assertEquals("ghost", Genres.normalize("Ghost"))
+        assertEquals("lost", Genres.normalize("Lost"))
+    }
 }

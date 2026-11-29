@@ -43,6 +43,35 @@ internal class BertWordPieceTokenizer(
         return pieces.toIntArray()
     }
 
+    /**
+     * Tokenizes long text into at most [maxChunks] BERT windows of up to [maxChunkTokens] ids each
+     * (including `[CLS]` and `[SEP]`). Returns empty when [text] contains no tokens.
+     */
+    fun encodeChunks(text: String, maxChunkTokens: Int = maxLen, maxChunks: Int = 6): List<IntArray> {
+        val bodyLimit = (maxChunkTokens - 2).coerceAtLeast(1)
+        val totalCap = bodyLimit * maxChunks.coerceAtLeast(1)
+        val body = ArrayList<Int>(minOf(totalCap, 256))
+        outer@ for (token in basicTokenize(text)) {
+            for (piece in wordPiece(token)) {
+                body.add(piece)
+                if (body.size >= totalCap) break@outer
+            }
+        }
+        if (body.isEmpty()) return emptyList()
+        val out = ArrayList<IntArray>((body.size + bodyLimit - 1) / bodyLimit)
+        var start = 0
+        while (start < body.size) {
+            val end = minOf(start + bodyLimit, body.size)
+            val chunk = IntArray(end - start + 2)
+            chunk[0] = clsId
+            for (i in start until end) chunk[i - start + 1] = body[i]
+            chunk[chunk.lastIndex] = sepId
+            out.add(chunk)
+            start = end
+        }
+        return out
+    }
+
     private fun basicTokenize(text: String): List<String> {
         val prepared = spaceOutCjk(cleanText(text))
         val out = ArrayList<String>()

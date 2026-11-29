@@ -96,12 +96,18 @@ internal object ChainConfig {
     const val SEM_CHAIN_PREV_BLEND = 0.5f
 
     /**
+     * Weight given to the artist-pack descriptor z-score when both descriptor and metadata text are
+     * present in [SmartChain.chainSemanticZ]; metadata text keeps `1 - SEM_DESC_WEIGHT`.
+     */
+    const val SEM_DESC_WEIGHT = 0.35f
+
+    /**
      * Audio cosine range over which a semantic bonus earns its weight: none at or below
      * [SEM_SOUND_GATE_LOW] (about a random pair of tracks), all of it from [SEM_SOUND_GATE_HIGH]
      * (about the closest tenth). See [soundBackedZ].
      */
-    const val SEM_SOUND_GATE_LOW = -0.05f
-    const val SEM_SOUND_GATE_HIGH = 0.2f
+    const val SEM_SOUND_GATE_LOW = 0.05f
+    const val SEM_SOUND_GATE_HIGH = 0.25f
 
     const val HUB_CHAIN_DAMP = 0.6f
 
@@ -343,6 +349,18 @@ internal class SmartChain(
             moodReference = reference
         }
         return moodHinge
+    }
+
+    private var lyricMoodReference = -1
+    private var lyricMoodHinge: FloatArray? = null
+
+    private fun lyricMoodClashHinge(reference: Int): FloatArray? {
+        if (tuning.lyricMoodWeight <= 0f || reference < 0) return null
+        if (reference != lyricMoodReference) {
+            lyricMoodHinge = LyricMoodHead.clashHinge(snapshot.lyricMoodProfiles, snapshot.size, reference)
+            lyricMoodReference = reference
+        }
+        return lyricMoodHinge
     }
 
     /**
@@ -629,6 +647,23 @@ internal class SmartChain(
                 seedGenreSupport = MetadataRerank.seedGenreSupport(
                     seedGenres, pool.asSequence().map { snapshot.tracks[it].meta }.asIterable(),
                 )
+                if (tuning.engineB &&
+                    seedGenreSupport in 3 until MetadataRerank.SEED_GENRE_MIN_POOL_SUPPORT &&
+                    seedGenres.isNotEmpty()
+                ) {
+                    var librarySupport = 0
+                    for (r in snapshot.tracks.indices) {
+                        if (r != seedRow && eligibleRows[r] &&
+                            snapshot.tracks[r].meta.genreFamilies.any { it in seedGenres }
+                        ) {
+                            librarySupport++
+                            if (librarySupport >= 12) {
+                                seedGenreSupport = MetadataRerank.SEED_GENRE_MIN_POOL_SUPPORT
+                                break
+                            }
+                        }
+                    }
+                }
                 zSeed = chainSemanticZ(intentRow, poolRows)
             }
             // Previous-pick-relative semantic z: recomputed each hop against the current anchor.
@@ -722,6 +757,7 @@ internal class SmartChain(
             val features = if (rerankWeights != null || trace != null) FloatArray(Rerank.FEATURES) else null
             val referenceRow = if (continueAfterExhaustion) intentRow else seedRow
             val moodClash = moodClashHinge(referenceRow)
+            val lyricMoodClash = lyricMoodClashHinge(referenceRow)
             val scored = if (trace != null) FloatArray(pool.size * PickTrace.CANDIDATE_WIDTH) else null
             var scoredSize = 0
             val bestCompanionIndexes = IntArray(seedCompanionGroups.size) { -1 }
@@ -756,6 +792,9 @@ internal class SmartChain(
                 }
                 if (moodClash != null) {
                     score += tuning.moodClashWeight * moodClash[row]
+                }
+                if (lyricMoodClash != null) {
+                    score += tuning.lyricMoodWeight * lyricMoodClash[row]
                 }
                 // Semantic gravity/blend: same shape as the audio terms, in the descriptor+text
                 // spaces and pool-normalized (see zSeed/zPrev construction). Zero when the seed or
@@ -935,6 +974,19 @@ internal class SmartChain(
                         keep?.let { it[i] += bonus }
                         hopScores[i] += bonus
                         hopTerms?.get(i)?.let { it[6] += bonus }
+                    }
+                }
+            }
+            if (tuning.engineB) {
+                for (i in pool.indices) {
+                    if (!hopScored[i]) continue
+                    val row = pool[i]
+                    val meta = snapshot.tracks[row].meta
+                    val seedRefMeta = snapshot.tracks[if (continueAfterExhaustion) intentRow else seedRow].meta
+                    val sameCompilation = MetadataRerank.sharesCompilationAlbum(anchorMeta, meta) ||
+                        MetadataRerank.sharesCompilationAlbum(seedRefMeta, meta)
+                    if (sameCompilation && (moodClash == null || moodClash[row] >= -0.5f)) {
+                        hopScores[i] += COMPILATION_ALBUM_BONUS
                     }
                 }
             }
@@ -1487,6 +1539,32 @@ internal class SmartChain(
                 pool.addAll(missingCompanions)
             }
         }
+        if (tuning.engineB) {
+            val seedMeta = snapshot.tracks[seedRow].meta
+            if (!MetadataRerank.isGenericAlbum(seedMeta.album)) {
+                val albumSiblings = snapshot.tracks.indices
+                    .asSequence()
+                    .filter { row ->
+                        row != seedRow && eligibleRows[row] && row !in excluded && row !in seen &&
+                            MetadataRerank.sharesCompilationAlbum(seedMeta, snapshot.tracks[row].meta)
+                    }
+                    .sortedByDescending { anchorScores[it] }
+                    .take(COMPILATION_POOL_SLOTS)
+                    .toList()
+                if (albumSiblings.isNotEmpty()) {
+                    val room = (PredictorRuntime.POOL_SIZE - albumSiblings.size).coerceAtLeast(0)
+                    while (pool.size > room && pool.size + albumSiblings.size > PredictorRuntime.POOL_SIZE) {
+                        pool.removeAt(pool.size - 1)
+                    }
+                    for (row in albumSiblings) {
+                        if (seen.add(row)) {
+                            provenance?.put(row, "album")
+                            pool.add(row)
+                        }
+                    }
+                }
+            }
+        }
         return pool
     }
 
@@ -1741,7 +1819,7 @@ internal class SmartChain(
         val zDesc = SemanticZ.poolZ(snapshot.centeredDescriptor, refRow, poolRows)
         val textRows = if (tuning.engineB && snapshot.semanticText != null) snapshot.semanticText else snapshot.centeredText
         val zText = SemanticZ.poolZ(textRows, refRow, poolRows)
-        return SemanticZ.combine(zDesc, zText, poolRows.size)
+        return SemanticZ.combine(zDesc, zText, poolRows.size, weightA = ChainConfig.SEM_DESC_WEIGHT)
     }
 
     /**
@@ -1787,6 +1865,8 @@ internal class SmartChain(
         const val LARGE_HALF_LIFE_DAYS = 365f
         const val MILLIS_PER_DAY = 86_400_000.0
         const val LN_2 = 0.6931471805599453
+        const val COMPILATION_POOL_SLOTS = 6
+        const val COMPILATION_ALBUM_BONUS = 1.8f
     }
 }
 

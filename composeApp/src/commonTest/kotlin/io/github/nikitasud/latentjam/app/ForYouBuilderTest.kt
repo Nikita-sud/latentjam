@@ -1164,4 +1164,74 @@ class ForYouBuilderTest {
         assertFalse(sectionCardsOnScreen(itemOffset = -500, itemSize = 600, viewportStart = 0, viewportEnd = 1700))
         assertFalse(sectionCardsOnScreen(itemOffset = 100, itemSize = 0, viewportStart = 0, viewportEnd = 1700))
     }
+
+    @Test
+    fun `hero and worth revisiting prefer consistently completed favourites over high-skip tracks`() {
+        val mixed = track("mixed", artist = "Mixed")
+        val pure = track("pure", artist = "Pure")
+        val third = track("third", artist = "Third")
+        val fourth = track("fourth", artist = "Fourth")
+        val fifth = track("fifth", artist = "Fifth")
+        val library = listOf(mixed, pure, third, fourth, fifth)
+        // `mixed` has slightly more raw completions (12 vs 10) but also 10 skips (~54% completion),
+        // whereas `pure` has 10 completions and zero skips.
+        val stats = mapOf(
+            mixed.id to stats(plays = 22, completions = 12, skips = 10, last = now - 200 * day),
+            pure.id to stats(plays = 10, completions = 10, skips = 0, last = now - 200 * day),
+            third.id to stats(plays = 8, completions = 8, skips = 0, last = now - 200 * day),
+            fourth.id to stats(plays = 6, completions = 6, skips = 0, last = now - 200 * day),
+            fifth.id to stats(plays = 5, completions = 5, skips = 0, last = now - 200 * day),
+        )
+
+        val page = ForYouBuilder.build(library, stats, emptyList(), now, localDayOf = utcDay)
+        val revisit = page.sections.first { it.kind == ForYouSectionKind.WORTH_REVISITING }
+            .cards.map { it.track.id.value }
+
+        assertEquals("pure", page.hero?.track?.id?.value)
+        assertEquals("third", revisit.first())
+        assertTrue(revisit.indexOf("fourth") < revisit.indexOf("mixed"))
+    }
+
+    @Test
+    fun `capPerArtist merges featured and case variants on For You track rows`() {
+        val tracks = listOf(
+            track("1", artist = "Eminem", added = now - 100 * day),
+            track("2", artist = "eminem", added = now - 101 * day),
+            track("3", artist = "Eminem feat. Dido", added = now - 102 * day),
+            track("4", artist = "Other", added = now - 103 * day),
+        )
+        // Pin localDayOf so freshRotationOrder starts at index 0.
+        val result = ForYouBuilder.build(
+            library = tracks,
+            stats = emptyMap(),
+            recentEvents = emptyList(),
+            nowMs = now,
+            localDayOf = { 0L },
+        )
+        val neverIds = result.sections.first { it.kind == ForYouSectionKind.NEVER_PLAYED }
+            .cards.map { it.track.id.value }
+        val heroId = result.hero?.track?.id?.value
+        val shownEminem = (listOfNotNull(heroId) + neverIds).count { it in setOf("1", "2", "3") }
+        // At most MAX_PER_ARTIST (2) Eminem slots across the never-played row (hero may take 1).
+        assertTrue(neverIds.count { it in setOf("1", "2", "3") } <= ForYouBuilder.MAX_PER_ARTIST)
+        assertTrue("4" in neverIds || heroId == "4", "expected Other track when capped: $shownEminem")
+    }
+
+    @Test
+    fun `never played prefers unheard tracks from worlds the listener loves`() {
+        val anchor = track("anchor", artist = "LovedArtist", added = now - 400 * day)
+        val lovedUnheard = (1..4).map { track("inWorld$it", artist = "WA$it", added = now - 300 * day) }
+        val unrelated = (1..30).map { track("other$it", artist = "OA$it", added = now - (100 + it) * day) }
+        val page = ForYouBuilder.build(
+            library = listOf(anchor) + lovedUnheard + unrelated,
+            stats = mapOf(anchor.id to stats(plays = 15, completions = 15, skips = 0, last = now - 200 * day)),
+            recentEvents = emptyList(),
+            nowMs = now,
+            worlds = listOf(LibraryWorld("Loved", listOf(anchor) + lovedUnheard)),
+            localDayOf = { 0L },
+        )
+        val neverIds = page.sections.first { it.kind == ForYouSectionKind.NEVER_PLAYED }
+            .cards.map { it.track.id.value }
+        assertTrue(neverIds.any { it.startsWith("inWorld") }, "expected taste-matched unheard picks: $neverIds")
+    }
 }

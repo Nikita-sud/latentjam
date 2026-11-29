@@ -250,4 +250,36 @@ class TrackClusteringTest {
         // Largest first, so the strongest region leads a row whose later slots are barely looked at.
         assertEquals(clusters.map { it.size }.sortedDescending(), clusters.map { it.size })
     }
+
+    @Test
+    fun `reviveEmptyCentroids splits the largest populated cluster at its furthest outlier`() {
+        val rowDim = 2
+        val n = 6
+        val k = 3
+        // Cluster 0 holds 4 unit vectors spanning an arc; cluster 1 holds 2; cluster 2 died.
+        val rows = floatArrayOf(
+            1f, 0f,
+            0.98f, 0.199f,
+            0.8f, 0.6f,
+            0f, 1f, // furthest from donor centroid near x-axis
+            -1f, 0f,
+            -0.98f, 0.199f,
+        )
+        val assignment = intArrayOf(0, 0, 0, 0, 1, 1)
+        val counts = intArrayOf(4, 2, 0)
+        val centroids = floatArrayOf(
+            1f, 0f,
+            -1f, 0f,
+            0f, 1f,
+        )
+        // Corrupt dead slot 2 first to prove it is overwritten with donor's outlier row 3 (0, 1).
+        centroids[4] = 0.5f
+        centroids[5] = -0.5f
+
+        TrackClustering.reviveEmptyCentroids(rows, n, rowDim, k, assignment, counts, centroids)
+
+        assertEquals(0f, centroids[4], 1e-6f)
+        assertEquals(1f, centroids[5], 1e-6f)
+        assertEquals(3, counts[0])
+    }
 }

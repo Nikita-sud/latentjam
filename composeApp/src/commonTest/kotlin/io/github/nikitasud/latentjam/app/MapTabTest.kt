@@ -926,4 +926,88 @@ class MapTabTest {
 
         assertFalse(applies)
     }
+
+    @Test
+    fun `macro label tree groups nearby regions in the same family and keeps distant pockets separate`() {
+        val rock1 = LibraryWorld(
+            name = "Rock • Hard Rock",
+            tracks = (1..20).map { TrackDescriptor(TrackId("h$it"), genre = "Hard Rock") },
+            nameSource = LibraryWorldNameSource.GENRE,
+        )
+        val rock2 = LibraryWorld(
+            name = "Rock • Pop Rock",
+            tracks = (1..12).map { TrackDescriptor(TrackId("p$it"), genre = "Pop Rock") },
+            nameSource = LibraryWorldNameSource.GENRE,
+        )
+        val farRock = LibraryWorld(
+            name = "Rock • Russian Rock",
+            tracks = (1..16).map { TrackDescriptor(TrackId("r$it"), genre = "Russian Rock") },
+            nameSource = LibraryWorldNameSource.GENRE,
+        )
+        val centroids = listOf(
+            0 to Offset(0.20f, 0.70f),
+            1 to Offset(0.32f, 0.76f),
+            2 to Offset(0.35f, 0.12f), // > 0.40 away from the lower rock group
+        )
+
+        val macros = buildMapMacroLabels(listOf(rock1, rock2, farRock), centroids)
+
+        assertEquals(1, macros.size)
+        val macro = macros.single()
+        assertEquals("Rock", macro.name)
+        assertEquals(setOf(0, 1), macro.childRegions)
+        assertEquals(0, macro.primaryRegion)
+        assertTrue(macro.splitZoom in 1.65f..2.65f)
+    }
+
+    @Test
+    fun `zoom swaps general macro labels out as fine child labels become visible`() {
+        val anchors = listOf(
+            MapLabelAnchor(region = 0, centre = Offset(0.30f, 0.50f), width = 80f, height = 30f, labelId = -1, minZoom = 1f, maxZoom = 2.0f),
+            MapLabelAnchor(region = 0, centre = Offset(0.25f, 0.50f), width = 120f, height = 30f, labelId = 0, minZoom = 2.0f),
+            MapLabelAnchor(region = 1, centre = Offset(0.35f, 0.50f), width = 120f, height = 30f, labelId = 1, minZoom = 2.0f),
+        )
+
+        val overview = mapLabelPlacements(anchors, 800f, 600f, zoom = 1f, panX = 0f, panY = 0f, marginPx = 6f)
+        val zoomed = mapLabelPlacements(anchors, 800f, 600f, zoom = 2.5f, panX = -400f, panY = -450f, marginPx = 6f)
+
+        assertEquals(listOf(-1), overview.map { it.labelId })
+        assertEquals(listOf(0, 1), zoomed.map { it.labelId })
+    }
+
+    @Test
+    fun `standalone small and generic regions wait for closer zoom`() {
+        val smallGeneric = LibraryWorld("Discovery mix", List(30) { track("g$it") }, LibraryWorldNameSource.GENERIC)
+        val tinyGenre = LibraryWorld("Blues", List(10) { track("b$it") }, LibraryWorldNameSource.GENRE)
+        val largeIsland = LibraryWorld("Vsauce", List(60) { track("v$it") }, LibraryWorldNameSource.PLAYLIST)
+
+        assertTrue(standaloneMinZoom(smallGeneric) > 1.5f)
+        assertTrue(standaloneMinZoom(tinyGenre) > 1.5f)
+        assertEquals(1f, standaloneMinZoom(largeIsland))
+    }
+
+    @Test
+    fun `distant macro groups of the same family keep distinct overview labels`() {
+        val topPop1 = LibraryWorld("Pop • Russian Pop", (1..30).map { TrackDescriptor(TrackId("rp$it"), genre = "Russian Pop") }, LibraryWorldNameSource.GENRE)
+        val topPop2 = LibraryWorld("Pop • Synth-pop", (1..20).map { TrackDescriptor(TrackId("sp$it"), genre = "Synth-pop; Pop") }, LibraryWorldNameSource.GENRE)
+        val lowPop1 = LibraryWorld(
+            "Pop / Disco",
+            (1..16).map { TrackDescriptor(TrackId("dp$it"), genre = "Pop") } +
+                (17..24).map { TrackDescriptor(TrackId("dp$it"), genre = "Pop; Disco") },
+            LibraryWorldNameSource.GENRE_BLEND,
+        )
+        val lowPop2 = LibraryWorld("Pop • Dance-Pop", (1..16).map { TrackDescriptor(TrackId("dp2$it"), genre = "Dance-Pop; Pop") }, LibraryWorldNameSource.GENRE)
+        val centroids = listOf(
+            0 to Offset(0.24f, 0.20f),
+            1 to Offset(0.16f, 0.18f),
+            2 to Offset(0.10f, 0.76f),
+            3 to Offset(0.18f, 0.72f),
+        )
+
+        val macros = buildMapMacroLabels(listOf(topPop1, topPop2, lowPop1, lowPop2), centroids)
+
+        assertEquals(2, macros.size)
+        assertEquals(2, macros.map { it.name }.toSet().size)
+        assertEquals("Pop", macros.first().name)
+    }
 }

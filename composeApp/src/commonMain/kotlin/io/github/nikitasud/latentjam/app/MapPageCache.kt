@@ -81,6 +81,7 @@ internal class MapPageCache(private val timeSource: TimeSource = TimeSource.Mono
         regionOf: Map<TrackId, Int>,
         regionNames: List<String>,
         historyRevision: Long,
+        regions: List<io.github.nikitasud.latentjam.smart.cluster.LibraryWorld> = emptyList(),
         readStats: suspend () -> Map<TrackId, TrackStats>,
     ): MapPage = mutex.withLock {
         val key = PageKey(layout, regionOf, regionNames, historyRevision)
@@ -103,6 +104,7 @@ internal class MapPageCache(private val timeSource: TimeSource = TimeSource.Mono
             regionNames = regionNames,
             // Keep regions without drawable dots in the same index space as labels/actions.
             listening = LibraryListeningStats.summarize(regionOf, stats),
+            regions = regions,
         )
         pageKey = key
         cachedPage = page

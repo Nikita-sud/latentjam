@@ -98,4 +98,6 @@ public data class SmartEngineConfig(
     public val sequencerGenreWeight: Float = 0f,
     /** SMART v2: Apache-2.0 8-axis mood clash-hinge weight in hop scoring (0 = off). */
     public val moodClashWeight: Float = 0f,
+    /** SMART v2: 3-axis lyric mood clash-hinge weight (`LyricMoodHead`, sadGate3d, 0 = off). */
+    public val lyricMoodWeight: Float = 0f,
 )

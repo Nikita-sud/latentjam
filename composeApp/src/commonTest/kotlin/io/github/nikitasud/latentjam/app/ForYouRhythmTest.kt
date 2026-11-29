@@ -443,4 +443,25 @@ class ForYouRhythmTest {
         ).map { it.id.value }
         assertTrue("far" !in row, "far pick shown without a time-of-day pick: $row")
     }
+
+    @Test
+    fun daypartRowDrawsFreshPicksRoundRobinAcrossMatchingWorlds() {
+        val proven1 = (1..6).map { track("p1-$it") }
+        val proven2 = (1..2).map { track("p2-$it") }
+        val u1 = (1..4).map { track("w1u$it") }
+        val u2 = (1..4).map { track("w2u$it") }
+        val byId = (proven1 + proven2 + u1 + u2).associateBy { it.id }
+        val events = proven1.flatMap { t -> List(4) { n -> event(t.id.value, atHour(n, 7)) } } +
+            proven2.flatMap { t -> List(2) { n -> event(t.id.value, atHour(n, 7)) } }
+        val row = ForYouRhythm.daypartRow(
+            affinity = ForYouRhythm.daypartAffinity(events, ForYouDaypart.MORNING, hourOf),
+            byId = byId,
+            worlds = listOf(world("Top", proven1 + u1), world("Second", proven2 + u2)),
+            stats = (proven1 + proven2).associate { it.id to stats(plays = 4) },
+            used = emptySet(),
+            dayIndex = 0,
+        ).map { it.id.value }
+        assertTrue(row.any { it.startsWith("w1u") }, "expected top world fresh pick in $row")
+        assertTrue(row.any { it.startsWith("w2u") }, "expected second world fresh pick in $row")
+    }
 }

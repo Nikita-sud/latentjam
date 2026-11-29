@@ -89,6 +89,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -165,10 +166,12 @@ data class MapPage(
     val dots: List<MapDot>,
     val regionNames: List<String>,
     val listening: LibraryListening,
+    val regions: List<LibraryWorld> = emptyList(),
 ) {
     // The page cache retains these across tab returns along with the data they index.
     internal val dotIndex by lazy { MapDotIndex(dots) }
     internal val centroids by lazy { largestRegionCentroids(this, limit = Int.MAX_VALUE) }
+    internal val macroLabels by lazy { buildMapMacroLabels(regions, centroids) }
     internal val outsideRegionCount by lazy { dots.count { !it.claimed } }
 }
 
@@ -378,8 +381,17 @@ fun MapTab(
     )
     val dotIndex = page.dotIndex
     val centroids = page.centroids
-    // Measure all names once. Placement changes with the viewport, so smaller regions become
-    // labelled as zoom makes room; the current selection gets first claim on the available space.
+    val macroLabels = page.macroLabels
+    val macroLabelStyle = remember(labelStyle) { labelStyle.copy(fontWeight = FontWeight.SemiBold) }
+    val macroChildLookup = remember(macroLabels) {
+        buildMap {
+            macroLabels.forEachIndexed { index, macro ->
+                for (child in macro.childRegions) put(child, macro to index)
+            }
+        }
+    }
+    // Measure all fine and coarse names once. Zoom fades coarse parent labels out as their
+    // fine subclusters spread far enough to claim space cleanly without overprinting.
     val measuredCentroidLabels = remember(page.regionNames, centroids, labelStyle, measurer, density) {
         centroids.mapNotNull { (region, centre) ->
             page.regionNames.getOrNull(region)?.let { name ->
@@ -392,16 +404,56 @@ fun MapTab(
             }
         }.toMap()
     }
-    val labelAnchors = remember(centroids, measuredCentroidLabels, selectedRegion, density) {
-        centroids.mapNotNull { (region, centre) ->
-            measuredCentroidLabels[region]?.let { measured ->
-                MapLabelAnchor(
-                    region, centre,
-                    measured.size.width + with(density) { 10.dp.toPx() },
-                    measured.size.height + with(density) { 4.dp.toPx() },
-                )
+    val measuredMacroLabels = remember(macroLabels, macroLabelStyle, measurer, density) {
+        macroLabels.map { macro ->
+            measurer.measure(
+                macro.name, macroLabelStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = with(density) { 210.dp.roundToPx() }),
+            )
+        }
+    }
+    val labelAnchors = remember(centroids, measuredCentroidLabels, macroLabels, measuredMacroLabels, selectedRegion, page.regions, density) {
+        val padW = with(density) { 10.dp.toPx() }
+        val padH = with(density) { 4.dp.toPx() }
+        val anchors = ArrayList<Pair<Int, MapLabelAnchor>>(centroids.size + macroLabels.size)
+        macroLabels.forEachIndexed { index, macro ->
+            val measured = measuredMacroLabels[index]
+            val isSelectedMacro = selectedRegion in macro.childRegions
+            val priority = (if (isSelectedMacro) 0 else 1_000_000) - macro.totalTracks
+            anchors += priority to MapLabelAnchor(
+                region = macro.primaryRegion,
+                centre = macro.center,
+                width = measured.size.width + padW,
+                height = measured.size.height + padH,
+                labelId = -1 - index,
+                minZoom = 1f,
+                maxZoom = macro.splitZoom,
+            )
+        }
+        centroids.forEach { (region, centre) ->
+            val measured = measuredCentroidLabels[region] ?: return@forEach
+            val parent = macroChildLookup[region]?.first
+            val world = page.regions.getOrNull(region)
+            val minZoom = when {
+                parent != null -> parent.splitZoom
+                region == selectedRegion -> 1f
+                else -> standaloneMinZoom(world)
             }
-        }.sortedBy { if (it.region == selectedRegion) 0 else 1 }
+            val trackCount = world?.tracks?.size ?: 0
+            val priority = (if (region == selectedRegion) 0 else 1_000_000) - trackCount
+            anchors += priority to MapLabelAnchor(
+                region = region,
+                centre = centre,
+                width = measured.size.width + padW,
+                height = measured.size.height + padH,
+                labelId = region,
+                minZoom = minZoom,
+                maxZoom = Float.POSITIVE_INFINITY,
+            )
+        }
+        anchors.sortedBy { it.first }.map { it.second }
     }
     val labelLayout = remember(labelAnchors) { MapLabelLayout(labelAnchors) }
     val mapDescription = stringResource(Res.string.tab_map)
@@ -647,7 +699,17 @@ fun MapTab(
                 LABEL_EDGE_MARGIN_DP.toPx(),
             )) {
                 val bounds = label.bounds
-                val selected = label.region == selectedRegion
+                val isMacro = label.labelId < 0
+                val selected = if (isMacro) {
+                    selectedRegion in macroLabels[-1 - label.labelId].childRegions
+                } else {
+                    label.region == selectedRegion
+                }
+                val textLayout = if (isMacro) {
+                    measuredMacroLabels[-1 - label.labelId]
+                } else {
+                    measuredCentroidLabels.getValue(label.labelId)
+                }
                 drawRoundRect(
                     color = labelSurface,
                     topLeft = bounds.topLeft,
@@ -668,7 +730,7 @@ fun MapTab(
                     style = Stroke(1.25.dp.toPx()),
                 )
                 drawText(
-                    textLayoutResult = measuredCentroidLabels.getValue(label.region),
+                    textLayoutResult = textLayout,
                     color = if (selected) accent else labelStyle.color,
                     topLeft = bounds.topLeft + Offset(5.dp.toPx(), 2.dp.toPx()),
                 )
@@ -1432,9 +1494,16 @@ internal data class MapLabelAnchor(
     val centre: Offset,
     val width: Float,
     val height: Float,
+    val labelId: Int = region,
+    val minZoom: Float = 1f,
+    val maxZoom: Float = Float.POSITIVE_INFINITY,
 )
 
-internal data class MapLabelPlacement(val region: Int, val bounds: Rect)
+internal data class MapLabelPlacement(
+    val region: Int,
+    val bounds: Rect,
+    val labelId: Int = region,
+)
 
 /**
  * One layout shared by painting and tapping. Song-accent and theme animations redraw the Canvas
@@ -1490,13 +1559,14 @@ internal fun mapLabelPlacements(
 ): List<MapLabelPlacement> {
     val placements = ArrayList<MapLabelPlacement>(anchors.size)
     for (anchor in anchors) {
+        if (zoom < anchor.minZoom || zoom >= anchor.maxZoom) continue
         val topLeft = visibleLabelTopLeft(
             anchor.centre, anchor.width, anchor.height, width, height,
             zoom, panX, panY, marginPx,
         ) ?: continue
         val bounds = Rect(topLeft, Size(anchor.width, anchor.height))
         if (placements.none { it.bounds.inflate(marginPx).overlaps(bounds) }) {
-            placements += MapLabelPlacement(anchor.region, bounds)
+            placements += MapLabelPlacement(anchor.region, bounds, anchor.labelId)
         }
     }
     return placements

@@ -272,11 +272,12 @@ public object TrackClustering {
                 val into = c * dim
                 for (d in 0 until dim) sums[into + d] += rows[from + d]
             }
+            var hasEmpty = false
             for (c in 0 until k) {
-                // An emptied centroid keeps its old position rather than collapsing to the origin,
-                // where it would sit at cosine zero and so out-attract every real centroid that a
-                // row points away from.
-                if (counts[c] == 0) continue
+                if (counts[c] == 0) {
+                    hasEmpty = true
+                    continue
+                }
                 val base = c * dim
                 var sumSq = 0.0
                 for (d in 0 until dim) {
@@ -288,8 +289,56 @@ public object TrackClustering {
                 if (length < 1e-12f) continue
                 for (d in 0 until dim) centroids[base + d] /= length
             }
+            if (hasEmpty) reviveEmptyCentroids(rows, n, dim, k, assignment, counts, centroids)
         }
         return assignment
+    }
+
+    /**
+     * Re-seeds any emptied centroid to the furthest outlier of the largest populated cluster
+     * (donor splitting, matching the dead-cluster rescue in Meta FAIR's e-means algorithm),
+     * keeping all steps deterministic.
+     */
+    internal fun reviveEmptyCentroids(
+        rows: FloatArray,
+        n: Int,
+        dim: Int,
+        k: Int,
+        assignment: IntArray,
+        counts: IntArray,
+        centroids: FloatArray,
+    ) {
+        val picked = BooleanArray(n)
+        for (c in 0 until k) {
+            if (counts[c] != 0) continue
+            var donor = -1
+            var donorCount = 1
+            for (d in 0 until k) {
+                if (counts[d] > donorCount) {
+                    donorCount = counts[d]
+                    donor = d
+                }
+            }
+            if (donor < 0) return
+            var outlier = -1
+            var minDot = Float.POSITIVE_INFINITY
+            for (i in 0 until n) {
+                if (picked[i] || assignment[i] != donor) continue
+                val sim = dot(rows, i, centroids, donor, dim)
+                if (sim < minDot) {
+                    minDot = sim
+                    outlier = i
+                }
+            }
+            if (outlier < 0 || minDot >= 0.9999f) {
+                // Donor members all coincide; stop attempting splits against it.
+                counts[donor] = 1
+                continue
+            }
+            picked[outlier] = true
+            counts[donor]--
+            copyRow(rows, outlier, centroids, c, dim)
+        }
     }
 
     /**
@@ -479,10 +528,26 @@ public object TrackClustering {
     }
 
     private fun dot(a: FloatArray, rowA: Int, b: FloatArray, rowB: Int, dim: Int): Float {
-        var sum = 0f
         val baseA = rowA * dim
         val baseB = rowB * dim
-        for (d in 0 until dim) sum += a[baseA + d] * b[baseB + d]
+        val dim4 = dim and -4
+        var s0 = 0f
+        var s1 = 0f
+        var s2 = 0f
+        var s3 = 0f
+        var d = 0
+        while (d < dim4) {
+            s0 += a[baseA + d] * b[baseB + d]
+            s1 += a[baseA + d + 1] * b[baseB + d + 1]
+            s2 += a[baseA + d + 2] * b[baseB + d + 2]
+            s3 += a[baseA + d + 3] * b[baseB + d + 3]
+            d += 4
+        }
+        var sum = (s0 + s1) + (s2 + s3)
+        while (d < dim) {
+            sum += a[baseA + d] * b[baseB + d]
+            d++
+        }
         return sum
     }
 

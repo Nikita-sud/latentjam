@@ -29,18 +29,25 @@ import platform.Foundation.timeIntervalSince1970
 
 @Composable
 internal actual fun rememberLyricsReader(reportReadFailures: Boolean): suspend (TrackDescriptor) -> Lyrics? = remember(reportReadFailures) {
-    { track ->
-        withContext(Dispatchers.Default) {
-            val embedded = try {
-                readEmbeddedLyrics(track)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (reportReadFailures) throw failure
-                null
-            }
-            SidecarLyrics.choose(embedded, readSidecarLyrics(track))
+    iosLyricsReader(reportReadFailures)
+}
+
+internal actual fun createLyricsReader(
+    koin: org.koin.core.Koin,
+    reportReadFailures: Boolean,
+): suspend (TrackDescriptor) -> Lyrics? = iosLyricsReader(reportReadFailures)
+
+private fun iosLyricsReader(reportReadFailures: Boolean): suspend (TrackDescriptor) -> Lyrics? = { track ->
+    withContext(Dispatchers.Default) {
+        val embedded = try {
+            readEmbeddedLyrics(track)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (reportReadFailures) throw failure
+            null
         }
+        SidecarLyrics.choose(embedded, readSidecarLyrics(track))
     }
 }
 

@@ -134,6 +134,11 @@ internal data class ChainTuning(
      * Penalizes only genuine mood clashes (< -0.5 SD vs reference mood profile). 0 is off.
      */
     val moodClashWeight: Float = 0f,
+    /**
+     * 3-axis lyric mood clash-hinge weight (`LyricMoodHead`, sadGate3d). Penalizes earnest/sad
+     * vs upbeat/party lyric clashes without penalizing tracks missing lyrics or neutral/happy pairs.
+     */
+    val lyricMoodWeight: Float = 0f,
 )
 
 /**

@@ -33,7 +33,7 @@ mnv4_audio.onnx is a student model distilled from EfficientAT MN10 on FMA tracks
 
 universal_semantic_head.onnx is a classification head trained on the same FMA embeddings and labels. Apache-2.0 by LatentJam.
 
-Weights in the app's code. The SMART queue theme (8 weights) was fitted to queues composed by DeepSeek-V4.1-Flash (whose terms permit using its outputs) for licence-filtered Free Music Archive libraries and a private test library (track lists only).
+Weights in the app's code. The SMART queue theme (8 weights) was fitted to queues composed by DeepSeek-V4.1-Flash (whose terms permit using its outputs) for licence-filtered Free Music Archive libraries and a private test library (track lists only). The 3-axis lyric mood head (`LyricMoodHead`, 1.17k weights over `text_encoder.onnx` + 7 bilingual mood-stem features) was fitted offline to DeepSeek-V4.1-Flash track-level mood tags (valence, sad/melancholic, party/dance) over the private evaluation library without bundling any third-party lyrics or external sentiment datasets; at runtime all inference runs locally over the listener's own lyrics and stores only 3 floats per track.
 
 The student implementation used PyTorch Image Models (timm), licensed
 Apache-2.0. The EfficientAT repository (code) is licensed MIT; its release

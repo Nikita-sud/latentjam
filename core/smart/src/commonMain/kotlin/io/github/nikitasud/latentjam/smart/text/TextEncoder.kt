@@ -35,6 +35,13 @@ public interface TextEncoder {
      */
     public fun encode(metadata: String): FloatArray?
 
+    /**
+     * Encodes longer documents (such as track lyrics) across up to [maxChunks] windows of
+     * [MAX_TOKENS], averaging the per-window vectors and L2-normalising. Backends without
+     * chunking support fall back to [encode].
+     */
+    public fun encodeDocument(text: String, maxChunks: Int = 6): FloatArray? = encode(text)
+
     /** Releases native resources. Idempotent. */
     public fun close()
 
@@ -86,3 +93,36 @@ public interface TextEncoder {
 
 /** Koin bindings for this platform's [TextEncoder]. */
 public expect fun smartTextEncoderModule(): Module
+
+internal fun encodeDocumentChunks(
+    text: String,
+    tokenizer: BertWordPieceTokenizer,
+    maxChunks: Int,
+    encodeChunk: (IntArray) -> FloatArray?,
+): FloatArray? {
+    if (text.isBlank()) return null
+    val chunks = tokenizer.encodeChunks(
+        text = text,
+        maxChunkTokens = TextEncoder.MAX_TOKENS,
+        maxChunks = maxChunks,
+    )
+    if (chunks.isEmpty()) return null
+    val sum = FloatArray(TextEncoder.TEXT_DIM)
+    var encodedChunks = 0
+    for (chunk in chunks) {
+        val vec = encodeChunk(chunk)?.takeIf { it.size == TextEncoder.TEXT_DIM && it.all(Float::isFinite) } ?: continue
+        for (d in 0 until TextEncoder.TEXT_DIM) sum[d] += vec[d]
+        encodedChunks++
+    }
+    if (encodedChunks == 0) return null
+    var sumSq = 0.0
+    for (d in 0 until TextEncoder.TEXT_DIM) {
+        sum[d] /= encodedChunks
+        sumSq += sum[d].toDouble() * sum[d]
+    }
+    val norm = kotlin.math.sqrt(sumSq).toFloat()
+    if (norm > 1e-12f) {
+        for (d in 0 until TextEncoder.TEXT_DIM) sum[d] /= norm
+    }
+    return sum
+}

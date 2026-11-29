@@ -179,21 +179,30 @@ internal object ForYouRhythm {
         val fresh = ArrayList<TrackDescriptor>(DAYPART_FRESH_SLOTS)
         val freshSeen = HashSet<TrackId>()
         far?.let { freshSeen.add(it.id) }
-        outer@ for ((world, _) in worldAffinity) {
-            // Rotate inside each world too, so the fresh slots explore the region over the days
-            // instead of retrying the same four strangers forever.
+        val queues = worldAffinity.mapNotNull { (world, _) ->
+            // Rotate inside each world too, so the fresh slots explore every matching region over
+            // days instead of draining every slot from the #1 cluster before touching #2.
             val unheard = world.tracks
                 .filter {
                     it.id !in used && it.id !in freshSeen &&
                         (stats[it.id]?.plays ?: 0) == 0 && byId.containsKey(it.id)
                 }
-            if (unheard.isEmpty()) continue
-            for (candidate in freshRotationOrder(unheard, cooled, dayIndex)) {
-                if (freshSlots == 0) break@outer
-                fresh.add(candidate)
-                freshSeen.add(candidate.id)
-                if (fresh.size >= freshSlots) break@outer
+            if (unheard.isEmpty()) null else freshRotationOrder(unheard, cooled, dayIndex).iterator()
+        }
+        while (fresh.size < freshSlots) {
+            var addedThisRound = false
+            for (queue in queues) {
+                if (fresh.size >= freshSlots) break
+                while (queue.hasNext()) {
+                    val candidate = queue.next()
+                    if (freshSeen.add(candidate.id)) {
+                        fresh.add(candidate)
+                        addedThisRound = true
+                        break
+                    }
+                }
             }
+            if (!addedThisRound) break
         }
         // Only behind at least one time-of-day pick: the first discovery slot — the visible one —
         // is this phase's, never the far region's. With no such pick the far pick sits out today,

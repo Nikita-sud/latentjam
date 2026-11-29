@@ -64,7 +64,7 @@ internal object GenreSets {
         put(f("soul"), "soul", "rnb", "gospel", "motown")
         put(f("funk", "soul"), "funk")
         put(f("classical"), "classical", "orchestral", "baroque", "opera", "choral", "chamber", "symphonic", "romantic", "renaissance", "minimalism")
-        put(f("soundtrack"), "soundtrack", "score", "ost", "cinematic", "film")
+        put(f("soundtrack"), "soundtrack", "score", "ost", "cinematic", "film", "anime")
         put(f("experimental"), "experimental", "noise", "improvisation", "improv", "avantgarde")
         put(f("reggae"), "reggae", "dub", "ska", "dancehall", "reggaeton")
         put(f("latin"), "latin", "salsa", "cumbia", "tango", "flamenco", "samba")

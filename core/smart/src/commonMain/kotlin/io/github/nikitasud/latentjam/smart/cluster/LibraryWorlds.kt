@@ -239,7 +239,7 @@ public object LibraryWorlds {
                 blendFamilies = emptySet(),
             )
         }
-        return renamed
+        return disambiguateMusicWorlds(renamed, TrackClustering.MIN_CLUSTER_SIZE)
     }
 
     /** [namedAfterGroups] over [groups] as the app builds them: live members, real albums only. */
@@ -452,7 +452,8 @@ public object LibraryWorlds {
             if (groups.sumOf { it.size } < minSize) return@mapNotNull null
             semanticWorld(content, groups.flatten())
         }
-        return (musicWorlds + specialWorlds).sortedByDescending { it.tracks.size }
+        val uniqueMusicWorlds = disambiguateMusicWorlds(musicWorlds, minSize)
+        return (uniqueMusicWorlds + specialWorlds).sortedByDescending { it.tracks.size }
     }
 
     private fun semanticWorld(
@@ -688,14 +689,6 @@ public object LibraryWorlds {
             )
         }
 
-        strongest { it.decade }?.let { decade ->
-            return named(
-                "${decade}s",
-                LibraryWorldNameSource.DECADE,
-                facts.filter { it.decade == decade },
-            )
-        }
-
         // A coherent region can mix two well-supported styles without any one style meeting the
         // pure-genre gate. Do not throw that evidence away or remove tracks merely to get a title.
         // Each side needs a real, distinct following, and their UNION must cover two thirds of
@@ -812,11 +805,92 @@ public object LibraryWorlds {
                 )
             }
 
+        strongest { it.decade }?.let { decade ->
+            return named(
+                "${decade}s",
+                LibraryWorldNameSource.DECADE,
+                facts.filter { it.decade == decade },
+            )
+        }
+
         return WorldName(
             text = "Discovery mix",
             source = LibraryWorldNameSource.GENERIC,
             tracks = tracks,
         )
+    }
+
+    /**
+     * When distinct clusters resolve to the same musical title (e.g. multiple Rock subclusters),
+     * appends a supported subgenre or artist qualifier so the shelf and map distinguish them
+     * without loosening any admission gate or inventing tags.
+     */
+    private fun disambiguateMusicWorlds(
+        worlds: List<LibraryWorld>,
+        minSize: Int,
+    ): List<LibraryWorld> {
+        val counts = worlds
+            .filter { it.nameSource != LibraryWorldNameSource.GENERIC }
+            .groupingBy { it.name.lowercase() }
+            .eachCount()
+        if (counts.values.none { it > 1 }) return worlds
+
+        val usedNames = worlds.mapTo(HashSet()) { it.name.lowercase() }
+        val result = worlds.toMutableList()
+        // Disambiguate largest first so strongest subclusters claim their primary sub-tags first,
+        // qualifying every colliding cluster that has a distinct supported subgenre or artist.
+        val order = worlds.indices
+            .filter { i ->
+                val world = worlds[i]
+                world.nameSource != LibraryWorldNameSource.GENERIC &&
+                    world.nameSource != LibraryWorldNameSource.PLAYLIST &&
+                    world.nameSource != LibraryWorldNameSource.ALBUM &&
+                    counts.getValue(world.name.lowercase()) > 1 &&
+                    !world.name.contains(" • ")
+            }
+            .sortedWith(compareByDescending<Int> { worlds[it].tracks.size }.thenBy { it })
+
+        for (index in order) {
+            val world = result[index]
+            val qualifiers = disambiguationQualifiers(world, minSize)
+            val chosen = qualifiers.firstOrNull { qualifier ->
+                "${world.name} • $qualifier".lowercase() !in usedNames
+            } ?: continue
+            val updated = "${world.name} • $chosen"
+            usedNames += updated.lowercase()
+            result[index] = world.copy(name = updated)
+        }
+        return result
+    }
+
+    private fun disambiguationQualifiers(world: LibraryWorld, minSize: Int): List<String> {
+        val floor = maxOf(minSize, world.tracks.size / 5)
+        val baseLower = world.name.lowercase()
+        val rawGenreCounts = LinkedHashMap<String, Pair<String, Int>>()
+        val artistCounts = LinkedHashMap<String, Pair<String, Int>>()
+        for (track in world.tracks) {
+            for (raw in Genres.rawList(track.genre)) {
+                val lower = raw.lowercase()
+                if (lower == baseLower) continue
+                val existing = rawGenreCounts[lower]
+                rawGenreCounts[lower] = (existing?.first ?: raw) to ((existing?.second ?: 0) + 1)
+            }
+            val artistKey = track.worldArtistKey()
+            if (artistKey != null && world.nameSource != LibraryWorldNameSource.ARTIST) {
+                val displayArtist = track.artist.orEmpty().trim()
+                val existing = artistCounts[artistKey]
+                artistCounts[artistKey] = (existing?.first ?: displayArtist) to ((existing?.second ?: 0) + 1)
+            }
+        }
+        val genreCandidates = rawGenreCounts.values
+            .filter { it.second >= floor }
+            .sortedByDescending { it.second }
+            .map { it.first }
+        val artistCandidates = artistCounts.values
+            .filter { it.second >= minSize }
+            .sortedByDescending { it.second }
+            .map { it.first }
+        return genreCandidates + artistCandidates
     }
 
     private data class NameFacts(

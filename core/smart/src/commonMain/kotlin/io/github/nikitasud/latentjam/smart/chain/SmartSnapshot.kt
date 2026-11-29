@@ -25,6 +25,8 @@ internal data class SmartTrack(
     val meta: TrackMeta,
     /** Engine B: artist-free metadata-text row for semantic scoring. */
     val semTextRow: StoredVectorRow? = null,
+    /** Optional 3-float lyric mood tuple `[valence, sadProb, partyProb]` (12 bytes/track, null if unavailable). */
+    val lyricMood: FloatArray? = null,
 ) {
     constructor(
         id: TrackId,
@@ -34,7 +36,17 @@ internal data class SmartTrack(
         energy: Float = Float.NaN,
         meta: TrackMeta,
         semText: FloatArray? = null,
-    ) : this(id, ArrayVectorRow(audio), text?.let(::ArrayVectorRow), descriptor, energy, meta, semText?.let(::ArrayVectorRow))
+        lyricMood: FloatArray? = null,
+    ) : this(
+        id,
+        ArrayVectorRow(audio),
+        text?.let(::ArrayVectorRow),
+        descriptor,
+        energy,
+        meta,
+        semText?.let(::ArrayVectorRow),
+        lyricMood,
+    )
 
     /** The audio row as an array: the stored one when it is a heap array, else a copy. */
     val audio: FloatArray get() = (audioRow as? ArrayVectorRow)?.values ?: audioRow.toFloatArray()
@@ -100,6 +112,8 @@ internal class SmartSnapshot private constructor(
     private val batchDotProducts: BatchDotProducts,
     /** Engine B: centred artist-free text rows ([SmartTrack.semTextRow]); null when no row carries one. */
     val semanticText: CentredRows? = null,
+    /** Library-standardized N * 3 lyric mood profiles (NaN where missing), or null when < 3 tracks carry lyrics. */
+    val lyricMoodProfiles: FloatArray? = null,
 ) {
     val size: Int get() = tracks.size
 
@@ -108,7 +122,7 @@ internal class SmartSnapshot private constructor(
         require(penalty.size == size) { "hub penalty for ${penalty.size} rows, snapshot has $size" }
         return SmartSnapshot(
             tracks, rawAudio, centeredAudio, penalty, typicality, centeredText, hasText, centeredDescriptor,
-            hasDescriptor, descriptorDim, rawText, batchDotProducts, semanticText,
+            hasDescriptor, descriptorDim, rawText, batchDotProducts, semanticText, lyricMoodProfiles,
         )
     }
 
@@ -303,6 +317,7 @@ internal class SmartSnapshot private constructor(
                 descriptorDim = descriptorDim,
                 rawText = rawText,
                 semanticText = semanticText,
+                lyricMoodProfiles = LyricMoodHead.computeLibraryZProfiles(usable.map { it.lyricMood }),
             )
         }
 
