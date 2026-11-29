@@ -24,6 +24,17 @@ import kotlinx.coroutines.CancellationException
  * same format and compatible duration. Every known duplicate (even an offline/deleted one) vetoes
  * relocation. A partial scan, absent baseline or recording-only tag never guesses, and neither does
  * a match beside a file that could not be read and may be a second copy of that track (see [Unread]).
+ *
+ * A file's [ContentMark] is the second kind of evidence, for files that carry no MusicBrainz id. It is read once per
+ * revision of the file, in the opening that reads its tags where both are wanted, and kept beside the registry (see
+ * [readSidecar]). Uncompressed audio has none, and a mark is never proof (see [ContentMark]). Either
+ * kind is enough for a match and each is held to the same rules: a duplicate by one kind does not veto a match by
+ * the other, and two kinds that name two tracks name none.
+ *
+ * A file that was moved by copying it and deleting the original, with a scan in between, changes no id: the track
+ * that went is superseded by its copy ([superseded]), and the app moves what it keeps per track. The registry only
+ * says so, beside itself (see [readSidecar]): the entry of the track that went stays what release 0.9.6 would have
+ * left, so a row that comes back is the track it was.
  */
 internal class AndroidTrackIdentities(
     private val read: () -> Reader?,
@@ -32,7 +43,43 @@ internal class AndroidTrackIdentities(
     private val readUnchecked: () -> String? = { null },
     /** Replaces that list, atomically; an IOException when it cannot. */
     private val writeUnchecked: (String) -> Unit = {},
-    private val readTags: (TrackDescriptor) -> TrackIdentityTags?,
+    /**
+     * What is kept beside the registry, as last written; null when there is nothing: for each registered row its
+     * content mark and when the registry first saw it, and the superseded pairs. It is a file of its own because
+     * the registry must stay, byte for byte, one that release 0.9.6 writes: its reader refuses a line with an
+     * eleventh field and a line it does not know, and a listener who went back to it would be served the library
+     * under row numbers.
+     *
+     * Each mark is saved for a row and a revision, so a file older or newer than the registry gives no row a mark
+     * that is not its own. A missing or damaged file is no marks, no times and no pairs, and every loss falls on the
+     * safe side: the marks are read again, a file at a time, by [remember]; a row with no time is never a
+     * successor; and a track whose pair is lost is an ordinary registered file that is gone again, a known
+     * duplicate that vetoes as in 0.9.6. What the app had not yet moved for it stays where it is.
+     */
+    private val readSidecar: () -> Reader? = { null },
+    /**
+     * Replaces that file, atomically: marks, times and pairs are on storage together or not at all. An IOException
+     * when it cannot. Only an acknowledgement ([forgetSuperseded]) fails with it; elsewhere it costs what a lost
+     * file costs.
+     */
+    private val writeSidecar: ((Writer) -> Unit) -> Unit = {},
+    /** The time, in milliseconds since 1970: when a row is first seen, and how long ago that was. */
+    private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * Whether the set of all audio rows a scan is given ([resolve]) holds the rows in the system's trash and those
+     * still being written. MediaStore lets an app ask for them from Android 11. Before, a row that is in neither
+     * set may be a file the listener can still bring back, and a copy made on another day supersedes nothing on
+     * such a device: superseding moves what was kept for a track, and must know that its file is gone. Only a
+     * successor first seen in the very scan that first missed the track does ([sameScan]): that is what a
+     * relocation goes by on every device, as it did in 0.9.6, and such a pair is a relocation the scan's cap on
+     * reads put off.
+     */
+    private val allRowsIncludeTrash: Boolean = true,
+    /**
+     * One opening of [track]'s file: its content mark when [mark] asks and its identity tags when [tags] asks, and
+     * nothing read for what is not asked. Null when the file cannot be opened.
+     */
+    private val readFile: (track: TrackDescriptor, mark: Boolean, tags: Boolean) -> FileEvidence?,
 ) {
     private data class Entry(
         val id: String,
@@ -44,9 +91,79 @@ internal class AndroidTrackIdentities(
         val revision: Revision,
         val checked: Revision?,
         val tags: TrackIdentityTags?,
+        /**
+         * The [ContentMark] of the file at [revision], unboxed (10,000 songs on a 48 MB heap): its size, [UNMARKED]
+         * while the file has not been read for it and 0 for a file that was read and has no mark (one with no
+         * bytes, or uncompressed audio: [ContentMark.NONE]), and the halves of its digest. Never carried to another
+         * revision or another row: a changed file is read again.
+         */
+        val markSize: Long = UNMARKED,
+        val markHigh: Long = 0,
+        val markLow: Long = 0,
+        /**
+         * When the registry first saw this track, in milliseconds since 1970 and unboxed like the mark:
+         * [SEEN_BEFORE_RECORDS] for one registered before such times were kept, [SEEN_UNKNOWN] for one whose time
+         * was not saved. It is the track's: the file that takes over its id within one scan takes the time too.
+         * Kept beside the registry with the mark, under the row the track has.
+         */
+        val firstSeen: Long = SEEN_BEFORE_RECORDS,
+        /**
+         * When a scan first found the row [source] missing from its rows, in milliseconds since 1970; 0 while the
+         * row is among them, and for a row no scan has missed yet. A file may be out of the library long before
+         * it is gone (the system's trash holds it for thirty days), and a move is dated by this day, not by that
+         * one ([mayFollow]). A row that is back has not left. Kept beside the registry.
+         */
+        val left: Long = 0,
     ) {
         val duration: Long? get() = durationValue.takeIf { it != NO_DURATION }
+
+        /** Whether the file was read for its mark at [revision]. */
+        val marked: Boolean get() = markSize != UNMARKED
+
+        /** The mark as evidence: null for a file not read, and for one that was read and has none. */
+        val mark: ContentMark? get() = if (markSize > 0) ContentMark(markSize, markHigh, markLow) else null
+
+        fun marked(mark: ContentMark): Entry = copy(markSize = mark.size, markHigh = mark.high, markLow = mark.low)
+
+        /** Whether [other] is written to the registry as this entry is: all of it but the mark. */
+        fun sameLine(other: Entry): Boolean = id == other.id && source == other.source && volume == other.volume &&
+            extension == other.extension && durationValue == other.durationValue && revision == other.revision &&
+            checked == other.checked && tags == other.tags
+
+        /** Whether [other] is kept beside the registry as this entry is: its mark and its two times. */
+        fun sameSidecar(other: Entry): Boolean = markSize == other.markSize && markHigh == other.markHigh &&
+            markLow == other.markLow && firstSeen == other.firstSeen && left == other.left
     }
+
+    /**
+     * The track that took the place of one that went, by its id; whether the app has acted on the pair; and whether
+     * the pair has [ended], because the row of the track that went came back. An ended pair is no pair any more.
+     * It stays on record for one thing: what was kept for the track that came back may lie under its former
+     * successor by now, and if that one goes, it is this track that takes its place ([returnedFrom]).
+     */
+    private class Superseding(val successor: String, val told: Boolean, val ended: Boolean = false)
+
+    /**
+     * The superseded pairs, by the id of the track that went: kept beside the registry, replaced and never changed
+     * in place. While a pair stands ([standing]), the track that went is no "known duplicate": it takes no part in
+     * the counts that veto a relocation or a superseding of its successor (see [resolve]). Its entry is left as it
+     * is, and the pair ends at the scan that finds its row number among the audio rows again.
+     */
+    private var supersedings: Map<String, Superseding> = emptyMap()
+
+    /**
+     * What one opening of a file added to its entry [old]: its tags, its mark, or both. A mark that was saved ahead
+     * of the tags ([remember]) is part of [old] from then on, and no longer waits here.
+     */
+    private class Learned(var old: Entry, val tags: TrackIdentityTags?, var mark: ContentMark?) {
+        fun entry(): Entry {
+            val tagged = if (tags == null) old else old.copy(tags = tags, checked = old.revision)
+            return mark?.let(tagged::marked) ?: tagged
+        }
+    }
+
+    /** Whether something kept beside the registry (a mark, a time, a pair) is not on storage yet. */
+    private var sidecarUnsaved = false
 
     /**
      * What [remember] needs of the last scanned rows: their locator and the revision they were
@@ -63,8 +180,11 @@ internal class AndroidTrackIdentities(
     private var currentAudio: Array<String?>? = null
 
     /**
-     * The published registry. Replaced by a new map on every scan; [remember] updates entries in place, under the
-     * registry's monitor and only after they are on storage (see [commitInPlace]).
+     * The published registry. Replaced by a new map on every scan. Between scans only [remember] changes it, in
+     * place and under the registry's monitor, and only by giving an id that is in it another entry: what such an
+     * entry adds to a line of the registry is on storage by then, and a mark it adds is saved right after, or with
+     * the next thing saved (see [commitInPlace]). Nothing else writes to it: the superseded pairs, which an
+     * acknowledgement changes, are not in it ([supersedings]).
      */
     private var entries: MutableMap<String, Entry>? = null
     /** Source → app ID, only where they differ (a relocated file); everything else maps to itself. */
@@ -131,12 +251,111 @@ internal class AndroidTrackIdentities(
         unchecked = after
     }
 
+    /**
+     * Whether [resolve] has a match to look for in these rows, and so needs to be told which audio rows exist at all
+     * and whether storage is away. False for the ordinary scan: when no registered file with evidence is missing
+     * from [tracks], and when no row of [tracks] is unregistered. A deleted file stays on record for good, so by its
+     * content mark an unregistered row counts only when it is as large as a missing file, to the byte, or names no
+     * size: any other new file is not opened during a scan.
+     *
+     * A track that is superseded is not looked for again while its pair stands, and a successor is looked for only
+     * where one can still qualify ([mayBeSuperseded]): a pair that never can must not make every scan from now on
+     * ask for all the audio rows.
+     *
+     * True also while a pair waits for the app to act on it: the scan must then be told every audio row, so that a
+     * track whose row is back as one that is not music, or in the trash, is found there before anything kept for
+     * it is moved ([resolve]). Only while its successor is among [tracks], though: without it nobody acts on the
+     * pair ([superseded]), and a successor that is gone for good must not make every scan from now on ask. Once
+     * the app has acted, only the scan's own rows end a pair.
+     *
+     * A pair these rows are about to end (the track that went is among them again) counts as ended here already,
+     * as it will in [resolve]: the same scan may have to follow that track's successor back to it.
+     */
     @Synchronized
     fun needsRelocationProbe(tracks: List<TrackDescriptor>, rowIds: RowIds = RowIds.UNVERSIONED): Boolean {
         val known = load()
+        val records = supersedings
         val ids = tracks.mapTo(HashSet()) { it.id.value }
-        return known.values.any { it.tags?.releaseTrack != null && it.source !in ids } &&
-            tracks.any { track -> entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null }
+        var standing = standing(records)
+        var back = emptySet<String>()
+        if (standing.isNotEmpty()) {
+            back = standing.keys.filterTo(HashSet()) { id -> known[id]?.source.orEmpty().let { it.isNotEmpty() && it in ids } }
+            if (back.isNotEmpty()) standing = standing - back
+        }
+        val pairs = standing
+        if (pairs.values.any { pair ->
+                !pair.told && lastSuccessor(pairs, pair)?.let(known::get)?.source.orEmpty().let { it.isNotEmpty() && it in ids }
+            }
+        ) return true
+        val missing = known.values.filter {
+            it.source !in ids && (it.tags?.releaseTrack != null || it.markSize > 0) && it.id !in standing
+        }
+        if (missing.isEmpty()) return false
+        val tagged = missing.any { it.tags?.releaseTrack != null }
+        val sizes = markSizes(missing)
+        val unregistered = tracks.any { track ->
+            entryForSource(known, sourceAliases, track.id.value)?.takeIf { sameFile(it, track, rowIds) } == null &&
+                (tagged || sizes.mayBe(revision(track).bytes))
+        }
+        return unregistered || mayBeSuperseded(known, missing, ids, records, standing, back)
+    }
+
+    /**
+     * Whether one of [missing] may have a successor among the rows [ids] (see [resolve]), by what the registry holds
+     * and without opening a file: exactly one other registered entry that counts carries its evidence, and that one
+     * is a row of the scan, on the same volume and in the same format, first seen after it and within
+     * [SUPERSEDING_WINDOW_MS] of the day it left the library. Where a row that is gone cannot be told from one in
+     * the trash, only a successor first seen in the scan that first missed it.
+     *
+     * Every answer is settled by what is on record once that day is: a pair that cannot qualify (a successor first
+     * seen too early, too far from that day, or at no known time) asks for nothing, at this scan or at a later one.
+     */
+    private fun mayBeSuperseded(
+        known: Map<String, Entry>,
+        missing: List<Entry>,
+        ids: Set<String>,
+        records: Map<String, Superseding>,
+        standing: Map<String, Superseding>,
+        back: Set<String>,
+    ): Boolean {
+        val candidates = missing.filter { it.source.isNotEmpty() }
+        if (candidates.isEmpty()) return false
+        val time = now()
+        val tagKeys = candidates.mapNotNullTo(HashSet()) { lastReleaseTrack(it) }
+        val sizes = markSizes(candidates)
+        val byTag = HashMap<String, MutableList<Entry>>()
+        val byMark = HashMap<ContentMark, MutableList<Entry>>()
+        for (entry in known.values) {
+            if (entry.id in standing) continue
+            entry.tags?.releaseTrack?.let { if (it in tagKeys) byTag.getOrPut(it, ::ArrayList) += entry }
+            if (entry.markSize > 0 && sizes.holds(entry.markSize)) byMark.getOrPut(entry.mark!!, ::ArrayList) += entry
+        }
+        fun successor(old: Entry, group: List<Entry>?): Boolean {
+            if (group?.size != 2) return false
+            val other = if (group[0] === old) group[1] else group[0]
+            // What a scan asks of the two files and the registry already knows: their lengths, and their recording
+            // ids. A pair it would refuse for these is refused at every scan, and must not make each one ask.
+            val length = old.duration
+            val otherLength = other.duration
+            if (length == null || otherLength == null || length <= 0 || otherLength <= 0 ||
+                kotlin.math.abs(length - otherLength) > SAME_TRACK_DURATION_MS) return false
+            val recording = old.tags?.recording
+            val otherRecording = other.tags?.recording
+            if (recording != null && otherRecording != null && recording != otherRecording) return false
+            return other.source in ids && old.volume.isNotEmpty() && old.volume == other.volume &&
+                old.extension.isNotEmpty() && old.extension == other.extension &&
+                (returnedFrom(records, old, other, back) ||
+                    (allRowsIncludeTrash || sameScan(old, other)) && mayFollow(old, other, time))
+        }
+        // By the release-track id only while the two marks are not known to differ (see [resolve]).
+        fun successorByTag(old: Entry, group: List<Entry>?): Boolean {
+            if (!successor(old, group)) return false
+            val other = if (group!![0] === old) group[1] else group[0]
+            return !differentBytes(old.mark, other.mark)
+        }
+        return candidates.any { old ->
+            successorByTag(old, lastReleaseTrack(old)?.let(byTag::get)) || successor(old, old.mark?.let(byMark::get))
+        }
     }
 
     /**
@@ -200,48 +419,248 @@ internal class AndroidTrackIdentities(
         fun bySource(source: String): Entry? = entryForSource(previous, aliases, source)
         fun retained(track: TrackDescriptor): Entry? = bySource(track.id.value)?.takeIf { sameFile(it, track, rowIds) }
         val unknown = tracks.filter { retained(it) == null }
-        val missing = previous.values.filter { it.source !in currentIds }
-        val canRelocate = storageAvailable && allAudioIds != null &&
-            missing.any { it.tags?.releaseTrack != null && it.source !in allAudioIds } && unknown.isNotEmpty()
+        // The superseded pairs that stand after this scan. A pair ends when the row number of the track that went
+        // names a row again, in this scan or among all the audio rows (which a scan is told while a pair waits
+        // for the app, [needsRelocationProbe], or when it has something else to look for): with the file it was registered for
+        // ([sameFile]) the track is itself again, under its id and with everything kept under it (in 0.9.6 a row
+        // that left the audio table and came back did so too), and with any other file, or as a row that is not
+        // music or lies in the trash, nothing says any more that it is gone. Either way its entry was never
+        // changed, and from here on it is the known duplicate it was. What the app already moved stays moved.
+        val recorded = supersedings
+        val standingBefore = standing(recorded)
+        var standing = standingBefore
+        // Every pair on record after this scan, the ended ones too.
+        var records = recorded
+        if (standingBefore.isNotEmpty()) {
+            val back = standingBefore.keys.filterTo(HashSet()) { id ->
+                val source = previous[id]?.source.orEmpty()
+                source.isNotEmpty() && (source in currentIds || allAudioIds?.contains(source) == true)
+            }
+            if (back.isNotEmpty()) {
+                standing = standingBefore - back
+                records = HashMap(recorded).also { all ->
+                    for (id in back) all[id] = standingBefore.getValue(id).let { Superseding(it.successor, it.told, ended = true) }
+                }
+            }
+        }
+        // While its pair stands a track that went is counted nowhere: it is not looked for, and it is no duplicate
+        // of its successor. Its evidence stays on record for the day the pair ends, or is lost with the file beside
+        // the registry: then it counts again, which is the direction that vetoes.
+        fun counts(entry: Entry): Boolean = standing.isEmpty() || entry.id !in standing
+        val missing = previous.values.filter { it.source !in currentIds && counts(it) }
+        // Gone for certain: no audio row of any kind is left of them (a file in the system's trash still has one),
+        // and no storage that may hold them is away.
+        val gone = if (storageAvailable && allAudioIds != null) missing.filter { it.source !in allAudioIds } else emptyList()
+        val tagged = gone.any { it.tags?.releaseTrack != null }
+        // What a file must weigh, to the byte, to hold the bytes of one that is gone.
+        val goneSizes = markSizes(gone)
+        val canRelocate = unknown.isNotEmpty() && (tagged || unknown.any { goneSizes.mayBe(revision(it).bytes) })
         val facts = HashMap<String, TrackIdentityTags?>()
-        val unread = HashMap<String, Unread>()
+        val marks = HashMap<String, ContentMark>()
         if (canRelocate) {
             // Read all stale rows, including hidden/excluded ones: an unread duplicate must not
-            // make a seemingly unique match. Cached current revisions require no file I/O.
-            for (track in tracks) {
+            // make a seemingly unique match. Cached current revisions require no file I/O. For the content mark
+            // only a row as large as a file that is gone can be its copy, and no other is opened for it.
+            //
+            // And of those no more than SCAN_MARK_READS, the new rows first: this runs under the registry's monitor
+            // and the library's scan lock, and what it reads is lost when the scan is cancelled. A row left unread
+            // by the cap is like any row that could not be read: it has no mark here, so it is matched to nothing,
+            // and it stands among the unread files that may be a second copy (below) and vetoes every match by a
+            // mark of its size. Such a row is registered as a new track, read by the background pass, and linked
+            // to the track it replaced by a later scan (superseded, below). The tags are read as release 0.9.6
+            // read them, uncapped: files with release-track ids keep their ids through a large move as they did.
+            var markReads = SCAN_MARK_READS
+            val newFirst = if (unknown.isEmpty() || unknown.size == tracks.size) tracks else unknown + tracks.filter { retained(it) != null }
+            for (track in newFirst) {
                 cancellationCheck()
                 val old = retained(track)
                 val current = revision(track)
-                val tags = if (old?.checked != null &&
-                    !current.isEmpty() && old.checked == current) old.tags
-                else safelyRead(track)
-                facts[track.id.value] = tags
-                if (tags == null) unread.getOrPut(volume(track), ::Unread).add(track.durationMs)
+                val tagsCached = old?.checked != null && !current.isEmpty() && old.checked == current
+                val markCached = old != null && old.marked && !current.isEmpty() && old.revision == current
+                val wantTags = tagged && !tagsCached
+                val wantMark = !markCached && goneSizes.mayBe(current.bytes) && markReads > 0
+                if (wantMark) markReads--
+                val read = if (wantTags || wantMark) safelyRead(track, mark = wantMark, tags = wantTags) else null
+                if (tagged) facts[track.id.value] = if (tagsCached) old!!.tags else read?.tags
+                read?.mark?.let { marks[track.id.value] = it }
             }
         }
-        val oldGroups = previous.values.filter { it.tags?.releaseTrack != null }
-            .groupBy { it.tags!!.releaseTrack!! }
-        val newGroups = tracks.filter { facts[it.id.value]?.releaseTrack != null }
-            .groupBy { facts[it.id.value]!!.releaseTrack!! }
-        val matches = HashMap<String, Entry>()
-        if (canRelocate) for (track in unknown) {
-            val tags = facts[track.id.value] ?: continue
-            val key = tags.releaseTrack ?: continue
-            val old = oldGroups[key]?.singleOrNull() ?: continue
+        /** [track]'s tags as its file holds them now; null when that is not known. */
+        fun tagsOf(track: TrackDescriptor): TrackIdentityTags? {
+            val source = track.id.value
+            if (facts.containsKey(source)) return facts[source]
+            val old = retained(track) ?: return null
+            val current = revision(track)
+            return if (old.checked != null && !current.isEmpty() && old.checked == current) old.tags else null
+        }
+        /**
+         * [track]'s mark as its file is now, [ContentMark.NONE] for a file that was read and has none (an empty
+         * one, uncompressed audio); null when that is not known.
+         */
+        fun markOf(track: TrackDescriptor): ContentMark? {
+            marks[track.id.value]?.let { return it }
+            val old = retained(track) ?: return null
+            val current = revision(track)
+            if (!old.marked || current.isEmpty() || old.revision != current) return null
+            return old.mark ?: ContentMark.NONE
+        }
+        // A registered file that is gone may also have its successor among the rows that were registered before
+        // this scan: see below.
+        val canSupersede = gone.any { it.source.isNotEmpty() && (it.tags?.releaseTrack != null || it.markSize > 0) }
+        val matching = canRelocate || canSupersede
+        // By release-track id: the registered and the current files that carry each, and the current files whose
+        // tags are not known (see [Unread]).
+        val oldByTag: Map<String, List<Entry>> = if (matching && tagged) {
+previous.values.filter { it.tags?.releaseTrack != null && counts(it) }.groupBy { it.tags!!.releaseTrack!! }
+        } else {
+            emptyMap()
+        }
+        val newByTag = HashMap<String, MutableList<TrackDescriptor>>()
+        val unreadTags = HashMap<String, Unread>()
+        if (matching && tagged) for (track in tracks) {
+            val tags = tagsOf(track)
+            if (tags == null) unreadTags.getOrPut(volume(track), ::Unread).add(track.durationMs)
+            else tags.releaseTrack?.let { newByTag.getOrPut(it, ::ArrayList) += track }
+        }
+        // By content mark, the same: only among files as large as one that is gone.
+        val oldByMark = HashMap<ContentMark, MutableList<Entry>>()
+        val newByMark = HashMap<ContentMark, MutableList<TrackDescriptor>>()
+        val unreadMarks = HashMap<String, UnreadSizes>()
+        if (matching && goneSizes.isNotEmpty()) {
+            for (entry in previous.values) {
+                if (entry.markSize > 0 && goneSizes.holds(entry.markSize) && counts(entry)) {
+                    oldByMark.getOrPut(entry.mark!!, ::ArrayList) += entry
+                }
+            }
+            for (track in tracks) {
+                val mark = markOf(track)
+                if (mark == null) {
+                    val bytes = revision(track).bytes
+                    if (goneSizes.mayBe(bytes)) unreadMarks.getOrPut(volume(track), ::UnreadSizes).add(bytes)
+                } else if (mark.size > 0 && goneSizes.holds(mark.size)) {
+                    newByMark.getOrPut(mark, ::ArrayList) += track
+                }
+            }
+        }
+        /**
+         * What a match asks of the two files whatever the evidence: [old]'s row is gone from the device, and [track]
+         * is on its volume, in its format and as long, both lengths known, and their recording ids do not differ.
+         */
+        fun fits(old: Entry, track: TrackDescriptor, recording: String?): Boolean {
             val duration = track.durationMs
             val oldDuration = old.duration
-            if (newGroups[key]?.size != 1 || old.source in allAudioIds ||
+            return !(allAudioIds == null || old.source in allAudioIds ||
                 old.volume.isEmpty() || old.volume != volume(track) ||
                 old.extension.isEmpty() || old.extension != extension(track) ||
                 oldDuration == null || duration == null || oldDuration <= 0 || duration <= 0 ||
                 kotlin.math.abs(oldDuration - duration) > SAME_TRACK_DURATION_MS ||
-                (old.tags?.recording != null && tags.recording != null && old.tags.recording != tags.recording) ||
-                unread[volume(track)]?.mayHoldACopyOf(oldDuration, duration) == true
-            ) continue
-            matches[track.id.value] = old
+                (old.tags?.recording != null && recording != null && old.tags.recording != recording))
+        }
+        val matches = HashMap<String, Entry>()
+        if (canRelocate) {
+            val claims = HashMap<String, Int>()
+            for (track in unknown) {
+                val tags = tagsOf(track)
+                // Exactly one registered and exactly one current file carry the evidence, and no file that could
+                // not be read may be a second copy: for the release-track id, and for the content mark.
+                val byTag = tags?.releaseTrack?.let { key ->
+                    oldByTag[key]?.singleOrNull()?.takeIf { old ->
+                        newByTag[key]?.size == 1 && fits(old, track, tags.recording) &&
+                            unreadTags[volume(track)]?.mayHoldACopyOf(old.duration!!, track.durationMs!!) != true
+                    }
+                }
+                val byMark = markOf(track)?.takeIf { it.size > 0 }?.let { key ->
+                    oldByMark[key]?.singleOrNull()?.takeIf { old ->
+                        newByMark[key]?.size == 1 && fits(old, track, tags?.recording) &&
+                            unreadMarks[volume(track)]?.mayHoldACopyOf(key.size) != true
+                    }
+                }
+                // The stricter reading wherever one track's history could reach another file: a file whose id names
+                // one registered track and whose bytes name another is neither.
+                if (byTag != null && byMark != null && byTag !== byMark) continue
+                val old = byTag ?: byMark ?: continue
+                matches[track.id.value] = old
+                claims[old.id] = (claims[old.id] ?: 0) + 1
+            }
+            // And a registered track that two new files name, one by its id and one by its bytes, is neither of them.
+            matches.values.removeAll { claims.getValue(it.id) > 1 }
+        }
+        // The copy that was registered while the original was still there (issue #17): a file manager copied the
+        // file, the app scanned and saw two files, and the original was deleted afterwards. No row changes hands
+        // then, the copy has an id of its own already. The track that is gone is SUPERSEDED by the registered,
+        // current track that carries its evidence, and the app moves what it keeps per track (see [superseded]).
+        //
+        // The rules are those of a relocation, and where they could be read two ways the stricter one holds, because
+        // this ends in one track's playlists and listens being another's, which nothing takes back: the row is gone
+        // from every audio row, the trash included, with no storage away; it was not relocated in this scan; exactly
+        // two registered entries that count carry the evidence (the one that is gone and its successor: a third,
+        // present or long deleted, vetoes); exactly one current file carries it, that file is the successor's row
+        // and holds the evidence at its revision of now, same volume, same format, both lengths known and within
+        // the tolerance, no differing recording id, and no current file of unknown evidence that may be a second
+        // copy, on any volume (a relocation asks only its own, as in 0.9.6: a registered third copy vetoes here
+        // wherever it lies, and an unread one must not do less). And it is a move ([mayFollow]): the successor was first seen after the track that went, and not
+        // far from the day that track left the library. Or it is a move taken back ([returnedFrom]): the successor
+        // is a track that was itself superseded by this one, and came back. Nothing is opened for it: a row not
+        // read yet counts as unknown, and the background pass reads it before the next scan.
+        //
+        // The release-track id is held to more here than in a relocation. There the file went and came within one
+        // scan, retagged on the way perhaps, and the id is what says so: the original use, kept as it was. Here two
+        // files lay side by side, and a tag editor that copies one file's tags onto another gives two different
+        // songs one release-track id and one recording id. So the id of the track that went counts only as read at
+        // its last known revision ([lastReleaseTrack]), and it is not enough when both files have a content mark
+        // and the marks differ: those are different bytes, and one's history is not the other's.
+        val time = now()
+        val superseded = HashMap<String, Entry>()
+        if (canSupersede) {
+            val relocated = matches.values.mapTo(HashSet()) { it.id }
+            fun successor(
+                old: Entry,
+                group: List<Entry>?,
+                current: List<TrackDescriptor>?,
+                unreadCopy: (TrackDescriptor) -> Boolean,
+            ): Entry? {
+                if (group?.size != 2) return null
+                val other = if (group[0] === old) group[1] else if (group[1] === old) group[0] else return null
+                val track = current?.singleOrNull() ?: return null
+                if (retained(track) !== other || !fits(old, track, tagsOf(track)?.recording) || unreadCopy(track)) return null
+                return other.takeIf {
+                    returnedFrom(records, old, it) || (allRowsIncludeTrash || sameScan(old, it)) && mayFollow(old, it, time)
+                }
+            }
+            for (old in gone) {
+                if (old.source.isEmpty() || old.id in relocated) continue
+                val tagKey = lastReleaseTrack(old)
+                val byTag = tagKey?.let { key ->
+                    successor(old, oldByTag[key], newByTag[key]) { track ->
+                        unreadTags.values.any { it.mayHoldACopyOf(old.duration!!, track.durationMs!!) }
+                    }
+                }
+                val byMark = old.mark?.let { key ->
+                    successor(old, oldByMark[key], newByMark[key]) { unreadMarks.values.any { it.mayHoldACopyOf(key.size) } }
+                }
+                // Two kinds of evidence naming two successors name none: also when the id's successor is one the
+                // id alone could not make, below.
+                if (byTag != null && byMark != null && byTag !== byMark) continue
+                if (byMark != null) {
+                    superseded[old.id] = byMark
+                } else if (byTag != null) {
+                    // The successor's mark as its file is now: the one current file that carries the id.
+                    val current = newByTag.getValue(tagKey).single().let(::markOf)
+                    if (!differentBytes(old.mark, current)) superseded[old.id] = byTag
+                }
+            }
         }
 
         val next = LinkedHashMap<String, Entry>(previous)
+        // A row this scan misses for the first time left the library now: in the trash, on a card that is out,
+        // or gone. An entry that gets a row below is made anew, and has not left.
+        var timesChanged = false
+        if (time > 0) for (entry in previous.values) {
+            if (entry.left == 0L && entry.source.isNotEmpty() && entry.source !in currentIds) {
+                next[entry.id] = entry.copy(left = time)
+                timesChanged = true
+            }
+        }
         // IDs taken: every registered one, every current source, and those minted in this pass.
         val minted = HashSet<String>()
         val rows = arrayOfNulls<Entry>(tracks.size)
@@ -249,21 +668,38 @@ internal class AndroidTrackIdentities(
         val resolved = tracks.mapIndexed { index, track ->
             cancellationCheck()
             val source = track.id.value
-            val old = retained(track) ?: matches[source]
+            val kept = retained(track)
+            val old = kept ?: matches[source]
             // The scan's own strings where the values agree: the decoded ones are a private copy.
             val id = old?.id?.let { if (it == source) source else it }
                 ?: freshId(source) { it in previous || it in currentIds || it in minted }
             if (id != source && id !in previous) minted += id
             // A source number reappearing on a different volume, or for another file, must not steal an old app ID.
-            bySource(source)?.takeIf { it.id != id }?.let { next[it.id] = it.copy(source = "") }
+            // The mark goes with the row: it is kept for a row at a revision, and an entry with no row has none
+            // after a restart either.
+            bySource(source)?.takeIf { it.id != id }?.let {
+                next[it.id] = it.copy(source = "", markSize = UNMARKED, markHigh = 0, markLow = 0, left = 0)
+            }
             val tags = if (facts.containsKey(source)) facts[source] else old?.tags
+            val read = marks[source]
             // One instance for the entry, its check mark and the row: a compact descriptor forms a new string per read.
             val revision = revision(track)
             val checked = if (facts[source] != null) revision else old?.checked?.let {
                 if (it == revision) revision else it
             }
+            // The mark is the file's at this revision of this row, read now or before, or it is not known.
+            val marked = kept?.takeIf { it.marked && !revision.isEmpty() && it.revision == revision }
+            // A row the registry holds no track for is first seen now; a clock that names no time gives none. The
+            // file of a track that moved within this scan is no new copy: the time goes with the track, or a track
+            // that was there all along would pass for the copy of one deleted long ago.
+            // And a row that is back among the scan's rows has not left: that is saved too.
+            if (kept == null || kept.left != 0L) timesChanged = true
             val entry = Entry(
                 id, source, volume(track), extension(track), track.durationMs ?: NO_DURATION, revision, checked, tags,
+                read?.size ?: marked?.markSize ?: UNMARKED,
+                read?.high ?: marked?.markHigh ?: 0,
+                read?.low ?: marked?.markLow ?: 0,
+                firstSeen = old?.firstSeen ?: if (time > 0) time else SEEN_UNKNOWN,
             )
             next[id] = entry
             rows[index] = entry
@@ -277,7 +713,17 @@ internal class AndroidTrackIdentities(
             }
             if (id == source) track else track.copy(id = TrackId(id))
         }
-        commit(next)
+        // The entry of a track that is superseded is not touched: the registry stays what 0.9.6 writes, and the
+        // track can come back as itself. The pair is kept beside the registry, and saved after it: a pair is never
+        // on storage without the registry it was read from, and one that could not be saved is found again by the
+        // next scan for as long as it qualifies.
+        var pairs = records
+        if (superseded.isNotEmpty()) {
+            pairs = HashMap(records).also { all ->
+                for ((id, successor) in superseded) all[id] = Superseding(successor.id, told = false)
+            }
+        }
+        commit(next, pairs, unsaved = marks.isNotEmpty() || timesChanged || pairs !== recorded)
         @Suppress("UNCHECKED_CAST")
         currentRows = rows as Array<Entry>
         currentAudio = audio
@@ -320,12 +766,18 @@ internal class AndroidTrackIdentities(
 
     /** Cheap launch first; learn metadata in the existing background enrichment phase. */
     fun remember(cancellationCheck: () -> Unit = {}) {
-        // No copy of the published map: scans replace it with a new one, and only this pass's own
-        // commits (on this thread, under the monitor) change it in place.
+        // No copy of the published map. Scans replace it with a new one and leave this one as it was. What changes
+        // it in place is a background pass's commits and nothing else (an acknowledged pair is not in it): this
+        // pass's own, on this thread, and those of a pass that was cancelled for this one and is still finishing.
+        // Both hold the monitor and only give an id that is there another entry, so a read here, without the
+        // monitor, finds an entry of before or of after. One that is no longer current is dropped at the commit,
+        // which compares it under the monitor.
         val (rows, known, aliases) = synchronized(this) { Triple(currentRows, load(), sourceAliases) }
         val audio = synchronized(this) { currentAudio }
-        val updates = ArrayList<Pair<Entry, TrackIdentityTags>>()
-        val updatedRows = ArrayList<Int>()
+        var updates = ArrayList<Learned>()
+        var updatedRows = ArrayList<Int>()
+        var marksWaiting = 0
+        val marksPerCommit = marksPerCommit(rows.size)
         // Committed every REMEMBER_CHUNK reads and at the end, including completed reads before
         // cancellation. Do not hold the registry monitor across file reads or rewrite a large registry
         // per track; neither hold a first pass's reads for the whole library (~100 bytes a song).
@@ -334,24 +786,63 @@ internal class AndroidTrackIdentities(
             synchronized(this) {
                 val current = load()
                 val changes = HashMap<String, Entry>()
-                for ((old, facts) in updates) {
-                    if (current[old.id] == old) changes[old.id] = old.copy(tags = facts, checked = old.revision)
+                for (learned in updates) {
+                    if (current[learned.old.id] == learned.old) changes[learned.old.id] = learned.entry()
                 }
                 commitInPlace(changes)
                 // The scanned rows read the entries now registered, so the replaced ones can go.
                 if (rows === currentRows) {
-                    for ((k, index) in updatedRows.withIndex()) changes[updates[k].first.id]?.let { rows[index] = it }
+                    for ((k, index) in updatedRows.withIndex()) changes[updates[k].old.id]?.let { rows[index] = it }
                 }
             }
             updates.clear()
             updatedRows.clear()
+            marksWaiting = 0
+        }
+        // The marks alone, every REMEMBER_MARKS_PER_COMMIT of them (see marksPerCommit): they are what a pass pays for (a quarter of a
+        // megabyte read a file), and they cost the registry nothing, since a mark is no part of any of its lines.
+        // Only the file beside the registry is written. A pass that dies loses at most one such chunk, where it
+        // lost everything. The tags learned in the same openings wait for the registry's own commit as before:
+        // after a death they are read again, from files that are then opened for nothing else.
+        fun commitMarks() {
+            synchronized(this) {
+                val current = load()
+                val changes = HashMap<String, Entry>()
+                for (learned in updates) {
+                    val mark = learned.mark ?: continue
+                    if (current[learned.old.id] == learned.old) changes[learned.old.id] = learned.old.marked(mark)
+                }
+                commitInPlace(changes)
+                // What is left to commit is the tags, on top of the entries that now hold their marks.
+                val waiting = ArrayList<Learned>()
+                val waitingRows = ArrayList<Int>()
+                for ((k, learned) in updates.withIndex()) {
+                    val entry = changes[learned.old.id]
+                    if (entry != null) {
+                        learned.old = entry
+                        learned.mark = null
+                        if (rows === currentRows) rows[updatedRows[k]] = entry
+                    }
+                    if (learned.tags != null || learned.mark != null) {
+                        waiting += learned
+                        waitingRows += updatedRows[k]
+                    }
+                }
+                updates = waiting
+                updatedRows = waitingRows
+            }
+            marksWaiting = 0
         }
         try {
             for ((index, row) in rows.withIndex()) {
                 cancellationCheck()
                 val old = entryForSource(known, aliases, row.source) ?: continue
-                if (old.volume != row.volume || old.revision != row.revision ||
-                    (!old.revision.isEmpty() && old.checked == old.revision)) continue
+                if (old.volume != row.volume || old.revision != row.revision) continue
+                // A row with no revision says nothing of whether its file changed: it is read at every pass.
+                val dated = !old.revision.isEmpty()
+                val tagsKnown = dated && old.checked == old.revision
+                val markKnown = dated && old.marked
+                if (tagsKnown && markKnown) continue
                 val probe = TrackDescriptor(
                     id = TrackId(row.source),
                     audioUri = (audio?.get(index) ?: MEDIA_STORE_URI).let {
@@ -361,15 +852,75 @@ internal class AndroidTrackIdentities(
                     storageVolume = row.volume,
                 )
                 // A file whose tags do not fit in memory fails the same way at every launch: it is recorded as
-                // read, with no tags, like a file that has none.
-                val facts = safelyRead(probe, tooLarge = TrackIdentityTags()) ?: continue
-                updates += old to facts
+                // read, with no tags, like a file that has none. Tags already on record are not read again for a
+                // mark that is missing (a registry of 0.9.6, a lost list of marks).
+                val evidence = safelyRead(probe, mark = !markKnown, tags = !tagsKnown, tooLarge = TrackIdentityTags()) ?: continue
+                val tags = if (tagsKnown) null else evidence.tags
+                val mark = if (markKnown) null else evidence.mark
+                if (tags == null && mark == null) continue
+                updates += Learned(old, tags, mark)
                 updatedRows += index
-                if (updates.size >= REMEMBER_CHUNK) commitUpdates()
+                if (mark != null) marksWaiting++
+                if (updates.size >= REMEMBER_CHUNK) commitUpdates() else if (marksWaiting >= marksPerCommit) commitMarks()
             }
         } finally {
             commitUpdates()
         }
+    }
+
+    /**
+     * The tracks that are superseded and not yet acknowledged, each with the track that took its place: the last
+     * one, where that track was superseded in its turn (whether or not that was acknowledged), and only while that
+     * one is in the library, so that what moves never comes to rest on a track that is gone: a pair whose successor
+     * the last scan missed (deleted too, on a card that is out) waits until a scan holds it again. Read from what
+     * is kept beside the registry, so it is the same after the process died. A pair one of whose tracks the
+     * registry does not hold is not reported.
+     *
+     * A pair is recorded by a scan, under all of [resolve]'s rules, and stands until a scan finds the row number of
+     * the track that went among the audio rows again.
+     */
+    @Synchronized
+    fun superseded(): List<SupersededTrack> {
+        val known = load()
+        val pairs = standing(supersedings)
+        val reported = ArrayList<SupersededTrack>()
+        for ((gone, pair) in pairs) {
+            if (pair.told || gone !in known) continue
+            val successor = lastSuccessor(pairs, pair) ?: continue
+            val last = known[successor] ?: continue
+            if (last.source.isEmpty() || last.left != 0L) continue
+            reported += SupersededTrack(gone = TrackId(gone), successor = TrackId(successor))
+        }
+        reported.sortBy { it.gone.value }
+        return reported
+    }
+
+    /**
+     * [acted] were acted on: they are not reported again. An IOException when that cannot be saved, and then they
+     * are. The pairs stay on record, so that the tracks that went keep out of their successors' way.
+     *
+     * Each is acknowledged as it was reported and not otherwise: a pair that has ended since, or whose track is
+     * followed to another successor by now (a scan ran while the app was at work), is not the pair the app acted
+     * on, and what it would be told of next is not settled by this.
+     */
+    @Synchronized
+    fun forgetSuperseded(acted: Collection<SupersededTrack>) {
+        val known = load()
+        val pairs = supersedings
+        val standing = standing(pairs)
+        var told: HashMap<String, Superseding>? = null
+        for (one in acted) {
+            val id = one.gone
+            val pair = standing[id.value]?.takeIf { !it.told } ?: continue
+            if (lastSuccessor(standing, pair) != one.successor.value) continue
+            val all = told ?: HashMap(pairs).also { told = it }
+            all[id.value] = Superseding(pair.successor, told = true)
+        }
+        val next = told ?: return
+        // On storage first: an acknowledgement that is only in memory would be taken back by a restart.
+        writeSidecar { writer -> encodeSidecar(known.values, next, writer) }
+        supersedings = next
+        sidecarUnsaved = false
     }
 
     @Synchronized
@@ -386,45 +937,147 @@ internal class AndroidTrackIdentities(
     fun volumes(): Set<String> = load().values.mapNotNullTo(HashSet()) { it.volume.takeIf(String::isNotEmpty) }
 
     /**
-     * [track]'s tags, or null when they could not be read. [tooLarge] is the answer for a file that
-     * breaks the reader with an Error (a tag larger than the heap is an OutOfMemoryError): one file
-     * another app wrote must not end the scan or the process.
+     * What one opening of [track]'s file found, its mark when [mark] asks and its tags when [tags] asks: null when
+     * the file could not be opened, and each of the two null when it alone could not be read or was not asked for.
+     * [tooLarge] is the answer for tags that
+     * break the reader with an Error (a tag larger than the heap is an OutOfMemoryError): one file another app
+     * wrote must not end the scan or the process.
      */
-    private fun safelyRead(track: TrackDescriptor, tooLarge: TrackIdentityTags? = null): TrackIdentityTags? = try {
-        readTags(track)
+    private fun safelyRead(
+        track: TrackDescriptor,
+        mark: Boolean,
+        tags: Boolean,
+        tooLarge: TrackIdentityTags? = null,
+    ): FileEvidence? = try {
+        val evidence = readFile(track, mark, tags)
+        when (val failure = evidence?.tagsFailure) {
+            null -> evidence
+            is CancellationException -> throw failure
+            is Exception -> FileEvidence(evidence.mark, null)
+            else -> FileEvidence(evidence.mark, tooLarge)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         null
     } catch (_: Throwable) {
-        tooLarge
+        tooLarge?.let { FileEvidence(null, it) }
     }
 
     private fun load(): MutableMap<String, Entry> {
         entries?.let { return it }
-        return (read()?.use { decode(it, ::shared) } ?: LinkedHashMap()).also(::publish)
+        val read = read()?.use { decode(it, ::shared) } ?: LinkedHashMap()
+        // Before anything is published: a reading that fails with an Error (no memory for the file) must leave
+        // nothing loaded. Entries published without what is kept beside them had the next save write that file
+        // anew, empty of every time and pair.
+        attachSidecar(read)
+        publish(read)
+        return read
+    }
+
+    /**
+     * Gives the entries of [known] what is kept beside the registry for their rows, and reads the superseded pairs.
+     *
+     * A mark is given for the track, the row and the revision the entry holds now, and for no other. The time a
+     * track was first seen is the one saved for it under its row; a track the file does not name there was
+     * registered while the file could not be written, or by release 0.9.6 during a stay on it, and its time is
+     * [SEEN_UNKNOWN], not "before any on record": such a track may be newer than every one that has a time.
+     *
+     * A file that is missing, cannot be read or is damaged anywhere gives nothing: no marks, no pairs, and every
+     * row as one from before times were kept ([SEEN_BEFORE_RECORDS]), which is what the rows of a registry of 0.9.6
+     * are. None of them is a successor then, so nothing is superseded among them.
+     */
+    private fun attachSidecar(known: MutableMap<String, Entry>) {
+        supersedings = emptyMap()
+        val saved = savedSidecar() ?: return
+        val changed = ArrayList<Entry>()
+        for (entry in known.values) {
+            if (entry.source.isEmpty()) continue
+            // What is saved for a row is saved for the track that had it: after a rebuilt database the number may be
+            // another track's, and a file that could not be written since still speaks of the old one.
+            val row = saved.rows[entry.source]?.takeIf { it.id == entry.id }
+            val seen = row?.firstSeen ?: SEEN_UNKNOWN
+            val left = row?.left ?: 0
+            val mark = row?.mark?.takeIf { row.revision == entry.revision }
+            if (mark != null || seen != entry.firstSeen || left != entry.left) {
+                changed += (mark?.let(entry::marked) ?: entry).copy(firstSeen = seen, left = left)
+            }
+        }
+        for (entry in changed) known[entry.id] = entry
+        // A pair names two registered tracks, or it is not this registry's.
+        supersedings = saved.pairs.filter { (gone, pair) -> gone != pair.successor && gone in known && pair.successor in known }
+    }
+
+    /**
+     * The file beside the registry as [readSidecar] gives it; null when there is none or it is damaged. A reading
+     * that fails is tried once more before the file counts as lost: the next save replaces it, and an error of the
+     * storage that passes must not cost what an intact file holds.
+     */
+    private fun savedSidecar(): Sidecar? {
+        repeat(2) {
+            try {
+                return readSidecar()?.use(::decodeSidecar)
+            } catch (_: IOException) {
+                // Once more.
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        return null
+    }
+
+    /**
+     * Writes what is kept beside the registry when some of it is not on storage yet. Never an error: the registry
+     * is saved already, and what is lost with this file is read or found again, or errs on the side that vetoes
+     * (see [readSidecar]).
+     */
+    private fun saveSidecar() {
+        if (!sidecarUnsaved) return
+        val current = entries ?: return
+        val pairs = supersedings
+        try {
+            writeSidecar { writer -> encodeSidecar(current.values, pairs, writer) }
+            sidecarUnsaved = false
+        } catch (_: IOException) {
+            // Tried again with the next thing saved.
+        }
     }
 
     /**
      * Stores [changes] (entries of ids already registered, with their ids and sources unchanged) and only then
      * replaces them in the published map, in place: a full copy of a 100,000-song registry per commit was as large
-     * as the registry itself. Callers hold the monitor.
+     * as the registry itself. "Stores" is the registry: an IOException when it cannot be written, and nothing is
+     * replaced then. What the changes add beside it (marks) is written after, and a failure there is not an error:
+     * the entries hold the marks in memory, and the file is tried again with the next thing saved. Callers hold the
+     * monitor.
      */
     private fun commitInPlace(changes: Map<String, Entry>) {
         if (changes.isEmpty()) return
         val current = load()
-        write { writer -> encode(current.values.map { changes[it.id] ?: it }, writer) }
+        // A mark alone changes no line of the registry: the 10,000 marks a registry of 0.9.6 gains do not rewrite it.
+        if (changes.any { (id, entry) -> current[id]?.sameLine(entry) != true }) {
+            write { writer -> encode(current.values.map { changes[it.id] ?: it }, writer) }
+        }
+        if (changes.any { (id, entry) -> current[id]?.sameSidecar(entry) != true }) sidecarUnsaved = true
         for ((id, entry) in changes) current[id] = entry
+        saveSidecar()
     }
 
-    /** [next] must be a map this registry owns; only [commitInPlace] changes it afterwards. */
-    private fun commit(next: MutableMap<String, Entry>) {
+    /**
+     * [next] must be a map this registry owns; only [commitInPlace] changes it afterwards. [pairs] are the
+     * superseded pairs that stand with it, and [unsaved] says whether it or they hold something that is kept beside
+     * the registry and is not on storage yet.
+     */
+    private fun commit(next: MutableMap<String, Entry>, pairs: Map<String, Superseding>, unsaved: Boolean) {
         // Publication follows durable storage. A failed save must never expose aliases that
         // disappear after a restart, or rewrite any of the user's other stores.
-        if (next != entries) write { writer -> encode(next.values, writer) }
+        if (entries?.let { sameLines(it, next) } != true) write { writer -> encode(next.values, writer) }
         // Published even when unchanged: these entries share their strings with the scan's rows,
         // where the decoded ones held a private copy of every ID, volume and revision.
         publish(next)
+        supersedings = pairs
+        if (unsaved) sidecarUnsaved = true
+        saveSidecar()
     }
 
     private fun publish(next: MutableMap<String, Entry>) {
@@ -472,18 +1125,140 @@ internal class AndroidTrackIdentities(
         }
     }
 
+    /**
+     * [Unread] for the content mark: the files of one volume that could not be read for theirs, by their sizes. A
+     * file holds the bytes of another only when it is as large to the byte, so only an unread file of that size, or
+     * one whose size MediaStore does not say, may be a second copy of a file that moved.
+     */
+    private class UnreadSizes {
+        private var unknownSize = false
+        private val sizes = HashSet<Long>()
+
+        fun add(bytes: Long?) {
+            if (bytes == null) unknownSize = true else sizes += bytes
+        }
+
+        fun mayHoldACopyOf(size: Long): Boolean = unknownSize || size in sizes
+    }
+
     private companion object {
         const val HEADER = "latentjam-track-identities-v1"
+
+        /** The sizes of the content marks of [entries], sorted: what a file must weigh to hold the bytes of one. */
+        fun markSizes(entries: Collection<Entry>): LongArray {
+            var count = 0
+            for (entry in entries) if (entry.markSize > 0) count++
+            if (count == 0) return NO_SIZES
+            val sizes = LongArray(count)
+            var index = 0
+            for (entry in entries) if (entry.markSize > 0) sizes[index++] = entry.markSize
+            sizes.sort()
+            return sizes
+        }
+
+        private val NO_SIZES = LongArray(0)
+
+        fun LongArray.holds(size: Long): Boolean = binarySearch(size) >= 0
+
+        /** Whether a row that names [bytes] (null when it names none) may be a file of one of these sizes. */
+        fun LongArray.mayBe(bytes: Long?): Boolean = isNotEmpty() && (bytes == null || holds(bytes))
 
         /** How far apart the lengths of two files of one track may be: what a match asks of the moved file itself. */
         private const val SAME_TRACK_DURATION_MS = 1_000L
         private const val MEDIA_STORE_SONGS = "content://media/external/audio/media/"
         private const val NO_DURATION = Long.MIN_VALUE
 
+        /** [Entry.markSize] of a file not read for its mark. */
+        private const val UNMARKED = Long.MIN_VALUE
+
+        /**
+         * [Entry.firstSeen] of a row that was registered before such times were kept: every row of a registry of
+         * 0.9.6, and every row when the file beside the registry is lost. Earlier than any time on record, so such
+         * a track can be superseded by a copy made since, and is itself never a successor.
+         */
+        private const val SEEN_BEFORE_RECORDS = 0L
+
+        /**
+         * [Entry.firstSeen] of a row whose time was not saved (see [attachSidecar]), or was never told (a clock
+         * that names none). The stricter reading both ways: it is not a successor, and it was not seen before
+         * anything, so nothing supersedes it either.
+         */
+        private const val SEEN_UNKNOWN = Long.MAX_VALUE
+
+        /**
+         * The release-track id of an entry whose row is gone, as far as it is known to be what its file carried at
+         * the end: read at the entry's last revision. An entry changed in place after its tags were read, and not
+         * read since, has none, and neither has one whose row named no revision (nothing says it did not change).
+         * For superseding only; it still counts among the files that carry the id, which is the side that vetoes.
+         */
+        fun lastReleaseTrack(entry: Entry): String? =
+            entry.tags?.releaseTrack?.takeIf { !entry.revision.isEmpty() && entry.checked == entry.revision }
+
+        /** The pairs of [all] that stand: all of them, but for the few that ended. */
+        fun standing(all: Map<String, Superseding>): Map<String, Superseding> =
+            if (all.values.none { it.ended }) all else all.filterValues { !it.ended }
+
+        /**
+         * The track that what was kept for a track comes to rest on, [pair] being its pair among the [standing]
+         * ones: its successor, or the last one where that track was superseded in its turn. A chain is no longer
+         * than the pairs; a ring (a file changed by hand) has no end, and null says so.
+         */
+        fun lastSuccessor(standing: Map<String, Superseding>, pair: Superseding): String? {
+            var successor = pair.successor
+            var steps = standing.size
+            while (steps-- > 0) successor = standing[successor]?.successor ?: return successor
+            return successor.takeIf { it !in standing }
+        }
+
+        /**
+         * Whether [successor] is a track that was once superseded by [gone], in a pair that ended when its row came
+         * back. By then the app may have moved what was kept for it to [gone], and with [gone] going it must find
+         * its way back: 0.9.6 never moved it, and the track that returned had everything. So for these two the
+         * times are not asked ([mayFollow]), which would refuse it: the track that came back is the older one.
+         * Every other rule of a superseding holds. On every device: where a pair can be made (below Android 11
+         * only for the rows of one scan), what it moved must be able to come back.
+         */
+        fun returnedFrom(
+            records: Map<String, Superseding>,
+            gone: Entry,
+            successor: Entry,
+            /** The tracks whose pairs the scan at hand ends, where [records] do not say so yet. */
+            endingNow: Set<String> = emptySet(),
+        ): Boolean = records[successor.id]?.let { (it.ended || successor.id in endingNow) && it.successor == gone.id } == true
+
+        /** Whether two files are known to hold different bytes: both have a mark, and the marks differ. */
+        fun differentBytes(one: ContentMark?, other: ContentMark?): Boolean =
+            one != null && other != null && one.size > 0 && other.size > 0 && one != other
+
+        /**
+         * Whether [successor] taking the place of [gone], at a scan at [time], is a move made by copying and
+         * deleting, as far as the times on record say: the successor was first seen at a known time, after the
+         * track that went (two tracks first seen in one scan are neither's copy), and no further than
+         * [SUPERSEDING_WINDOW_MS] from the day the track that went left the library ([Entry.left]; this scan, when
+         * it is the first to miss it). Before that day, the usual order, or after it, while the original still lay
+         * in a trash. A clock that went back behind either time says nothing of how far apart they are, and
+         * nothing is superseded then.
+         */
+        fun mayFollow(gone: Entry, successor: Entry, time: Long): Boolean {
+            val seen = successor.firstSeen
+            if (seen <= SEEN_BEFORE_RECORDS || seen == SEEN_UNKNOWN) return false
+            if (seen <= gone.firstSeen) return false
+            val left = if (gone.left > 0) gone.left else time
+            if (time < seen || time < left) return false
+            return kotlin.math.abs(left - seen) <= SUPERSEDING_WINDOW_MS
+        }
+
+        /**
+         * Whether [successor] was first seen in the very scan that first missed [gone]: one scan stamps both with
+         * one reading of the clock. The file went and its copy came between two scans, a move as a relocation
+         * knows it.
+         */
+        fun sameScan(gone: Entry, successor: Entry): Boolean = gone.left > 0 && gone.left == successor.firstSeen
+
         /** How far MediaStore's length for one file moves between two readings of it (a retag, another extractor). */
         private const val SAME_FILE_DURATION_MS = 1_000L
 
-        /** Tag reads per registry commit in [remember]. */
+        /** Reads per registry commit in [remember]; the marks among them are saved sooner (REMEMBER_MARKS_PER_COMMIT). */
         private const val REMEMBER_CHUNK = 16_384
 
         /** Marks a scanned row whose audio URI is MediaStore's own for its source (formed when read, not held). */
@@ -529,6 +1304,133 @@ internal class AndroidTrackIdentities(
             val lines = text.split('\n')
             if (lines.first() != UNCHECKED_HEADER) return null
             return lines.drop(1).filterTo(HashSet(), String::isNotEmpty)
+        }
+
+        /** Whether the registry holds the same lines for [before] and [after]: marks are not part of it. */
+        fun sameLines(before: Map<String, Entry>, after: Map<String, Entry>): Boolean {
+            if (before.size != after.size) return false
+            for ((id, entry) in before) if (after[id]?.sameLine(entry) != true) return false
+            return true
+        }
+
+        /**
+         * First line of the file kept beside the registry. Its number is also the number of the scheme the marks
+         * were made by ([contentMarkOf]): a file of another number is not read at all, so marks of two schemes are
+         * never compared. The times and the pairs go with it, which is the loss [readSidecar] describes.
+         */
+        const val SIDECAR_HEADER = "latentjam-track-evidence-v3"
+
+        /**
+         * A registered row as that file holds it: the track [id] that had it, when that track was first seen, when
+         * the row [left] the library (0 for one that has not) and, for [revision], its [mark].
+         */
+        class SavedRow(val id: String, val firstSeen: Long, val left: Long, val revision: Revision?, val mark: ContentMark?)
+
+        /** What that file holds: its rows by their sources, and the superseded pairs by the track that went. */
+        class Sidecar(val rows: Map<String, SavedRow>, val pairs: Map<String, Superseding>)
+
+        fun plain(value: String): Boolean = value.none { it == '|' || it == '\n' || it == '\r' }
+
+        /**
+         * `r|source|id|seen|left` for an entry with a row, and `|revision|size|high|low` after it when the row was
+         * read for its mark at that revision (the digest's halves as signed decimals). `id` is empty for a track
+         * that goes by its row's number, which nearly all do, and written as the registry writes its fields
+         * otherwise. `seen` is the time in milliseconds, `0` for a track from before times were kept and `-` for a
+         * time that is not known; `left` is the time the row left the library, empty for one that is in it. Null
+         * for an entry with no row, or one this plain line cannot hold: such a track has no known time when it is
+         * read back.
+         */
+        fun rowLine(entry: Entry): String? {
+            if (entry.source.isEmpty() || !plain(entry.source)) return null
+            val seen = if (entry.firstSeen == SEEN_UNKNOWN || entry.firstSeen < 0) "-" else entry.firstSeen.toString()
+            val id = if (entry.id == entry.source) "" else PayloadHex.encode(entry.id)
+            val row = "r|${entry.source}|$id|$seen|${if (entry.left > 0) entry.left.toString() else ""}"
+            if (!entry.marked || entry.revision.isEmpty()) return row
+            val revision = entry.revision.toString()
+            if (!plain(revision)) return row
+            return "$row|$revision|${entry.markSize}|${entry.markHigh}|${entry.markLow}"
+        }
+
+        /**
+         * `p|gone|successor|state`, the two ids as the registry writes its fields; the state is 0 for a pair that
+         * waits, 1 for one the app was told of, and 2 for one that ended.
+         */
+        fun pairLine(gone: String, pair: Superseding): String =
+            "p|${PayloadHex.encode(gone)}|${PayloadHex.encode(pair.successor)}|${if (pair.ended) 2 else if (pair.told) 1 else 0}"
+
+        /**
+         * `SIDECAR_HEADER \n sha256(body) \n body`: one [rowLine] per entry with a row, sorted by ID, then one
+         * [pairLine] per pair, sorted by the track that went. Two passes, as [encode].
+         */
+        fun encodeSidecar(values: Collection<Entry>, pairs: Map<String, Superseding>, writer: Writer) {
+            val sorted = values.filter { it.source.isNotEmpty() }.sortedBy { it.id }
+            val gone = pairs.keys.sorted()
+            fun lines(each: (String) -> Unit) {
+                for (entry in sorted) rowLine(entry)?.let(each)
+                for (id in gone) each(pairLine(id, pairs.getValue(id)))
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var first = true
+            lines { line ->
+                if (!first) digest.update('\n'.code.toByte())
+                digest.update(line.encodeToByteArray())
+                first = false
+            }
+            writer.write(SIDECAR_HEADER)
+            writer.write("\n")
+            writer.write(hexDigest(digest))
+            lines { line ->
+                writer.write("\n")
+                writer.write(line)
+            }
+            // An empty body still ends the digest's line, as the registry's does.
+            if (first) writer.write("\n")
+        }
+
+        /** What a file [encodeSidecar] wrote holds; null for anything else, a file cut short or changed included. */
+        fun decodeSidecar(reader: Reader): Sidecar? {
+            val input = if (reader is BufferedReader) reader else BufferedReader(reader, 16 * 1024)
+            if (input.readLine() != SIDECAR_HEADER) return null
+            val expected = input.readLine() ?: return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            val rows = HashMap<String, SavedRow>()
+            val pairs = HashMap<String, Superseding>()
+            var first = true
+            while (true) {
+                val line = input.readLine() ?: break
+                if (!first) digest.update('\n'.code.toByte())
+                first = false
+                digest.update(line.encodeToByteArray())
+                if (line.isEmpty()) continue
+                val fields = line.split('|')
+                when (fields[0]) {
+                    "r" -> {
+                        if ((fields.size != 5 && fields.size != 9) || fields[1].isEmpty()) return null
+                        val id = if (fields[2].isEmpty()) fields[1] else {
+                            PayloadHex.decode(fields[2])?.takeIf(String::isNotEmpty) ?: return null
+                        }
+                        val seen = if (fields[3] == "-") SEEN_UNKNOWN else fields[3].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+                        val left = if (fields[4].isEmpty()) 0 else fields[4].toLongOrNull()?.takeIf { it > 0 } ?: return null
+                        val row = if (fields.size == 5) SavedRow(id, seen, left, null, null) else {
+                            if (fields[5].isEmpty()) return null
+                            val size = fields[6].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+                            val high = fields[7].toLongOrNull() ?: return null
+                            val low = fields[8].toLongOrNull() ?: return null
+                            SavedRow(id, seen, left, Revision.of(fields[5]), ContentMark(size, high, low))
+                        }
+                        if (rows.put(fields[1], row) != null) return null
+                    }
+                    "p" -> {
+                        if (fields.size != 4 || (fields[3] != "0" && fields[3] != "1" && fields[3] != "2")) return null
+                        val gone = PayloadHex.decode(fields[1])?.takeIf(String::isNotEmpty) ?: return null
+                        val successor = PayloadHex.decode(fields[2])?.takeIf(String::isNotEmpty) ?: return null
+                        val pair = Superseding(successor, told = fields[3] == "1", ended = fields[3] == "2")
+                        if (pairs.put(gone, pair) != null) return null
+                    }
+                    else -> return null
+                }
+            }
+            return Sidecar(rows, pairs).takeIf { hexDigest(digest) == expected }
         }
 
         /**
@@ -615,6 +1517,43 @@ internal class AndroidTrackIdentities(
     }
 }
 
+/**
+ * How many content marks the background pass ([AndroidTrackIdentities.remember]) learns before it saves them. A
+ * process killed during a pass loses the reads of at most this many files, 64 MB of them, and the next pass goes
+ * on from there. Each save writes the whole file beside the registry (a little over 100 bytes a song), so a first
+ * pass over 10,000 songs writes about a megabyte 40 times, for 2.4 GB read.
+ */
+internal const val REMEMBER_MARKS_PER_COMMIT = 256
+
+/**
+ * The marks a pass over [rows] files learns between two saves: [REMEMBER_MARKS_PER_COMMIT], and more in a library
+ * so large that this would be more than [REMEMBER_MARK_COMMITS] saves a pass. Every save writes the whole file, so
+ * what a pass writes grows with the square of the library: 100,000 songs saved every 256 would write 4.5 GB.
+ */
+internal fun marksPerCommit(rows: Int): Int = maxOf(REMEMBER_MARKS_PER_COMMIT, rows / REMEMBER_MARK_COMMITS)
+
+private const val REMEMBER_MARK_COMMITS = 64
+
+/**
+ * How many files one scan opens for their content marks, at most. A scan holds the registry's monitor and the
+ * library's scan lock until it returns, and release 0.9.6 opened no file at all for a library without MusicBrainz
+ * ids: with no bound, a library of 5,000 such files reorganised by copy and delete had one scan open all 5,000.
+ * At a quarter of a megabyte a mark this is 8 MB of reads, enough for an album or two moved between two scans.
+ * What is beyond it is not lost: see [AndroidTrackIdentities.resolve].
+ */
+internal const val SCAN_MARK_READS = 32
+
+/**
+ * How far apart the day a track left the library and the day its successor was first seen may lie. Superseding is
+ * for a move made by copying a file and deleting the original, and a move is over soon: the copy is made, the app
+ * may scan in between, and the original is deleted. A copy first seen longer before that is a second copy the
+ * listener kept, not a move in progress, and what was kept for the one that is deleted then is not the other's.
+ * The other way round, a copy can turn up while the original still lies in a trash, and the system's trash keeps a
+ * file for 30 days. How long the original then stays there is no part of this: it left the library on the day it
+ * was put there.
+ */
+internal const val SUPERSEDING_WINDOW_MS = 30L * 24 * 60 * 60 * 1000
+
 /** What a scan knows of whether MediaStore's row ids still name the files they named when the registry was saved. */
 internal enum class RowIds {
     /** The provider's database is the one the registry was last saved under. */
@@ -646,6 +1585,9 @@ internal class Revision private constructor(
     private val text: String?,
 ) {
     fun isEmpty(): Boolean = text != null && text.isEmpty()
+
+    /** The size in bytes this revision names; null when it names none, or is not MediaStore's three numbers. */
+    val bytes: Long? get() = if (text == null && size > 0) size else null
 
     /** Whether both name the same size in bytes, of a file that has any; false when either has none. */
     fun sameSizeAs(other: Revision): Boolean = text == null && other.text == null && size > 0 && size == other.size

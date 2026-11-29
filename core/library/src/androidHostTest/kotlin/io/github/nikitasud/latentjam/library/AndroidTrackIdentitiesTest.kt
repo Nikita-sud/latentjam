@@ -11,8 +11,6 @@ import io.github.nikitasud.latentjam.library.tags.TrackIdentityTags
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import java.io.IOException
-import java.io.StringReader
-import java.io.StringWriter
 import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,37 +20,8 @@ import kotlin.test.assertTrue
 
 internal class AndroidTrackIdentitiesTest {
     private val tags = TrackIdentityTags("7058f71b-a82e-32b4-99fd-15a408ecb732", "b1a9c0e9-d987-4042-ae91-78d6a3267d69")
-    private fun track(id: String, revision: String = "v1") = TrackDescriptor(
-        id = TrackId(id), title = "Song", artist = "Old artist", album = "Album", durationMs = 180_000,
-        audioUri = "content://media/external/audio/media/$id", sourceRevision = revision,
-        storageVolume = "external_primary", fileName = "song.m4a", folderPath = "Music/Old artist/",
-    )
-    private class Disk {
-        var payload: String? = null
-        var fail = false
-        var writes = 0
-        fun save(value: String) { if (fail) throw IOException("full"); payload = value; writes++ }
-    }
-    private class Fixture(val tags: TrackIdentityTags) {
-        val disk = Disk()
-        var reads = 0
-        var reader: (TrackDescriptor) -> TrackIdentityTags? = { tags }
-        /** The list of rows not yet checked under the provider's database, as its file holds it: here none are left. */
-        var unchecked: String? = UNCHECKED_NONE
-        var uncheckedFails = false
-        fun fresh() = AndroidTrackIdentities(
-            { disk.payload?.let(::StringReader) },
-            { contents -> disk.save(StringWriter().also(contents).toString()) },
-            readUnchecked = { unchecked },
-            writeUnchecked = { if (uncheckedFails) throw IOException("full"); unchecked = it },
-        ) { reads++; reader(it) }
-        var registry = fresh()
-        var rowIds = RowIds.UNVERSIONED
-        fun scan(vararg tracks: TrackDescriptor, present: Set<String>? = tracks.map { it.id.value }.toSet(), storage: Boolean = true) =
-            registry.resolve(tracks.toList(), present, storage, rowIds)
-        fun remember() = registry.remember()
-        fun restart() { registry = fresh() }
-    }
+    private fun track(id: String, revision: String = "v1") = identityTrack(id, revision)
+    private class Fixture(tags: TrackIdentityTags) : IdentityFixture(tags)
 
     @Test fun aRowTheMediaStoreDeliversTwiceIsOneTrack() {
         // A query refilled while the system scanner inserts rows can hand one row over twice: the scan goes on with

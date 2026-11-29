@@ -62,17 +62,30 @@ internal class MediaStoreMusicLibrary(
 
     /** Registered rows not yet checked under the provider's present database; the registry writes it. */
     private val uncheckedRowsFile = java.io.File(context.filesDir, "track-identities-unchecked.txt")
+    /**
+     * What the registry keeps beside itself and not in itself: the content mark of each registered file, when each
+     * row was first seen, and the superseded pairs. Release 0.9.6 refuses a registry line with an eleventh field,
+     * and a listener may go back to it. Missing or damaged, it means none of the three. (Named for the marks, which
+     * were all it held at first.)
+     */
+    private val identitySidecarFile = java.io.File(context.filesDir, "track-identities-marks.txt")
     private val identities = AndroidTrackIdentities(
         read = { if (identityFile.exists()) identityFile.bufferedReader() else null },
         write = { contents -> identityFile.atomicReplace(contents) },
         readUnchecked = { if (uncheckedRowsFile.exists()) uncheckedRowsFile.readText() else null },
         writeUnchecked = { contents -> uncheckedRowsFile.atomicReplaceText(contents) },
-        readTags = { track ->
+        readSidecar = { if (identitySidecarFile.exists()) identitySidecarFile.bufferedReader() else null },
+        writeSidecar = { contents -> identitySidecarFile.atomicReplace(contents) },
+        // The rows in the trash and those still being written can be asked for from Android 11 (see audioRowIds).
+        allRowsIncludeTrash = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R,
+        readFile = { track, mark, tags ->
             val uri = track.audioUri?.let(Uri::parse)
             uri?.let { context.contentResolver.openFileDescriptor(it, "r") }?.let { descriptor ->
-                // The stream owns the descriptor: one close releases both, nothing left to a finalizer.
+                // The stream owns the descriptor: one close releases both, nothing left to a finalizer. One opening
+                // serves the content mark and the tags, each read only when it is asked for.
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                    identityTagsOf(ChannelSource(input.channel))
+                    val source = ChannelSource(input.channel)
+                    fileEvidenceOf(source, mark, tags)
                 }
             }
         },
@@ -105,6 +118,26 @@ internal class MediaStoreMusicLibrary(
             throw cancelled
         } catch (_: java.io.IOException) {
             // Keep the last durable registry. A later background pass retries.
+        }
+    }
+
+    private val supersededSeen = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    override val supersededChanges: kotlinx.coroutines.flow.StateFlow<Long> get() = supersededSeen
+
+    override suspend fun supersededTracks(): List<SupersededTrack> = withContext(Dispatchers.IO) {
+        try {
+            identities.superseded()
+        } catch (_: java.io.IOException) {
+            // A registry that cannot be read names no pair; it is asked again after the next scan.
+            emptyList()
+        }
+    }
+
+    override suspend fun forgetSuperseded(tracks: Collection<SupersededTrack>): Unit = withContext(Dispatchers.IO) {
+        try {
+            identities.forgetSuperseded(tracks)
+        } catch (_: java.io.IOException) {
+            // Still on record as waiting: reported again, and acting on a pair twice changes nothing.
         }
     }
 
@@ -266,6 +299,10 @@ internal class MediaStoreMusicLibrary(
     /**
      * Every audio row MediaStore holds, music or not, in the trash or still being written: a row in
      * any of those states is a file on the device. Null when the provider could not be asked.
+     *
+     * The rows in the trash and the pending ones can be asked for from Android 11 only. Before, a row that is not
+     * in this set may still be such a file, and the identity registry is told so (`allRowsIncludeTrash`): it
+     * supersedes no track there.
      */
     private fun audioRowIds(): Set<TrackId>? = try {
         val projection = arrayOf(MediaStore.Audio.Media._ID)
@@ -349,6 +386,16 @@ internal class MediaStoreMusicLibrary(
                     // screen and SMART's. The rows go by the ids already on storage, and the scan is not complete.
                     durable = false
                     identities.durable(tracks, rowIds)
+                }
+                // A pair waits for the app, new from this scan or left over by a pass that could not finish: said
+                // here, because the list of tracks may be the same as before and tells nobody.
+                if (durable) {
+                    val waiting = try {
+                        identities.superseded().isNotEmpty()
+                    } catch (_: java.io.IOException) {
+                        false
+                    }
+                    if (waiting) supersededSeen.value += 1
                 }
                 // Only now that the registry holds this scan's rows and has listed the ones it did not hold: recorded
                 // before, a scan that then failed would leave the next one believing ids it never checked. Not while a
