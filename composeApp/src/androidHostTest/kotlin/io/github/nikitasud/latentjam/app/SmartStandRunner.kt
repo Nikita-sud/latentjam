@@ -80,6 +80,7 @@ class SmartStandRunner {
                 "readTrackGenresPayload" -> payload
                 // The line-at-a-time read (the genre cache on storage): the same payload, its lines.
                 "readTrackGenreLines" -> payload?.let { (args[0] as (Sequence<String>) -> Any?)(it.lineSequence()) }
+                "getAlbumFolders" -> kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>())
                 else -> error("stand: unexpected settings call ${method.name}")
             }
         } as AppSettings
@@ -559,12 +560,22 @@ class SmartStandRunner {
             },
             themeSlots = System.getenv("LJ_STAND_THEME_SLOTS")?.toInt() ?: SMART_THEME_SLOTS,
             themeBonus = System.getenv("LJ_STAND_THEME_BONUS")?.toFloat() ?: SMART_THEME_BONUS,
+            engineB = System.getenv("LJ_STAND_ENGINE_B") == "1",
+            textPoolChannel = System.getenv("LJ_STAND_TEXT_POOL") == "1",
+            sessionSteering = System.getenv("LJ_STAND_SESSION_STEERING")?.toFloat() ?: 0f,
+            sequencerEnergyWeight = System.getenv("LJ_STAND_SEQ_ENERGY")?.toFloat() ?: 0f,
+            sequencerGenreWeight = System.getenv("LJ_STAND_SEQ_GENRE")?.toFloat() ?: 0f,
+            moodClashWeight = System.getenv("LJ_STAND_MOOD_CLASH")?.toFloat() ?: 0f,
         )
         val engine = io.github.nikitasud.latentjam.smart.createHostSimilarityEngine(
             config, backend, store(versioned(files, "smart_index", AUDIO_MODEL_VERSION).name), store("smart_text_index.bin"),
             store(versioned(files, "smart_energy", "semantic-energy-v1-$AUDIO_MODEL_VERSION").name), knowledge,
             // LJ_STAND_FP32=1: the float32 audio index of builds before the half vectors (the fp16 comparison).
             half = System.getenv("LJ_STAND_FP32") != "1",
+            semanticText = System.getenv("LJ_STAND_ENGINE_B_TEXT")?.takeIf { config.engineB && it.isNotBlank() }?.let { rawPath ->
+                val f = File(rawPath).let { if (it.isDirectory) File(it, dir.name + ".bin") else it }
+                readIndexSnapshotFile(f, "student-s256x3m-emb4-int8-trusted-v1")?.entries
+            },
         )
         engine.initialize().getOrThrow()
         engine.synchronizeLibrary(library = library, pruneMissing = false)

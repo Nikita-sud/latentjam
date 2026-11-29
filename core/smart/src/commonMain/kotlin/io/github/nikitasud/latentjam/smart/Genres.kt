@@ -34,6 +34,7 @@ public object Genres {
         "hi nrg" to "dance", "trance" to "dance",
         "classical" to "classical", "orchestral" to "classical", "baroque" to "classical",
         "soundtrack" to "soundtrack", "score" to "soundtrack",
+        "ost" to "soundtrack", "video game" to "soundtrack",
     )
 
     /**

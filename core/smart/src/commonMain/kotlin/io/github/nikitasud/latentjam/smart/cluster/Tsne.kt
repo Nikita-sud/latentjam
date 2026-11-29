@@ -75,7 +75,7 @@ internal object Tsne {
         val velocity = FloatArray(n * 2)
         val grad = FloatArray(n * 2)
         // P and Q store only i < j, in row order. Both are symmetric and the diagonal never
-        // contributes a force. This halves the matrices kept alive for all 1000 iterations.
+        // contributes a force.
         val q = FloatArray(n * (n - 1) / 2)
 
         for (iteration in 0 until ITERATIONS) {
@@ -86,19 +86,42 @@ internal object Tsne {
             var sum = 0f
             var pair = 0
             for (i in 0 until n) {
-                val ix = y[i * 2]
-                val iy = y[i * 2 + 1]
+                val i2 = i * 2
+                val ix = y[i2]
+                val iy = y[i2 + 1]
                 for (j in i + 1 until n) {
-                    val dx = ix - y[j * 2]
-                    val dy = iy - y[j * 2 + 1]
+                    val j2 = j * 2
+                    val dx = ix - y[j2]
+                    val dy = iy - y[j2 + 1]
                     val value = 1f / (1f + dx * dx + dy * dy)
                     q[pair++] = value
                     sum += 2f * value
                 }
             }
-            if (sum <= 0f) sum = 1e-12f
+            val invSum = if (sum <= 0f) 1e12f else 1f / sum
 
-            gradient(y, n, p, q, sum, scale, grad)
+            grad.fill(0f)
+            pair = 0
+            for (i in 0 until n) {
+                val i2 = i * 2
+                val ix = y[i2]
+                val iy = y[i2 + 1]
+                var gix = grad[i2]
+                var giy = grad[i2 + 1]
+                for (j in i + 1 until n) {
+                    val j2 = j * 2
+                    val qij = q[pair]
+                    val force = (scale * p[pair++] - qij * invSum) * qij
+                    val fx = 4f * force * (ix - y[j2])
+                    val fy = 4f * force * (iy - y[j2 + 1])
+                    gix += fx
+                    giy += fy
+                    grad[j2] -= fx
+                    grad[j2 + 1] -= fy
+                }
+                grad[i2] = gix
+                grad[i2 + 1] = giy
+            }
 
             update(y, n, grad, gains, velocity, iteration)
         }
@@ -214,6 +237,7 @@ internal object Tsne {
         // P initially holds the earlier row's conditional value. The later row completes each
         // pair with exactly the previous Float32 addition/division/clamp order.
         val out = FloatArray(pairCount)
+        val sqDists = FloatArray(pairCount)
         val distances = FloatArray(n)
         // A row of n points has n - 1 candidate neighbours, so its conditional entropy can never
         // exceed ln(n - 1) -- the value it takes when every neighbour gets equal weight (beta -> 0).
@@ -235,15 +259,20 @@ internal object Tsne {
                 out.fill(0f)
                 return out
             }
-            for (j in 0 until n) {
+            for (j in 0 until i) {
+                distances[j] = sqDists[j * (2 * n - j - 1) / 2 + i - j - 1]
+            }
+            distances[i] = 0f
+            val a = i * dim
+            var pairOut = i * (2 * n - i - 1) / 2
+            for (j in i + 1 until n) {
                 var sum = 0f
-                // Preserve even the subtraction direction used by the old upper triangle.
-                val a = minOf(i, j) * dim
-                val b = maxOf(i, j) * dim
+                val b = j * dim
                 for (d in 0 until dim) {
                     val delta = rows[a + d] - rows[b + d]
                     sum += delta * delta
                 }
+                sqDists[pairOut++] = sum
                 distances[j] = sum
             }
             if (!isActive()) {
@@ -254,6 +283,7 @@ internal object Tsne {
             var high = Float.MAX_VALUE
             var beta = 1f
             var rowSum = 1f
+            row[i] = 0f
             // A real loop with a real break, not `repeat { return@repeat }`: `return@repeat` only
             // returns from that one lambda invocation (a `continue`, not a `break`), so it used to
             // skip the write on the very iteration where convergence was first detected -- and
@@ -267,15 +297,19 @@ internal object Tsne {
             perplexitySearch@ for (step in 0 until PERPLEXITY_STEPS) {
                 var sum = 0f
                 var entropySum = 0f
-                for (j in 0 until n) {
-                    if (i == j) {
-                        row[j] = 0f
-                        continue
-                    }
-                    val value = exp(-distances[j] * beta)
+                for (j in 0 until i) {
+                    val dist = distances[j]
+                    val value = exp(-dist * beta)
                     row[j] = value
                     sum += value
-                    entropySum += distances[j] * value
+                    entropySum += dist * value
+                }
+                for (j in i + 1 until n) {
+                    val dist = distances[j]
+                    val value = exp(-dist * beta)
+                    row[j] = value
+                    sum += value
+                    entropySum += dist * value
                 }
                 if (sum <= 0f) sum = 1e-12f
                 rowSum = sum

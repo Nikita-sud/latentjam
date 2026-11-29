@@ -23,6 +23,10 @@ internal data class SmartTrack(
     val descriptor: FloatArray? = null,
     val energy: Float = Float.NaN,
     val meta: TrackMeta,
+    /** Engine B: artist-free metadata-text row for semantic scoring. */
+    val semTextRow: StoredVectorRow? = null,
+    /** Optional 3-float lyric mood tuple `[valence, sadProb, partyProb]` (12 bytes/track, null if unavailable). */
+    val lyricMood: FloatArray? = null,
 ) {
     constructor(
         id: TrackId,
@@ -31,7 +35,18 @@ internal data class SmartTrack(
         descriptor: FloatArray? = null,
         energy: Float = Float.NaN,
         meta: TrackMeta,
-    ) : this(id, ArrayVectorRow(audio), text?.let(::ArrayVectorRow), descriptor, energy, meta)
+        semText: FloatArray? = null,
+        lyricMood: FloatArray? = null,
+    ) : this(
+        id,
+        ArrayVectorRow(audio),
+        text?.let(::ArrayVectorRow),
+        descriptor,
+        energy,
+        meta,
+        semText?.let(::ArrayVectorRow),
+        lyricMood,
+    )
 
     /** The audio row as an array: the stored one when it is a heap array, else a copy. */
     val audio: FloatArray get() = (audioRow as? ArrayVectorRow)?.values ?: audioRow.toFloatArray()
@@ -95,6 +110,10 @@ internal class SmartSnapshot private constructor(
      */
     val rawText: ScaledRows?,
     private val batchDotProducts: BatchDotProducts,
+    /** Engine B: centred artist-free text rows ([SmartTrack.semTextRow]); null when no row carries one. */
+    val semanticText: CentredRows? = null,
+    /** Library-standardized N * 3 lyric mood profiles (NaN where missing), or null when < 3 tracks carry lyrics. */
+    val lyricMoodProfiles: FloatArray? = null,
 ) {
     val size: Int get() = tracks.size
 
@@ -103,7 +122,7 @@ internal class SmartSnapshot private constructor(
         require(penalty.size == size) { "hub penalty for ${penalty.size} rows, snapshot has $size" }
         return SmartSnapshot(
             tracks, rawAudio, centeredAudio, penalty, typicality, centeredText, hasText, centeredDescriptor,
-            hasDescriptor, descriptorDim, rawText, batchDotProducts,
+            hasDescriptor, descriptorDim, rawText, batchDotProducts, semanticText, lyricMoodProfiles,
         )
     }
 
@@ -266,6 +285,15 @@ internal class SmartSnapshot private constructor(
                 TEXT_DIM,
             )
             val text = rawText?.let { centredThrough(it, textHas) }
+            // Engine B: artist-free text rows, centred the same way.
+            val semHas = BooleanArray(n)
+            val semVectors = Array<StoredVectorRow?>(n) { i ->
+                usable[i].semTextRow?.takeIf { it.size == TEXT_DIM && norm(it) > 1e-9f }?.also { semHas[i] = true }
+            }
+            val semanticText = if (semHas.none { it }) null else centredThrough(
+                ScaledRows(semVectors, FloatArray(n) { if (semHas[it]) 1f / norm(semVectors[it]!!).coerceAtLeast(1e-12f) else 0f }, TEXT_DIM),
+                semHas,
+            )
             // One width per snapshot: the first usable descriptor sets it, and rows of another width
             // count as absent rather than being truncated.
             val descriptorDim = usable.firstNotNullOfOrNull { track ->
@@ -288,6 +316,8 @@ internal class SmartSnapshot private constructor(
                 hasDescriptor = descriptor?.has,
                 descriptorDim = descriptorDim,
                 rawText = rawText,
+                semanticText = semanticText,
+                lyricMoodProfiles = LyricMoodHead.computeLibraryZProfiles(usable.map { it.lyricMood }),
             )
         }
 

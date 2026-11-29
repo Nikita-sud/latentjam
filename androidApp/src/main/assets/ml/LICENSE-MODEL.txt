@@ -33,7 +33,7 @@ mnv4_audio.onnx is a student model distilled from EfficientAT MN10 on FMA tracks
 
 universal_semantic_head.onnx is a classification head trained on the same FMA embeddings and labels. Apache-2.0 by LatentJam.
 
-Weights in the app's code. The SMART queue theme (8 weights) was fitted to queues composed by DeepSeek-V4.1-Flash (whose terms permit using its outputs) for licence-filtered Free Music Archive libraries and a private test library (track lists only).
+Weights in the app's code. The SMART queue theme (8 weights) was fitted to queues composed by DeepSeek-V4.1-Flash (whose terms permit using its outputs) for licence-filtered Free Music Archive libraries and a private test library (track lists only). The 3-axis lyric mood head (`LyricMoodHead`, 1.17k weights over `text_encoder.onnx` + 7 bilingual mood-stem features) was fitted offline to DeepSeek-V4.1-Flash track-level mood tags (valence, sad/melancholic, party/dance) over the private evaluation library without bundling any third-party lyrics or external sentiment datasets; at runtime all inference runs locally over the listener's own lyrics and stores only 3 floats per track.
 
 The student implementation used PyTorch Image Models (timm), licensed
 Apache-2.0. The EfficientAT repository (code) is licensed MIT; its release
@@ -122,6 +122,12 @@ heads.json holds LatentJam's linear audio heads (currently instrumentalness):
 weights fitted on the clean A0 track vectors of licence-filtered FMA tracks,
 offered under Apache-2.0 like the encoder. SMART uses the head to keep an
 instrumental soundtrack or classical queue instrumental.
+
+MoodClashHead (core/smart MoodClashHead.kt, embedded Apache-2.0 weights) is an
+8-axis mood/character linear head (valence, darkness, intensity, playful,
+vocal, acoustic, groove, cinematic) fitted on clean A0 track vectors of
+licence-filtered FMA tracks (CC BY, CC0 or public domain only) with zero-shot
+labels from Qwen/Qwen2-Audio-7B-Instruct (Apache-2.0). Offered under Apache-2.0.
 
 smart_ranker.json holds the weights of a linear ranker LatentJam fitted on
 the same ListenBrainz listens (CC0) to order SMART's candidate tracks; no

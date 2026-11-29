@@ -932,4 +932,43 @@ class LibraryWorldsTest {
         assertFailsWith<IllegalArgumentException> { library.discover(k = 2, minSize = 0) }
         assertFailsWith<IllegalArgumentException> { library.discover(k = 2, minSize = -1) }
     }
+
+    @Test
+    fun `style blend beats shared release decade`() {
+        val library = corpus {
+            repeat(4) { add("game$it", angle = 0.3, spread = 0.0, genre = "Video Game Music", artist = "Jeremy Soule") }
+            repeat(4) { add("rock$it", angle = 0.3, spread = 0.0, genre = "Rock", artist = "Rock$it") }
+            repeat(4) { add("pop$it", angle = 0.3, spread = 0.0, genre = "Pop", artist = "Pop$it") }
+            // Set 2010s across 75% of tracks so a decade claim would clear 60%.
+            tracks.take(9).forEachIndexed { i, t -> tracks[i] = t.copy(year = 2011) }
+        }
+
+        val world = library.discover(k = 1).single()
+
+        assertEquals(LibraryWorldNameSource.GENRE_BLEND, world.nameSource)
+        assertTrue(world.name != "2010s")
+    }
+
+    @Test
+    fun `duplicate music world titles disambiguate with distinct subgenre qualifiers`() {
+        val library = corpus {
+            // 100% rock family in each cloud, with no single raw subtype hitting 60% alone.
+            repeat(5) { add("hard$it", angle = 0.2, spread = 0.01, genre = "Hard Rock", artist = "BandA") }
+            repeat(3) { add("rockA$it", angle = 0.2, spread = 0.01, genre = "Rock", artist = "BandA") }
+            repeat(2) { add("popA$it", angle = 0.2, spread = 0.01, genre = "Pop Rock", artist = "BandA") }
+
+            repeat(5) { add("russ$it", angle = 3.2, spread = 0.01, genre = "Russian Rock", artist = "BandB") }
+            repeat(3) { add("rockB$it", angle = 3.2, spread = 0.01, genre = "Rock", artist = "BandB") }
+            repeat(2) { add("punkB$it", angle = 3.2, spread = 0.01, genre = "Punk Rock", artist = "BandB") }
+        }
+
+        val worlds = library.discover(k = 2)
+
+        assertEquals(2, worlds.size)
+        assertEquals(
+            setOf("Rock • Hard Rock", "Rock • Russian Rock"),
+            worlds.map { it.name }.toSet(),
+        )
+        assertTrue(worlds.all { w -> w.tracks.all(w::supportsName) })
+    }
 }

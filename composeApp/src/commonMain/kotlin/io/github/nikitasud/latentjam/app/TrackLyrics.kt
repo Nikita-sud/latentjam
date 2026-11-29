@@ -21,6 +21,12 @@ import io.github.nikitasud.latentjam.smart.TrackId
 @Composable
 internal expect fun rememberLyricsReader(reportReadFailures: Boolean = false): suspend (TrackDescriptor) -> Lyrics?
 
+/** Non-composable counterpart for background engine passes; reads embedded and `.lrc` lyrics off the caller's thread. */
+internal expect fun createLyricsReader(
+    koin: org.koin.core.Koin,
+    reportReadFailures: Boolean = false,
+): suspend (TrackDescriptor) -> Lyrics?
+
 /**
  * For each track, a short token that changes whenever a `.lrc` file the [rememberLyricsReader]
  * could read for it appears, changes or goes away — the candidates' sizes and modification

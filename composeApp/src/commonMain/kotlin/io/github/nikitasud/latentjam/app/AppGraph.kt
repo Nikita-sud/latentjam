@@ -274,6 +274,18 @@ object AppGraph {
                                 themeBonus = SMART_THEME_BONUS,
                                 // c095: no learned correction — the queue theme replaces it.
                                 judgedCorrection = SMART_JUDGED_CORRECTION,
+                                // SMART v2 verified improvements (blind A/B + FMA guard):
+                                // engineB theme unit + no energy double-count + artist-free semantic text,
+                                // completed-anchored session steering, and 8-axis mood clash hinge (< -0.5 SD)
+                                // trained on Apache-2.0 Qwen2-Audio clean FMA.
+                                // (textPoolChannel & sequencerEnergy/Genre stay off after failing blind A/B.)
+                                engineB = true,
+                                textPoolChannel = false,
+                                sessionSteering = 0.8f,
+                                sequencerEnergyWeight = 0f,
+                                sequencerGenreWeight = 0f,
+                                moodClashWeight = 1.5f,
+                                lyricMoodWeight = 0.20f,
                             )
                         }
                         // SMART's personal evidence, one cache for SMART and the Statistics page's strong links.
@@ -1010,6 +1022,19 @@ object AppGraph {
                     throw cancelled
                 } catch (failure: Exception) {
                     println("SMART: energy pass failed (${failure::class.simpleName})")
+                }
+                try {
+                    val readLyrics = createLyricsReader(koin, reportReadFailures = false)
+                    stageMetadataInChunks(
+                        tracks = tracks,
+                        stage = { chunk -> engine.stageLyricMoods(chunk) { track -> readLyrics(track)?.text } },
+                        checkpoint = engine::persistPendingAnalysis,
+                        pause = { delay(AUTOMATIC_INDEX_YIELD_MS) },
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    println("SMART: lyric mood pass failed (${failure::class.simpleName})")
                 }
                 // Audits 04 #2 / 05 #5: the audio tagger's output for every indexed track, once (no plan-time budget).
                 try {

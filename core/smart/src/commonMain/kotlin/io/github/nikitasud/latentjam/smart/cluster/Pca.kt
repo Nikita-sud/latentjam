@@ -165,10 +165,13 @@ internal object Pca {
             val next = FloatArray(dim * k)
             for (i in 0 until n) {
                 if (i % ROW_POLL == 0 && !isActive()) return null
+                val rowBase = i * dim
+                val scratchBase = i * k
                 for (d in 0 until dim) {
-                    val value = rows[i * dim + d]
+                    val value = rows[rowBase + d]
                     if (value == 0f) continue
-                    for (c in 0 until k) next[d * k + c] += value * scratch[i * k + c]
+                    val nextBase = d * k
+                    for (c in 0 until k) next[nextBase + c] += value * scratch[scratchBase + c]
                 }
             }
             basis = next

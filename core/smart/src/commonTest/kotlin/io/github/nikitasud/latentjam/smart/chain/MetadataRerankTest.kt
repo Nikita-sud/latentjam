@@ -210,6 +210,20 @@ class MetadataRerankTest {
         assertFalse(known.sharesLanguageWith(TrackMeta("Song", "Indie", null, null, null)), "Cyrillic against Latin")
         val instrumental = meta().copy(artistLanguages = setOf("instrumental"))
         assertEquals(meta().sharesLanguageWith(meta()), instrumental.sharesLanguageWith(meta()))
+        val jaScriptEn = TrackMeta("Genos Fight Theme", "Makoto Miyazaki", null, "Anime OST", null, artistLanguages = setOf("ja"))
+        val instScriptJa = TrackMeta("The cyborg fights", "宮崎誠", null, "Anime OST", 2016, artistLanguages = setOf("instrumental"))
+        assertTrue(jaScriptEn.sharesLanguageWith(instScriptJa), "instrumental tracks must not suffer cross-script penalties")
+    }
+
+    @Test
+    fun `compilation album siblings keep neutral same-album score and generic folder names are rejected`() {
+        val zimmer = TrackMeta("Alex on the Spot", "Hans Zimmer", "Madagascar: Escape 2 Africa: Music From the Motion Picture", "Soundtrack", 2008)
+        val william = TrackMeta("The Traveling Song", "will.i.am", "Madagascar: Escape 2 Africa: Music From the Motion Picture", "Soundtrack", 2008)
+        assertTrue(MetadataRerank.sharesCompilationAlbum(zimmer, william))
+        assertEquals(MetadataRerank.SAME_GENRE_BONUS, MetadataRerank.adjustMultiplier(zimmer, william))
+        assertTrue(MetadataRerank.isGenericAlbum("Music"))
+        assertTrue(MetadataRerank.isGenericAlbum("80’s Giga Hits Collection"))
+        assertFalse(MetadataRerank.isGenericAlbum("Madagascar: Escape 2 Africa: Music From the Motion Picture"))
     }
 
     @Test

@@ -27,7 +27,10 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorCoverage
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorRows
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorFusion
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSpace
+import io.github.nikitasud.latentjam.smart.chain.LyricMoodHead
 import io.github.nikitasud.latentjam.smart.chain.MetadataRerank
+import io.github.nikitasud.latentjam.smart.ranker.ScriptLanguage
+import io.github.nikitasud.latentjam.smart.text.ArtistFacts
 import io.github.nikitasud.latentjam.smart.text.ArtistKnowledge
 import io.github.nikitasud.latentjam.smart.text.EntityAliases
 import io.github.nikitasud.latentjam.smart.text.ArtistSets
@@ -87,6 +90,8 @@ internal class DefaultSimilarityEngine(
     private val batchDotProducts: BatchDotProducts = BatchDotProducts.Portable,
     /** Where e (PLAN_AUDIO_ON §8.8) persists: one-float rows keyed with the audio vector's identity; null = memory only. */
     private val energyStore: IndexStore? = null,
+    /** Where 3-float per-track lyric mood tuples (`[valence, sad, party]`) persist; null = memory only. */
+    private val lyricMoodStore: IndexStore? = null,
     /**
      * Where indexing runs its (blocking, native) inference: a thread of its own, so [dispatcher] stays free for the
      * reads SMART plans make meanwhile.
@@ -96,6 +101,8 @@ internal class DefaultSimilarityEngine(
     private val scratchRows: RowStoreFactory = RowStoreFactory.Heap,
     /** Where the [SmartEngineConfig.backgroundHub] pass computes, so its products never hold [dispatcher]. */
     private val hubDispatcher: CoroutineDispatcher = dispatcher,
+    /** STAND ONLY, with [SmartEngineConfig.engineB]: artist-free text vectors for the semantic z's text half. */
+    private val semanticText: Map<TrackId, FloatArray>? = null,
 ) : SimilarityEngine {
 
     private val mutex = Mutex()
@@ -228,6 +235,11 @@ internal class DefaultSimilarityEngine(
     /** e per indexed track, and the audio-vector identity it was computed from. */
     private val energies = HashMap<TrackId, Float>()
     private val energyIdentities = HashMap<TrackId, String>()
+    /** Compact 3-float lyric mood tuples (`[valence, sadProb, partyProb]`) and checked track identities. */
+    private val lyricMoods = HashMap<TrackId, FloatArray>()
+    private val lyricMoodIdentities = HashMap<TrackId, String>()
+    private var lyricMoodDirty = false
+    private val lyricEncodeLock = Mutex()
 
     override val state: StateFlow<EngineState> = mutableState.asStateFlow()
 
@@ -241,6 +253,7 @@ internal class DefaultSimilarityEngine(
             mutableState.value = EngineState.Initializing
             restorePersistedIndex()
             restoreEnergies()
+            restoreLyricMoods()
             // The chain's models are best-effort: a missing predictor or text encoder costs
             // queue quality, not the ability to shuffle, so none of this can fail startup.
             predictorLoaded = predictor?.let {
@@ -581,6 +594,30 @@ internal class DefaultSimilarityEngine(
                 (staleText + changedText).forEach(textVectorIdentities::remove)
                 (staleAudio + changedAudio).forEach(semanticCache::remove)
                 (staleAudio + changedAudio).forEach { energies.remove(it); energyIdentities.remove(it) }
+                val staleLyricIds = if (pruneMissing) {
+                    lyricMoodIdentities.keys.filterNot(::onDevice)
+                } else {
+                    emptyList()
+                }
+                val changedLyricIds = library.mapNotNull { track ->
+                    val expected = track.lyricMoodIdentity()
+                    track.id.takeIf { id ->
+                        val prev = lyricMoodIdentities[id]
+                        prev != null && prev != expected
+                    }
+                }
+                if (staleLyricIds.isNotEmpty() || changedLyricIds.isNotEmpty()) {
+                    var moodVectorsRemoved = false
+                    (staleLyricIds + changedLyricIds).forEach { id ->
+                        if (lyricMoods.remove(id) != null) moodVectorsRemoved = true
+                        lyricMoodIdentities.remove(id)
+                    }
+                    lyricMoodDirty = true
+                    if (moodVectorsRemoved) {
+                        indexRevision++
+                        snapshotCache = null
+                    }
+                }
                 if (pruneMissing) knownTracks.retainAll(liveIds::contains)
 
                 if (
@@ -609,6 +646,7 @@ internal class DefaultSimilarityEngine(
                     energiesMoved = false
                     persistEnergies()
                 }
+                persistLyricMoods()
                 rememberTracks(library)
                 shareLibraryIds()
                 mutableState.value = EngineState.Ready(indexedCount = shownVectors())
@@ -861,6 +899,38 @@ internal class DefaultSimilarityEngine(
         }
     }
 
+    private suspend fun restoreLyricMoods() {
+        val stored = runCatching { lyricMoodStore?.loadSnapshot(LYRIC_MOOD_VERSION) }.getOrNull() ?: return
+        for ((id, identity) in stored.identities) {
+            lyricMoodIdentities[id] = identity
+        }
+        for ((id, v) in stored.entries) {
+            if (v.size == LyricMoodHead.AXES && v.all(Float::isFinite) && id in lyricMoodIdentities) {
+                lyricMoods[id] = v
+            }
+        }
+        for ((id, identity) in stored.failedIdentities) {
+            lyricMoodIdentities.putIfAbsent(id, identity)
+        }
+    }
+
+    private suspend fun persistLyricMoods() {
+        if (!lyricMoodDirty) return
+        val target = lyricMoodStore ?: run {
+            lyricMoodDirty = false
+            return
+        }
+        val snapshot = StoredIndexSnapshot(
+            entries = lyricMoods.mapValues { (_, v) -> v.copyOf() },
+            identities = lyricMoodIdentities.filterKeys { it in lyricMoods },
+            failedIdentities = lyricMoodIdentities.filterKeys { it !in lyricMoods },
+        )
+        persistForPlayback("lyric-mood") {
+            target.saveSnapshot(LYRIC_MOOD_VERSION, snapshot)
+            lyricMoodDirty = false
+        }
+    }
+
     override suspend fun audioNeighbours(trackId: TrackId, k: Int): List<ScoredTrack> = withContext(dispatcher) {
         mutex.withLock {
             if (k <= 0) return@withLock emptyList()
@@ -1021,12 +1091,72 @@ internal class DefaultSimilarityEngine(
         }
     }
 
+    override suspend fun stageLyricMoods(
+        library: List<TrackDescriptor>,
+        readLyricsText: suspend (TrackDescriptor) -> String?,
+    ): Int {
+        if (library.isEmpty()) return 0
+        val encoder = textEncoder ?: return 0
+        val (pending, startGeneration) = withContext(dispatcher) {
+            mutex.withLock {
+                if (mutableState.value !is EngineState.Ready || !textEncoderLoaded) {
+                    return@withLock emptyList<Pair<TrackDescriptor, String>>() to generation
+                }
+                val work = library.mapNotNull { track ->
+                    val id = track.lyricMoodIdentity()
+                    if (lyricMoodIdentities[track.id] == id) null else track to id
+                }
+                work to generation
+            }
+        }
+        if (pending.isEmpty()) return 0
+
+        val computed = ArrayList<Triple<TrackId, String, FloatArray?>>(pending.size)
+        for ((track, identity) in pending) {
+            val raw = runCatching { readLyricsText(track) }.getOrNull()
+            val mood = if (raw.isNullOrBlank()) {
+                null
+            } else {
+                lyricEncodeLock.withLock {
+                    if (generation != startGeneration) null else LyricMoodHead.scoreTrack(raw, encoder)
+                }
+            }
+            computed += Triple(track.id, identity, mood)
+            yield()
+        }
+
+        return withContext(dispatcher) {
+            mutex.withLock {
+                if (mutableState.value !is EngineState.Ready || generation != startGeneration) return@withLock 0
+                var updated = 0
+                var moodChanged = false
+                for ((id, identity, mood) in computed) {
+                    lyricMoodIdentities[id] = identity
+                    if (mood != null) {
+                        lyricMoods[id] = mood
+                        moodChanged = true
+                        updated++
+                    } else if (lyricMoods.remove(id) != null) {
+                        moodChanged = true
+                    }
+                    lyricMoodDirty = true
+                }
+                if (moodChanged) {
+                    indexRevision++
+                    snapshotCache = null
+                }
+                updated
+            }
+        }
+    }
+
     override suspend fun persistPendingAnalysis(): Unit = withContext(dispatcher) {
         mutex.withLock {
             // Dirty flags are cleared only after their store returns normally. If either save
             // fails, this (or any later durable operation) retries exactly the outstanding work.
             persistAudioIndex()
             persistTextIndex()
+            persistLyricMoods()
         }
     }
 
@@ -1251,15 +1381,27 @@ internal class DefaultSimilarityEngine(
                     // Artist variety Off (no run penalty) means no per-queue artist cap either.
                     artistQueueCap = runPenalty > 0f,
                     queueClasses = config.queueClassPenalty.takeIf { it > 0f }?.let(::QueueClasses),
-                    theme = config.themeWeights?.let { ThemePool(it.toFloatArray(), config.themeSlots, config.themeBonus) },
+                    theme = config.themeWeights?.let {
+                        val base = ThemePool(it.toFloatArray(), config.themeSlots, config.themeBonus)
+                        if (config.engineB) base.withoutEnergyGap() else base
+                    },
                     themeDump = SmartTraceHook.themeSink?.let { sink -> { reference: Int, features: FloatArray -> sink(SmartTraceHook.themeLine(snapshot, reference, features)) } },
                     companionPoints = Rerank.COMPANION_POINTS,
                     personal = personal?.let { PersonalTerm(snapshot, it) },
+                    engineB = config.engineB,
+                    textPoolChannel = config.textPoolChannel,
+                    sessionSteering = config.sessionSteering,
+                    moodClashWeight = config.moodClashWeight,
+                    lyricMoodWeight = config.lyricMoodWeight,
                 )
             } else {
                 ChainTuning(
                     continueAfterExhaustion = config.continueAfterExhaustion,
                     personal = personal?.let { PersonalTerm(snapshot, it) },
+                    textPoolChannel = config.textPoolChannel,
+                    sessionSteering = config.sessionSteering,
+                    moodClashWeight = config.moodClashWeight,
+                    lyricMoodWeight = config.lyricMoodWeight,
                 )
             }
             val planner = SmartChain(
@@ -1295,12 +1437,18 @@ internal class DefaultSimilarityEngine(
             // continued walk is bridged from the queue's last track, which plays right before it.
             val continuedFrom = if (continued != null) snapshot.rowOf(seed.id).takeIf { it >= 0 } else null
             val rows = if (companionGroups.isEmpty()) {
-                JourneySequencer.order(snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty)
+                JourneySequencer.order(
+                    snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
+                    energyWeight = config.sequencerEnergyWeight,
+                    genreWeight = config.sequencerGenreWeight,
+                )
             } else if (judged) {
                 JourneySequencer.order(
                     snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
                     companions = CompanionMembership.build(snapshot.tracks.map { it.id }, companionGroups),
                     togetherCost = Rerank.COMPANION_POINTS.together,
+                    energyWeight = config.sequencerEnergyWeight,
+                    genreWeight = config.sequencerGenreWeight,
                 )
             } else {
                 chain.rows
@@ -1428,6 +1576,9 @@ internal class DefaultSimilarityEngine(
                 textStore?.let { target ->
                     runCatching { target.clear() }.onFailure { collectClearFailure(failures, it) }
                 }
+                lyricMoodStore?.let { target ->
+                    runCatching { target.clear() }.onFailure { collectClearFailure(failures, it) }
+                }
                 if (failures.isNotEmpty()) {
                     // A successful deletion paired with a failed/ambiguous one would leave the two
                     // indexes at different logical generations. Restore both current snapshots on
@@ -1472,6 +1623,9 @@ internal class DefaultSimilarityEngine(
                 semanticCache.clear()
                 energies.clear()
                 energyIdentities.clear()
+                lyricMoods.clear()
+                lyricMoodIdentities.clear()
+                lyricMoodDirty = false
                 mixCoverageCache = null
                 snapshotCache = null
                 indexRevision++
@@ -1507,6 +1661,9 @@ internal class DefaultSimilarityEngine(
                 semanticCache.clear()
                 energies.clear()
                 energyIdentities.clear()
+                lyricMoods.clear()
+                lyricMoodIdentities.clear()
+                lyricMoodDirty = false
                 mixCoverageCache = null
                 snapshotCache = null
                 indexRevision++
@@ -1764,8 +1921,25 @@ internal class DefaultSimilarityEngine(
     )
 
     /** The trusted string the text encoder embeds for this track, with the pack's facts about its artist. */
+    private fun TrackDescriptor.lyricMoodIdentity(): String = vectorIdentity(
+        LYRIC_MOOD_VERSION,
+        ContainerPaths.relative(audioUri),
+        modifiedAtMs?.toString(),
+        sourceRevision,
+    )
+
+    private fun TrackDescriptor.trustedPackFacts(): ArtistFacts? {
+        val facts = artistKnowledge?.facts(artist, artists.firstOrNull()) ?: return null
+        return facts.takeUnless { ScriptLanguage.foreignEntity(it.language, title) }
+    }
+
+    private fun TrackDescriptor.isForeignPackEntity(): Boolean {
+        val facts = artistKnowledge?.facts(artist, artists.firstOrNull()) ?: return false
+        return ScriptLanguage.foreignEntity(facts.language, title)
+    }
+
     private fun TrackDescriptor.textString(): String {
-        val facts = artistKnowledge?.facts(artist, artists.firstOrNull())
+        val facts = trustedPackFacts()
         return TextEncoder.metadataString(
             genre = genre,
             artist = artist,
@@ -1775,11 +1949,15 @@ internal class DefaultSimilarityEngine(
             language = language,
             artistLanguage = facts?.language,
             artistDecade = facts?.decade,
+            includeArtist = !config.engineB,
         )
     }
 
     /** The string itself: a vector is current exactly when it encodes what the track would encode now. */
-    private fun TrackDescriptor.textVectorIdentity(): String = vectorIdentity(TEXT_IDENTITY_VERSION, textString())
+    private fun TrackDescriptor.textVectorIdentity(): String = vectorIdentity(
+        if (config.engineB) "${TEXT_IDENTITY_VERSION}-b" else TEXT_IDENTITY_VERSION,
+        textString(),
+    )
 
     /** Container roots older builds' absolute URLs were in ([rememberLegacyContainerRoots]); the current one is always tried. */
     private val legacyContainerRoots = LinkedHashSet<String>()
@@ -2068,19 +2246,21 @@ internal class DefaultSimilarityEngine(
         }
         // Descriptors are decoded inside the build, one row at a time, rather than all held in the rows
         // until it ends. A history row the library no longer lists has no tags to look one up by.
-        // A descriptor depends only on the artist credits and the text vector, so songs that share all three (an
-        // album, mostly) take the first one's instead of decoding it again.
+        // A descriptor depends only on the artist credits and script guard (adapter fallback disabled:
+        // unknown artists stay neutral rather than hallucinating descriptors from text), so tracks
+        // sharing those credits share the decoded vector without re-reading the pack.
         var hub: HubAnswer? = null
         val snapshot = SmartSnapshot.build(
             withEnergy(rows),
             batchDotProducts,
             scratchRows,
             descriptorKeyOf = { row ->
-                knownTracks[row.id]?.let { track -> DescriptorKey(track.artist, track.artists.firstOrNull(), row.textRow) }
+                knownTracks[row.id]?.let { track -> DescriptorKey(track.artist, track.artists.firstOrNull(), track.isForeignPackEntity()) }
             },
             descriptorOf = { row ->
                 knownTracks[row.id]?.let { track ->
-                    artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), row.text)
+                    if (track.isForeignPackEntity()) null
+                    else artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), text = null)
                 }
             },
             hubPenaltyOf = if (config.backgroundHub) { ids -> hubPenaltyFor(ids).let { (answer, penalty) -> hub = answer; penalty } } else null,
@@ -2302,6 +2482,8 @@ internal class DefaultSimilarityEngine(
         id = id,
         audioRow = audio,
         textRow = text,
+        semTextRow = if (config.engineB) semanticText?.get(id)?.let(::ArrayVectorRow) else null,
+        lyricMood = lyricMoods[id],
         energy = energy ?: Float.NaN,
         meta = TrackMeta(
             title, artist, rankingAlbum, genre, year, durationMs,
@@ -2321,8 +2503,13 @@ internal class DefaultSimilarityEngine(
     private fun packLanguagesOf(track: TrackDescriptor): Set<String> {
         val knowledge = artistKnowledge ?: return emptySet()
         val out = LinkedHashSet<String>()
-        if (config.artistSets) for (key in mainArtistKeysOf(track)) knowledge.entityFacts(key)?.language?.let(out::add)
-        if (out.isEmpty()) knowledge.facts(track.artist, track.artists.firstOrNull())?.language?.let(out::add)
+        if (config.artistSets) {
+            for (key in mainArtistKeysOf(track)) {
+                val lang = knowledge.entityFacts(key)?.language ?: continue
+                if (!ScriptLanguage.foreignEntity(lang, track.title)) out.add(lang)
+            }
+        }
+        if (out.isEmpty()) track.trustedPackFacts()?.language?.let(out::add)
         if (out.isEmpty()) return emptySet()
         // Few distinct combinations: one shared set each instead of a set per track (snapshot builds hold the lock).
         return languageSets.getOrPut(out) { out }
@@ -2467,27 +2654,8 @@ internal class DefaultSimilarityEngine(
         val generation: Long,
         val upcoming: List<TrackDescriptor> = emptyList(),
     )
-    /** Everything a snapshot row's descriptor is read from; the text row compares by its exact floats. */
-    private class DescriptorKey(val artist: String?, val primaryArtist: String?, val text: StoredVectorRow?) {
-        private val hash: Int = run {
-            var h = (artist?.hashCode() ?: 0) * 31 + (primaryArtist?.hashCode() ?: 0)
-            if (text != null) for (d in 0 until text.size) h = 31 * h + text[d].toRawBits()
-            h
-        }
-
-        override fun hashCode(): Int = hash
-
-        override fun equals(other: Any?): Boolean {
-            if (other !is DescriptorKey || other.hash != hash) return false
-            if (other.artist != artist || other.primaryArtist != primaryArtist) return false
-            val a = text
-            val b = other.text
-            if (a == null || b == null) return a == null && b == null
-            if (a.size != b.size) return false
-            for (d in 0 until a.size) if (a[d].toRawBits() != b[d].toRawBits()) return false
-            return true
-        }
-    }
+    /** Everything a snapshot row's descriptor depends on once adapter fallback is off. */
+    private data class DescriptorKey(val artist: String?, val primaryArtist: String?, val foreign: Boolean)
 
     /** [semanticCount] rebuilds the snapshot once more tracks have semantics, and so energy. */
     private data class SnapshotCache(
@@ -2562,6 +2730,7 @@ internal class DefaultSimilarityEngine(
          * re-encodes exactly the tracks whose string it changes.
          */
         const val TEXT_IDENTITY_VERSION = "text-v3"
+        const val LYRIC_MOOD_VERSION = "lyric-mood-lex7-v1"
 
         /** The warm-up floor cannot exceed the remaining library, including its seed. */
         fun requiredAudioCorpus(librarySize: Int): Int {

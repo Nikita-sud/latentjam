@@ -368,6 +368,8 @@ public fun createHostSimilarityEngine(
     artistKnowledge: io.github.nikitasud.latentjam.smart.text.ArtistKnowledge?,
     /** Keep the audio vectors as halves, as the app does from 0.9.3 on (false: the float32 index of earlier builds). */
     half: Boolean = true,
+    /** With [SmartEngineConfig.engineB] (stand only): artist-free text vectors for the semantic z. */
+    semanticText: Map<TrackId, FloatArray>? = null,
 ): SimilarityEngine = DefaultSimilarityEngine(
     backend = backend,
     index = InMemoryVectorIndex(config.embeddingDim, if (half) HalfRowStore(config.embeddingDim) else HeapRowStore(config.embeddingDim)),
@@ -378,6 +380,7 @@ public fun createHostSimilarityEngine(
     textIndex = InMemoryVectorIndex(io.github.nikitasud.latentjam.smart.text.TextEncoder.TEXT_DIM),
     textStore = textStore,
     energyStore = energyStore,
+    semanticText = semanticText,
 )
 
 /** Versioned decoder; v1 has vectors only, v2 adds identities, and v3 adds failure identities. */

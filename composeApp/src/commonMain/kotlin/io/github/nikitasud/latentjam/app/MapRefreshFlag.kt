@@ -18,7 +18,7 @@ internal object MapRefreshFlag {
 
     /** Identity of the inputs a stored refresh state was built from; any difference rebuilds. */
     fun inputVersion(source: io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSource, dim: Int): String =
-        "${io.github.nikitasud.latentjam.smart.cluster.LibraryLayout.cacheVersion}|$source|$dim|refresh-v1"
+        "${io.github.nikitasud.latentjam.smart.cluster.LibraryLayout.cacheVersion}|$source|$dim|refresh-v2"
 }
 
 /**

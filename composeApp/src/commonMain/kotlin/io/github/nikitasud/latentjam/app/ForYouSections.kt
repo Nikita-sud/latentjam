@@ -451,7 +451,7 @@ object ForYouBuilder {
             dayIndex = dayIndex,
         )?.let(sections::add)
         neverPlayed(
-            library, stats, nowMs, used, cooledDiscoveries, retiredDiscoveries, dayIndex, localDayOf,
+            library, worlds, stats, nowMs, used, cooledDiscoveries, retiredDiscoveries, dayIndex, localDayOf,
         )?.let(sections::add)
 
         return ForYouPage(hero, sections)
@@ -497,7 +497,8 @@ object ForYouBuilder {
                     stat.completions >= stat.skips
             }
             .sortedWith(
-                compareByDescending<Map.Entry<TrackId, TrackStats>> { it.value.completions }
+                compareByDescending<Map.Entry<TrackId, TrackStats>> { revisitAffinityScore(it.value) }
+                    .thenByDescending { it.value.completions }
                     .thenBy { it.key.value },
             )
         val revisit = ForYouRhythm.demoteIgnored(
@@ -600,7 +601,11 @@ object ForYouBuilder {
                     // abandoned is not, and would be a poor thing to press back on the listener.
                     stat.completions >= stat.skips
             }
-            .sortedByDescending { it.value.completions }
+            .sortedWith(
+                compareByDescending<Map.Entry<TrackId, TrackStats>> { revisitAffinityScore(it.value) }
+                    .thenByDescending { it.value.completions }
+                    .thenBy { it.key.value },
+            )
             .mapNotNull { (id, stat) ->
                 byId[id]?.let { track -> track to stat }
             }
@@ -759,20 +764,7 @@ object ForYouBuilder {
         // page always contains "you", always offers something new, and changes across days
         // while staying stable within one.
         val affinity = visibleWorlds
-            .map { world ->
-                // The strongest few members, not a sum over all: summing lets a large world with
-                // thirty incidental plays outrank a tight one holding the listener's real
-                // favourites — exactly the bias the ranker's trimmed mean exists to prevent.
-                world to world.tracks
-                    .mapNotNull { track ->
-                        val stat = stats[track.id] ?: return@mapNotNull null
-                        if (stat.plays <= 0) return@mapNotNull null
-                        ForYouFeedbackRanker.satisfaction(stat) * kotlin.math.ln(1.0 + stat.plays)
-                    }
-                    .sortedDescending()
-                    .take(WORLDS_AFFINITY_EVIDENCE)
-                    .sum()
-            }
+            .map { world -> world to worldAffinity(world, stats) }
             .filter { it.second > 0.0 }
             .sortedByDescending { it.second }
             .take(WORLDS_AFFINITY_SLOTS)
@@ -983,11 +975,12 @@ object ForYouBuilder {
     }
 
     /**
-     * Owned but never heard. Newest first, because something added recently and still unplayed is a
-     * stronger intention than something that has sat there for years.
+     * Owned but never heard. Recent additions lead, followed by unheard tracks grounded in the
+     * listener's loved worlds before falling back across the wider library.
      */
     private fun neverPlayed(
         library: List<TrackDescriptor>,
+        worlds: List<LibraryWorld>,
         stats: Map<TrackId, TrackStats>,
         nowMs: Long,
         used: MutableSet<TrackId>,
@@ -998,6 +991,16 @@ object ForYouBuilder {
     ): ForYouSection? {
         val unheard = library.filter {
             it.id !in used && it.id !in retired && (stats[it.id]?.plays ?: 0) == 0
+        }
+        val trackAffinity = HashMap<TrackId, Double>()
+        for (world in worlds) {
+            if (world.content != LibraryWorldContent.MUSIC && world.content != LibraryWorldContent.UNKNOWN) continue
+            val score = worldAffinity(world, stats)
+            if (score <= 0.0) continue
+            for (track in world.tracks) {
+                val prior = trackAffinity[track.id] ?: 0.0
+                if (score > prior) trackAffinity[track.id] = score
+            }
         }
         // Recent additions lead: something added this month and still unplayed is the strongest
         // intention on the row. Only when the add dates mean something — see [addDatesTrusted].
@@ -1014,13 +1017,13 @@ object ForYouBuilder {
                 )
         }
         val recentIds = recent.mapTo(HashSet()) { it.id }
-        // Then the rest as before: offers ignored on recent days step aside before the window is
-        // cut, and the day's rotation turns among the strangers that remain (see
-        // [ForYouRhythm.freshRotationOrder]): a repeat may fill a leftover slot, but never leads.
+        // Then the rest: strangers sitting in loved worlds lead the rotation window ahead of
+        // random isolated tracks, preserving recency order inside each tier.
         val fresh = unheard
             .filter { it.id !in recentIds }
             .sortedWith(
                 compareBy<TrackDescriptor> { it.id in cooledDiscoveries }
+                    .thenByDescending { trackAffinity[it.id] ?: 0.0 }
                     .thenByDescending { it.addedAtMs ?: 0L },
             )
             .take(NEVER_PLAYED_WINDOW)
@@ -1032,6 +1035,26 @@ object ForYouBuilder {
             kind = ForYouSectionKind.NEVER_PLAYED,
             cards = picked.map { ForYouCard(it) }.onEach { used.add(it.track.id) },
         )
+    }
+
+    /** Evidence-weighted satisfaction across the strongest few plays of a region. */
+    private fun worldAffinity(world: LibraryWorld, stats: Map<TrackId, TrackStats>): Double =
+        world.tracks
+            .mapNotNull { track ->
+                val stat = stats[track.id] ?: return@mapNotNull null
+                if (stat.plays <= 0) return@mapNotNull null
+                ForYouFeedbackRanker.satisfaction(stat) * kotlin.math.ln(1.0 + stat.plays)
+            }
+            .sortedDescending()
+            .take(WORLDS_AFFINITY_EVIDENCE)
+            .sum()
+
+    private fun revisitAffinityScore(stat: TrackStats): Double {
+        val completions = stat.completions.coerceAtLeast(0).toDouble()
+        val skips = stat.skips.coerceAtLeast(0).toDouble()
+        // For single-track revisit offers, skips weigh directly against resurfaced repeats.
+        val reliability = (2.0 + completions) / (4.0 + completions + skips)
+        return reliability * kotlin.math.ln(1.0 + completions)
     }
 
     /** "Recently added" for the never-played row. */
@@ -1071,7 +1094,7 @@ object ForYouBuilder {
         val out = ArrayList<TrackDescriptor>(minOf(limit, tracks.size))
         for (track in tracks) {
             if (out.size >= limit) break
-            val key = track.artist.orEmpty()
+            val key = primaryArtistKey(track)
             val count = perArtist[key] ?: 0
             if (count >= MAX_PER_ARTIST) continue
             perArtist[key] = count + 1

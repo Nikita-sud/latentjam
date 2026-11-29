@@ -560,8 +560,8 @@ internal class SmartPressFootprintTest {
             hasText=1056/1100:50c93651befb3c45
             rawText=422400:b0c16aec78ea6922
             descriptorDim=384
-            centeredDescriptor=422400:91f8af2ac45217f5
-            hasDescriptor=1057/1100:b830b4143d899f10
+            centeredDescriptor=422400:f7b762c9a04ad514
+            hasDescriptor=352/1100:9d44e6a979de3927
         """.trimIndent()
 
         val RECORDED_RESTARTED_SNAPSHOT = """
@@ -576,21 +576,19 @@ internal class SmartPressFootprintTest {
             hasText=964/1004:923d8d45e328dc59
             rawText=385536:fd7d97554967899
             descriptorDim=384
-            centeredDescriptor=385536:998ab39d5f8679cc
-            hasDescriptor=961/1004:38536dbd15782020
+            centeredDescriptor=385536:47619b564d83bbb3
+            hasDescriptor=316/1004:22a8bcc64ddd32af
         """.trimIndent()
 
-        // 0.9.4 (docs/review-0.9.4.md): the judged start changed with ChainConfig.HUB_PENALTY_BETA 1.0 → 0.25, the
-        // judged top-up with it and with the pack-language sets (TrackMeta.artistLanguages: the fixture's known
-        // artists carry pack languages). Both pieces reverted give the 0.9.3 queues back; queue hygiene, genre sets
-        // and the artist-key union do not move these queues. The plain chain's three are unchanged. Review round 2: the
-        // languages compare by script when either side has no pack language (rule K), which moved the top-up again.
+        // Updated after disabling artist_adapter fallback in DefaultSimilarityEngine (352/1100 and 316/1004
+        // pack descriptors instead of adapter hallucinations), tightening SEM_SOUND_GATE_LOW/HIGH to 0.05..0.25,
+        // and weighting descriptors at SEM_DESC_WEIGHT=0.35 in SemanticZ.combine.
         val RECORDED_QUEUES = listOf(
-            "plain 3: t1000 t0210 t0199 t0304 t0610 t0965 t0665 t0984 t0057 t0080 t0781 t0016",
-            "plain 404: t0296 t0548 t0932 t0351 t0678 t0647 t0677 t0970 t0393 t0457 t0624 t0632",
-            "plain 777: t0142 t0906 t0973 t1091 t0857 t0246 t0444 t0134 t0582 t0122 t0921 t0837",
-            "judged start: t0931 t0449 t0715 t0983 t0416 t0600 t0105 t0834 t0710 t0167 t0997 t0042",
-            "judged top-up: t0154 t0676 t0445 t0720 t0021 t0256 t0828 t0130 t0590 t0361 t0439 t0171",
+            "plain 3: t1000 t0080 t0210 t0199 t0232 t0304 t0057 t0700 t0781 t0610 t0965 t0665",
+            "plain 404: t0296 t0351 t0932 t1032 t0970 t0624 t0393 t0457 t0647 t0677 t0678 t0632",
+            "plain 777: t0142 t0562 t0134 t0582 t0444 t0246 t0973 t0952 t0857 t0906 t1091 t0921",
+            "judged start: t0983 t0715 t0931 t0416 t0105 t0834 t0997 t0449 t0167 t0710 t0042 t0600",
+            "judged top-up: t0050 t0782 t0531 t0244 t0707 t0844 t0282 t0154 t0828 t0007 t0557 t0021",
         )
 
         /** ±1/16, ±1/8 and 0 as FP16 bit patterns: exact, so the decoded floats are too. */

@@ -2247,4 +2247,36 @@ internal class DefaultSimilarityEngineTest {
         val result = engine.carryOverAudio(listOf(beforeEdit), listOf(AudioCarryOver(edited, beforeEdit.sourceRevision, 12)))
         assertEquals(AudioCarryOverResult(emptySet(), emptySet()), result)
     }
+
+    @Test
+    fun `foreign-script title ignores Latin-language pack facts during metadata encoding`() = runTest {
+        val entities = MusicEntityResolver {
+            AssetBytes.of(EntityIndexBytes.of("beta" to intArrayOf(1), entityCount = 3))
+        }
+        val knowledge = ArtistKnowledge(entities) { AssetBytes.of(KnowledgePackBytes.tiny()) }
+        val textEncoder = FakeTextEncoder()
+        val eng = engine(
+            backend = FakeEmbeddingBackend(
+                mutableMapOf(
+                    TrackId("cyr") to floatArrayOf(1f, 0f, 0f),
+                    TrackId("lat") to floatArrayOf(0f, 1f, 0f),
+                ),
+            ),
+            store = FakeIndexStore(),
+            textEncoder = textEncoder,
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            artistKnowledge = knowledge,
+        )
+        eng.initialize()
+        val tracks = listOf(
+            TrackDescriptor(id = TrackId("cyr"), audioUri = "test://cyr", title = "Твори Добро", artist = "Beta", genre = "Pop"),
+            TrackDescriptor(id = TrackId("lat"), audioUri = "test://lat", title = "Leave Light", artist = "Beta", genre = "Pop"),
+        )
+        eng.indexLibrary(tracks)
+        assertEquals(2, textEncoder.encodedMetadata.size)
+        assertTrue(textEncoder.encodedMetadata[0].contains("russian"), "foreign Cyrillic title must fall back to script language, not 'english': ${textEncoder.encodedMetadata[0]}")
+        assertFalse(textEncoder.encodedMetadata[0].contains("english"), "foreign Cyrillic title must ignore Latin pack 'en': ${textEncoder.encodedMetadata[0]}")
+        assertTrue(textEncoder.encodedMetadata[1].contains("english"), "Latin title keeps pack 'en': ${textEncoder.encodedMetadata[1]}")
+    }
 }

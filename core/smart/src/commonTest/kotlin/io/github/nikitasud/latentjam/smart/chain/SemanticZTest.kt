@@ -60,4 +60,15 @@ class SemanticZTest {
 
         assertContentEquals(floatArrayOf(1f, 0f, -1f), SemanticZ.combine(null, text, text.size))
     }
+
+    @Test
+    fun `weighted combine scales descriptor lower than metadata text`() {
+        val desc = floatArrayOf(2f, 2f, Float.NaN)
+        val text = floatArrayOf(0f, Float.NaN, -1f)
+
+        val combined = SemanticZ.combine(desc, text, 3, weightA = 0.35f)
+        assertEquals(0.70f, combined[0], 1e-5f)
+        assertEquals(2f, combined[1], 1e-5f)
+        assertEquals(-1f, combined[2], 1e-5f)
+    }
 }

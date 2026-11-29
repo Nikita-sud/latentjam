@@ -38,5 +38,7 @@ internal class GenreSetsTest {
         assertEquals(setOf("metal", "rock"), GenreSets.families("Metalcore"))
         assertEquals(setOf("vaporsomething"), GenreSets.families("Vaporsomething"))
         assertEquals(1f, GenreSets.overlap(setOf("rock"), setOf("metal", "rock")))
+        assertTrue("soundtrack" in GenreSets.families("Instrumental Rock; Anime"))
+        assertTrue(GenreSets.overlap(GenreSets.families("Anime OST"), GenreSets.families("Instrumental Rock; Anime")) > 0f)
     }
 }

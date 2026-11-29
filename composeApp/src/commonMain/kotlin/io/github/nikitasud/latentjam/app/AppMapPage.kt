@@ -238,6 +238,7 @@ internal fun rememberMapPageModel(
                     regionNames = regionDisplayNames(regions, discoveryMixLabel, semanticMixLabels),
                     historyRevision = historyRevision,
                     readStats = { AppGraph.history.stats() },
+                    regions = regions,
                 )
                 }
             }
