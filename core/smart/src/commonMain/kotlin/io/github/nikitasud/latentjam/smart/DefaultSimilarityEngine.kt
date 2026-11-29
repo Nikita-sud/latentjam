@@ -2730,7 +2730,7 @@ internal class DefaultSimilarityEngine(
          * re-encodes exactly the tracks whose string it changes.
          */
         const val TEXT_IDENTITY_VERSION = "text-v3"
-        const val LYRIC_MOOD_VERSION = "lyric-mood-lex7-v1"
+        const val LYRIC_MOOD_VERSION = "lyric-mood-lex7-v2"
 
         /** The warm-up floor cannot exceed the remaining library, including its seed. */
         fun requiredAudioCorpus(librarySize: Int): Int {
