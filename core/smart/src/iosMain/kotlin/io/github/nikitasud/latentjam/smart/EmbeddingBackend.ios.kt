@@ -8,7 +8,6 @@ import io.github.nikitasud.latentjam.smart.chain.IosBatchDotProducts
 import io.github.nikitasud.latentjam.smart.chain.BatchDotProducts
 import io.github.nikitasud.latentjam.smart.di.smartEnergyQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLyricMoodQualifier
-import io.github.nikitasud.latentjam.smart.di.smartImputationQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLayoutQualifier
 import io.github.nikitasud.latentjam.smart.di.smartTextIndexQualifier
 import kotlinx.coroutines.CoroutineDispatcher
@@ -318,9 +317,6 @@ public actual fun smartEngineBackendModule(): Module = module {
     }
     single<io.github.nikitasud.latentjam.smart.cluster.RegionIdentityStore> {
         io.github.nikitasud.latentjam.smart.cluster.IosRegionIdentityStore()
-    }
-    single<IndexStore>(smartImputationQualifier) {
-        IosFileIndexStore(fileName = "smart_imputation.bin")
     }
     single<IndexStore>(smartEnergyQualifier) {
         VersionedIndexStore("smart_energy") { name -> IosFileIndexStore(fileName = name) }

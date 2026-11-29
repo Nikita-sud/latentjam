@@ -9,7 +9,7 @@ import io.github.nikitasud.latentjam.smart.personal.PersonalListen
 import io.github.nikitasud.latentjam.smart.personal.PersonalStart
 import io.github.nikitasud.latentjam.smart.personal.PersonalSurface
 import io.github.nikitasud.latentjam.smart.personal.PersonalTrack
-import io.github.nikitasud.latentjam.smart.ranker.SmartRanker
+import io.github.nikitasud.latentjam.smart.chain.songVersionKey
 
 // The history log as SMART's personal evidence (PersonalModel) reads it. One converter for SMART and the Statistics
 // page, so the page's strong links are the links SMART learns from.
@@ -20,7 +20,7 @@ public const val FOR_YOU_PARENT: String = "foryou"
 /** A library track as the personal evidence keys it: its version group, artists and release. */
 public fun personalTrack(track: TrackDescriptor, artists: List<String>): PersonalTrack = PersonalTrack(
     id = track.id,
-    key = SmartRanker.versionKey(track, artists.firstOrNull().orEmpty(), v2 = true),
+    key = songVersionKey(track, artists.firstOrNull().orEmpty(), v2 = true),
     artists = artists,
     album = track.rankingAlbum?.trim()?.takeIf(String::isNotEmpty)?.let { "${it.lowercase()}|${track.albumArtist?.trim()?.lowercase().orEmpty()}" },
     trackNumber = track.trackNumber,

@@ -55,9 +55,6 @@ public val smartEnergyQualifier: StringQualifier = named("smart-energy")
 /** The cached 3-float lyric mood tuple per track (`[valence, sadProb, partyProb]`). */
 public val smartLyricMoodQualifier: StringQualifier = named("smart-lyric-mood")
 
-/** The audio tagger's per-track output (SmartRankerAssets' ImputationCache), beside the vectors and e. */
-public val smartImputationQualifier: StringQualifier = named("smart-imputation")
-
 /**
  * Koin module providing the SMART similarity engine.
  *
@@ -127,7 +124,6 @@ public val smartEngineModule: Module = module {
     single<io.github.nikitasud.latentjam.smart.cluster.RegionIdentityStore> { io.github.nikitasud.latentjam.smart.cluster.NoRegionIdentityStore }
     single<IndexStore>(smartEnergyQualifier) { NoopIndexStore() }
     single<IndexStore>(smartLyricMoodQualifier) { NoopIndexStore() }
-    single<IndexStore>(smartImputationQualifier) { NoopIndexStore() }
 
     single<SimilarityEngine> {
         DefaultSimilarityEngine(

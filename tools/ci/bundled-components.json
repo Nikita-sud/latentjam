@@ -66,57 +66,13 @@
       "license": "Apache-2.0",
       "provenance": "LICENSE-MODEL.txt; synthesized artist metadata"
     },
-    "artist_pop.bin": {
-      "license": "CC0-1.0",
-      "provenance": "ListenBrainz listens (CC0), ln(1 + distinct listeners) per artist entity; tools/research/listenbrainz_eval/serving/artist_pop.py"
-    },
-    "artist_family.bin": {
-      "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt; genre family of the knowledge pack's artist attributes; tools/research/listenbrainz_eval/serving/artist_family.py"
-    },
-    "artist_family_l2.bin": {
-      "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt; PLAN_L2 twelve-family genre family of the knowledge pack's artist genres; tools/research/listenbrainz_eval/serving/artist_family.py"
-    },
-    "genre_families.json": {
-      "license": "Apache-2.0 AND CC0-1.0",
-      "provenance": "PLAN_L2 genre taxonomy (tools/research/listenbrainz_eval/serving/taxonomy.py); MusicBrainz genre tree (CC0)"
-    },
-    "heads.json": {
-      "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt; fast 3.2 linear audio heads (instrumentalness) on the clean A0 vectors of licence-filtered FMA tracks"
-    },
-    "artist_colisten.bin": {
-      "license": "CC0-1.0",
-      "provenance": "ListenBrainz listens (CC0), artist co-listening neighbours of artists with at least 50 listeners; tools/research/ranker/pack_colisten.py, shrink_tables.py colisten --floor 50"
-    },
-    "artist_lfm.bin": {
-      "license": "Apache-2.0",
-      "provenance": "LightFM artist vectors trained offline on ListenBrainz (CC0) listens, stored as int8 with a scale per vector; tools/research/ranker/pack_lfm.py, shrink_tables.py lfm"
-    },
-    "audio_tagger.bin": {
-      "license": "Apache-2.0",
-      "provenance": "audio tagger head trained on FMA tracks under CC BY / CC0 / public domain; tools/research/listenbrainz_eval/audio_tagger.py"
-    },
-    "audio_tagger.json": {
-      "license": "Apache-2.0",
-      "provenance": "the audio tagger head's metadata"
-    },
-    "smart_manifest.json": {
-      "license": "Apache-2.0",
-      "provenance": "sizes and SHA-256 of the ranker assets; tools/research/ranker/write_manifest.py"
-    },
-    "smart_ranker_full.json": {
-      "license": "Apache-2.0",
-      "provenance": "conditional-logit weights fitted on ListenBrainz (CC0) listens, with personal features; tools/research/listenbrainz_eval/proto_ranker.py"
-    },
     "artist_knowledge.bin": {
       "license": "Apache-2.0",
       "provenance": "LICENSE-MODEL.txt; generated descriptions encoded by MiniLM"
     },
     "music_entities_250k.bin": {
       "license": "CC0-1.0",
-      "provenance": "LICENSE-MODEL.txt; MusicBrainz core and Wikidata, asset lineage still to audit"
+      "provenance": "LICENSE-MODEL.txt; MusicBrainz core and Wikidata"
     },
     "mnv4_audio.onnx": {
       "license": "Apache-2.0",
@@ -125,10 +81,6 @@
     "universal_semantic_head.onnx": {
       "license": "Apache-2.0",
       "provenance": "LICENSE-MODEL.txt; A0-nosyn head (sha256 c9ceb0f3), fitted on clean FMA embeddings, no synthetic clips"
-    },
-    "smart_ranker.json": {
-      "license": "Apache-2.0",
-      "provenance": "conditional-logit weights fitted on ListenBrainz (CC0) listens; tools/research/listenbrainz_eval/proto_ranker.py"
     },
     "text_encoder.onnx": {
       "license": "Apache-2.0",

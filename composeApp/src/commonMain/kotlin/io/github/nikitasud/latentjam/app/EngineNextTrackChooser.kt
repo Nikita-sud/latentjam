@@ -9,10 +9,7 @@ import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.history.recentListens
 import io.github.nikitasud.latentjam.playback.NextTrackChooser
 import io.github.nikitasud.latentjam.playback.SmartChoice
-import io.github.nikitasud.latentjam.history.SmartPresses
-import io.github.nikitasud.latentjam.smart.ranker.PlanPick
-import io.github.nikitasud.latentjam.smart.ranker.SaltedKey
-import io.github.nikitasud.latentjam.smart.ranker.SmartRanker
+import io.github.nikitasud.latentjam.smart.SaltedKey
 import io.github.nikitasud.latentjam.smart.SimilarityEngine
 import io.github.nikitasud.latentjam.smart.SmartHistoryEvent
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
@@ -56,27 +53,14 @@ class EngineNextTrackChooser(
     private val personalModel: (suspend (List<TrackDescriptor>) -> PersonalModel?)? = null,
     /** Research: the personal term's artist level (the stand's lover gate turns it off); the app leaves it on. */
     private val personalArtistTerm: Boolean = true,
-    /** The "learned ranker" setting: plans come from [ranker] instead of the engine's chain. */
-    private val useRanker: () -> Boolean = { false },
-    private val ranker: () -> SmartRanker? = { null },
-    /** Whether the ranker's assets passed their manifest; false runs its rule-only path (PLAN_FINAL §7.2). */
-    private val rankerHealthy: () -> Boolean = { true },
-    /** "Learn from my habits": the ranker's FULL model (the listener's history as features) instead of CORE. */
-    private val personalRanker: () -> Boolean = { false },
-    /** The persisted press counters; null keeps every start at press 0. */
-    private val presses: SmartPresses? = null,
     /** The on-device impression log (local only; nothing in ranking reads it). */
     private val smartLog: SmartPlanLog? = null,
-    /** The listener's favourites with their heart times (null = unknown): FULL's is_favourite / favourited_days_ago. */
+    /** The listener's favourites with their heart times (null = unknown). */
     private val favourites: suspend () -> Map<TrackId, Long?> = { emptyMap() },
-    /** "Use favourites" (nested under "Learn from my habits"); off, the ranker sees no hearts. */
+    /** Whether favourites feed the personal model while "Learn from my habits" is on. */
     private val useFavourites: () -> Boolean = { true },
-    /** The listener's own playlists (app and imported M3U), each in its order: FULL plans only (fast 3.3). */
-    private val userPlaylists: () -> List<List<TrackId>> = { emptyList() },
     /** The unmarked playlists for the chain's personal term: a marked playlist acts only through keep together. */
     private val personalPlaylists: () -> List<List<TrackId>> = { emptyList() },
-    /** The artist-variety setting for the learned ranker (ARTIST_VARIETY_RANKER_SCALES; 1 = the tuned values). */
-    private val varietyScale: () -> Double = { 1.0 },
     /** Wall time; the offline product-check stand plans at a fixed simulated time. */
     private val clock: () -> Long = ::epochMillis,
 ) : NextTrackChooser {
@@ -84,23 +68,6 @@ class EngineNextTrackChooser(
     private val mutex = Mutex()
     /** The rows of the latest chain plan the personal term changed (reported by the engine while it plans). */
     private var personalChanged: Set<TrackId> = emptySet()
-    /** The press of the SMART queue being served: set when a queue starts from its seed, reused by its top-ups. */
-    private var queuePress = 0L
-    /** Ranker failures and spent budgets in this SMART queue; at [BREAKER_LIMIT] the queue runs rule-only (§7.2). */
-    private var queueFailures = 0
-    /**
-     * Audit 06 #11: "Learn from my habits" and "Use favourites" as they were at the press. Top-ups of one queue keep
-     * them, so a queue never mixes CORE and FULL plans (a toggle takes effect at the next press).
-     */
-    private var queuePersonal = false
-    private var queueFavourites = true
-    private var queueModeSet = false
-    /**
-     * Audit 03 #1: the session a top-up continues — the queue's pressed seed and every row served from its plans since,
-     * oldest first. A top-up on plan keeps the seed as its anchor and hands these rows to the ranker as its prefix.
-     */
-    private var queueSeedTrack: TrackDescriptor? = null
-    private val servedInQueue = ArrayList<TrackId>()
     /** The impression log's name for the SMART queue being served, and how many plans it has had. */
     private var queueId = ""
     private var plansInQueue = 0
@@ -142,7 +109,6 @@ class EngineNextTrackChooser(
                 val (index, id) = planned.removeFirst()
                 val chosen = candidates.firstOrNull { it.id == id } ?: continue
                 smartLog?.served(chosen.id)
-                servedInQueue += chosen.id
                 expectedNext = chosen.id
                 servedAfter = current.id
                 expectedPrecedingIds = (recentIds + current.id).takeLast(CHAIN_LENGTH)
@@ -154,8 +120,6 @@ class EngineNextTrackChooser(
         }
         // Eligibility can change without the playhead moving. Exhaust an obsolete cached plan
         // before deciding whether to replan, so available tracks are considered in this call.
-        // On plan: the queue's last row is the one this chooser served last, in the same queue.
-        val continuing = recentIds.isNotEmpty() && sameQueue && current.id == expectedNext && queueSeedTrack != null
         nextPlanned()?.let { return@withLock it }
         if (candidates.isNotEmpty()) {
             val started = TimeSource.Monotonic.markNow()
@@ -163,79 +127,27 @@ class EngineNextTrackChooser(
             // A top-up can extend this chooser's plan or one the UI requested directly, even
             // after replacing the previous queue. The engine checks the preceding queued tracks
             // before carrying a walk; an unrelated seed starts fresh there.
-            // Top-ups arrive on Main, and the first call loads and checksums ~32 MB of ranker
-            // assets (the warm-up starts only seconds after launch): resolve it off Main.
-            val learned = if (useRanker()) withContext(Dispatchers.Default) { ranker() } else null
-            val healthy = learned != null && withContext(Dispatchers.Default) { rankerHealthy() }
-            var picks: List<PlanPick>? = null
-            var model = "chain"
-            var plan = if (learned != null) {
-                if (recentIds.isEmpty()) {
-                    queuePress = presses?.let { runCatching { it.next(SaltedKey.contentKey(current)) }.getOrNull() } ?: 0L
-                    queueFailures = 0
-                    queuePersonal = personalRanker()
-                    queueFavourites = useFavourites()
-                    queueModeSet = true
-                    queueSeedTrack = current
-                    servedInQueue.clear()
-                } else if (!continuing) {
-                    // The listener moved the queue somewhere this plan did not go: that track seeds a fresh chain.
-                    queueSeedTrack = current
-                    servedInQueue.clear()
-                }
-                if (!queueModeSet) {
-                    // A top-up of a queue this chooser did not start (a restored session): the toggles as they are now.
-                    queuePersonal = personalRanker()
-                    queueFavourites = useFavourites()
-                    queueModeSet = true
-                }
-                val sessionSeed = if (continuing) queueSeedTrack ?: current else current
-                val report = rankerPlan(
-                    learned, history, sessionSeed, candidates, library(), RANKER_LENGTH,
-                    seedMs = events.last().startedAtMs, press = queuePress, recentIds = recentIds,
-                    personal = queuePersonal, ruleOnly = !healthy || queueFailures >= BREAKER_LIMIT,
-                    favourites = if (queueFavourites) favourites else NO_FAVOURITES,
-                    presses = { window, count ->
-                        smartLog?.recentPresses(clock(), window, count, excludeQueue = queueId.takeIf { recentIds.isNotEmpty() })
-                            .orEmpty()
-                    },
-                    engagedKeys = { smartLog?.engagedKeys().orEmpty() },
-                    prefix = if (continuing) servedInQueue.toList() else emptyList(),
-                    playlists = userPlaylists,
-                    varietyScale = varietyScale(),
-                    companionGroups = groups,
+            // "Learn from my habits" off: no personal inputs, so the chain is the shipped one (CORE).
+            val personal = personalModel?.takeIf { learnFromHabits() }?.let { build ->
+                build(library().ifEmpty { candidates + current })
+            }?.let { model ->
+                PersonalInputs(
+                    model = model,
+                    hearts = if (useFavourites()) favourites().keys else emptySet(),
+                    playlists = personalPlaylists().map { it.toSet() },
+                    onPersonalChanged = { personalChanged = it },
+                    artistTerm = personalArtistTerm,
                 )
-                if (report == null || report.timedOut) queueFailures++
-                picks = report?.picks
-                model = report?.model ?: "none"
-                report?.ids.orEmpty()
-            } else {
-                // The chain keeps no ranker session. Left as it was, a ranker turned back on mid-queue
-                // would continue a plan from an earlier, unrelated seed (with this queue's rows as its
-                // prefix); cleared, its next top-up seeds at the current track, as a restored queue does.
-                queueSeedTrack = null
-                servedInQueue.clear()
-                queueModeSet = false
-                // "Learn from my habits" off: no personal inputs, so the chain is the shipped one (CORE).
-                val personal = personalModel?.takeIf { learnFromHabits() }?.let { build -> build(library().ifEmpty { candidates + current }) }?.let { model ->
-                    PersonalInputs(
-                        model = model,
-                        hearts = if (useFavourites()) favourites().keys else emptySet(),
-                        playlists = personalPlaylists().map { it.toSet() },
-                        onPersonalChanged = { personalChanged = it },
-                        artistTerm = personalArtistTerm,
-                    )
-                }
-                personalChanged = emptySet()
-                engine.continueSmartQueue(
-                    current, candidates, CHAIN_LENGTH, events, groups, precedingTrackIds = recentIds, personal = personal,
-                ).also { PersonalSignals.planned(it, personalChanged) }
             }
+            personalChanged = emptySet()
+            val plan = engine.continueSmartQueue(
+                current, candidates, CHAIN_LENGTH, events, groups, precedingTrackIds = recentIds, personal = personal,
+            ).also { PersonalSignals.planned(it, personalChanged) }
             planned = ArrayDeque(plan.withIndex().toList())
             smartLog?.let { log ->
                 if (recentIds.isEmpty() || queueId.isEmpty()) {
                     val seedHash = SaltedKey.contentHash(SaltedKey.contentKey(current)).take(12)
-                    queueId = "$seedHash.${if (learned != null) queuePress.toString() else "c"}.${clock()}"
+                    queueId = "$seedHash.c.${clock()}"
                     plansInQueue = 0
                 } else {
                     plansInQueue++
@@ -243,18 +155,17 @@ class EngineNextTrackChooser(
                 val wanted = plan.toHashSet()
                 val keys = HashMap<TrackId, String>(plan.size * 2)
                 for (t in candidates) if (t.id in wanted) keys[t.id] = SaltedKey.contentHash(SaltedKey.contentKey(t))
-                val rows = plan.mapIndexed { i, id ->
-                    val pick = picks?.getOrNull(i)
+                val rows = plan.map { id ->
                     SmartPlanRow(
                         trackId = id,
                         trackKey = keys[id] ?: "",
-                        score = pick?.score ?: Double.NaN,
-                        probability = pick?.probability ?: 1.0,
-                        tie = pick?.tie ?: false,
-                        source = pick?.source ?: model,
+                        score = Double.NaN,
+                        probability = 1.0,
+                        tie = false,
+                        source = "chain",
                     )
                 }
-                log.planned(queueId, plansInQueue, rankOffset = recentIds.size, model = model, rows = rows)
+                log.planned(queueId, plansInQueue, rankOffset = recentIds.size, model = "chain", rows = rows)
             }
             // Diagnostics stay aggregate on purpose: no title, artist or track id goes to the
             // system log. On Android that log is plain logcat, which other apps could read on
@@ -306,20 +217,12 @@ class EngineNextTrackChooser(
     }
 
     private companion object {
-        val NO_FAVOURITES: suspend () -> Map<TrackId, Long?> = { emptyMap() }
-
         /**
          * Tracks planned per chain. Matches the length the chain's weighting was tuned at: long
          * enough for seed gravity and the artist-spacing rules to matter, short enough that the plan
          * still reflects what the listener picked rather than where it drifted.
          */
         const val CHAIN_LENGTH = 12
-
-        /** Ranker failures or spent budgets in one queue before it runs the rule-only path (§7.2: k = 3). */
-        const val BREAKER_LIMIT = 3
-
-        /** Tracks the learned ranker plans per call: the 20-row queues it was evaluated on (proto_ranker2.py). */
-        const val RANKER_LENGTH = 20
 
         /** How many continuations must pass before the same artist may continue the queue again. */
         const val CONTINUATION_ARTIST_SPACING = 3

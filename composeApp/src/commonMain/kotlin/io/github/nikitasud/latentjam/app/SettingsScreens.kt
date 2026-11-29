@@ -188,18 +188,10 @@ import io.github.nikitasud.latentjam.app.generated.resources.intelligence_includ
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_include_novelty_mixes_body
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_learn_from_habits
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_learn_from_habits_body
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_diagnose
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_diagnose_body
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_diagnose_done
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_diagnose_failed
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_log_export
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_use_favourites
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_use_favourites_body
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_log_export_body
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_log_exported
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_log_failed
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_ranker
-import io.github.nikitasud.latentjam.app.generated.resources.intelligence_smart_ranker_body
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_library
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_manage_exclusions
 import io.github.nikitasud.latentjam.app.generated.resources.intelligence_manage_exclusions_body
@@ -1948,15 +1940,10 @@ private fun IntelligenceSettings(
     val queueLength by settings.smartQueueLength.collectAsState()
     val artistVariety by settings.artistVariety.collectAsState()
     val includeNoveltyMixes by settings.includeNoveltyMixes.collectAsState()
-    val smartRanker by settings.smartRanker.collectAsState()
     val learnFromHabits by settings.learnFromHabits.collectAsState()
     val smartEnabled by settings.smartEnabled.collectAsState()
-    val useFavourites by settings.useFavourites.collectAsState()
     val smartLogExported = stringResource(Res.string.intelligence_smart_log_exported)
     val smartLogFailed = stringResource(Res.string.intelligence_smart_log_failed)
-    val diagnoseDone = stringResource(Res.string.intelligence_smart_diagnose_done)
-    val diagnoseFailed = stringResource(Res.string.intelligence_smart_diagnose_failed)
-    var diagnosing by remember { mutableStateOf(false) }
     // Product checks only: the impression log as a text file the listener saves where they choose.
     val smartLogExchange = rememberLocalBackupFileExchange(
         exportMimeType = "text/plain",
@@ -2170,35 +2157,13 @@ private fun IntelligenceSettings(
                 )
                 SettingsBody(stringResource(Res.string.intelligence_queue_length_body))
                 ArtistVarietyRow(level = artistVariety, onLevel = settings::setArtistVariety)
-                // A build without the ranker (FB) has no ranker switch; its personal term reads hearts as a small prior while
-                // "Learn from my habits" is on.
-                if (SMART_RANKER_SHIPPED) {
-                    SettingsSwitchRow(
-                        title = stringResource(Res.string.intelligence_smart_ranker),
-                        subtitle = stringResource(Res.string.intelligence_smart_ranker_body),
-                        checked = smartRanker,
-                        enabled = true,
-                        onCheckedChange = settings::setSmartRanker,
-                    )
-                }
                 SettingsSwitchRow(
                     title = stringResource(Res.string.intelligence_learn_from_habits),
                     subtitle = stringResource(Res.string.intelligence_learn_from_habits_body),
                     checked = learnFromHabits,
-                    enabled = smartRanker || !SMART_RANKER_SHIPPED,
+                    enabled = true,
                     onCheckedChange = settings::setLearnFromHabits,
                 )
-                // Nested under habits: greyed out, and ignored by the ranker, while habits are off.
-                if (SMART_RANKER_SHIPPED) {
-                    SettingsSwitchRow(
-                        title = stringResource(Res.string.intelligence_use_favourites),
-                        subtitle = stringResource(Res.string.intelligence_use_favourites_body),
-                        checked = useFavourites,
-                        enabled = smartRanker && learnFromHabits,
-                        onCheckedChange = settings::setUseFavourites,
-                        nestedIndent = 16.dp,
-                    )
-                }
                 // Product-check tools: debuggable builds only.
                 if (isDebuggableBuild()) {
                     SettingsRow(
@@ -2213,28 +2178,6 @@ private fun IntelligenceSettings(
                             )
                         },
                     )
-                    // The diagnosis reads the ranker's plans; a build without it has none to read.
-                    if (SMART_RANKER_SHIPPED) {
-                        SettingsRow(
-                            title = stringResource(Res.string.intelligence_smart_diagnose),
-                            subtitle = stringResource(Res.string.intelligence_smart_diagnose_body),
-                            onClick = {
-                                if (diagnosing) return@SettingsRow
-                                diagnosing = true
-                                scope.launch {
-                                    val path = try {
-                                        withContext(Dispatchers.Default) { AppGraph.diagnoseSmartStarts() }
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                    diagnosing = false
-                                    snackbarHostState.showSnackbar(if (path != null) diagnoseDone else diagnoseFailed)
-                                }
-                            },
-                        )
-                    }
                 }
                 SettingsSwitchRow(
                     title = stringResource(Res.string.intelligence_include_novelty_mixes),

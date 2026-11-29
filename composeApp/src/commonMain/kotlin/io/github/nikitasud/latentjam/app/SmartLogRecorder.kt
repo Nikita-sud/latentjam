@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 /** One planned row as the chooser hands it to the impression log. */
 class SmartPlanRow(
     val trackId: TrackId,
-    /** [io.github.nikitasud.latentjam.smart.ranker.SaltedKey.contentHash] of the track's content key. */
+    /** [io.github.nikitasud.latentjam.smart.SaltedKey.contentHash] of the track's content key. */
     val trackKey: String,
     val score: Double,
     val probability: Double,

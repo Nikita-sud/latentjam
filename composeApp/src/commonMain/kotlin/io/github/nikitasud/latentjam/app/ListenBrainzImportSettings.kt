@@ -102,7 +102,6 @@ internal fun ListenBrainzImportSection(
         }
     }
     val learnFromHabits by settings.learnFromHabits.collectAsState()
-    val smartRanker by settings.smartRanker.collectAsState()
 
     val pick = rememberListenBrainzExportPicker { result ->
         when (result) {
@@ -195,7 +194,7 @@ internal fun ListenBrainzImportSection(
                 }
             },
             confirmButton = {
-                if (offerHabits && (smartRanker || !SMART_RANKER_SHIPPED)) {
+                if (offerHabits) {
                     TextButton(
                         onClick = {
                             settings.setLearnFromHabits(true)
@@ -208,7 +207,7 @@ internal fun ListenBrainzImportSection(
                     TextButton(onClick = dismiss) { Text(stringResource(Res.string.action_close)) }
                 }
             },
-            dismissButton = if (offerHabits && (smartRanker || !SMART_RANKER_SHIPPED)) {
+            dismissButton = if (offerHabits) {
                 { TextButton(onClick = dismiss) { Text(stringResource(Res.string.action_close)) } }
             } else {
                 null

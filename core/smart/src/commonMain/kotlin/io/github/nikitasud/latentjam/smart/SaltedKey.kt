@@ -2,19 +2,15 @@
  * Copyright (c) 2026 LatentJam Project
  * SPDX-License-Identifier: Apache-2.0
  */
-package io.github.nikitasud.latentjam.smart.ranker
+package io.github.nikitasud.latentjam.smart
 
-import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.text.UnicodeForm
 import io.github.nikitasud.latentjam.smart.text.normalizeUnicode
 
 /**
- * The ranker's reproducible randomness (PLAN_FINAL §1.6 step 5, kept by §8 for the salted pick among near-best
- * candidates): seed = the first 8 bytes, big-endian, of SHA-256 over the UTF-8 of "salt|query|press|key_id"; a
- * SplitMix64 generator starts from state = seed and hop h (1 for the first pick) uses its h-th output.
+ * Reproducible content keys and SHA-256 hashing used by the impression log and diagnostics.
  */
 public object SaltedKey {
-    /** Fixed across builds, so an upgrade keeps the press counters meaningful (§7.2b). */
     public const val SALT: String = "latentjam-smart-ranker-1"
 
     public fun seed(salt: String, query: String, press: Long, keyId: Int = 0): Long {
@@ -25,9 +21,9 @@ public object SaltedKey {
     }
 
     /**
-     * The §7.2b content key: "v1|" + volume + "|" + the path relative to that volume's root (NFC, "/" separators) +
+     * Content key: "v1|" + volume + "|" + the path relative to that volume's root (NFC, "/" separators) +
      * "|" + size in bytes + "|" + duration in ms (0 if unknown). Without a file path (iOS media items) the persistent
-     * media id takes the path's place. Never the audio-index key, so it survives indexing; a tag edit changes the size.
+     * media id takes the path's place.
      */
     public fun contentKey(track: TrackDescriptor): String {
         val name = track.fileName?.takeIf(String::isNotBlank)
@@ -43,13 +39,13 @@ public object SaltedKey {
     }
 
     /**
-     * A 64-bit hash of [contentKey] as 16 hex digits: the first 8 bytes of SHA-256 of its UTF-8 bytes. Compact and
-     * stable across rescans; the on-device impression log names tracks by it.
+     * A 64-bit hash of [contentKey] as 16 hex digits: the first 8 bytes of SHA-256 of its UTF-8 bytes.
+     * Compact and stable across rescans; the on-device impression log names tracks by it.
      */
     public fun contentHash(contentKey: String): String =
         Sha256.digest(contentKey.encodeToByteArray()).take(8).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
-    /** Unsigned order of the UTF-8 bytes of a track id: the tie-break order of §1.6. */
+    /** Unsigned order of the UTF-8 bytes of a track id. */
     public val idOrder: Comparator<String> = Comparator { a, b ->
         val x = a.encodeToByteArray()
         val y = b.encodeToByteArray()
@@ -61,7 +57,7 @@ public object SaltedKey {
     }
 }
 
-/** SplitMix64 (Steele, Lea & Flood 2014), the generator §1.6 names. */
+/** SplitMix64 (Steele, Lea & Flood 2014). */
 public class SplitMix64(private var state: Long) {
     public fun next(): Long {
         state += -0x61c8864680b583ebL

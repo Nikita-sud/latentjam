@@ -5,6 +5,8 @@
 package io.github.nikitasud.latentjam.smart.chain
 
 import io.github.nikitasud.latentjam.smart.Genres
+import io.github.nikitasud.latentjam.smart.HabitSlots
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import kotlin.math.abs
 
 /**
@@ -331,4 +333,14 @@ internal data class TrackMeta(
             return value
         }
     }
+}
+
+/** Normalized song-version key combining artist key and core title without version qualifiers. */
+public fun songVersionKey(
+    track: TrackDescriptor,
+    artistKey: String = HabitSlots.artistKey(track),
+    v2: Boolean = false,
+): String {
+    val title = MetadataRerank.normalizeTitle(track.title, keepParts = v2)
+    return if (title.isEmpty() || artistKey.isEmpty()) "id:${track.id.value}" else "$artistKey|$title"
 }

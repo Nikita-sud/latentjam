@@ -1,39 +1,56 @@
 LatentJam bundled model licences
 ================================
 
-The LatentJam-produced weights below are licensed under the Apache License,
-Version 2.0, included in the repository root:
+The LatentJam-produced model assets below are licensed under the Apache
+License, Version 2.0 (included as LICENSE in the repository root):
 
-  mnv4_audio.onnx
-  universal_semantic_head.onnx
+  mnv4_audio.onnx (with embedding_version.txt)
+  universal_semantic_head.onnx (with semantic_version.txt)
+  text_encoder.onnx (with text_encoder_version.txt)
+  text_vocab.txt
   artist_knowledge.bin
   artist_adapter.bin
-  text_encoder.onnx
-  text_vocab.txt
-  smart_ranker.json
-  smart_ranker_full.json
-  artist_lfm.bin
-  audio_tagger.bin
-  artist_family.bin
-  artist_family_l2.bin
-  heads.json
 
-artist_colisten.bin and artist_pop.bin are CC0-1.0 (see below).
+The embedded linear/scoring weights inside the application's source code
+(ThemePool / SMART_THEME_WEIGHTS, MoodClashHead, and LyricMoodHead) are also
+licensed under Apache-2.0 by LatentJam.
 
-This build plans SMART with the chain and does not package the learned ranker's
-files: smart_ranker.json, smart_ranker_full.json, smart_manifest.json,
-artist_colisten.bin, artist_lfm.bin, artist_pop.bin, artist_family.bin,
-artist_family_l2.bin, audio_tagger.bin, audio_tagger.json, genre_families.json
-and heads.json stay in the source tree only. Their notes below apply to
-builds that ship the ranker.
+music_entities_250k.bin is CC0-1.0 (see below).
 
 Copyright (c) 2026 LatentJam Project
 
-mnv4_audio.onnx is a student model distilled from EfficientAT MN10 on FMA tracks licensed CC BY, CC0 or public domain. The teacher was pretrained on AudioSet. Apache-2.0 by LatentJam.
+Audio encoder and semantic routing head
+---------------------------------------
 
-universal_semantic_head.onnx is a classification head trained on the same FMA embeddings and labels. Apache-2.0 by LatentJam.
+mnv4_audio.onnx is the A0 MobileNetV4-Conv-M student from the 2026-10-10
+clean-data experiment. It was randomly initialized at the pruned p50 shape,
+then distilled from EfficientAT MN10 on 6,311 Free Music Archive (FMA) tracks
+whose recorded licences are CC BY, CC0 or public domain (256.98 hours). No
+Million Playlist Dataset (MPD) preview audio, playlist labels, previous
+student weights or generated audio trained A0. Its 46 pointwise/projection
+operators use LatentJam Q4Conv1x1; other convolutions are INT8. Export
+calibration uses 200 windows from the same licence-filtered FMA training set.
+The contract is mono waveform [1, 320000] (10 s at 32 kHz, Lanczos-3
+resampling) to embedding [1, 960]. The EfficientAT teacher itself was
+pretrained on AudioSet; the student's data filtering does not assert
+independent rights clearance of the teacher's original training corpus.
 
-Weights in the app's code. The SMART queue theme (8 weights) was fitted to queues composed by DeepSeek-V4.1-Flash (whose terms permit using its outputs) for licence-filtered Free Music Archive libraries and a private test library (track lists only). The 3-axis lyric mood head (`LyricMoodHead`, 1.17k weights over `text_encoder.onnx` + 7 bilingual mood-stem features) was fitted offline to DeepSeek-V4.1-Flash track-level mood tags (valence, sad/melancholic, party/dance) over the private evaluation library without bundling any third-party lyrics or external sentiment datasets; at runtime all inference runs locally over the listener's own lyrics and stores only 3 floats per track.
+universal_semantic_head.onnx is the A0-nosyn head: 27 logistic regressions
+with freshly fitted coefficients, trained on clean FMA embeddings and
+EfficientAT MN10 targets, plus FMA genre labels. It uses no synthetic clips and
+no MPD-fitted weights. The output order follows the 27-label semantic_scores
+contract; these routing scores are not general probabilities of a listener's
+preference. Both mnv4_audio.onnx and universal_semantic_head.onnx are licensed
+Apache-2.0 by LatentJam.
+
+Free Music Archive dataset attribution:
+Audio and metadata used offline during clean training of mnv4_audio.onnx,
+universal_semantic_head.onnx, and MoodClashHead come from the Free Music
+Archive dataset (Defferrard, Benzi, Vandergheynst & Bresson, "FMA: A Dataset
+For Music Analysis", ISMIR 2017, https://github.com/mdeff/fma). FMA metadata
+(fma_metadata, tracks.csv) is licensed CC BY 4.0, and only tracks whose own
+recorded licence is CC BY, CC0 or public domain were used. No FMA audio or
+metadata ships with LatentJam.
 
 The student implementation used PyTorch Image Models (timm), licensed
 Apache-2.0. The EfficientAT repository (code) is licensed MIT; its release
@@ -62,115 +79,82 @@ separate terms, and the author permitted their use in commercial applications
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
+Embedded Kotlin model weights (Apache-2.0)
+------------------------------------------
+
+SMART queue theme (AppGraph.kt SMART_THEME_WEIGHTS / ThemePool.kt, 8 weights):
+Fitted to queues composed by DeepSeek-V4.1-Flash (whose terms of use permit
+using its outputs, including for training) across licence-filtered Free Music
+Archive libraries and a private evaluation library (track lists and derived
+sound hints only; no Million Playlist Dataset data) on features computed on
+the device.
+
+MoodClashHead (core/smart MoodClashHead.kt):
+An 8-axis mood/character linear Ridge head (valence, darkness, intensity,
+playful, vocal, acoustic, groove, cinematic; 8 x 960 weights plus feature
+means and output intercepts) operating on the shipped 960-dimensional A0
+audio embeddings. Fitted strictly on 3,802 artist-disjoint licence-filtered
+FMA tracks (CC BY, CC0 or public domain only) with zero-shot labels from
+Qwen/Qwen2-Audio-7B-Instruct (Apache-2.0). Contains zero proprietary API data
+and adds zero extra ONNX operators. Offered under Apache-2.0 by LatentJam.
+
+LyricMoodHead (core/smart LyricMoodHead.kt):
+A compact 3-axis lyric mood linear head (valence, sad/melancholic,
+party/dance; 3 x 391 weights plus 3 intercepts = 1,176 floats) combining the
+shipped 384-dimensional TextEncoder document embedding with 7 bilingual EN+RU
+emotion stem-density features. Fitted offline to DeepSeek-V4.1-Flash
+track-level mood tags over the private evaluation library without bundling any
+third-party lyrics or external sentiment datasets. At runtime all inference
+executes locally over the listener's own lyrics and persists only 3 floats
+per track. Offered under Apache-2.0 by LatentJam.
+
+Artist knowledge, adapter, entity index, and text encoder
+---------------------------------------------------------
+
 artist_knowledge.bin holds one product-quantized 384-dimensional vector per
 artist of music_entities_250k.bin, so the two files ship together. Each vector
 is the MiniLM text encoder's embedding (sentence-transformers/all-MiniLM-L6-v2,
-Apache-2.0, run offline) of a one-line description of
-the artist that DeepSeek-V4.1-Flash wrote from the artist's name alone; the
-description text is not included. Each record also keeps a 16-bit fingerprint
-of the artist's normalized name, up to two language indices, the middle of the
-decades the model says the artist was most active in, and the model's own
-confidence; the file keeps records only for the artists whose confidence the
-app accepts. artist_adapter.bin is a two-layer network trained by LatentJam
-that guesses such a vector from a track's metadata vector when the pack does
-not cover the artist. It was trained only on metadata strings synthesized from
-the same model's structured artist attributes (languages, decades, genres),
-never on a listener's library. Its weights are 4-bit codes (groups of 32
-rotated by a Walsh-Hadamard matrix, a Lloyd-Max codebook and an FP16 length
-per group), quantized after training. DeepSeek's terms of use permit using its
-outputs, including for training. The artist descriptions and attributes behind
-artist_knowledge.bin and artist_adapter.bin are AI-generated content
-(DeepSeek-V4.1-Flash).
+Apache-2.0, run offline) of a one-line description of the artist written by
+DeepSeek-V4.1-Flash from the artist's name alone; the description text is not
+included. Each record also stores a 16-bit fingerprint of the artist's
+normalized name, up to two language indices, the midpoint of the decades in
+which the artist was most active, and confidence; only records accepted by
+the app's confidence filter are retained. DeepSeek's terms of use permit using
+its outputs, including for training; the underlying descriptions and
+attributes are AI-generated content (DeepSeek-V4.1-Flash).
+
+artist_adapter.bin is a two-layer network trained by LatentJam that predicts
+an artist-knowledge vector from a track's metadata embedding when the artist
+is not covered by artist_knowledge.bin. It was trained solely on metadata
+strings synthesized from DeepSeek-V4.1-Flash structured artist attributes
+(languages, decades, genres), never on a listener's library. Weights are
+quantized to 4-bit codes (groups of 32 rotated by a Walsh-Hadamard matrix, a
+Lloyd-Max codebook, and an FP16 scale per group).
 
 music_entities_250k.bin is a hash index over artist names and aliases: the
-250,000 MusicBrainz artists with the most artist credits, then musicians,
+250,000 MusicBrainz artists with the most artist credits, plus musicians,
 singers and groups from Wikidata that have a Wikipedia article and fall
 outside that list, ranked by article count. MusicBrainz core data and Wikidata
-are both CC0. The index stores only 40-bit name hashes and integer ids, never
-the names themselves.
+are both CC0-1.0. The index stores only 40-bit name hashes and integer IDs,
+never the raw artist names themselves.
 
-artist_colisten.bin lists, for about 82,000 artists of music_entities_250k.bin
-with at least 50 listeners, up to ten artists with at least 50 listeners most
-often listened to by the same people, each with an 8-bit similarity. It was counted offline from ListenBrainz listens (CC0,
-https://listenbrainz.org), from listeners outside the evaluation sample; it
-holds only entity ids and similarities, no listener data. It is offered under
-CC0-1.0, like its source.
-
-artist_pop.bin holds, for about 174,000 artists of music_entities_250k.bin,
-ln(1 + the number of distinct ListenBrainz listeners) of the artist, counted
-offline from ListenBrainz listens (CC0) of listeners outside the evaluation
-sample; artists with fewer than ten listeners are left out. It holds only
-entity ids and those values, no listener data. It is offered under CC0-1.0,
-like its source.
-
-artist_family.bin holds, for about 105,000 artists of artist_knowledge.bin,
-the coarse genre family (classical, dance, pop, rap, rock, soundtrack) of the
-first genre in the artist's knowledge-pack attributes, from the same offline
-generation as artist_knowledge.bin. SMART uses it in place of a track's own
-genre tag when the artist resolves.
-
-artist_family_l2.bin holds, for about 184,000 artists of the knowledge pack,
-the genre family on SMART's twelve-family taxonomy (classical, dance, pop, rap,
-rnb, rock, metal, jazz, folk, reggae, latin, soundtrack), mapped from the
-artist's pack genres. genre_families.json is that taxonomy: LatentJam's
-phrase and suffix rules, plus a table of MusicBrainz genre names (CC0) mapped to
-their nearest family through MusicBrainz's "subgenre of" relations. With the
-current ranker a track's family is its own genre tag's on this taxonomy, and
-the artist's only when the tag maps to none.
-
-heads.json holds LatentJam's linear audio heads (currently instrumentalness):
-weights fitted on the clean A0 track vectors of licence-filtered FMA tracks,
-offered under Apache-2.0 like the encoder. SMART uses the head to keep an
-instrumental soundtrack or classical queue instrumental.
-
-MoodClashHead (core/smart MoodClashHead.kt, embedded Apache-2.0 weights) is an
-8-axis mood/character linear head (valence, darkness, intensity, playful,
-vocal, acoustic, groove, cinematic) fitted on clean A0 track vectors of
-licence-filtered FMA tracks (CC BY, CC0 or public domain only) with zero-shot
-labels from Qwen/Qwen2-Audio-7B-Instruct (Apache-2.0). Offered under Apache-2.0.
-
-smart_ranker.json holds the weights of a linear ranker LatentJam fitted on
-the same ListenBrainz listens (CC0) to order SMART's candidate tracks; no
-listener's library went into it.
-
-smart_ranker_full.json holds the same kind of weights with the listener's own
-history as features (heard, how often, how recently, which track followed
-which); it was fitted on ListenBrainz (CC0) listens and reads only the history
-kept on the device.
-
-audio_tagger.bin is a small linear head that LatentJam trained to predict a
-track's genre family and artist descriptor from mnv4_audio.onnx's embedding,
-on Free Music Archive tracks licensed CC BY, CC0 or public domain only (FMA
-metadata CC BY 4.0); its labels come from artist_knowledge.bin. It fills those
-two fields for tracks whose tags and artist say nothing, flagged as imputed.
-Its training data contains information from the Free Music Archive dataset
-(Defferrard, Benzi, Vandergheynst & Bresson, "FMA: A Dataset For Music
-Analysis", ISMIR 2017, https://github.com/mdeff/fma): the FMA metadata is
-CC BY 4.0, and only tracks whose own licence is CC BY, CC0 or public domain
-were used, each attributed to its artist in that metadata (fma_metadata,
-tracks.csv). No FMA audio or metadata ships with LatentJam.
-
-artist_lfm.bin holds one 32-dimensional vector (8-bit values and a scale) for
-about 112,000 artists of music_entities_250k.bin: their item embeddings from a LightFM model (Apache-2.0
-and MIT, run offline only; none of its code ships) that LatentJam trained on
-which artists the same ListenBrainz listeners (CC0) play, plus each artist's
-genre family, language and decade. It holds no listener data.
-
-text_encoder.onnx is a three-layer, 256-wide BERT that LatentJam trained to
-reproduce the mean-pooled sentence vectors of
+text_encoder.onnx is a three-layer, 256-wide BERT student trained by LatentJam
+to reproduce the mean-pooled sentence vectors of
 sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0,
 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2); it contains
-none of MiniLM's weights. text_vocab.txt is its own WordPiece vocabulary. The
-training strings were artist names and aliases from the entity corpus above
-(CC0), metadata strings synthesized from the DeepSeek artist attributes,
-search-style phrases built from templates, MiniLM's vocabulary words, and
-search phrases DeepSeek-V4.1-Flash translated into twenty languages. No
-listener's library went into it. Its word embeddings are 4-bit blocks (ONNX
-Runtime's GatherBlockQuantized), quantized after training, and its other
-weights dynamic INT8.
+none of MiniLM's weights. text_vocab.txt is its WordPiece vocabulary. Training
+strings consisted of artist names and aliases from the CC0 entity corpus above,
+synthesized metadata strings, search-style templates, MiniLM vocabulary words,
+and search phrases DeepSeek-V4.1-Flash translated into twenty languages. No
+listener's library went into training. Word embeddings use 4-bit blocks (ONNX
+Runtime GatherBlockQuantized), and remaining linear/attention weights use
+dynamic INT8.
 
 No non-commercial model weights and no offline per-track descriptor table are
 included in the application.
+
+Runtime, native kernels, and Map notices
+----------------------------------------
 
 The models execute locally with Microsoft ONNX Runtime, licensed MIT:
 
@@ -195,8 +179,12 @@ The models execute locally with Microsoft ONNX Runtime, licensed MIT:
   SOFTWARE.
 
 LatentJam's 4-bit operator (core/ort-ops) includes matrix-multiplication
-kernels from Arm KleidiAI, licensed Apache-2.0 (the licence text is the
-LICENSE file in the repository root):
+kernels from Arm KleidiAI, licensed Apache-2.0 (see LICENSE in the repository
+root):
 
   Copyright 2024-2026 Arm Limited and/or its affiliates
   <open-source-office@arm.com>
+
+Third-party notices for the native Map layout library (core/map-native:
+qdtsne, knncolle, aarand, subpar, sanisizer) are included in
+MAP-NATIVE-NOTICES.txt alongside this file.

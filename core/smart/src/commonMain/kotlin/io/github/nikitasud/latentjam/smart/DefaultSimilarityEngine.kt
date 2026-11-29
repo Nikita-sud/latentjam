@@ -29,7 +29,7 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorFusion
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSpace
 import io.github.nikitasud.latentjam.smart.chain.LyricMoodHead
 import io.github.nikitasud.latentjam.smart.chain.MetadataRerank
-import io.github.nikitasud.latentjam.smart.ranker.ScriptLanguage
+import io.github.nikitasud.latentjam.smart.text.ScriptLanguage
 import io.github.nikitasud.latentjam.smart.text.ArtistFacts
 import io.github.nikitasud.latentjam.smart.text.ArtistKnowledge
 import io.github.nikitasud.latentjam.smart.text.EntityAliases

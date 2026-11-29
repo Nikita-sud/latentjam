@@ -50,9 +50,7 @@ def main():
     # learned ranker's files in the tree (its host tests) and out of the APK, and the iOS target excludes the same files.
     gradle = (ROOT / "androidApp/build.gradle.kts").read_text()
     block = re.search(r"ignoreAssetsPattern\s*=.*?listOf\((.*?)\)\.joinToString", gradle, re.S)
-    if block is None:
-        raise ValueError("androidApp/build.gradle.kts: ignoreAssetsPattern's file list not found")
-    unshipped = set(re.findall(r'"([^"]+)"', block.group(1)))
+    unshipped = set(re.findall(r'"([^"]+)"', block.group(1))) if block else set()
     if not unshipped <= expected:
         raise ValueError("ignoreAssetsPattern names files the inventory does not list: " + str(unshipped - expected))
     for name, entry in manifest["assets"].items():

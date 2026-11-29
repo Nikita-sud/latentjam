@@ -129,22 +129,4 @@ public actual fun smartTextEncoderModule(): Module = module {
             loadPack = { resource("artist_knowledge")?.let(AssetBytes::of) },
         )
     }
-    single {
-        fun resource(file: String): ByteArray? {
-            val name = file.substringBeforeLast('.')
-            val type = file.substringAfterLast('.')
-            val path = NSBundle.mainBundle.pathForResource(name = name, ofType = type, inDirectory = "ml")
-                ?: NSBundle.mainBundle.pathForResource(name = name, ofType = type)
-            val data = path?.let { NSFileManager.defaultManager.contentsAtPath(it) }
-            val pointer = data?.bytes?.reinterpret<ByteVar>()
-            return if (pointer == null) null else pointer.readBytes(data.length.toInt())
-        }
-        val koin = getKoin()
-        io.github.nikitasud.latentjam.smart.ranker.SmartRankerAssets(
-            knowledge = get(),
-            read = { name -> resource(name)?.let(AssetBytes::of) },
-            audio = io.github.nikitasud.latentjam.smart.ranker.EngineAudioSource { koin.getOrNull() },
-            imputationStore = koin.getOrNull(io.github.nikitasud.latentjam.smart.di.smartImputationQualifier),
-        )
-    }
 }

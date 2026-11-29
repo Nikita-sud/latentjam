@@ -15,7 +15,6 @@ import android.net.Uri
 import android.os.Process
 import io.github.nikitasud.latentjam.smart.di.smartEnergyQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLyricMoodQualifier
-import io.github.nikitasud.latentjam.smart.di.smartImputationQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLayoutQualifier
 import io.github.nikitasud.latentjam.smart.di.smartTextIndexQualifier
 import io.github.nikitasud.latentjam.smart.text.readExactly
@@ -626,10 +625,6 @@ public actual fun smartEngineBackendModule(): Module = module {
     }
     single<io.github.nikitasud.latentjam.smart.cluster.RegionIdentityStore> {
         io.github.nikitasud.latentjam.smart.cluster.FileRegionIdentityStore(get<android.content.Context>().filesDir)
-    }
-
-    single<IndexStore>(smartImputationQualifier) {
-        FileIndexStore(context = get(), fileName = "smart_imputation.bin")
     }
     single<IndexStore>(smartEnergyQualifier) {
         VersionedIndexStore("smart_energy") { name -> FileIndexStore(context = get(), fileName = name) }

@@ -32,9 +32,8 @@ import io.github.nikitasud.latentjam.smart.SimilarityEngine
 import io.github.nikitasud.latentjam.smart.SmartEngineConfig
 import io.github.nikitasud.latentjam.smart.EngineError
 import io.github.nikitasud.latentjam.smart.HabitFlow
-import io.github.nikitasud.latentjam.smart.ranker.SaltedKey
-import io.github.nikitasud.latentjam.smart.ranker.heapHeadroomBytes
-import io.github.nikitasud.latentjam.smart.ranker.SmartRankerAssets
+import io.github.nikitasud.latentjam.smart.SaltedKey
+import io.github.nikitasud.latentjam.smart.heapHeadroomBytes
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.di.smartEngineModule
@@ -300,16 +299,9 @@ object AppGraph {
                                 engine = get(),
                                 history = get(),
                                 companionGroups = { smartCompanionGroups.value },
-                                // No ranker ships; "Learn from my habits" turns on the chain's habits and priors (PLAN_PERSONAL).
-                                learnFromHabits = { !SMART_RANKER_SHIPPED && settings.learnFromHabits.value },
-                                useRanker = { SMART_RANKER_SHIPPED && settings.smartRanker.value },
-                                ranker = getOrNull<SmartRankerAssets>().let { assets -> { assets?.ranker } },
-                                rankerHealthy = getOrNull<SmartRankerAssets>().let { assets -> { assets?.healthy ?: false } },
-                                personalRanker = { settings.learnFromHabits.value },
-                                // Nested under habits: rankerPlan reads hearts only for personal plans anyway.
-                                // Without the ranker the switch is not shown, so a value a test build stored cannot rule.
-                                useFavourites = { !SMART_RANKER_SHIPPED || settings.useFavourites.value },
-                                presses = getOrNull(),
+                                // "Learn from my habits" turns on the chain's habits and priors (PLAN_PERSONAL).
+                                learnFromHabits = { settings.learnFromHabits.value },
+                                useFavourites = { true },
                                 smartLog = getOrNull<SmartLogRecorder>(),
                                 favourites = run {
                                     val hearts = getOrNull<Favorites>()
@@ -321,9 +313,7 @@ object AppGraph {
                                     }
                                 },
                                 library = { smartLibraryTracks.value },
-                                userPlaylists = { smartUserPlaylists.value },
                                 personalPlaylists = { smartPersonalPlaylists.value },
-                                varietyScale = { ARTIST_VARIETY_RANKER_SCALES[sanitizeArtistVariety(settings.artistVariety.value)] },
                                 personalModel = get<PersonalModelCache>().let { cache ->
                                     ({ library: List<TrackDescriptor> -> cache.model(library) })
                                 },
@@ -392,15 +382,6 @@ object AppGraph {
             // The master SMART switch: the play modes know before a saved session is restored, so a session saved in
             // SMART comes back in plain order while SMART is off.
             playback.setSmartAvailable(settings.smartEnabled.value)
-            // SMART's library-wide work (the hub scores) for the list the planner passes, off the first press: after a
-            // library change here, after indexing in the indexing job (new vectors).
-            appScope.launch {
-                smartLibraryTracks.collectLatest { tracks ->
-                    if (tracks.isEmpty()) return@collectLatest
-                    delay(SMART_WARM_DELAY_MS)
-                    warmSmartRanker(tracks)
-                }
-            }
             // Remembers where listening stood, so the next launch reopens with the same track
             // parked in the player and the same shuffle mode — SMART stays on across restarts.
             // Ignore the empty launch state until playback has a session to restore or create.
@@ -567,29 +548,6 @@ object AppGraph {
         get() = koin.getOrNull()
 
     /** Shell-level user preferences (theme). */
-    /**
-     * The test-only "Diagnose recent SMART starts": re-plans the last eight ranker queues with full diagnostics and
-     * writes them to the app's debug file; its path, or null when there is nothing to diagnose or it failed.
-     */
-    internal suspend fun diagnoseSmartStarts(): String? {
-        val log = smartImpressionLog ?: return null
-        if (!SMART_RANKER_SHIPPED) return null
-        val ranker = koin.getOrNull<SmartRankerAssets>()?.ranker ?: return null
-        val hearts = koin.getOrNull<Favorites>()?.all().orEmpty()
-        val times = koin.getOrNull<FavoriteTimes>()?.all().orEmpty()
-        val text = diagnoseRecentSmartStarts(
-            log = log,
-            ranker = ranker,
-            library = smartLibraryTracks.value,
-            events = history.recentListens(10_000),
-            favourites = hearts.associateWith { times[it] },
-            useFavourites = settings.useFavourites.value,
-            fullModelName = ranker.fullModelName,
-            engine = koin.getOrNull(),
-        )
-        if (text.isEmpty()) return null
-        return writeDebugFile("smart_diagnostics.jsonl", text)
-    }
 
     /** Clear listening history: SMART's in-memory press list (freshness) is cleared with the log. */
     internal suspend fun forgetSmartPresses() {
@@ -1036,21 +994,6 @@ object AppGraph {
                 } catch (failure: Exception) {
                     println("SMART: lyric mood pass failed (${failure::class.simpleName})")
                 }
-                // Audits 04 #2 / 05 #5: the audio tagger's output for every indexed track, once (no plan-time budget).
-                try {
-                    val ranker = if (SMART_RANKER_SHIPPED) koin.getOrNull<SmartRankerAssets>()?.ranker else null
-                    if (ranker != null) {
-                        val computed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            ranker.backfillImputations(smartLibraryTracks.value)
-                        }
-                        if (computed > 0) println("SMART: tagger output kept for $computed tracks")
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    println("SMART: tagger backfill failed (${failure::class.simpleName})")
-                }
-                warmSmartRanker(smartLibraryTracks.value)
                 // A finished pass is not paused: a Pause that arrived during its last chunk is moot.
                 if (control.userPaused.value) control.setUserPaused(false)
                 store.stopReason = null
@@ -1132,21 +1075,6 @@ object AppGraph {
             delay(waitMs + HELD_RETRY_SLACK_MS)
             // On the main thread, as every caller of ensureAutomaticIndexing.
             withContext(Dispatchers.Main) { if (appInForeground) onAppForeground() }
-        }
-    }
-
-    /** SmartRanker.warm off the main thread; a failure only means the first press computes it. */
-    private suspend fun warmSmartRanker(tracks: List<TrackDescriptor>) {
-        try {
-            if (!SMART_RANKER_SHIPPED) return
-            val ranker = koin.getOrNull<SmartRankerAssets>()?.ranker ?: return
-            val started = kotlin.time.TimeSource.Monotonic.markNow()
-            val scored = withContext(Dispatchers.Default) { ranker.warm(tracks) }
-            if (scored > 0) println("SMART: warmed the hub scores for $scored tracks in ${started.elapsedNow().inWholeMilliseconds} ms")
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            println("SMART: warm-up failed (${failure::class.simpleName})")
         }
     }
 
@@ -1460,13 +1388,6 @@ object AppGraph {
         }.koin
 }
 
-
-/**
- * Whether this build ships the learned ranker and its assets. The FB build (0.9.2's chain + habit slots with LW2, no
- * ranker tables) leaves them out of the app: SMART plans with the chain, and the ranker settings are hidden.
- */
-internal const val SMART_RANKER_SHIPPED: Boolean = false
-
 /** Spreads a SMART candidate loses for a kind of track that jars after its seed (QueueClasses); 0 is off. */
 internal const val SMART_QUEUE_CLASS_PENALTY: Float = 1f
 
@@ -1666,9 +1587,6 @@ internal class AnalysisProgress(private val total: Int) {
 // The engine serialises a batch under its model/index lock. Eight bounds how long an interactive
 // SMART/search request can wait; the separate cadence coalesces four such batches per snapshot.
 internal const val AUTOMATIC_INDEX_CHUNK_SIZE = 8
-
-/** Launch and library changes settle before SMART's warm-up takes a core for a few seconds. */
-private const val SMART_WARM_DELAY_MS = 5_000L
 
 /** Past the end of a held track's wait before the pass is entered again: the ledger compares whole milliseconds. */
 private const val HELD_RETRY_SLACK_MS = 2_000L

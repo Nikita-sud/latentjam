@@ -2,15 +2,12 @@
  * Copyright (c) 2026 LatentJam Project
  * SPDX-License-Identifier: Apache-2.0
  */
-package io.github.nikitasud.latentjam.smart.ranker
+package io.github.nikitasud.latentjam.smart
 
-import io.github.nikitasud.latentjam.smart.TrackDescriptor
-import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
-/** Values from Python's hashlib and a reference SplitMix64 (PLAN_FINAL §1.6 step 5). */
+/** Tests for [Sha256], [SplitMix64], and [SaltedKey]. */
 class SaltedKeyTest {
     private fun hex(b: ByteArray) = b.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
@@ -26,7 +23,7 @@ class SaltedKeyTest {
     }
 
     @Test
-    fun theSeedAndItsDrawsMatchTheReference() {
+    fun theSeedMatchesTheReference() {
         val track = TrackDescriptor(
             TrackId("42"), storageVolume = "external_primary", folderPath = "Music", fileName = "a.mp3",
             sizeBytes = 1234, durationMs = 180_000,
@@ -35,12 +32,7 @@ class SaltedKeyTest {
         assertEquals("v1|external_primary|Music/a.mp3|1234|180000", query)
         val seed = SaltedKey.seed(SaltedKey.SALT, query, press = 3)
         assertEquals(8650811944380572318L, seed)
-        val draws = HopDraws(seed)
-        assertEquals(listOf(-681825988479836992L, 1435393383262943665L, -7431890153768510843L), (1..3).map(draws::output))
         assertEquals(0xe220a8397b1dcdafuL.toLong(), SplitMix64(0).next())
-        // Unsigned remainder: a negative output still gives an index in range.
-        assertTrue(draws.pick(1, 7) in 0 until 7)
-        assertEquals(((-681825988479836992L).toULong() % 7uL).toInt(), draws.pick(1, 7))
     }
 
     @Test
