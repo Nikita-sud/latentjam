@@ -9,7 +9,6 @@ License, Version 2.0 (included as LICENSE in the repository root):
   text_encoder.onnx (with text_encoder_version.txt)
   text_vocab.txt
   artist_knowledge.bin
-  artist_adapter.bin
 
 The embedded linear/scoring weights inside the application's source code
 (ThemePool / SMART_THEME_WEIGHTS, MoodClashHead, and LyricMoodHead) are also
@@ -124,14 +123,6 @@ which the artist was most active, and confidence; only records accepted by
 the app's confidence filter are retained. DeepSeek's terms of use permit using
 its outputs, including for training; the underlying descriptions and
 attributes are AI-generated content (DeepSeek-V4.1-Flash).
-
-artist_adapter.bin is a two-layer network trained by LatentJam that predicts
-an artist-knowledge vector from a track's metadata embedding when the artist
-is not covered by artist_knowledge.bin. It was trained solely on metadata
-strings synthesized from DeepSeek-V4.1-Flash structured artist attributes
-(languages, decades, genres), never on a listener's library. Weights are
-quantized to 4-bit codes (groups of 32 rotated by a Walsh-Hadamard matrix, a
-Lloyd-Max codebook, and an FP16 scale per group).
 
 music_entities_250k.bin is a hash index over artist names and aliases: the
 250,000 MusicBrainz artists with the most artist credits, plus musicians,

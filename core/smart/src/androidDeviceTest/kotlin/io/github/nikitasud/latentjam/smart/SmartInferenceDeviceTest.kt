@@ -89,18 +89,16 @@ class SmartInferenceDeviceTest {
             assertTrue(vector.all(Float::isFinite))
             assertTrue(norm(vector) in 0.99f..1.01f)
         }
-        fun asset(name: String) = context.assets.open("ml/$name.bin").use { it.readBytes() }
         val knowledge = ArtistKnowledge(
             MusicEntityResolver { context.assets.assetBytes("ml/music_entities_250k.bin") },
             loadPack = { context.assets.assetBytes("ml/artist_knowledge.bin") },
-            loadAdapter = { asset("artist_adapter") },
         )
-        listOf("The Beatles", "LatentJam nonexistent smoke artist 91d02").forEach { artist ->
-            val descriptor = requireNotNull(knowledge.descriptor(artist, text = textEmbedding))
-            assertEquals(384, descriptor.size)
-            assertTrue(descriptor.all(Float::isFinite))
-            assertTrue(norm(descriptor) in 0.99f..1.01f)
-        }
+        val descriptor = requireNotNull(knowledge.descriptor("The Beatles", text = textEmbedding))
+        assertEquals(384, descriptor.size)
+        assertTrue(descriptor.all(Float::isFinite))
+        assertTrue(norm(descriptor) in 0.99f..1.01f)
+        // No adapter ships: an artist the pack does not know has no descriptor.
+        assertEquals(null, knowledge.descriptor("LatentJam nonexistent smoke artist 91d02", text = textEmbedding))
 
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         println(

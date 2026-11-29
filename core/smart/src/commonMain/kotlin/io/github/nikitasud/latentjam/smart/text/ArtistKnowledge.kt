@@ -9,9 +9,9 @@ package io.github.nikitasud.latentjam.smart.text
  * as two facts (language, decade) for the track's trusted text.
  *
  * The artist resolves through [MusicEntityResolver] to entity ids, and [ArtistKnowledgePack] keeps one
- * descriptor per entity. An artist the pack does not know gets [ArtistAdapter]'s guess from the track's
- * own trusted-text vector instead. Every asset loads lazily and fails closed, so a build without them
- * behaves exactly as before.
+ * descriptor per entity. [ArtistAdapter] can guess one for an artist the pack does not know from the
+ * track's own trusted-text vector, but the app ships no adapter and passes no text: an unknown artist
+ * stays without a descriptor. Every asset loads lazily and fails closed.
  */
 public class ArtistKnowledge(
     private val entities: MusicEntityResolver,
