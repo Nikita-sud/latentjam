@@ -328,22 +328,29 @@ private fun AppShell(
         }
         val snackbar = remember { SnackbarHostState() }
         if (lockScreenPlayerAvailable) LockPlayerOverlayNotice(snackbar)
-        var tracks by remember { mutableStateOf<List<TrackDescriptor>?>(null) }
-        val libraryScan = remember { LibraryScanState() }
-        // SMART reconciliation needs more than the rows: an unavailable media permission is
-        // represented by an empty/partial list, which must not be mistaken for deletion. Keep the
-        // authority bit bound to the scan that produced these exact rows so a later permission
-        // transition cannot retroactively reclassify an older empty result.
-        var libraryIndexingRequest by remember {
-            mutableStateOf<AutomaticIndexingRequest?>(null)
-        }
-        val genreEnrichment = remember { GenreEnrichment(AppGraph.settings) }
         val tagAccess = rememberTagWriteAccess()
         val interruptedSaves = tagAccess?.coordinator?.pendingRecovery?.collectAsState()?.value.orEmpty()
         val repairingKeys = remember(interruptedSaves) {
             interruptedSaves.filter { it.state == JournalState.REPLACING }.mapTo(HashSet()) { it.target }
         }
         val currentRepairingKeys = rememberUpdatedState(repairingKeys)
+        val currentTagAccess = rememberUpdatedState(tagAccess)
+        // The library on screen and the way it is read ([LibraryLoader]): this lambda keeps only its names.
+        val libraryLoader = remember {
+            LibraryLoader(
+                library = library,
+                playback = playback,
+                enrichment = GenreEnrichment(AppGraph.settings),
+                repairingKeys = { currentRepairingKeys.value },
+                keyOf = { track -> currentTagAccess.value?.keyOf(track) },
+                refreshPermissions = { AppGraph.permissions.refresh() },
+                permissionStatus = { AppGraph.permissions.audioLibraryStatus.value },
+                onScanFailed = { scope.launch { snackbar.showSnackbar(getString(Res.string.settings_library_manage_failed)) } },
+            )
+        }
+        val tracks by libraryLoader.tracksState
+        val libraryIndexingRequest by libraryLoader.indexingRequestState
+        val libraryScan = libraryLoader.scanState
         val couldNotFinish = tagAccess?.coordinator?.couldNotFinish?.collectAsState()?.value.orEmpty()
         val missingAtFinish = tagAccess?.coordinator?.missingAtFinish?.collectAsState()?.value.orEmpty()
         val scannedTracks = libraryScan.scannedTracks
@@ -356,64 +363,8 @@ private fun AppShell(
             value: List<TrackDescriptor>,
             authoritative: Boolean,
             notShown: Set<TrackId>,
-        ) {
-            tracks = value
-            libraryIndexingRequest = AutomaticIndexingRequest(value, authoritative, notShown)
-        }
-        suspend fun scanLibrary(): List<TrackDescriptor> {
-            val scanToken = libraryScan.order.begin()
-            val scan = try {
-                library.scan()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                // The media store can fail a query (rows changing under a long one, a provider error). Refresh, the
-                // rescans after a delete, an import or a tag save, and the repair watch all come through here, and none
-                // of them catches: uncaught, this ends the process. Nothing is published, so the library on screen
-                // stays the last one read.
-                println("Library: could not scan: $failure")
-                scope.launch { snackbar.showSnackbar(getString(Res.string.settings_library_manage_failed)) }
-                return tracks.orEmpty()
-            }
-            // iOS may resolve its Music-library prompt inside scan(); Android refreshes here as
-            // a second line of defence around a return from system settings.
-            AppGraph.permissions.refresh()
-            if (keepsShownLibrary(scan, tracks)) return tracks.orEmpty()
-            // Remembered embedded genres upgrade the scan before anything downstream sees it:
-            // the system scanner keeps one genre per track, the files themselves keep them all.
-            val enriched = genreEnrichment.apply(scan.tracks)
-            // Scans finish in any order: one that began before a newer one published, or before a track was hidden,
-            // must not put its older library back.
-            when (libraryScan.order.finish(scanToken)) {
-                ScanOutcome.SUPERSEDED -> return tracks.orEmpty()
-                ScanOutcome.RESCAN -> return scanLibrary()
-                ScanOutcome.PUBLISH -> Unit
-            }
-            // A file mid-replace is neither its old bytes nor its new ones: not offered until recovered.
-            val repairing = currentRepairingKeys.value
-            val playable = withoutFilesUnderRepair(enriched, repairing) { tagAccess?.keyOf(it) }
-            libraryScan.shownRepairingKeys = repairing
-            libraryScan.scannedTracks = enriched
-            publishLibraryTracks(
-                value = playable,
-                authoritative = authoritativeLibrarySnapshot(
-                    scanCompleted = scan.complete,
-                    permissionStatus = AppGraph.permissions.audioLibraryStatus.value,
-                ),
-                notShown = scan.notShown,
-            )
-            // A recovered app ID may now point at a different MediaStore row. Only relocated
-            // queued tracks need a media-source replacement; an ordinary scan leaves playback alone.
-            if (library.preservesRelocatedTrackIds) {
-                val queued = playback.state.value
-                val queuedUris = (queued.queue + queued.sourceQueue).associate { it.id to it.audioUri }
-                val relocated = playable.filter { fresh ->
-                    !fresh.audioUri.isNullOrBlank() && queuedUris[fresh.id]?.let { it != fresh.audioUri } == true
-                }
-                if (relocated.isNotEmpty()) playback.refreshTracks(relocated)
-            }
-            return playable
-        }
+        ) = libraryLoader.publish(value, authoritative, notShown)
+        suspend fun scanLibrary(): List<TrackDescriptor> = libraryLoader.scan()
         // Rescans when the files under repair differ from those the library was filtered with. Keyed
         // on the first load too: the journal is read in the background and can land before it.
         val libraryLoaded = tracks != null
@@ -427,42 +378,14 @@ private fun AppShell(
         // background; anything learned republishes the same snapshot, richer. The identity
         // check keeps a superseding scan from being overwritten with an older list.
         // Counts the enrichment's republishes, which an open page follows (see refreshOpenCollection).
-        var enrichedLibraryRevision by remember { mutableLongStateOf(0L) }
+        val enrichedLibraryRevision by libraryLoader.enrichedRevisionState
         LaunchedEffect(libraryIndexingRequest) {
             if (libraryIndexingRequest?.librarySnapshotAuthoritative == true) {
                 library.rememberTrackIdentities()
             }
         }
         LaunchedEffect(libraryIndexingRequest) {
-            val request = libraryIndexingRequest ?: return@LaunchedEffect
-            if (request.tracks.isEmpty()) return@LaunchedEffect
-            if (genreEnrichment.backfill(request.tracks) && libraryIndexingRequest === request) {
-                val richer = genreEnrichment.apply(request.tracks)
-                // apply reads the cache off the main thread: a scan or a hide may have published a
-                // newer library meanwhile, which this older one must not replace.
-                if (libraryIndexingRequest !== request) return@LaunchedEffect
-                // With no file under repair the scan's list IS the published one; replace both, or
-                // the scan state keeps the whole pre-enrichment library alive beside the new one.
-                if (libraryScan.scannedTracks === request.tracks) libraryScan.scannedTracks = richer
-                publishLibraryTracks(
-                    value = richer,
-                    authoritative = request.librarySnapshotAuthoritative,
-                    notShown = request.notShown,
-                )
-                // A playing or soon-playing song that turned out to name no album loses a borrowed
-                // cover (issue #12): the player, notification and widget follow at once. Only the
-                // rows about to play: each refresh is a player command, and the first pass after
-                // an update can change thousands of queued rows; a later row takes its new cover
-                // as it starts to play (see playingTrackId).
-                val queued = playback.state.value
-                val soon = queued.queue.drop(queued.queueIndex.coerceAtLeast(0)).take(SOON_QUEUED_ROWS)
-                val soonCovers = soon.associate { it.id to it.artworkUri }
-                val recovered = richer.filter { fresh ->
-                    fresh.id in soonCovers && soonCovers[fresh.id] != fresh.artworkUri
-                }
-                if (recovered.isNotEmpty()) playback.refreshTracks(recovered)
-                enrichedLibraryRevision++
-            }
+            libraryIndexingRequest?.let { libraryLoader.enrich(it) }
         }
 
         // Keep both the pager and its item provider alive as the page set changes. Stable item
@@ -1046,23 +969,7 @@ private fun AppShell(
         // Process-wide since the region service moved out of composition (plan piece 3a).
         val libraryWorlds = remember { LibraryRegionsService.state }
         val discoveryMixLabel = stringResource(Res.string.foryou_mix_discovery)
-        val memeViralMixLabel = stringResource(Res.string.foryou_mix_meme_viral)
-        val soundEffectsMixLabel = stringResource(Res.string.foryou_mix_sound_effects)
-        val spokenAudioMixLabel = stringResource(Res.string.foryou_mix_spoken_audio)
-        val instrumentalMixLabel = stringResource(Res.string.foryou_mix_instrumental)
-        val semanticMixLabels = remember(
-            memeViralMixLabel,
-            soundEffectsMixLabel,
-            spokenAudioMixLabel,
-            instrumentalMixLabel,
-        ) {
-            mapOf(
-                LibraryWorldSemanticTitle.MEME_VIRAL_AUDIO to memeViralMixLabel,
-                LibraryWorldSemanticTitle.SOUND_EFFECTS to soundEffectsMixLabel,
-                LibraryWorldSemanticTitle.SPOKEN_AUDIO to spokenAudioMixLabel,
-                LibraryWorldSemanticTitle.INSTRUMENTAL to instrumentalMixLabel,
-            )
-        }
+        val semanticMixLabels = rememberSemanticMixLabels()
         val playlistPresentationIdentity = remember(playlistsState.playlists) {
             playlistsState.playlists.presentationIdentity()
         }
@@ -4874,11 +4781,33 @@ private fun AppShell(
     }
 }
 
+/**
+ * The names of the mixes whose regions the library's worlds title by kind, in the listener's language; one map
+ * until a name changes. Read here so App's content lambda holds the map alone and not each name beside it.
+ */
+@Composable
+private fun rememberSemanticMixLabels(): Map<LibraryWorldSemanticTitle, String> {
+    val memeViralMixLabel = stringResource(Res.string.foryou_mix_meme_viral)
+    val soundEffectsMixLabel = stringResource(Res.string.foryou_mix_sound_effects)
+    val spokenAudioMixLabel = stringResource(Res.string.foryou_mix_spoken_audio)
+    val instrumentalMixLabel = stringResource(Res.string.foryou_mix_instrumental)
+    return remember(
+        memeViralMixLabel,
+        soundEffectsMixLabel,
+        spokenAudioMixLabel,
+        instrumentalMixLabel,
+    ) {
+        mapOf(
+            LibraryWorldSemanticTitle.MEME_VIRAL_AUDIO to memeViralMixLabel,
+            LibraryWorldSemanticTitle.SOUND_EFFECTS to soundEffectsMixLabel,
+            LibraryWorldSemanticTitle.SPOKEN_AUDIO to spokenAudioMixLabel,
+            LibraryWorldSemanticTitle.INSTRUMENTAL to instrumentalMixLabel,
+        )
+    }
+}
+
 /** Coarse library states only; catalog refreshes within CONTENT must never replay its entrance. */
 private enum class LibraryPresentation { LOADING, CONTENT }
-
-/** Queue rows, from the playing one on, whose descriptors the tag pass refreshes in the player. */
-private const val SOON_QUEUED_ROWS = 16
 
 /** The SMART-eligible library and what it was made from: [isFor] says whether it still answers the current inputs. */
 private class SmartEligible(
