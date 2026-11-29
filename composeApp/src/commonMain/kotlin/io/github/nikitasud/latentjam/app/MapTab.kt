@@ -162,17 +162,35 @@ import org.jetbrains.compose.resources.stringResource
  *     (`«%3$s»`, `„%3$s”`, `「%3$s」`), so a name that arrives pre-quoted would be double-quoted
  *     everywhere except English
  */
+internal class MapPageGeometry(
+    val dotIndex: MapDotIndex,
+    val centroids: List<Pair<Int, Offset>>,
+    val macroLabels: List<MapMacroLabel>,
+    val outsideRegionCount: Int,
+)
+
 data class MapPage(
     val dots: List<MapDot>,
     val regionNames: List<String>,
     val listening: LibraryListening,
     val regions: List<LibraryWorld> = emptyList(),
 ) {
-    // The page cache retains these across tab returns along with the data they index.
-    internal val dotIndex by lazy { MapDotIndex(dots) }
-    internal val centroids by lazy { largestRegionCentroids(this, limit = Int.MAX_VALUE) }
-    internal val macroLabels by lazy { buildMapMacroLabels(regions, centroids) }
-    internal val outsideRegionCount by lazy { dots.count { !it.claimed } }
+    private var precomputed: MapPageGeometry? = null
+
+    // The page cache retains these across tab returns and history updates so the UI thread
+    // never recomputes spatial indices, centroids, or macro labels after each track playback.
+    internal val dotIndex: MapDotIndex by lazy { precomputed?.dotIndex ?: MapDotIndex(dots) }
+    internal val centroids: List<Pair<Int, Offset>> by lazy { precomputed?.centroids ?: largestRegionCentroids(this, limit = Int.MAX_VALUE) }
+    internal val macroLabels: List<MapMacroLabel> by lazy { precomputed?.macroLabels ?: buildMapMacroLabels(regions, centroids) }
+    internal val outsideRegionCount: Int by lazy { precomputed?.outsideRegionCount ?: dots.count { !it.claimed } }
+
+    internal fun captureGeometry(): MapPageGeometry =
+        precomputed ?: MapPageGeometry(dotIndex, centroids, macroLabels, outsideRegionCount).also { precomputed = it }
+
+    internal fun warmGeometry(reuseFrom: MapPage? = null): MapPage {
+        precomputed = reuseFrom?.captureGeometry() ?: captureGeometry()
+        return this
+    }
 }
 
 /** Per-dot facts that change with a lens/selection, but never while the map is panned or zoomed. */

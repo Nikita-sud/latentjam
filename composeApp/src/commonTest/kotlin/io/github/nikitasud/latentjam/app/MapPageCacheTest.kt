@@ -1,7 +1,9 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.history.TrackStats
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.cluster.LibraryWorld
 import io.github.nikitasud.latentjam.smart.cluster.StoredLibraryLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -153,5 +155,30 @@ class MapPageCacheTest {
         val swapped = cache.layout(listOf(a, b), 20, { rebuilt }, { error("No recompute") }, revision = 1)!!
         assertSame(rebuilt, swapped)
         assertSame(rebuilt, cache.layout(listOf(a, b), 20, { error("No read") }, { error("No recompute") }, revision = 1))
+    }
+
+    @Test fun `history updates reuse static map geometry and region changes invalidate the page`() = runTest {
+        val cache = MapPageCache()
+        val geometry = layout()
+        val ta = TrackDescriptor(id = a, audioUri = "file:///a.mp3", artist = "Artist A", title = "Song A", genre = "Rock")
+        val tb = TrackDescriptor(id = b, audioUri = "file:///b.mp3", artist = "Artist B", title = "Song B", genre = "Jazz")
+        val regionsOne = listOf(
+            LibraryWorld("Rock", listOf(ta)),
+            LibraryWorld("Jazz", listOf(tb)),
+        )
+        val first = cache.page(geometry, mapOf(a to 0, b to 1), listOf("Rock", "Jazz"), 1, regionsOne) { stats(3) }
+        val afterPlay = cache.page(geometry, mapOf(a to 0, b to 1), listOf("Rock", "Jazz"), 2, regionsOne) { stats(4) }
+        assertNotSame(first, afterPlay)
+        assertSame(first.dotIndex, afterPlay.dotIndex)
+        assertSame(first.centroids, afterPlay.centroids)
+        assertSame(first.macroLabels, afterPlay.macroLabels)
+
+        val regionsRenamed = listOf(
+            LibraryWorld("Indie Rock", listOf(ta)),
+            LibraryWorld("Jazz", listOf(tb)),
+        )
+        val rebuilt = cache.page(geometry, mapOf(a to 0, b to 1), listOf("Rock", "Jazz"), 2, regionsRenamed) { stats(4) }
+        assertNotSame(afterPlay, rebuilt)
+        assertEquals(regionsRenamed, rebuilt.regions)
     }
 }
