@@ -633,6 +633,10 @@ public actual fun smartEngineBackendModule(): Module = module {
     single<IndexStore>(smartLyricMoodQualifier) {
         VersionedIndexStore("smart_lyric_mood") { name -> FileIndexStore(context = get(), fileName = name) }
     }
+    single<VectorIndex>(smartEngineBTextQualifier) {
+        val dim = io.github.nikitasud.latentjam.smart.text.TextEncoder.TEXT_DIM
+        InMemoryVectorIndex(dim = dim, store = MappedRowStore.forIndex(get(), dim, "sem_text"))
+    }
     single<IndexStore>(smartEngineBTextQualifier) {
         VersionedIndexStore("smart_semantic_text") { name -> FileIndexStore(context = get(), fileName = name) }
     }

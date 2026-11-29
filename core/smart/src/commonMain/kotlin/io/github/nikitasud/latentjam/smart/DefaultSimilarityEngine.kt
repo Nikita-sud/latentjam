@@ -105,6 +105,8 @@ internal class DefaultSimilarityEngine(
     private val semanticText: Map<TrackId, FloatArray>? = null,
     /** On-device store for Engine B's artist-free semantic text vectors (`includeArtist = false`). */
     private val semTextStore: IndexStore? = null,
+    /** On-device index for Engine B's artist-free semantic text vectors (Android: mapped off the Java heap). */
+    semTextIndex: VectorIndex? = null,
 ) : SimilarityEngine {
 
     private val mutex = Mutex()
@@ -173,7 +175,14 @@ internal class DefaultSimilarityEngine(
     /** Identity of the descriptor used to create each in-memory/persisted metadata vector. */
     private val textVectorIdentities = IdentityDigests()
     /** Engine B's artist-free metadata-text index and identities (kept separate so Search/adapter retain artist). */
-    private val semTextIndex: VectorIndex? = if (config.engineB && semanticText == null) InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM) else null
+    private val semTextIndex: VectorIndex? = if (config.engineB && semanticText == null) {
+        semTextIndex ?: InMemoryVectorIndex(
+            dim = TextEncoder.TEXT_DIM,
+            store = scratchRows.create(TextEncoder.TEXT_DIM, "sem_text"),
+        )
+    } else {
+        null
+    }
     private val semTextVectorIdentities = IdentityDigests()
     /**
      * In-memory mutations remain dirty until the corresponding snapshot save returns normally.
@@ -1872,44 +1881,46 @@ internal class DefaultSimilarityEngine(
      *
      * @return true when a new vector was added, so the caller knows whether to persist.
      */
-    private fun indexTextVector(track: TrackDescriptor): Boolean {
-        val encoder = textEncoder ?: return false
-        val target = textIndex ?: return false
-        if (track.id in target) return false
-        val metadata = track.textString()
-        if (metadata.isBlank()) return false
-        // An album's tracks usually share one string ("genre; artist; year; language"): the encoder's output for it
-        // is reused (2d). The encoder is deterministic, so a copy of its output is the row a fresh encode stores.
-        val vector = cachedTextEncode(metadata)?.copyOf()
-            ?: runCatching { encoder.encode(metadata) }.getOrNull()
-                ?.also { if (it.size == TextEncoder.TEXT_DIM) cacheTextEncode(metadata, it.copyOf()) }
-            ?: return false
-        if (vector.size != TextEncoder.TEXT_DIM) return false
-        return runCatching { target.upsert(track.id, vector) }
-            .onSuccess {
-                textVectorIdentities.put(track.id, track.textVectorIdentity())
-                textIndexDirty = true
-                indexRevision++
-                snapshotCache = null
-            }
-            .isSuccess
-    }
+    private fun indexTextVector(track: TrackDescriptor): Boolean = encodeMetadataEntry(
+        track = track,
+        target = textIndex,
+        metadata = track.textString(),
+        identity = { track.textVectorIdentity() },
+        identities = textVectorIdentities,
+        onDirty = { textIndexDirty = true },
+    )
 
-    private fun indexSemanticTextVector(track: TrackDescriptor): Boolean {
-        val target = semTextIndex ?: return false
+    private fun indexSemanticTextVector(track: TrackDescriptor): Boolean = encodeMetadataEntry(
+        track = track,
+        target = semTextIndex,
+        metadata = track.semanticTextString(),
+        identity = { track.semanticTextVectorIdentity() },
+        identities = semTextVectorIdentities,
+        onDirty = { semTextIndexDirty = true },
+    )
+
+    private fun encodeMetadataEntry(
+        track: TrackDescriptor,
+        target: VectorIndex?,
+        metadata: String,
+        identity: () -> String,
+        identities: IdentityDigests,
+        onDirty: () -> Unit,
+    ): Boolean {
         val encoder = textEncoder ?: return false
-        if (track.id in target) return false
-        val metadata = track.semanticTextString()
+        val indexTarget = target ?: return false
+        if (track.id in indexTarget) return false
         if (metadata.isBlank()) return false
+        // An album's tracks (or artist-less tracks sharing metadata/semantic metadata) reuse cached output (2d).
         val vector = cachedTextEncode(metadata)?.copyOf()
             ?: runCatching { encoder.encode(metadata) }.getOrNull()
                 ?.also { if (it.size == TextEncoder.TEXT_DIM) cacheTextEncode(metadata, it.copyOf()) }
             ?: return false
         if (vector.size != TextEncoder.TEXT_DIM) return false
-        return runCatching { target.upsert(track.id, vector) }
+        return runCatching { indexTarget.upsert(track.id, vector) }
             .onSuccess {
-                semTextVectorIdentities.put(track.id, track.semanticTextVectorIdentity())
-                semTextIndexDirty = true
+                identities.put(track.id, identity())
+                onDirty()
                 indexRevision++
                 snapshotCache = null
             }
@@ -2372,21 +2383,24 @@ internal class DefaultSimilarityEngine(
                 meta = TrackMeta(null, null, null, null, null),
             )
         }
-        // Descriptors are decoded inside the build, one row at a time, rather than all held in the rows
-        // until it ends. A history row the library no longer lists has no tags to look one up by.
-        // A descriptor depends only on the artist credits and the text vector, so tracks sharing all
-        // three share the decoded vector without re-reading the pack.
+        // A descriptor depends on the artist credits, the foreign-entity script guard, and (for the adapter
+        // fallback when the artist is absent from the pack) the text vector, so tracks sharing these share
+        // the decoded vector without re-reading the pack.
         var hub: HubAnswer? = null
         val snapshot = SmartSnapshot.build(
             withEnergy(rows),
             batchDotProducts,
             scratchRows,
             descriptorKeyOf = { row ->
-                knownTracks[row.id]?.let { track -> DescriptorKey(track.artist, track.artists.firstOrNull(), row.textRow) }
+                knownTracks[row.id]?.let { track ->
+                    val foreign = track.isForeignPackEntity()
+                    DescriptorKey(track.artist, track.artists.firstOrNull(), foreign, if (foreign) null else row.textRow)
+                }
             },
             descriptorOf = { row ->
                 knownTracks[row.id]?.let { track ->
-                    artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), row.text)
+                    if (track.isForeignPackEntity()) null
+                    else artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), row.text)
                 }
             },
             hubPenaltyOf = if (config.backgroundHub) { ids -> hubPenaltyFor(ids).let { (answer, penalty) -> hub = answer; penalty } } else null,
@@ -2785,9 +2799,14 @@ internal class DefaultSimilarityEngine(
         val upcoming: List<TrackDescriptor> = emptyList(),
     )
     /** Everything a snapshot row's descriptor is read from; the text row compares by its exact floats. */
-    private class DescriptorKey(val artist: String?, val primaryArtist: String?, val text: StoredVectorRow?) {
+    private class DescriptorKey(
+        val artist: String?,
+        val primaryArtist: String?,
+        val foreign: Boolean,
+        val text: StoredVectorRow?,
+    ) {
         private val hash: Int = run {
-            var h = (artist?.hashCode() ?: 0) * 31 + (primaryArtist?.hashCode() ?: 0)
+            var h = ((artist?.hashCode() ?: 0) * 31 + (primaryArtist?.hashCode() ?: 0)) * 31 + foreign.hashCode()
             if (text != null) for (d in 0 until text.size) h = 31 * h + text[d].toRawBits()
             h
         }
@@ -2796,7 +2815,7 @@ internal class DefaultSimilarityEngine(
 
         override fun equals(other: Any?): Boolean {
             if (other !is DescriptorKey || other.hash != hash) return false
-            if (other.artist != artist || other.primaryArtist != primaryArtist) return false
+            if (other.artist != artist || other.primaryArtist != primaryArtist || other.foreign != foreign) return false
             val a = text
             val b = other.text
             if (a == null || b == null) return a == null && b == null

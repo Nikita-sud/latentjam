@@ -118,6 +118,10 @@ public val smartEngineModule: Module = module {
         InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM)
     }
 
+    single<VectorIndex>(smartEngineBTextQualifier) {
+        InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM)
+    }
+
     // Overridden by platforms with a real store (Android's file-backed one,
     // bound in smartEngineBackendModule, listed after this module).
     single<IndexStore> { NoopIndexStore() }
@@ -150,6 +154,7 @@ public val smartEngineModule: Module = module {
             // And a third for the background hub pass, which must not hold either.
             hubDispatcher = createPlatformSmartEngineDispatcher(),
             semTextStore = getOrNull<IndexStore>(smartEngineBTextQualifier),
+            semTextIndex = if (get<SmartEngineConfig>().engineB) getOrNull<VectorIndex>(smartEngineBTextQualifier) else null,
         )
     }
 }

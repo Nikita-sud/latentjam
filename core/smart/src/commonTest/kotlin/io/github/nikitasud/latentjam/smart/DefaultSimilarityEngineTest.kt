@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.smart
 
 import io.github.nikitasud.latentjam.smart.chain.PredictorRuntime
+import io.github.nikitasud.latentjam.smart.chain.SmartSnapshot
 import io.github.nikitasud.latentjam.smart.text.ArtistKnowledge
 import io.github.nikitasud.latentjam.smart.text.AssetBytes
 import io.github.nikitasud.latentjam.smart.text.EntityIndexBytes
@@ -1203,6 +1204,7 @@ internal class DefaultSimilarityEngineTest {
     fun engineBKeepsArtistInSearchTextIndexWhileStagingArtistFreeSemanticVectors() = runTest {
         val textEncoder = FakeTextEncoder()
         val semStore = FakeIndexStore()
+        val openedRowStores = mutableListOf<String>()
         val engine = DefaultSimilarityEngine(
             backend = FakeEmbeddingBackend(),
             index = InMemoryVectorIndex(dim = 3),
@@ -1212,15 +1214,21 @@ internal class DefaultSimilarityEngineTest {
             textEncoder = textEncoder,
             textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
             textStore = FakeIndexStore(),
+            scratchRows = RowStoreFactory { dim, name ->
+                openedRowStores += name
+                HeapRowStore(dim)
+            },
             semTextStore = semStore,
         )
         val queen = TrackDescriptor(TrackId("q1"), genre = "Rock", artist = "Queen", title = "Bohemian Rhapsody")
         engine.initialize()
         engine.ensureMetadataVectors(listOf(queen))
 
+        assertTrue("sem_text" in openedRowStores, "semTextIndex uses RowStoreFactory so Android maps it off heap: $openedRowStores")
         assertTrue(textEncoder.encodedMetadata.any { it.contains("Queen") }, "search textIndex keeps artist even with engineB: ${textEncoder.encodedMetadata}")
         assertTrue(textEncoder.encodedMetadata.any { !it.contains("Queen") && it.contains("Rock") }, "engineB also stages artist-free semantic vector: ${textEncoder.encodedMetadata}")
         assertTrue(semStore.snapshots.values.single().containsKey(queen.id))
+        assertEquals(listOf(queen.id), engine.semanticSearch("Queen", limit = 2).map { it.trackId })
     }
 
     @Test
@@ -2302,5 +2310,42 @@ internal class DefaultSimilarityEngineTest {
         assertTrue(textEncoder.encodedMetadata[0].contains("russian"), "foreign Cyrillic title must fall back to script language, not 'english': ${textEncoder.encodedMetadata[0]}")
         assertFalse(textEncoder.encodedMetadata[0].contains("english"), "foreign Cyrillic title must ignore Latin pack 'en': ${textEncoder.encodedMetadata[0]}")
         assertTrue(textEncoder.encodedMetadata[1].contains("english"), "Latin title keeps pack 'en': ${textEncoder.encodedMetadata[1]}")
+    }
+
+    @Test
+    fun `foreign-script title suppresses Latin pack entity descriptor while preserving Latin title`() = runTest {
+        val entities = MusicEntityResolver {
+            AssetBytes.of(EntityIndexBytes.of("beta" to intArrayOf(1), entityCount = 3))
+        }
+        val knowledge = ArtistKnowledge(entities) { AssetBytes.of(KnowledgePackBytes.tiny()) }
+        val dim = SmartSnapshot.AUDIO_DIM
+        val eng = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(
+                mutableMapOf(
+                    TrackId("cyr") to FloatArray(dim) { if (it == 0) 1f else 0f },
+                    TrackId("lat") to FloatArray(dim) { if (it == 1) 1f else 0f },
+                ),
+            ),
+            index = InMemoryVectorIndex(dim = dim),
+            store = FakeIndexStore(),
+            config = SmartEngineConfig(embeddingDim = dim, modelVersion = "foreign-desc-test"),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "foreign-desc-engine"),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            artistKnowledge = knowledge,
+        )
+        eng.initialize()
+        val tracks = listOf(
+            TrackDescriptor(id = TrackId("cyr"), audioUri = "test://cyr", title = "Твори Добро", artist = "Beta", genre = "Pop"),
+            TrackDescriptor(id = TrackId("lat"), audioUri = "test://lat", title = "Leave Light", artist = "Beta", genre = "Pop"),
+        )
+        eng.indexLibrary(tracks)
+        val snapshot = assertNotNull(eng.smartSnapshot(emptyList()))
+        val hasDesc = assertNotNull(snapshot.hasDescriptor)
+        val cyrRow = snapshot.rowOf(TrackId("cyr"))!!
+        val latRow = snapshot.rowOf(TrackId("lat"))!!
+        assertFalse(hasDesc[cyrRow], "foreign Cyrillic title must not take Latin pack entity descriptor")
+        assertTrue(hasDesc[latRow], "Latin title keeps pack entity descriptor")
     }
 }
