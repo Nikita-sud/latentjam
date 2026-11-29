@@ -6,9 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.video_audio_import
 import io.github.nikitasud.latentjam.app.generated.resources.video_audio_import_body
@@ -52,20 +50,19 @@ internal fun VideoAudioImportRow(enabled: Boolean) {
 }
 
 /**
- * What Settings does when an import of a video's sound ends: says how, and has the library read again through
- * [onImported] when a new track is in its folder.
+ * What Settings does when an import of a video's sound ends: says how.
  *
  * It belongs to Settings as a whole, not to the row: a long copy ends while the listener is on another page of
- * Settings, or has scrolled the row away, and the message and the new track must not wait for the row to be on
- * screen again. An import that ends while Settings is closed is told when it next opens.
+ * Settings, or has scrolled the row away, and the message must not wait for the row to be on screen again. An
+ * import that ends while Settings is closed is told when it next opens. The library is read again by the import
+ * itself as it ends, Settings open or not; reading it here too made a second scan and a second message ("Library
+ * refreshed") after every import.
  */
 @Composable
-internal fun VideoAudioImportReports(snackbarHostState: SnackbarHostState, onImported: () -> Unit) {
+internal fun VideoAudioImportReports(snackbarHostState: SnackbarHostState) {
     if (!videoAudioImportAvailable) return
     val scope = rememberCoroutineScope()
-    val currentOnImported by rememberUpdatedState(onImported)
     VideoAudioImportOutcomes { outcome ->
-        if (outcome == VideoAudioImportOutcome.IMPORTED) currentOnImported()
         scope.launch { snackbarHostState.showSnackbar(getString(videoAudioImportMessage(outcome))) }
     }
 }

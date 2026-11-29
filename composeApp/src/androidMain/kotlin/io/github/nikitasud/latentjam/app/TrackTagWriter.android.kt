@@ -114,6 +114,15 @@ internal object AndroidTagWrites {
     }
 
     fun detach(owner: Any) = checkpoints.detach(owner)
+
+    /**
+     * Has the app shell read the library again, through the same signal a folder marked as an album uses
+     * ([TagWriteCoordinator.requestRescan]): for a track that came in some other way than a tag save. Nothing while
+     * no screen has made the coordinator yet; the launch's own scan reads the library then.
+     */
+    fun requestLibraryRescan() {
+        coordinator?.requestRescan()
+    }
 }
 
 /** Connects an Activity's saved state to [AndroidTagWrites]; it owns nothing itself. */

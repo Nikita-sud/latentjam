@@ -52,7 +52,15 @@ internal actual fun rememberVideoAudioImporter(): VideoAudioImporter {
     val run = videoAudioImportRun
     val busy by run.busy.collectAsState()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) run.start { importPickedVideo(context, uri) }
+        if (uri != null) {
+            run.start {
+                importPickedVideo(context, uri).also { outcome ->
+                    // Read the library at once, wherever the listener is: the report below waits for Settings, and
+                    // the track was missing until Settings opened again.
+                    if (outcome == VideoAudioImportOutcome.IMPORTED) AndroidTagWrites.requestLibraryRescan()
+                }
+            }
+        }
     }
     return remember(picker, run, busy) {
         VideoAudioImporter(

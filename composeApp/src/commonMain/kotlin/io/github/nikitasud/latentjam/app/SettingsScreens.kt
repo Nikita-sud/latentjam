@@ -520,7 +520,7 @@ internal fun SettingsScreen(
     }
 
     PlatformBackHandler(enabled = active, onBack = ::goBack)
-    VideoAudioImportReports(snackbarHostState, onImported = onLibraryChanged)
+    VideoAudioImportReports(snackbarHostState)
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).browseCloud(accent)) {
         Scaffold(
