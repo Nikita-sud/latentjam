@@ -568,6 +568,7 @@ private class PersonalBuilder(
         }
         val songs = hashes.size
         val skips = FloatArray(songs)
+        val lastSkipSession = LongArray(songs) { -1L }
         val affinity = LinkedHashMap<Int, LinkedHashMap<Long, Double>>()
         fun liked(song: Int, session: Long, value: Double) {
             val held = affinity.getOrPut(song) { LinkedHashMap() }
@@ -619,12 +620,17 @@ private class PersonalBuilder(
                 if (l.skipped) {
                     if (heard < PersonalModel.ACCIDENTAL_SKIP_MS) continue
                     if (!clockPass) {
-                        skips[song(l)] += w.toFloat()
+                        val s = song(l)
+                        // E7: ignore burst queue-flips (!rejectedRun), late skips (>= 10 s), and repeat skips of the same song in one sitting.
+                        if (!rejectedRun && heard < PersonalModel.EARLY_SKIP_MS && lastSkipSession[s] != session) {
+                            skips[s] += w.toFloat()
+                            lastSkipSession[s] = session
+                        }
                         // E4: the first skip after the anchor is the run's one rejection, from any source.
                         if (!rejectedRun && follows) {
                             val grade = if (heard < PersonalModel.EARLY_SKIP_MS) PersonalModel.SKIP_EARLY else PersonalModel.SKIP_LATE
                             val p = pair(a!!.trackId, l.trackId)
-                            p.rejected.best(session, grade * clock.factor(song(a), song(l), l.startedAtMs), l.startedAtMs)
+                            p.rejected.best(session, grade * clock.factor(song(a), s, l.startedAtMs), l.startedAtMs)
                         }
                     }
                     rejectedRun = true

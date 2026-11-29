@@ -299,6 +299,29 @@ internal class PersonalModelTest {
         repeat(12) { many.session().play(0, PersonalStart.PICK).play(1, PersonalStart.AUTO, skippedAfterMs = 5_000L) }
         val mm = model(many)
         assertEquals(0.5f, mm.skipPenalty(mm.s(1)), tol)
+
+        // Burst queue-flips after an earlier skip in the run do not count against E7.
+        val burst = Log(t0)
+        repeat(3) {
+            burst.session().play(0, PersonalStart.PICK)
+                .play(1, PersonalStart.AUTO, skippedAfterMs = 5_000L)
+                .play(2, PersonalStart.AUTO, skippedAfterMs = 2_500L)
+                .play(3, PersonalStart.AUTO, skippedAfterMs = 2_500L)
+        }
+        val bm = model(burst)
+        assertEquals(0.3f, bm.skipPenalty(bm.s(1)), tol)
+        assertEquals(0f, bm.skipPenalty(bm.s(2)), tol)
+        assertEquals(0f, bm.skipPenalty(bm.s(3)), tol)
+
+        // Late skips (>= 10 s) do not add to earlySkips, and repeat skips of the same song in one session count once.
+        val late = Log(t0)
+        repeat(3) { late.session().play(0, PersonalStart.PICK).play(1, PersonalStart.AUTO, skippedAfterMs = 15_000L) }
+        assertEquals(0f, model(late).skipPenalty(model(late).s(1)), tol)
+        val sameSess = Log(t0).play(0, PersonalStart.PICK)
+            .play(1, PersonalStart.AUTO, skippedAfterMs = 4_000L)
+            .play(2, PersonalStart.PICK)
+            .play(1, PersonalStart.AUTO, skippedAfterMs = 4_000L)
+        assertEquals(0.1f, model(sameSess).skipPenalty(model(sameSess).s(1)), tol)
     }
 
     @Test
