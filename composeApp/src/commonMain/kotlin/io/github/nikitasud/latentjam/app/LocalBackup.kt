@@ -93,6 +93,12 @@ internal data class LocalBackupSettings(
     val learnFromHabits: Boolean? = null,
     /** The smart crossfade switch; travels and restores as [smartEnabled] does. */
     val adaptiveCrossfade: Boolean? = null,
+    /**
+     * The folders marked as albums ([AlbumFolders]), from 0.9.7: one more key of the "K" record's list, as
+     * [smartEnabled] is, which 0.9.5 and 0.9.6 ignore. Null when the file does not say, and a restore then leaves
+     * the marks as they are; an empty set says none was marked.
+     */
+    val albumFolders: Set<String>? = null,
 )
 
 /**
@@ -354,7 +360,11 @@ internal object LocalBackupCodec {
                 if (snapshot.formatVersion >= FIRST_VERSION_WITH_APPEARANCE) {
                     appendRecord(
                         "K",
-                        (encodeAppearance(appearance) + encodeBackupSwitches(smartEnabled, learnFromHabits, adaptiveCrossfade)).encodeField(),
+                        (
+                            encodeAppearance(appearance) +
+                                encodeBackupSwitches(smartEnabled, learnFromHabits, adaptiveCrossfade) +
+                                encodeAlbumFolders(albumFolders)
+                            ).encodeField(),
                         pageHeaderStyle.persistedValue,
                     )
                 }
@@ -448,6 +458,7 @@ internal object LocalBackupCodec {
         var smartEnabled: Boolean? = null
         var learnFromHabits: Boolean? = null
         var adaptiveCrossfade: Boolean? = null
+        var albumFolders: Set<String>? = null
         val tracks = mutableListOf<LocalBackupTrackReference>()
         val playlists = mutableListOf<LocalBackupPlaylist>()
         val history = mutableListOf<LocalBackupListenEvent>()
@@ -562,6 +573,7 @@ internal object LocalBackupCodec {
                     smartEnabled = encodedAppearance.backupSwitch(SMART_SWITCH_KEY)
                     learnFromHabits = encodedAppearance.backupSwitch(HABITS_SWITCH_KEY)
                     adaptiveCrossfade = encodedAppearance.backupSwitch(ADAPTIVE_CROSSFADE_SWITCH_KEY)
+                    albumFolders = encodedAppearance.backupValue(ALBUM_FOLDERS_KEY)?.let(AlbumFolders::decode)
                     // Tolerant like the appearance: a header style from a later build falls back to
                     // the default instead of refusing the whole restore.
                     val style = pageHeaderStyleFromPersisted(record.nextField())
@@ -694,6 +706,7 @@ internal object LocalBackupCodec {
                     smartEnabled = smartEnabled,
                     learnFromHabits = learnFromHabits,
                     adaptiveCrossfade = adaptiveCrossfade,
+                    albumFolders = albumFolders,
                 ),
             tracks = tracks,
             playlists = playlists,
@@ -1064,6 +1077,21 @@ internal object LocalBackupCodec {
     private fun String.backupSwitch(key: String): Boolean? = split(';').firstNotNullOfOrNull { pair ->
         pair.takeIf { it.startsWith("$key=") }?.substring(key.length + 1)?.toBooleanStrictOrNull()
     }
+
+    private const val ALBUM_FOLDERS_KEY = "album_folders"
+
+    /**
+     * The folders marked as albums as one more `;key=value` pair of the "K" record's list. The value is hex digits
+     * and commas ([AlbumFolders.encode]), so no folder's name can end the pair or the list; it is bounded, so no
+     * number of marks can push the field past its size and fail the backup.
+     */
+    private fun encodeAlbumFolders(folders: Set<String>?): String =
+        if (folders == null) "" else ";$ALBUM_FOLDERS_KEY=" + AlbumFolders.encode(folders)
+
+    /** The text after [key] in a "K" record's key list; null when the key is absent. */
+    private fun String.backupValue(key: String): String? = split(';').firstNotNullOfOrNull { pair ->
+        pair.takeIf { it.startsWith("$key=") }?.substring(key.length + 1)
+    }
 }
 
 /**
@@ -1159,6 +1187,7 @@ internal class LocalBackupService(
                 smartEnabled = settings.smartEnabled.value,
                 learnFromHabits = settings.learnFromHabits.value,
                 adaptiveCrossfade = settings.adaptiveCrossfade.value,
+                albumFolders = settings.albumFolders.value,
             ),
             tracks = references,
             playlists = storedPlaylists.map { playlist ->
@@ -1385,6 +1414,13 @@ internal class LocalBackupService(
                 // Switched off before the backup, they stay off after it: a file from 0.9.5 or older says nothing.
                 snapshot.settings.learnFromHabits?.let(settings::setLearnFromHabits)
                 snapshot.settings.adaptiveCrossfade?.let(settings::setAdaptiveCrossfade)
+                // The marked folders are a list the listener built: a merge keeps the device's marks beside the
+                // file's, a replace takes the file's. A file from 0.9.6 or older says nothing of them.
+                snapshot.settings.albumFolders?.let { restored ->
+                    settings.setAlbumFolders(
+                        if (mode == LocalBackupRestoreMode.MERGE) settings.albumFolders.value + restored else restored,
+                    )
+                }
                 snapshot.settings.smartEnabled?.let { applySmartEnabled(it) }
                 settings.setPlaylistSortOrders(settings.playlistSortOrders.value.normalized())
                 completed += LocalBackupSection.SETTINGS

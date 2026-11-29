@@ -6,6 +6,10 @@
     <string name="folder_view_list">リスト</string>
     <string name="folder_root_internal_storage">内部ストレージ</string>
     <string name="folder_root_sd_card">SDカード</string>
+    <string name="folder_album_mark">アルバムとして表示</string>
+    <string name="folder_album_unmark">アルバムとして表示しない</string>
+    <string name="folder_album_hint">アルバムタグのないファイル向け</string>
+    <string name="folder_album_content_description">アルバムとして表示中のフォルダ</string>
     <plurals name="count_folders">
         <item quantity="other">%1$d個のフォルダ</item>
     </plurals>

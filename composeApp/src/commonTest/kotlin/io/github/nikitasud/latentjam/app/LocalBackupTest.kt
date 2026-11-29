@@ -396,6 +396,61 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun theFoldersMarkedAsAlbumsSurviveBackupRestoreWithoutANewFormatVersion() = runTest {
+        val live = "external_primary:Music/Live; 1994 = \"Unplugged\""
+        val card = "1a2b-3c4d:Музыка/Концерт"
+        val source = fixture(emptyList())
+        source.settings.setAlbumFolders(setOf(live, card))
+        val encoded = source.service.exportEncoded()
+
+        val destination = fixture(emptyList())
+        destination.settings.setAlbumFolders(setOf("external_primary:Old"))
+        destination.service.importEncoded(encoded, LocalBackupRestoreMode.REPLACE)
+        assertEquals(setOf(live, card), destination.settings.albumFolders.value)
+
+        // One more key of the look record, as the switches are: the file keeps the version 0.9.5 and 0.9.6 read,
+        // and their reader (decodeAppearance, unchanged) gives the same look whatever a folder is called.
+        assertTrue(encoded.startsWith("LATENTJAM-LOCAL-BACKUP\t12\n"))
+        val record = encoded.lineSequence().single { it.startsWith("K\t") }.split('\t')
+        assertEquals(3, record.size)
+        val look = record[1].drop(1).chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+        assertContains(look, ";album_folders=" + AlbumFolders.encode(setOf(live, card)))
+        assertEquals(source.settings.appearance.value, decodeAppearance(look))
+        // The switches beside it are read as before.
+        assertEquals(source.settings.smartEnabled.value, LocalBackupCodec.decode(encoded).settings.smartEnabled)
+
+        // Merged into what the device holds, the marks of both stay.
+        val merged = fixture(emptyList())
+        merged.settings.setAlbumFolders(setOf("external_primary:Old"))
+        merged.service.importEncoded(encoded, LocalBackupRestoreMode.MERGE)
+        assertEquals(setOf("external_primary:Old", live, card), merged.settings.albumFolders.value)
+
+        // A file that says nothing of them (0.9.6 and older) leaves the marks as they are.
+        val older = encoded.lineSequence().joinToString("\n") { line ->
+            if (line.startsWith("K\t")) "K\ts${encodeAppearance(Appearance()).hex()}\tdots" else line
+        }
+        destination.service.importEncoded(older, LocalBackupRestoreMode.REPLACE)
+        assertEquals(setOf(live, card), destination.settings.albumFolders.value)
+
+        // A backup made with none marked says so, and a restore that replaces takes the marks away.
+        val none = fixture(emptyList()).service.exportEncoded()
+        destination.service.importEncoded(none, LocalBackupRestoreMode.REPLACE)
+        assertEquals(emptySet(), destination.settings.albumFolders.value)
+    }
+
+    @Test
+    fun theMarkedFoldersRoundTripInTheCodec() {
+        val base = emptySnapshot()
+        for (folders in listOf(null, emptySet(), setOf("external_primary:Music/Live", ":Imported/Live"))) {
+            val snapshot = base.copy(settings = base.settings.copy(albumFolders = folders))
+            assertEquals(snapshot, LocalBackupCodec.decode(LocalBackupCodec.encode(snapshot)))
+        }
+        // Before the look record existed there is nowhere to carry them.
+        val legacy = base.copy(formatVersion = 10, settings = base.settings.copy(albumFolders = setOf("external_primary:Music")))
+        assertNull(LocalBackupCodec.decode(LocalBackupCodec.encode(legacy)).settings.albumFolders)
+    }
+
+    @Test
     fun appearanceRoundTripsInTheCodecAndRejectsInvalidDuplicateAndPrematureRecords() {
         val snapshot = emptySnapshot().copy(
             settings = emptySnapshot().settings.copy(
@@ -2240,6 +2295,8 @@ internal class LocalBackupTest {
         override fun setCrossfadeSeconds(seconds: Int) { crossfadeSeconds.value = seconds }
         override val adaptiveCrossfade: MutableStateFlow<Boolean> = MutableStateFlow(DEFAULT_ADAPTIVE_CROSSFADE)
         override fun setAdaptiveCrossfade(enabled: Boolean) { adaptiveCrossfade.value = enabled }
+        override val albumFolders: MutableStateFlow<Set<String>> = MutableStateFlow(emptySet())
+        override fun setAlbumFolders(folders: Set<String>) { albumFolders.value = folders }
         override val relativePlaylistPaths: MutableStateFlow<Boolean> = MutableStateFlow(false)
         override fun setRelativePlaylistPaths(enabled: Boolean) { relativePlaylistPaths.value = enabled }
         override val songSort: MutableStateFlow<SortChoice<SongSort>> = MutableStateFlow(DEFAULT_SONG_SORT)

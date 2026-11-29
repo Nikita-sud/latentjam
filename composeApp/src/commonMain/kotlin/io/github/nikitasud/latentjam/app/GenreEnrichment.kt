@@ -45,6 +45,13 @@ import kotlinx.coroutines.yield
  * read yet, keeps what the scanner said, exactly as before. A file that changed since it was read
  * keeps its "no album" only while the scanner still gives the folder's name.
  *
+ * A folder the listener marked as an album ([AlbumFolders]) is the exception they asked for: a song in it whose
+ * file names no album stays the scan's descriptor, treated as a song that names its album is. It keeps the
+ * folder's name as its album, as up to 0.9.5, and the album's cover to fall back to: the image lying in the
+ * folder, or a cover another song of the folder carries, which is what issue #12 took from such songs everywhere
+ * and what a folder that is one album wants back. What the file says is remembered all the same, so a mark set or
+ * taken away needs no file read, only the next pass over the library.
+ *
  * A cache entry is keyed by [TrackDescriptor.sourceRevision]: retagging changes the revision,
  * which makes the entry stale and the file re-read. "Read fine, found nothing" is remembered
  * too — the file is not worth re-opening every launch — while "could not read" stores nothing
@@ -55,6 +62,8 @@ internal class GenreEnrichment(
     private val ownCover: (artworkUri: String, revision: String?) -> String = ::ownCoverOnly,
     /** Whether the scanner names a song's album after its folder when the file names none (Android). */
     private val folderAlbums: Boolean = scannerNamesAlbumsAfterFolders,
+    /** The folders marked as albums ([AppSettings.albumFolders]), asked at every pass. */
+    private val albumFolders: () -> Set<String> = { settings.albumFolders.value },
     private val readFacts: suspend (TrackDescriptor) -> EmbeddedTagFacts? = ::readEmbeddedFacts,
 ) {
     private data class Stored(
@@ -104,6 +113,7 @@ internal class GenreEnrichment(
         var result: MutableList<TrackDescriptor>? = null
         // An album's songs share one genre, artist list and album artist: one instance per value.
         val pool = HashMap<String, String>()
+        val marked = markedFolders()
         fun merge(id: String, stored: Stored) {
             val index = positions[id] ?: return
             val track = library[index]
@@ -117,7 +127,8 @@ internal class GenreEnrichment(
                 // cover, until the re-read took both away again: a tile that came and went, the catalog built
                 // twice. An album typed meanwhile makes the scanner's album another name, and that one is shown;
                 // one typed that is the folder's name comes back with the re-read ([mergedInto]).
-                val albumless = stored.album == AlbumFact.NONE && folderAlbums &&
+                // Not in a folder marked as an album: there the folder's name is the album, read again or not.
+                val albumless = stored.album == AlbumFact.NONE && folderAlbums && !track.isIn(marked) &&
                     albumIsFolderName(track.rankingAlbum, track.folderPath, track.storageVolume)
                 if (length == null && !albumless) return
                 val held = if (albumless) {
@@ -137,7 +148,7 @@ internal class GenreEnrichment(
                 }
                 return
             }
-            val merged = stored.mergedInto(track, pool)
+            val merged = stored.mergedInto(track, marked, pool)
             if (merged !== track || result != null) {
                 val target = result ?: library.toMutableList().also { result = it }
                 target[index] = merged
@@ -159,8 +170,15 @@ internal class GenreEnrichment(
      * a short mojibake repair cannot tell from a real word stays, and it never replaces the clean
      * value MediaStore holds for the same field: MediaStore's own reading wins over its mangling.
      * [track] itself when nothing changes.
+     *
+     * [marked] are the folders marked as albums ([markedFolders]): in one of them a file that names no album is
+     * treated as one that names its album, the scanner's album and the album's cover left as the scan gave them.
      */
-    private fun Stored.mergedInto(track: TrackDescriptor, pool: MutableMap<String, String>? = null): TrackDescriptor {
+    private fun Stored.mergedInto(
+        track: TrackDescriptor,
+        marked: Set<String>,
+        pool: MutableMap<String, String>? = null,
+    ): TrackDescriptor {
         fun String.shared(): String = pool?.getOrPut(this) { this } ?: this
         val genre = joinedGenres.takeIf { it.isNotEmpty() }
             ?.split(GenreTags.SEPARATOR)
@@ -177,11 +195,13 @@ internal class GenreEnrichment(
         // What the scanner said stays on the descriptor ([TrackDescriptor.scannerAlbum]) for what SMART ranks
         // with, and is the album again as soon as a line says the file names one.
         val scanned = track.rankingAlbum
-        val folderNamed = album == AlbumFact.NONE && folderAlbums &&
+        // A file that names no album, outside the folders the listener marked as albums.
+        val namesNone = album == AlbumFact.NONE && !track.isIn(marked)
+        val folderNamed = namesNone && folderAlbums &&
             albumIsFolderName(scanned, track.folderPath, track.storageVolume)
         val trackAlbum = if (folderNamed) null else scanned
         val scannerAlbum = if (folderNamed) scanned else null
-        val artworkUri = if (album == AlbumFact.NONE) {
+        val artworkUri = if (namesNone) {
             track.artworkUri?.let { ownCover(it, track.sourceRevision) }
         } else {
             track.artworkUri
@@ -209,6 +229,16 @@ internal class GenreEnrichment(
             )
         }
     }
+
+    /**
+     * The folders marked as albums, for one pass. None where the scanner names no album after a folder (iOS): a
+     * folder never was an album there, and naming one would change the album SMART ranks with.
+     */
+    private fun markedFolders(): Set<String> = if (folderAlbums) albumFolders() else emptySet()
+
+    /** Whether this song's own folder is one of [marked]. */
+    private fun TrackDescriptor.isIn(marked: Set<String>): Boolean =
+        marked.isNotEmpty() && AlbumFolders.keyOf(storageVolume, folderPath) in marked
 
     /**
      * Whether [this] still answers for [track]: read at the track's revision, and, for a song the scanner gave no
@@ -259,6 +289,7 @@ internal class GenreEnrichment(
             }
         }
         var learnedSomething = false
+        val marked = markedFolders()
         val updates = HashMap<String, Stored>()
         for (track in library) {
             // The last song of a repeated id is the one the flags describe, as the map they replace did.
@@ -285,7 +316,7 @@ internal class GenreEnrichment(
                 durationMs = if (track.lengthAskedOfFile()) facts.durationMs ?: 0L else null,
             )
             updates[track.id.value] = stored
-            if (stored.changes(track)) learnedSomething = true
+            if (stored.changes(track, marked)) learnedSomething = true
             // Saved as it goes: a pass over a whole library takes minutes, and an app closed
             // midway must not have to read the same files again.
             if (updates.size >= SAVE_EVERY) {
@@ -335,7 +366,7 @@ internal class GenreEnrichment(
         }
     }
 
-    private fun Stored.changes(track: TrackDescriptor): Boolean = mergedInto(track) != track
+    private fun Stored.changes(track: TrackDescriptor, marked: Set<String>): Boolean = mergedInto(track, marked) != track
 
     /** What a song's file says of its album, as a cache line keeps it. */
     private enum class AlbumFact(val code: String) {

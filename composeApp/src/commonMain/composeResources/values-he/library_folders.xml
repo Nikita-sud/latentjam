@@ -6,6 +6,10 @@
     <string name="folder_view_list">רשימה</string>
     <string name="folder_root_internal_storage">אחסון פנימי</string>
     <string name="folder_root_sd_card">כרטיס SD</string>
+    <string name="folder_album_mark">הצגה כאלבום</string>
+    <string name="folder_album_unmark">הפסקת ההצגה כאלבום</string>
+    <string name="folder_album_hint">לקבצים ללא תגית אלבום</string>
+    <string name="folder_album_content_description">תיקייה שמוצגת כאלבום</string>
     <plurals name="count_folders">
         <item quantity="one">%1$d תיקייה</item>
         <item quantity="two">%1$d תיקיות</item>

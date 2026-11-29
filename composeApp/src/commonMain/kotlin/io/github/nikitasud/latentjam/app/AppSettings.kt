@@ -216,6 +216,8 @@ internal val DEFAULT_FOLDER_SORT: SortChoice<FolderSort> = SortChoice(FolderSort
 
 private val DEFAULT_FOLDER_SORT_FLOW: StateFlow<SortChoice<FolderSort>> = MutableStateFlow(DEFAULT_FOLDER_SORT)
 
+private val NO_ALBUM_FOLDERS: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+
 internal fun folderSortFromPersisted(value: String?): SortChoice<FolderSort> =
     decodeSortChoice(value, FolderSort.entries, DEFAULT_FOLDER_SORT) { it.defaultDirection }
 
@@ -581,6 +583,13 @@ interface AppSettings {
      */
     val folderView: StateFlow<FolderView> get() = DEFAULT_FOLDER_VIEW
     fun setFolderView(view: FolderView) {}
+
+    /**
+     * The folders the listener marked as albums, each by its volume and path ([AlbumFolders.keyOf]). None by
+     * default, which is the library of 0.9.6; settings that store nothing keep none.
+     */
+    val albumFolders: StateFlow<Set<String>> get() = NO_ALBUM_FOLDERS
+    fun setAlbumFolders(folders: Set<String>) {}
 
     /** Accent, black floor, cloud, corners, mini player, hand and album columns; see [Appearance]. */
     val appearance: StateFlow<Appearance> get() = DEFAULT_APPEARANCE

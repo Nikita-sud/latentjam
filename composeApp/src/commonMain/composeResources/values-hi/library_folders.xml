@@ -6,6 +6,10 @@
     <string name="folder_view_list">सूची</string>
     <string name="folder_root_internal_storage">आंतरिक स्टोरेज</string>
     <string name="folder_root_sd_card">SD कार्ड</string>
+    <string name="folder_album_mark">एल्बम के रूप में दिखाएँ</string>
+    <string name="folder_album_unmark">एल्बम के रूप में दिखाना बंद करें</string>
+    <string name="folder_album_hint">बिना एल्बम टैग वाली फ़ाइलों के लिए</string>
+    <string name="folder_album_content_description">एल्बम के रूप में दिखाया गया फ़ोल्डर</string>
     <plurals name="count_folders">
         <item quantity="one">%1$d फ़ोल्डर</item>
         <item quantity="other">%1$d फ़ोल्डर</item>

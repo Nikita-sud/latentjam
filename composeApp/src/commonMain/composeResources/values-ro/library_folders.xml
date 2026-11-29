@@ -6,6 +6,10 @@
     <string name="folder_view_list">Listă</string>
     <string name="folder_root_internal_storage">Memorie internă</string>
     <string name="folder_root_sd_card">Card SD</string>
+    <string name="folder_album_mark">Afișează ca album</string>
+    <string name="folder_album_unmark">Nu mai afișa ca album</string>
+    <string name="folder_album_hint">Pentru fișierele fără etichetă de album</string>
+    <string name="folder_album_content_description">Dosar afișat ca album</string>
     <plurals name="count_folders">
         <item quantity="one">%1$d dosar</item>
         <item quantity="few">%1$d dosare</item>

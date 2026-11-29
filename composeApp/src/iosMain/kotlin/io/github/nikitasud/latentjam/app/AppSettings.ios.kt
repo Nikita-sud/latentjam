@@ -117,6 +117,10 @@ internal class IosAppSettings : AppSettings {
         folderViewFromPersisted(defaults.objectForKey(KEY_FOLDER_VIEW) as? String),
     )
     override val folderView: StateFlow<FolderView> = mutableFolderView.asStateFlow()
+    private val mutableAlbumFolders = MutableStateFlow(
+        AlbumFolders.decode(defaults.objectForKey(KEY_ALBUM_FOLDERS) as? String),
+    )
+    override val albumFolders: StateFlow<Set<String>> = mutableAlbumFolders.asStateFlow()
 
     private val mutablePlaylistSortOrders = MutableStateFlow(
         playlistSortOrdersFromPersisted(defaults.objectForKey(KEY_PLAYLIST_SORT_ORDERS) as? String),
@@ -251,6 +255,13 @@ internal class IosAppSettings : AppSettings {
     override fun setFolderView(view: FolderView) {
         defaults.setObject(view.name, KEY_FOLDER_VIEW)
         mutableFolderView.value = view
+    }
+
+    override fun setAlbumFolders(folders: Set<String>) {
+        // What is shown is what is kept: a set past the stored size loses the same folders in both.
+        val stored = AlbumFolders.encode(folders)
+        defaults.setObject(stored, KEY_ALBUM_FOLDERS)
+        mutableAlbumFolders.value = AlbumFolders.decode(stored)
     }
 
     override fun setPlaylistSortOrders(orders: PlaylistSortOrders) {
@@ -470,6 +481,7 @@ internal class IosAppSettings : AppSettings {
         const val KEY_FOLDER_SORT = "folder_sort"
         const val KEY_ARTIST_ALBUM_SORT = "artist_album_sort"
         const val KEY_FOLDER_VIEW = "folder_view"
+        const val KEY_ALBUM_FOLDERS = "album_folders"
         const val KEY_PLAYLIST_SORT_ORDERS = "playlist_sort_orders"
         const val KEY_TRACK_LOUDNESS = "track_loudness_v1"
         const val KEY_TRACK_GENRES = "track_genres_v1"

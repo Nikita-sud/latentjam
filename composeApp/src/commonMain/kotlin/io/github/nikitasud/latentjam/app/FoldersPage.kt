@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SdCard
@@ -82,6 +83,10 @@ import io.github.nikitasud.latentjam.app.generated.resources.action_play
 import io.github.nikitasud.latentjam.app.generated.resources.action_shuffle
 import io.github.nikitasud.latentjam.app.generated.resources.count_folders
 import io.github.nikitasud.latentjam.app.generated.resources.count_tracks
+import io.github.nikitasud.latentjam.app.generated.resources.folder_album_content_description
+import io.github.nikitasud.latentjam.app.generated.resources.folder_album_hint
+import io.github.nikitasud.latentjam.app.generated.resources.folder_album_mark
+import io.github.nikitasud.latentjam.app.generated.resources.folder_album_unmark
 import io.github.nikitasud.latentjam.app.generated.resources.folder_content_description
 import io.github.nikitasud.latentjam.app.generated.resources.folder_root_internal_storage
 import io.github.nikitasud.latentjam.app.generated.resources.folder_root_sd_card
@@ -195,6 +200,56 @@ internal fun folderNamesDirection(choice: SortChoice<FolderSort>): SongSortDirec
 internal fun folderTabCount(catalog: LibraryCatalog): Int = catalog.folders.size
 
 /**
+ * The folders a mark on [node]'s row names ([AlbumFolders]): the folder itself, where it holds tracks of its own.
+ * None for a folder that only holds folders, whose songs are all in other folders, and none for a storage volume.
+ */
+internal fun albumFolderKeys(node: FolderNode): Set<String> =
+    if (node.isLibraryRoot || node.isVolumeRoot || node.tracks.isEmpty()) emptySet() else setOf(node.key)
+
+/**
+ * The folders a mark on a row of the folder list names: that row stands for the folder at its path on every
+ * storage volume ([FOLDER_TRACKS_ROUTE_PREFIX]), so each of them. None for the row of files in a volume's root.
+ */
+internal fun albumFolderKeys(folder: FolderGroup): Set<String> = folder.tracks.mapNotNullTo(LinkedHashSet()) { track ->
+    val place = FolderTree.locate(track.storageVolume, track.folderPath)
+    if (place.path.isEmpty()) null else FolderTree.keyOf(place.volume, place.path)
+}
+
+/** Whether every one of [keys] is marked as an album; a row with nothing to mark never is. */
+internal fun Set<String>.marksAsAlbum(keys: Set<String>): Boolean = keys.isNotEmpty() && containsAll(keys)
+
+/** [marked] after the row of [keys] was toggled: without them where all were marked, with all of them otherwise. */
+internal fun toggledAlbumFolders(marked: Set<String>, keys: Set<String>): Set<String> =
+    if (marked.marksAsAlbum(keys)) marked - keys else marked + keys
+
+/**
+ * The folders marked as albums and the way to mark one. Absent (null) where a folder never was an album, so 0.9.6
+ * took nothing away that a mark could give back (iOS; see [scannerNamesAlbumsAfterFolders]).
+ */
+private class AlbumMarks(val marked: Set<String>, val toggle: (Set<String>) -> Unit) {
+    /** Whether the row of [keys] is marked; null when the row has nothing to mark and so offers no action. */
+    fun stateOf(keys: Set<String>): Boolean? = if (keys.isEmpty()) null else marked.marksAsAlbum(keys)
+}
+
+/**
+ * The marks as the settings hold them. A mark set or taken away is stored at once, and the library is asked to be
+ * read again through the tag-save coordinator's rescan signal, which App already follows: the scan after it
+ * applies the mark, the queue and an open page take the new covers.
+ */
+@Composable
+private fun rememberAlbumMarks(settings: AppSettings): AlbumMarks? {
+    if (!scannerNamesAlbumsAfterFolders) return null
+    val marked by settings.albumFolders.collectAsState()
+    val coordinator = rememberTagWriteAccess()?.coordinator
+    return remember(marked, coordinator, settings) {
+        AlbumMarks(marked) { keys ->
+            settings.setAlbumFolders(toggledAlbumFolders(settings.albumFolders.value, keys))
+            coordinator?.requestRescan()
+        }
+    }
+}
+
+/**
  * The Folders tab: the folder tree a file explorer would show (the default), or every folder in one
  * list as before. The tree walks down one folder at a time, its subfolders first and then the
  * tracks directly in it; Back and the breadcrumb walk up. Playing a folder plays everything below it.
@@ -223,6 +278,7 @@ internal fun FoldersPage(
     val orders by settings.groupSortOrders.collectAsState()
     val folderSort by settings.folderSort.collectAsState()
     val reduceMotion = rememberReduceMotion()
+    val albumMarks = rememberAlbumMarks(settings)
     // The tree's place, kept while the list is up and saved like the list's scroll position.
     var treeKey by rememberSaveable { mutableStateOf<String?>(null) }
     Column {
@@ -256,6 +312,7 @@ internal fun FoldersPage(
                     selectedTrackIds = selectedTrackIds,
                     onSelectionChange = onSelectionChange,
                     onOpenFolder = onOpenFolder,
+                    albumMarks = albumMarks,
                     contentPadding = contentPadding,
                     onRailScrubbingChange = onRailScrubbingChange,
                 )
@@ -271,6 +328,7 @@ internal fun FoldersPage(
                     selectedTrackIds = selectedTrackIds,
                     onSelectionChange = onSelectionChange,
                     onTrackMenu = onTrackMenu,
+                    albumMarks = albumMarks,
                     currentTrackId = currentTrackId,
                     currentTrackPlaying = currentTrackPlaying,
                     currentAccent = currentAccent,
@@ -347,6 +405,7 @@ private fun FolderList(
     selectedTrackIds: Set<TrackId>,
     onSelectionChange: (Set<TrackId>) -> Unit,
     onOpenFolder: (FolderGroup) -> Unit,
+    albumMarks: AlbumMarks?,
     contentPadding: PaddingValues,
     onRailScrubbingChange: (Boolean) -> Unit,
 ) {
@@ -366,11 +425,17 @@ private fun FolderList(
             contentPadding = railPadding,
         ) {
             items(folders, key = { it.path }) { folder ->
+                // Only where a mark is offered: the keys cost a look at every track of the row.
+                val albumKeys = remember(folder, albumMarks != null) {
+                    if (albumMarks == null) emptySet() else albumFolderKeys(folder)
+                }
                 FolderRow(
                     folder = folder,
                     subtitle = pluralStringResource(Res.plurals.count_tracks, folder.tracks.size, folder.tracks.size),
                     onLongClick = { onSelectionChange(selectedTrackIds.toggleTracks(folder.tracks)) },
                     selectionState = if (selectionMode) selectedTrackIds.selectsAllOf(folder.tracks) else null,
+                    album = albumMarks?.stateOf(albumKeys),
+                    onToggleAlbum = { albumMarks?.toggle?.invoke(albumKeys) },
                 ) {
                     if (selectionMode) {
                         onSelectionChange(selectedTrackIds.toggleTracks(folder.tracks))
@@ -401,6 +466,7 @@ private fun FolderTreeBrowser(
     selectedTrackIds: Set<TrackId>,
     onSelectionChange: (Set<TrackId>) -> Unit,
     onTrackMenu: (TrackDescriptor) -> Unit,
+    albumMarks: AlbumMarks?,
     currentTrackId: TrackId?,
     currentTrackPlaying: Boolean,
     currentAccent: Color?,
@@ -489,6 +555,7 @@ private fun FolderTreeBrowser(
                         scope.launch { playback.play(node.tracks, index) }
                     },
                     onTrackMenu = onTrackMenu,
+                    albumMarks = albumMarks,
                     currentTrackId = currentTrackId,
                     currentTrackPlaying = currentTrackPlaying,
                     currentAccent = currentAccent,
@@ -616,6 +683,7 @@ private fun FolderLevel(
     onPlayFolder: (FolderNode, String, ShuffleMode) -> Unit,
     onPlayTrack: (Int) -> Unit,
     onTrackMenu: (TrackDescriptor) -> Unit,
+    albumMarks: AlbumMarks?,
     currentTrackId: TrackId?,
     currentTrackPlaying: Boolean,
     currentAccent: Color?,
@@ -646,14 +714,19 @@ private fun FolderLevel(
         items(folders, key = { "folder:${it.key}" }, contentType = { "folder" }) { folder ->
             val all = remember(folder, direction) { folder.allTracks(direction) }
             val title = labels.of(folder)
+            val albumKeys = remember(folder) { albumFolderKeys(folder) }
+            val album = albumMarks?.stateOf(albumKeys)
             FolderTreeRow(
                 title = title,
                 subtitle = folderSummary(folders = folder.folders.size, tracks = folder.trackCount),
                 icon = when {
+                    album == true -> Icons.Rounded.Album
                     !folder.isVolumeRoot -> Icons.Rounded.Folder
                     folder.volume == FolderTree.PRIMARY_VOLUME -> Icons.Rounded.Smartphone
                     else -> Icons.Rounded.SdCard
                 },
+                album = album,
+                onToggleAlbum = { albumMarks?.toggle?.invoke(albumKeys) },
                 selectionState = if (selectionMode) selectedTrackIds.selectsAllOf(all) else null,
                 onClick = {
                     if (selectionMode) onSelectionChange(selectedTrackIds.toggleTracks(all)) else onOpen(folder)
@@ -767,8 +840,13 @@ private fun FolderRow(
     onLongClick: (() -> Unit)? = null,
     /** `null` outside selection mode; otherwise whether every track of this folder is selected. */
     selectionState: Boolean? = null,
+    /** Whether the folder is marked as an album; `null` where the row offers no such mark. */
+    album: Boolean? = null,
+    onToggleAlbum: () -> Unit = {},
     onClick: () -> Unit,
 ) {
+    // Selecting takes the row over, as in the tree: no menu beside a check mark.
+    val albumMenu = album != null && selectionState == null
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -783,24 +861,12 @@ private fun FolderRow(
                 },
             )
             .groupClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(start = 20.dp, end = if (albumMenu) 8.dp else 20.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         GroupSelectionMark(selectionState)
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(16.dp.corner()))
-                .background(MaterialTheme.colorScheme.surfaceContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Folder,
-                contentDescription = stringResource(Res.string.folder_content_description),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        FolderGlyph(icon = if (album == true) Icons.Rounded.Album else Icons.Rounded.Folder, album = album == true)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = folder.name,
@@ -821,7 +887,44 @@ private fun FolderRow(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (albumMenu) {
+            OverflowButton { dismiss -> AlbumMarkMenuItem(marked = album == true, onClick = { dismiss(); onToggleAlbum() }) }
+        }
     }
+}
+
+/**
+ * A folder row's glyph in its tile: a folder, a storage volume, or a disc for a folder marked as an album
+ * ([album]), which is read out as one.
+ */
+@Composable
+private fun FolderGlyph(icon: ImageVector, album: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(16.dp.corner()))
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = stringResource(
+                if (album) Res.string.folder_album_content_description else Res.string.folder_content_description,
+            ),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** The one action of a folder's menu that marks it as an album or takes the mark away, with what it is for. */
+@Composable
+private fun AlbumMarkMenuItem(marked: Boolean, onClick: () -> Unit) {
+    AppMenuItem(
+        text = stringResource(if (marked) Res.string.folder_album_unmark else Res.string.folder_album_mark),
+        supporting = stringResource(Res.string.folder_album_hint),
+        icon = Icons.Rounded.Album,
+        onClick = onClick,
+    )
 }
 
 /** A subfolder (or a storage volume) of the current folder; its menu plays everything below it. */
@@ -832,6 +935,9 @@ private fun FolderTreeRow(
     icon: ImageVector,
     /** `null` outside selection mode; otherwise whether every track below this folder is selected. */
     selectionState: Boolean?,
+    /** Whether the folder is marked as an album; `null` where the row offers no such mark. */
+    album: Boolean?,
+    onToggleAlbum: () -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onPlay: () -> Unit,
@@ -857,19 +963,7 @@ private fun FolderTreeRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         GroupSelectionMark(selectionState)
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(16.dp.corner()))
-                .background(MaterialTheme.colorScheme.surfaceContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = stringResource(Res.string.folder_content_description),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        FolderGlyph(icon = icon, album = album == true)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -902,6 +996,7 @@ private fun FolderTreeRow(
                     icon = LatentJamMark,
                     onClick = { dismiss(); onStartSmart() },
                 )
+                if (album != null) AlbumMarkMenuItem(marked = album, onClick = { dismiss(); onToggleAlbum() })
             }
         }
     }

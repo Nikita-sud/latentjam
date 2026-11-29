@@ -6,6 +6,10 @@
     <string name="folder_view_list">Lista</string>
     <string name="folder_root_internal_storage">Pamięć wewnętrzna</string>
     <string name="folder_root_sd_card">Karta SD</string>
+    <string name="folder_album_mark">Pokazuj jako album</string>
+    <string name="folder_album_unmark">Nie pokazuj jako albumu</string>
+    <string name="folder_album_hint">Dla plików bez tagu albumu</string>
+    <string name="folder_album_content_description">Folder pokazywany jako album</string>
     <plurals name="count_folders">
         <item quantity="one">%1$d folder</item>
         <item quantity="few">%1$d foldery</item>
