@@ -103,3 +103,18 @@ cat legacy/playlists.txt | adb -s <target> shell "run-as io.github.nikitasud.lat
 
 Force-stop the app before writing, or it will overwrite the file on exit.
 Paths at the top of the script are hard-coded; edit them for your machine.
+
+## diagnostics/video_import_media.sh
+
+Makes the videos "Import audio from a video" was checked with by hand: tagged and untagged ones, sound shorter
+than the picture, fragmented, Matroska, a trimmed start, a file cut short, no sound, Dolby, a transport stream,
+encrypted sound, a name of 83 Chinese characters. What the app does with a file depends on what the phone's own
+media reader says of it, which no test on a computer can ask, so these go to an emulator. The header of the script
+lists the outcome measured for each.
+
+```bash
+tools/diagnostics/video_import_media.sh /tmp/video-import-media          # --long adds a 24-hour file (92 MB)
+adb push /tmp/video-import-media/. /sdcard/Download/
+```
+
+Every file carries a quiet tone and none has to be heard: start the emulator with `-no-audio`.

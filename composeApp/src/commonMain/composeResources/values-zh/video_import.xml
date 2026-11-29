@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">从视频导入音频</string>
+    <string name="video_audio_import_body">选择一个视频文件。LatentJam 会将其中的声音保存为歌曲，视频本身不会改动。</string>
+    <string name="video_audio_import_working">正在保存声音… 轻点可取消。</string>
+    <string name="video_audio_import_done">视频中的声音已成为音乐库中的歌曲。</string>
+    <string name="video_audio_import_no_audio">此视频没有声音。</string>
+    <string name="video_audio_import_unsupported">此视频的声音采用了无法保存为歌曲的格式。</string>
+    <string name="video_audio_import_failed">无法从此文件中取出声音。</string>
+</resources>

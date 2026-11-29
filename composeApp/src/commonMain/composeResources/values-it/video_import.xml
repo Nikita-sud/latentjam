@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Importa l’audio da un video</string>
+    <string name="video_audio_import_body">Scegli un file video. LatentJam ne salva l’audio come brano. Il video non viene modificato.</string>
+    <string name="video_audio_import_working">Salvataggio dell’audio… Tocca per annullare.</string>
+    <string name="video_audio_import_done">L’audio del video ora è un brano della tua libreria.</string>
+    <string name="video_audio_import_no_audio">Questo video non ha audio.</string>
+    <string name="video_audio_import_unsupported">L’audio di questo video è in un formato che non può essere salvato come brano.</string>
+    <string name="video_audio_import_failed">Impossibile estrarre l’audio da questo file.</string>
+</resources>

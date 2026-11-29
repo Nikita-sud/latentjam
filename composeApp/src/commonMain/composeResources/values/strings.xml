@@ -520,7 +520,7 @@
     <string name="settings_library_refresh">Refresh library</string>
     <string name="settings_library_refresh_body">Find newly added music and remove entries for files that are no longer available.</string>
     <string name="settings_library_import">Import music</string>
-    <string name="settings_library_import_body">Choose audio files to copy into LatentJam.</string>
+    <string name="settings_library_import_body">Choose audio files to copy into LatentJam. From a video, only the sound is kept.</string>
     <string name="settings_library_restore">Restore hidden tracks</string>
     <string name="settings_library_restore_body">Return every track removed from LatentJam to the library. Files on the device are unchanged.</string>
     <string name="settings_playlist_relative_paths">Relative paths in exported playlists</string>

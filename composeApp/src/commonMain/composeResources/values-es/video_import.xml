@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Importar el audio de un vídeo</string>
+    <string name="video_audio_import_body">Elige un archivo de vídeo. LatentJam guarda su sonido como una canción. El vídeo no se modifica.</string>
+    <string name="video_audio_import_working">Guardando el sonido… Toca para cancelar.</string>
+    <string name="video_audio_import_done">El sonido del vídeo ya es una canción de tu biblioteca.</string>
+    <string name="video_audio_import_no_audio">Este vídeo no tiene sonido.</string>
+    <string name="video_audio_import_unsupported">El sonido de este vídeo está en un formato que no se puede guardar como canción.</string>
+    <string name="video_audio_import_failed">No se pudo extraer el sonido de este archivo.</string>
+</resources>

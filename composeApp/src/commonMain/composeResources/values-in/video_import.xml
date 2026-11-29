@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Impor audio dari video</string>
+    <string name="video_audio_import_body">Pilih satu file video. LatentJam menyimpan suaranya sebagai lagu. Videonya tidak diubah.</string>
+    <string name="video_audio_import_working">Menyimpan suara… Ketuk untuk membatalkan.</string>
+    <string name="video_audio_import_done">Suara video itu kini menjadi lagu di pustaka.</string>
+    <string name="video_audio_import_no_audio">Video ini tidak memiliki suara.</string>
+    <string name="video_audio_import_unsupported">Suara video ini memakai format yang tidak dapat disimpan sebagai lagu.</string>
+    <string name="video_audio_import_failed">Tidak dapat mengambil suara dari file ini.</string>
+</resources>

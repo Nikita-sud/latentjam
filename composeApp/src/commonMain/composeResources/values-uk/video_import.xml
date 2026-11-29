@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Імпортувати звук із відео</string>
+    <string name="video_audio_import_body">Виберіть один відеофайл. LatentJam збереже його звук як трек. Саме відео не зміниться.</string>
+    <string name="video_audio_import_working">Зберігаємо звук… Натисніть, щоб скасувати.</string>
+    <string name="video_audio_import_done">Звук із відео тепер трек у вашій медіатеці.</string>
+    <string name="video_audio_import_no_audio">У цьому відео немає звуку.</string>
+    <string name="video_audio_import_unsupported">Звук цього відео записано у форматі, який не можна зберегти як трек.</string>
+    <string name="video_audio_import_failed">Не вдалося взяти звук із цього файлу.</string>
+</resources>

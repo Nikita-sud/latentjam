@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Importer le son d’une vidéo</string>
+    <string name="video_audio_import_body">Choisissez un fichier vidéo. LatentJam enregistre son audio comme un morceau. La vidéo n’est pas modifiée.</string>
+    <string name="video_audio_import_working">Enregistrement du son… Touchez pour annuler.</string>
+    <string name="video_audio_import_done">Le son de la vidéo est maintenant un morceau de votre bibliothèque.</string>
+    <string name="video_audio_import_no_audio">Cette vidéo n’a pas de son.</string>
+    <string name="video_audio_import_unsupported">Le son de cette vidéo est dans un format qui ne peut pas être enregistré comme morceau.</string>
+    <string name="video_audio_import_failed">Impossible de récupérer le son de ce fichier.</string>
+</resources>

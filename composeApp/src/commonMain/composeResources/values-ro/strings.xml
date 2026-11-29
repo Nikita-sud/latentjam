@@ -450,7 +450,7 @@
     <string name="settings_library_refresh">Actualizează biblioteca</string>
     <string name="settings_library_refresh_body">Găsește muzica adăugată recent și elimină intrările fișierelor care nu mai sunt disponibile.</string>
     <string name="settings_library_import">Importă muzică</string>
-    <string name="settings_library_import_body">Alege fișiere audio pentru a le copia în LatentJam.</string>
+    <string name="settings_library_import_body">Alege fișiere audio pentru a le copia în LatentJam. Dintr-un video se păstrează doar sunetul.</string>
     <string name="settings_library_restore">Restaurează piesele ascunse</string>
     <string name="settings_library_restore_body">Readu în bibliotecă toate piesele eliminate din LatentJam. Fișierele de pe dispozitiv rămân neschimbate.</string>
     <string name="settings_playlist_relative_paths">Căi relative în playlisturile exportate</string>

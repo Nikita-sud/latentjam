@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">वीडियो से ऑडियो इंपोर्ट करें</string>
+    <string name="video_audio_import_body">एक वीडियो फ़ाइल चुनें। LatentJam उसकी आवाज़ को गाने के रूप में सेव करता है। वीडियो में कोई बदलाव नहीं होता।</string>
+    <string name="video_audio_import_working">आवाज़ सेव हो रही है… रद्द करने के लिए टैप करें।</string>
+    <string name="video_audio_import_done">वीडियो की आवाज़ अब आपकी लाइब्रेरी में एक गाना है।</string>
+    <string name="video_audio_import_no_audio">इस वीडियो में आवाज़ नहीं है।</string>
+    <string name="video_audio_import_unsupported">इस वीडियो की आवाज़ ऐसे फ़ॉर्मैट में है जिसे गाने के रूप में सेव नहीं किया जा सकता।</string>
+    <string name="video_audio_import_failed">इस फ़ाइल से आवाज़ नहीं ली जा सकी।</string>
+</resources>

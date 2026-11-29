@@ -15,17 +15,44 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readValue
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import platform.AVFoundation.AVAssetExportPresetPassthrough
+import platform.AVFoundation.AVAssetExportSession
+import platform.AVFoundation.AVAssetExportSessionStatusCompleted
+import platform.AVFoundation.AVAssetTrack
+import platform.AVFoundation.AVFileTypeAppleM4A
+import platform.AVFoundation.AVMediaTypeAudio
+import platform.AVFoundation.AVMetadataCommonKeyAlbumName
+import platform.AVFoundation.AVMetadataCommonKeyArtist
+import platform.AVFoundation.AVMetadataCommonKeyTitle
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataSongName
+import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMutableMetadataItem
+import platform.AVFoundation.commonKey
+import platform.AVFoundation.stringValue
+import platform.AVFoundation.AVMutableComposition
+import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.addMutableTrackWithMediaType
+import platform.AVFoundation.metadata
+import platform.AVFoundation.timeRange
+import platform.AVFoundation.tracksWithMediaType
+import platform.CoreMedia.kCMPersistentTrackID_Invalid
+import platform.CoreMedia.kCMTimeZero
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSNumber
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSString
+import platform.Foundation.create
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
@@ -33,8 +60,17 @@ import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIApplication
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
+import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeAudio
+import platform.UniformTypeIdentifiers.UTTypeMPEG4Movie
+import platform.UniformTypeIdentifiers.UTTypeQuickTimeMovie
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_SEC
 import platform.darwin.NSObject
+import platform.darwin.dispatch_semaphore_create
+import platform.darwin.dispatch_semaphore_signal
+import platform.darwin.dispatch_semaphore_wait
+import platform.darwin.dispatch_time
 import platform.posix.EINTR
 import platform.posix.O_RDONLY
 import platform.posix.errno
@@ -63,7 +99,7 @@ internal actual fun rememberAudioImporter(
     return remember(delegate) {
         {
             val picker = UIDocumentPickerViewController(
-                forOpeningContentTypes = listOf(UTTypeAudio),
+                forOpeningContentTypes = PICKED_CONTENT_TYPES,
                 asCopy = true,
             ).apply {
                 allowsMultipleSelection = true
@@ -113,7 +149,12 @@ private fun copyIntoDocuments(urls: List<NSURL>): AudioImportResult {
     val temporary = NSURL.fileURLWithPath(NSTemporaryDirectory(), isDirectory = true).URLByResolvingSymlinksInPath?.path
     urls.forEach { source ->
         val pickersCopy = isInsideDirectory(source.URLByResolvingSymlinksInPath?.path, temporary)
-        when (importOne(manager, destinationDirectory, source, consumeSource = pickersCopy)) {
+        val outcome = if (isVideoFileName(source.lastPathComponent)) {
+            importSoundOfVideo(manager, destinationDirectory, source, consumeSource = pickersCopy)
+        } else {
+            importOne(manager, destinationDirectory, source, consumeSource = pickersCopy)
+        }
+        when (outcome) {
             ImportOutcome.IMPORTED -> imported += 1
             ImportOutcome.ALREADY_PRESENT -> skipped += 1
             ImportOutcome.FAILED -> failed += 1
@@ -151,6 +192,110 @@ internal fun importOne(
 } finally {
     if (consumeSource) source.path?.let { if (manager.fileExistsAtPath(it)) manager.removeItemAtPath(it, null) }
 }
+
+/**
+ * Takes the sound of the picked video [source] into `Documents/Imported` as an `.m4a` named after it (issue #44).
+ *
+ * The audio track is exported as it is, not encoded again, into a directory of this import's own under the app's
+ * temporary one, and the result is then placed like any picked audio file by [importOne]. A video with no audio
+ * track, or with sound an `.m4a` cannot hold, fails and leaves nothing. With [consumeSource] the video is the
+ * picker's private copy and is gone afterwards, whatever the outcome.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun importSoundOfVideo(
+    manager: NSFileManager,
+    destinationDirectory: NSURL,
+    source: NSURL,
+    consumeSource: Boolean = false,
+): ImportOutcome = try {
+    val staging = NSTemporaryDirectory().trimEnd('/') + "/latentjam-video-audio-${NSUUID().UUIDString}"
+    try {
+        val staged = NSURL.fileURLWithPath("$staging/${audioFileNameOfVideo(source.lastPathComponent)}")
+        if (
+            manager.createDirectoryAtPath(staging, withIntermediateDirectories = true, attributes = null, error = null) &&
+            exportAudioTrack(source, staged)
+        ) {
+            importOne(manager, destinationDirectory, staged, consumeSource = true)
+        } else {
+            ImportOutcome.FAILED
+        }
+    } finally {
+        manager.removeItemAtPath(staging, null)
+    }
+} finally {
+    if (consumeSource) source.path?.let { if (manager.fileExistsAtPath(it)) manager.removeItemAtPath(it, null) }
+}
+
+/**
+ * Writes the first audio track of the video at [source] to [target] as an `.m4a`, its samples passed through
+ * unchanged; false when there is no such track or the export does not complete.
+ *
+ * A session over the video itself would have to put its picture into a file type that holds none, so the audio
+ * track goes into a composition of its own first. Of the video's metadata the session is handed [trackTagsOf] and
+ * nothing else. The call returns when the export has ended: it runs on the importer's background thread, like the
+ * copies beside it.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun exportAudioTrack(source: NSURL, target: NSURL): Boolean {
+    val asset = AVURLAsset(source, null)
+    val audio = asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
+    if (audio == null) {
+        println("IOS_IMPORT: the picked video has no audio track")
+        return false
+    }
+    val composition = AVMutableComposition()
+    val track = composition.addMutableTrackWithMediaType(AVMediaTypeAudio, kCMPersistentTrackID_Invalid)
+    if (track == null || !track.insertTimeRange(audio.timeRange, ofTrack = audio, atTime = kCMTimeZero.readValue(), error = null)) {
+        println("IOS_IMPORT: the video's audio track could not be read")
+        return false
+    }
+    val session = AVAssetExportSession(asset = composition, presetName = AVAssetExportPresetPassthrough)
+    session.outputURL = target
+    session.outputFileType = AVFileTypeAppleM4A
+    session.metadata = trackTagsOf(asset)
+    val done = dispatch_semaphore_create(0)
+    session.exportAsynchronouslyWithCompletionHandler { dispatch_semaphore_signal(done) }
+    // Copying samples is bounded by reading the file. An export that says nothing for this long is stuck, and
+    // without a limit it would hold every later import behind it.
+    val deadline = dispatch_time(DISPATCH_TIME_NOW, EXPORT_WAIT_SECONDS * NSEC_PER_SEC.toLong())
+    if (dispatch_semaphore_wait(done, deadline) != 0L) {
+        session.cancelExport()
+        println("IOS_IMPORT: audio export did not end in $EXPORT_WAIT_SECONDS s")
+        return false
+    }
+    val completed = session.status == AVAssetExportSessionStatusCompleted
+    // The reason only: a path would put the listener's file name into the device log.
+    if (!completed) println("IOS_IMPORT: audio export failed: ${session.error?.localizedDescription ?: "unknown error"}")
+    return completed
+}
+
+/**
+ * What of the video's metadata becomes the track's tags: its title, artist and album, where it has them, written the
+ * way an `.m4a` holds them whatever way the video did.
+ *
+ * Not the video's metadata as it is. A camera also writes where, when and with what a video was recorded, and the
+ * export carries all it is handed: the place of the recording ended up in the track, which, unlike the video, is a
+ * thing the listener passes on as music.
+ */
+@OptIn(BetaInteropApi::class)
+private fun trackTagsOf(asset: AVURLAsset): List<AVMetadataItem> {
+    val source = asset.metadata.mapNotNull { it as? AVMetadataItem }
+    return TRACK_TAGS.mapNotNull { (commonKey, identifier) ->
+        val text = source.firstOrNull { it.commonKey == commonKey }?.stringValue?.trim()
+        if (text.isNullOrEmpty()) return@mapNotNull null
+        AVMutableMetadataItem().apply {
+            setIdentifier(identifier)
+            setValue(NSString.create(string = text))
+        }
+    }
+}
+
+/** The video's common tags a track keeps, each with the iTunes tag it is written as. */
+private val TRACK_TAGS = listOf(
+    AVMetadataCommonKeyTitle to AVMetadataIdentifieriTunesMetadataSongName,
+    AVMetadataCommonKeyArtist to AVMetadataIdentifieriTunesMetadataArtist,
+    AVMetadataCommonKeyAlbumName to AVMetadataIdentifieriTunesMetadataAlbum,
+)
 
 @OptIn(ExperimentalForeignApi::class)
 private fun placeOne(
@@ -310,6 +455,20 @@ private fun readExactly(fd: Int, buffer: ByteArray, count: Int, offset: Long): B
 }
 
 private const val IMPORTED_DIRECTORY = "Imported"
+
+/** How long one video's audio export may take before it is given up. */
+private const val EXPORT_WAIT_SECONDS = 600L
+
+/**
+ * What the picker offers: audio files, and the video containers whose sound an import can keep ([isVideoFileName]).
+ * Not every movie type: one the export cannot read would only be copied into the library's folder as it is.
+ */
+private val PICKED_CONTENT_TYPES: List<UTType> = listOfNotNull(
+    UTTypeAudio,
+    UTTypeMPEG4Movie,
+    UTTypeQuickTimeMovie,
+    UTType.typeWithFilenameExtension("m4v"),
+)
 
 /** Suffix of the in-flight copy: no audio extension matches it, so the scanner ignores it. */
 private const val PARTIAL_SUFFIX = ".partial"

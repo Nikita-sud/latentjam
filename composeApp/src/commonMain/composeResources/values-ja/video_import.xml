@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">動画から音声を読み込む</string>
+    <string name="video_audio_import_body">動画ファイルを1つ選びます。LatentJam がその音声を曲として保存します。動画そのものは変更されません。</string>
+    <string name="video_audio_import_working">音声を保存中… タップするとキャンセルします。</string>
+    <string name="video_audio_import_done">動画の音声がライブラリの曲になりました。</string>
+    <string name="video_audio_import_no_audio">この動画には音声がありません。</string>
+    <string name="video_audio_import_unsupported">この動画の音声は、曲として保存できない形式です。</string>
+    <string name="video_audio_import_failed">このファイルから音声を取り出せませんでした。</string>
+</resources>

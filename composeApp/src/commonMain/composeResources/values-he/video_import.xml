@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">ייבוא שמע מסרטון</string>
+    <string name="video_audio_import_body">בחירת קובץ וידאו אחד. LatentJam שומר את השמע שלו כשיר. הסרטון עצמו לא משתנה.</string>
+    <string name="video_audio_import_working">השמע נשמר… אפשר להקיש כדי לבטל.</string>
+    <string name="video_audio_import_done">השמע של הסרטון הוא עכשיו שיר בספרייה.</string>
+    <string name="video_audio_import_no_audio">בסרטון הזה אין שמע.</string>
+    <string name="video_audio_import_unsupported">השמע של הסרטון הזה בפורמט שאי אפשר לשמור כשיר.</string>
+    <string name="video_audio_import_failed">לא ניתן לקחת את השמע מהקובץ הזה.</string>
+</resources>

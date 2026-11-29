@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_audio_import">Importă sunetul dintr-un video</string>
+    <string name="video_audio_import_body">Alege un fișier video. LatentJam îi salvează sunetul ca piesă. Fișierul video nu este modificat.</string>
+    <string name="video_audio_import_working">Se salvează sunetul… Atinge pentru a anula.</string>
+    <string name="video_audio_import_done">Sunetul din video este acum o piesă în biblioteca ta.</string>
+    <string name="video_audio_import_no_audio">Acest video nu are sunet.</string>
+    <string name="video_audio_import_unsupported">Sunetul acestui video este într-un format care nu poate fi salvat ca piesă.</string>
+    <string name="video_audio_import_failed">Sunetul nu a putut fi luat din acest fișier.</string>
+</resources>

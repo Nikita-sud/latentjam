@@ -520,6 +520,7 @@ internal fun SettingsScreen(
     }
 
     PlatformBackHandler(enabled = active, onBack = ::goBack)
+    VideoAudioImportReports(snackbarHostState, onImported = onLibraryChanged)
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).browseCloud(accent)) {
         Scaffold(
@@ -1465,6 +1466,7 @@ private fun LibrarySettings(
                         onClick = onImportAudio,
                     )
                 }
+                VideoAudioImportRow(enabled = !loading)
                 SettingsRow(
                     title = stringResource(Res.string.settings_sources),
                     subtitle = stringResource(Res.string.settings_sources_body),
