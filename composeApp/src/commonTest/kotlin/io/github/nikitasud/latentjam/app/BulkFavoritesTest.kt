@@ -237,6 +237,32 @@ internal class BulkFavoritesTest {
         assertNull(playlist.followingFavorites(listOf(b)))
         assertNull(recentlyPlayed.followingFavorites(listOf(b)))
     }
+
+    @Test
+    fun anOpenPlaylistPageFollowsSupersededOrUpdatedMembership() {
+        val stored = io.github.nikitasud.latentjam.library.Playlist(
+            id = "p1",
+            name = "Gym",
+            trackIds = listOf(b.id.value, c.id.value),
+        )
+        // Open page was temporarily emptied when copy `a` was hidden during duplicate merge before `b` & `c` superseded it.
+        val openEmpty = CollectionSelection(
+            title = "Gym",
+            subtitle = "0 tracks",
+            artworkUri = null,
+            tracks = emptyList(),
+            playlistId = "p1",
+        )
+        val followed = openEmpty.followingPlaylist(
+            playlist = stored,
+            resolved = listOf(b, c),
+            customArtworkUri = null,
+        )
+        assertEquals(listOf(b, c), followed?.tracks)
+        assertEquals("art:b", followed?.artworkUri)
+        // Once synchronized, an unchanged check returns null so scroll/reorder state stays undisturbed.
+        assertNull(followed?.followingPlaylist(stored, listOf(b, c), customArtworkUri = null))
+    }
     /** A library that knows where each track's file is, as Android's media index does. */
     private class PathLibrary(private val all: List<TrackDescriptor>, private val paths: Map<TrackId, String>) : MusicLibrary {
         override suspend fun tracks(): List<TrackDescriptor> = all

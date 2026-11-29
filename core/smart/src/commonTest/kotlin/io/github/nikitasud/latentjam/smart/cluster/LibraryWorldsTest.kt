@@ -969,6 +969,31 @@ class LibraryWorldsTest {
             setOf("Rock • Hard Rock", "Rock • Russian Rock"),
             worlds.map { it.name }.toSet(),
         )
-        assertTrue(worlds.all { w -> w.tracks.all(w::supportsName) })
+        assertTrue(worlds.all { w -> w.supportsName(w.representative) })
+        val hardWorld = worlds.first { it.name == "Rock • Hard Rock" }
+        assertTrue(hardWorld.supportsName(TrackDescriptor(TrackId("hr"), genre = "Hard Rock")))
+        assertTrue(!hardWorld.supportsName(TrackDescriptor(TrackId("pr"), genre = "Pop Rock")))
+    }
+
+    @Test
+    fun `disambiguated worlds promote a qualifier-supporting representative and reset orphaned suffixes after playlist rename`() {
+        val library = corpus {
+            // Central track is plain "Rock" so promoting a "Punk Rock" representative must reorder index 0.
+            add("plain0", angle = 0.2, spread = 0.0, genre = "Rock", artist = "BandA")
+            repeat(3) { add("plainA$it", angle = 0.2, spread = 0.02, genre = "Rock", artist = "BandA") }
+            repeat(5) { add("punk$it", angle = 0.2, spread = 0.02, genre = "Punk Rock", artist = "BandA") }
+
+            repeat(9) { add("gym$it", angle = 3.2, spread = 0.01, genre = "Rock", artist = "BandB") }
+        }
+
+        val discovered = library.discover(k = 2)
+        val punkWorld = discovered.first { it.name == "Rock • Punk Rock" }
+        assertEquals("Punk Rock", punkWorld.representative.genre)
+        assertTrue(punkWorld.supportsName(punkWorld.representative))
+
+        // Renaming the sibling "Rock" cluster after a playlist removes the collision, so the orphaned suffix resets.
+        val gymIds = (0 until 9).mapTo(HashSet()) { TrackId("gym$it") }
+        val afterGroups = LibraryWorlds.namedAfterGroups(discovered, listOf("Gym" to gymIds))
+        assertEquals(setOf("Gym", "Rock"), afterGroups.map { it.name }.toSet())
     }
 }

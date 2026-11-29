@@ -165,10 +165,9 @@ private class ContentPickedVideo(private val context: Context, private val uri: 
         try {
             val track = muxer.addTrack(format)
             muxer.start()
-            val largestSample = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-                format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
-            } else {
-                0
+            val largestSample = format.integerOrNull(MediaFormat.KEY_MAX_INPUT_SIZE) ?: 0
+            if (largestSample > MAX_SAMPLE_BUFFER_BYTES) {
+                throw IOException("declared sample size ($largestSample) exceeds limit")
             }
             val buffer = ByteBuffer.allocateDirect(maxOf(largestSample, SAMPLE_BUFFER_BYTES))
             val info = MediaCodec.BufferInfo()
@@ -331,5 +330,6 @@ private const val IMPORTED_RELATIVE_PATH = "Music/$IMPORTED_FOLDER/"
 
 /** An AAC frame is a few kilobytes at most; this is room to spare when the container declares no size. */
 private const val SAMPLE_BUFFER_BYTES = 256 * 1024
+private const val MAX_SAMPLE_BUFFER_BYTES = 16 * 1024 * 1024
 private const val INDEX_WAIT_SECONDS = 30L
 private const val CONTAINER_HEAD_BYTES = 12

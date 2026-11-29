@@ -90,6 +90,17 @@ class VideoAudioImportRunTest {
     }
 
     @Test
+    fun `an import that exhausts memory fails cleanly without escaping the run scope`() = runTest {
+        val run = VideoAudioImportRun(backgroundScope)
+
+        assertTrue(run.start { throw OutOfMemoryError("oversized sample buffer") })
+        runCurrent()
+
+        assertFalse(run.busy.value)
+        assertEquals(VideoAudioImportOutcome.FAILED, run.finished.value)
+    }
+
+    @Test
     fun `a track published as the listener cancelled is an imported one`() = runTest {
         val worker = Executors.newSingleThreadExecutor { Thread(it, "import-worker") }.asCoroutineDispatcher()
         try {

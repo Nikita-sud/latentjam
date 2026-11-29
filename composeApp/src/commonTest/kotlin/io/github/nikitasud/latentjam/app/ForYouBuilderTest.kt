@@ -1234,4 +1234,23 @@ class ForYouBuilderTest {
             .cards.map { it.track.id.value }
         assertTrue(neverIds.any { it.startsWith("inWorld") }, "expected taste-matched unheard picks: $neverIds")
     }
+
+    @Test
+    fun `never played rotation window caps a prolific loved-world artist so eight cards survive`() {
+        val anchor = track("anchor", artist = "LovedAnchor", added = now - 400 * day)
+        // 30 unheard tracks by ONE artist in the highest-affinity world must not consume all 24 window slots.
+        val prolificInWorld = (1..30).map { track("prolific$it", artist = "OneArtist", added = now - 300 * day) }
+        val diverseUnheard = (1..12).map { track("diverse$it", artist = "OtherArtist$it", added = now - (100 + it) * day) }
+        val page = ForYouBuilder.build(
+            library = listOf(anchor) + prolificInWorld + diverseUnheard,
+            stats = mapOf(anchor.id to stats(plays = 20, completions = 20, skips = 0, last = now - 200 * day)),
+            recentEvents = emptyList(),
+            nowMs = now,
+            worlds = listOf(LibraryWorld("Loved", listOf(anchor) + prolificInWorld)),
+            localDayOf = { 0L },
+        )
+        val neverCards = page.sections.first { it.kind == ForYouSectionKind.NEVER_PLAYED }.cards
+        assertEquals(ForYouBuilder.ROW_LIMIT, neverCards.size, "prolific artist must not starve Never played below 8 cards")
+        assertTrue(neverCards.count { it.track.artist == "OneArtist" } <= ForYouBuilder.MAX_PER_ARTIST)
+    }
 }

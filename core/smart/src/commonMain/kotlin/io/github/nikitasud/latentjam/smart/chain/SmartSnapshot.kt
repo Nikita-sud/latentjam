@@ -317,7 +317,11 @@ internal class SmartSnapshot private constructor(
                 descriptorDim = descriptorDim,
                 rawText = rawText,
                 semanticText = semanticText,
-                lyricMoodProfiles = LyricMoodHead.computeLibraryZProfiles(usable.map { it.lyricMood }),
+                lyricMoodProfiles = if (usable.any { it.lyricMood != null }) {
+                    LyricMoodHead.computeLibraryZProfiles(usable.map { it.lyricMood })
+                } else {
+                    null
+                },
             )
         }
 

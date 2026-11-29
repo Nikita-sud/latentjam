@@ -184,6 +184,42 @@ internal class DefaultSimilarityEngine(
         null
     }
     private val semTextVectorIdentities = IdentityDigests()
+    private var semTextCoverageCache: SemTextCoverage? = null
+    private var snapshotEngineB: Boolean = false
+
+    /**
+     * How far [semTextIndex] covers the tracks the engine knows at [indexRevision]: [expected] shown tracks have a
+     * non-blank artist-free string, [current] of them hold the row of that exact string, and [leftOver] blank tracks
+     * still hold a stale row. Engine B activates all three of its changes together only once [complete] holds.
+     */
+    private class SemTextCoverage(val revision: Long, val expected: Int, val current: Int, val leftOver: Int) {
+        val complete: Boolean get() = expected > 0 && current == expected && leftOver == 0
+    }
+
+    private fun semTextCoverageLocked(): SemTextCoverage {
+        semTextCoverageCache?.takeIf { it.revision == indexRevision }?.let { return it }
+        val target = semTextIndex
+        var expected = 0
+        var current = 0
+        var leftOver = 0
+        for (track in knownTracks.values()) {
+            if (track.id in notShownIds) continue
+            val text = track.semanticTextString()
+            val held = target != null && track.id in target
+            if (text.isBlank()) {
+                if (held) leftOver++
+            } else {
+                expected++
+                if (held && semTextVectorIdentities.matches(track.id, track.semanticTextVectorIdentity())) {
+                    current++
+                }
+            }
+        }
+        return SemTextCoverage(indexRevision, expected, current, leftOver).also { semTextCoverageCache = it }
+    }
+
+    private fun engineBReadyLocked(): Boolean =
+        config.engineB && (semanticText != null || (semTextIndex != null && semTextCoverageLocked().complete))
     /**
      * In-memory mutations remain dirty until the corresponding snapshot save returns normally.
      * This matters after an I/O failure: the next operation may find every vector already present,
@@ -304,8 +340,10 @@ internal class DefaultSimilarityEngine(
             if (semTextIndex != null && semTextIndex.size == 0) {
                 val restored = try {
                     semTextStore?.loadRows(SEM_TEXT_INDEX_VERSION) { id, vector, identity ->
-                        runCatching { semTextIndex.adopt(id, vector) }
-                            .onSuccess { identity?.let { semTextVectorIdentities.putPersisted(id, it) } }
+                        if (identity != null) {
+                            runCatching { semTextIndex.adopt(id, vector) }
+                                .onSuccess { semTextVectorIdentities.putPersisted(id, identity) }
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     semTextIndex.clear()
@@ -318,6 +356,10 @@ internal class DefaultSimilarityEngine(
                 if (restored == null) {
                     semTextIndex.clear()
                     semTextVectorIdentities.clear()
+                }
+                if (semTextIndex.size > 0) {
+                    indexRevision++
+                    snapshotCache = null
                 }
             }
             mutableState.value = EngineState.Ready(indexedCount = shownVectors())
@@ -489,6 +531,7 @@ internal class DefaultSimilarityEngine(
             // so a library already embedded before text encoding existed still gets its vectors.
             for (track in tracks) {
                 indexTextVector(track)
+                indexSemanticTextVector(track)
                 yield()
             }
             // Persist dirty work even when this invocation added nothing. A previous save may have
@@ -497,6 +540,7 @@ internal class DefaultSimilarityEngine(
             if (persistAfterBatch) {
                 persistAudioIndex()
                 persistTextIndex()
+                persistSemTextIndex()
             }
             mutableState.value = EngineState.Ready(indexedCount = shownVectors())
             IndexReport(
@@ -648,11 +692,12 @@ internal class DefaultSimilarityEngine(
                 } else {
                     emptyList()
                 }
-                val changedLyricIds = library.mapNotNull { track ->
-                    val expected = track.lyricMoodIdentity()
-                    track.id.takeIf { id ->
-                        val prev = lyricMoodIdentities[id]
-                        prev != null && prev != expected
+                val changedLyricIds = if (lyricMoodIdentities.isEmpty()) {
+                    emptyList()
+                } else {
+                    library.mapNotNull { track ->
+                        val prev = lyricMoodIdentities[track.id] ?: return@mapNotNull null
+                        track.id.takeIf { prev != track.lyricMoodIdentity() }
                     }
                 }
                 if (staleLyricIds.isNotEmpty() || changedLyricIds.isNotEmpty()) {
@@ -667,7 +712,11 @@ internal class DefaultSimilarityEngine(
                         snapshotCache = null
                     }
                 }
-                if (pruneMissing) knownTracks.retainAll(liveIds::contains)
+                if (pruneMissing) {
+                    val beforeKnown = knownTracks.size
+                    knownTracks.retainAll(liveIds::contains)
+                    if (knownTracks.size != beforeKnown) semTextCoverageCache = null
+                }
 
                 if (
                     staleAudio.isNotEmpty() || changedAudio.isNotEmpty() ||
@@ -694,6 +743,7 @@ internal class DefaultSimilarityEngine(
                 // already-mutated in-memory indexes appear to have their previous revision.
                 persistAudioIndex()
                 persistTextIndex()
+                persistSemTextIndex()
                 if (energiesMoved && !audioIndexDirty) {
                     energiesMoved = false
                     persistEnergies()
@@ -972,16 +1022,18 @@ internal class DefaultSimilarityEngine(
             lyricMoodDirty = false
             return
         }
-        val snapshot = StoredIndexSnapshot(
-            entries = lyricMoods.mapValues { (_, v) -> v.copyOf() },
-            identities = lyricMoodIdentities.filterKeys { it in lyricMoods },
-            failedIdentities = lyricMoodIdentities.filterKeys { it !in lyricMoods },
-        )
+        val snapshot = currentLyricMoodSnapshot()
         persistForPlayback("lyric-mood") {
             target.saveSnapshot(LYRIC_MOOD_VERSION, snapshot)
             lyricMoodDirty = false
         }
     }
+
+    private fun currentLyricMoodSnapshot(): StoredIndexSnapshot = StoredIndexSnapshot(
+        entries = lyricMoods.mapValues { (_, v) -> v.copyOf() },
+        identities = lyricMoodIdentities.filterKeys { it in lyricMoods },
+        failedIdentities = lyricMoodIdentities.filterKeys { it !in lyricMoods },
+    )
 
     override suspend fun audioNeighbours(trackId: TrackId, k: Int): List<ScoredTrack> = withContext(dispatcher) {
         mutex.withLock {
@@ -1409,6 +1461,7 @@ internal class DefaultSimilarityEngine(
             } ?: return@withLock metadataFallback(
                 seed, library, length, history, companionGroups,
             )
+            val activeEngineB = snapshotEngineB
             val eligibleRows = BooleanArray(snapshot.size) { row ->
                 snapshot.tracks[row].id in eligibleIds
             }
@@ -1443,12 +1496,12 @@ internal class DefaultSimilarityEngine(
                     queueClasses = config.queueClassPenalty.takeIf { it > 0f }?.let(::QueueClasses),
                     theme = config.themeWeights?.let {
                         val base = ThemePool(it.toFloatArray(), config.themeSlots, config.themeBonus)
-                        if (config.engineB) base.withoutEnergyGap() else base
+                        if (activeEngineB) base.withoutEnergyGap() else base
                     },
                     themeDump = SmartTraceHook.themeSink?.let { sink -> { reference: Int, features: FloatArray -> sink(SmartTraceHook.themeLine(snapshot, reference, features)) } },
                     companionPoints = Rerank.COMPANION_POINTS,
                     personal = personal?.let { PersonalTerm(snapshot, it) },
-                    engineB = config.engineB,
+                    engineB = activeEngineB,
                     textPoolChannel = config.textPoolChannel,
                     sessionSteering = config.sessionSteering,
                     moodClashWeight = config.moodClashWeight,
@@ -1625,6 +1678,11 @@ internal class DefaultSimilarityEngine(
                 val audioSnapshot = currentAudioSnapshot()
                 val metadataSnapshot = currentTextSnapshot()
                 val semMetadataSnapshot = currentSemTextSnapshot()
+                val lyricMoodSnapshot = if (lyricMoodStore != null && (lyricMoods.isNotEmpty() || lyricMoodIdentities.isNotEmpty())) {
+                    currentLyricMoodSnapshot()
+                } else {
+                    null
+                }
                 val failures = mutableListOf<Throwable>()
 
                 // Both deletions are attempted even if the first fails. Memory stays live until
@@ -1670,6 +1728,14 @@ internal class DefaultSimilarityEngine(
                             semTextIndexDirty = false
                         }.onFailure { collectClearFailure(failures, it) }
                     }
+                    if (lyricMoodStore != null && lyricMoodSnapshot != null) {
+                        lyricMoodDirty = true
+                        runCatching {
+                            lyricMoodStore.saveSnapshot(LYRIC_MOOD_VERSION, lyricMoodSnapshot)
+                        }.onSuccess {
+                            lyricMoodDirty = false
+                        }.onFailure { collectClearFailure(failures, it) }
+                    }
                     throwAnalysisClearFailure(failures)
                 }
 
@@ -1702,6 +1768,8 @@ internal class DefaultSimilarityEngine(
                 lyricMoods.clear()
                 lyricMoodIdentities.clear()
                 lyricMoodDirty = false
+                semTextCoverageCache = null
+                snapshotEngineB = false
                 mixCoverageCache = null
                 snapshotCache = null
                 indexRevision++
@@ -1744,6 +1812,8 @@ internal class DefaultSimilarityEngine(
                 lyricMoods.clear()
                 lyricMoodIdentities.clear()
                 lyricMoodDirty = false
+                semTextCoverageCache = null
+                snapshotEngineB = false
                 mixCoverageCache = null
                 snapshotCache = null
                 indexRevision++
@@ -1971,9 +2041,11 @@ internal class DefaultSimilarityEngine(
         val canonical = knownTracks::canonicalId
         (index as? InMemoryVectorIndex)?.shareIds(canonical)
         (textIndex as? InMemoryVectorIndex)?.shareIds(canonical)
+        (semTextIndex as? InMemoryVectorIndex)?.shareIds(canonical)
         audioVectorIdentities.shareIds(canonical)
         audioFailureIdentities.shareIds(canonical)
         textVectorIdentities.shareIds(canonical)
+        semTextVectorIdentities.shareIds(canonical)
     }
 
     private fun rememberTracks(tracks: List<TrackDescriptor>) {
@@ -2325,6 +2397,8 @@ internal class DefaultSimilarityEngine(
         if (failure is CancellationException) {
             audioIndexDirty = true
             textIndexDirty = true
+            semTextIndexDirty = true
+            if (lyricMoods.isNotEmpty() || lyricMoodIdentities.isNotEmpty()) lyricMoodDirty = true
             throw failure
         }
         failures += failure
@@ -2343,18 +2417,27 @@ internal class DefaultSimilarityEngine(
     internal suspend fun smartSnapshot(history: List<SmartHistoryEvent>): SmartSnapshot? =
         withContext(dispatcher) { mutex.withLock { snapshotFor(history) } }
 
+    /** Records which engine the snapshot a plan is about to read was built for; a change ends the saved walks. */
+    private fun noteSnapshotEngine(engineB: Boolean) {
+        if (engineB != snapshotEngineB) walks.clear()
+        snapshotEngineB = engineB
+    }
+
     private suspend fun snapshotFor(history: List<SmartHistoryEvent>): SmartSnapshot? {
-        snapshotCache?.takeIf { it.revision == indexRevision && it.semanticCount == semanticCache.size }
-            ?.let { cache ->
-                // A pass that failed left a stand-in: try again, at most every HUB_RETRY_AFTER.
-                val key = cache.hubKey
-                if (!cache.hubExact && key != null && hubJob?.isActive != true &&
-                    hubFailedAt.let { it == null || it.elapsedNow() >= HUB_RETRY_AFTER }
-                ) {
-                    startHub(cache.snapshot.centeredAudio, cache.snapshot.tracks.map { it.id }, key)
-                }
-                return cache.snapshot
+        val wantEngineB = engineBReadyLocked()
+        snapshotCache?.takeIf {
+            it.revision == indexRevision && it.semanticCount == semanticCache.size && it.wantEngineB == wantEngineB
+        }?.let { cache ->
+            // A pass that failed left a stand-in: try again, at most every HUB_RETRY_AFTER.
+            val key = cache.hubKey
+            if (!cache.hubExact && key != null && hubJob?.isActive != true &&
+                hubFailedAt.let { it == null || it.elapsedNow() >= HUB_RETRY_AFTER }
+            ) {
+                startHub(cache.snapshot.centeredAudio, cache.snapshot.tracks.map { it.id }, key)
             }
+            noteSnapshotEngine(cache.engineB)
+            return cache.snapshot
+        }
         // A stale snapshot goes before its replacement is built: holding both would double the peak.
         snapshotCache = null
         // The artist adapter loads on its first descriptor, and a load that runs out of memory leaves
@@ -2369,7 +2452,11 @@ internal class DefaultSimilarityEngine(
         // Rows read in place (storedRow): on Android they stay in the index's mapped file, off the Java heap.
         albumArtistGuess = null
         val rows = knownTracks.values().mapNotNull { track ->
-            track.toSmartTrack(audio = index.storedRow(track.id) ?: return@mapNotNull null, text = textIndex?.storedRow(track.id))
+            track.toSmartTrack(
+                audio = index.storedRow(track.id) ?: return@mapNotNull null,
+                text = textIndex?.storedRow(track.id),
+                useEngineB = wantEngineB,
+            )
         }.toMutableList()
         albumArtistGuess = null
         val knownIds = rows.mapTo(HashSet()) { it.id }
@@ -2380,12 +2467,17 @@ internal class DefaultSimilarityEngine(
                 id = id,
                 audioRow = index.storedRow(id) ?: continue,
                 textRow = textIndex?.storedRow(id),
+                semTextRow = if (wantEngineB) {
+                    semanticText?.get(id)?.let(::ArrayVectorRow) ?: semTextIndex?.storedRow(id)
+                } else {
+                    null
+                },
                 meta = TrackMeta(null, null, null, null, null),
             )
         }
         // A descriptor depends on the artist credits, the foreign-entity script guard, and (for the adapter
-        // fallback when the artist is absent from the pack) the text vector, so tracks sharing these share
-        // the decoded vector without re-reading the pack.
+        // fallback when the artist is absent from the pack or guarded against a foreign-script homonym) the text
+        // vector, so tracks sharing these share the decoded vector without re-reading the pack.
         var hub: HubAnswer? = null
         val snapshot = SmartSnapshot.build(
             withEnergy(rows),
@@ -2393,14 +2485,16 @@ internal class DefaultSimilarityEngine(
             scratchRows,
             descriptorKeyOf = { row ->
                 knownTracks[row.id]?.let { track ->
-                    val foreign = track.isForeignPackEntity()
-                    DescriptorKey(track.artist, track.artists.firstOrNull(), foreign, if (foreign) null else row.textRow)
+                    DescriptorKey(track.artist, track.artists.firstOrNull(), track.isForeignPackEntity(), row.textRow)
                 }
             },
             descriptorOf = { row ->
                 knownTracks[row.id]?.let { track ->
-                    if (track.isForeignPackEntity()) null
-                    else artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), row.text)
+                    if (track.isForeignPackEntity()) {
+                        artistKnowledge?.adapterDescriptor(row.text)
+                    } else {
+                        artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), row.text)
+                    }
                 }
             },
             hubPenaltyOf = if (config.backgroundHub) { ids -> hubPenaltyFor(ids).let { (answer, penalty) -> hub = answer; penalty } } else null,
@@ -2410,7 +2504,17 @@ internal class DefaultSimilarityEngine(
         if (built != null && built.exact && hubCache?.key != built.key) {
             hubCache = HubCache(built.key, snapshot.tracks.map { it.id }, snapshot.hubPenalty)
         }
-        snapshotCache = SnapshotCache(indexRevision, semanticCache.size, snapshot, built?.key, built?.exact ?: true)
+        val activeEngineB = wantEngineB && (semanticText != null || snapshot.semanticText != null)
+        snapshotCache = SnapshotCache(
+            indexRevision,
+            semanticCache.size,
+            snapshot,
+            built?.key,
+            built?.exact ?: true,
+            wantEngineB = wantEngineB,
+            engineB = activeEngineB,
+        )
+        noteSnapshotEngine(activeEngineB)
         if (built != null && !built.exact) {
             startHub(snapshot.centeredAudio, snapshot.tracks.map { it.id }, built.key)
         } else if (built != null && hubJobKey != built.key) {
@@ -2617,12 +2721,13 @@ internal class DefaultSimilarityEngine(
     private fun TrackDescriptor.toSmartTrack(
         audio: StoredVectorRow,
         text: StoredVectorRow?,
+        useEngineB: Boolean,
         keys: List<String>? = if (config.artistSets) artistSetOf(this) else null,
     ): SmartTrack = SmartTrack(
         id = id,
         audioRow = audio,
         textRow = text,
-        semTextRow = if (config.engineB) {
+        semTextRow = if (useEngineB) {
             semanticText?.get(id)?.let(::ArrayVectorRow) ?: semTextIndex?.storedRow(id)
         } else {
             null
@@ -2833,6 +2938,8 @@ internal class DefaultSimilarityEngine(
         /** [SmartEngineConfig.backgroundHub]: the rows its hub penalty is for, and whether it is the exact one yet. */
         val hubKey: HubKey? = null,
         val hubExact: Boolean = true,
+        val wantEngineB: Boolean = false,
+        val engineB: Boolean = false,
     )
 
     /** Keep the small coverage identity, never the one-shot matrix consumed by clustering. */

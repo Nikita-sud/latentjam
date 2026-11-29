@@ -365,7 +365,14 @@ internal fun resolveIndexDirectory(caches: String, support: String): String {
 internal fun isIndexStoreFile(name: String): Boolean =
     name.endsWith(".bin") && INDEX_STORE_PREFIXES.any { name == "$it.bin" || name.startsWith("$it.") }
 
-private val INDEX_STORE_PREFIXES = listOf("smart_index", "smart_text_index", "map_layout", "smart_imputation", "smart_energy")
+private val INDEX_STORE_PREFIXES = listOf(
+    "smart_index",
+    "smart_text_index",
+    "smart_semantic_text",
+    "smart_lyric_mood",
+    "map_layout",
+    "smart_energy",
+)
 private const val INDEX_DIRECTORY_NAME = "smart"
 private const val MOVED_MARKER = ".moved-from-caches"
 private val SKIPPED_OPEN_ERRORS = setOf(platform.posix.ENOENT, platform.posix.EACCES, platform.posix.EISDIR, platform.posix.ELOOP)

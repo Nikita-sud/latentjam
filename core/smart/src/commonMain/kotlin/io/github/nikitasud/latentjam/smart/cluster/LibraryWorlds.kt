@@ -41,26 +41,65 @@ public data class LibraryWorld(
     public val representative: TrackDescriptor get() = tracks.first()
 
     /** Whether [track] can replace the medoid as a fresher cover without contradicting the name. */
-    public fun supportsName(track: TrackDescriptor): Boolean = when (nameSource) {
-        LibraryWorldNameSource.GENRE -> {
-            val sameGenre = Genres.nameFamilies(track.genre)
-                .any { it in Genres.nameFamilies(representative.genre) }
-            val representativeDecade = representative.worldDecade()
-            val nameClaimsDecade = representativeDecade != null && name.endsWith("${representativeDecade}s")
-            sameGenre && (!nameClaimsDecade || track.worldDecade() == representativeDecade)
+    public fun supportsName(track: TrackDescriptor): Boolean {
+        val baseSupported = when (nameSource) {
+            LibraryWorldNameSource.GENRE -> {
+                val sameGenre = Genres.nameFamilies(track.genre)
+                    .any { it in Genres.nameFamilies(representative.genre) }
+                val representativeDecade = representative.worldDecade()
+                val nameClaimsDecade = representativeDecade != null &&
+                    name.endsWith("${representativeDecade}s") &&
+                    disambiguationSuffix() == null
+                sameGenre && (!nameClaimsDecade || track.worldDecade() == representativeDecade)
+            }
+            LibraryWorldNameSource.ARTIST ->
+                track.worldArtistKey() != null && track.worldArtistKey() == representative.worldArtistKey()
+            LibraryWorldNameSource.GENRE_BLEND,
+            LibraryWorldNameSource.MAJOR_FAMILIES,
+            LibraryWorldNameSource.LEADING_STYLE,
+            -> Genres.nameFamilies(track.genre).any { it in blendFamilies }
+            LibraryWorldNameSource.DECADE ->
+                track.worldDecade() != null && track.worldDecade() == representative.worldDecade()
+            LibraryWorldNameSource.SEMANTIC -> true
+            LibraryWorldNameSource.GENERIC -> true
+            LibraryWorldNameSource.PLAYLIST -> true
+            LibraryWorldNameSource.ALBUM -> true
         }
-        LibraryWorldNameSource.ARTIST ->
-            track.worldArtistKey() != null && track.worldArtistKey() == representative.worldArtistKey()
-        LibraryWorldNameSource.GENRE_BLEND,
-        LibraryWorldNameSource.MAJOR_FAMILIES,
-        LibraryWorldNameSource.LEADING_STYLE,
-        -> Genres.nameFamilies(track.genre).any { it in blendFamilies }
-        LibraryWorldNameSource.DECADE ->
-            track.worldDecade() != null && track.worldDecade() == representative.worldDecade()
-        LibraryWorldNameSource.SEMANTIC -> true
-        LibraryWorldNameSource.GENERIC -> true
-        LibraryWorldNameSource.PLAYLIST -> true
-        LibraryWorldNameSource.ALBUM -> true
+        return baseSupported && supportsDisambiguationQualifier(track)
+    }
+
+    /**
+     * Returns the subgenre or artist qualifier appended by [LibraryWorlds.disambiguateMusicWorlds],
+     * or `null` when [name] is an undisambiguated base title (including decade-filtered genres,
+     * `• Mix` titles, playlists, albums, or literal raw genre strings containing ` • `).
+     */
+    internal fun disambiguationSuffix(): String? {
+        if (nameSource == LibraryWorldNameSource.GENERIC ||
+            nameSource == LibraryWorldNameSource.PLAYLIST ||
+            nameSource == LibraryWorldNameSource.ALBUM ||
+            !name.contains(" • ")
+        ) return null
+        val suffix = name.substringAfterLast(" • ")
+        if (suffix == "Mix") return null
+        val repDecade = representative.worldDecade()
+        if (nameSource == LibraryWorldNameSource.GENRE && repDecade != null && suffix == "${repDecade}s" &&
+            tracks.all { it.worldDecade() == repDecade }
+        ) return null
+        if (Genres.rawSet(representative.genre).any { it.equals(name, ignoreCase = true) }) return null
+        return suffix
+    }
+
+    private fun supportsDisambiguationQualifier(track: TrackDescriptor): Boolean {
+        val suffix = disambiguationSuffix() ?: return true
+        val suffixLower = suffix.lowercase()
+        return when {
+            suffixLower in Genres.rawSet(representative.genre) ->
+                suffixLower in Genres.rawSet(track.genre)
+            representative.worldArtistKey() != null &&
+                representative.artist?.trim()?.equals(suffix, ignoreCase = true) == true ->
+                track.worldArtistKey() == representative.worldArtistKey()
+            else -> true
+        }
     }
 }
 
@@ -829,41 +868,63 @@ public object LibraryWorlds {
         worlds: List<LibraryWorld>,
         minSize: Int,
     ): List<LibraryWorld> {
-        val counts = worlds
+        val baseWorlds = worlds.map { world ->
+            val suffix = world.disambiguationSuffix()
+            if (suffix != null) world.copy(name = world.name.removeSuffix(" • $suffix")) else world
+        }
+        val counts = baseWorlds
             .filter { it.nameSource != LibraryWorldNameSource.GENERIC }
             .groupingBy { it.name.lowercase() }
             .eachCount()
-        if (counts.values.none { it > 1 }) return worlds
+        if (counts.values.none { it > 1 }) return baseWorlds
 
-        val usedNames = worlds.mapTo(HashSet()) { it.name.lowercase() }
-        val result = worlds.toMutableList()
+        val usedNames = baseWorlds.mapTo(HashSet()) { it.name.lowercase() }
+        val result = baseWorlds.toMutableList()
         // Disambiguate largest first so strongest subclusters claim their primary sub-tags first,
         // qualifying every colliding cluster that has a distinct supported subgenre or artist.
-        val order = worlds.indices
+        val order = baseWorlds.indices
             .filter { i ->
-                val world = worlds[i]
+                val world = baseWorlds[i]
                 world.nameSource != LibraryWorldNameSource.GENERIC &&
                     world.nameSource != LibraryWorldNameSource.PLAYLIST &&
                     world.nameSource != LibraryWorldNameSource.ALBUM &&
                     counts.getValue(world.name.lowercase()) > 1 &&
                     !world.name.contains(" • ")
             }
-            .sortedWith(compareByDescending<Int> { worlds[it].tracks.size }.thenBy { it })
+            .sortedWith(compareByDescending<Int> { baseWorlds[it].tracks.size }.thenBy { it })
 
         for (index in order) {
             val world = result[index]
             val qualifiers = disambiguationQualifiers(world, minSize)
             val chosen = qualifiers.firstOrNull { qualifier ->
-                "${world.name} • $qualifier".lowercase() !in usedNames
+                "${world.name} • ${qualifier.display}".lowercase() !in usedNames
             } ?: continue
-            val updated = "${world.name} • $chosen"
+            val updated = "${world.name} • ${chosen.display}"
             usedNames += updated.lowercase()
-            result[index] = world.copy(name = updated)
+            val representative = world.tracks.firstOrNull { chosen.matches(it) }
+            val reorderedTracks = if (representative != null && representative.id != world.representative.id) {
+                listOf(representative) + world.tracks.filter { it.id != representative.id }
+            } else {
+                world.tracks
+            }
+            result[index] = world.copy(name = updated, tracks = reorderedTracks)
         }
         return result
     }
 
-    private fun disambiguationQualifiers(world: LibraryWorld, minSize: Int): List<String> {
+    private data class DisambiguationQualifier(
+        val display: String,
+        val rawGenreLower: String? = null,
+        val artistKey: String? = null,
+    ) {
+        fun matches(track: TrackDescriptor): Boolean = when {
+            rawGenreLower != null -> rawGenreLower in Genres.rawSet(track.genre)
+            artistKey != null -> track.worldArtistKey() == artistKey
+            else -> false
+        }
+    }
+
+    private fun disambiguationQualifiers(world: LibraryWorld, minSize: Int): List<DisambiguationQualifier> {
         val floor = maxOf(minSize, world.tracks.size / 5)
         val baseLower = world.name.lowercase()
         val rawGenreCounts = LinkedHashMap<String, Pair<String, Int>>()
@@ -882,14 +943,14 @@ public object LibraryWorlds {
                 artistCounts[artistKey] = (existing?.first ?: displayArtist) to ((existing?.second ?: 0) + 1)
             }
         }
-        val genreCandidates = rawGenreCounts.values
-            .filter { it.second >= floor }
-            .sortedByDescending { it.second }
-            .map { it.first }
-        val artistCandidates = artistCounts.values
-            .filter { it.second >= minSize }
-            .sortedByDescending { it.second }
-            .map { it.first }
+        val genreCandidates = rawGenreCounts.entries
+            .filter { it.value.second >= floor }
+            .sortedByDescending { it.value.second }
+            .map { (lower, pair) -> DisambiguationQualifier(display = pair.first, rawGenreLower = lower) }
+        val artistCandidates = artistCounts.entries
+            .filter { it.value.second >= minSize }
+            .sortedByDescending { it.value.second }
+            .map { (key, pair) -> DisambiguationQualifier(display = pair.first, artistKey = key) }
         return genreCandidates + artistCandidates
     }
 

@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.app
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import io.github.nikitasud.latentjam.smart.Genres
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorld
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldNameSource
@@ -37,19 +38,21 @@ internal fun buildMapMacroLabels(
     if (regions.size < 2 || centroids.isEmpty()) return emptyList()
     val centerOf = centroids.toMap()
 
-    data class Leaf(val region: Int, val center: Offset, val tracks: Int, val family: String)
+    data class Leaf(val region: Int, val center: Offset, val tracks: Int, val familyKey: String, val display: String)
 
     val byFamily = LinkedHashMap<String, MutableList<Leaf>>()
     regions.forEachIndexed { region, world ->
         val center = centerOf[region] ?: return@forEachIndexed
         val family = macroFamilyTitle(world) ?: return@forEachIndexed
-        byFamily.getOrPut(family) { mutableListOf() } += Leaf(region, center, world.tracks.size, family)
+        val key = family.lowercase()
+        byFamily.getOrPut(key) { mutableListOf() } += Leaf(region, center, world.tracks.size, key, family)
     }
 
     val macros = mutableListOf<MapMacroLabel>()
-    for ((family, leaves) in byFamily) {
+    for ((_, leaves) in byFamily) {
         if (leaves.size < 2) continue
         val sorted = leaves.sortedByDescending { it.tracks }
+        val displayFamily = sorted.firstOrNull { it.display != it.familyKey }?.display ?: sorted.first().display
         val assigned = BooleanArray(sorted.size)
         for (seedIdx in sorted.indices) {
             if (assigned[seedIdx]) continue
@@ -78,7 +81,7 @@ internal fun buildMapMacroLabels(
             // Tighter clusters stay merged slightly deeper into zoom before splitting apart.
             val splitZoom = (0.44f / maxSpan.coerceAtLeast(0.14f)).coerceIn(1.65f, 2.65f)
             macros += MapMacroLabel(
-                name = family,
+                name = displayFamily,
                 primaryRegion = group.first().region,
                 childRegions = group.mapTo(LinkedHashSet()) { it.region },
                 center = Offset(weightedX.toFloat(), weightedY.toFloat()),
@@ -110,6 +113,7 @@ internal fun buildMapMacroLabels(
 private fun secondaryMacroLabel(macro: MapMacroLabel, regions: List<LibraryWorld>): String? {
     val base = macro.name.lowercase()
     val familyVotes = LinkedHashMap<String, Int>()
+    val familyDisplay = HashMap<String, String>()
     val rawVotes = LinkedHashMap<String, Pair<String, Int>>()
     for (region in macro.childRegions) {
         val world = regions.getOrNull(region) ?: continue
@@ -119,6 +123,9 @@ private fun secondaryMacroLabel(macro: MapMacroLabel, regions: List<LibraryWorld
                 val family = Genres.normalize(raw)
                 if (family != null && family != base) {
                     familyVotes[family] = (familyVotes[family] ?: 0) + 1
+                    if (Genres.aliasFamily(raw) == null && family !in familyDisplay) {
+                        familyDisplay[family] = raw
+                    }
                 }
                 if (lower != base) {
                     val existing = rawVotes[lower]
@@ -130,7 +137,9 @@ private fun secondaryMacroLabel(macro: MapMacroLabel, regions: List<LibraryWorld
     val topFamily = familyVotes.maxByOrNull { it.value }
         ?.takeIf { it.value >= TrackClustering.MIN_CLUSTER_SIZE }
         ?.key
-        ?.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+        ?.let { key ->
+            familyDisplay[key] ?: key.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+        }
     if (topFamily != null) return topFamily
     return rawVotes.values
         .filter { it.second >= TrackClustering.MIN_CLUSTER_SIZE }
@@ -146,18 +155,82 @@ internal fun standaloneMinZoom(world: LibraryWorld?): Float = when {
     else -> 1f
 }
 
+/**
+ * Builds the zoom-aware [MapLabelAnchor] priority list.
+ *
+ * Unselected multi-pocket families show a single coarse [MapMacroLabel] at overview zoom (`zoom < splitZoom`),
+ * while whichever exact child region is [selectedRegion] always shows its own fine label at `zoom = 1f`
+ * (suppressing its parent macro pill while selected so the highlighted pill matches the accented dots and
+ * the bottom region card, and tapping it never switches selection to `primaryRegion`).
+ */
+internal fun buildMapLabelAnchors(
+    centroids: List<Pair<Int, Offset>>,
+    centroidSizes: Map<Int, IntSize>,
+    macroLabels: List<MapMacroLabel>,
+    macroSizes: List<IntSize>,
+    macroChildLookup: Map<Int, Pair<MapMacroLabel, Int>>,
+    selectedRegion: Int,
+    regions: List<LibraryWorld>,
+    padW: Float,
+    padH: Float,
+): List<MapLabelAnchor> {
+    val anchors = ArrayList<Pair<Int, MapLabelAnchor>>(centroids.size + macroLabels.size)
+    macroLabels.forEachIndexed { index, macro ->
+        if (selectedRegion in macro.childRegions) return@forEachIndexed
+        val size = macroSizes.getOrNull(index) ?: return@forEachIndexed
+        val priority = 1_000_000 - macro.totalTracks
+        anchors += priority to MapLabelAnchor(
+            region = macro.primaryRegion,
+            centre = macro.center,
+            width = size.width + padW,
+            height = size.height + padH,
+            labelId = -1 - index,
+            minZoom = 1f,
+            maxZoom = macro.splitZoom,
+        )
+    }
+    centroids.forEach { (region, centre) ->
+        val size = centroidSizes[region] ?: return@forEach
+        val parent = macroChildLookup[region]?.first
+        val world = regions.getOrNull(region)
+        val minZoom = when {
+            region == selectedRegion -> 1f
+            parent != null -> parent.splitZoom
+            else -> standaloneMinZoom(world)
+        }
+        val trackCount = world?.tracks?.size ?: 0
+        val priority = (if (region == selectedRegion) 0 else 1_000_000) - trackCount
+        anchors += priority to MapLabelAnchor(
+            region = region,
+            centre = centre,
+            width = size.width + padW,
+            height = size.height + padH,
+            labelId = region,
+            minZoom = minZoom,
+            maxZoom = Float.POSITIVE_INFINITY,
+        )
+    }
+    return anchors.sortedBy { it.first }.map { it.second }
+}
+
 private fun macroFamilyTitle(world: LibraryWorld): String? {
     if (world.nameSource == LibraryWorldNameSource.GENERIC || world.semanticTitle != null) return null
     val votes = LinkedHashMap<String, Int>()
+    val displayFor = HashMap<String, String>()
     for (track in world.tracks) {
-        for (family in Genres.nameFamilies(track.genre)) {
+        for (raw in Genres.rawList(track.genre)) {
+            val family = Genres.normalize(raw) ?: continue
             votes[family] = (votes[family] ?: 0) + 1
+            if (Genres.aliasFamily(raw) == null && family !in displayFor) {
+                displayFor[family] = raw
+            }
         }
     }
     val top = votes.maxByOrNull { it.value } ?: return null
     val floor = maxOf(TrackClustering.MIN_CLUSTER_SIZE, (world.tracks.size * 35) / 100)
     if (top.value < floor) return null
-    return top.key.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+    return displayFor[top.key]
+        ?: top.key.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
 }
 
 private fun distance(a: Offset, b: Offset): Float = hypot(a.x - b.x, a.y - b.y)

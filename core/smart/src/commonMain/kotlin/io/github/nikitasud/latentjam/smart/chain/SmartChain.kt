@@ -1595,8 +1595,8 @@ internal class SmartChain(
         val keep = PredictorRuntime.POOL_SIZE
         val anchor = ranking.anchor.firstAvailable(keep, excluded)
         val descriptor = ranking.descriptor.firstAvailable(keep, excluded)
-        val text = ranking.text.firstAvailable(keep, excluded)
         val dim = PredictorRuntime.EMBEDDING_DIM
+        val text = if (state.size >= dim || tuning.textPoolChannel) ranking.text.firstAvailable(keep, excluded) else IntArray(0)
         if (state.size < dim) {
             return PoolChannels(ranking.anchorScores, anchor, anchor, text, descriptor)
         }
@@ -1632,16 +1632,18 @@ internal class SmartChain(
 
         val stateScores = FloatArray(n)
         val textScores = FloatArray(n) { Float.NEGATIVE_INFINITY }
-        val rawText = snapshot.rawText
-        val seedText = if (rawText != null && snapshot.hasText?.get(seedRow) == true) {
-            rawText.row(seedRow)
-        } else {
-            null
-        }
-        if (seedText != null) {
-            for (row in rows) {
-                if (snapshot.hasText?.get(row) == true) {
-                    textScores[row] = rawText!!.dot(row, seedText)
+        if (state.size >= dim || tuning.textPoolChannel) {
+            val rawText = snapshot.rawText
+            val seedText = if (rawText != null && snapshot.hasText?.get(seedRow) == true) {
+                rawText.row(seedRow)
+            } else {
+                null
+            }
+            if (seedText != null) {
+                for (row in rows) {
+                    if (snapshot.hasText?.get(row) == true) {
+                        textScores[row] = rawText!!.dot(row, seedText)
+                    }
                 }
             }
         }

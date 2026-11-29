@@ -461,4 +461,23 @@ internal class LibraryCatalogTest {
         )
         assertEquals(listOf("Crosby, Stills & Nash"), catalog.artists.map { it.name })
     }
+
+    @Test
+    fun coverlessAlbumsInRootFoldersOrOnAnotherVolumeStaySeparateFromACoveredNamesake() {
+        val rootCatalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = null),
+                track("2", title = "b", artist = "ABBA", album = "Greatest Hits", folderPath = null),
+            ),
+        )
+        assertEquals(2, rootCatalog.albums.size, "null root folderPath must not merge unrelated artists' albums")
+
+        val crossVolumeCatalog = LibraryCatalog.build(
+            listOf(
+                track("1", title = "a", artist = "Queen", album = "Greatest Hits", artworkUri = "art://q", folderPath = "Music/Hits").copy(storageVolume = "external_primary"),
+                track("2", title = "b", artist = "ABBA", album = "Greatest Hits", folderPath = "Music/Hits").copy(storageVolume = "abcd-1234"),
+            ),
+        )
+        assertEquals(2, crossVolumeCatalog.albums.size, "same relative folderPath on different storage volumes must stay separate")
+    }
 }

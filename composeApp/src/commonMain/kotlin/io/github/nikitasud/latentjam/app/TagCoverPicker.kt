@@ -69,9 +69,10 @@ internal fun pngWithoutItsNotes(png: ByteArray): ByteArray? {
         val next = at + 12L + length
         if (next > png.size) return null
         val type = png.decodeToString(at + 4, at + 8)
-        // EXIF holds how the camera turned the picture, and a viewer that reads it there showed the cover on its
-        // side once it was gone. The other path turns the pixels first.
-        if (type == "eXIf") return null
+        // EXIF holds camera metadata, GPS, and optional pixel rotation. When the chunk is a valid TIFF header whose
+        // IFD0 has upright orientation (absent or 1), strip `eXIf` like any other note and keep the lossless PNG;
+        // rotated or unparseable EXIF returns null so the bitmap path applies orientation first.
+        if (type == "eXIf" && !exifChunkIsUpright(png, at + 8, (at + 8 + length.toInt()))) return null
         if (type in PNG_PICTURE_CHUNKS) kept += at until next.toInt()
         if (type == "IDAT") picture = true
         if (type == "IEND") ended = true
@@ -87,6 +88,67 @@ internal fun pngWithoutItsNotes(png: ByteArray): ByteArray? {
         to += range.last - range.first + 1
     }
     return out
+}
+
+/**
+ * True when the PNG `eXIf` chunk payload at `[start, end)` is a well-formed TIFF header + IFD0 whose Orientation tag
+ * (`0x0112`) is either absent or `1` (upright). Any rotated/mirrored orientation (`2..8`) or malformed TIFF structure
+ * returns `false` so the caller falls back to full image decoding with EXIF orientation applied.
+ */
+private fun exifChunkIsUpright(bytes: ByteArray, start: Int, end: Int): Boolean {
+    if (start < 0 || end > bytes.size || end - start < 8) return false
+    val hasExifPrefix = end - start >= 14 &&
+        bytes[start] == 'E'.code.toByte() &&
+        bytes[start + 1] == 'x'.code.toByte() &&
+        bytes[start + 2] == 'i'.code.toByte() &&
+        bytes[start + 3] == 'f'.code.toByte() &&
+        bytes[start + 4] == 0.toByte() &&
+        bytes[start + 5] == 0.toByte()
+    val tiff = if (hasExifPrefix) start + 6 else start
+    if (end - tiff < 8) return false
+    val littleEndian = when {
+        bytes[tiff] == 'I'.code.toByte() && bytes[tiff + 1] == 'I'.code.toByte() &&
+            bytes[tiff + 2] == 0x2A.toByte() && bytes[tiff + 3] == 0x00.toByte() -> true
+        bytes[tiff] == 'M'.code.toByte() && bytes[tiff + 1] == 'M'.code.toByte() &&
+            bytes[tiff + 2] == 0x00.toByte() && bytes[tiff + 3] == 0x2A.toByte() -> false
+        else -> return false
+    }
+    fun u16(pos: Int): Int {
+        val b0 = bytes[pos].toInt() and 0xFF
+        val b1 = bytes[pos + 1].toInt() and 0xFF
+        return if (littleEndian) b0 or (b1 shl 8) else (b0 shl 8) or b1
+    }
+    fun u32(pos: Int): Long {
+        val b0 = bytes[pos].toLong() and 0xFF
+        val b1 = bytes[pos + 1].toLong() and 0xFF
+        val b2 = bytes[pos + 2].toLong() and 0xFF
+        val b3 = bytes[pos + 3].toLong() and 0xFF
+        return if (littleEndian) {
+            b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+        } else {
+            (b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3
+        }
+    }
+    val ifdOffset = u32(tiff + 4)
+    if (ifdOffset < 8L || ifdOffset > (end - tiff - 2).toLong()) return false
+    val ifdPos = tiff + ifdOffset.toInt()
+    val entryCount = u16(ifdPos)
+    if (ifdPos.toLong() + 2L + entryCount.toLong() * 12L + 4L > end.toLong()) return false
+    for (i in 0 until entryCount) {
+        val entry = ifdPos + 2 + i * 12
+        val tag = u16(entry)
+        if (tag == 0x0112) {
+            val fieldType = u16(entry + 2)
+            val count = u32(entry + 4)
+            val orientation = when {
+                fieldType == 3 && count == 1L -> u16(entry + 8).toLong()
+                fieldType == 4 && count == 1L -> u32(entry + 8)
+                else -> return false
+            }
+            if (orientation != 1L) return false
+        }
+    }
+    return true
 }
 
 private val TAG_COVER_REFERENCE = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png)")

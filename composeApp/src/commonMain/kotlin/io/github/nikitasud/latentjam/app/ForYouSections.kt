@@ -1019,14 +1019,16 @@ object ForYouBuilder {
         val recentIds = recent.mapTo(HashSet()) { it.id }
         // Then the rest: strangers sitting in loved worlds lead the rotation window ahead of
         // random isolated tracks, preserving recency order inside each tier.
-        val fresh = unheard
-            .filter { it.id !in recentIds }
-            .sortedWith(
-                compareBy<TrackDescriptor> { it.id in cooledDiscoveries }
-                    .thenByDescending { trackAffinity[it.id] ?: 0.0 }
-                    .thenByDescending { it.addedAtMs ?: 0L },
-            )
-            .take(NEVER_PLAYED_WINDOW)
+        val fresh = capPerArtist(
+            tracks = unheard
+                .filter { it.id !in recentIds }
+                .sortedWith(
+                    compareBy<TrackDescriptor> { it.id in cooledDiscoveries }
+                        .thenByDescending { trackAffinity[it.id] ?: 0.0 }
+                        .thenByDescending { it.addedAtMs ?: 0L },
+                ),
+            limit = NEVER_PLAYED_WINDOW,
+        )
         val picked = capPerArtist(
             recent + ForYouRhythm.freshRotationOrder(fresh, cooledDiscoveries, dayIndex),
         )

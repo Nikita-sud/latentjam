@@ -30,8 +30,8 @@ Million Playlist Dataset (MPD) preview audio, playlist labels, previous
 student weights or generated audio trained A0. Its 46 pointwise/projection
 operators use LatentJam Q4Conv1x1; other convolutions are INT8. Export
 calibration uses 200 windows from the same licence-filtered FMA training set.
-The contract is mono waveform [1, 320000] (10 s at 32 kHz, Lanczos-3
-resampling) to embedding [1, 960]. The EfficientAT teacher itself was
+The contract is mono waveform [1, 320000] (10 s at 32 kHz) to embedding
+[1, 960]. The EfficientAT teacher itself was
 pretrained on AudioSet; the student's data filtering does not assert
 independent rights clearance of the teacher's original training corpus.
 

@@ -1010,4 +1010,50 @@ class MapTabTest {
         assertEquals(2, macros.map { it.name }.toSet().size)
         assertEquals("Pop", macros.first().name)
     }
+
+    @Test
+    fun `selected child region displays its own fine label at overview zoom instead of parent macro pill`() {
+        val rock1 = LibraryWorld("Rock • Hard Rock", (1..20).map { TrackDescriptor(TrackId("h$it"), genre = "Hard Rock") }, LibraryWorldNameSource.GENRE)
+        val rock2 = LibraryWorld("Rock • Punk Rock", (1..12).map { TrackDescriptor(TrackId("p$it"), genre = "Punk Rock") }, LibraryWorldNameSource.GENRE)
+        val pop1 = LibraryWorld("Pop • Synth-pop", (1..18).map { TrackDescriptor(TrackId("s$it"), genre = "Synth-pop; Pop") }, LibraryWorldNameSource.GENRE)
+        val pop2 = LibraryWorld("Pop • Dance-Pop", (1..14).map { TrackDescriptor(TrackId("d$it"), genre = "Dance-Pop; Pop") }, LibraryWorldNameSource.GENRE)
+        val regions = listOf(rock1, rock2, pop1, pop2)
+        val centroids = listOf(
+            0 to Offset(0.20f, 0.25f),
+            1 to Offset(0.28f, 0.27f),
+            2 to Offset(0.75f, 0.72f),
+            3 to Offset(0.82f, 0.74f),
+        )
+        val macros = buildMapMacroLabels(regions, centroids)
+        val lookup = buildMap {
+            macros.forEachIndexed { idx, m -> for (child in m.childRegions) put(child, m to idx) }
+        }
+        val size = androidx.compose.ui.unit.IntSize(90, 24)
+        val anchors = buildMapLabelAnchors(
+            centroids = centroids,
+            centroidSizes = regions.indices.associateWith { size },
+            macroLabels = macros,
+            macroSizes = macros.map { size },
+            macroChildLookup = lookup,
+            selectedRegion = 1, // non-primary child "Rock • Punk Rock"
+            regions = regions,
+            padW = 10f,
+            padH = 4f,
+        )
+        val overview = mapLabelPlacements(anchors, 800f, 600f, zoom = 1f, panX = 0f, panY = 0f, marginPx = 6f)
+
+        // Selected non-primary child 1 shows its own fine label (labelId = 1, region = 1), while unselected Pop shows its macro pill (labelId < 0).
+        assertTrue(overview.any { it.labelId == 1 && it.region == 1 }, "expected selected child region 1 pill at overview zoom: $overview")
+        assertTrue(overview.any { it.labelId < 0 && it.region == 2 }, "expected unselected Pop macro pill at overview zoom: $overview")
+        assertFalse(overview.any { it.labelId < 0 && it.region == 0 }, "selected Rock macro pill must yield to child 1: $overview")
+    }
+
+    @Test
+    fun `macro family labels preserve punctuation casing for non alias genres`() {
+        val rnb1 = LibraryWorld("R&B • Neo Soul", (1..16).map { TrackDescriptor(TrackId("r1_$it"), genre = "R&B; Neo Soul") }, LibraryWorldNameSource.GENRE)
+        val rnb2 = LibraryWorld("R&B • Contemporary", (1..12).map { TrackDescriptor(TrackId("r2_$it"), genre = "R&B") }, LibraryWorldNameSource.GENRE)
+        val macros = buildMapMacroLabels(listOf(rnb1, rnb2), listOf(0 to Offset(0.3f, 0.3f), 1 to Offset(0.38f, 0.34f)))
+
+        assertEquals(listOf("R&B"), macros.map { it.name })
+    }
 }

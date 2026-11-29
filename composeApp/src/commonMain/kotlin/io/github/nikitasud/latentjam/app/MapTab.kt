@@ -433,45 +433,17 @@ fun MapTab(
         }
     }
     val labelAnchors = remember(centroids, measuredCentroidLabels, macroLabels, measuredMacroLabels, selectedRegion, page.regions, density) {
-        val padW = with(density) { 10.dp.toPx() }
-        val padH = with(density) { 4.dp.toPx() }
-        val anchors = ArrayList<Pair<Int, MapLabelAnchor>>(centroids.size + macroLabels.size)
-        macroLabels.forEachIndexed { index, macro ->
-            val measured = measuredMacroLabels[index]
-            val isSelectedMacro = selectedRegion in macro.childRegions
-            val priority = (if (isSelectedMacro) 0 else 1_000_000) - macro.totalTracks
-            anchors += priority to MapLabelAnchor(
-                region = macro.primaryRegion,
-                centre = macro.center,
-                width = measured.size.width + padW,
-                height = measured.size.height + padH,
-                labelId = -1 - index,
-                minZoom = 1f,
-                maxZoom = macro.splitZoom,
-            )
-        }
-        centroids.forEach { (region, centre) ->
-            val measured = measuredCentroidLabels[region] ?: return@forEach
-            val parent = macroChildLookup[region]?.first
-            val world = page.regions.getOrNull(region)
-            val minZoom = when {
-                parent != null -> parent.splitZoom
-                region == selectedRegion -> 1f
-                else -> standaloneMinZoom(world)
-            }
-            val trackCount = world?.tracks?.size ?: 0
-            val priority = (if (region == selectedRegion) 0 else 1_000_000) - trackCount
-            anchors += priority to MapLabelAnchor(
-                region = region,
-                centre = centre,
-                width = measured.size.width + padW,
-                height = measured.size.height + padH,
-                labelId = region,
-                minZoom = minZoom,
-                maxZoom = Float.POSITIVE_INFINITY,
-            )
-        }
-        anchors.sortedBy { it.first }.map { it.second }
+        buildMapLabelAnchors(
+            centroids = centroids,
+            centroidSizes = measuredCentroidLabels.mapValues { (_, layout) -> layout.size },
+            macroLabels = macroLabels,
+            macroSizes = measuredMacroLabels.map { it.size },
+            macroChildLookup = macroChildLookup,
+            selectedRegion = selectedRegion,
+            regions = page.regions,
+            padW = with(density) { 10.dp.toPx() },
+            padH = with(density) { 4.dp.toPx() },
+        )
     }
     val labelLayout = remember(labelAnchors) { MapLabelLayout(labelAnchors) }
     val mapDescription = stringResource(Res.string.tab_map)

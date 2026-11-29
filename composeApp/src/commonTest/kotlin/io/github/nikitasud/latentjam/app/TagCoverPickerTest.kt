@@ -103,10 +103,25 @@ internal class TagCoverPickerTest {
         // Nothing to drop: the same bytes.
         val plain = signature + header + pixels + end
         assertContentEquals(plain, pngWithoutItsNotes(plain))
-        // One with EXIF is not kept as it is at all: the camera's turn of the picture is in there, and the other
-        // path applies it before it drops the rest.
+        // Unparseable or rotated EXIF is not kept as-is: the bitmap path decodes and applies orientation first.
         assertNull(pngWithoutItsNotes(signature + header + chunk("eXIf", "GPS 47.0,28.8".encodeToByteArray()) + pixels + end))
+        assertNull(pngWithoutItsNotes(signature + header + chunk("eXIf", tiffExifOrientation(6)) + pixels + end))
+        // Upright EXIF (Orientation = 1, e.g. editor DPI/colour metadata) strips `eXIf` and preserves the lossless PNG.
+        val uprightExifPng = signature + header + chunk("eXIf", tiffExifOrientation(1)) + pixels + end
+        assertContentEquals(signature + header + pixels + end, pngWithoutItsNotes(uprightExifPng))
     }
+
+    /** Minimal little-endian TIFF + 1-entry IFD0 setting Orientation (`0x0112`, SHORT, count 1) to [orientation]. */
+    private fun tiffExifOrientation(orientation: Int): ByteArray = byteArrayOf(
+        'I'.code.toByte(), 'I'.code.toByte(), 0x2A, 0x00,
+        0x08, 0x00, 0x00, 0x00, // IFD0 offset = 8
+        0x01, 0x00, // 1 entry
+        0x12, 0x01, // tag 0x0112 (Orientation)
+        0x03, 0x00, // type 3 (SHORT)
+        0x01, 0x00, 0x00, 0x00, // count = 1
+        (orientation and 0xFF).toByte(), ((orientation ushr 8) and 0xFF).toByte(), 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, // next IFD = 0
+    )
 
     @Test
     fun aPngThatCannotBeWalkedIsNotKeptAsItIs() {

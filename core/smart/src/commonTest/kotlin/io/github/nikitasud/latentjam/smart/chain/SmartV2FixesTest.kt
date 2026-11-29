@@ -62,7 +62,7 @@ internal class SmartV2FixesTest {
         val res = SmartChain(
             snapshot = snapshot,
             runtime = null,
-            tuning = ChainTuning(continueAfterExhaustion = true),
+            tuning = ChainTuning(continueAfterExhaustion = true, textPoolChannel = true),
         ).build(TrackId("0"), 12, FloatArray(5))
         val poolIds = res.pool.map { snapshot.tracks[it].id.value.toInt() }.toSet()
         assertTrue((151..160).any { it in poolIds }, "text-nearest tracks must enter pool when runtime == null: $poolIds")
@@ -234,7 +234,7 @@ internal class SmartV2FixesTest {
                 ),
             )
             for (i in 1..135) {
-                val p0 = 0.750f + (i % 5) * 0.001f
+                val p0 = 0.750f + ((i + 3) % 5) * 0.001f
                 val p1 = sqrt((1f - p0 * p0).toDouble()).toFloat()
                 add(
                     SmartTrack(

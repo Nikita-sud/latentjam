@@ -322,11 +322,15 @@ public data class LibraryCatalog(
                         val shared = AlbumIdentity(albumTitle, AlbumDiscriminator.Artwork(artwork.first()))
                         val covered = sameTitle.filter { it.albumArtwork() != null }
                         val coveredOwners = covered.mapNotNullTo(HashSet()) { it.albumOwner().normalizedKey() }
-                        val coveredFolders = covered.mapTo(HashSet()) { it.folderPath }
+                        val coveredFolders = covered.mapNotNullTo(HashSet()) { t ->
+                            t.folderPath?.takeIf { it.isNotBlank() }?.let { t.storageVolume.orEmpty() to it }
+                        }
                         val (joined, apart) = sameTitle.partition { track ->
                             val owner = track.albumOwner().normalizedKey()
                             track.albumArtwork() != null || coveredOwners.size != 1 || owner == null ||
-                                owner in coveredOwners || track.folderPath in coveredFolders
+                                owner in coveredOwners ||
+                                track.folderPath?.takeIf { it.isNotBlank() }
+                                    ?.let { (track.storageVolume.orEmpty() to it) in coveredFolders } == true
                         }
                         result[shared] = joined
                         for ((discriminator, grouped) in apart.groupBy { it.albumDiscriminator() }) {

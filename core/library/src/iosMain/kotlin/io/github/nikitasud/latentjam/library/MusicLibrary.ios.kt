@@ -790,6 +790,9 @@ internal class IosMusicLibrary(
     private fun TrackDescriptor.isLikelyMusic(relativePath: String): Boolean {
         val normalized = "/${relativePath.lowercase().replace('\\', '/')}"
         if (NON_MUSIC_PATH_SEGMENTS.any { segment -> "/$segment/" in normalized }) return false
+        // Files inside `Documents/Imported` were explicitly imported by LatentJam's own picker
+        // (including short video-extracted audio without album/genre tags), so keep any non-zero duration clip there.
+        if (normalized.startsWith("/imported/") && (durationMs ?: 0L) > 0L) return true
         val explicitlyTagged = !album.isNullOrBlank() || !genre.isNullOrBlank()
         if (explicitlyTagged) return true
         return durationMs?.let { it >= MIN_UNTAGGED_MUSIC_DURATION_MS } == true

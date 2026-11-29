@@ -97,4 +97,16 @@ class IosImportedScanTest {
 
         assertEquals(listOf("Album/Kept.wav"), tracks.map { it.id.value })
     }
+
+    @Test
+    fun aShortUntaggedClipInDocumentsImportedStaysVisibleWhileStrayDownloadsDoNot() = withDocuments { root ->
+        val shortClip = wave(seconds = 3)
+        assertTrue(manager.createDirectoryAtPath("$root/Imported", true, null, null))
+        write("$root/Imported/Video clip.wav", shortClip)
+        write("$root/Stray alert.wav", shortClip)
+
+        val tracks = IosMusicLibrary().scan(root)
+
+        assertEquals(listOf("Imported/Video clip.wav"), tracks.map { it.id.value })
+    }
 }

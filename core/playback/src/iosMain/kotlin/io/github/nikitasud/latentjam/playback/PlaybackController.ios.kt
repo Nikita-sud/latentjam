@@ -234,8 +234,12 @@ internal class IosPlaybackController(
 
     override suspend fun setFinishingCurrentTrack(finishing: Boolean): Unit = withContext(Dispatchers.Main) {
         finishingTrack = finishing
-        if (finishing) releaseOverlap()
+        if (finishing) {
+            releaseOverlap()
+            dropGaplessJoin()
+        }
         updateCrossfadeLoop()
+        updateGaplessLoop()
     }
 
     override suspend fun setAdaptiveCrossfade(enabled: Boolean): Unit = withContext(Dispatchers.Main) {
@@ -623,7 +627,8 @@ internal class IosPlaybackController(
         sounding = { true },
         onGain = ::fadeInAfterStart,
     )
-    private val mutableState = MutableStateFlow(NowPlaying())
+    private var repeat: RepeatMode = storedRepeatMode()
+    private val mutableState = MutableStateFlow(NowPlaying(repeatMode = repeat))
     override val state: StateFlow<NowPlaying> = mutableState.asStateFlow()
 
     /** Rows passed over because their file would not open, as on Android; the newest few are enough for a notice. */
@@ -714,7 +719,6 @@ internal class IosPlaybackController(
 
     // The last row of the newest curated start (playInOrder), which a SMART policy change keeps.
     private var curatedTailId: String? = null
-    private var repeat: RepeatMode = storedRepeatMode()
     private var playing: Boolean = false
 
     /**

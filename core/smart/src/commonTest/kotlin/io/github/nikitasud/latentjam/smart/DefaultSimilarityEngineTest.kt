@@ -22,6 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 internal class DefaultSimilarityEngineTest {
@@ -2343,9 +2344,135 @@ internal class DefaultSimilarityEngineTest {
         eng.indexLibrary(tracks)
         val snapshot = assertNotNull(eng.smartSnapshot(emptyList()))
         val hasDesc = assertNotNull(snapshot.hasDescriptor)
-        val cyrRow = snapshot.rowOf(TrackId("cyr"))!!
-        val latRow = snapshot.rowOf(TrackId("lat"))!!
-        assertFalse(hasDesc[cyrRow], "foreign Cyrillic title must not take Latin pack entity descriptor")
+        val cyrRow = snapshot.rowOf(TrackId("cyr"))
+        val latRow = snapshot.rowOf(TrackId("lat"))
+        assertFalse(hasDesc[cyrRow], "without an adapter, foreign Cyrillic title suppresses the Latin pack entity descriptor")
         assertTrue(hasDesc[latRow], "Latin title keeps pack entity descriptor")
+    }
+
+    @Test
+    fun `foreign-script title falls back to adapter descriptor when adapter is present`() = runTest {
+        val entities = MusicEntityResolver {
+            AssetBytes.of(EntityIndexBytes.of("beta" to intArrayOf(1), entityCount = 3))
+        }
+        fun residualPassAdapter(width: Int): ByteArray {
+            val out = ArrayList<Byte>()
+            fun u16(v: Int) { out += (v and 0xff).toByte(); out += (v shr 8).toByte() }
+            "LJADPT1\u0000".encodeToByteArray().forEach { out += it }
+            u16(1); u16(0); u16(width); u16(1)
+            // W1 [1, width] = 0, b1 [1] = 0, W2 [width, 1] = 0, b2 [width] = 0 -> normalize(text)
+            repeat(width + 1 + width + width) { u16(0) }
+            return out.toByteArray()
+        }
+        val knowledge = ArtistKnowledge(
+            entities,
+            loadAdapter = { residualPassAdapter(TextEncoder.TEXT_DIM) },
+            loadPack = { AssetBytes.of(KnowledgePackBytes.tiny()) },
+        )
+        val dim = SmartSnapshot.AUDIO_DIM
+        val eng = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(
+                mutableMapOf(
+                    TrackId("cyr") to FloatArray(dim) { if (it == 0) 1f else 0f },
+                    TrackId("unk") to FloatArray(dim) { if (it == 1) 1f else 0f },
+                ),
+            ),
+            index = InMemoryVectorIndex(dim = dim),
+            store = FakeIndexStore(),
+            config = SmartEngineConfig(embeddingDim = dim, modelVersion = "foreign-adapter-test"),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "foreign-adapter-engine"),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            artistKnowledge = knowledge,
+        )
+        eng.initialize()
+        val tracks = listOf(
+            TrackDescriptor(id = TrackId("cyr"), audioUri = "test://cyr", title = "Твори Добро", artist = "Beta", genre = "Pop"),
+            TrackDescriptor(id = TrackId("unk"), audioUri = "test://unk", title = "Ясный День", artist = "UnknownBand", genre = "Rock"),
+        )
+        eng.indexLibrary(tracks)
+        val snapshot = assertNotNull(eng.smartSnapshot(emptyList()))
+        val hasDesc = assertNotNull(snapshot.hasDescriptor)
+        assertEquals(TextEncoder.TEXT_DIM, snapshot.descriptorDim)
+        assertTrue(hasDesc[snapshot.rowOf(TrackId("cyr"))], "foreign-script homonym must fall back to adapterDescriptor")
+        assertTrue(hasDesc[snapshot.rowOf(TrackId("unk"))])
+    }
+
+    @Test
+    fun `engineB stays on Engine A until semTextIndex covers knownTracks and persists across restart`() = runTest {
+        val dim = SmartSnapshot.AUDIO_DIM
+        val tracks = (0 until 10).map { i ->
+            TrackDescriptor(
+                id = TrackId("t$i"),
+                audioUri = "test://t$i",
+                title = "Song $i",
+                artist = "Artist $i",
+                genre = if (i % 2 == 0) "Rock" else "Dance",
+            )
+        }
+        val audioMap = tracks.withIndex().associateTo(mutableMapOf()) { (i, t) ->
+            t.id to FloatArray(dim) { d -> if (d == i) 1f else 0.01f }
+        }
+        val audioStore = FakeIndexStore()
+        val textStore = FakeIndexStore()
+        val semStore = FakeIndexStore()
+
+        // Simulate 0.9.6 state on disk: audioStore and textStore populated, semStore empty.
+        val legacyEngine = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(audioMap),
+            index = InMemoryVectorIndex(dim = dim),
+            store = audioStore,
+            config = SmartEngineConfig(embeddingDim = dim, modelVersion = "upgrade-test", engineB = false),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "upgrade-legacy"),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = textStore,
+        )
+        legacyEngine.initialize()
+        legacyEngine.indexLibrary(tracks)
+
+        // Upgrade to 0.9.7 (engineB = true) and press SMART before stageMetadataVectors has run.
+        val upgraded = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(audioMap),
+            index = InMemoryVectorIndex(dim = dim),
+            store = audioStore,
+            config = SmartEngineConfig(embeddingDim = dim, modelVersion = "upgrade-test", engineB = true),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "upgrade-097"),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = textStore,
+            semTextStore = semStore,
+        )
+        upgraded.initialize()
+        upgraded.synchronizeLibrary(tracks)
+        val queueBeforeStaging = upgraded.smartQueue(tracks.first(), tracks, length = 4, history = emptyList())
+        assertTrue(queueBeforeStaging.isNotEmpty())
+        val snapshotBeforeStaging = assertNotNull(upgraded.smartSnapshot(emptyList()))
+        assertNull(snapshotBeforeStaging.semanticText, "partial semTextIndex (1/10) must stay on Engine A instead of collapsing centeredText")
+        assertNotNull(snapshotBeforeStaging.centeredText, "full 0.9.6 centeredText must remain active until semTextIndex is complete")
+
+        // Background metadata staging completes and checkpoints semStore.
+        upgraded.stageMetadataVectors(tracks)
+        upgraded.persistPendingAnalysis()
+        val snapshotAfterStaging = assertNotNull(upgraded.smartSnapshot(emptyList()))
+        assertNotNull(snapshotAfterStaging.semanticText, "complete semTextIndex activates Engine B")
+
+        // Next cold start (including headless Android Auto / Bluetooth) restores semStore immediately.
+        val restarted = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(audioMap),
+            index = InMemoryVectorIndex(dim = dim),
+            store = audioStore,
+            config = SmartEngineConfig(embeddingDim = dim, modelVersion = "upgrade-test", engineB = true),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "upgrade-restart"),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = textStore,
+            semTextStore = semStore,
+        )
+        restarted.initialize()
+        restarted.synchronizeLibrary(tracks)
+        val snapshotAfterRestart = assertNotNull(restarted.smartSnapshot(emptyList()))
+        assertNotNull(snapshotAfterRestart.semanticText, "Engine B restores from semTextStore on cold start without re-staging")
     }
 }

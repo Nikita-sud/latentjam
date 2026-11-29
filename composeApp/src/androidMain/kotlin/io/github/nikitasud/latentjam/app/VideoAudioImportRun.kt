@@ -51,6 +51,9 @@ internal class VideoAudioImportRun(
                 } catch (failure: Exception) {
                     println("VideoAudioImport: ended with ${failure::class.simpleName}")
                     result = VideoAudioImportOutcome.FAILED
+                } catch (_: OutOfMemoryError) {
+                    println("VideoAudioImport: ended with OutOfMemoryError")
+                    result = VideoAudioImportOutcome.FAILED
                 } finally {
                     outcome.value = result
                     running.value = false

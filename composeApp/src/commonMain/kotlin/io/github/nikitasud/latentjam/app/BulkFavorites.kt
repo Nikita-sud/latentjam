@@ -200,6 +200,38 @@ internal fun CollectionSelection.followingFavorites(
 }
 
 /**
+ * Keeps an open user playlist page synchronized when its durable membership or resolved library
+ * descriptors change underneath it (e.g. duplicate merge superseding a track ID or background reload).
+ */
+internal fun CollectionSelection.followingPlaylist(
+    playlist: io.github.nikitasud.latentjam.library.Playlist,
+    resolved: List<TrackDescriptor>,
+    customArtworkUri: String?,
+    byPlays: Boolean = false,
+    inOrder: (CollectionSelection) -> CollectionSelection = { it },
+): CollectionSelection? {
+    if (playlistId != playlist.id) return null
+    val nextArtwork = customArtworkUri ?: resolved.firstNotNullOfOrNull { it.artworkUri }
+    if (byPlays &&
+        playlist.name == title &&
+        nextArtwork == artworkUri &&
+        resolved.size == tracks.size &&
+        resolved.groupingBy { it.id }.eachCount() == tracks.groupingBy { it.id }.eachCount() &&
+        resolved.toSet() == tracks.toSet()
+    ) {
+        return null
+    }
+    val followed = inOrder(
+        copy(
+            title = playlist.name,
+            tracks = resolved,
+            artworkUri = nextArtwork,
+        ),
+    )
+    return followed.takeIf { it.tracks != tracks || it.title != title || it.artworkUri != artworkUri }
+}
+
+/**
  * The hearts as the Favorites list keeps them, newest first and each a track on this device: what
  * "Export as M3U" writes. Read from the auto playlist rather than the open page, so the file keeps
  * that order whatever order the page happens to show.

@@ -1563,6 +1563,36 @@ private fun AppShell(
 
         fun tracksOf(playlist: Playlist): List<TrackDescriptor> =
             playlist.trackIds.mapNotNull { tracksById[TrackId(it)] }
+        LaunchedEffect(playlistsState.playlists, tracks, selectedCollection?.playlistId) {
+            val songs = tracks ?: return@LaunchedEffect
+            if (!playlistsState.playlistsLoaded) return@LaunchedEffect
+            val openPage = selectedCollection?.takeIf { it.playlistId != null } ?: return@LaunchedEffect
+            val playlist = playlistsState.playlists.firstOrNull { it.id == openPage.playlistId } ?: return@LaunchedEffect
+            val resolved = withContext(Dispatchers.Default) {
+                val byId = songs.associateById()
+                playlist.trackIds.mapNotNull { byId[TrackId(it)] }
+            }
+            val orders = AppGraph.settings.playlistSortOrders.value
+            val followed = openPage.followingPlaylist(
+                playlist = playlist,
+                resolved = resolved,
+                customArtworkUri = playlistCoverUri(playlist.customArtworkRef),
+                byPlays = orders.forPlaylist(playlist.id).sort == io.github.nikitasud.latentjam.library.PlaylistSort.PLAYS,
+            ) { page ->
+                page.inChosenOrder(
+                    orders,
+                    playlistsState.playlists,
+                    playlistsState.autoPlaylists,
+                    playlistsState.playCounts,
+                )
+            } ?: return@LaunchedEffect
+            val subtitle = trackCountLabel(resolved.size)
+            if (selectedCollection === openPage) {
+                applySelectedCollection(followed.copy(subtitle = subtitle))
+                val shown = resolved.mapTo(HashSet()) { it.id }
+                updateTrackSelection(selectedTrackIds.filterTo(HashSet()) { it in shown })
+            }
+        }
         // Asked once: the launcher's answer does not change while the app runs.
         val canPinPlaylistShortcuts = remember { playlistShortcutsSupported() }
 

@@ -1,5 +1,6 @@
 Mark folders as albums for tracks without album tags.
-Moved or re-encoded files keep their listens, ratings, and SMART state by audio content.
-SMART uses Engine B recommendations with Search and Personal Layer intact.
-Map builds faster with zoom-aware cluster names and improved For You mixes.
-Search, lyric timing, tag editor, folder playback, and voice search fixes.
+Import audio from a video (Settings › Library).
+Files moved or copied on storage keep their listens, favorites, playlists, and SMART analysis.
+More cohesive SMART queues that focus on how songs sound and feel rather than artist names alone.
+Faster Map builds, zoom-aware cluster labels, and improved For You mixes.
+Search, lyric timing, cover art, tag editor, folder playback, and voice search fixes.

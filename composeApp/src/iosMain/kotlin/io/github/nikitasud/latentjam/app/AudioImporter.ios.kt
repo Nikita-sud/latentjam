@@ -355,7 +355,8 @@ private fun copyAtomically(
     destinationPath: String,
     moveSource: Boolean,
 ): ImportOutcome {
-    val partialPath = "$destinationPath.${NSUUID().UUIDString}$PARTIAL_SUFFIX"
+    val parentDir = destinationPath.substringBeforeLast('/')
+    val partialPath = "$parentDir/.${NSUUID().UUIDString}$PARTIAL_SUFFIX"
     var failure: String? = null
     val moved = moveSource && manager.moveItemAtURL(source, NSURL.fileURLWithPath(partialPath), null)
     // A move that gave up half way may have left a piece under the staging name.

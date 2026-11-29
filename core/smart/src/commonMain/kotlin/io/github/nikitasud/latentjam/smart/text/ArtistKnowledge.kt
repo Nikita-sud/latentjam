@@ -46,6 +46,13 @@ public class ArtistKnowledge(
     }
 
     /**
+     * The adapter fallback descriptor from [text] when the pack does not cover this artist (or its
+     * pack entry was rejected as a foreign-script homonym). Null when the pack or adapter is absent.
+     */
+    public fun adapterDescriptor(text: FloatArray?): FloatArray? =
+        if (pack == null || text == null) null else adapter?.descriptor(text)
+
+    /**
      * The teacher's language and decade for a track tagged [artist], read from the same entity
      * [descriptor] uses. Null when the pack does not know the artist; the adapter guesses no facts.
      */
