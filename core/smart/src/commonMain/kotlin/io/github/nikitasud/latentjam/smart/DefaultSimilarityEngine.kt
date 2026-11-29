@@ -910,7 +910,7 @@ internal class DefaultSimilarityEngine(
             }
         }
         for ((id, identity) in stored.failedIdentities) {
-            lyricMoodIdentities.putIfAbsent(id, identity)
+            if (id !in lyricMoodIdentities) lyricMoodIdentities[id] = identity
         }
     }
 
