@@ -42,10 +42,10 @@ internal class ThemePool(
     /** Engine B: the same theme with the energy_gap weight at 0, so energy counts once (the smoothness multiplier). */
     fun withoutEnergyGap(): ThemePool = ThemePool(weights.copyOf().also { it[ENERGY_GAP] = 0f }, slots, bonus)
 
-    /** The theme scores of every row as z-scores over the library (excluding [reference] when >= 0). */
-    fun zScores(n: Int, features: FloatArray, reference: Int = -1): FloatArray {
+    /** The theme scores of every row as z-scores over the library. */
+    fun zScores(n: Int, features: FloatArray): FloatArray {
         val scores = FloatArray(n) { row -> var s = 0f; for (k in 0 until FEATURES) s += weights[k] * features[row * FEATURES + k]; s }
-        return zScores(scores, null, exclude = reference)
+        return zScores(scores, null)
     }
 
     companion object {
@@ -65,21 +65,16 @@ internal class ThemePool(
 
         /**
          * Row-major `n × FEATURES` features of every row against [reference]: audio and descriptor cosines as z-scores over
-         * the library excluding [reference] (rows without a descriptor 0), genre-family Jaccard and any-overlap, shared
-         * language (pack sung languages when known, else script), the same era (years within [ERA_YEARS]), a shared artist
-         * (the credit's artist set) that also sounds alike, and the energy gap.
+         * the library (rows without a descriptor 0), genre-family Jaccard and any-overlap, the same script language, the same
+         * era (years within [ERA_YEARS]), a shared artist (the credit's artist set) that also sounds alike, and the energy gap.
          */
         fun features(snapshot: SmartSnapshot, reference: Int): FloatArray {
             val n = snapshot.size
             val out = FloatArray(n * FEATURES)
-            val audio = zScores(snapshot.centeredCosines(reference), null, exclude = reference)
+            val audio = zScores(snapshot.centeredCosines(reference), null)
             val descriptorCos = snapshot.descriptorCosines(reference)
             val has = snapshot.hasDescriptor
-            val descriptor = if (descriptorCos != null && has != null && has[reference]) {
-                zScores(descriptorCos, has, exclude = reference)
-            } else {
-                null
-            }
+            val descriptor = if (descriptorCos != null && has != null && has[reference]) zScores(descriptorCos, has) else null
             val sameArtistFloor = audio.filterIndexed { i, _ -> i != reference }.sortedDescending()
                 .take(POOL_NEIGHBOURS).let { top -> if (top.isEmpty()) Float.NEGATIVE_INFINITY else top[top.size / 2] }
             val ref = snapshot.tracks[reference]
@@ -97,7 +92,7 @@ internal class ThemePool(
                     out[o + 2] = shared.toFloat() / (a.size + b.size - shared)
                     out[o + 3] = if (shared > 0) 1f else 0f
                 }
-                out[o + 4] = if (refMeta.sharesLanguageWith(meta)) 1f else 0f
+                out[o + 4] = if (meta.language == refMeta.language) 1f else 0f
                 val ya = refMeta.eraYear
                 val yb = meta.eraYear
                 out[o + 5] = if (ya != null && yb != null) (if (abs(ya - yb) <= ERA_YEARS) 1f else 0f) else UNKNOWN_ERA
@@ -109,15 +104,15 @@ internal class ThemePool(
             return out
         }
 
-        /** z-scores of [values] over the rows [mask] keeps (all when null), excluding [exclude] from mean/SD; unmasked rows 0. */
-        internal fun zScores(values: FloatArray, mask: BooleanArray?, exclude: Int = -1): FloatArray {
+        /** z-scores of [values] over the rows [mask] keeps (all when null); other rows 0. */
+        internal fun zScores(values: FloatArray, mask: BooleanArray?): FloatArray {
             var n = 0
             var sum = 0.0
-            for (i in values.indices) if (i != exclude && (mask == null || mask[i])) { sum += values[i]; n++ }
+            for (i in values.indices) if (mask == null || mask[i]) { sum += values[i]; n++ }
             if (n < 2) return FloatArray(values.size)
             val mean = sum / n
             var sq = 0.0
-            for (i in values.indices) if (i != exclude && (mask == null || mask[i])) { val d = values[i] - mean; sq += d * d }
+            for (i in values.indices) if (mask == null || mask[i]) { val d = values[i] - mean; sq += d * d }
             val sd = sqrt(sq / n).takeIf { it > 1e-9 } ?: return FloatArray(values.size)
             return FloatArray(values.size) { i -> if (mask == null || mask[i]) ((values[i] - mean) / sd).toFloat() else 0f }
         }

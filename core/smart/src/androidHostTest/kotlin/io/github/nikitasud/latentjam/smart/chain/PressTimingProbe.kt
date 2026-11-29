@@ -4,21 +4,36 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.text.ArtistAdapter
+import io.github.nikitasud.latentjam.smart.text.ArtistAdapterPackedTest
+import java.io.File
 import kotlin.random.Random
 import kotlin.test.Test
 
-/** Opt-in timing probe (PRESS_TIMING=1): the snapshot build's hub loop on the JVM. Not a test of anything. */
+/** Opt-in timing probe (PRESS_TIMING=1): the snapshot build's two heavy loops on the JVM. Not a test of anything. */
 class PressTimingProbe {
     @Test
     fun time() {
         if (System.getenv("PRESS_TIMING") != "1") return
+        val adapter = ArtistAdapter.parse(File("../../androidApp/src/main/assets/ml/artist_adapter.bin").readBytes())!!
         val random = Random(1)
+        val x = FloatArray(adapter.width) { random.nextFloat() - 0.5f }
+        repeat(200) { adapter.descriptor(x) }
+        var t = System.nanoTime()
+        repeat(2_000) { adapter.descriptor(x) }
+        println("PRESS_TIMING adapter ${(System.nanoTime() - t) / 2_000 / 1000} us/call")
+        val eager = ArtistAdapterPackedTest.EagerReference.parse(File("../../androidApp/src/main/assets/ml/artist_adapter.bin").readBytes())!!
+        repeat(200) { eager.descriptor(x) }
+        t = System.nanoTime()
+        repeat(2_000) { eager.descriptor(x) }
+        println("PRESS_TIMING eager adapter ${(System.nanoTime() - t) / 2_000 / 1000} us/call")
+
         val n = 10_000
         val dim = 960
         val m = FloatArray(n * dim) { random.nextFloat() - 0.5f }
         val rows = MatrixCentredRows(m, dim)
         SmartSnapshot.computeHubPenalty(MatrixCentredRows(m.copyOf(2_000 * dim), dim))
-        var t = System.nanoTime()
+        t = System.nanoTime()
         SmartSnapshot.computeHubPenalty(rows)
         println("PRESS_TIMING hub ${(System.nanoTime() - t) / 1_000_000} ms")
         t = System.nanoTime()

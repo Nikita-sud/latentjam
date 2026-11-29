@@ -14,6 +14,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Process
 import io.github.nikitasud.latentjam.smart.di.smartEnergyQualifier
+import io.github.nikitasud.latentjam.smart.di.smartEngineBTextQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLyricMoodQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLayoutQualifier
 import io.github.nikitasud.latentjam.smart.di.smartTextIndexQualifier
@@ -631,5 +632,8 @@ public actual fun smartEngineBackendModule(): Module = module {
     }
     single<IndexStore>(smartLyricMoodQualifier) {
         VersionedIndexStore("smart_lyric_mood") { name -> FileIndexStore(context = get(), fileName = name) }
+    }
+    single<IndexStore>(smartEngineBTextQualifier) {
+        VersionedIndexStore("smart_semantic_text") { name -> FileIndexStore(context = get(), fileName = name) }
     }
 }

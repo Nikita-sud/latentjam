@@ -62,6 +62,10 @@
     }
   ],
   "assets": {
+    "artist_adapter.bin": {
+      "license": "Apache-2.0",
+      "provenance": "LICENSE-MODEL.txt; synthesized artist metadata"
+    },
     "artist_knowledge.bin": {
       "license": "Apache-2.0",
       "provenance": "LICENSE-MODEL.txt; generated descriptions encoded by MiniLM"

@@ -41,7 +41,7 @@ internal object GenreSets {
 
     private val WORDS: Map<String, Set<String>> = buildMap {
         fun put(families: Set<String>, vararg words: String) = words.forEach { put(it, families) }
-        put(f("rock"), "rock", "grunge", "krautrock", "shoegaze", "garage", "alternative", "indie", "psychedelic", "stoner", "britrock")
+        put(f("rock"), "rock", "grunge", "krautrock", "shoegaze", "garage", "alternative", "psychedelic", "stoner", "britrock")
         put(f("metal", "rock"), "metal", "metalcore", "deathcore", "doom", "sludge", "thrash", "djent")
         put(f("punk", "rock"), "punk", "hardcore", "emo", "screamo", "grindcore", "oi")
         put(f("pop"), "pop", "europop", "kpop", "jpop", "cpop", "schlager")
@@ -64,7 +64,7 @@ internal object GenreSets {
         put(f("soul"), "soul", "rnb", "gospel", "motown")
         put(f("funk", "soul"), "funk")
         put(f("classical"), "classical", "orchestral", "baroque", "opera", "choral", "chamber", "symphonic", "romantic", "renaissance", "minimalism")
-        put(f("soundtrack"), "soundtrack", "score", "ost", "cinematic", "film", "anime")
+        put(f("soundtrack"), "soundtrack", "score", "ost", "cinematic", "film")
         put(f("experimental"), "experimental", "noise", "improvisation", "improv", "avantgarde")
         put(f("reggae"), "reggae", "dub", "ska", "dancehall", "reggaeton")
         put(f("latin"), "latin", "salsa", "cumbia", "tango", "flamenco", "samba")
@@ -73,7 +73,7 @@ internal object GenreSets {
         put(f("spoken"), "spoken", "poetry", "comedy", "audiobook", "podcast")
         put(f("industrial"), "industrial")
         put(f("hiphop"), "nerdcore", "horrorcore")
-        put(f("electronic"), "speedcore", "gabber")
+        put(f("electronic"), "speedcore", "gabber", "breakcore")
         put(f("electronic", "experimental"), "electroacoustic")
         put(f("electronic"), "bigbeat")
         put(f("easylistening"), "lounge", "exotica")

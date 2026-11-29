@@ -39,6 +39,7 @@ class VectorShrinkQueueRun {
         fun bytes(file: File): AssetBytes? = file.takeIf(File::isFile)?.readBytes()?.let { AssetBytes.of(it) }
         val knowledge = ArtistKnowledge(
             MusicEntityResolver { bytes(File(assets, "music_entities_250k.bin")) },
+            loadAdapter = { File(assets, "artist_adapter.bin").takeIf(File::isFile)?.readBytes() },
             loadPack = { bytes(File(assets, "artist_knowledge.bin")) },
         )
         val pairs = (System.getenv("VSHRINK_PAIRS") ?: "fp32:fp32").split(',').map { it.split(':') }

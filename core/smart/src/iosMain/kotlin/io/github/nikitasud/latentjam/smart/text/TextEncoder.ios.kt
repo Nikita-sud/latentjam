@@ -127,6 +127,7 @@ public actual fun smartTextEncoderModule(): Module = module {
         ArtistKnowledge(
             get(),
             loadPack = { resource("artist_knowledge")?.let(AssetBytes::of) },
+            loadAdapter = { resource("artist_adapter") },
         )
     }
 }

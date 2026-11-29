@@ -9,6 +9,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.os.Debug
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.nikitasud.latentjam.smart.text.ArtistAdapter
 import io.github.nikitasud.latentjam.smart.text.ArtistKnowledgePack
 import io.github.nikitasud.latentjam.smart.text.MusicEntityIndex
 import org.junit.Assume.assumeTrue
@@ -166,6 +167,7 @@ class ModelBenchmarkDeviceTest {
         }
         time("music_entities_250k.bin") { MusicEntityIndex.parse(it) }
         time("artist_knowledge.bin") { ArtistKnowledgePack.parse(it) }
+        time("artist_adapter.bin") { ArtistAdapter.parse(it) }
     }
 
     private fun graphs(): List<Pair<String, (OrtEnvironment) -> Map<String, OnnxTensor>>> {

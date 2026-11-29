@@ -113,38 +113,14 @@ internal class SmartV2FixesTest {
     }
 
     @Test
-    fun `ThemePool respects artist pack languages and excludes reference from z-score stats`() {
-        val tracks = listOf(
-            SmartTrack(TrackId("0"), unit(SmartSnapshot.AUDIO_DIM, 0 to 1f), meta = TrackMeta("Song A", "French Artist", null, "Pop", 2010, artistLanguages = setOf("fr"))),
-            SmartTrack(TrackId("1"), unit(SmartSnapshot.AUDIO_DIM, 0 to 0.8f, 1 to 0.6f), meta = TrackMeta("Song B", "English Artist", null, "Pop", 2010, artistLanguages = setOf("en"))),
-            SmartTrack(TrackId("2"), unit(SmartSnapshot.AUDIO_DIM, 0 to 0.6f, 2 to 0.8f), meta = TrackMeta("Song C", "French Artist 2", null, "Pop", 2010, artistLanguages = setOf("fr"))),
-            SmartTrack(TrackId("3"), unit(SmartSnapshot.AUDIO_DIM, 0 to 0.2f, 3 to 0.9f), meta = TrackMeta("Song D", "German Artist", null, "Pop", 2010, artistLanguages = setOf("de"))),
-        )
-        val snapshot = requireNotNull(SmartSnapshot.build(tracks))
-        val f = ThemePool.features(snapshot, 0)
-        val k = ThemePool.FEATURES
-        assertEquals(0f, f[1 * k + 4], "French vs English (both Latin script) must not count as same language")
-        assertEquals(1f, f[2 * k + 4], "French vs French counts as same language")
-        assertEquals(0f, f[3 * k + 4], "French vs German must not count as same language")
-        // Audio z-scores of non-reference rows (1, 2, 3) should have mean ~ 0 when reference (row 0) is excluded.
-        val meanOther = (f[1 * k] + f[2 * k] + f[3 * k]) / 3f
-        assertTrue(abs(meanOther) < 1e-4f, "reference row must be excluded from z-score mean: got $meanOther")
-    }
-
-    @Test
-    fun `era multiplier never goes negative for multi-century gaps`() {
-        val bach = TrackMeta("Fugue", "Bach", null, "Classical", 1720)
-        val modern = TrackMeta("Modern", "Artist", null, "Classical", 2024)
-        val mult = MetadataRerank.adjustMultiplier(bach, modern)
-        assertTrue(mult > 0f, "multiplier must stay strictly positive: got $mult")
-        assertTrue(mult >= MetadataRerank.ERA_MULTIPLIER_FLOOR * MetadataRerank.CROSS_LANGUAGE_PENALTY)
-    }
-
-    @Test
-    fun `indie overlaps with indie rock and rock`() {
-        val indie = GenreSets.families("Indie")
-        val indieRock = GenreSets.families("Indie Rock")
-        assertTrue(GenreSets.overlap(indie, indieRock) > 0f, "Indie ($indie) and Indie Rock ($indieRock) must overlap")
+    fun `ThemePool withoutEnergyGap zeroes only energy weight`() {
+        val weights = FloatArray(ThemePool.FEATURES) { (it + 1).toFloat() }
+        val base = ThemePool(weights, slots = 25, bonus = 1.5f)
+        val stripped = base.withoutEnergyGap()
+        assertEquals(0f, stripped.weights[ThemePool.ENERGY_GAP])
+        for (i in 0 until ThemePool.ENERGY_GAP) {
+            assertEquals(base.weights[i], stripped.weights[i])
+        }
     }
 
     @Test
@@ -239,27 +215,22 @@ internal class SmartV2FixesTest {
     }
 
     @Test
-    fun `engineB surfaces different-artist compilation album siblings even when audio differs`() {
+    fun `engineB uses semanticText and keeps candidate pool identical to baseline`() {
         val tracks = buildList {
             add(
                 SmartTrack(
                     id = TrackId("seed"),
                     audio = unit(SmartSnapshot.AUDIO_DIM, 0 to 1f),
+                    text = unit(SmartSnapshot.TEXT_DIM, 0 to 1f),
+                    semText = unit(SmartSnapshot.TEXT_DIM, 1 to 1f),
                     meta = TrackMeta("Alex on the Spot", "Hans Zimmer", "Madagascar: Escape 2 Africa", "Soundtrack", 2008),
                 ),
             )
             add(
                 SmartTrack(
                     id = TrackId("ost1"),
-                    audio = unit(SmartSnapshot.AUDIO_DIM, 0 to 0.745f, 1 to 0.667f), // outside top-128 when 135 tracks are >= 0.75f
+                    audio = unit(SmartSnapshot.AUDIO_DIM, 0 to 0.745f, 1 to 0.667f),
                     meta = TrackMeta("The Traveling Song", "will.i.am", "Madagascar: Escape 2 Africa", "Soundtrack", 2008),
-                ),
-            )
-            add(
-                SmartTrack(
-                    id = TrackId("generic"),
-                    audio = unit(SmartSnapshot.AUDIO_DIM, 0 to 0.745f, 2 to 0.667f), // generic folder album must NOT be injected
-                    meta = TrackMeta("Random Folder", "Some Artist", "Music", "Soundtrack", 2008),
                 ),
             )
             for (i in 1..135) {
@@ -269,11 +240,13 @@ internal class SmartV2FixesTest {
                     SmartTrack(
                         id = TrackId("other$i"),
                         audio = unit(SmartSnapshot.AUDIO_DIM, 0 to p0, (10 + i) to p1),
+                        text = unit(SmartSnapshot.TEXT_DIM, 2 to 1f),
+                        semText = unit(SmartSnapshot.TEXT_DIM, (if (i == 1) 1 else 2) to 1f),
                         meta = TrackMeta("Other $i", "A$i", "Album $i", if (i % 10 == 0) "Jazz" else "Soundtrack", 2008),
                     ),
                 )
             }
-            for (i in 1..140) {
+            for (i in 1..40) {
                 add(
                     SmartTrack(
                         id = TrackId("bg$i"),
@@ -284,24 +257,21 @@ internal class SmartV2FixesTest {
             }
         }
         val snapshot = requireNotNull(SmartSnapshot.build(tracks))
-        val plain = SmartChain(
+        val plainHop0 = SmartChain(
             snapshot = snapshot,
             runtime = null,
             tuning = ChainTuning(continueAfterExhaustion = true, engineB = false),
-        ).build(TrackId("seed"), 5, FloatArray(5))
-        val plainPool = plain.pool.map { snapshot.tracks[it].id.value }.toSet()
-        assertTrue("ost1" !in plainPool, "without engineB, low-audio compilation sibling stays outside pool: $plainPool")
-
-        val engineB = SmartChain(
+        ).build(TrackId("seed"), 1, FloatArray(1))
+        val engineBResult = SmartChain(
             snapshot = snapshot,
             runtime = null,
             tuning = ChainTuning(continueAfterExhaustion = true, engineB = true),
-        ).build(TrackId("seed"), 5, FloatArray(5))
-        val bPool = engineB.pool.map { snapshot.tracks[it].id.value }.toSet()
-        val bIds = engineB.rows.map { snapshot.tracks[it].id.value }
-        assertTrue("ost1" in bPool, "engineB must inject non-generic compilation album sibling into pool")
-        assertTrue("generic" !in bPool, "generic folder album 'Music' must not be injected: $bPool")
-        assertTrue("ost1" in bIds, "compilation album continuity should surface sibling into queue: $bIds")
+        ).build(TrackId("seed"), 1, FloatArray(1))
+        val plainIds = plainHop0.pool.map { snapshot.tracks[it].id.value }
+        val engineBIds = engineBResult.pool.map { snapshot.tracks[it].id.value }
+        assertEquals(plainIds, engineBIds, "strict Engine B keeps candidate pool selection unchanged")
+        assertTrue("ost1" !in engineBIds, "strict Engine B does not inject compilation/album tracks into pool")
+        assertEquals("other1", engineBResult.rows.firstOrNull()?.let { snapshot.tracks[it].id.value })
     }
 
     @Test

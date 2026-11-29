@@ -24,8 +24,6 @@ internal object MetadataRerank {
     const val CROSS_LANGUAGE_PENALTY = 0.75f
     const val SAME_ALBUM_PENALTY = 0.15f
     const val ERA_DECADE_PENALTY = 0.04f
-    /** Floor on the era multiplier so multi-century gaps (classical vs. modern, or bad tags) never go negative. */
-    const val ERA_MULTIPLIER_FLOOR = 0.50f
 
     /**
      * A listener who explicitly starts from one track expects the beginning of the queue to sound
@@ -42,29 +40,6 @@ internal object MetadataRerank {
     const val SEED_CROSS_GENRE_PENALTY = 0.80f
     const val SEED_GENRE_MIN_POOL_SUPPORT = 6
     const val SEED_GENRE_PREFIX_TARGET = 4
-
-    private val GENERIC_ALBUMS = setOf(
-        "music", "telegram", "download", "downloads", "unknown", "unknown album",
-        "untitled", "no album", "misc", "other", "singles", "the best", "best of",
-        "greatest hits", "anthology", "various artists",
-    )
-    private val GENERIC_ALBUM_PHRASES = listOf(
-        "greatest hits", "best of ", "giga hits", "soundtrack hits", "top 500",
-        "grandes voix", "plus grands tubes",
-    )
-
-    /** True when [album] is blank, a folder placeholder, or a generic hits bucket rather than a cohesive album. */
-    fun isGenericAlbum(album: String?): Boolean {
-        val norm = album.orEmpty().lowercase().replace(WHITESPACE, " ").trim()
-        if (norm.length <= 2 || norm in GENERIC_ALBUMS) return true
-        return GENERIC_ALBUM_PHRASES.any { it in norm }
-    }
-
-    /** True when two tracks by different artists belong to the same named compilation or soundtrack album. */
-    fun sharesCompilationAlbum(a: TrackMeta, b: TrackMeta): Boolean =
-        !a.sharesArtistWith(b) &&
-            !isGenericAlbum(a.album) &&
-            a.album.equals(b.album, ignoreCase = true)
 
     /**
      * Script-based language detection: Cyrillic → ru, CJK → ja, everything else → en.
@@ -152,7 +127,7 @@ internal object MetadataRerank {
      */
     fun adjustMultiplier(anchor: TrackMeta, candidate: TrackMeta): Float {
         var multiplier = 1.0f
-        if (!anchor.album.isNullOrEmpty() && anchor.album == candidate.album && anchor.sharesArtistWith(candidate)) {
+        if (!anchor.album.isNullOrEmpty() && anchor.album == candidate.album) {
             multiplier -= SAME_ALBUM_PENALTY
         }
         if (anchor.sharesArtistWith(candidate)) {
@@ -172,7 +147,7 @@ internal object MetadataRerank {
         val anchorYear = anchor.eraYear
         val candidateYear = candidate.eraYear
         if (anchorYear != null && candidateYear != null) {
-            multiplier *= (1f - ERA_DECADE_PENALTY * abs(anchorYear - candidateYear) / 10f).coerceAtLeast(ERA_MULTIPLIER_FLOOR)
+            multiplier *= 1f - ERA_DECADE_PENALTY * abs(anchorYear - candidateYear) / 10f
         }
         return multiplier
     }
@@ -248,15 +223,10 @@ internal data class TrackMeta(
      * compare by script, as before 0.9.4 (rule K of smart-research lang/PLAN_LANG).
      */
     fun sharesLanguageWith(other: TrackMeta): Boolean =
-        if (explicitlyInstrumental || other.explicitlyInstrumental) true
-        else if (!sung || !other.sung) language == other.language
-        else languages.any { it in other.languages }
+        if (!sung || !other.sung) language == other.language else languages.any { it in other.languages }
 
     /** Whether [languages] are the pack's sung languages rather than the script guess. */
     private val sung: Boolean get() = artistLanguages?.any { it != INSTRUMENTAL } == true
-
-    /** Explicit instrumental tracks have no sung lyrics and must not pay script-mismatch penalties. */
-    private val explicitlyInstrumental: Boolean get() = !sung && artistLanguages?.contains(INSTRUMENTAL) == true
     val normalizedTitle: String = MetadataRerank.normalizeTitle(title)
     val isHub: Boolean = MetadataRerank.isHubGenre(genre)
     /** Immutable metadata is normalized once instead of reparsed for every candidate at every hop. */

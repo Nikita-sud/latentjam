@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.smart
 import io.github.nikitasud.latentjam.smart.chain.IosBatchDotProducts
 import io.github.nikitasud.latentjam.smart.chain.BatchDotProducts
 import io.github.nikitasud.latentjam.smart.di.smartEnergyQualifier
+import io.github.nikitasud.latentjam.smart.di.smartEngineBTextQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLyricMoodQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLayoutQualifier
 import io.github.nikitasud.latentjam.smart.di.smartTextIndexQualifier
@@ -323,5 +324,8 @@ public actual fun smartEngineBackendModule(): Module = module {
     }
     single<IndexStore>(smartLyricMoodQualifier) {
         VersionedIndexStore("smart_lyric_mood") { name -> IosFileIndexStore(fileName = name) }
+    }
+    single<IndexStore>(smartEngineBTextQualifier) {
+        VersionedIndexStore("smart_semantic_text") { name -> IosFileIndexStore(fileName = name) }
     }
 }

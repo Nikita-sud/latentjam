@@ -79,6 +79,7 @@ class SmartStandRunner {
         println("SMART stand: ${texts.size} text vectors")
         val knowledge = ArtistKnowledge(
             MusicEntityResolver { read("music_entities_250k.bin") },
+            loadAdapter = { File(ml, "artist_adapter.bin").takeIf { it.isFile }?.readBytes() },
         ) { read("artist_knowledge.bin") }
         if (System.getenv("LJ_STAND_PERSONAL_SIM") == "1") {
             val engine = chainEngine(dir, files, knowledge, library)

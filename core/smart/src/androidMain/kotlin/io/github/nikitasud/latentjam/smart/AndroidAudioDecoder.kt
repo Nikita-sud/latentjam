@@ -804,39 +804,6 @@ internal class AndroidAudioDecoder(private val context: Context) {
         }
         val ratio = sourceRate.toDouble() / targetRate
         var validSamples = 0
-        if (sourceRate > targetRate) {
-            // Anti-aliased Lanczos-3 windowed-sinc decimation so frequencies above targetRate/2
-            // (e.g. >16 kHz in 44.1/48/96 kHz tracks) do not alias into the 32 kHz mel spectrum.
-            val cutoff = targetRate.toDouble() / sourceRate
-            val a = 3
-            val support = kotlin.math.ceil(a / cutoff).toInt()
-            val pi = kotlin.math.PI
-            for (i in 0 until targetSamples) {
-                val center = i * ratio
-                if (center >= source.size - 1) break
-                val start = maxOf(0, kotlin.math.floor(center).toInt() - support)
-                val end = minOf(source.size - 1, kotlin.math.ceil(center).toInt() + support)
-                var sum = 0.0
-                var weightSum = 0.0
-                for (k in start..end) {
-                    val d = (center - k) * cutoff
-                    val w = if (kotlin.math.abs(d) < 1e-9) {
-                        1.0
-                    } else if (kotlin.math.abs(d) >= a) {
-                        0.0
-                    } else {
-                        val pid = pi * d
-                        val pidA = pid / a
-                        (kotlin.math.sin(pid) / pid) * (kotlin.math.sin(pidA) / pidA)
-                    }
-                    sum += source[k] * w
-                    weightSum += w
-                }
-                output[i] = if (weightSum > 1e-9) (sum / weightSum).toFloat().coerceIn(-1f, 1f) else 0f
-                validSamples = i + 1
-            }
-            return DecodedWindow(output, validSamples)
-        }
         for (i in 0 until targetSamples) {
             val sourcePosition = i * ratio
             val index = sourcePosition.toInt()

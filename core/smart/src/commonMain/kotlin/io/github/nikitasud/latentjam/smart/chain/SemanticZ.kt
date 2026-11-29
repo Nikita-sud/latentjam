@@ -130,15 +130,16 @@ internal object SemanticZ {
 
     /**
      * Availability-weighted combination for an optional auxiliary semantic space and the
-     * on-device metadata-text space. When both are valid for a candidate, blends them as
-     * `weightA * zA + (1 - weightA) * zB`.
+     * on-device metadata-text space. Production currently supplies metadata text only; retaining
+     * this pure operation keeps recorded research fixtures reproducible without shipping their
+     * per-track data.
      */
-    fun combine(zA: FloatArray?, zB: FloatArray?, size: Int, weightA: Float = 0.5f): FloatArray =
+    fun combine(zA: FloatArray?, zB: FloatArray?, size: Int): FloatArray =
         FloatArray(size) { k ->
             val a = zA?.get(k)?.takeUnless { it.isNaN() }
             val b = zB?.get(k)?.takeUnless { it.isNaN() }
             when {
-                a != null && b != null -> weightA * a + (1f - weightA) * b
+                a != null && b != null -> (a + b) / 2f
                 a != null -> a
                 b != null -> b
                 else -> 0f

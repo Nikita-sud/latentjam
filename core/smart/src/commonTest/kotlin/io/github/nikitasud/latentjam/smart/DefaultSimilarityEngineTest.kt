@@ -1200,6 +1200,30 @@ internal class DefaultSimilarityEngineTest {
     }
 
     @Test
+    fun engineBKeepsArtistInSearchTextIndexWhileStagingArtistFreeSemanticVectors() = runTest {
+        val textEncoder = FakeTextEncoder()
+        val semStore = FakeIndexStore()
+        val engine = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(),
+            index = InMemoryVectorIndex(dim = 3),
+            store = FakeIndexStore(),
+            config = SmartEngineConfig(embeddingDim = 3, modelVersion = "engineb-text-test", engineB = true),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "engineb-text-engine"),
+            textEncoder = textEncoder,
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            semTextStore = semStore,
+        )
+        val queen = TrackDescriptor(TrackId("q1"), genre = "Rock", artist = "Queen", title = "Bohemian Rhapsody")
+        engine.initialize()
+        engine.ensureMetadataVectors(listOf(queen))
+
+        assertTrue(textEncoder.encodedMetadata.any { it.contains("Queen") }, "search textIndex keeps artist even with engineB: ${textEncoder.encodedMetadata}")
+        assertTrue(textEncoder.encodedMetadata.any { !it.contains("Queen") && it.contains("Rock") }, "engineB also stages artist-free semantic vector: ${textEncoder.encodedMetadata}")
+        assertTrue(semStore.snapshots.values.single().containsKey(queen.id))
+    }
+
+    @Test
     fun synchronizeLibraryReencodesChangedMetadataForSemanticSearch() = runTest {
         val textEncoder = FakeTextEncoder()
         val engine = DefaultSimilarityEngine(

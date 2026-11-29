@@ -55,6 +55,9 @@ public val smartEnergyQualifier: StringQualifier = named("smart-energy")
 /** The cached 3-float lyric mood tuple per track (`[valence, sadProb, partyProb]`). */
 public val smartLyricMoodQualifier: StringQualifier = named("smart-lyric-mood")
 
+/** Engine B's artist-free metadata-text store for SmartChain semantic z. */
+public val smartEngineBTextQualifier: StringQualifier = named("smart-engineb-text")
+
 /**
  * Koin module providing the SMART similarity engine.
  *
@@ -124,6 +127,7 @@ public val smartEngineModule: Module = module {
     single<io.github.nikitasud.latentjam.smart.cluster.RegionIdentityStore> { io.github.nikitasud.latentjam.smart.cluster.NoRegionIdentityStore }
     single<IndexStore>(smartEnergyQualifier) { NoopIndexStore() }
     single<IndexStore>(smartLyricMoodQualifier) { NoopIndexStore() }
+    single<IndexStore>(smartEngineBTextQualifier) { NoopIndexStore() }
 
     single<SimilarityEngine> {
         DefaultSimilarityEngine(
@@ -145,6 +149,7 @@ public val smartEngineModule: Module = module {
             scratchRows = getOrNull<RowStoreFactory>() ?: RowStoreFactory.Heap,
             // And a third for the background hub pass, which must not hold either.
             hubDispatcher = createPlatformSmartEngineDispatcher(),
+            semTextStore = getOrNull<IndexStore>(smartEngineBTextQualifier),
         )
     }
 }
