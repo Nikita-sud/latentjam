@@ -72,7 +72,7 @@
     },
     "music_entities_250k.bin": {
       "license": "CC0-1.0",
-      "provenance": "LICENSE-MODEL.txt; MusicBrainz core and Wikidata"
+      "provenance": "LICENSE-MODEL.txt; MusicBrainz core and Wikidata, asset lineage still to audit"
     },
     "mnv4_audio.onnx": {
       "license": "Apache-2.0",

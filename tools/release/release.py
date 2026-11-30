@@ -313,8 +313,7 @@ on its own (it copies the last four blocks verbatim; VercodeOperation 10 * %c + 
   it builds the reduced ONNX Runtime from the `onnxruntime-latentjam` srclib (native build only, nothing in it is
   edited) into `build/reduced-ort/maven`, which is scanignored. That built AAR is also in the source tarball.
 - scanignore `androidApp/src/main/assets/ml/*.bin`: data only (packed indices and tables; provenance and licences
-  in `androidApp/src/main/assets/ml/LICENSE-MODEL.txt`). Some of these files are not packaged at all
-  (`ignoreAssetsPattern` in androidApp/build.gradle.kts); host tests read them in place.
+  in `androidApp/src/main/assets/ml/LICENSE-MODEL.txt`).
 - scandelete names whole test/fixture directories: `tools/fuzz/corpus`, `core/smart/src/commonTest/resources`,
   `core/smart/src/androidHostTest/resources`, `iosApp/iosApp/ml` (the iOS copy of the data).
 - The other three ABIs use Maven Central's onnxruntime-android, as every earlier version did.

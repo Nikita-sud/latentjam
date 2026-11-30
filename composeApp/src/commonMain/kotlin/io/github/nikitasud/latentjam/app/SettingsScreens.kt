@@ -2551,6 +2551,7 @@ private fun DuplicatesSettings(
                         runCatching { carrySmartExclusions(AppGraph.smartExclusions, merged) }
                         DuplicateMerges.rememberIn(settings, merged)
                     },
+                    favoriteTimes = AppGraph.favoriteTimes,
                 )
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key }

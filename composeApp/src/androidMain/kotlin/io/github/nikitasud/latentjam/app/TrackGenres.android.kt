@@ -41,6 +41,9 @@ internal actual suspend fun readEmbeddedFacts(track: TrackDescriptor): EmbeddedT
 internal actual fun ownCoverOnly(artworkUri: String, revision: String?): String =
     MediaStoreArtwork.ownCoverOnly(artworkUri, revision)
 
+internal actual fun preferOwnCover(artworkUri: String, revision: String?): String =
+    MediaStoreArtwork.preferOwnCover(artworkUri, revision)
+
 /** MediaStore files a song whose file names no album under its folder's name. */
 internal actual val scannerNamesAlbumsAfterFolders: Boolean = true
 

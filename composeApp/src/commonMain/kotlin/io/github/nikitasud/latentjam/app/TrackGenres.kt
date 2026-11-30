@@ -26,6 +26,13 @@ internal expect suspend fun readEmbeddedFacts(track: TrackDescriptor): EmbeddedT
 internal expect fun ownCoverOnly(artworkUri: String, revision: String?): String
 
 /**
+ * [artworkUri] marked to try the song's own embedded picture before falling back to the folder/album's
+ * cover, for a song in a folder the listener marked as an album; unchanged on platforms without shared
+ * folder-album covers.
+ */
+internal expect fun preferOwnCover(artworkUri: String, revision: String?): String
+
+/**
  * Whether the platform's scanner reports the name of a song's folder as its album when the file
  * names none (Android's MediaStore). Where it does not, an album always comes from the file.
  */

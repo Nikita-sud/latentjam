@@ -58,17 +58,8 @@ internal class OnnxTextEncoder(
 
     override fun encode(metadata: String): FloatArray? {
         if (metadata.isBlank()) return null
-        val ids = (tokenizer ?: return null).encode(metadata)
-        return encodeIds(ids)
-    }
-
-    override fun encodeDocument(text: String, maxChunks: Int): FloatArray? {
-        val tok = tokenizer ?: return null
-        return encodeDocumentChunks(text, tok, maxChunks, ::encodeIds)
-    }
-
-    private fun encodeIds(ids: IntArray): FloatArray? {
         val activeSession = session ?: return null
+        val ids = (tokenizer ?: return null).encode(metadata)
         val environment = offlineOrtEnvironment()
         val shape = longArrayOf(1L, ids.size.toLong())
 

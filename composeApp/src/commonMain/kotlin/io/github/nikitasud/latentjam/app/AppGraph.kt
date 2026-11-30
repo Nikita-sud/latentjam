@@ -273,19 +273,9 @@ object AppGraph {
                                 themeBonus = SMART_THEME_BONUS,
                                 // c095: no learned correction — the queue theme replaces it.
                                 judgedCorrection = SMART_JUDGED_CORRECTION,
-                                // Ship proven blind-test winner Engine B (engineB = true, artist-free text, no
-                                // theme energy double-count, textPoolChannel = false, sequencer weights = 0f).
-                                // Experimental SMART v2 additions (sessionSteering, moodClashWeight, lyricMoodWeight)
-                                // stay at 0f for 0.9.7 until a repeat human blind A/B test confirms them
-                                // (SMART_V2_MOOD lost -0.105 [-0.203, -0.003] on played rows in RESULT_V2.json;
-                                // clean-room LyricMoodHead C2 delta was +0.0077 [-0.0189, +0.0302]).
+                                // Engine B (28:12 blind owner A/B, p=0.0083; artist-free semantic text, fixed
+                                // 2.4 theme unit, no theme energy double-count).
                                 engineB = true,
-                                textPoolChannel = false,
-                                sessionSteering = 0f,
-                                sequencerEnergyWeight = 0f,
-                                sequencerGenreWeight = 0f,
-                                moodClashWeight = 0f,
-                                lyricMoodWeight = 0f,
                             )
                         }
                         // SMART's personal evidence, one cache for SMART and the Statistics page's strong links.
@@ -561,6 +551,9 @@ object AppGraph {
     internal suspend fun forgetFavoriteTimes() {
         koin.getOrNull<FavoriteTimes>()?.clear()
     }
+
+    internal val favoriteTimes: FavoriteTimes?
+        get() = koin.getOrNull()
 
     /** SMART's impression log, for the debug export (null when the platform binds none). */
     internal val smartImpressionLog: SmartImpressionLog?
@@ -981,21 +974,6 @@ object AppGraph {
                     throw cancelled
                 } catch (failure: Exception) {
                     println("SMART: energy pass failed (${failure::class.simpleName})")
-                }
-                if (koin.get<SmartEngineConfig>().lyricMoodWeight > 0f) {
-                    try {
-                        val readLyrics = createLyricsReader(koin, reportReadFailures = false)
-                        stageMetadataInChunks(
-                            tracks = tracks,
-                            stage = { chunk -> engine.stageLyricMoods(chunk) { track -> readLyrics(track)?.text } },
-                            checkpoint = engine::persistPendingAnalysis,
-                            pause = { delay(AUTOMATIC_INDEX_YIELD_MS) },
-                        )
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        println("SMART: lyric mood pass failed (${failure::class.simpleName})")
-                    }
                 }
                 // A finished pass is not paused: a Pause that arrived during its last chunk is moot.
                 if (control.userPaused.value) control.setUserPaused(false)

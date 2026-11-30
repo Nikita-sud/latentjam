@@ -52,9 +52,6 @@ public val smartLayoutQualifier: StringQualifier = named("smart-layout-index")
 /** The cached semantic-head energy e per track (PLAN_AUDIO_ON §8.8). */
 public val smartEnergyQualifier: StringQualifier = named("smart-energy")
 
-/** The cached 3-float lyric mood tuple per track (`[valence, sadProb, partyProb]`). */
-public val smartLyricMoodQualifier: StringQualifier = named("smart-lyric-mood")
-
 /** Engine B's artist-free metadata-text store for SmartChain semantic z. */
 public val smartEngineBTextQualifier: StringQualifier = named("smart-engineb-text")
 
@@ -130,7 +127,6 @@ public val smartEngineModule: Module = module {
     single<io.github.nikitasud.latentjam.smart.cluster.MapRefreshStateStore> { io.github.nikitasud.latentjam.smart.cluster.NoMapRefreshStateStore }
     single<io.github.nikitasud.latentjam.smart.cluster.RegionIdentityStore> { io.github.nikitasud.latentjam.smart.cluster.NoRegionIdentityStore }
     single<IndexStore>(smartEnergyQualifier) { NoopIndexStore() }
-    single<IndexStore>(smartLyricMoodQualifier) { NoopIndexStore() }
     single<IndexStore>(smartEngineBTextQualifier) { NoopIndexStore() }
 
     single<SimilarityEngine> {
@@ -147,7 +143,6 @@ public val smartEngineModule: Module = module {
             clock = getOrNull<SmartClock>() ?: SmartClock,
             batchDotProducts = getOrNull<BatchDotProducts>() ?: BatchDotProducts.Portable,
             energyStore = getOrNull<IndexStore>(smartEnergyQualifier),
-            lyricMoodStore = if (get<SmartEngineConfig>().lyricMoodWeight > 0f) getOrNull<IndexStore>(smartLyricMoodQualifier) else null,
             // A second engine-priority thread: indexing's inference never holds the one reads use.
             inferenceDispatcher = createPlatformSmartEngineDispatcher(),
             scratchRows = getOrNull<RowStoreFactory>() ?: RowStoreFactory.Heap,

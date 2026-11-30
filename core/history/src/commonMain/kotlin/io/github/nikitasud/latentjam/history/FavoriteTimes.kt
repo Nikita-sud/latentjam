@@ -24,6 +24,7 @@ public interface FavoriteTimeStore {
 public class FavoriteTimes(private val store: FavoriteTimeStore) {
     private val mutex = Mutex()
     private var times: MutableMap<TrackId, Long>? = null
+    private val movedTimeless = HashSet<TrackId>()
 
     /** The heart time of every favourite that has one. */
     public suspend fun all(): Map<TrackId, Long> = mutex.withLock { HashMap(loaded().orEmpty()) }
@@ -33,9 +34,38 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
         if (added.isEmpty() && removed.isEmpty()) return
         // Unreadable now: skip this change rather than write a file holding only it over every other time.
         val map = loaded() ?: return@withLock
-        for (id in removed) map.remove(id)
-        for (id in added) map[id] = atMs
+        for (id in removed) {
+            map.remove(id)
+            movedTimeless.remove(id)
+        }
+        for (id in added) {
+            if (movedTimeless.remove(id)) continue
+            if (id !in map) map[id] = atMs
+        }
         runCatching { store.write(map.entries.map { (id, at) -> "$FORMAT|${id.value.encodeHex()}|$at" }) }
+    }
+
+    /**
+     * Transfers the heart time(s) of [heartedSources] to [survivor] before a file move or duplicate merge rewrites
+     * [Favorites]: [survivor] keeps the earliest recorded timestamp instead of being stamped as newly hearted when
+     * the favourites observer sees the id replacement, and a legacy favourite that had no timestamp stays timeless.
+     */
+    public suspend fun move(heartedSources: Collection<TrackId>, survivor: TrackId): Unit = mutex.withLock {
+        val leaving = heartedSources.filter { it != survivor }
+        if (leaving.isEmpty()) return
+        val map = loaded() ?: return@withLock
+        val candidates = ArrayList<Long>()
+        map[survivor]?.let(candidates::add)
+        for (id in leaving) map.remove(id)?.let(candidates::add)
+        leaving.forEach(movedTimeless::remove)
+        val earliest = candidates.minOrNull()
+        if (earliest != null) {
+            movedTimeless.remove(survivor)
+            map[survivor] = earliest
+            runCatching { store.write(map.entries.map { (id, at) -> "$FORMAT|${id.value.encodeHex()}|$at" }) }
+        } else if (survivor !in map) {
+            movedTimeless.add(survivor)
+        }
     }
 
     /**
@@ -44,6 +74,7 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
      */
     public suspend fun clear(): Unit = mutex.withLock {
         times = LinkedHashMap()
+        movedTimeless.clear()
         runCatching { store.write(emptyList()) }
     }
 

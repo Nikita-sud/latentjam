@@ -32,36 +32,23 @@ import kotlinx.coroutines.withContext
 internal actual fun rememberLyricsReader(reportReadFailures: Boolean): suspend (TrackDescriptor) -> Lyrics? {
     val context = LocalContext.current.applicationContext
     return remember(context, reportReadFailures) {
-        androidLyricsReader(context, reportReadFailures)
-    }
-}
-
-internal actual fun createLyricsReader(
-    koin: org.koin.core.Koin,
-    reportReadFailures: Boolean,
-): suspend (TrackDescriptor) -> Lyrics? = androidLyricsReader(
-    koin.get<Context>().applicationContext,
-    reportReadFailures,
-)
-
-private fun androidLyricsReader(
-    context: Context,
-    reportReadFailures: Boolean,
-): suspend (TrackDescriptor) -> Lyrics? = { track ->
-    withContext(Dispatchers.IO) {
-        val embedded = try {
-            readEmbeddedLyrics(context, track)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            if (reportReadFailures) throw failure
-            null
-        } catch (tooLarge: OutOfMemoryError) {
-            // The tag is read whole, an embedded cover included: on a small heap a large one does not fit.
-            if (reportReadFailures) throw java.io.IOException("the tag does not fit in memory", tooLarge)
-            null
+        { track ->
+            withContext(Dispatchers.IO) {
+                val embedded = try {
+                    readEmbeddedLyrics(context, track)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    if (reportReadFailures) throw failure
+                    null
+                } catch (tooLarge: OutOfMemoryError) {
+                    // The tag is read whole, an embedded cover included: on a small heap a large one does not fit.
+                    if (reportReadFailures) throw java.io.IOException("the tag does not fit in memory", tooLarge)
+                    null
+                }
+                SidecarLyrics.choose(embedded, readSidecarLyrics(context, track))
+            }
         }
-        SidecarLyrics.choose(embedded, readSidecarLyrics(context, track))
     }
 }
 

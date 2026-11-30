@@ -240,11 +240,6 @@ class SmartStandRunner {
             themeSlots = System.getenv("LJ_STAND_THEME_SLOTS")?.toInt() ?: SMART_THEME_SLOTS,
             themeBonus = System.getenv("LJ_STAND_THEME_BONUS")?.toFloat() ?: SMART_THEME_BONUS,
             engineB = System.getenv("LJ_STAND_ENGINE_B") == "1",
-            textPoolChannel = System.getenv("LJ_STAND_TEXT_POOL") == "1",
-            sessionSteering = System.getenv("LJ_STAND_SESSION_STEERING")?.toFloat() ?: 0f,
-            sequencerEnergyWeight = System.getenv("LJ_STAND_SEQ_ENERGY")?.toFloat() ?: 0f,
-            sequencerGenreWeight = System.getenv("LJ_STAND_SEQ_GENRE")?.toFloat() ?: 0f,
-            moodClashWeight = System.getenv("LJ_STAND_MOOD_CLASH")?.toFloat() ?: 0f,
         )
         val engine = io.github.nikitasud.latentjam.smart.createHostSimilarityEngine(
             config, backend, store(versioned(files, "smart_index", AUDIO_MODEL_VERSION).name), store("smart_text_index.bin"),

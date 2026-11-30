@@ -58,6 +58,7 @@ internal suspend fun performDuplicateMerge(
     onDataChanged: suspend () -> Unit,
     onListensMoved: () -> Unit = {},
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
+    favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
 ) {
     require(!deleteFiles || canDeleteDuplicateFiles(merges)) {
         "Some duplicate copies cannot be deleted from this source"
@@ -74,6 +75,7 @@ internal suspend fun performDuplicateMerge(
                 playlists = playlists,
                 favorites = favorites,
                 history = history,
+                favoriteTimes = favoriteTimes,
                 onHideTrack = {
                     losers += it
                     merged += it.id to survivor.track.id
@@ -120,13 +122,14 @@ internal suspend fun mergeDuplicatesToTheEnd(
     onDataChanged: suspend () -> Unit,
     onListensMoved: () -> Unit = {},
     onCopiesMerged: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
+    favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
 ) {
     var toDelete: List<TrackDescriptor>? = null
     runToTheEnd {
         performDuplicateMerge(
             merges, deleteFiles, playlists, favorites, history, onHideTracks,
             onDeleteTracks = { toDelete = it },
-            onDataChanged, onListensMoved, onCopiesMerged,
+            onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes,
         )
     }
     currentCoroutineContext().ensureActive()

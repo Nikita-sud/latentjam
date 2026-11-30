@@ -82,9 +82,7 @@ public data class LibraryWorld(
         val suffix = name.substringAfterLast(" • ")
         if (suffix == "Mix") return null
         val repDecade = representative.worldDecade()
-        if (nameSource == LibraryWorldNameSource.GENRE && repDecade != null && suffix == "${repDecade}s" &&
-            tracks.all { it.worldDecade() == repDecade }
-        ) return null
+        if (nameSource == LibraryWorldNameSource.GENRE && repDecade != null && suffix == "${repDecade}s") return null
         if (Genres.rawSet(representative.genre).any { it.equals(name, ignoreCase = true) }) return null
         return suffix
     }

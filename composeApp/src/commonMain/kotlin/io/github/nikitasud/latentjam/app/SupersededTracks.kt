@@ -53,6 +53,7 @@ internal class SupersededTracks(
      * alone for a hidden track. Told once, before the library is; a failure here does not undo the move.
      */
     private val onMoved: suspend (List<Pair<TrackId, TrackId>>) -> Unit = {},
+    private val favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
 ) {
     private val mutablePasses = MutableStateFlow(0L)
 
@@ -112,6 +113,7 @@ internal class SupersededTracks(
                         playlists = playlists,
                         favorites = favorites,
                         history = listensLater,
+                        favoriteTimes = favoriteTimes,
                         onHideTrack = {},
                     )
                     listensDue += moving
@@ -239,6 +241,7 @@ internal fun SupersededTracksEffect(
                 runCatching { carrySmartExclusions(AppGraph.smartExclusions, moved) }
                 DuplicateMerges.rememberIn(AppGraph.settings, moved)
             },
+            favoriteTimes = AppGraph.favoriteTimes,
         )
     }
     // Also when a scan found a pair and the list of tracks is what it was (see MusicLibrary.supersededChanges).

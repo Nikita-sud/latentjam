@@ -12,8 +12,8 @@ License, Version 2.0 (included as LICENSE in the repository root):
   artist_adapter.bin
 
 The embedded linear/scoring weights inside the application's source code
-(ThemePool / SMART_THEME_WEIGHTS, MoodClashHead, and LyricMoodHead) are also
-licensed under Apache-2.0 by LatentJam.
+(ThemePool / SMART_THEME_WEIGHTS) are also licensed under Apache-2.0 by
+LatentJam.
 
 music_entities_250k.bin is CC0-1.0 (see below).
 
@@ -44,8 +44,8 @@ preference. Both mnv4_audio.onnx and universal_semantic_head.onnx are licensed
 Apache-2.0 by LatentJam.
 
 Free Music Archive dataset attribution:
-Audio and metadata used offline during clean training of mnv4_audio.onnx,
-universal_semantic_head.onnx, and MoodClashHead come from the Free Music
+Audio and metadata used offline during clean training of mnv4_audio.onnx and
+universal_semantic_head.onnx come from the Free Music
 Archive dataset (Defferrard, Benzi, Vandergheynst & Bresson, "FMA: A Dataset
 For Music Analysis", ISMIR 2017, https://github.com/mdeff/fma). FMA metadata
 (fma_metadata, tracks.csv) is licensed CC BY 4.0, and only tracks whose own
@@ -88,27 +88,6 @@ using its outputs, including for training) across licence-filtered Free Music
 Archive libraries and a private evaluation library (track lists and derived
 sound hints only; no Million Playlist Dataset data) on features computed on
 the device.
-
-MoodClashHead (core/smart MoodClashHead.kt):
-An 8-axis mood/character linear Ridge head (valence, darkness, intensity,
-playful, vocal, acoustic, groove, cinematic; 8 x 960 weights plus feature
-means and output intercepts) operating on the shipped 960-dimensional A0
-audio embeddings. Fitted strictly on 3,802 artist-disjoint licence-filtered
-FMA tracks (CC BY, CC0 or public domain only) with zero-shot labels from
-Qwen/Qwen2-Audio-7B-Instruct (Apache-2.0). Contains zero proprietary API data
-and adds zero extra ONNX operators. Offered under Apache-2.0 by LatentJam.
-
-LyricMoodHead (core/smart LyricMoodHead.kt):
-A compact 3-axis lyric mood linear head (valence, sad/melancholic,
-party/dance; 3 x 391 weights plus 3 intercepts = 1,176 floats) combining the
-shipped 384-dimensional TextEncoder document embedding with 7 bilingual EN+RU
-emotion stem-density features. Fitted deterministically via
-tools/research/train_lyric_mood_head.py strictly on permissively licensed
-public emotion passages constructed from google-research-datasets/go_emotions
-(Apache-2.0) and seara/ru_go_emotions (MIT), with zero copyrighted song
-lyrics, zero listening history, and zero proprietary LLM API labels. At
-runtime all inference executes locally over the listener's own lyrics and
-persists only 3 floats per track. Offered under Apache-2.0 by LatentJam.
 
 Artist knowledge, adapter, entity index, and text encoder
 ---------------------------------------------------------

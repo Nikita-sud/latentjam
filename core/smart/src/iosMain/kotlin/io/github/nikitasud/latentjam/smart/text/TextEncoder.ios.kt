@@ -83,14 +83,6 @@ internal class IosTextEncoder : TextEncoder {
             ?.takeIf { it.size == TextEncoder.TEXT_DIM && it.all(Float::isFinite) }
     }
 
-    override fun encodeDocument(text: String, maxChunks: Int): FloatArray? {
-        val provider = lease?.currentProvider() ?: return null
-        val tok = tokenizer ?: return null
-        return encodeDocumentChunks(text, tok, maxChunks) { chunk ->
-            provider.encodeText(LongArray(chunk.size) { chunk[it].toLong() })
-        }
-    }
-
     override fun close(): Unit {
         tokenizer = null
         lease?.release()

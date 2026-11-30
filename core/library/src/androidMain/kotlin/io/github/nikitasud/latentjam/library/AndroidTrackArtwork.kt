@@ -150,6 +150,11 @@ internal fun <T : Any> loadArtworkWithFallback(
         if (missingArtwork { holdsNoPicture(own).takeIf { it } } == true) return null
         return missingArtwork { provider(uri) }
     }
+    if (own != null && MediaStoreArtwork.prefersOwnCover(uri)) {
+        missingArtwork { embedded(own) }?.let { return it }
+        missingArtwork { provider(uri) }?.let { return it }
+        return MediaStoreArtwork.albumFallback(uri)?.let { album -> missingArtwork { provider(album) } }
+    }
     missingArtwork { provider(uri) }?.let { return it }
     MediaStoreArtwork.audioFallback(uri)?.let { audio ->
         missingArtwork { embedded(audio) }?.let { return it }

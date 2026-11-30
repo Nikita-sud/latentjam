@@ -95,6 +95,27 @@ internal class AndroidTrackArtworkTest {
     }
 
     @Test
+    fun aSongInAMarkedFolderPrefersItsOwnEmbeddedPictureBeforeTheFoldersCover() {
+        val markedSong = MediaStoreArtwork.preferOwnCover(song, "rev-42")
+        assertTrue(MediaStoreArtwork.prefersOwnCover(markedSong))
+        assertEquals("content://media/external/audio/albumart/7?v=abc.5c93b99659b007ab", MediaStoreArtwork.albumFallback(markedSong))
+
+        // Has its own embedded cover: shows its own cover without asking MediaProvider (which may return a neighbour's).
+        val embeddedReads = mutableListOf<String>()
+        assertEquals("own-embedded", loadArtworkWithFallback(markedSong, {
+            error("neighbour cover from provider must not win over own embedded cover")
+        }, {
+            embeddedReads += it
+            "own-embedded"
+        }))
+        assertEquals(listOf(audio), embeddedReads)
+
+        // Has no embedded cover of its own: falls back to the folder's image or the album's cover.
+        assertEquals("folder-image", loadArtworkWithFallback(markedSong, { if (it == markedSong) "folder-image" else null }, { null }))
+        assertEquals("album-cover", loadArtworkWithFallback(markedSong, { if (it.startsWith("content://media/external/audio/albumart/7")) "album-cover" else null }, { null }))
+    }
+
+    @Test
     fun onlyTagsReadWholeWithoutAPictureSayThereIsNone() {
         val untagged = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x64) + ByteArray(2048)
         assertTrue(tagsHoldNoPicture(ByteArraySource(untagged)))

@@ -1,6 +1,6 @@
 Mark folders as albums for tracks without album tags.
 Import audio from a video (Settings › Library).
-Files moved or copied on storage keep their listens, favorites, playlists, and SMART analysis.
-More cohesive SMART queues that focus on how songs sound and feel rather than artist names alone.
+Moved files keep their listens, favorites, and playlists (copy-then-delete on Android 11+).
+SMART queues calibrate theme scale and encode song text without artist names.
 Faster Map builds, zoom-aware cluster labels, and improved For You mixes.
 Search, lyric timing, cover art, tag editor, folder playback, and voice search fixes.

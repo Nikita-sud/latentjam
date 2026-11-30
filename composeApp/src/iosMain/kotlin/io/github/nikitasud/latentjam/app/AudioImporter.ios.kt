@@ -45,9 +45,11 @@ import platform.AVFoundation.timeRange
 import platform.AVFoundation.tracksWithMediaType
 import platform.CoreMedia.kCMPersistentTrackID_Invalid
 import platform.CoreMedia.kCMTimeZero
+import platform.Foundation.NSDate
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSNumber
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
@@ -57,6 +59,7 @@ import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDomainMask
+import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplication
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
@@ -139,6 +142,7 @@ private fun copyIntoDocuments(urls: List<NSURL>): AudioImportResult {
         attributes = null,
         error = null,
     )
+    runCatching { sweepStaleImportPartials(destinationPath) }
     val destinationDirectory = NSURL.fileURLWithPath(destinationPath, isDirectory = true)
     var imported = 0
     var skipped = 0
@@ -473,6 +477,23 @@ private val PICKED_CONTENT_TYPES: List<UTType> = listOfNotNull(
 
 /** Suffix of the in-flight copy: no audio extension matches it, so the scanner ignores it. */
 private const val PARTIAL_SUFFIX = ".partial"
+private const val STALE_PARTIAL_SECONDS = 3600.0
+
+/**
+ * Deletes staging `.partial` files left in [directory] by an import interrupted when the process was killed. Only
+ * dot-prefixed `.partial` files older than [STALE_PARTIAL_SECONDS] are removed, so an active import is untouched.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun sweepStaleImportPartials(directory: String, nowSeconds: Double = NSDate().timeIntervalSince1970) {
+    val manager = NSFileManager.defaultManager
+    for (name in manager.contentsOfDirectoryAtPath(directory, null).orEmpty().filterIsInstance<String>()) {
+        if (!name.startsWith(".") || !name.endsWith(PARTIAL_SUFFIX)) continue
+        val path = "$directory/$name"
+        val modified = (manager.attributesOfItemAtPath(path, null)?.get(NSFileModificationDate) as? NSDate)
+            ?.timeIntervalSince1970 ?: continue
+        if (nowSeconds - modified > STALE_PARTIAL_SECONDS) manager.removeItemAtPath(path, null)
+    }
+}
 
 /** Names tried before a picked file is reported as failed instead of looping forever. */
 private const val MAX_NAME_ATTEMPTS = 100

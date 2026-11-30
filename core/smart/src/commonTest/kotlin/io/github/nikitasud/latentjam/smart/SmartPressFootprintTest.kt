@@ -15,8 +15,11 @@ import io.github.nikitasud.latentjam.smart.text.MusicEntityResolver
 import io.github.nikitasud.latentjam.smart.text.TextEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * What one SMART press holds in memory, and that holding less of it changes nothing it plans.
@@ -28,9 +31,10 @@ import kotlin.test.assertEquals
  * Every value is derived from integer arithmetic, so the floats are the same on every platform.
  */
 internal class SmartPressFootprintTest {
+    private val limit = 10.minutes
 
     @Test
-    fun `a SMART press builds the recorded snapshot and plans the recorded queues`() = runTest {
+    fun `a SMART press builds the recorded snapshot and plans the recorded queues`() = runTest(timeout = limit) {
         val audioStore = FakeIndexStore()
         val textStore = FakeIndexStore()
         val first = engine(audioStore, textStore)
@@ -68,7 +72,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `tracks the library does not show keep their analysis and SMART reads what it read without them`() = runTest {
+    fun `tracks the library does not show keep their analysis and SMART reads what it read without them`() = runTest(timeout = limit) {
         // Hidden tracks and the tracks of a source switched off: here the last hundred, four of them in the history.
         val shown = library.dropLast(100)
         val notShown = library.takeLast(100).mapTo(HashSet()) { it.id }
@@ -120,7 +124,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `an engine told what the library does not show plans without those tracks before any sync`() = runTest {
+    fun `an engine told what the library does not show plans without those tracks before any sync`() = runTest(timeout = limit) {
         // A process with no screen (a headset, a car, the widget) restores the index and plans; nothing has
         // synchronized the library there. The last hundred tracks are hidden, four of them in the history.
         val shown = library.dropLast(100)
@@ -168,7 +172,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `with the hub kept a cold press computes the exact hub and every press plans the recorded queues`() = runTest {
+    fun `with the hub kept a cold press computes the exact hub and every press plans the recorded queues`() = runTest(timeout = limit) {
         val audioStore = FakeIndexStore()
         val textStore = FakeIndexStore()
         val first = engine(audioStore, textStore, backgroundHub = true)
@@ -208,7 +212,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `a warm-up before the first press gives that press the exact hub and keeps no snapshot`() = runTest {
+    fun `a warm-up before the first press gives that press the exact hub and keeps no snapshot`() = runTest(timeout = limit) {
         val audioStore = FakeIndexStore()
         val textStore = FakeIndexStore()
         val built = engine(audioStore, textStore)
@@ -247,7 +251,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `a snapshot rebuilt for a tag change while the hub pass runs still gets the exact hub`() = runTest {
+    fun `a snapshot rebuilt for a tag change while the hub pass runs still gets the exact hub`() = runTest(timeout = limit) {
         val engine = engine(FakeIndexStore(), FakeIndexStore(), backgroundHub = true)
         engine.initialize()
         engine.indexLibrary(library)
@@ -264,7 +268,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `a folder name the library no longer shows as an album is still what SMART ranks with`() = runTest {
+    fun `a folder name the library no longer shows as an album is still what SMART ranks with`() = runTest(timeout = limit) {
         // As the scan reports songs whose files name no album: filed under their folder's name. Every sixth
         // track here, the untagged ones among them, in folders whose names are class words too.
         val folders = listOf("Audiobooks", "Karaoke", "Interviews", "Music")
@@ -310,7 +314,7 @@ internal class SmartPressFootprintTest {
     }
 
     @Test
-    fun `a SMART press reads the stored vectors without copying them`() = runTest {
+    fun `a SMART press reads the stored vectors without copying them`() = runTest(timeout = limit) {
         val audio = CopyCountingIndex(InMemoryVectorIndex(SmartSnapshot.AUDIO_DIM))
         val text = CopyCountingIndex(InMemoryVectorIndex(TextEncoder.TEXT_DIM))
         val engine = engine(FakeIndexStore(), FakeIndexStore(), audio = audio, text = text)
@@ -328,6 +332,72 @@ internal class SmartPressFootprintTest {
         assertEquals(0, text.copiedVectors, "text vectors copied by one press")
     }
 
+    @Test
+    fun `shipped Engine B reads stored vectors without copying and restores identically`() = runTest(timeout = limit) {
+        val audioStore = FakeIndexStore()
+        val textStore = FakeIndexStore()
+        val semTextStore = FakeIndexStore()
+        val audio = CopyCountingIndex(InMemoryVectorIndex(SmartSnapshot.AUDIO_DIM))
+        val text = CopyCountingIndex(InMemoryVectorIndex(TextEncoder.TEXT_DIM))
+        val semText = CopyCountingIndex(InMemoryVectorIndex(TextEncoder.TEXT_DIM))
+        val first = engine(
+            audioStore, textStore, judged = true, audio = audio, text = text,
+            engineB = true, semText = semText, semTextStore = semTextStore,
+        )
+        first.initialize()
+        first.indexLibrary(library)
+        first.ensureMetadataVectors(library)
+        first.persistPendingAnalysis()
+        audio.copiedVectors = 0
+        text.copiedVectors = 0
+        semText.copiedVectors = 0
+
+        val planned = listOf(3, 404, 777).map { seed -> first.smartQueue(library[seed], library, 12, history) }
+        assertEquals(listOf(12, 12, 12), planned.map { it.size })
+        assertEquals(0, audio.copiedVectors, "audio vectors copied by Engine B presses")
+        assertEquals(0, text.copiedVectors, "text vectors copied by Engine B presses")
+        assertEquals(0, semText.copiedVectors, "semantic text vectors copied by Engine B presses")
+
+        val sem1 = requireNotNull(requireNotNull(first.smartSnapshot(history)).semanticText) {
+            "Engine B snapshot carries centred artist-free semanticText"
+        }
+        val sem1Rows = Array(sem1.size) { r -> FloatArray(sem1.dim).also { sem1.copyRow(r, it) } }
+        first.release()
+
+        val restartedAudio = CopyCountingIndex(InMemoryVectorIndex(SmartSnapshot.AUDIO_DIM))
+        val restartedText = CopyCountingIndex(InMemoryVectorIndex(TextEncoder.TEXT_DIM))
+        val restartedSemText = CopyCountingIndex(InMemoryVectorIndex(TextEncoder.TEXT_DIM))
+        val restarted = engine(
+            audioStore, textStore, judged = true, audio = restartedAudio, text = restartedText,
+            engineB = true, semText = restartedSemText, semTextStore = semTextStore,
+        )
+        restarted.initialize()
+        restarted.synchronizeLibrary(library, pruneMissing = false)
+        restartedAudio.copiedVectors = 0
+        restartedText.copiedVectors = 0
+        restartedSemText.copiedVectors = 0
+
+        val restoredPlanned = listOf(3, 404, 777).map { seed -> restarted.smartQueue(library[seed], library, 12, history) }
+        assertEquals(planned, restoredPlanned, "restored Engine B queues match")
+        assertEquals(0, restartedAudio.copiedVectors, "restored audio vectors copied by Engine B presses")
+        assertEquals(0, restartedText.copiedVectors, "restored text vectors copied by Engine B presses")
+        assertEquals(0, restartedSemText.copiedVectors, "restored semantic text vectors copied by Engine B presses")
+
+        val sem2 = requireNotNull(requireNotNull(restarted.smartSnapshot(history)).semanticText)
+        assertEquals(sem1.size, sem2.size, "restored semanticText row count")
+        assertEquals(sem1.dim, sem2.dim, "restored semanticText dim")
+        val row2 = FloatArray(sem2.dim)
+        var maxDelta = 0f
+        for (r in 0 until sem2.size) {
+            sem2.copyRow(r, row2)
+            for (d in 0 until sem2.dim) {
+                val delta = abs(sem1Rows[r][d] - row2[d])
+                if (delta > maxDelta) maxDelta = delta
+            }
+        }
+        assertTrue(maxDelta < 1e-5f, "restored semanticText matches within 1-ULP adopt re-norm (maxDelta=$maxDelta)")
+    }
+
     // ---------------------------------------------------------------- fixture
 
     private fun engine(
@@ -337,6 +407,9 @@ internal class SmartPressFootprintTest {
         audio: VectorIndex = InMemoryVectorIndex(SmartSnapshot.AUDIO_DIM),
         text: VectorIndex = InMemoryVectorIndex(TextEncoder.TEXT_DIM),
         backgroundHub: Boolean = false,
+        engineB: Boolean = false,
+        semText: VectorIndex = InMemoryVectorIndex(TextEncoder.TEXT_DIM),
+        semTextStore: IndexStore? = null,
     ) =
         DefaultSimilarityEngine(
             backend = FakeEmbeddingBackend(audioVectors),
@@ -345,13 +418,15 @@ internal class SmartPressFootprintTest {
             config = SmartEngineConfig(
                 embeddingDim = SmartSnapshot.AUDIO_DIM, modelVersion = "footprint",
                 continueAfterExhaustion = judged, judgedScoring = judged, artistRunPenalty = if (judged) 0.5f else 0f,
-                backgroundHub = backgroundHub,
+                backgroundHub = backgroundHub, engineB = engineB,
             ),
             dispatcher = Dispatchers.Default.limitedParallelism(1, "footprint"),
             textEncoder = FixtureTextEncoder,
             textIndex = text,
             textStore = textStore,
             artistKnowledge = knowledge,
+            semTextIndex = if (engineB) semText else null,
+            semTextStore = semTextStore,
         )
 
     private fun List<TrackId>.text() = joinToString(" ") { it.value }

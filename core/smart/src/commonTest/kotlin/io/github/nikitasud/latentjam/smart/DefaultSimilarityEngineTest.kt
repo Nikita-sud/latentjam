@@ -2475,4 +2475,89 @@ internal class DefaultSimilarityEngineTest {
         val snapshotAfterRestart = assertNotNull(restarted.smartSnapshot(emptyList()))
         assertNotNull(snapshotAfterRestart.semanticText, "Engine B restores from semTextStore on cold start without re-staging")
     }
+
+    @Test
+    fun `engineB activates despite a failed encode and keeps active Engine B and continuations across tag edits and imports`() = runTest {
+        val dim = SmartSnapshot.AUDIO_DIM
+        val baseTracks = (0 until 30).map { i ->
+            TrackDescriptor(
+                id = TrackId("b$i"),
+                audioUri = "test://b$i",
+                title = "Track $i",
+                artist = "Artist ${i % 6}",
+                genre = if (i % 2 == 0) "Synthpop" else "Disco",
+                year = 1982,
+            )
+        }
+        val importedTrack = TrackDescriptor(
+            id = TrackId("b30"),
+            audioUri = "test://b30",
+            title = "Fresh Import",
+            artist = "Artist 1",
+            genre = "Disco",
+            year = 1984,
+        )
+        val audioMap = (baseTracks + importedTrack).withIndex().associateTo(mutableMapOf()) { (i, t) ->
+            t.id to FloatArray(dim) { d -> if (d == i % dim) 1f else 0.05f }
+        }
+        val failingEncoder = object : TextEncoder {
+            val delegate = FakeTextEncoder()
+            override suspend fun load(): Result<Unit> = Result.success(Unit)
+            override fun encode(metadata: String): FloatArray {
+                if ("Track 29" in metadata) error("simulated single-track encode failure")
+                return delegate.encode(metadata)
+            }
+            override fun close() = Unit
+        }
+        val eng = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(audioMap),
+            index = InMemoryVectorIndex(dim = dim),
+            store = FakeIndexStore(),
+            config = SmartEngineConfig(
+                embeddingDim = dim,
+                modelVersion = "straggler-test",
+                engineB = true,
+                continueAfterExhaustion = true,
+                judgedScoring = true,
+            ),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "straggler"),
+            textEncoder = failingEncoder,
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = FakeIndexStore(),
+            semTextStore = FakeIndexStore(),
+        )
+        eng.initialize()
+        eng.indexLibrary(baseTracks)
+
+        // 29/30 tracks encoded (Track 29 failed): Engine B still activates cleanly withoutTrack 29's row.
+        val snapInitial = assertNotNull(eng.smartSnapshot(emptyList()))
+        assertNotNull(snapInitial.semanticText, "1 failed track out of 30 must not disable Engine B")
+
+        val start = eng.smartQueue(baseTracks[0], baseTracks, length = 6, history = emptyList())
+        assertEquals(6, start.size)
+
+        // Edit one track's title, wipe another track's tags to blank, and add a newly imported track (audio indexed,
+        // semText not yet staged for edited/imported tracks) without running stageMetadataVectors yet.
+        eng.indexLibrary(listOf(importedTrack))
+        val mutatedLibrary = baseTracks.map { t ->
+            when (t.id.value) {
+                "b5" -> t.copy(title = "Retitled Song 5")
+                "b6" -> t.copy(title = null, artist = null, genre = null, year = null)
+                else -> t
+            }
+        } + importedTrack
+
+        val tail = mutatedLibrary.first { it.id == start.last() }
+        val rest = mutatedLibrary.filter { it.id !in start && it.id != baseTracks[0].id }
+        val topUp = eng.continueSmartQueue(
+            seed = tail,
+            library = rest,
+            length = 6,
+            history = emptyList(),
+            precedingTrackIds = listOf(baseTracks[0].id) + start.dropLast(1),
+        )
+        assertEquals(6, topUp.size)
+        val snapAfterEdits = assertNotNull(eng.smartSnapshot(emptyList()))
+        assertNotNull(snapAfterEdits.semanticText, "tag edits, blanked tags, and new imports must keep Engine B active")
+    }
 }

@@ -354,17 +354,6 @@ public interface SimilarityEngine {
         ensureMetadataVectors(library)
 
     /**
-     * Stages compact 3-axis lyric mood profiles (`[valence, sadProb, partyProb]`, 12 bytes/track)
-     * for any [library] rows whose lyrics identity is missing or changed, calling [readLyricsText]
-     * on demand per track and discarding the raw text immediately. A null/short result caches the
-     * empty identity cleanly so files without lyrics are not re-opened until modified.
-     */
-    public suspend fun stageLyricMoods(
-        library: List<TrackDescriptor>,
-        readLyricsText: suspend (TrackDescriptor) -> String?,
-    ): Int = 0
-
-    /**
      * Persists all analysis mutations staged since the last successful checkpoint.
      *
      * Idempotent and main-safe. A scheduler should call this at a bounded interval and at every

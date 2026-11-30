@@ -33,6 +33,7 @@ public object MediaStoreArtwork {
     private const val SONGS = "content://media/external/audio/media/"
     private const val SONG_COVER = "/albumart"
     private const val ALBUM = "album"
+    private const val OWN_FIRST = "own"
     private const val VERSION = "v"
 
     /** The cover MediaStore keeps for [albumId]: one file's, shared by every song filed under it. */
@@ -62,6 +63,48 @@ public object MediaStoreArtwork {
         }
         val query = if (revision == null) kept else kept + "$VERSION=${ownVersion(revision)}"
         return if (query.isEmpty()) path else path + "?" + query.joinToString("&")
+    }
+
+    /**
+     * [uri] marked to prefer the song's own embedded picture before falling back to the folder/album's
+     * cover, for a song in a folder the listener marked as an album: a file there with its own cover
+     * shows its own rather than a neighbour's (issue #39), while one without still borrows the folder's.
+     * Non-MediaStore locators stay unchanged.
+     */
+    public fun preferOwnCover(uri: String, revision: String? = null): String {
+        if (audioFallback(uri) == null) return uri
+        val queryStart = uri.indexOf('?')
+        val path = if (queryStart < 0) uri else uri.substring(0, queryStart)
+        val rawParams = if (queryStart < 0) emptyList() else uri.substring(queryStart + 1).split('&').filter(String::isNotEmpty)
+        val existingVersion = rawParams.firstOrNull { it.substringBefore('=') == VERSION }
+            ?.substringAfter('=', missingDelimiterValue = "")
+            ?.substringBefore('.')
+            ?.takeIf(String::isNotEmpty)
+        val kept = rawParams.filterNot {
+            val name = it.substringBefore('=')
+            name == OWN_FIRST || (revision != null && name == VERSION)
+        }
+        val ownTag = "$OWN_FIRST=1"
+        val versionParam = if (revision == null) {
+            null
+        } else {
+            val ownHash = ownVersion(revision)
+            "$VERSION=" + if (existingVersion != null) "$existingVersion.$ownHash" else ownHash
+        }
+        val query = buildList {
+            addAll(kept)
+            add(ownTag)
+            if (versionParam != null) add(versionParam)
+        }
+        return path + "?" + query.joinToString("&")
+    }
+
+    /** Whether [uri] asks [AndroidTrackArtwork] to try the song's embedded picture before the provider's. */
+    public fun prefersOwnCover(uri: String): Boolean {
+        if (audioFallback(uri) == null) return false
+        val queryStart = uri.indexOf('?')
+        if (queryStart < 0) return false
+        return uri.substring(queryStart + 1).split('&').any { it == "$OWN_FIRST=1" }
     }
 
     /** A short stable name for [revision] (64-bit FNV-1a): equal revisions give equal versions. */

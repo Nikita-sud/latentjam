@@ -996,4 +996,26 @@ class LibraryWorldsTest {
         val afterGroups = LibraryWorlds.namedAfterGroups(discovered, listOf("Gym" to gymIds))
         assertEquals(setOf("Gym", "Rock"), afterGroups.map { it.name }.toSet())
     }
+
+    @Test
+    fun `genre decade title and cover invariant survive mixed or missing years after incremental joins`() {
+        val seventies = (0 until 6).map { i ->
+            TrackDescriptor(TrackId("d70_$i"), title = "Boogie $i", artist = "Band $i", genre = "Disco", year = 1978)
+        }
+        val yearless = TrackDescriptor(TrackId("d_none"), title = "Unknown Cut", artist = "Band X", genre = "Disco", year = null)
+        val eighties = TrackDescriptor(TrackId("d_80"), title = "Late Groove", artist = "Band Y", genre = "Disco", year = 1982)
+        val joinedWorld = LibraryWorld(
+            name = "Disco • 1970s",
+            tracks = seventies + listOf(yearless, eighties),
+            nameSource = LibraryWorldNameSource.GENRE,
+        )
+
+        assertEquals(null, joinedWorld.disambiguationSuffix())
+        assertTrue(joinedWorld.supportsName(seventies[1]))
+        assertTrue(!joinedWorld.supportsName(yearless), "yearless track must not replace a 1970s decade cover")
+        assertTrue(!joinedWorld.supportsName(eighties), "1980s track must not replace a 1970s decade cover")
+
+        val retitled = LibraryWorlds.namedAfterGroups(listOf(joinedWorld), emptyList())
+        assertEquals("Disco • 1970s", retitled.single().name, "decade suffix must not be stripped when joined tracks lack 1970s year")
+    }
 }

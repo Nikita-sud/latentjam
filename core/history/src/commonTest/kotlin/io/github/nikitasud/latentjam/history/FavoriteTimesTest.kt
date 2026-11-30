@@ -70,4 +70,27 @@ class FavoriteTimesTest {
         assertEquals(e, SmartImpressionLog.parse(SmartImpressionLog.serialize(e)))
         assertEquals(e.copy(favourite = false), SmartImpressionLog.parse(SmartImpressionLog.serialize(e.copy(favourite = false))))
     }
+
+    @Test
+    fun movingAFavoritePreservesItsHeartTimestampAndKeepsTimelessHeartsTimeless() = runTest {
+        val store = Memory()
+        val times = FavoriteTimes(store)
+        times.update(listOf(TrackId("old_timed")), emptyList(), 1_000L)
+
+        // Move a timed favourite: observer update later sees added=[new_timed], removed=[old_timed] at t=9_999.
+        times.move(listOf(TrackId("old_timed")), TrackId("new_timed"))
+        times.update(listOf(TrackId("new_timed")), listOf(TrackId("old_timed")), 9_999L)
+        assertEquals(mapOf(TrackId("new_timed") to 1_000L), times.all())
+        assertEquals(mapOf(TrackId("new_timed") to 1_000L), FavoriteTimes(store).all())
+
+        // Move a legacy timeless favourite (not in FavoriteTimes): observer update must not stamp it with nowMs.
+        times.move(listOf(TrackId("old_timeless")), TrackId("new_timeless"))
+        times.update(listOf(TrackId("new_timeless")), listOf(TrackId("old_timeless")), 9_999L)
+        assertEquals(mapOf(TrackId("new_timed") to 1_000L), times.all())
+
+        // If later unhearted and hearted anew, it gets the new timestamp normally.
+        times.update(emptyList(), listOf(TrackId("new_timeless")), 10_000L)
+        times.update(listOf(TrackId("new_timeless")), emptyList(), 12_345L)
+        assertEquals(mapOf(TrackId("new_timed") to 1_000L, TrackId("new_timeless") to 12_345L), times.all())
+    }
 }

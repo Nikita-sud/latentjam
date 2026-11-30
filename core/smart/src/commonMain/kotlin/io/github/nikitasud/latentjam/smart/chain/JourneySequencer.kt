@@ -42,14 +42,12 @@ internal object JourneySequencer {
         sameArtistCost: Float = 0f,
         companions: CompanionMembership? = null,
         togetherCost: Float = 0f,
-        energyWeight: Float = 0f,
-        genreWeight: Float = 0f,
     ): List<Int> =
         rows.chunked(WINDOW_SIZE).flatMapIndexed { index, window ->
             if (index == 0 && from != null) {
-                orderWindow(snapshot, listOf(from) + window, sameArtistCost, companions, togetherCost, energyWeight, genreWeight).drop(1)
+                orderWindow(snapshot, listOf(from) + window, sameArtistCost, companions, togetherCost).drop(1)
             } else {
-                orderWindow(snapshot, window, sameArtistCost, companions, togetherCost, energyWeight, genreWeight)
+                orderWindow(snapshot, window, sameArtistCost, companions, togetherCost)
             }
         }
 
@@ -59,37 +57,20 @@ internal object JourneySequencer {
         sameArtistCost: Float,
         companions: CompanionMembership?,
         togetherCost: Float,
-        energyWeight: Float,
-        genreWeight: Float,
     ): List<Int> {
         if (rows.size < 4) return rows
         val n = rows.size
         val costs = Array(n) { FloatArray(n) }
         for (a in 0 until n) {
-            val trackA = snapshot.tracks[rows[a]]
             for (b in 0 until a) {
-                val trackB = snapshot.tracks[rows[b]]
                 val audio = snapshot.centeredCosine(rows[a], rows[b]).coerceIn(-1f, 1f)
                 val semantic = snapshot.descriptorCosine(rows[a], rows[b])
                 val similarity = if (semantic == null) audio else
                     audio * (1f - SEMANTIC_WEIGHT) +
                         semantic.coerceIn(-1f, 1f) * SEMANTIC_WEIGHT
                 val distance = 1f - similarity
-                var cost = distance * distance
-                if (energyWeight > 0f && !trackA.energy.isNaN() && !trackB.energy.isNaN()) {
-                    val de = trackA.energy - trackB.energy
-                    cost += energyWeight * de * de
-                }
-                if (genreWeight > 0f) {
-                    val ga = trackA.meta.genreFamilies
-                    val gb = trackB.meta.genreFamilies
-                    if (ga.isNotEmpty() && gb.isNotEmpty()) {
-                        val dg = 1f - GenreSets.overlap(ga, gb)
-                        cost += genreWeight * dg * dg
-                    }
-                }
-                costs[a][b] = cost
-                costs[b][a] = cost
+                costs[a][b] = distance * distance
+                costs[b][a] = costs[a][b]
             }
         }
         if (sameArtistCost > 0f || (companions != null && togetherCost > 0f)) {

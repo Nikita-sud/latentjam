@@ -905,6 +905,7 @@ internal suspend fun mergeDuplicateGroup(
     playlists: Playlists,
     favorites: Favorites,
     history: ListeningHistory,
+    favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
     onHideTrack: suspend (TrackDescriptor) -> Unit,
 ): Int {
     val losers = group.filter { it.id != survivor.id }
@@ -921,6 +922,10 @@ internal suspend fun mergeDuplicateGroup(
 
     val currentFavorites = favorites.all()
     mergedMembership(currentFavorites, duplicateIds, survivor.id)?.let { replacement ->
+        val heartedDuplicates = currentFavorites.filter { it in duplicateIds }
+        if (heartedDuplicates.isNotEmpty()) {
+            favoriteTimes?.move(heartedDuplicates, survivor.id)
+        }
         check(favorites.replaceIfUnchanged(currentFavorites, replacement)) {
             "Favorites changed during duplicate merge"
         }

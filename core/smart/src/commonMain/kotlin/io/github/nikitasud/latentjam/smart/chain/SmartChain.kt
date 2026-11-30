@@ -332,31 +332,6 @@ internal class SmartChain(
         groups = companionGroups,
     )
 
-    private val moodProfiles: FloatArray by lazy { MoodClashHead.computeLibraryProfiles(snapshot.rawAudio) }
-    private var moodReference = -1
-    private var moodHinge: FloatArray? = null
-
-    private fun moodClashHinge(reference: Int): FloatArray? {
-        if (tuning.moodClashWeight <= 0f || reference < 0) return null
-        if (reference != moodReference) {
-            moodHinge = MoodClashHead.clashHinge(moodProfiles, snapshot.size, reference)
-            moodReference = reference
-        }
-        return moodHinge
-    }
-
-    private var lyricMoodReference = -1
-    private var lyricMoodHinge: FloatArray? = null
-
-    private fun lyricMoodClashHinge(reference: Int): FloatArray? {
-        if (tuning.lyricMoodWeight <= 0f || reference < 0) return null
-        if (reference != lyricMoodReference) {
-            lyricMoodHinge = LyricMoodHead.clashHinge(snapshot.lyricMoodProfiles, snapshot.size, reference)
-            lyricMoodReference = reference
-        }
-        return lyricMoodHinge
-    }
-
     /**
      * @param seedId the track the user picked
      * @param length how many tracks to queue after the seed
@@ -399,7 +374,6 @@ internal class SmartChain(
         }
 
         val excludedRows = sessionExclusions(seedRow, context.sessionRows, length)
-        val steeringVec = if (tuning.sessionSteering > 0f) sessionSteeringVector(context.sessionRows, seedRow) else null
         val classRows = tuning.queueClasses?.penalised(snapshot, seedRow)
         val seedLengthOrdinary = snapshot.tracks[seedRow].meta.durationMs
             .let { it == null || it <= 0 || it in ChainConfig.HYGIENE_SHORT_MS..ChainConfig.HYGIENE_LONG_MS }
@@ -733,8 +707,6 @@ internal class SmartChain(
             val rerankWeights = tuning.rerankWeights
             val features = if (rerankWeights != null || trace != null) FloatArray(Rerank.FEATURES) else null
             val referenceRow = if (continueAfterExhaustion) intentRow else seedRow
-            val moodClash = moodClashHinge(referenceRow)
-            val lyricMoodClash = lyricMoodClashHinge(referenceRow)
             val scored = if (trace != null) FloatArray(pool.size * PickTrace.CANDIDATE_WIDTH) else null
             var scoredSize = 0
             val bestCompanionIndexes = IntArray(seedCompanionGroups.size) { -1 }
@@ -764,15 +736,6 @@ internal class SmartChain(
                 // the re-anchored effective seed (effSeed).
                 val seedCos = seedGravityCos(effSeed, seedRow, row)
                 score += seedPull * ChainConfig.CHAIN_SEED_GRAVITY * seedCos
-                if (steeringVec != null) {
-                    score += tuning.sessionSteering * snapshot.centeredAudio.dotWith(steeringVec, row)
-                }
-                if (moodClash != null) {
-                    score += tuning.moodClashWeight * moodClash[row]
-                }
-                if (lyricMoodClash != null) {
-                    score += tuning.lyricMoodWeight * lyricMoodClash[row]
-                }
                 // Semantic gravity/blend: same shape as the audio terms, in the descriptor+text
                 // spaces and pool-normalized (see zSeed/zPrev construction). Zero when the seed or
                 // anchor has no semantic vector or too few pool members do, leaving score unchanged.
@@ -1415,7 +1378,7 @@ internal class SmartChain(
         // +1.5 cold / +1.0 history P@10 on the listener, +-1 on held-out libraries.
         // Without a descriptor it is empty, so the pool is exactly the three-channel one.
         val descriptorOrder = channels.descriptor
-        val textTurn = if (descriptorOrder.isEmpty() || tuning.textPoolChannel) channels.text else IntArray(0)
+        val textTurn = if (descriptorOrder.isEmpty()) channels.text else IntArray(0)
         val pool = ArrayList<Int>(PredictorRuntime.POOL_SIZE)
         val seen = HashSet<Int>()
         val themeRows = themeRanking(seedRow)
@@ -1596,7 +1559,7 @@ internal class SmartChain(
         val anchor = ranking.anchor.firstAvailable(keep, excluded)
         val descriptor = ranking.descriptor.firstAvailable(keep, excluded)
         val dim = PredictorRuntime.EMBEDDING_DIM
-        val text = if (state.size >= dim || tuning.textPoolChannel) ranking.text.firstAvailable(keep, excluded) else IntArray(0)
+        val text = if (state.size >= dim || descriptor.isEmpty()) ranking.text.firstAvailable(keep, excluded) else IntArray(0)
         if (state.size < dim) {
             return PoolChannels(ranking.anchorScores, anchor, anchor, text, descriptor)
         }
@@ -1632,7 +1595,7 @@ internal class SmartChain(
 
         val stateScores = FloatArray(n)
         val textScores = FloatArray(n) { Float.NEGATIVE_INFINITY }
-        if (state.size >= dim || tuning.textPoolChannel) {
+        if (state.size >= dim || snapshot.hasDescriptor?.get(seedRow) != true) {
             val rawText = snapshot.rawText
             val seedText = if (rawText != null && snapshot.hasText?.get(seedRow) == true) {
                 rawText.row(seedRow)
@@ -1713,46 +1676,6 @@ internal class SmartChain(
     private fun seedGravityCos(effSeed: FloatArray?, seedRow: Int, row: Int): Float {
         if (effSeed == null) return snapshot.centeredCosine(seedRow, row)
         return snapshot.centeredAudio.dotWith(effSeed, row)
-    }
-
-    /**
-     * Completed-anchored in-session steering direction in centered audio space: pulls toward the centroid of recent
-     * completed tracks in this 30-minute sitting (+1.0) and gently pushes away from recent skipped tracks (-0.5),
-     * matching empirical within-session keep/skip AUC (+0.037 over seed cosine alone on 851 real SMART plays).
-     * Norm-bounded to <= 1 so steering refines rather than overrides seed gravity.
-     */
-    private fun sessionSteeringVector(sessionRows: Map<Int, SessionPlay>, seedRow: Int): FloatArray? {
-        if (sessionRows.isEmpty()) return null
-        val recent = sessionRows.entries.filter { it.key != seedRow }.takeLast(10)
-        if (recent.isEmpty()) return null
-        val completed = recent.filter { !it.value.skipped }.takeLast(6)
-        val skipped = recent.filter { it.value.skipped }.takeLast(4)
-        if (completed.isEmpty() && skipped.isEmpty()) return null
-        val dim = SmartSnapshot.AUDIO_DIM
-        val acc = FloatArray(dim)
-        if (completed.isNotEmpty()) {
-            val invC = 1.0f / completed.size
-            for ((row, _) in completed) {
-                val vec = snapshot.centeredAudio.row(row)
-                for (d in 0 until dim) acc[d] += invC * vec[d]
-            }
-        }
-        if (skipped.isNotEmpty()) {
-            val invS = -0.5f / skipped.size
-            for ((row, _) in skipped) {
-                val vec = snapshot.centeredAudio.row(row)
-                for (d in 0 until dim) acc[d] += invS * vec[d]
-            }
-        }
-        var sumSq = 0.0
-        for (d in 0 until dim) sumSq += acc[d].toDouble() * acc[d]
-        val norm = sqrt(sumSq).toFloat()
-        if (norm < 1e-6f) return null
-        if (norm > 1f) {
-            val inv = 1f / norm
-            for (d in 0 until dim) acc[d] *= inv
-        }
-        return acc
     }
 
     private fun chainSemanticZ(refRow: Int, poolRows: IntArray): FloatArray {

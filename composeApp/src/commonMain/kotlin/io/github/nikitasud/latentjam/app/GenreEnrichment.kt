@@ -60,6 +60,7 @@ import kotlinx.coroutines.yield
 internal class GenreEnrichment(
     private val settings: AppSettings,
     private val ownCover: (artworkUri: String, revision: String?) -> String = ::ownCoverOnly,
+    private val markedCover: (artworkUri: String, revision: String?) -> String = ::preferOwnCover,
     /** Whether the scanner names a song's album after its folder when the file names none (Android). */
     private val folderAlbums: Boolean = scannerNamesAlbumsAfterFolders,
     /** The folders marked as albums ([AppSettings.albumFolders]), asked at every pass. */
@@ -114,8 +115,10 @@ internal class GenreEnrichment(
         // An album's songs share one genre, artist list and album artist: one instance per value.
         val pool = HashMap<String, String>()
         val marked = markedFolders()
+        val seen = if (folderAlbums && marked.isNotEmpty()) HashSet<String>() else null
         fun merge(id: String, stored: Stored) {
             val index = positions[id] ?: return
+            seen?.add(id)
             val track = library[index]
             if (stored.revision != track.revisionKey()) {
                 // The file changed and waits to be read again. Its remembered length still stands in where the scanner
@@ -128,9 +131,11 @@ internal class GenreEnrichment(
                 // twice. An album typed meanwhile makes the scanner's album another name, and that one is shown;
                 // one typed that is the folder's name comes back with the re-read ([mergedInto]).
                 // Not in a folder marked as an album: there the folder's name is the album, read again or not.
-                val albumless = stored.album == AlbumFact.NONE && folderAlbums && !track.isIn(marked) &&
+                val inMarked = folderAlbums && track.isIn(marked)
+                val albumless = stored.album == AlbumFact.NONE && folderAlbums && !inMarked &&
                     albumIsFolderName(track.rankingAlbum, track.folderPath, track.storageVolume)
-                if (length == null && !albumless) return
+                val markedArtwork = if (inMarked) track.artworkUri?.let { markedCover(it, track.sourceRevision) } else track.artworkUri
+                if (length == null && !albumless && markedArtwork == track.artworkUri) return
                 val held = if (albumless) {
                     track.copy(
                         durationMs = length ?: track.durationMs,
@@ -139,7 +144,7 @@ internal class GenreEnrichment(
                         artworkUri = track.artworkUri?.let { ownCover(it, track.sourceRevision) },
                     )
                 } else {
-                    track.copy(durationMs = length)
+                    track.copy(durationMs = length ?: track.durationMs, artworkUri = markedArtwork)
                 }
                 // A library that is already held so (the list published before the re-read) stays as it is.
                 if (held != track) {
@@ -162,6 +167,17 @@ internal class GenreEnrichment(
             }
         }
         for ((id, stored) in unsaved) merge(id, stored)
+        if (seen != null) {
+            for (index in library.indices) {
+                val track = library[index]
+                if (track.id.value in seen || !track.isIn(marked)) continue
+                val markedArtwork = track.artworkUri?.let { markedCover(it, track.sourceRevision) }
+                if (markedArtwork != track.artworkUri) {
+                    val target = result ?: library.toMutableList().also { result = it }
+                    target[index] = track.copy(artworkUri = markedArtwork)
+                }
+            }
+        }
         return result ?: library
     }
 
@@ -172,7 +188,8 @@ internal class GenreEnrichment(
      * [track] itself when nothing changes.
      *
      * [marked] are the folders marked as albums ([markedFolders]): in one of them a file that names no album is
-     * treated as one that names its album, the scanner's album and the album's cover left as the scan gave them.
+     * treated as one that names its album, the scanner's album kept and its own embedded cover tried before the
+     * folder's shared cover.
      */
     private fun Stored.mergedInto(
         track: TrackDescriptor,
@@ -195,16 +212,17 @@ internal class GenreEnrichment(
         // What the scanner said stays on the descriptor ([TrackDescriptor.scannerAlbum]) for what SMART ranks
         // with, and is the album again as soon as a line says the file names one.
         val scanned = track.rankingAlbum
+        val inMarked = folderAlbums && track.isIn(marked)
         // A file that names no album, outside the folders the listener marked as albums.
-        val namesNone = album == AlbumFact.NONE && !track.isIn(marked)
+        val namesNone = album == AlbumFact.NONE && !inMarked
         val folderNamed = namesNone && folderAlbums &&
             albumIsFolderName(scanned, track.folderPath, track.storageVolume)
         val trackAlbum = if (folderNamed) null else scanned
         val scannerAlbum = if (folderNamed) scanned else null
-        val artworkUri = if (namesNone) {
-            track.artworkUri?.let { ownCover(it, track.sourceRevision) }
-        } else {
-            track.artworkUri
+        val artworkUri = when {
+            namesNone -> track.artworkUri?.let { ownCover(it, track.sourceRevision) }
+            inMarked -> track.artworkUri?.let { markedCover(it, track.sourceRevision) }
+            else -> track.artworkUri
         }
         // Only where the scanner reported no length.
         val durationMs = track.durationMs ?: durationMs?.takeIf { it > 0 }

@@ -463,6 +463,36 @@ internal class GenreEnrichmentTest {
     }
 
     @Test
+    fun aFolderMarkedAsAnAlbumMarksTrackCoversToPreferEmbeddedArtEvenBeforeBackfill() = runTest {
+        val settings = MemorySettings()
+        val marked = setOf(tamilFolder)
+        val firstScan = inFolder.copy(artworkUri = "track:42+album:7")
+        val secondScan = inFolder.copy(id = TrackId("second"), title = "Second", artworkUri = "track:43+album:7", sourceRevision = "revision|2")
+        val enrichment = GenreEnrichment(
+            settings = settings,
+            ownCover = stripped,
+            markedCover = { uri, rev -> "$uri?own=1&rev=$rev" },
+            folderAlbums = true,
+            albumFolders = { marked },
+        ) { EmbeddedTagFacts() }
+
+        // Even before backfill runs, a marked folder's tracks carry the own-embedded-first marker.
+        val beforeBackfill = enrichment.apply(listOf(firstScan, secondScan))
+        assertEquals(
+            listOf("track:42+album:7?own=1&rev=revision|1", "track:43+album:7?own=1&rev=revision|2"),
+            beforeBackfill.map { it.artworkUri },
+        )
+
+        enrichment.backfill(listOf(firstScan, secondScan))
+        val afterBackfill = enrichment.apply(listOf(firstScan, secondScan))
+        assertEquals(listOf("TAMIL", "TAMIL"), afterBackfill.map { it.album })
+        assertEquals(
+            listOf("track:42+album:7?own=1&rev=revision|1", "track:43+album:7?own=1&rev=revision|2"),
+            afterBackfill.map { it.artworkUri },
+        )
+    }
+
+    @Test
     fun aMarkIsForItsOwnFolderOnly() = runTest {
         // A mixed "Download" beside it, a folder of the same name on a card, a folder inside the marked one and
         // the folder above it all stay as 0.9.6 shows them.

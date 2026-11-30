@@ -75,4 +75,31 @@ class PickedDocumentCopyTest {
             manager.removeItemAtPath(folder, null)
         }
     }
+
+    @Test
+    fun anInterruptedImportPartialLeftByAnAppThatWasKilledIsSweptAndAFreshOneStays() {
+        val folder = NSTemporaryDirectory() + "latentjam-import-sweep-${NSUUID().UUIDString}"
+        assertTrue(manager.createDirectoryAtPath(folder, true, null, null))
+        try {
+            val partial = "$folder/.${NSUUID().UUIDString}.partial"
+            val song = "$folder/Song.m4a"
+            val nonHiddenPartial = "$folder/Song.partial"
+            assertTrue(manager.createFileAtPath(partial, NSData(), null))
+            assertTrue(manager.createFileAtPath(song, NSData(), null))
+            assertTrue(manager.createFileAtPath(nonHiddenPartial, NSData(), null))
+            val now = platform.Foundation.NSDate().timeIntervalSince1970
+
+            // Fresh staging file from an in-flight import stays untouched.
+            sweepStaleImportPartials(folder, nowSeconds = now)
+            assertTrue(manager.fileExistsAtPath(partial))
+
+            // Stale staging file (> 1 hour old) is removed; imported tracks and other files stay.
+            sweepStaleImportPartials(folder, nowSeconds = now + 7200.0)
+            assertFalse(manager.fileExistsAtPath(partial))
+            assertTrue(manager.fileExistsAtPath(song))
+            assertTrue(manager.fileExistsAtPath(nonHiddenPartial))
+        } finally {
+            manager.removeItemAtPath(folder, null)
+        }
+    }
 }

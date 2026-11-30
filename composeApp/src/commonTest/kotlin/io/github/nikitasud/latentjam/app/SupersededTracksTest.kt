@@ -494,4 +494,24 @@ internal class SupersededTracksTest {
         assertEquals(1, history.moveListens(mapOf(TrackId("a") to TrackId("b"), TrackId("b") to TrackId("b"))))
         assertEquals(listOf("second", "second", "second", "b"), history.allEvents().map { it.trackId.value })
     }
+
+    @Test
+    fun movingAHearTrackKeepsItsOriginalFavoriteTimestampInsteadOfResettingToNow() = runTest {
+        val kept = kept()
+        val timeStore = object : io.github.nikitasud.latentjam.history.FavoriteTimeStore {
+            var lines: List<String> = emptyList()
+            override suspend fun read() = lines
+            override suspend fun write(lines: List<String>) { this.lines = lines }
+        }
+        val favoriteTimes = io.github.nikitasud.latentjam.history.FavoriteTimes(timeStore)
+        favoriteTimes.update(listOf(TrackId("original")), emptyList(), 123_456L)
+
+        val library = Library(listOf(pair("original", "copy")))
+        val mover = SupersededTracks(library, kept.playlists, kept.favorites, kept.history, favoriteTimes = favoriteTimes)
+        mover.settle(authoritative = true)
+
+        // Simulate launchFavoriteRecorder observing the replacement at a much later clock timestamp.
+        favoriteTimes.update(listOf(TrackId("copy")), listOf(TrackId("original")), 999_999L)
+        assertEquals(mapOf(TrackId("copy") to 123_456L), favoriteTimes.all())
+    }
 }

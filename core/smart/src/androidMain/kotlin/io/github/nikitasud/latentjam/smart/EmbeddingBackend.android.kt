@@ -15,7 +15,6 @@ import android.net.Uri
 import android.os.Process
 import io.github.nikitasud.latentjam.smart.di.smartEnergyQualifier
 import io.github.nikitasud.latentjam.smart.di.smartEngineBTextQualifier
-import io.github.nikitasud.latentjam.smart.di.smartLyricMoodQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLayoutQualifier
 import io.github.nikitasud.latentjam.smart.di.smartTextIndexQualifier
 import io.github.nikitasud.latentjam.smart.text.readExactly
@@ -630,12 +629,9 @@ public actual fun smartEngineBackendModule(): Module = module {
     single<IndexStore>(smartEnergyQualifier) {
         VersionedIndexStore("smart_energy") { name -> FileIndexStore(context = get(), fileName = name) }
     }
-    single<IndexStore>(smartLyricMoodQualifier) {
-        VersionedIndexStore("smart_lyric_mood") { name -> FileIndexStore(context = get(), fileName = name) }
-    }
     single<VectorIndex>(smartEngineBTextQualifier) {
         val dim = io.github.nikitasud.latentjam.smart.text.TextEncoder.TEXT_DIM
-        InMemoryVectorIndex(dim = dim, store = MappedRowStore.forIndex(get(), dim, "sem_text"))
+        InMemoryVectorIndex(dim = dim, store = MappedRowStore.forIndex(get(), dim, "sem_text", half = true))
     }
     single<IndexStore>(smartEngineBTextQualifier) {
         VersionedIndexStore("smart_semantic_text") { name -> FileIndexStore(context = get(), fileName = name) }
