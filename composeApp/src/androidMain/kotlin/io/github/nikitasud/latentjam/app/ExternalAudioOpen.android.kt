@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -122,6 +123,16 @@ internal suspend fun resolveExternalAudio(
         val paths = library.filePaths(visibleTracks.map { it.id })
         track = matchExternalAudio(target, visibleTracks, paths)
     }
+    if (track == null && target.scheme == "content") {
+        // A file manager's own provider (ZArchiver and the like, issue #45): its URI names no library row, so the
+        // file is found by what its bytes are, the name and the size the sender serves, among the visible tracks.
+        track = matchForeignAudio(
+            facts = foreignAudioFacts(context, source),
+            tracks = visibleTracks,
+            paths = { ids -> library.filePaths(ids) },
+            sizeOf = { candidate -> candidate.audioUri?.let { contentLength(context, it) } },
+        )
+    }
     val matched = track ?: return@withContext null
     currentCoroutineContext().ensureActive()
     val playable = matched.audioUri ?: return@withContext null
@@ -135,4 +146,39 @@ internal suspend fun resolveExternalAudio(
         false
     }
     if (readable) matched else null
+}
+
+/** The name and size the sender reports for [source], the size read from its descriptor where no column gives one. */
+private fun foreignAudioFacts(context: Context, source: String): ForeignAudioFacts {
+    val uri = Uri.parse(source)
+    var name: String? = null
+    var size: Long? = null
+    try {
+        context.contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) name = cursor.getString(nameIndex)
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex).takeIf { it > 0 }
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Some providers answer no query at all; the descriptor below still tells the size.
+    }
+    return ForeignAudioFacts(name, size ?: contentLength(context, source), foreignPathHint(source))
+}
+
+/** The byte length of [uri] as its provider serves it; null when unknown or unreadable. */
+private fun contentLength(context: Context, uri: String): Long? = try {
+    context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { descriptor ->
+        descriptor.length.takeIf { it > 0 } ?: descriptor.parcelFileDescriptor.statSize.takeIf { it > 0 }
+    }
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
 }

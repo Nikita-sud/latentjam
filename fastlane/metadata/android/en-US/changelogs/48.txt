@@ -3,4 +3,4 @@ Import audio from a video (Settings › Library).
 Moved files keep their listens, favorites, and playlists (copy-then-delete on Android 11+).
 SMART queues calibrate theme scale and encode song text without artist names.
 Faster Map builds, zoom-aware cluster labels, and improved For You mixes.
-Search, lyric timing, cover art, tag editor, folder playback, and voice search fixes.
+Files opened from file managers like ZArchiver now play. Search, lyric timing, cover art, tag editor, folder playback, and voice search fixes.

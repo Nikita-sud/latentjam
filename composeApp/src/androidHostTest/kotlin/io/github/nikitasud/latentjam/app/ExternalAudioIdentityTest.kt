@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -121,6 +122,52 @@ internal class ExternalAudioIdentityTest {
         assertNull(match(
             "content://com.android.externalstorage.documents/document/primary%3AMusic%2F..%2FAlbum%2FA+B%20song.mp3",
         ))
+    }
+
+    @Test
+    fun aFileManagerPathInTheUriIsOnlyAHint() {
+        assertEquals(
+            "/storage/emulated/0/Music/Songs/song.mp3",
+            foreignPathHint("content://ru.zdevs.zarchiver.external/storage/emulated/0/Music/Songs/song.mp3"),
+        )
+        assertEquals(
+            "/storage/emulated/0/Music/A+B song.mp3",
+            foreignPathHint("content://some.files/root/storage/emulated/0/Music/A+B%20song.mp3"),
+        )
+        assertNull(foreignPathHint("content://some.files/storage/emulated/0/Music/../../data/x.mp3"))
+        assertNull(foreignPathHint("content://some.file.provider/music/song.mp3"))
+        assertNull(foreignPathHint("file:///storage/emulated/0/Music/song.mp3"))
+    }
+
+    @Test
+    fun anUnknownProvidersFileIsTheLibraryTrackWithItsNameAndSize() = runBlocking {
+        // Issue #45: ZArchiver shares a library file under its own provider.
+        val facts = ForeignAudioFacts("A+B song.mp3", 4_000_000L, null)
+        val sizes = mapOf(primary.id to 4_000_000L, card.id to 3_999_999L)
+        assertEquals(primary, matchForeignAudio(facts, tracks, { emptyMap() }) { sizes[it.id] })
+        // Same name, other bytes: not this file.
+        assertNull(matchForeignAudio(facts.copy(size = 123L), tracks, { emptyMap() }) { sizes[it.id] })
+        // Another name with the right size, no size at all, or no name at all: nothing is guessed.
+        assertNull(matchForeignAudio(facts.copy(displayName = "other.mp3"), tracks, { emptyMap() }) { sizes[it.id] })
+        assertNull(matchForeignAudio(facts.copy(size = null), tracks, { emptyMap() }) { sizes[it.id] })
+        assertNull(matchForeignAudio(ForeignAudioFacts(null, 4_000_000L, null), tracks, { emptyMap() }) { sizes[it.id] })
+    }
+
+    @Test
+    fun identicalCopiesNeedTheSendersPathToPickOne() = runBlocking {
+        val sizeOf: suspend (TrackDescriptor) -> Long? = { 4_000_000L }
+        val paths = mapOf(
+            primary.id to "/storage/emulated/0/Music/Album/A+B song.mp3",
+            card.id to "/storage/1A2B-3C4D/Music/Album/A+B song.mp3",
+        )
+        val noHint = ForeignAudioFacts("A+B song.mp3", 4_000_000L, null)
+        assertNull(matchForeignAudio(noHint, tracks, { paths }, sizeOf))
+        val onCard = noHint.copy(pathHint = "/storage/1A2B-3C4D/Music/Album/A+B song.mp3")
+        assertEquals(card, matchForeignAudio(onCard, tracks, { paths }, sizeOf))
+        // The name may come from the hint when the provider reports none.
+        assertEquals(card, matchForeignAudio(onCard.copy(displayName = null), tracks, { paths }, sizeOf))
+        val elsewhere = noHint.copy(pathHint = "/storage/emulated/0/Download/A+B song.mp3")
+        assertNull(matchForeignAudio(elsewhere, tracks, { paths }, sizeOf))
     }
 
     private fun match(uri: String): TrackDescriptor? = matchExternalAudio(checkNotNull(externalAudioTarget(uri)), tracks)

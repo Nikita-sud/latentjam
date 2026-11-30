@@ -115,3 +115,54 @@ private fun canonicalAudioPath(path: String?): String? {
     if (path.isNullOrBlank() || !path.startsWith('/')) return null
     return try { File(path).canonicalPath } catch (_: Exception) { null }
 }
+
+/**
+ * What a provider this app does not know (a file manager or archiver: ZArchiver, Solid Explorer, …) reports about
+ * the file it shares: its name and byte size as the provider answers them, and the storage path some of them spell
+ * into the URI. None of it is trusted alone; [matchForeignAudio] needs the name and the size to agree with a file
+ * the library already shows.
+ */
+internal data class ForeignAudioFacts(val displayName: String?, val size: Long?, val pathHint: String?)
+
+/**
+ * The absolute storage path a file manager spells into its URI path, as in
+ * `content://ru.zdevs.zarchiver.external/storage/emulated/0/Music/song.mp3` or `…/root/storage/…`: from the first
+ * `storage`, `sdcard` or `mnt` segment on. A hint only, never a reason to play by itself.
+ */
+internal fun foreignPathHint(raw: String): String? {
+    val uri = try { URI(raw) } catch (_: Exception) { return null }
+    if (uri.scheme != "content") return null
+    val segments = uri.rawPath.orEmpty().split('/').filter(String::isNotEmpty).map {
+        try { URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } catch (_: Exception) { return null }
+    }
+    val start = segments.indexOfFirst { it == "storage" || it == "sdcard" || it == "mnt" }
+    if (start < 0 || start == segments.lastIndex) return null
+    val tail = segments.drop(start)
+    if (tail.any { it == "." || it == ".." }) return null
+    return canonicalAudioPath("/" + tail.joinToString("/"))
+}
+
+/**
+ * A library track for a file shared by an unknown provider: same file name and the same byte size as the bytes the
+ * sender actually serves. Where several copies agree, the sender's [ForeignAudioFacts.pathHint] must single one
+ * out; otherwise nothing is played, as with every ambiguous match.
+ */
+internal suspend fun matchForeignAudio(
+    facts: ForeignAudioFacts,
+    tracks: List<TrackDescriptor>,
+    paths: suspend (List<TrackId>) -> Map<TrackId, String>,
+    sizeOf: suspend (TrackDescriptor) -> Long?,
+): TrackDescriptor? {
+    val size = facts.size?.takeIf { it > 0 } ?: return null
+    val name = facts.displayName?.takeIf(String::isNotBlank)
+        ?: facts.pathHint?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+        ?: return null
+    val named = tracks.filter { it.fileName == name }
+    if (named.isEmpty()) return null
+    val sized = named.filter { sizeOf(it) == size }
+    sized.singleOrNull()?.let { return it }
+    val hint = facts.pathHint ?: return null
+    if (sized.isEmpty()) return null
+    val known = paths(sized.map { it.id })
+    return sized.filter { track -> known[track.id]?.let(::canonicalAudioPath) == hint }.singleOrNull()
+}
