@@ -1,3 +1,7 @@
 <resources>
     <string name="snack_audio_open_unavailable">Questo file audio non è disponibile nella libreria LatentJam. Controlla l’accesso alla musica e aggiorna la libreria.</string>
+    <string name="action_add_to_library">Aggiungi alla libreria</string>
+    <string name="temporary_track_note">Aperto da un’altra app: non è nella tua libreria né nella cronologia</string>
+    <string name="snack_added_to_library">Aggiunto alla tua libreria</string>
+    <string name="snack_add_to_library_failed">Impossibile aggiungere il brano alla tua libreria</string>
 </resources>

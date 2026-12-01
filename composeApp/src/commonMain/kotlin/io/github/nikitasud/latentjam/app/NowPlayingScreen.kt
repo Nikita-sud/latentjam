@@ -533,7 +533,8 @@ fun NowPlayingScreen(
                                         )
                                     }
                                 }
-                                IconButton(onClick = onToggleFavorite) {
+                                // A temporary track (a file opened from another app) is no library track a heart can name.
+                                if (!isTemporaryTrack(now.track)) IconButton(onClick = onToggleFavorite) {
                                     // A like bounces once under the finger; removing one stays calm,
                                     // and entering the screen with an old favourite stays still too.
                                     val trackId = checkNotNull(now.track).id
@@ -633,8 +634,9 @@ fun NowPlayingScreen(
                                             TrackDetailsFace(
                                                 track = track,
                                                 stats = trackStats,
-                                                onEditTags = onEditTags?.let { edit -> { edit(track) } },
-                                                onShowOnMap = onShowOnMap?.let { show -> { show(track) } },
+                                                // A temporary track's file is the app's own copy, and the map has no dot for it.
+                                                onEditTags = onEditTags?.takeUnless { isTemporaryTrack(track) }?.let { edit -> { edit(track) } },
+                                                onShowOnMap = onShowOnMap?.takeUnless { isTemporaryTrack(track) }?.let { show -> { show(track) } },
                                                 onClose = { flipped = false },
                                                 onOpenEqualizer = onOpenEqualizer,
                                             )
@@ -699,7 +701,9 @@ fun NowPlayingScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier.padding(horizontal = 8.dp),
                                         ) {
-                                            val linksAllowed = surface.allows(PlayerEntry.ARTIST_ALBUM_LINKS)
+                                            // A temporary track's artist and album are no collections of the library.
+                                            val linksAllowed = surface.allows(PlayerEntry.ARTIST_ALBUM_LINKS) &&
+                                                !isTemporaryTrack(shownTrack)
                                             val artist = shownTrack?.artist
                                             val album = shownTrack?.album?.takeIf { it.isNotBlank() }
                                             MetadataLink(

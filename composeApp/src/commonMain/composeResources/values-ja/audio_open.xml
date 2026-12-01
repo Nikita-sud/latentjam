@@ -1,3 +1,7 @@
 <resources>
     <string name="snack_audio_open_unavailable">この音声ファイルはLatentJamのライブラリで利用できません。音楽へのアクセス権限を確認し、ライブラリを更新してください。</string>
+    <string name="action_add_to_library">ライブラリに追加</string>
+    <string name="temporary_track_note">別のアプリから開いた曲です。ライブラリにも再生履歴にも含まれません</string>
+    <string name="snack_added_to_library">ライブラリに追加しました</string>
+    <string name="snack_add_to_library_failed">曲をライブラリに追加できませんでした</string>
 </resources>

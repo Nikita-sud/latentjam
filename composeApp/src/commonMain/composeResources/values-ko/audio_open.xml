@@ -1,3 +1,7 @@
 <resources>
     <string name="snack_audio_open_unavailable">이 오디오 파일을 LatentJam 라이브러리에서 사용할 수 없습니다. 음악 접근 권한을 확인하고 라이브러리를 새로고침하세요.</string>
+    <string name="action_add_to_library">라이브러리에 추가</string>
+    <string name="temporary_track_note">다른 앱에서 연 곡: 라이브러리와 기록에 포함되지 않습니다</string>
+    <string name="snack_added_to_library">라이브러리에 추가했습니다</string>
+    <string name="snack_add_to_library_failed">곡을 라이브러리에 추가할 수 없습니다</string>
 </resources>

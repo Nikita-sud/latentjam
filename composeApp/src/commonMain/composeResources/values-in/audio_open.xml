@@ -1,3 +1,7 @@
 <resources>
     <string name="snack_audio_open_unavailable">File audio ini tidak tersedia di pustaka LatentJam Anda. Periksa akses musik dan segarkan pustaka.</string>
+    <string name="action_add_to_library">Tambahkan ke pustaka</string>
+    <string name="temporary_track_note">Dibuka dari aplikasi lain: tidak ada di pustaka maupun riwayat Anda</string>
+    <string name="snack_added_to_library">Ditambahkan ke pustaka Anda</string>
+    <string name="snack_add_to_library_failed">Lagu tidak dapat ditambahkan ke pustaka Anda</string>
 </resources>

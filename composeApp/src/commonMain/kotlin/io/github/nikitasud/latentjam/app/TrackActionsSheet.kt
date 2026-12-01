@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -63,7 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.action_add_favorite
+import io.github.nikitasud.latentjam.app.generated.resources.action_add_to_library
 import io.github.nikitasud.latentjam.app.generated.resources.action_add_to_playlist
+import io.github.nikitasud.latentjam.app.generated.resources.temporary_track_note
 import io.github.nikitasud.latentjam.app.generated.resources.action_remove_favorite
 import io.github.nikitasud.latentjam.app.generated.resources.action_show_on_map
 import io.github.nikitasud.latentjam.app.generated.resources.action_add_to_queue
@@ -161,6 +164,13 @@ internal fun TrackActionsSheet(
     onShare: (() -> Unit)? = null,
     /** A sheet raised from here is up over this one: slide away beneath it. */
     release: Boolean = false,
+    /**
+     * The track is a temporary one, a file opened from another app that is not in the library ([isTemporaryTrack]):
+     * nothing that names a library track is offered (favourite, playlists, SMART, hiding, deleting).
+     */
+    temporary: Boolean = false,
+    /** Copies a temporary track's file into the library; null where that is not offered (or done already). */
+    onAddToLibrary: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
@@ -243,7 +253,7 @@ internal fun TrackActionsSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = { dismissWhile(onToggleFavorite) }, modifier = Modifier.size(48.dp)) {
+                if (!temporary) IconButton(onClick = { dismissWhile(onToggleFavorite) }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = stringResource(
@@ -272,13 +282,22 @@ internal fun TrackActionsSheet(
                 }
             }
             AppDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            if (temporary && onAddToLibrary != null) {
+                // Said where the listener looks for what to do with the song: it plays, and that is all, until it is
+                // added.
+                SheetAction(
+                    icon = Icons.Outlined.LibraryAdd,
+                    label = stringResource(Res.string.action_add_to_library),
+                    supporting = stringResource(Res.string.temporary_track_note),
+                ) { dismissWhile(onAddToLibrary) }
+            }
             onShare?.let { share ->
                 SheetAction(
                     Icons.Outlined.Share,
                     stringResource(Res.string.action_share),
                 ) { dismissThen(share) }
             }
-            SheetAction(
+            if (!temporary) SheetAction(
                 Icons.AutoMirrored.Outlined.PlaylistAdd,
                 stringResource(Res.string.action_add_to_playlist),
                 // This sheet stays until the chooser and its dim are up, then slides away beneath it ([release]): hidden
@@ -314,7 +333,8 @@ internal fun TrackActionsSheet(
                     stringResource(Res.string.action_show_on_map),
                 ) { dismissThen(showOnMap) }
             }
-            SheetAction(
+            // A temporary track has no library entry to show; the player's cover still turns to what it has.
+            if (!temporary) SheetAction(
                 Icons.Outlined.Info,
                 stringResource(Res.string.action_information),
             ) { dismissThen(onInfo) }
@@ -333,6 +353,8 @@ internal fun TrackActionsSheet(
                     },
                 ) { dismissThen(sleepTimer) }
             }
+            // A temporary track is in no part of the library these act on.
+            if (temporary) return@Column
             AppDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             // An artist-level exclusion already covers every one of their tracks. Surface its
             // restore action first; a dormant track-specific rule appears after the artist returns.

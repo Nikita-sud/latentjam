@@ -1,3 +1,7 @@
 <resources>
     <string name="snack_audio_open_unavailable">LatentJam 音乐库中无法访问此音频文件。请检查音乐访问权限并刷新音乐库。</string>
+    <string name="action_add_to_library">添加到音乐库</string>
+    <string name="temporary_track_note">从其他应用打开：不在你的音乐库和收听记录中</string>
+    <string name="snack_added_to_library">已添加到音乐库</string>
+    <string name="snack_add_to_library_failed">无法将这首歌添加到音乐库</string>
 </resources>
