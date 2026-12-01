@@ -12,8 +12,9 @@ typedef struct lj_equalizer lj_equalizer;
 lj_equalizer *lj_eq_create(int sample_rate, int channels);
 void lj_eq_destroy(lj_equalizer *eq);
 /* preamp is in millibels (-3000..0) and applies even while enabled == 0; 0 is unity. A change of
- * preamp alone ramps the level over 20 ms and keeps the filters running; a tone change crossfades
- * to a new filter bank. Serialized producer only. */
+ * preamp alone keeps the filters running: lower over 20 ms, higher evenly in dB over a second; a
+ * tone change crossfades to a new filter bank. lj_eq_reset holds a lower level at once and keeps a
+ * higher one rising. Serialized producer only. */
 void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t levels[10], int bass, int preamp);
 /* Any thread, after lj_eq_set_settings: at the next rendered block the newest preamp, when it is
  * lower than the level in use, holds at once, without the 20 ms ramp and including the frames the
@@ -26,6 +27,11 @@ void lj_eq_reset(lj_equalizer *eq);
  * rise from silence over 5 ms, so a waveform resumed mid-cycle does not click. Reset cancels it. */
 void lj_eq_fade_in(lj_equalizer *eq);
 int lj_eq_latency_frames(const lj_equalizer *eq);
+/* Render thread or stopped: the linear pre-amp gain in force now (mid-ramp included). */
+double lj_eq_current_level(const lj_equalizer *eq);
+/* Stopped, before lj_eq_reset: the level a new core starts from, so a rise under way in the stream it replaces
+ * carries on instead of jumping to the target. Ignored outside (0, 1]. */
+void lj_eq_start_level(lj_equalizer *eq, double level);
 int lj_eq_channel_count(const lj_equalizer *eq);
 /* Float entry points preserve the fixed delay, including bypass. Buffers are in-place. */
 void lj_eq_process_f32(lj_equalizer *eq, float *interleaved, int frames);

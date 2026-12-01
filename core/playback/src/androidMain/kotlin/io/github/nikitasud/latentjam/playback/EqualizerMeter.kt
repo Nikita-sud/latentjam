@@ -14,47 +14,52 @@ internal class EqualizerMeter {
     @Volatile private var lastReport = Long.MIN_VALUE
     private var lastPeak = Long.MIN_VALUE
 
-    /** Recent processed levels, each packed as (milliseconds << 20) | (level + LEVEL_OFFSET); 0 is empty. */
-    private val recent = AtomicLongArray(RECENT_SLOTS)
-    @Volatile private var recentNext = 0
-    @Volatile private var lastRecorded = NOTHING_PROCESSED
-    @Volatile private var lastRecordedMs = 0L
+    /** The output AudioTrack's buffer, in microseconds, as the sink last reported it; [androidx.media3.common.C.TIME_UNSET] before. */
+    @Volatile var outputBufferUs: Long = Long.MIN_VALUE + 1
+
+    /**
+     * The loudest level processed in each recent 100 ms bucket, packed as (bucket << 20) | (level + LEVEL_OFFSET), in
+     * a ring indexed by bucket; 0 is empty. Only the audio thread writes; every slot is atomic.
+     */
+    private val buckets = AtomicLongArray(BUCKET_SLOTS)
 
     /** Audio thread, per processed buffer: the level it was rendered at. No allocation. */
     fun recordProcessed(levelMillibels: Int, nowMs: Long = System.nanoTime() / 1_000_000L) {
-        if (levelMillibels == lastRecorded && nowMs - lastRecordedMs < RECORD_REFRESH_MS) return
-        lastRecorded = levelMillibels
-        lastRecordedMs = nowMs
-        val slot = recentNext
-        recent.set(slot, (nowMs shl 20) or (levelMillibels + LEVEL_OFFSET).toLong())
-        recentNext = (slot + 1) % RECENT_SLOTS
+        val bucket = nowMs / BUCKET_MS
+        val slot = (bucket % BUCKET_SLOTS).toInt()
+        val packed = buckets.get(slot)
+        val level = if (packed != 0L && packed ushr 20 == bucket) maxOf(unpackLevel(packed), levelMillibels) else levelMillibels
+        buckets.set(slot, (bucket shl 20) or (level + LEVEL_OFFSET).toLong())
     }
 
     /** The player released its output: nothing processed is buffered any more. */
     fun forgetProcessed() {
-        for (i in 0 until RECENT_SLOTS) recent.set(i, 0L)
-        lastRecorded = NOTHING_PROCESSED
+        for (i in 0 until BUCKET_SLOTS) buckets.set(i, 0L)
     }
 
     /**
-     * The loudest level among audio processed in the last [BUFFERED_WINDOW_MS] (what the output buffer may still
-     * hold: a level lowered a moment ago leaves louder audio queued), in millibels, or [NOTHING_PROCESSED].
+     * The loudest level among audio processed in the [BUFFERED_WINDOW_MS] up to the newest processed audio (what the
+     * output buffer may still hold, also while paused: a level lowered a moment before leaves louder audio queued),
+     * in millibels, or [NOTHING_PROCESSED].
      */
-    fun bufferedPreamp(nowMs: Long = System.nanoTime() / 1_000_000L): Int {
-        var loudest = NOTHING_PROCESSED
-        var newestMs = -1L
-        var newestLevel = NOTHING_PROCESSED
-        for (i in 0 until RECENT_SLOTS) {
-            val packed = recent.get(i)
-            if (packed == 0L) continue
-            val ms = packed ushr 20
-            val level = (packed and LEVEL_MASK).toInt() - LEVEL_OFFSET
-            if (ms > newestMs) { newestMs = ms; newestLevel = level }
-            if (nowMs - ms <= BUFFERED_WINDOW_MS && (loudest == NOTHING_PROCESSED || level > loudest)) loudest = level
+    fun bufferedPreamp(): Int {
+        var newest = -1L
+        for (i in 0 until BUCKET_SLOTS) {
+            val packed = buckets.get(i)
+            if (packed != 0L) newest = maxOf(newest, packed ushr 20)
         }
-        // Older than the window: the newest level is still what the paused buffer holds.
-        return if (loudest == NOTHING_PROCESSED) newestLevel else maxOf(loudest, newestLevel)
+        if (newest < 0) return NOTHING_PROCESSED
+        var loudest = NOTHING_PROCESSED
+        for (i in 0 until BUCKET_SLOTS) {
+            val packed = buckets.get(i)
+            if (packed == 0L || newest - (packed ushr 20) > BUFFERED_WINDOW_MS / BUCKET_MS) continue
+            val level = unpackLevel(packed)
+            if (loudest == NOTHING_PROCESSED || level > loudest) loudest = level
+        }
+        return loudest
     }
+
+    private fun unpackLevel(packed: Long): Int = (packed and LEVEL_MASK).toInt() - LEVEL_OFFSET
 
     fun report(rate: Int, minimumGain: Float, now: Long = System.nanoTime()) {
         sampleRate = rate
@@ -74,8 +79,9 @@ internal class EqualizerMeter {
 
     companion object {
         const val NOTHING_PROCESSED = Int.MIN_VALUE
-        private const val RECENT_SLOTS = 16
-        private const val RECORD_REFRESH_MS = 250L
+        private const val BUCKET_MS = 100L
+        /** Two and a half seconds of buckets: more than the window, so it never wraps onto itself. */
+        private const val BUCKET_SLOTS = 25
         /** Longer than Media3's largest PCM AudioTrack buffer (750 ms) and the stage outputs before it. */
         const val BUFFERED_WINDOW_MS = 1_500L
         private const val LEVEL_OFFSET = 1 shl 19

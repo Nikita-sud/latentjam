@@ -94,6 +94,7 @@ int main() {
         lj_eq_destroy(monoEq);
 
         // The level is capped at 0 dB: a boost request is unity, so the stream stays bit-exact.
+        lj_eq_destroy(eq); eq = lj_eq_create(48000, 2);
         lj_eq_set_settings(eq, 0, boostedBands, 0, 600); lj_eq_reset(eq);
         const int latency = lj_eq_latency_frames(eq);
         std::vector<float> loud((latency + 4000) * 2), sent;
@@ -163,6 +164,28 @@ int main() {
         require(std::abs(db(24000) - (-9.0)) < 0.05, "half way in time is half way in dB");
         require(ones[latency + 48000] == 0.5f && ones[frames - 1] == 0.5f, "after a second it is exactly unity again");
         lj_eq_destroy(core);
+    }
+    // A new stream keeps a rise under way (a seek or Next inside the second does not jump to the target), holds a
+    // lower level at once, and a fresh core can start from the level of the one it replaces.
+    {
+        auto *core = lj_eq_create(48000, 1);
+        lj_eq_set_settings(core, 0, levels, 0, -1800); lj_eq_reset(core);
+        lj_eq_set_settings(core, 0, levels, 0, 0);
+        std::vector<float> some(4800, 0.5f);
+        lj_eq_process_f32(core, some.data(), 4800);
+        const double mid = lj_eq_current_level(core);
+        require(mid > 0.13 && mid < 0.2, "100 ms into the rise");
+        lj_eq_reset(core);
+        require(lj_eq_current_level(core) == mid, "a reset keeps the level reached");
+        lj_eq_process_f32(core, some.data(), 4800);
+        require(lj_eq_current_level(core) > mid && lj_eq_current_level(core) < 0.3, "and rises on from there");
+        lj_eq_set_settings(core, 0, levels, 0, -2400); lj_eq_reset(core);
+        require(std::abs(lj_eq_current_level(core) - std::pow(10.0, -24.0 / 20.0)) < 1e-12, "a lower level holds at once");
+        auto *fresh = lj_eq_create(48000, 1);
+        lj_eq_set_settings(fresh, 0, levels, 0, 0);
+        lj_eq_start_level(fresh, mid); lj_eq_reset(fresh);
+        require(lj_eq_current_level(fresh) == mid, "a fresh core starts where the old one was");
+        lj_eq_destroy(fresh); lj_eq_destroy(core);
     }
     // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
     {

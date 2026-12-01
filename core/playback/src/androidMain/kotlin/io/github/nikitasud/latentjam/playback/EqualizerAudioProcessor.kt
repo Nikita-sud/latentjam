@@ -43,6 +43,8 @@ internal class EqualizerAudioProcessor(
     private val outputEncoding: Int = C.ENCODING_PCM_16BIT,
     /** Read at each configuration: false turns a float [outputEncoding] into 16-bit (see [AndroidFloatOutput]). */
     private val floatAllowed: () -> Boolean = { true },
+    /** Told the encoding this stage writes from each flush on. */
+    private val onOutputEncoding: (Int) -> Unit = {},
     private val readSettings: () -> SoftwareEqualizerSettings,
 ) : BaseAudioProcessor() {
     private var equalizer: NativeEqualizer? = null
@@ -72,9 +74,14 @@ internal class EqualizerAudioProcessor(
 
     override fun onFlush(streamMetadata: StreamMetadata) {
         if (restart.getAndSet(false)) fadePending = true
+        onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
+        // The level the old core had reached: a rise under way (a seek or Next inside its second) carries on.
+        val reached = equalizer?.level
         equalizer?.close()
-        equalizer = NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, readSettings())
+        val settings = readSettings()
+        equalizer = (reached?.let { NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings, it) }
+            ?: NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings))
             .also { if (fadePending) it.fadeIn() }
         equalizerFormat = inputAudioFormat
         ended = false
@@ -149,7 +156,10 @@ internal open class EqualizerRenderersFactory(
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessorChain(chain)
             .build()
-        return PcmOnlyAudioSink(SeamResamplingAudioSink(sink, crossfade, streams), restart, streams, crossfade)
+        return PcmOnlyAudioSink(
+            SeamResamplingAudioSink(sink, crossfade, streams), restart, streams, crossfade,
+            meter = AndroidEqualizerController.get(context).meter,
+        )
     }
 
     protected open fun buildAudioProcessors(context: Context, restart: AtomicBoolean): Array<AudioProcessor> {
@@ -161,6 +171,7 @@ internal open class EqualizerRenderersFactory(
                 restart = restart,
                 outputEncoding = C.ENCODING_PCM_FLOAT,
                 floatAllowed = { AndroidFloatOutput.allowed },
+                onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
             ) { controller.settings },
         )
     }
@@ -363,6 +374,8 @@ internal class PcmOnlyAudioSink(
     private val restart: AtomicBoolean = AtomicBoolean(false),
     internal val streams: PcmStreams? = null,
     private val crossfade: CrossfadeSettings = AndroidCrossfade.settings,
+    /** Told the AudioTrack's buffer size, which sizes the volume guard after an output change. */
+    private val meter: EqualizerMeter? = null,
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
 
@@ -381,15 +394,18 @@ internal class PcmOnlyAudioSink(
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
         return try {
-            super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also {
+                meter?.outputBufferUs = audioTrackBufferSizeUs
+                if (streams != null) AndroidFloatOutput.onTrackWorking()
+            }
         } catch (failure: AudioSink.WriteException) {
             // Media3 may recover from this by itself, restarting the track it reads at 0:00: see CrossfadeSettings.interruptedJoin.
             if (streams != null) crossfade.onSinkError()
             throw failure
         } catch (failure: AudioSink.InitializationException) {
             if (streams != null) crossfade.onSinkError()
-            // Possibly a device that refuses float tracks: 16-bit from now on; the service restarts in place.
-            if (streams != null) AndroidFloatOutput.onTrackFailed()
+            // A float track that would not start: 16-bit from now on; the service restarts in place.
+            if (streams != null && AndroidFloatOutput.floatInUse) AndroidFloatOutput.onTrackFailed()
             throw failure
         }
     }

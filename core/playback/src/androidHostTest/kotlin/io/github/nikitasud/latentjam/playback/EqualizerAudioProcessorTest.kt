@@ -102,10 +102,14 @@ internal class EqualizerAudioProcessorTest {
             }
             val format = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)
             assertEquals(C.ENCODING_PCM_FLOAT, processor.configure(format).encoding)
-            assertTrue(AndroidFloatOutput.onTrackFailed(nowNanos = 1_000L))
-            assertTrue(AndroidFloatOutput.justFellBack(nowNanos = 2_000L))
-            assertTrue(!AndroidFloatOutput.onTrackFailed(nowNanos = 3_000L), "only the first failure is the fallback")
-            assertTrue(!AndroidFloatOutput.justFellBack(nowNanos = 20_000_000_000L), "a later failure is the player's to handle")
+            assertTrue(!AndroidFloatOutput.passRecovery(), "no fallback: the app's own recovery handles a failure")
+            assertTrue(AndroidFloatOutput.onTrackFailed())
+            assertTrue(!AndroidFloatOutput.onTrackFailed(), "only the first failure is the fallback")
+            assertTrue(!AndroidFloatOutput.passRecovery(), "not before the service restarted")
+            assertTrue(AndroidFloatOutput.takeRestart(), "the service restarts the track once")
+            assertTrue(!AndroidFloatOutput.takeRestart())
+            assertTrue(AndroidFloatOutput.passRecovery(), "the app lets that error pass")
+            assertTrue(!AndroidFloatOutput.passRecovery(), "a second error after the restart is the app's to handle")
             assertEquals(C.ENCODING_PCM_16BIT, processor.configure(format).encoding)
             processor.flush(StreamMetadata.DEFAULT)
             processor.queueInput(buffer(List(400) { 1000 }))
@@ -116,13 +120,62 @@ internal class EqualizerAudioProcessorTest {
         }
     }
 
-    @Test fun theMeterForgetsLouderAudioOnceItHasHadTimeToPlay() {
+    @Test fun theSinkSwitchesToSixteenBitOnlyWhenAFloatTrackWouldNotStart() {
+        var fail = true
+        val inner = java.lang.reflect.Proxy.newProxyInstance(
+            androidx.media3.exoplayer.audio.AudioSink::class.java.classLoader,
+            arrayOf(androidx.media3.exoplayer.audio.AudioSink::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "handleBuffer" -> if (fail) {
+                    throw androidx.media3.exoplayer.audio.AudioSink.InitializationException(
+                        "refused", 0, androidx.media3.common.Format.Builder().build(), false, null,
+                    )
+                } else true
+                "getAudioTrackBufferSizeUs" -> 250_000L
+                else -> when (method.returnType) {
+                    java.lang.Boolean.TYPE -> false
+                    java.lang.Integer.TYPE -> 0
+                    java.lang.Long.TYPE -> 0L
+                    java.lang.Float.TYPE -> 0f
+                    else -> null
+                }
+            }
+        } as androidx.media3.exoplayer.audio.AudioSink
+        val meter = EqualizerMeter()
+        val sink = PcmOnlyAudioSink(inner, streams = PcmStreams(), meter = meter)
+        val pcm = { ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()) }
+        try {
+            AndroidFloatOutput.resetForTest()
+            AndroidFloatOutput.floatInUse = false
+            runCatching { sink.handleBuffer(pcm(), 0L, 1) }
+            assertTrue(AndroidFloatOutput.allowed, "a 16-bit track that fails is not float's fault")
+            AndroidFloatOutput.floatInUse = true
+            assertTrue(runCatching { sink.handleBuffer(pcm(), 0L, 1) }.isFailure, "the player still hears the failure")
+            assertTrue(!AndroidFloatOutput.allowed, "a float track that fails switches float off")
+            assertTrue(AndroidFloatOutput.takeRestart(), "and asks the service to restart in place")
+            AndroidFloatOutput.floatInUse = false
+            fail = false
+            assertTrue(sink.handleBuffer(pcm(), 0L, 1))
+            assertEquals(250_000L, meter.outputBufferUs, "the guard learns the real buffer")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun theMeterKeepsTheLoudestLevelOfTheLastSecondAndAHalfOfAudio() {
         val meter = EqualizerMeter()
         meter.recordProcessed(0, nowMs = 10_000L)
-        meter.recordProcessed(-1800, nowMs = 10_400L)
-        assertEquals(0, meter.bufferedPreamp(nowMs = 10_500L))
-        assertEquals(-1800, meter.bufferedPreamp(nowMs = 10_000L + EqualizerMeter.BUFFERED_WINDOW_MS + 1))
-        assertEquals(-1800, meter.bufferedPreamp(nowMs = 60_000L), "paused long: the newest level is what is buffered")
+        // A slider drag: many levels in a row do not push the louder one out.
+        for (k in 1..200) meter.recordProcessed(-10 * k, nowMs = 10_000L + k * 2)
+        assertEquals(0, meter.bufferedPreamp())
+        meter.recordProcessed(-1800, nowMs = 10_400L + EqualizerMeter.BUFFERED_WINDOW_MS + 200)
+        assertEquals(-1800, meter.bufferedPreamp(), "the 0 dB audio has had time to play")
+        // Paused right after lowering: the window counts back from the newest audio, not from the clock.
+        val paused = EqualizerMeter()
+        paused.recordProcessed(0, nowMs = 50_000L)
+        paused.recordProcessed(-1800, nowMs = 50_300L)
+        assertEquals(0, paused.bufferedPreamp(), "however long the pause, that 0 dB audio is still queued")
     }
 
     @Test fun formatChangeResetsChannelHistoriesAndHandlesMono() {

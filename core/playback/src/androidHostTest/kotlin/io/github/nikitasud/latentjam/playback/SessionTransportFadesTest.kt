@@ -167,6 +167,13 @@ internal class SessionTransportFadesTest {
     }
 
     @Test
+    fun theHoldFollowsTheRealOutputBuffer() {
+        assertEquals(950L, routeGuardHoldMs(250_000L), "Media3's usual 250 ms buffer")
+        assertEquals(1450L, routeGuardHoldMs(750_000L), "Media3's largest")
+        assertEquals(ROUTE_GUARD_PLAYED_MS, routeGuardHoldMs(Long.MIN_VALUE + 1), "unknown: the safe default")
+    }
+
+    @Test
     fun theGuardFollowsWhatIsBufferedNotThePreviousRoute() {
         assertFalse(AndroidEqualizerController.levelDrop(EqualizerMeter.NOTHING_PROCESSED, -1800), "nothing buffered")
         assertFalse(AndroidEqualizerController.levelDrop(-1800, -1800), "replugged while paused: buffer is already quiet")

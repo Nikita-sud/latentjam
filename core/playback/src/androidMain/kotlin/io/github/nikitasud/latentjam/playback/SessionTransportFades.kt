@@ -68,6 +68,8 @@ internal class SessionTransportFades(
         AndroidPlaybackStarts.announce(cause, TrackId(player.getMediaItemAt(index).mediaId))
     },
     private val publishPausePending: (Boolean) -> Unit = AndroidTransportFade::publish,
+    /** Played time a level-drop guard holds: sized from the output's real buffer where known. */
+    private val routeGuardHoldMs: () -> Long = { ROUTE_GUARD_PLAYED_MS },
 ) {
     private val fade = TransportFadeState()
     private val changes = ManualChangeFades(
@@ -188,7 +190,8 @@ internal class SessionTransportFades(
             var played = 0L
             var lastIndex = player.currentMediaItemIndex
             var lastPosition = player.currentPosition
-            while (played < ROUTE_GUARD_PLAYED_MS) {
+            val hold = routeGuardHoldMs()
+            while (played < hold) {
                 delay(if (player.isPlaying) GAIN_RAMP_TICK_MS else ROUTE_GUARD_IDLE_TICK_MS)
                 val index = player.currentMediaItemIndex
                 val position = player.currentPosition
@@ -560,6 +563,14 @@ internal open class TransportFadingPlayer(
  * device opens (the playhead Media3 reports keeps moving through one at about 90 % of wall time).
  */
 internal const val ROUTE_GUARD_PLAYED_MS: Long = 1_500L
+
+/**
+ * The guard's hold for an AudioTrack buffer of [bufferUs] (unknown: [ROUTE_GUARD_PLAYED_MS]): the buffer, 250 ms for
+ * the stage outputs queued in front of it, and 450 ms for a stall while the new device opens. Media3's usual PCM
+ * buffer is 250 ms, so the music is rarely held down a whole second longer than the old audio lasts.
+ */
+internal fun routeGuardHoldMs(bufferUs: Long): Long =
+    if (bufferUs <= 0L) ROUTE_GUARD_PLAYED_MS else (bufferUs / 1000L + 700L).coerceAtMost(ROUTE_GUARD_PLAYED_MS)
 internal const val ROUTE_GUARD_RISE_MS: Long = 300L
 /** A playhead move larger than this in one tick is a jump (seek, catch-up), not playout. */
 private const val ROUTE_GUARD_MAX_TICK_MS: Long = 200L

@@ -83,6 +83,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         val handler = Handler(looper)
         runCatching {
             // A device callback can arrive before media is routed to the device: look again shortly after.
+            // Registering delivers every device already present as "added": that listing says nothing about order.
+            var initialListing = true
             val refresh = {
                 refreshOutputRoute()
                 for (delayMs in ROUTE_RECHECK_MS) handler.postDelayed({ refreshOutputRoute() }, delayMs)
@@ -90,7 +92,9 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             audioManager?.registerAudioDeviceCallback(
                 object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                        addedDevices?.lastOrNull { it.isSink }?.let { lastAddedOutputId = it.id }
+                        if (initialListing) initialListing = false
+                        // Only a wired output: a Bluetooth watch or a remote submix joining says nothing about them.
+                        else addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
                         refresh()
                     }
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()

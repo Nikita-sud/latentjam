@@ -10,6 +10,19 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
         NativeEqualizerJni.update(handle, settings.enabled, settings.levels.toIntArray(), settings.bass, settings.preamp)
         NativeEqualizerJni.reset(handle)
     }
+
+    /**
+     * A core for a new stream that starts at [startLevel] (the linear level the core it replaces had reached), so a
+     * rise under way carries on over its second instead of jumping to [initial]'s level. Lower levels hold at once.
+     */
+    constructor(sampleRate: Int, channels: Int, initial: SoftwareEqualizerSettings, startLevel: Double) :
+        this(sampleRate, channels, initial) {
+        NativeEqualizerJni.startLevel(requireHandle(), startLevel)
+        NativeEqualizerJni.reset(requireHandle())
+    }
+
+    /** The linear output level in force now, mid-ramp included. */
+    val level: Double get() = NativeEqualizerJni.level(requireHandle())
     actual val latencyFrames: Int get() = NativeEqualizerJni.latency(requireHandle())
     actual fun update(settings: SoftwareEqualizerSettings) {
         if (settings == this.settings) return
@@ -74,6 +87,8 @@ internal object NativeEqualizerJni {
     external fun reset(handle: Long)
     external fun fadeIn(handle: Long)
     external fun latency(handle: Long): Int
+    external fun level(handle: Long): Double
+    external fun startLevel(handle: Long, level: Double)
     external fun processFloat(handle: Long, samples: FloatArray, frames: Int, channels: Int)
     external fun processPcm16(handle: Long, input: ByteBuffer, inputOffset: Int, output: ByteBuffer, outputOffset: Int, frames: Int, channels: Int): Int
     external fun processPcm16ToFloat(handle: Long, input: ByteBuffer, inputOffset: Int, output: ByteBuffer, outputOffset: Int, frames: Int, channels: Int): Int

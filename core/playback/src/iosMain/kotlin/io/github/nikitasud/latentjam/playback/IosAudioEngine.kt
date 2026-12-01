@@ -930,14 +930,13 @@ internal class IosAudioEngine(
         currentRoute = detected
         currentRouteKey = nextKey
         val updated = settings.copy(preamp = preamps.enter(detected.kind, nextKey)).sanitized()
-        // Against what the unit plays (a notice may have lowered it already), so a settle is never a jump up.
-        val quieter = updated.preamp < unitLevel
         noticeFloor = NO_FLOOR
         settings = updated
         applySettings()
-        // A quieter output takes its level at once, not over a ramp from the old one: the next rendered block,
-        // now or on resume, frames already in the limiter included. A louder one ramps up as an edit does.
-        if (quieter) lj_eq_ios_settle_preamp(equalizer)
+        // A quieter output takes its level at once, not over a ramp from the old one: the next rendered block, now
+        // or on resume, frames already in the limiter included. Asked on every switch: the core settles only
+        // downward (a louder output ramps up as an edit does), so no bookkeeping race can make it miss a drop.
+        lj_eq_ios_settle_preamp(equalizer)
         publishEqualizerState()
     }
 

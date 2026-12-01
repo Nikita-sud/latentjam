@@ -31,6 +31,8 @@ JNIEXPORT void JNICALL JNI_METHOD(update)(JNIEnv *env, jobject, jlong h, jboolea
 JNIEXPORT void JNICALL JNI_METHOD(reset)(JNIEnv *, jobject, jlong h) { lj_eq_reset(core(h)); }
 JNIEXPORT void JNICALL JNI_METHOD(fadeIn)(JNIEnv *, jobject, jlong h) { lj_eq_fade_in(core(h)); }
 JNIEXPORT jint JNICALL JNI_METHOD(latency)(JNIEnv *, jobject, jlong h) { return lj_eq_latency_frames(core(h)); }
+JNIEXPORT jdouble JNICALL JNI_METHOD(level)(JNIEnv *, jobject, jlong h) { return lj_eq_current_level(core(h)); }
+JNIEXPORT void JNICALL JNI_METHOD(startLevel)(JNIEnv *, jobject, jlong h, jdouble level) { lj_eq_start_level(core(h), level); }
 JNIEXPORT void JNICALL JNI_METHOD(processFloat)(JNIEnv *env, jobject, jlong h, jfloatArray input, jint frames, jint channels) {
     if (!h || !input || frames < 0 || channels != lj_eq_channel_count(core(h)) || int64_t(frames) * channels > env->GetArrayLength(input)) { fail(env, "EQ float buffer bounds are invalid"); return; }
     auto *data = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(input, nullptr));

@@ -218,7 +218,8 @@ struct lj_equalizer {
         int preampRemaining = 0;
         bool preampRising = false;
     } kept;
-    /* Pre-amp: published apart from the tone and ramped linearly over 20 ms on the render thread. */
+    /* Pre-amp: published apart from the tone; on the render thread a fall ramps over 20 ms, a rise evenly in dB over
+     * a second. */
     std::atomic<double> preampPublished{1};
     /* Set by any thread; the render thread takes it at its next block and holds the newest level at once. */
     std::atomic<bool> settleRequested{false};
@@ -323,8 +324,15 @@ void lj_eq_reset(lj_equalizer *eq) {
     if (!eq) return;
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
-    eq->preamp = eq->preampTarget = eq->preampPublished.load(std::memory_order_acquire);
+    // A new stream (a seek, a track change, a restart) keeps a rise under way: only lower levels hold at once.
+    const double published = eq->preampPublished.load(std::memory_order_acquire);
     eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->settleRequested.store(false, std::memory_order_relaxed);
+    if (published > eq->preamp && eq->preamp > 0) {
+        eq->preampTarget = published; eq->preampRising = true; eq->preampRemaining = eq->riseFrames;
+        eq->preampStep = std::pow(published / eq->preamp, 1.0 / eq->riseFrames);
+    } else {
+        eq->preamp = eq->preampTarget = published;
+    }
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
     eq->ditherState = kInitialDitherSeed;
     eq->draining = false;
@@ -332,6 +340,11 @@ void lj_eq_reset(lj_equalizer *eq) {
 }
 void lj_eq_fade_in(lj_equalizer *eq) { if (eq) eq->fadePosition = 0; }
 int lj_eq_latency_frames(const lj_equalizer *eq) { return eq ? eq->limiter.latency : 0; }
+double lj_eq_current_level(const lj_equalizer *eq) { return eq ? eq->preamp : 1.0; }
+void lj_eq_start_level(lj_equalizer *eq, double level) {
+    if (!eq || !(level > 0) || level > 1) return;
+    eq->preamp = level; eq->preampTarget = level; eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false;
+}
 int lj_eq_channel_count(const lj_equalizer *eq) { return eq ? eq->channels : 0; }
 void lj_eq_process_f32(lj_equalizer *eq, float *data, int count) {
     if (!eq || !data || count <= 0) return;
