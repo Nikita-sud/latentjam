@@ -154,10 +154,10 @@ internal class SessionTransportFadesTest {
 
     @Test
     fun theGuardFollowsWhatIsBufferedNotThePreviousRoute() {
-        assertEquals(null, AndroidEqualizerController.levelDrop(EqualizerMeter.NOTHING_PROCESSED, -1800), "nothing buffered")
-        assertEquals(null, AndroidEqualizerController.levelDrop(-1800, -1800), "replugged while paused: buffer is already quiet")
-        assertEquals(null, AndroidEqualizerController.levelDrop(-1800, 0), "a louder output needs no guard")
-        assertEquals(AndroidEqualizerController.levelRatio(0, -1800), AndroidEqualizerController.levelDrop(0, -1800))
+        assertFalse(AndroidEqualizerController.levelDrop(EqualizerMeter.NOTHING_PROCESSED, -1800), "nothing buffered")
+        assertFalse(AndroidEqualizerController.levelDrop(-1800, -1800), "replugged while paused: buffer is already quiet")
+        assertFalse(AndroidEqualizerController.levelDrop(-1800, 0), "a louder output needs no guard")
+        assertTrue(AndroidEqualizerController.levelDrop(0, -1800))
     }
 
     @Test
@@ -165,7 +165,7 @@ internal class SessionTransportFadesTest {
         val rig = Rig(this)
         val ratio = AndroidEqualizerController.levelRatio(0, -1800)
         rig.exo.playWhenReady = false
-        rig.fades.guardLevelDrop(ratio)
+        rig.fades.guardLevelDrop(0, -1800)
         assertEquals(ratio, rig.exo.volume, 1e-6f, "the paused buffer already plays at the new level")
         advanceTimeBy(5_000L)
         runCurrent()
@@ -180,8 +180,25 @@ internal class SessionTransportFadesTest {
         advanceTimeBy(ROUTE_GUARD_RISE_MS)
         runCurrent()
         assertEquals(1f, rig.exo.volume)
-        rig.fades.guardLevelDrop(1.5f)
+        rig.fades.guardLevelDrop(-1800, 0)
         assertEquals(1f, rig.exo.volume, "a louder output needs no guard")
+    }
+
+    @Test
+    fun guardsDoNotMultiplyAndASeekEndsThem() = runTest {
+        val rig = Rig(this)
+        rig.fades.guardLevelDrop(0, -1800)
+        rig.fades.guardLevelDrop(-1800, -1800)
+        rig.fades.guardLevelDrop(0, -1800)
+        assertEquals(AndroidEqualizerController.levelRatio(0, -1800), rig.exo.volume, 1e-6f, "a DAC that drops out and back")
+        rig.fades.guardLevelDrop(-1800, -3000)
+        assertEquals(AndroidEqualizerController.levelRatio(0, -3000), rig.exo.volume, 1e-6f, "the 0 dB audio may still be buffered")
+        val position = Player.PositionInfo(null, 0, null, null, 0, 0L, 0L, C.INDEX_UNSET, C.INDEX_UNSET)
+        rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(position, position, Player.DISCONTINUITY_REASON_SEEK) }
+        assertEquals(1f, rig.exo.volume, "a seek emptied the buffer")
+        rig.fades.guardLevelDrop(0, -1800)
+        rig.fades.replaceQueue()
+        assertEquals(1f, rig.exo.volume, "so does a new queue")
     }
 
     @Test

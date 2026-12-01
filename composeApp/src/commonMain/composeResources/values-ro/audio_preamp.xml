@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Nivel de ieșire</string>
-    <string name="equalizer_preamp_subtitle">Coboară ce redă LatentJam, chiar și cu egalizatorul oprit: un preamplificator pentru IEM-uri sensibile. Este reținut pentru fiecare ieșire. Un DAC USB sau căști conectate prima dată pornesc de la nivelul celor anterioare, dacă era mai mic.</string>
+    <string name="equalizer_preamp_subtitle">Coboară ce redă LatentJam, chiar și cu egalizatorul oprit: un preamplificator pentru IEM-uri sensibile. Este reținut pentru fiecare ieșire. Un DAC USB sau căști conectate prima dată pornesc de la cel mai mic nivel salvat pentru astfel de ieșiri.</string>
     <string name="equalizer_preamp_route">Ieșire: %1$s</string>
     <string name="equalizer_preamp_quieter">Scade nivelul de ieșire cu 0,5 dB</string>
     <string name="equalizer_preamp_louder">Crește nivelul de ieșire cu 0,5 dB</string>

@@ -52,14 +52,15 @@ internal class AndroidEqualizerController private constructor(context: Context) 
     private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     @Volatile internal var settings: SoftwareEqualizerSettings = store.restore(currentRoute.kind, currentRouteKey)
         private set
-    private val mutableLevelDrops = MutableSharedFlow<Float>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val mutableLevelDrops =
+        MutableSharedFlow<Pair<Int, Int>>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /**
-     * A new output took a lower level than the one before it (gain ratio below 1). Audio already
-     * handed to Android was processed at the old level and now plays through the new device; the
-     * service lowers the player volume by this ratio until that audio has played out.
+     * A new output took a lower level than the newest processed audio carries: (that level, the new one), in
+     * millibels. Audio already handed to Android plays through the new device at the old level; the service lowers
+     * the player volume by the difference until that audio has played out.
      */
-    internal val levelDrops: SharedFlow<Float> = mutableLevelDrops.asSharedFlow()
+    internal val levelDrops: SharedFlow<Pair<Int, Int>> = mutableLevelDrops.asSharedFlow()
     private val mutableState = MutableStateFlow(settings.asState(currentRoute.kind, currentRoute.name))
     override val state: StateFlow<EqualizerState> = mutableState.asStateFlow()
     internal val meter = EqualizerMeter()
@@ -101,11 +102,16 @@ internal class AndroidEqualizerController private constructor(context: Context) 
     }
 
     internal fun refreshOutputRoute(detected: DetectedRoute = detectOutputRoute(audioManager, mediaRouter)) {
-        // An unknown route is a moment between two devices, not a device: keep the level in use.
-        if (detected.kind == null) return
         synchronized(lock) {
-            val nextKey = EqualizerPreampRoutes.keyFor(detected.kind, detected.name)
-            if (detected == currentRoute && nextKey == currentRouteKey) return
+            val nextKey = EqualizerPreampRoutes.switchTo(currentRouteKey, detected.kind, detected.name)
+            if (nextKey == null) {
+                // Same device; its name's spelling may still have changed.
+                if (detected.kind != null && detected != currentRoute) {
+                    currentRoute = detected
+                    mutableState.value = settings.asState(currentRoute.kind, currentRoute.name)
+                }
+                return
+            }
             currentRoute = detected
             currentRouteKey = nextKey
             val updated = settings.copy(preamp = store.preamps.enter(detected.kind, nextKey)).sanitized()
@@ -113,7 +119,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             mutableState.value = updated.asState(currentRoute.kind, currentRoute.name)
             // Guard against what the buffered audio carries, not the previous route's setting: audio processed
             // for a device unplugged earlier may already be at the new level, and nothing buffered needs nothing.
-            levelDrop(meter.processedPreamp, updated.preamp)?.let(mutableLevelDrops::tryEmit)
+            if (levelDrop(meter.processedPreamp, updated.preamp)) mutableLevelDrops.tryEmit(meter.processedPreamp to updated.preamp)
         }
     }
 
@@ -206,38 +212,27 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
         }
 
-        private val BLUETOOTH_TYPES: Set<Int> by lazy {
-            buildSet {
-                add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
-                add(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) add(AudioDeviceInfo.TYPE_HEARING_AID)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    add(AudioDeviceInfo.TYPE_BLE_HEADSET)
-                    add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(AudioDeviceInfo.TYPE_BLE_BROADCAST)
-            }
-        }
+        /** One output as the system lists it: its type constant and product name. */
+        internal data class OutputDevice(val type: Int, val productName: String?)
+
+        // Plain constants (a type a device's Android does not know never appears), so the choice is host-testable.
+        private val BLUETOOTH_TYPES: Set<Int> = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST,
+        )
 
         /** Headphone DACs. */
-        private val USB_TYPES: Set<Int> by lazy {
-            buildSet {
-                add(AudioDeviceInfo.TYPE_USB_DEVICE)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) add(AudioDeviceInfo.TYPE_USB_HEADSET)
-            }
-        }
+        private val USB_TYPES: Set<Int> = setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET)
 
         /** Headphones on a jack. */
-        private val WIRED_TYPES: Set<Int> by lazy {
-            setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
-        }
+        private val WIRED_TYPES: Set<Int> = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
 
         /** External outputs that are no headphones: their own levels, never inherited from headphones. */
-        private val OTHER_EXTERNAL_TYPES: Set<Int> by lazy {
+        private val OTHER_EXTERNAL_TYPES: Set<Int> =
             setOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_ACCESSORY)
-        }
 
-        private fun describe(device: AudioDeviceInfo): DetectedRoute {
+        /** [model] is the phone's own model: a built-in jack reports it as its product name, which names no device. */
+        internal fun describe(device: OutputDevice, model: String?): DetectedRoute {
             val kind = when (device.type) {
                 in BLUETOOTH_TYPES -> EqualizerOutputKind.BLUETOOTH
                 in USB_TYPES -> EqualizerOutputKind.USB
@@ -249,17 +244,49 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 // first one never inherits a headphone DAC's attenuation.
                 else -> EqualizerOutputKind.OTHER
             }
-            // A built-in jack reports the phone's own model as its product name: that is no device name.
             val name = if (kind == EqualizerOutputKind.SPEAKER) null else {
-                device.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != Build.MODEL }
+                device.productName?.trim()?.takeIf { it.isNotEmpty() && it != model }
             }
             return DetectedRoute(kind, name)
         }
 
-        /** The player-volume ratio a route change needs, or null: only buffered audio louder than the new level. */
-        internal fun levelDrop(bufferedMillibels: Int, newMillibels: Int): Float? =
-            if (bufferedMillibels == EqualizerMeter.NOTHING_PROCESSED || newMillibels >= bufferedMillibels) null
-            else levelRatio(bufferedMillibels, newMillibels)
+        /**
+         * The output media plays through, from what the system offers. [mediaDevice] is Android 13+'s own answer
+         * (null before 13, or when it fails). Otherwise the device list decides, in the system's own media order:
+         * Bluetooth when the media route is Bluetooth ([bluetoothRouteName], the router's name for it), then wired,
+         * then USB, then other external outputs, then the speaker. Names come from the device list, as on 13+, so an
+         * OS upgrade keeps the keys; never a translated route name. A null kind means nothing could be read.
+         */
+        internal fun chooseRoute(
+            mediaDevice: OutputDevice?,
+            bluetoothRouteName: String?,
+            bluetoothRouteSelected: Boolean,
+            outputs: List<OutputDevice>?,
+            model: String?,
+        ): DetectedRoute {
+            mediaDevice?.let { device ->
+                val route = describe(device, model)
+                if (route.kind != EqualizerOutputKind.OTHER || route.name != null) return route
+            }
+            if (bluetoothRouteSelected) {
+                val listed = outputs?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                    ?: outputs?.firstOrNull { it.type in BLUETOOTH_TYPES }
+                listed?.let { device -> describe(device, model).takeIf { it.name != null }?.let { return it } }
+                return DetectedRoute(EqualizerOutputKind.BLUETOOTH, bluetoothRouteName?.trim()?.takeIf { it.isNotEmpty() })
+            }
+            if (outputs == null) return DetectedRoute(null, null)
+            val external = outputs.firstOrNull { it.type in WIRED_TYPES } ?: outputs.firstOrNull { it.type in USB_TYPES }
+                ?: outputs.firstOrNull { it.type in OTHER_EXTERNAL_TYPES }
+            return when {
+                external != null -> describe(external, model)
+                outputs.isEmpty() -> DetectedRoute(null, null)
+                else -> DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+            }
+        }
+
+        /** Whether a route change needs the volume guard: only buffered audio louder than the new level does. */
+        internal fun levelDrop(bufferedMillibels: Int, newMillibels: Int): Boolean =
+            bufferedMillibels != EqualizerMeter.NOTHING_PROCESSED && newMillibels < bufferedMillibels
 
         /** Linear gain from one level to another, both in millibels. */
         internal fun levelRatio(fromMillibels: Int, toMillibels: Int): Float =
@@ -267,32 +294,27 @@ internal class AndroidEqualizerController private constructor(context: Context) 
 
         private val ROUTE_RECHECK_MS = longArrayOf(300L, 1000L)
 
-        /**
-         * The output media plays through now. From Android 13 the system says so directly. Before
-         * that, the device list and the selected media route decide, in the system's own media
-         * order (Bluetooth when it carries media, then wired, then USB, then the speaker): the
-         * same device kinds and product names as on 13+, never a translated route name.
-         */
-        private fun detectOutputRoute(manager: AudioManager?, router: MediaRouter?): DetectedRoute = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                manager?.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES)?.firstOrNull()?.let { device ->
-                    val route = describe(device)
-                    if (route.kind != EqualizerOutputKind.OTHER || route.name != null) return route
-                }
+        private fun AudioDeviceInfo.asOutput() = OutputDevice(type, productName?.toString())
+
+        /** Each system call fails on its own: one OEM exception must not stop the level following the output. */
+        private fun detectOutputRoute(manager: AudioManager?, router: MediaRouter?): DetectedRoute {
+            val mediaDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { manager?.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES)?.firstOrNull()?.asOutput() }.getOrNull()
+            } else {
+                null
             }
-            val selected = router?.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO)
-            if (selected?.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH) {
-                return DetectedRoute(EqualizerOutputKind.BLUETOOTH, selected.name?.toString()?.trim()?.takeIf { it.isNotEmpty() })
-            }
-            val outputs = manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-            val external = outputs.firstOrNull { it.type in WIRED_TYPES } ?: outputs.firstOrNull { it.type in USB_TYPES }
-                ?: outputs.firstOrNull { it.type in OTHER_EXTERNAL_TYPES }
-            when {
-                external != null -> describe(external)
-                outputs.isEmpty() -> DetectedRoute(null, null)
-                else -> DetectedRoute(EqualizerOutputKind.SPEAKER, null)
-            }
-        }.getOrElse { DetectedRoute(null, null) }
+            val selected = runCatching { router?.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO) }.getOrNull()
+            val outputs = runCatching {
+                manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.map { it.asOutput() }
+            }.getOrNull()
+            return chooseRoute(
+                mediaDevice = mediaDevice,
+                bluetoothRouteName = runCatching { selected?.name?.toString() }.getOrNull(),
+                bluetoothRouteSelected = selected?.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH,
+                outputs = outputs,
+                model = Build.MODEL,
+            )
+        }
     }
 }
 

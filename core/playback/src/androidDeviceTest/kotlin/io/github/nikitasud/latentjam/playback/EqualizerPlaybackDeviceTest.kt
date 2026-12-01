@@ -29,10 +29,13 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** Records PCM immediately AFTER the production EQ, before AudioTrack; output volume is zero. */
 class EqualizerPlaybackDeviceTest {
+    @get:Rule val unityOutputLevel = UnityOutputLevel()
+
     @Test fun presetsChangeDecodedAudioThroughTheProductionMedia3Chain() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

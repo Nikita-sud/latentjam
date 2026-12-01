@@ -35,23 +35,32 @@ internal object EqualizerPreampRoutes {
         }
     }
 
+    /**
+     * The key to switch to when the output is now [kind]/[name], or null to stay: unchanged, or no output at all (a
+     * moment between two devices, or nothing could be read) — that keeps the level in use rather than guessing.
+     */
+    fun switchTo(currentKey: String, kind: EqualizerOutputKind?, name: String?): String? {
+        if (kind == null) return null
+        return keyFor(kind, name).takeIf { it != currentKey }
+    }
+
     fun sanitize(millibels: Int): Int = millibels.coerceIn(
         SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS,
         SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS,
     )
 
     /**
-     * The level for [key], and whether it was inherited. A USB DAC or wired output met for the
-     * first time starts at the level the most recently used output of the same kind had, when that
-     * was an attenuation: a second dongle on the same sensitive IEMs must not start 18 dB louder.
-     * It can only start quieter than 0 dB, never louder.
+     * The level for [key], and whether it was inherited. A USB DAC or wired headphones met for the
+     * first time start at the lowest level saved for an output of the same kind, when that is an
+     * attenuation: a second dongle on the same sensitive IEMs must not start 18 dB louder, even if
+     * a louder amp was used in between. It can only start quieter than 0 dB, never louder.
      */
     fun resolve(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Pair<Int, Boolean> {
         routes[key]?.let { return sanitize(it) to false }
         if (kind != EqualizerOutputKind.USB && kind != EqualizerOutputKind.WIRED) return 0 to false
         val prefix = kind.name.lowercase()
-        val inherited = routes.entries.lastOrNull { it.key == prefix || it.key.startsWith("$prefix:") }
-            ?.value?.let(::sanitize)?.takeIf { it < 0 }
+        val inherited = routes.entries.filter { it.key == prefix || it.key.startsWith("$prefix:") }
+            .minOfOrNull { sanitize(it.value) }?.takeIf { it < 0 }
         return (inherited ?: 0) to (inherited != null)
     }
 

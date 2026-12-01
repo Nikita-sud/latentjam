@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Рівень виходу</string>
-    <string name="equalizer_preamp_subtitle">Знижує гучність того, що грає LatentJam, навіть із вимкненим еквалайзером: передпідсилювач для чутливих IEM. Запам'ятовується для кожного виходу. USB-ЦАП або навушники, підключені вперше, починають з рівня попередніх, якщо він був нижчим.</string>
+    <string name="equalizer_preamp_subtitle">Знижує гучність того, що грає LatentJam, навіть із вимкненим еквалайзером: передпідсилювач для чутливих IEM. Запам'ятовується для кожного виходу. USB-ЦАП або навушники, підключені вперше, починають з найнижчого рівня, збереженого для таких виходів.</string>
     <string name="equalizer_preamp_route">Вихід: %1$s</string>
     <string name="equalizer_preamp_quieter">Зменшити рівень виходу на 0,5 дБ</string>
     <string name="equalizer_preamp_louder">Збільшити рівень виходу на 0,5 дБ</string>

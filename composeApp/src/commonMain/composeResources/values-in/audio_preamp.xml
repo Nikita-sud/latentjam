@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Level keluaran</string>
-    <string name="equalizer_preamp_subtitle">Menurunkan yang diputar LatentJam, juga saat equalizer mati: preamp untuk IEM yang sensitif. Diingat untuk setiap keluaran. DAC USB atau headphone yang pertama kali dicolokkan mulai dari level sebelumnya jika lebih rendah.</string>
+    <string name="equalizer_preamp_subtitle">Menurunkan yang diputar LatentJam, juga saat equalizer mati: preamp untuk IEM yang sensitif. Diingat untuk setiap keluaran. DAC USB atau headphone yang pertama kali dicolokkan mulai dari level terendah yang disimpan untuk jenis keluaran itu.</string>
     <string name="equalizer_preamp_route">Keluaran: %1$s</string>
     <string name="equalizer_preamp_quieter">Turunkan level keluaran 0,5 dB</string>
     <string name="equalizer_preamp_louder">Naikkan level keluaran 0,5 dB</string>

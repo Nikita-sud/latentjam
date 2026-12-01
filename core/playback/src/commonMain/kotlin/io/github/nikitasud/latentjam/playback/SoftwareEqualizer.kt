@@ -27,8 +27,9 @@ internal data class SoftwareEqualizerSettings(
         copy(enabled = true, levels = it, bass = 0, preset = index)
     } ?: this
 
-    /** Everything but the pre-amp: what decides whether an edit needs new filters. */
-    fun tone(): SoftwareEqualizerSettings = copy(preset = null, preamp = 0)
+    /** What decides whether an edit needs new filters: the curve while it is on, nothing while it is off (as native). */
+    fun tone(): SoftwareEqualizerSettings =
+        if (enabled) copy(preset = null, preamp = 0) else SoftwareEqualizerSettings(enabled = false)
 
     fun asState(
         outputRouteKind: EqualizerOutputKind? = null,

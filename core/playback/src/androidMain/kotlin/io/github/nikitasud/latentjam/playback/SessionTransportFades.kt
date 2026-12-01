@@ -107,6 +107,7 @@ internal class SessionTransportFades(
 
     /** Below 1 while audio processed for the previous output is still playing out (see [guardLevelDrop]). */
     private var routeGuard = 1f
+    private var routeGuardFrom = 0
     private var routeGuardJob: Job? = null
 
     val pausePending: Boolean get() = fade.pausePending
@@ -121,6 +122,15 @@ internal class SessionTransportFades(
             // Whoever paused — this envelope, focus loss, becoming noisy — the transport settled.
             if (!playWhenReady) reset()
             updateGainLoop()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            // A seek flushes the output buffer: what the guard covered is gone.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) clearRouteGuard()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -156,14 +166,17 @@ internal class SessionTransportFades(
     }
 
     /**
-     * The output changed to one with a lower level, by [ratio]. Up to [ROUTE_GUARD_PLAYED_MS] of
-     * audio was already processed at the old level and sits in the output buffer: the player volume
-     * (which acts on that buffer at once) drops by [ratio] until that much has played, then rises
-     * back over [ROUTE_GUARD_RISE_MS]. In between the new audio is briefly quieter, never louder.
+     * The output changed to one with a lower level: audio already in the output buffer was processed at
+     * [fromMillibels], the device now wants [toMillibels]. Up to [ROUTE_GUARD_PLAYED_MS] of it may still play: the
+     * player volume (which acts on that buffer at once) drops by the difference until that much has played, then
+     * rises back over [ROUTE_GUARD_RISE_MS]. In between, new audio is briefly quieter, never louder. A second change
+     * while the guard holds measures from the loudest level still buffered, so guards do not multiply.
      */
-    fun guardLevelDrop(ratio: Float) {
-        if (!(ratio > 0f && ratio < 1f)) return
-        routeGuard = (routeGuard * ratio).coerceIn(MIN_ROUTE_GUARD, 1f)
+    fun guardLevelDrop(fromMillibels: Int, toMillibels: Int) {
+        if (toMillibels >= fromMillibels) return
+        val reference = if (routeGuardJob?.isActive == true) maxOf(routeGuardFrom, fromMillibels) else fromMillibels
+        routeGuardFrom = reference
+        routeGuard = AndroidEqualizerController.levelRatio(reference, toMillibels).coerceIn(MIN_ROUTE_GUARD, 1f)
         applyVolume()
         routeGuardJob?.cancel()
         routeGuardJob = scope.launch {
@@ -187,6 +200,15 @@ internal class SessionTransportFades(
             routeGuard = 1f
             applyVolume()
         }
+    }
+
+    /** The output buffer was emptied (a seek, a new queue): nothing processed for the old device is left. */
+    private fun clearRouteGuard() {
+        if (routeGuardJob == null && routeGuard == 1f) return
+        routeGuardJob?.cancel()
+        routeGuardJob = null
+        routeGuard = 1f
+        applyVolume()
     }
 
     /** The music is sounding and no pause is on its way. */
@@ -351,6 +373,7 @@ internal class SessionTransportFades(
             player.pause()
         }
         reset()
+        clearRouteGuard()
         updateGainLoop()
     }
 

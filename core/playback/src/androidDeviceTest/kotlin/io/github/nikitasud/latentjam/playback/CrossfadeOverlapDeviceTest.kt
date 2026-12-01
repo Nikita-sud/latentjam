@@ -26,6 +26,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -34,6 +35,8 @@ import org.junit.Test
  * — every frame of it, none twice — and the player must report the incoming track's own position.
  */
 class CrossfadeOverlapDeviceTest {
+    @get:Rule val unityOutputLevel = UnityOutputLevel()
+
     @Test fun theNextTrackOverlapsTheEndAndContinuesWithoutRepeatingItsOpening() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

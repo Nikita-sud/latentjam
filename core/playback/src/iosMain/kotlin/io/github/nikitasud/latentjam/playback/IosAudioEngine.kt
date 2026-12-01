@@ -902,9 +902,11 @@ internal class IosAudioEngine(
 
     internal fun refreshOutputRoute(detected: DetectedRoute = routeSource()) {
         // No output (a moment during a route change, or a media-services reset) is not a device: keep the level in use.
-        if (detected.kind == null) return
-        val nextKey = EqualizerPreampRoutes.keyFor(detected.kind, detected.name)
-        if (detected == currentRoute && nextKey == currentRouteKey) return
+        val nextKey = EqualizerPreampRoutes.switchTo(currentRouteKey, detected.kind, detected.name)
+        if (nextKey == null) {
+            if (detected.kind != null && detected != currentRoute) { currentRoute = detected; publishEqualizerState() }
+            return
+        }
         currentRoute = detected
         currentRouteKey = nextKey
         val updated = settings.copy(preamp = preamps.enter(detected.kind, nextKey)).sanitized()

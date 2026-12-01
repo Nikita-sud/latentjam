@@ -32,6 +32,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -40,6 +41,8 @@ import org.junit.Test
  * track's own fade, longer than the slider — with its PCM checked frame by frame.
  */
 class FadeEntryDeviceTest {
+    @get:Rule val unityOutputLevel = UnityOutputLevel()
+
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context: Context get() = instrumentation.targetContext
 

@@ -57,7 +57,15 @@ internal class EqualizerPreampRoutesTest {
     }
 
     @Test
-    fun aNewDongleStartsAtTheLastDongleLevelButNeverLouder() {
+    fun noOutputOrTheSameOutputKeepsTheLevelInUse() {
+        assertEquals(null, EqualizerPreampRoutes.switchTo("usb:cx31993", null, null), "no output is no device")
+        assertEquals(null, EqualizerPreampRoutes.switchTo("usb:cx31993", EqualizerOutputKind.USB, " CX31993 "))
+        assertEquals("speaker", EqualizerPreampRoutes.switchTo("usb:cx31993", EqualizerOutputKind.SPEAKER, null))
+        assertEquals("default", EqualizerPreampRoutes.switchTo("speaker", EqualizerOutputKind.OTHER, null))
+    }
+
+    @Test
+    fun aNewDongleStartsAtTheLowestDongleLevelButNeverLouder() {
         var routes: Map<String, Int> = EqualizerPreampRoutes.updated(emptyMap(), "usb:cx31993", -1800)
         routes = EqualizerPreampRoutes.updated(routes, "bluetooth:buds", -600)
         assertEquals(-1800 to true, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:other dac"))
@@ -65,7 +73,9 @@ internal class EqualizerPreampRoutesTest {
         assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.WIRED, "wired"), "another kind inherits nothing")
         assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.BLUETOOTH, "bluetooth:car"))
         routes = EqualizerPreampRoutes.updated(routes, "usb:big amp", 0)
-        assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:third"), "the last dongle used was at 0 dB")
+        assertEquals(-1800 to true, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:third"), "an amp used in between does not make it loud")
+        val onlyLoud = EqualizerPreampRoutes.updated(emptyMap(), "usb:big amp", 0)
+        assertEquals(0 to false, EqualizerPreampRoutes.resolve(onlyLoud, EqualizerOutputKind.USB, "usb:third"))
     }
 
     @Test

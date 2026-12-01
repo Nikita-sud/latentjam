@@ -1002,7 +1002,7 @@ public class PlaybackService : MediaLibraryService() {
         )
         transportFades = fades
         // A new output with a lower level: what is already buffered was processed for the old one.
-        serviceScope.launch { AndroidEqualizerController.get(this@PlaybackService).levelDrops.collect(fades::guardLevelDrop) }
+        serviceScope.launch { AndroidEqualizerController.get(this@PlaybackService).levelDrops.collect { (from, to) -> fades.guardLevelDrop(from, to) } }
         val sessionPlayer = object : TransportFadingPlayer(player, fades, ::commandMayWaitForFade) {
             override fun setPlaylistMetadata(playlistMetadata: MediaMetadata) {
                 val marker = playlistMetadata.extras?.getBundle(AndroidQueueCommand.KEY)
