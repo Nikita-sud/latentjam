@@ -252,7 +252,9 @@ internal class LoudnessNormalizer(
         }
         scope.launch {
             combine(
-                playback.state.map { it.track }.distinctUntilChanged(),
+                // A temporary track (a file opened from another app) is measured into nothing that outlives it: it
+                // plays at its own level, and nothing is stored under an id no library track will ever have.
+                playback.state.map { it.track?.takeUnless(::isTemporaryTrack) }.distinctUntilChanged(),
                 settings.normalizeVolume,
                 settings.crossfadeSeconds.map { it > 0 && boundaryFadeControlsAvailable }.distinctUntilChanged(),
                 ::Wanted,
@@ -273,7 +275,7 @@ internal class LoudnessNormalizer(
                     // Then what plays next, while this track plays, so its first second already
                     // sounds at the right level instead of dipping once a mid-song scan finishes.
                     // Its own key: SMART appending the next row must not restart the scan above.
-                    playback.state.map { it.upcomingTrack() }.distinctUntilChanged().collectLatest { upcoming ->
+                    playback.state.map { it.upcomingTrack()?.takeUnless(::isTemporaryTrack) }.distinctUntilChanged().collectLatest { upcoming ->
                         keepMeasuring(track, upcoming)
                         if (upcoming != null && upcoming.id != track.id) ensureMeasured(upcoming, reportsProgress = false)
                     }

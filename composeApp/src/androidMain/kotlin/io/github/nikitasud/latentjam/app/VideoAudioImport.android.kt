@@ -94,9 +94,9 @@ internal actual fun VideoAudioImportOutcomes(onOutcome: (VideoAudioImportOutcome
 /** Blocks its thread for as long as the copy takes: the run that starts it puts it on one meant for that. */
 private suspend fun importPickedVideo(context: Context, uri: Uri): VideoAudioImportOutcome {
     val place = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        MediaStoreAudioPlace(context.contentResolver)
+        MediaStoreAudioPlace(context.contentResolver, M4A_MIME_TYPE)
     } else {
-        AppMediaFolderPlace(appMediaFolder(context)) { file -> awaitIndexed(context, file) }
+        AppMediaFolderPlace(appMediaFolder(context)) { file -> awaitIndexed(context, file, M4A_MIME_TYPE) }
     }
     return ContentPickedVideo(context, uri).use { video -> importAudioOfVideo(video, place, context.cacheDir) }
 }
@@ -261,14 +261,18 @@ private fun MediaFormat.integerOrNull(key: String): Int? = try {
 /**
  * `Music/LatentJam` on the device's own storage, through MediaStore: from Android 10 an app adds its own files to
  * the shared collections without any permission. The row is pending while the file is written, so neither this app
- * nor any other lists a track that is still being copied, and deleting the row removes the file with it.
+ * nor any other lists a track that is still being copied, and deleting the row removes the file with it. Every file
+ * is filed as [mimeType] (an `.m4a` made from a video's sound, or the type of a file added as it is).
  */
 @RequiresApi(Build.VERSION_CODES.Q)
-private class MediaStoreAudioPlace(private val resolver: ContentResolver) : ImportedAudioPlace {
+internal class MediaStoreAudioPlace(
+    private val resolver: ContentResolver,
+    private val mimeType: String,
+) : ImportedAudioPlace {
     override fun begin(fileName: String): PendingAudio {
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Audio.Media.MIME_TYPE, M4A_MIME_TYPE)
+            put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
             put(MediaStore.Audio.Media.RELATIVE_PATH, IMPORTED_RELATIVE_PATH)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
@@ -300,7 +304,7 @@ private class MediaStoreAudioPlace(private val resolver: ContentResolver) : Impo
  * the directory when the app is uninstalled.
  */
 @Suppress("DEPRECATION")
-private fun appMediaFolder(context: Context): File? = try {
+internal fun appMediaFolder(context: Context): File? = try {
     context.externalMediaDirs.firstOrNull { directory ->
         directory != null && Environment.getExternalStorageState(directory) == Environment.MEDIA_MOUNTED
     }?.let { File(it, IMPORTED_FOLDER) }
@@ -308,11 +312,11 @@ private fun appMediaFolder(context: Context): File? = try {
     null
 }
 
-/** Hands [file] to the media scanner and waits, within reason, for it to be in MediaStore. */
-private fun awaitIndexed(context: Context, file: File) {
+/** Hands [file], of [mimeType], to the media scanner and waits, within reason, for it to be in MediaStore. */
+internal fun awaitIndexed(context: Context, file: File, mimeType: String) {
     try {
         val done = CountDownLatch(1)
-        MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(M4A_MIME_TYPE)) { _, _ -> done.countDown() }
+        MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(mimeType)) { _, _ -> done.countDown() }
         done.await(INDEX_WAIT_SECONDS, TimeUnit.SECONDS)
     } catch (_: Exception) {
         // The file is in place; the next Refresh of the library finds it.

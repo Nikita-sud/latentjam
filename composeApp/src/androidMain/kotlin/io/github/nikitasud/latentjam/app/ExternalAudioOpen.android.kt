@@ -97,8 +97,22 @@ internal class AndroidExternalAudioOpener(
     private companion object { const val PENDING_KEY = "external-audio-request" }
 }
 
-/** Never creates a track from an arbitrary URI: hidden, unindexed and inaccessible files fail closed. */
+/**
+ * The track a file opened from another app plays as. Its library track first, found by every way the library can
+ * name it ([libraryTrackOfExternalAudio]); only when there is none, a temporary track made from a copy of the file
+ * itself ([openTemporaryTrack]), while the sender's grant still holds. Null when neither works: the file could not be
+ * read, or it is no audio.
+ */
 internal suspend fun resolveExternalAudio(
+    context: Context,
+    source: String,
+    visibleTracks: List<TrackDescriptor>,
+    library: MusicLibrary,
+): TrackDescriptor? = libraryTrackOfExternalAudio(context, source, visibleTracks, library)
+    ?: openTemporaryTrack(context, source)
+
+/** Never creates a track from an arbitrary URI: hidden, unindexed and inaccessible files fail closed. */
+private suspend fun libraryTrackOfExternalAudio(
     context: Context,
     source: String,
     visibleTracks: List<TrackDescriptor>,

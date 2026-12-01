@@ -61,7 +61,9 @@ internal fun PlaybackRestoreEffect(
                 return@LaunchedEffect
             }
             restoreSavedQueue(
-                playback, saved, loaded, authoritative, playlistsState,
+                // A session that ended on a file opened from another app resumes it from the app's copy, while
+                // that copy lasts.
+                playback, saved, withSavedTemporaryTrack(loaded, saved, ::savedTemporaryTrack), authoritative, playlistsState,
                 // The list on screen leaves out more than deleted files: a file whose save is being repaired, a
                 // hidden track, a folder switched off. The library still knows those.
                 onDevice = { id -> library.allKnownTracks().any { it.id.value == id } },
@@ -96,7 +98,8 @@ internal fun PlaybackRestoreEffect(
         onBegin = { restoreAttempt.spendOnExternalOpen() },
         onPlay = { track ->
             AppGraph.queueSource.value = null
-            PersonalSignals.pick(PickSurface.EXTERNAL)
+            // A temporary track (a file not in the library) is no pick anything learns from.
+            if (!isTemporaryTrack(track)) PersonalSignals.pick(PickSurface.EXTERNAL)
             playback.play(listOf(track), 0)
             onOpenPlayer()
         },
@@ -295,7 +298,8 @@ private suspend fun settleHeldResumeQueue(
     }
     // The hold is left as it is: a player that takes the queue shows other rows, which ends the hold where the
     // session is written; one that declines (the listener pressed play meanwhile) still needs it.
-    restoreSavedQueue(playback, saved, current.tracks, authoritative = true, playlistsState) {
+    val library = withSavedTemporaryTrack(current.tracks, saved, ::savedTemporaryTrack)
+    restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState) {
         playback.atRestSince(hold.madeAt)
     }
 }

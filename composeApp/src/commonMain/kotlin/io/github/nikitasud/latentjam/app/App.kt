@@ -905,7 +905,8 @@ private fun AppShell(
                 println("Library: could not read hidden tracks: $failure")
                 return@LaunchedEffect
             }
-            queueRetentionIds(request, hidden)?.let { known -> playback.retainQueue(known) }
+            queueRetentionIds(request, hidden, playback.state.value.queue.map { it.id })
+                ?.let { known -> playback.retainQueue(known) }
             // An open collection screen is a snapshot from when it was opened; a track deleted
             // meanwhile must fall out of it (and its count) the same way it falls out of the
             // queue. Filtered against the VISIBLE library: this runs for albums and playlists

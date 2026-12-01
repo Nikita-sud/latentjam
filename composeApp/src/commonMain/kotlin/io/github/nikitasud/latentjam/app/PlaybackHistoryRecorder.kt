@@ -112,10 +112,12 @@ fun CoroutineScope.launchPlaybackHistoryRecorder(
             // The time is read here, with the position it belongs to. Read when the snapshot was processed, the
             // snapshots that had waited behind a slow write (the log being loaded, an import holding it) all got
             // one time: the tracker counts no more listening than wall time allows, and counted none for them.
-            HistoryCommand.Snapshot(now, isEnabled, parentId(), clock())
+            // A temporary track (a file opened from another app, see [withoutTemporaryTracks]) is no listening: to the
+            // history and to SMART's log it reads as nothing playing, which ends the listen before it as a stop does.
+            HistoryCommand.Snapshot(withoutTemporaryTracks(now), isEnabled, parentId(), clock())
         },
         flushRequests.map { HistoryCommand.Flush(clock()) },
-        forgetRequests.map { HistoryCommand.Forget(playback.state.value) },
+        forgetRequests.map { HistoryCommand.Forget(withoutTemporaryTracks(playback.state.value)) },
         playback.state.map { it.isPlaying }.distinctUntilChanged().transformLatest<Boolean, HistoryCommand> { playing ->
             if (playing) return@transformLatest
             // A pause taken back within a moment (a call that is declined, a wrong press) is not an end.

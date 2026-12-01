@@ -26,7 +26,10 @@ data class ExternalAudioRequest(
     val userPlaybackRevisionAtRequest: Long = 0L,
 )
 
-/** The platform owns delivery and URI resolution; playback still uses the library's track identity. */
+/**
+ * The platform owns delivery and URI resolution. Playback uses the library's track identity where the file is in the
+ * library, and a temporary track ([isTemporaryTrack]) where it is not.
+ */
 interface ExternalAudioOpener {
     val pending: StateFlow<ExternalAudioRequest?>
     val active: StateFlow<Boolean>
