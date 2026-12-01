@@ -20,13 +20,22 @@ internal fun smartCandidatePool(
 
 /**
  * What one SMART top-up may append: [universe] ([smartCandidatePool]) less every queued track, which
- * would play twice, and every track the listener removed from this queue ([recordSmartRemoval]).
+ * would play twice, every track the listener removed from this queue ([recordSmartRemoval]), and any
+ * temporary track ([isTemporary]): a file opened from another app is no part of the library SMART
+ * chooses from, even while the pool of the queue it replaced still names it.
  */
 internal fun smartTopUpCandidates(
     universe: List<TrackDescriptor>,
     queuedIds: Set<TrackId>,
     removedIds: Set<TrackId>,
-): List<TrackDescriptor> = universe.filter { it.id !in queuedIds && it.id !in removedIds }
+): List<TrackDescriptor> = universe.filter { it.id !in queuedIds && it.id !in removedIds && !it.id.isTemporary }
+
+/**
+ * Whether SMART may plan onward from the queue's last row [tailId]. Not from a temporary track: a file opened from
+ * another app was asked for alone, it has no place in what SMART knows, and a plan seeded by it would also reach
+ * the personal signals of the picks it served. Its queue simply ends with it.
+ */
+internal fun smartMayPlanFrom(tailId: TrackId): Boolean = !tailId.isTemporary
 
 /**
  * Books the listener's removal of a [trackId] row, whatever the shuffle mode. The track then stays

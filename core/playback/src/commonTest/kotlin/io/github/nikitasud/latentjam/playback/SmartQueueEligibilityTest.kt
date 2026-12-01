@@ -8,6 +8,8 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 internal class SmartQueueEligibilityTest {
 
@@ -129,6 +131,33 @@ internal class SmartQueueEligibilityTest {
                 removedIds = emptySet(),
             ),
         )
+    }
+
+    @Test
+    fun `a temporary track is never a SMART candidate`() {
+        val opened = track("${TEMPORARY_TRACK_ID_PREFIX}0123abcd")
+        assertEquals(
+            listOf(a, b),
+            smartTopUpCandidates(
+                universe = listOf(a, opened, b),
+                queuedIds = emptySet(),
+                removedIds = emptySet(),
+            ),
+        )
+    }
+
+    @Test
+    fun `SMART plans onward from a library track but not from a temporary one`() {
+        assertTrue(smartMayPlanFrom(a.id))
+        assertFalse(smartMayPlanFrom(temporaryTrackId("0123abcd")))
+    }
+
+    @Test
+    fun `only the temporary prefix marks a track as temporary`() {
+        assertTrue(temporaryTrackId("ff").isTemporary)
+        assertEquals("ext:ff", temporaryTrackId("ff").value)
+        assertFalse(TrackId("12345").isTemporary)
+        assertFalse(TrackId("text:1").isTemporary)
     }
 
     private fun track(id: String) = TrackDescriptor(TrackId(id), title = id.uppercase())

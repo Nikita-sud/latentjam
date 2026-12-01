@@ -1455,11 +1455,14 @@ internal class AndroidPlaybackController(
             // would be asked to plan N chains to fill N slots.
             val tailIndex = player.mediaItemCount - 1
             val tailId = player.getMediaItemAt(tailIndex).mediaId
+            if (!smartMayPlanFrom(TrackId(tailId))) break
             val seed = trackById(tailId) ?: break
             val expectedGeneration = queueGeneration
             val expectedItemCount = player.mediaItemCount
+            // A temporary row earlier in the queue is no listening the engine may learn from either.
             val recentIds = (maxOf(0, tailIndex - RECENT_WINDOW) until tailIndex)
                 .map { index -> TrackId(player.getMediaItemAt(index).mediaId) }
+                .filterNot { it.isTemporary }
             // Everything ALREADY in the queue is off the table, not just the recent window: a track
             // appended twice would play twice in one sitting, and the queue list would hold two rows
             // claiming the same identity. So is every track the listener removed from this queue.

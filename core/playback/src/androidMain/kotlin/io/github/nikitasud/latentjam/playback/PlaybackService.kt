@@ -258,7 +258,8 @@ public class PlaybackService : MediaLibraryService() {
                         // Capture the item now: a transition while storage suspends must never
                         // apply this tap to the next song. Empty/unready sessions cannot heart.
                         val state = NotificationFavoritesRegistry.state.value
-                        val id = playbackPlayer?.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                        // A temporary track (a file opened from another app) is no library track a heart can name.
+                        val id = playbackPlayer?.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() && !isTemporaryTrackId(it) }
                         val toggle = NotificationFavoritesRegistry.toggleFavorite
                         if (!state.enabled || !state.ready || id == null || toggle == null) {
                             return Futures.immediateFuture(
@@ -1233,7 +1234,9 @@ public class PlaybackService : MediaLibraryService() {
 
     private fun secondaryMediaButton(player: Player): CommandButton {
         val state = NotificationFavoritesRegistry.state.value
-        if (!state.enabled) {
+        // A temporary track (a file opened from another app) cannot be a favourite: it gets the repeat button instead.
+        val temporary = player.currentMediaItem?.mediaId?.let(::isTemporaryTrackId) == true
+        if (!state.enabled || temporary) {
             return CommandButton.Builder(repeatIcon(player.repeatMode))
                 .setDisplayName(repeatActionName(player.repeatMode))
                 .setPlayerCommand(Player.COMMAND_SET_REPEAT_MODE, nextRepeatMode(player.repeatMode))
