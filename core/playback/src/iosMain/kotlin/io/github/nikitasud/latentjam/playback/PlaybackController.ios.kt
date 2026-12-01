@@ -1940,6 +1940,7 @@ internal class IosPlaybackController(
             if (!audioSessionConfigured) return false
         }
         audioSessionActive = session.setActive(true, null)
+        if (audioSessionActive) audioEngine.refreshOutputRoute()
         return audioSessionActive
     }
 
@@ -2185,11 +2186,13 @@ internal class IosPlaybackController(
             // The music moves to the new route (a device that joined): it is where it sounds from now on. Not noted
             // for a device that went away, so that [recoverFileOutput] still sees what was lost.
             mainScope.launch {
+                audioEngine.refreshOutputRoute()
                 if (activeBackend == PlaybackBackend.FILE && playing) playingRoute = currentOutputPorts()
             }
             return
         }
         mainScope.launch {
+            audioEngine.refreshOutputRoute()
             if (activeBackend == PlaybackBackend.FILE && (playing || transportFade.pausePending)) {
                 pauseFromSystem()
             }

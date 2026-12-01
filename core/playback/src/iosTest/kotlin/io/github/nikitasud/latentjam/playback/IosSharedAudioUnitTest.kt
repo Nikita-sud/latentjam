@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 
 internal class IosSharedAudioUnitTest {
     @Test fun audioUnitMatchesTheCoreIncludingTheDelayedEndOfTheInput() {
-        for (rate in listOf(44100, 48000)) for (channels in listOf(1, 2)) for (boosted in listOf(false, true)) {
+        for (rate in listOf(44100, 48000)) for (channels in listOf(1, 2)) for (boosted in listOf(false, true)) for (preamp in listOf(0, -1800)) {
             val engine = AVAudioEngine()
             val player = AVAudioPlayerNode()
             val unit = checkNotNull(lj_eq_ios_create())
@@ -22,8 +22,8 @@ internal class IosSharedAudioUnitTest {
             assertTrue(engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, 512u, null))
             engine.attachNode(player); engine.attachNode(unit)
             engine.connect(player, unit, format); engine.connect(unit, engine.outputNode, format)
-            val settings = SoftwareEqualizerSettings(enabled = boosted, levels = SoftwareEqualizerSettings.PRESETS[1], bass = if (boosted) 1000 else 0)
-            settings.levels.toIntArray().usePinned { lj_eq_ios_set_settings(unit, if (boosted) 1 else 0, it.addressOf(0), settings.bass) }
+            val settings = SoftwareEqualizerSettings(enabled = boosted, levels = SoftwareEqualizerSettings.PRESETS[1], bass = if (boosted) 1000 else 0, preamp = preamp)
+            settings.levels.toIntArray().usePinned { lj_eq_ios_set_settings(unit, if (boosted) 1 else 0, it.addressOf(0), settings.bass, settings.preamp) }
             val reference = NativeEqualizer(rate, channels, settings)
             val frames = rate / 5
             val total = frames + reference.latencyFrames

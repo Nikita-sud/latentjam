@@ -441,4 +441,125 @@ internal class EqualizerAudioProcessorTest {
         val next = samples.drop(cut)
         assertSamePcm(processor(48000, 2).play(listOf(next)), processor.play(listOf(next)), 2, "after a flush in mid-stream")
     }
+
+    private fun readFloats(buffer: ByteBuffer): List<Float> = buildList {
+        while (buffer.hasRemaining()) add(buffer.float)
+    }
+
+    @Test fun floatOutputPreservesFullDynamicRangeUnderDeepPreampAttenuationThroughDefaultAudioSink() {
+        val meter = EqualizerMeter()
+        val settings = CrossfadeSettings()
+        val streams = PcmStreams()
+        val eqSettings = SoftwareEqualizerSettings(enabled = false, preamp = -2400) // -24 dB for sensitive IEMs
+        var observedEncoding = C.ENCODING_INVALID
+        val captured = ArrayList<Float>()
+
+        val provider = object : androidx.media3.exoplayer.audio.AudioOutputProvider {
+            override fun getFormatSupport(formatConfig: androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig) =
+                androidx.media3.exoplayer.audio.AudioOutputProvider.FormatSupport.Builder()
+                    .setFormatSupportLevel(androidx.media3.exoplayer.audio.AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY)
+                    .build()
+            override fun getOutputConfig(formatConfig: androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig) =
+                androidx.media3.exoplayer.audio.AudioOutputProvider.OutputConfig.Builder()
+                    .setEncoding(formatConfig.format.pcmEncoding)
+                    .setSampleRate(formatConfig.format.sampleRate)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO)
+                    .setBufferSize(formatConfig.format.sampleRate * 8)
+                    .build()
+            override fun getAudioOutput(config: androidx.media3.exoplayer.audio.AudioOutputProvider.OutputConfig): androidx.media3.exoplayer.audio.AudioOutput {
+                observedEncoding = config.encoding
+                return object : androidx.media3.exoplayer.audio.AudioOutput {
+                    private var frames = 0L
+                    override fun play() = Unit
+                    override fun pause() = Unit
+                    override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+                        val floats = buffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
+                        while (floats.hasRemaining()) captured += floats.get()
+                        frames += buffer.remaining() / 8
+                        buffer.position(buffer.limit())
+                        return true
+                    }
+                    override fun flush() { frames = 0L }
+                    override fun stop() = Unit
+                    override fun release() = Unit
+                    override fun setVolume(volume: Float) = Unit
+                    override fun isOffloadedPlayback() = false
+                    override fun getAudioSessionId() = config.audioSessionId
+                    override fun getSampleRate() = config.sampleRate
+                    override fun getBufferSizeInFrames() = (config.bufferSize / 8).toLong()
+                    override fun getPositionUs() = frames * 1_000_000L / config.sampleRate
+                    override fun getPlaybackParameters() = androidx.media3.common.PlaybackParameters.DEFAULT
+                    override fun isStalled() = false
+                    override fun addListener(listener: androidx.media3.exoplayer.audio.AudioOutput.Listener) = Unit
+                    override fun removeListener(listener: androidx.media3.exoplayer.audio.AudioOutput.Listener) = Unit
+                    override fun setPlaybackParameters(playbackParams: androidx.media3.common.PlaybackParameters) = Unit
+                    override fun setOffloadDelayPadding(delayInFrames: Int, paddingInFrames: Int) = Unit
+                    override fun setOffloadEndOfStream() = Unit
+                    override fun attachAuxEffect(effectId: Int) = Unit
+                    override fun setAuxEffectSendLevel(level: Float) = Unit
+                    override fun setPreferredDevice(preferredDevice: android.media.AudioDeviceInfo?) = Unit
+                }
+            }
+            override fun addListener(listener: androidx.media3.exoplayer.audio.AudioOutputProvider.Listener) = Unit
+            override fun removeListener(listener: androidx.media3.exoplayer.audio.AudioOutputProvider.Listener) = Unit
+            override fun release() = Unit
+        }
+
+        val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(android.content.ContextWrapper(null))
+            .setEnableFloatOutput(false)
+            .setAudioProcessorChain(
+                CrossfadeProcessorChain(
+                    CrossfadeAudioProcessor(settings, streams),
+                    EqualizerAudioProcessor(meter = meter, outputEncoding = C.ENCODING_PCM_FLOAT) { eqSettings },
+                ),
+            )
+            .setAudioOutputProvider(provider)
+            .build()
+
+        val format = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_RAW)
+            .setPcmEncoding(C.ENCODING_PCM_16BIT)
+            .setSampleRate(48000)
+            .setChannelCount(2)
+            .build()
+        sink.configure(format, 0, null)
+        sink.play()
+        // Feed 1-LSB stereo samples (1 and -1): in 16-bit output -24 dB would crush 1 LSB to 0,
+        // whereas 32-bit float output preserves the exact attenuated sample.
+        val frames = 2000
+        val pcm = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(frames) { pcm.putShort(1); pcm.putShort(-1) }
+        pcm.flip()
+        assertTrue(sink.handleBuffer(pcm, 0L, 1))
+        sink.playToEndOfStream()
+
+        assertEquals(C.ENCODING_PCM_FLOAT, observedEncoding)
+        assertTrue(meter.snapshot().floatOutput)
+        assertEquals(frames * 2, captured.size)
+        val expected = ((1.0 / 32768.0) * Math.pow(10.0, -24.0 / 20.0)).toFloat()
+        // DefaultAudioSink's maybeRampUpVolume fades the first 20 ms (960 frames at 48 kHz) from 0;
+        // every steady-state frame after that preserves full 1-LSB precision in float32.
+        val rampFrames = 48000 * 20 / 1000
+        for (i in rampFrames until frames) {
+            assertTrue(abs(captured[2 * i] - expected) < 1e-9f, "Left sample $i: got=${captured[2 * i]}, expected=$expected")
+            assertTrue(abs(captured[2 * i + 1] + expected) < 1e-9f, "Right sample $i: got=${captured[2 * i + 1]}, expected=${-expected}")
+        }
+
+        // Also verify direct float streaming seam continuation.
+        val whole = EqualizerAudioProcessor(outputEncoding = C.ENCODING_PCM_FLOAT) { bassCurve.copy(preamp = -1200) }
+            .also { it.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)) }
+        val split = EqualizerAudioProcessor(outputEncoding = C.ENCODING_PCM_FLOAT) { bassCurve.copy(preamp = -1200) }
+            .also { it.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)) }
+        val signal = tone(4000, 2)
+        whole.flush(StreamMetadata.DEFAULT)
+        whole.queueInput(buffer(signal))
+        val wholeOut = readFloats(whole.output).let { whole.queueEndOfStream(); it + readFloats(whole.output) }
+        split.flush(StreamMetadata.DEFAULT)
+        split.queueInput(buffer(signal.take(2100 * 2)))
+        val firstPart = readFloats(split.output).let { split.queueEndOfStream(); it + readFloats(split.output) }
+        split.flush(StreamMetadata.DEFAULT)
+        split.queueInput(buffer(signal.drop(2100 * 2)))
+        val secondPart = readFloats(split.output).let { split.queueEndOfStream(); it + readFloats(split.output) }
+        assertEquals(wholeOut, firstPart + secondPart)
+    }
 }

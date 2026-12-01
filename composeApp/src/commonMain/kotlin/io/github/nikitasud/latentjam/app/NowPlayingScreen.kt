@@ -103,6 +103,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
@@ -510,6 +511,7 @@ fun NowPlayingScreen(
                             // Where the sound is going, before the first note says so.
                             val outputRoute = rememberAudioOutputRoute()
                             val outputChooser = rememberAudioOutputChooser()
+                            val equalizerState by AppGraph.equalizer.state.collectAsState()
                             // The route takes what the actions leave (they are measured first), so a long
                             // device name ellipsizes instead of squeezing the lock player's LatentJam button.
                             Box(modifier = Modifier.weight(1f)) {
@@ -517,6 +519,7 @@ fun NowPlayingScreen(
                                     AudioOutputStatus(
                                         route = outputRoute,
                                         onOpen = outputChooser.takeIf { surface.allows(PlayerEntry.OUTPUT_CHOOSER) },
+                                        preampMillibels = equalizerState.preampMillibels,
                                     )
                                 }
                             }

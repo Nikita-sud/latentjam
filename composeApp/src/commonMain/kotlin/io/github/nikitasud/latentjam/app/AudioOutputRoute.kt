@@ -34,10 +34,11 @@ import io.github.nikitasud.latentjam.app.generated.resources.cd_output_route
 import io.github.nikitasud.latentjam.app.generated.resources.output_bluetooth
 import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
+import io.github.nikitasud.latentjam.app.generated.resources.output_usb_audio
 import org.jetbrains.compose.resources.stringResource
 
 /** Where the sound is going right now. */
-internal enum class AudioOutputKind { SPEAKER, WIRED, BLUETOOTH, OTHER }
+internal enum class AudioOutputKind { SPEAKER, WIRED, USB, BLUETOOTH, OTHER }
 
 /** [name] is the device's own name when known; named kinds also have a localized fallback. */
 internal data class AudioOutputRoute(val kind: AudioOutputKind, val name: String?)
@@ -51,23 +52,33 @@ internal expect fun rememberAudioOutputRoute(): AudioOutputRoute?
 internal expect fun rememberAudioOutputChooser(): (() -> Unit)?
 
 /**
- * The output as a status in the player's top bar: an icon and the device's name.
+ * The output as a status in the player's top bar: an icon, the device's name, and any active
+ * non-zero pre-amp gain so sensitive IEM listeners can confirm attenuation before pressing Play.
  *
- * A tap opens the output chooser where one exists; otherwise the status simply states the
- * fact, which is most of its value — knowing the sound will come out of the speaker before the
- * first note does.
+ * A tap opens the output chooser where one exists; otherwise the status simply states the fact.
  */
 @Composable
-internal fun AudioOutputStatus(route: AudioOutputRoute, onOpen: (() -> Unit)?, modifier: Modifier = Modifier) {
+internal fun AudioOutputStatus(
+    route: AudioOutputRoute,
+    onOpen: (() -> Unit)?,
+    preampMillibels: Int = 0,
+    modifier: Modifier = Modifier,
+) {
     val haptics = LocalHapticFeedback.current
-    val label = route.name ?: stringResource(
+    val baseLabel = route.name ?: stringResource(
         when (route.kind) {
             AudioOutputKind.SPEAKER -> Res.string.output_phone_speaker
             AudioOutputKind.WIRED -> Res.string.output_headphones
+            AudioOutputKind.USB -> Res.string.output_usb_audio
             AudioOutputKind.BLUETOOTH -> Res.string.output_bluetooth
             AudioOutputKind.OTHER -> return
         },
     )
+    val label = if (preampMillibels != 0) {
+        "$baseLabel · ${formatEqualizerDb(preampMillibels.toFloat())} dB"
+    } else {
+        baseLabel
+    }
     val description = if (onOpen != null) stringResource(Res.string.cd_output_route, label) else label
     Row(
         modifier = modifier
@@ -91,7 +102,7 @@ internal fun AudioOutputStatus(route: AudioOutputRoute, onOpen: (() -> Unit)?, m
         Icon(
             imageVector = when (route.kind) {
                 AudioOutputKind.SPEAKER -> Icons.AutoMirrored.Rounded.VolumeUp
-                AudioOutputKind.WIRED -> Icons.Rounded.Headphones
+                AudioOutputKind.WIRED, AudioOutputKind.USB -> Icons.Rounded.Headphones
                 AudioOutputKind.BLUETOOTH -> Icons.Rounded.Bluetooth
                 AudioOutputKind.OTHER -> Icons.AutoMirrored.Rounded.VolumeUp
             },
@@ -105,7 +116,7 @@ internal fun AudioOutputStatus(route: AudioOutputRoute, onOpen: (() -> Unit)?, m
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 150.dp),
+            modifier = Modifier.widthIn(max = 188.dp),
         )
     }
 }

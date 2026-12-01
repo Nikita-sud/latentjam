@@ -74,6 +74,7 @@ private fun currentOutputRoute(manager: AudioManager?, router: MediaRouter?): Au
         manager?.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES)?.firstOrNull()?.let { device ->
             val kind = when (device.type) {
                 in BLUETOOTH_TYPES -> AudioOutputKind.BLUETOOTH
+                in USB_TYPES -> AudioOutputKind.USB
                 in WIRED_TYPES -> AudioOutputKind.WIRED
                 AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
                 AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
@@ -114,12 +115,15 @@ private val BLUETOOTH_TYPES: Set<Int> = buildSet {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(AudioDeviceInfo.TYPE_BLE_BROADCAST)
 }
 
-private val WIRED_TYPES: Set<Int> = buildSet {
-    add(AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
-    add(AudioDeviceInfo.TYPE_WIRED_HEADSET)
+private val USB_TYPES: Set<Int> = buildSet {
     add(AudioDeviceInfo.TYPE_USB_DEVICE)
     add(AudioDeviceInfo.TYPE_USB_ACCESSORY)
-    add(AudioDeviceInfo.TYPE_LINE_ANALOG)
-    add(AudioDeviceInfo.TYPE_LINE_DIGITAL)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) add(AudioDeviceInfo.TYPE_USB_HEADSET)
 }
+
+private val WIRED_TYPES: Set<Int> = setOf(
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_LINE_ANALOG,
+    AudioDeviceInfo.TYPE_LINE_DIGITAL,
+)

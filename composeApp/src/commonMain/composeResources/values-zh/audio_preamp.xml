@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">前置增益</string>
+    <string name="equalizer_preamp_subtitle">以 0.5 dB 为步进调节输出增益，均衡器关闭时同样生效。搭配高灵敏度耳塞和带放大的 USB 解码耳放时可适当调低。</string>
+    <string name="equalizer_preamp_route">已为 %1$s 保存 · 均衡器关闭时同样生效</string>
+    <string name="equalizer_preamp_quieter">将前置增益降低 0.5 dB</string>
+    <string name="equalizer_preamp_louder">将前置增益提高 0.5 dB</string>
+    <string name="output_usb_audio">USB 音频</string>
+    <string name="equalizer_signal_float">%1$s kHz · 32 位浮点</string>
+</resources>

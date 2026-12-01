@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">프리앰프</string>
+    <string name="equalizer_preamp_subtitle">0.5 dB 단위의 출력 게인으로, 이퀄라이저가 꺼져 있어도 작동합니다. 고감도 IEM이나 고출력 USB DAC 사용 시 낮춰 보세요.</string>
+    <string name="equalizer_preamp_route">%1$s에 저장됨 · 이퀄라이저가 꺼져도 작동</string>
+    <string name="equalizer_preamp_quieter">프리앰프 0.5 dB 낮추기</string>
+    <string name="equalizer_preamp_louder">프리앰프 0.5 dB 높이기</string>
+    <string name="output_usb_audio">USB 오디오</string>
+    <string name="equalizer_signal_float">%1$s kHz · 32비트 부동소수점</string>
+</resources>

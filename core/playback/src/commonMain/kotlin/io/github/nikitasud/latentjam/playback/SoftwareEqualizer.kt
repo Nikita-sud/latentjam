@@ -12,19 +12,24 @@ internal data class SoftwareEqualizerSettings(
     val levels: List<Int> = List(10) { 0 },
     val bass: Int = 0,
     val preset: Int? = null,
+    val preamp: Int = 0,
 ) {
     fun sanitized(): SoftwareEqualizerSettings = copy(
         levels = List(FREQUENCIES.size) { levels.getOrElse(it) { 0 }.coerceIn(MIN_LEVEL_MILLIBELS, MAX_LEVEL_MILLIBELS) },
         bass = bass.coerceIn(0, 1000),
         preset = preset?.takeIf { it in PRESETS.indices },
+        preamp = preamp.coerceIn(MIN_PREAMP_MILLIBELS, MAX_PREAMP_MILLIBELS),
     )
 
     fun withPreset(index: Int): SoftwareEqualizerSettings = PRESETS.getOrNull(index)?.let {
-        // A selected preset is audible immediately, and replaces the entire tone setting.
+        // A selected preset is audible immediately and replaces the tone curve, while keeping route pre-amp.
         copy(enabled = true, levels = it, bass = 0, preset = index)
     } ?: this
 
-    fun asState(): EqualizerState = EqualizerState(
+    fun asState(
+        outputRouteKind: EqualizerOutputKind? = null,
+        outputRouteName: String? = null,
+    ): EqualizerState = EqualizerState(
         available = true,
         enabled = enabled,
         bands = FREQUENCIES.mapIndexed { index, frequency ->
@@ -39,11 +44,19 @@ internal data class SoftwareEqualizerSettings(
         bassBoostStrength = bass,
         bassBoostSupported = true,
         supportsFrequencyResponse = true,
+        preampMillibels = preamp,
+        minPreampMillibels = MIN_PREAMP_MILLIBELS,
+        maxPreampMillibels = MAX_PREAMP_MILLIBELS,
+        preampSupported = true,
+        outputRouteKind = outputRouteKind,
+        outputRouteName = outputRouteName,
     )
 
     companion object {
         const val MIN_LEVEL_MILLIBELS = -1500
         const val MAX_LEVEL_MILLIBELS = 1500
+        const val MIN_PREAMP_MILLIBELS = -3000
+        const val MAX_PREAMP_MILLIBELS = 600
         val FREQUENCIES = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
         val PRESETS = listOf(
             List(10) { 0 },
@@ -56,11 +69,11 @@ internal data class SoftwareEqualizerSettings(
 }
 
 /**
- * Ten octave-spaced RBJ peaking filters and a low shelf, before the device's audio output.
- * Coefficients: https://www.w3.org/TR/audio-eq-cookbook/ (peaking EQ and low shelf, S=1).
- * Filter histories belong to each channel. Edits crossfade whole stable filter banks for 20 ms;
- * coefficients are never interpolated through an unstable intermediate filter. A linked-channel
- * lookahead limiter protects actual peaks instead of attenuating the whole track by its EQ maximum.
+ * Ten octave-spaced RBJ peaking filters, a low shelf, and an independent pre-amp stage before the
+ * device's audio output. Coefficients: https://www.w3.org/TR/audio-eq-cookbook/ (peaking EQ and
+ * low shelf, S=1). Filter histories belong to each channel. Edits crossfade whole stable filter
+ * banks for 20 ms; coefficients are never interpolated through an unstable intermediate filter.
+ * A linked-channel lookahead limiter protects actual peaks instead of attenuating the whole track.
  */
 internal class SoftwareEqualizer(
     private val sampleRate: Int,
@@ -82,9 +95,10 @@ internal class SoftwareEqualizer(
 
     fun update(value: SoftwareEqualizerSettings) {
         // Coalesce rapid slider edits; finish the current 20 ms ramp before starting another.
-        if (value == settings || next != null) return
-        settings = value.sanitized()
-        next = Bank(settings)
+        val clean = value.sanitized()
+        if (clean == settings || next != null) return
+        settings = clean
+        next = Bank(clean)
         transitionPosition = 0
     }
 
@@ -103,17 +117,17 @@ internal class SoftwareEqualizer(
             bank = pending
             next = null
         }
-        // Leave 0.5 dB at the sample ceiling while processing tone. This reduces reconstruction
-        // overshoots; it is not an oversampled true-peak guarantee. Flat/bypass is bit-exact within
-        // the nominal ±1 PCM range; over-full-scale decoder values still activate the limiter.
-        val ceiling = if (bank.filters.isEmpty() && next == null) 1f else 0.9440609f
+        // Leave 0.5 dB at the sample ceiling while processing tone or pre-amp. Flat/0 dB bypass is
+        // bit-exact within the nominal ±1 PCM range; over-full-scale decoder values still limit.
+        val unityBypass = bank.filters.isEmpty() && bank.gain == 1.0 && next == null
+        val ceiling = if (unityBypass) 1f else 0.9440609f
         limiter.process(frame, ceiling)
     }
 
     private inner class Bank(value: SoftwareEqualizerSettings) {
         private val design = EqualizerFilterDesign(sampleRate, value)
         val filters: List<Biquad> = design.coefficients.map { Biquad(it, channels) }
-        private val gain = design.gain
+        val gain: Double = design.gain
 
         fun sample(input: Double, channel: Int): Double {
             var sample = input * gain

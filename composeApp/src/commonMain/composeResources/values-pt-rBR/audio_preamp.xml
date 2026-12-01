@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">Pré-amplificador</string>
+    <string name="equalizer_preamp_subtitle">Ganho de saída em passos de 0,5 dB, ativo mesmo com o equalizador desligado. Reduza para IEMs sensíveis e DACs USB amplificados.</string>
+    <string name="equalizer_preamp_route">Salvo para %1$s · ativo mesmo sem equalizador</string>
+    <string name="equalizer_preamp_quieter">Reduzir pré-amplificador em 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Aumentar pré-amplificador em 0,5 dB</string>
+    <string name="output_usb_audio">Áudio USB</string>
+    <string name="equalizer_signal_float">%1$s kHz · ponto flutuante de 32 bits</string>
+</resources>

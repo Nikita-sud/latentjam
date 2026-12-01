@@ -25,8 +25,8 @@ JNIEXPORT jlong JNICALL JNI_METHOD(create)(JNIEnv *env, jobject, jint rate, jint
     return jlong(reinterpret_cast<uintptr_t>(eq));
 }
 JNIEXPORT void JNICALL JNI_METHOD(destroy)(JNIEnv *, jobject, jlong h) { lj_eq_destroy(core(h)); }
-JNIEXPORT void JNICALL JNI_METHOD(update)(JNIEnv *env, jobject, jlong h, jboolean enabled, jintArray input, jint bass) {
-    int32_t data[10]; if (levels(env, input, data)) lj_eq_set_settings(core(h), enabled, data, bass);
+JNIEXPORT void JNICALL JNI_METHOD(update)(JNIEnv *env, jobject, jlong h, jboolean enabled, jintArray input, jint bass, jint preamp) {
+    int32_t data[10]; if (levels(env, input, data)) lj_eq_set_settings(core(h), enabled, data, bass, preamp);
 }
 JNIEXPORT void JNICALL JNI_METHOD(reset)(JNIEnv *, jobject, jlong h) { lj_eq_reset(core(h)); }
 JNIEXPORT void JNICALL JNI_METHOD(fadeIn)(JNIEnv *, jobject, jlong h) { lj_eq_fade_in(core(h)); }
@@ -45,11 +45,24 @@ JNIEXPORT jint JNICALL JNI_METHOD(processPcm16)(JNIEnv *env, jobject, jlong h, j
     void *out = buffer(env, output, outputOffset, bytes); if (!out) return 0;
     return lj_eq_render_s16(core(h), in, out, frames);
 }
+JNIEXPORT jint JNICALL JNI_METHOD(processPcm16ToFloat)(JNIEnv *env, jobject, jlong h, jobject input, jint inputOffset, jobject output, jint outputOffset, jint frames, jint channels) {
+    if (!h || frames < 0 || channels != lj_eq_channel_count(core(h))) { fail(env, "Invalid EQ stream"); return 0; }
+    const int64_t inBytes = int64_t(frames) * channels * 2;
+    const int64_t outBytes = int64_t(frames) * channels * 4;
+    void *in = buffer(env, input, inputOffset, inBytes); if (!in) return 0;
+    void *out = buffer(env, output, outputOffset, outBytes); if (!out) return 0;
+    return lj_eq_render_s16_to_f32(core(h), in, out, frames);
+}
 JNIEXPORT jint JNICALL JNI_METHOD(pending)(JNIEnv *, jobject, jlong h) { return lj_eq_pending_frames(core(h)); }
 JNIEXPORT jint JNICALL JNI_METHOD(drain)(JNIEnv *env, jobject, jlong h, jobject output, jint offset, jint capacity, jint channels) {
     if (!h || capacity < 0 || channels != lj_eq_channel_count(core(h))) { fail(env, "Invalid EQ drain"); return 0; }
     void *out = buffer(env, output, offset, int64_t(capacity) * channels * 2); if (!out) return 0;
     return lj_eq_drain_s16(core(h), out, capacity);
+}
+JNIEXPORT jint JNICALL JNI_METHOD(drainFloat)(JNIEnv *env, jobject, jlong h, jobject output, jint offset, jint capacity, jint channels) {
+    if (!h || capacity < 0 || channels != lj_eq_channel_count(core(h))) { fail(env, "Invalid EQ drain"); return 0; }
+    void *out = buffer(env, output, offset, int64_t(capacity) * channels * 4); if (!out) return 0;
+    return lj_eq_drain_f32(core(h), out, capacity);
 }
 JNIEXPORT jfloat JNICALL JNI_METHOD(takeGain)(JNIEnv *, jobject, jlong h) { return lj_eq_take_meter_gain(core(h)); }
 JNIEXPORT jfloat JNICALL JNI_METHOD(response)(JNIEnv *env, jobject, jint rate, jboolean enabled, jintArray input, jint bass, jfloatArray frequencies, jfloatArray output) {

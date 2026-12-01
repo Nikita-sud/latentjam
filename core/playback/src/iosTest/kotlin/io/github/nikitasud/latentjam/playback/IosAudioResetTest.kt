@@ -184,11 +184,38 @@ class IosAudioResetTest {
 
     private fun withSavedTonePreferences(block: (NSUserDefaults) -> Unit) {
         val preferences = NSUserDefaults.standardUserDefaults
-        val keys = List(10) { "ios_equalizer_band_$it" } + listOf("ios_equalizer_enabled", "ios_equalizer_preset", "ios_equalizer_software_bass", "ios_equalizer_software_version")
+        val keys = List(10) { "ios_equalizer_band_$it" } + listOf(
+            "ios_equalizer_enabled",
+            "ios_equalizer_preset",
+            "ios_equalizer_software_bass",
+            "ios_equalizer_software_version",
+            "ios_equalizer_preamp_routes",
+        )
         val saved = keys.associateWith { preferences.objectForKey(it) }
         try { block(preferences) } finally {
             saved.forEach { (key, value) -> if (value == null) preferences.removeObjectForKey(key) else preferences.setObject(value, key) }
         }
+    }
+
+    @Test fun preampFollowsOutputRouteAndSurvivesCurveReset() = withSavedTonePreferences { preferences ->
+        preferences.removeObjectForKey("ios_equalizer_preamp_routes")
+        val engine = IosAudioEngine()
+        try {
+            val usb = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "ddHiFi CX31993")
+            val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+            engine.refreshOutputRoute(usb)
+            runBlocking {
+                engine.setPreamp(-1800)
+                engine.applyPreset(1)
+                assertEquals(-1800, engine.state.value.preampMillibels)
+                engine.reset()
+                assertEquals(-1800, engine.state.value.preampMillibels)
+            }
+            engine.refreshOutputRoute(speaker)
+            assertEquals(0, engine.state.value.preampMillibels)
+            engine.refreshOutputRoute(usb)
+            assertEquals(-1800, engine.state.value.preampMillibels)
+        } finally { engine.stop() }
     }
 
     @Test fun bassAndPresetsUseTheSameIndependentSettingsAsAndroid() = withSavedTonePreferences {

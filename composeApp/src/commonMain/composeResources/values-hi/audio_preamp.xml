@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">प्री-एम्प</string>
+    <string name="equalizer_preamp_subtitle">0.5 dB चरणों में आउटपुट गेन, इक्वलाइज़र बंद होने पर भी सक्रिय। संवेदनशील IEM और एम्प्लीफ़ाइड USB DAC के लिए इसे कम करें।</string>
+    <string name="equalizer_preamp_route">%1$s के लिए सहेजा गया · इक्वलाइज़र बंद होने पर भी सक्रिय</string>
+    <string name="equalizer_preamp_quieter">प्री-एम्प 0.5 dB कम करें</string>
+    <string name="equalizer_preamp_louder">प्री-एम्प 0.5 dB बढ़ाएँ</string>
+    <string name="output_usb_audio">USB ऑडियो</string>
+    <string name="equalizer_signal_float">%1$s kHz · 32-बिट फ़्लोट</string>
+</resources>

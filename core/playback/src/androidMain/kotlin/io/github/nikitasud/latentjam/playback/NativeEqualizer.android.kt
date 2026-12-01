@@ -6,12 +6,15 @@ import java.nio.ByteBuffer
 internal actual class NativeEqualizer actual constructor(sampleRate: Int, private val channels: Int, initial: SoftwareEqualizerSettings) {
     private var handle = NativeEqualizerJni.create(sampleRate, channels)
     private var settings = initial.sanitized()
-    init { NativeEqualizerJni.update(handle, settings.enabled, settings.levels.toIntArray(), settings.bass); NativeEqualizerJni.reset(handle) }
+    init {
+        NativeEqualizerJni.update(handle, settings.enabled, settings.levels.toIntArray(), settings.bass, settings.preamp)
+        NativeEqualizerJni.reset(handle)
+    }
     actual val latencyFrames: Int get() = NativeEqualizerJni.latency(requireHandle())
     actual fun update(settings: SoftwareEqualizerSettings) {
         if (settings == this.settings) return
         val value = settings.sanitized()
-        NativeEqualizerJni.update(requireHandle(), value.enabled, value.levels.toIntArray(), value.bass)
+        NativeEqualizerJni.update(requireHandle(), value.enabled, value.levels.toIntArray(), value.bass, value.preamp)
         this.settings = value
     }
     actual fun process(interleaved: FloatArray, frames: Int) {
@@ -25,10 +28,25 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
         output.position(output.position() + frames * channels * 2)
         return frames
     }
+    fun processPcm16ToFloat(input: ByteBuffer, output: ByteBuffer): Int {
+        require(input.remaining() % (channels * 2) == 0)
+        val inBytes = input.remaining()
+        val frames = NativeEqualizerJni.processPcm16ToFloat(
+            requireHandle(), input, input.position(), output, output.position(), inBytes / (channels * 2), channels,
+        )
+        input.position(input.position() + inBytes)
+        output.position(output.position() + frames * channels * 4)
+        return frames
+    }
     val pendingFrames: Int get() = NativeEqualizerJni.pending(requireHandle())
     fun drainPcm16(output: ByteBuffer): Int {
         val frames = NativeEqualizerJni.drain(requireHandle(), output, output.position(), output.remaining() / (channels * 2), channels)
         output.position(output.position() + frames * channels * 2)
+        return frames
+    }
+    fun drainFloat(output: ByteBuffer): Int {
+        val frames = NativeEqualizerJni.drainFloat(requireHandle(), output, output.position(), output.remaining() / (channels * 4), channels)
+        output.position(output.position() + frames * channels * 4)
         return frames
     }
     /** The next 5 ms of input rise from silence: a stream resumed mid-waveform must not click. */
@@ -52,14 +70,16 @@ internal object NativeEqualizerJni {
     }
     external fun create(rate: Int, channels: Int): Long
     external fun destroy(handle: Long)
-    external fun update(handle: Long, enabled: Boolean, levels: IntArray, bass: Int)
+    external fun update(handle: Long, enabled: Boolean, levels: IntArray, bass: Int, preamp: Int = 0)
     external fun reset(handle: Long)
     external fun fadeIn(handle: Long)
     external fun latency(handle: Long): Int
     external fun processFloat(handle: Long, samples: FloatArray, frames: Int, channels: Int)
     external fun processPcm16(handle: Long, input: ByteBuffer, inputOffset: Int, output: ByteBuffer, outputOffset: Int, frames: Int, channels: Int): Int
+    external fun processPcm16ToFloat(handle: Long, input: ByteBuffer, inputOffset: Int, output: ByteBuffer, outputOffset: Int, frames: Int, channels: Int): Int
     external fun pending(handle: Long): Int
     external fun drain(handle: Long, output: ByteBuffer, offset: Int, capacity: Int, channels: Int): Int
+    external fun drainFloat(handle: Long, output: ByteBuffer, offset: Int, capacity: Int, channels: Int): Int
     external fun takeGain(handle: Long): Float
     external fun response(rate: Int, enabled: Boolean, levels: IntArray, bass: Int, frequencies: FloatArray, output: FloatArray): Float
 }

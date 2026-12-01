@@ -12,6 +12,8 @@
 
 namespace {
 constexpr int kBands = 10, kFilters = 11, kMaxChannels = 32;
+constexpr int kMinPreamp = -3000, kMaxPreamp = 600;
+constexpr uint64_t kInitialDitherSeed = 0x9e3779b97f4a7c15ULL;
 constexpr int kFrequencies[kBands] = {31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
 using Filter = signalsmith::filters::BiquadStatic<double>;
 using Design = signalsmith::filters::BiquadDesign;
@@ -39,22 +41,25 @@ struct Config {
     int count = 0;
     double headroom = 0, gain = 1;
     Config() = default;
-    Config(int rate, int enabled, const int32_t *levels, int bass) {
-        if (!enabled) return;
-        double boost = 0;
-        for (int i = 0; i < kBands; ++i) {
-            if (kFrequencies[i] >= rate * 0.45) continue;
-            const double db = std::clamp(levels[i], -1500, 1500) / 100.0;
-            boost = std::max(boost, db);
-            if (db != 0) filters[count++].peakDbQ(double(kFrequencies[i]) / rate, db, 1.4, Design::cookbook);
+    Config(int rate, int enabled, const int32_t *levels, int bass, int preamp = 0) {
+        const int clampedPreamp = std::clamp(preamp, kMinPreamp, kMaxPreamp);
+        const double preampDb = clampedPreamp / 100.0;
+        if (enabled) {
+            double boost = 0;
+            for (int i = 0; i < kBands; ++i) {
+                if (kFrequencies[i] >= rate * 0.45) continue;
+                const double db = std::clamp(levels[i], -1500, 1500) / 100.0;
+                boost = std::max(boost, db);
+                if (db != 0) filters[count++].peakDbQ(double(kFrequencies[i]) / rate, db, 1.4, Design::cookbook);
+            }
+            const double bassDb = std::clamp(bass, 0, 1000) * 0.009;
+            if (bassDb > 0) {
+                filters[count++].lowShelfDbQ(std::min(100.0, rate * 0.1) / rate, bassDb, std::sqrt(0.5), Design::cookbook);
+                boost = std::max(boost, bassDb);
+            }
+            headroom = std::clamp(boost, 0.0, 2.0);
         }
-        const double bassDb = std::clamp(bass, 0, 1000) * 0.009;
-        if (bassDb > 0) {
-            filters[count++].lowShelfDbQ(std::min(100.0, rate * 0.1) / rate, bassDb, std::sqrt(0.5), Design::cookbook);
-            boost = std::max(boost, bassDb);
-        }
-        headroom = std::clamp(boost, 0.0, 2.0);
-        gain = std::pow(10.0, -headroom / 20.0);
+        gain = (clampedPreamp == 0 && headroom == 0.0) ? 1.0 : std::pow(10.0, (preampDb - headroom) / 20.0);
     }
     double response(double frequency, int rate) const {
         double result = -headroom;
@@ -146,8 +151,23 @@ struct Limiter {
     }
 };
 uint64_t nowNanos() { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
-int16_t quantize(float sample) {
-    return int16_t(std::clamp(std::floor(double(sample * 32768.0f) + 0.5), -32768.0, 32767.0));
+
+/* Uniform [0, 1) from xorshift64*; deterministic per stream so split seam renders match one stream. */
+double nextUniform(uint64_t &state) {
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    const uint64_t word = state * 0x2545f4914f6cdd1dULL;
+    return double(word >> 11) * (1.0 / 9007199254740992.0);
+}
+
+/* ±1 LSB triangular PDF dither when active; exact digital silence (0) stays black.
+ * Advances rng per emitted sample unconditionally so drained seam boundaries stay phase-locked. */
+int16_t quantize(float sample, bool dither, uint64_t &rng) {
+    const double triangle = nextUniform(rng) + nextUniform(rng) - 1.0;
+    const double scaled = double(sample) * 32768.0;
+    const double noise = (dither && sample != 0.0f) ? triangle : 0.0;
+    return int16_t(std::clamp(std::floor(scaled + noise + 0.5), -32768.0, 32767.0));
 }
 }
 
@@ -158,8 +178,13 @@ struct lj_equalizer {
     std::array<Bank, 2> banks;
     Limiter limiter;
     int priming, pending = 0;
+    uint64_t ditherState = kInitialDitherSeed;
     /* The stream as its last input frame left it, kept while a drain pushes silence through it. */
-    struct Kept { std::array<Bank, 2> banks; int transitionPosition = 0, active = 0, fadePosition = 0; bool transitioning = false; } kept;
+    struct Kept {
+        std::array<Bank, 2> banks;
+        int transitionPosition = 0, active = 0, fadePosition = 0;
+        bool transitioning = false;
+    } kept;
     Limiter keptLimiter;
     bool draining = false;
     std::atomic<float> meterGain{1};
@@ -167,6 +192,9 @@ struct lj_equalizer {
     lj_equalizer(int sampleRate, int channelCount) : rate(sampleRate), channels(channelCount),
         transitionFrames(std::max(1, rate / 50)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
         limiter(rate, channels), priming(limiter.latency), keptLimiter(rate, channels) {}
+    bool unityBypass() const {
+        return !transitioning && banks[active].count == 0 && banks[active].gain == 1.0;
+    }
     void keep() {
         kept.banks = banks; kept.transitionPosition = transitionPosition; kept.active = active;
         kept.fadePosition = fadePosition; kept.transitioning = transitioning;
@@ -196,7 +224,7 @@ struct lj_equalizer {
             samples[c] = float(transitioning ? old + mix * (banks[1 - active].sample(input, c) - old) : old);
         }
         if (transitioning && ++transitionPosition >= transitionFrames) { active = 1 - active; transitioning = false; }
-        limiter.process(samples, banks[active].count == 0 && !transitioning ? 1.0 : double(0.9440609f));
+        limiter.process(samples, unityBypass() ? 1.0 : double(0.9440609f));
     }
     void report(double gain) {
         float value = float(gain), old = meterGain.load(std::memory_order_relaxed);
@@ -211,14 +239,15 @@ lj_equalizer *lj_eq_create(int rate, int channels) {
     try { return new lj_equalizer(rate, channels); } catch (...) { return nullptr; }
 }
 void lj_eq_destroy(lj_equalizer *eq) { delete eq; }
-void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t *levels, int bass) {
-    if (eq && levels) eq->mailbox.publish(Config(eq->rate, enabled, levels, bass));
+void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t *levels, int bass, int preamp) {
+    if (eq && levels) eq->mailbox.publish(Config(eq->rate, enabled, levels, bass, preamp));
 }
 void lj_eq_reset(lj_equalizer *eq) {
     if (!eq) return;
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
+    eq->ditherState = kInitialDitherSeed;
     eq->draining = false;
     eq->meterGain.store(1); eq->lastRender.store(0);
 }
@@ -251,7 +280,24 @@ int lj_eq_render_s16(lj_equalizer *eq, const void *input, void *output, int coun
         eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain); ++eq->pending;
         if (eq->priming > 0) --eq->priming;
         else {
-            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c]); std::memcpy(out + (written * eq->channels + c) * 2, &sample, 2); }
+            const bool dither = !eq->unityBypass();
+            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c], dither, eq->ditherState); std::memcpy(out + (written * eq->channels + c) * 2, &sample, 2); }
+            ++written; --eq->pending;
+        }
+    }
+    eq->report(minimum); return written;
+}
+int lj_eq_render_s16_to_f32(lj_equalizer *eq, const void *input, void *output, int count) {
+    if (!eq || !input || !output || count <= 0) return 0;
+    ScopedDenormals denormals; eq->beginBlock(); float frame[kMaxChannels]; double minimum = 1; int written = 0;
+    eq->draining = false;
+    const auto *in = static_cast<const unsigned char *>(input); auto *out = static_cast<unsigned char *>(output);
+    for (int i = 0; i < count; ++i) {
+        for (int c = 0; c < eq->channels; ++c) { int16_t sample; std::memcpy(&sample, in + (i * eq->channels + c) * 2, 2); frame[c] = sample / 32768.0f; }
+        eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain); ++eq->pending;
+        if (eq->priming > 0) --eq->priming;
+        else {
+            for (int c = 0; c < eq->channels; ++c) std::memcpy(out + (written * eq->channels + c) * sizeof(float), &frame[c], sizeof(float));
             ++written; --eq->pending;
         }
     }
@@ -267,7 +313,24 @@ int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity) {
         std::fill(frame, frame + eq->channels, 0); eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain);
         if (eq->priming > 0) --eq->priming;
         else {
-            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c]); std::memcpy(out + (written * eq->channels + c) * 2, &sample, 2); }
+            const bool dither = !eq->unityBypass();
+            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c], dither, eq->ditherState); std::memcpy(out + (written * eq->channels + c) * 2, &sample, 2); }
+            ++written; --eq->pending;
+        }
+    }
+    if (eq->draining && !eq->pending) eq->resume();
+    if (written) eq->report(minimum); return written;
+}
+int lj_eq_drain_f32(lj_equalizer *eq, void *output, int capacity) {
+    if (!eq || !output || capacity <= 0) return 0;
+    ScopedDenormals denormals; float frame[kMaxChannels]; double minimum = 1; int written = 0;
+    auto *out = static_cast<unsigned char *>(output);
+    if (eq->pending && !eq->draining) eq->keep();
+    while (eq->pending && written < capacity) {
+        std::fill(frame, frame + eq->channels, 0); eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain);
+        if (eq->priming > 0) --eq->priming;
+        else {
+            for (int c = 0; c < eq->channels; ++c) std::memcpy(out + (written * eq->channels + c) * sizeof(float), &frame[c], sizeof(float));
             ++written; --eq->pending;
         }
     }
@@ -282,7 +345,7 @@ float lj_eq_take_meter_gain(lj_equalizer *eq) {
 }
 float lj_eq_frequency_response(int rate, int enabled, const int32_t *levels, int bass, const float *frequencies, float *out, int count) {
     if (rate <= 0 || !levels || !frequencies || !out || count < 0) return 0;
-    const Config config(rate, enabled, levels, bass);
+    const Config config(rate, enabled, levels, bass, 0);
     for (int i = 0; i < count; ++i) out[i] = float(config.response(frequencies[i], rate));
     return float(config.headroom);
 }

@@ -59,7 +59,13 @@ internal class EqualizerFilterDesign(private val sampleRate: Int, value: Softwar
         }
         boostDb.coerceIn(0.0, 2.0)
     }
-    val gain: Double = 10.0.pow(-headroomDb / 20.0)
+    val gain: Double = run {
+        val clampedPreamp = value.preamp.coerceIn(
+            SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS,
+            SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS,
+        )
+        if (clampedPreamp == 0 && headroomDb == 0.0) 1.0 else 10.0.pow((clampedPreamp / 100.0 - headroomDb) / 20.0)
+    }
 
     fun responseDb(frequency: Double): Double {
         val w = 2 * PI * frequency / sampleRate

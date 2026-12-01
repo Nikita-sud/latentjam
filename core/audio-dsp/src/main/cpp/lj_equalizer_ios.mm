@@ -26,9 +26,9 @@ struct LJRenderState {
     LJRenderState _render;
     std::mutex _control;
     std::array<int32_t, 10> _levels;
-    int _enabled, _bass;
+    int _enabled, _bass, _preamp;
 }
-- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass;
+- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp;
 - (void)setOutputGain:(float)gain;
 - (void)resetDSP;
 - (void)restartDSP;
@@ -86,7 +86,7 @@ struct LJRenderState {
     _render.input = _inputBuffer.mutableAudioBufferList;
     _render.channels = input.channelCount; _render.capacity = self.maximumFramesToRender;
     for (uint32_t c = 0; c < _render.channels; ++c) _render.storage[c] = _render.input->mBuffers[c].mData;
-    lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass);
+    lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass, _preamp);
     lj_eq_reset(_render.core);
     if (_render.fadePending.load()) lj_eq_fade_in(_render.core);
     return YES;
@@ -137,10 +137,10 @@ struct LJRenderState {
         return noErr;
     };
 }
-- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass {
+- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp {
     std::lock_guard<std::mutex> guard(_control);
-    _enabled = enabled; _bass = bass; std::memcpy(_levels.data(), levels, sizeof(int32_t) * 10);
-    if (_render.core) lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass);
+    _enabled = enabled; _bass = bass; _preamp = preamp; std::memcpy(_levels.data(), levels, sizeof(int32_t) * 10);
+    if (_render.core) lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass, _preamp);
 }
 - (void)setOutputGain:(float)gain { _render.outputGain.store(gain, std::memory_order_relaxed); }
 - (void)resetDSP { std::lock_guard<std::mutex> guard(_control); _render.fadePending.store(false); if (_render.core) lj_eq_reset(_render.core); }
@@ -161,8 +161,8 @@ AVAudioUnit *lj_eq_ios_create(void) {
     dispatch_once(&once, ^{ [AUAudioUnit registerSubclass:LJEqualizerAudioUnit.class asComponentDescription:description name:@"LatentJam: Equalizer" version:1]; });
     return [[AVAudioUnitEffect alloc] initWithAudioComponentDescription:description];
 }
-void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass) {
-    [(LJEqualizerAudioUnit *)unit.AUAudioUnit setEnabled:enabled levels:levels bass:bass];
+void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass, int preamp) {
+    [(LJEqualizerAudioUnit *)unit.AUAudioUnit setEnabled:enabled levels:levels bass:bass preamp:preamp];
 }
 void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain) {
     // Anything but a sane positive gain is no gain: a wrong value here would be heard on every sample.

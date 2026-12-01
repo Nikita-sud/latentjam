@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">Pra-penguat</string>
+    <string name="equalizer_preamp_subtitle">Penguatan keluaran dalam langkah 0,5 dB, tetap aktif saat equalizer mati. Turunkan untuk IEM sensitif dan DAC USB berpenguat.</string>
+    <string name="equalizer_preamp_route">Disimpan untuk %1$s · aktif meski equalizer mati</string>
+    <string name="equalizer_preamp_quieter">Turunkan pra-penguat 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Naikkan pra-penguat 0,5 dB</string>
+    <string name="output_usb_audio">Audio USB</string>
+    <string name="equalizer_signal_float">%1$s kHz · float 32-bit</string>
+</resources>

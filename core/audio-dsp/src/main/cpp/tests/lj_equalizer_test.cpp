@@ -12,7 +12,7 @@
 
 static std::atomic<bool> watch{false};
 static std::atomic<int> allocations{0};
-void *operator new(std::size_t size) { if (watch.load()) ++allocations; if (void *p = std::malloc(size)) return p; throw std::bad_alloc(); }
+void *operator new(std::size_t size) { if (watch.load(std::memory_order_relaxed)) allocations.fetch_add(1, std::memory_order_relaxed); if (void *p = std::malloc(size)) return p; throw std::bad_alloc(); }
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete(void *p, std::size_t) noexcept { std::free(p); }
 static void require(bool value, const char *message) { if (!value) { std::fprintf(stderr,"FAIL: %s\n",message); std::abort(); } }
@@ -21,7 +21,7 @@ int main() {
     int32_t levels[10] = {};
     for (int rate : {8000,16000,44100,48000,96000,192000}) for (int channels : {1,2,6}) {
         auto *eq = lj_eq_create(rate,channels); require(eq,"create");
-        lj_eq_set_settings(eq,0,levels,0); lj_eq_reset(eq);
+        lj_eq_set_settings(eq,0,levels,0,0); lj_eq_reset(eq);
         const int latency=lj_eq_latency_frames(eq), frames=latency+1000;
         std::vector<float> input(frames*channels), output;
         for (int i=0;i<1000*channels;++i) input[i]=float((i%137)-68)/128;
@@ -29,6 +29,7 @@ int main() {
         for (int i=0;i<1000*channels;++i) require(output[latency*channels+i]==input[i],"float bypass must be bit-exact");
         lj_eq_reset(eq);
         std::vector<int16_t> pcm(4000*channels), decoded(pcm.size());
+        std::vector<float> decodedFloat(pcm.size());
         for (size_t i=0;i<pcm.size();++i) pcm[i]=int16_t(i%65536-32768);
         int written=0;
         for (int offset=0;offset<4000;offset+=137) {
@@ -37,10 +38,19 @@ int main() {
         }
         written+=lj_eq_drain_s16(eq,decoded.data()+written*channels,4000-written);
         require(written==4000 && pcm==decoded,"PCM16 chunking/EOS must preserve frames and bits");
+        lj_eq_reset(eq);
+        written=0;
+        for (int offset=0;offset<4000;offset+=137) {
+            int count=std::min(137,4000-offset);
+            written+=lj_eq_render_s16_to_f32(eq,pcm.data()+offset*channels,decodedFloat.data()+written*channels,count);
+        }
+        written+=lj_eq_drain_f32(eq,decodedFloat.data()+written*channels,4000-written);
+        require(written==4000,"PCM16->F32 chunking/EOS must preserve frame count");
+        for (size_t i=0;i<pcm.size();++i) require(decodedFloat[i]==pcm[i]/32768.0f,"PCM16->F32 bypass must preserve exact float values");
         lj_eq_destroy(eq);
     }
     for (int rate : {8000,44100,48000,192000}) {
-        auto *eq=lj_eq_create(rate,2); lj_eq_set_settings(eq,0,levels,0); lj_eq_reset(eq);
+        auto *eq=lj_eq_create(rate,2); lj_eq_set_settings(eq,0,levels,0,0); lj_eq_reset(eq);
         const int latency=lj_eq_latency_frames(eq), fade=std::max(1,rate/200), frames=latency+fade+500;
         std::vector<float> constant(frames*2,0.5f); lj_eq_fade_in(eq); lj_eq_process_f32(eq,constant.data(),frames);
         require(constant[latency*2]<0.01f,"fade-in starts from near silence");
@@ -51,16 +61,60 @@ int main() {
         require(after[latency*2]==0.5f,"reset cancels an armed fade");
         lj_eq_destroy(eq);
     }
+    // Pre-amp works even with EQ bands disabled, preserves quiet LSBs in float output at -24 dB, and limits +6 dB boosts.
+    {
+        int32_t boostedBands[10]; for (auto &b : boostedBands) b = 1500;
+        auto *eq = lj_eq_create(48000, 2);
+        lj_eq_set_settings(eq, 0, boostedBands, 1000, -2400); lj_eq_reset(eq);
+        const double expectedScale = std::pow(10.0, -24.0 / 20.0);
+        std::vector<int16_t> quiet(2000 * 2, 1); // 1 LSB in 16-bit PCM
+        std::vector<float> outFloat(quiet.size());
+        int written = lj_eq_render_s16_to_f32(eq, quiet.data(), outFloat.data(), 2000);
+        written += lj_eq_drain_f32(eq, outFloat.data() + written * 2, 2000 - written);
+        require(written == 2000, "float pre-amp render returns all frames");
+        const float expectedSample = float((1.0 / 32768.0) * expectedScale);
+        for (float sample : outFloat) require(std::abs(sample - expectedSample) < 1e-9f, "float output preserves 1-LSB precision under -24 dB pre-amp");
+
+        // On PCM16 fallback, TPDF dither preserves sub-LSB mean signal instead of dead-zoning, while digital 0 stays black.
+        lj_eq_reset(eq);
+        std::vector<int16_t> silence(1000 * 2, 0), silenceOut(1000 * 2, 7);
+        int sw = lj_eq_render_s16(eq, silence.data(), silenceOut.data(), 1000);
+        sw += lj_eq_drain_s16(eq, silenceOut.data() + sw * 2, 1000 - sw);
+        require(sw == 1000 && silenceOut == silence, "TPDF dither keeps exact digital silence black");
+
+        lj_eq_reset(eq);
+        std::vector<int16_t> subLsb(20000, 4); // 4 * 0.0630957 = 0.252 LSB (truncates to 0 without dither)
+        std::vector<int16_t> dithered(20000);
+        auto *monoEq = lj_eq_create(48000, 1);
+        lj_eq_set_settings(monoEq, 0, levels, 0, -2400); lj_eq_reset(monoEq);
+        int dw = lj_eq_render_s16(monoEq, subLsb.data(), dithered.data(), 20000);
+        dw += lj_eq_drain_s16(monoEq, dithered.data() + dw, 20000 - dw);
+        double mean = 0; for (int16_t v : dithered) mean += v; mean /= 20000.0;
+        require(dw == 20000 && std::abs(mean - 4.0 * expectedScale) < 0.03, "TPDF dither preserves sub-LSB mean level");
+        lj_eq_destroy(monoEq);
+
+        // +6 dB pre-amp with EQ disabled boosts quiet signals and engages the -0.5 dBFS peak limiter on loud signals.
+        lj_eq_set_settings(eq, 0, boostedBands, 0, 600); lj_eq_reset(eq);
+        const int latency = lj_eq_latency_frames(eq);
+        std::vector<float> loud((latency + 4000) * 2);
+        for (int i = 0; i < 4000; ++i) { loud[2 * i] = 0.9f; loud[2 * i + 1] = -0.225f; }
+        lj_eq_process_f32(eq, loud.data(), latency + 4000);
+        for (int i = latency; i < latency + 4000; ++i) {
+            require(std::abs(loud[2 * i]) <= 0.944062f, "positive pre-amp obeys -0.5 dBFS ceiling");
+            require(std::abs(loud[2 * i + 1] + loud[2 * i] / 4.0f) < 1e-6f, "positive pre-amp limiter stays stereo-linked");
+        }
+        lj_eq_destroy(eq);
+    }
     auto *eq=lj_eq_create(48000,2);
     for (auto &level:levels) level=1200;
-    lj_eq_set_settings(eq,1,levels,1000); lj_eq_reset(eq);
+    lj_eq_set_settings(eq,1,levels,1000,0); lj_eq_reset(eq);
     std::vector<float> signal(48000*2);
     for (int i=0;i<48000;++i) { signal[2*i]=float(3*std::sin(2*3.141592653589793*40*i/48000)); signal[2*i+1]=-signal[2*i]/4; }
-    watch=true;
+    watch.store(true, std::memory_order_relaxed);
     for (int i=0;i<48000;i+=512) lj_eq_process_f32(eq,signal.data()+2*i,std::min(512,48000-i));
-    lj_eq_set_settings(eq,1,levels,0);
-    watch=false;
-    require(allocations.load()==0,"processing and publication must not allocate");
+    lj_eq_set_settings(eq,1,levels,0,-1200);
+    watch.store(false, std::memory_order_relaxed);
+    require(allocations.load(std::memory_order_relaxed)==0,"processing and publication must not allocate");
     for (int i=0;i<48000;++i) {
         require(std::isfinite(signal[2*i]) && std::abs(signal[2*i])<=0.944062f,"sample ceiling");
         require(std::abs(signal[2*i+1]+signal[2*i]/4)<0.000001f,"stereo linking");
@@ -68,38 +122,53 @@ int main() {
     for (int channels : {1,2,6}) {
         // Media3 ends a stream at every automatic track change and renders the next into the same core.
         auto *whole=lj_eq_create(48000,channels), *split=lj_eq_create(48000,channels);
-        for (auto *core : {whole,split}) { lj_eq_set_settings(core,1,levels,1000); lj_eq_reset(core); }
+        for (auto *core : {whole,split}) { lj_eq_set_settings(core,1,levels,1000,-600); lj_eq_reset(core); }
         const int frames=9000, cut=4321, latency=lj_eq_latency_frames(split);
         std::vector<int16_t> pcm(frames*channels), one(pcm.size()), two(pcm.size());
         for (int i=0;i<frames;++i) for (int c=0;c<channels;++c) pcm[i*channels+c]=int16_t(12000*std::sin(2*3.141592653589793*(60+40*c)*i/48000));
         int written=lj_eq_render_s16(whole,pcm.data(),one.data(),frames);
         written+=lj_eq_drain_s16(whole,one.data()+written*channels,frames-written);
         require(written==frames,"one stream returns its frames");
-        watch=true;
+        watch.store(true, std::memory_order_relaxed);
         written=lj_eq_render_s16(split,pcm.data(),two.data(),cut);
         written+=lj_eq_drain_s16(split,two.data()+written*channels,7);
         written+=lj_eq_drain_s16(split,two.data()+written*channels,frames-written);
         require(written==cut && lj_eq_pending_frames(split)==0,"an ended stream returns exactly its frames, also drained in pieces");
         written+=lj_eq_render_s16(split,pcm.data()+cut*channels,two.data()+written*channels,frames-cut);
         written+=lj_eq_drain_s16(split,two.data()+written*channels,frames-written);
-        watch=false;
-        require(written==frames && allocations.load()==0,"ending and continuing a stream must not allocate");
+        watch.store(false, std::memory_order_relaxed);
+        require(written==frames && allocations.load(std::memory_order_relaxed)==0,"ending and continuing a stream must not allocate");
         // The drained frames were limited without the next stream in view; every other frame is the one stream's.
         require(std::equal(one.begin(),one.begin()+(cut-latency)*channels,two.begin()),"a stream is unchanged up to its drained frames");
         require(std::equal(one.begin()+cut*channels,one.end(),two.begin()+cut*channels),"the next render continues a drained stream bit-exactly");
-        lj_eq_destroy(whole); lj_eq_destroy(split);
+
+        // Same seam continuation contract for float32 output.
+        auto *wholeF=lj_eq_create(48000,channels), *splitF=lj_eq_create(48000,channels);
+        for (auto *core : {wholeF,splitF}) { lj_eq_set_settings(core,1,levels,1000,-1800); lj_eq_reset(core); }
+        std::vector<float> oneF(pcm.size()), twoF(pcm.size());
+        int wf=lj_eq_render_s16_to_f32(wholeF,pcm.data(),oneF.data(),frames);
+        wf+=lj_eq_drain_f32(wholeF,oneF.data()+wf*channels,frames-wf);
+        int sf=lj_eq_render_s16_to_f32(splitF,pcm.data(),twoF.data(),cut);
+        sf+=lj_eq_drain_f32(splitF,twoF.data()+sf*channels,7);
+        sf+=lj_eq_drain_f32(splitF,twoF.data()+sf*channels,frames-sf);
+        sf+=lj_eq_render_s16_to_f32(splitF,pcm.data()+cut*channels,twoF.data()+sf*channels,frames-cut);
+        sf+=lj_eq_drain_f32(splitF,twoF.data()+sf*channels,frames-sf);
+        require(wf==frames && sf==frames,"float32 split stream returns all frames");
+        require(std::equal(oneF.begin(),oneF.begin()+(cut-latency)*channels,twoF.begin()),"float32 stream unchanged up to drained frames");
+        require(std::equal(oneF.begin()+cut*channels,oneF.end(),twoF.begin()+cut*channels),"float32 next render continues bit-exactly");
+        lj_eq_destroy(whole); lj_eq_destroy(split); lj_eq_destroy(wholeF); lj_eq_destroy(splitF);
     }
     lj_eq_reset(eq);
     std::atomic<bool> start{false};
     std::thread producer([&] {
-        while (!start.load()) {}
+        while (!start.load(std::memory_order_acquire)) {}
         for (int i=0;i<20000;++i) {
             int32_t curve[10]; for (int j=0;j<10;++j) curve[j]=(i+j)%2?1200:-1200;
-            lj_eq_set_settings(eq,i%3!=0,curve,i%1001);
+            lj_eq_set_settings(eq,i%3!=0,curve,i%1001,(i%73)*50-3000);
         }
-        int32_t flat[10]={}; lj_eq_set_settings(eq,0,flat,0);
+        int32_t flat[10]={}; lj_eq_set_settings(eq,0,flat,0,0);
     });
-    float block[256*2]={}; start=true;
+    float block[256*2]={}; start.store(true, std::memory_order_release);
     for (int i=0;i<20000;++i) {
         for (int j=0;j<512;++j) block[j]=j%2?0.2f:-0.2f;
         lj_eq_process_f32(eq,block,256);
@@ -109,5 +178,5 @@ int main() {
     for (int i=0;i<400;++i) { for (float &sample:block) sample=0.1f; lj_eq_process_f32(eq,block,256); }
     for (float sample:block) require(sample==0.1f,"latest bypass command must not be lost");
     lj_eq_destroy(eq);
-    std::printf("PASS: bypass, restart fade, layouts/rates, EOS, stream continuation, stereo ceiling, zero allocations, concurrent settings\n");
+    std::printf("PASS: bypass, pre-amp, float32 output, TPDF dither, restart fade, layouts/rates, EOS, stream continuation, stereo ceiling, zero allocations, concurrent settings\n");
 }

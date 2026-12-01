@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">プリアンプ</string>
+    <string name="equalizer_preamp_subtitle">0.5 dB刻みの出力ゲイン。イコライザーがオフでも有効です。高感度IEMや高出力USB DAC使用時に下げてください。</string>
+    <string name="equalizer_preamp_route">%1$s 用に保存 · イコライザーがオフでも有効</string>
+    <string name="equalizer_preamp_quieter">プリアンプを 0.5 dB 下げる</string>
+    <string name="equalizer_preamp_louder">プリアンプを 0.5 dB 上げる</string>
+    <string name="output_usb_audio">USBオーディオ</string>
+    <string name="equalizer_signal_float">%1$s kHz · 32ビット浮動小数点</string>
+</resources>

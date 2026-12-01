@@ -88,11 +88,27 @@ internal class SoftwareEqualizerTest {
     }
 
     @Test fun selectingAPresetEnablesItAndClearsThePreviousBassBoost() {
-        val preset = SoftwareEqualizerSettings(bass = 1000).withPreset(3)
+        val preset = SoftwareEqualizerSettings(bass = 1000, preamp = -1800).withPreset(3)
         assertTrue(preset.enabled)
         assertEquals(0, preset.bass)
         assertEquals(3, preset.preset)
+        assertEquals(-1800, preset.preamp)
         assertEquals(preset, preset.withPreset(-1))
+    }
+
+    @Test fun preampAttenuatesEvenWhenEqualizerIsOffAndLimitsBoostedPeaks() {
+        val unity = SoftwareEqualizerSettings(enabled = false, preamp = 0)
+        val attenuated = SoftwareEqualizerSettings(enabled = false, levels = List(10) { 1500 }, preamp = -1800)
+        val deltaDb = 20 * log10(amplitude(attenuated, 1000.0) / amplitude(unity, 1000.0))
+        assertTrue(abs(deltaDb - (-18.0)) < 0.05, "Expected -18 dB with EQ off, measured=$deltaDb dB")
+
+        val boosted = SoftwareEqualizer(48000, 2, SoftwareEqualizerSettings(enabled = false, preamp = 600))
+        val frame = FloatArray(2)
+        repeat(4800) {
+            frame[0] = 0.9f; frame[1] = -0.225f
+            boosted.process(frame)
+            assertTrue(abs(frame[0]) <= 0.944062f && abs(frame[1] + frame[0] / 4f) < 1e-5f)
+        }
     }
 
     @Test fun liveEditsAndBypassTakeEffectWithoutRecreatingTheProcessor() {

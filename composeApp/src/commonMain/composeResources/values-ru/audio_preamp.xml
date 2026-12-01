@@ -1,0 +1,9 @@
+<resources>
+    <string name="equalizer_preamp">Предусиление</string>
+    <string name="equalizer_preamp_subtitle">Уровень выхода с шагом 0,5 дБ, работает даже при выключенном эквалайзере. Уменьшите для чувствительных IEM и мощных USB-ЦАП.</string>
+    <string name="equalizer_preamp_route">Сохранено для %1$s · активно даже без эквалайзера</string>
+    <string name="equalizer_preamp_quieter">Уменьшить предусиление на 0,5 дБ</string>
+    <string name="equalizer_preamp_louder">Увеличить предусиление на 0,5 дБ</string>
+    <string name="output_usb_audio">USB-аудио</string>
+    <string name="equalizer_signal_float">%1$s кГц · 32 бита с плавающей точкой</string>
+</resources>

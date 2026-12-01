@@ -35,12 +35,16 @@ public data class EqualizerPreset(
 /** The five portable curves LatentJam owns and can therefore localize. */
 public enum class EqualizerPresetKind { FLAT, BASS, TREBLE, VOCAL, ELECTRONIC }
 
+/** Broad output category the active pre-amp gain belongs to. */
+public enum class EqualizerOutputKind { SPEAKER, WIRED, USB, BLUETOOTH, OTHER }
+
 /**
  * @param available false when the device has no usable equalizer effect, or the platform refused to
  *   attach one. The UI shows an explanation rather than dead sliders.
  * @param minLevelMillibels lower bound of a band's gain, from the platform
  * @param activePreset index of the preset currently applied, or null once a band has been moved by
  *   hand (the curve is then no longer any named preset)
+ * @param preampMillibels output gain Trim/Pre-amp for the active route, applied even while [enabled] is false
  */
 public data class EqualizerState(
     public val available: Boolean = false,
@@ -54,25 +58,33 @@ public data class EqualizerState(
     public val bassBoostSupported: Boolean = false,
     /** Only true when the app can evaluate the actual filter coefficients. */
     public val supportsFrequencyResponse: Boolean = false,
+    public val preampMillibels: Int = 0,
+    public val minPreampMillibels: Int = -3000,
+    public val maxPreampMillibels: Int = 600,
+    public val preampSupported: Boolean = false,
+    public val outputRouteKind: EqualizerOutputKind? = null,
+    public val outputRouteName: String? = null,
 )
 
 /**
- * The equalizer attached to this app's audio output.
- *
- * The state describes the app-owned effect graph: Android processes PCM inside Media3, and iOS
- * uses the same C++ DSP in an Audio Unit inside LatentJam's AVAudioEngine graph. The UI therefore controls exactly the
- * filters through which app-owned playback is routed.
- *
- * Settings persist and are re-applied whenever the audio session is rebuilt, so an equalizer set
- * once survives the service being restarted.
+ * Sample rate of the configured PCM stream, recent peak attenuation in positive dB, and whether
+ * the DSP stage feeds a 32-bit floating-point output track.
  */
-/** Sample rate of the configured PCM stream and recent peak attenuation, in positive dB. */
 public data class EqualizerProcessingState(
     public val sampleRateHz: Int? = null,
     /** Null means this output cannot report its limiter; zero means no recent attenuation. */
     public val limiterReductionDb: Float? = null,
+    public val floatOutput: Boolean = false,
 )
 
+/**
+ * The equalizer and pre-amp attached to this app's audio output.
+ *
+ * The state describes the app-owned effect graph: Android processes PCM inside Media3, and iOS
+ * uses the same C++ DSP in an Audio Unit inside LatentJam's AVAudioEngine graph. Settings persist
+ * and are re-applied whenever the audio session is rebuilt; pre-amp is remembered per output route
+ * so sensitive IEMs on a USB DAC keep their attenuation without silencing the phone speaker.
+ */
 public interface EqualizerController {
 
     public val state: StateFlow<EqualizerState>
@@ -81,7 +93,7 @@ public interface EqualizerController {
     public val processing: Flow<EqualizerProcessingState>
         get() = flowOf(EqualizerProcessingState())
 
-    /** Turns the effect on or off without discarding the curve. */
+    /** Turns the tone curve on or off without discarding the curve or the route's pre-amp. */
     public suspend fun setEnabled(enabled: Boolean)
 
     /** @param levelMillibels clamped to the platform's range. */
@@ -92,7 +104,14 @@ public interface EqualizerController {
     /** @param strength 0..1000, the platform's scale. */
     public suspend fun setBassBoost(strength: Int)
 
-    /** Returns every band to flat, clears bass boost and selects the Flat preset. */
+    /**
+     * Sets pre-amp gain for the active output route, applied even while [EqualizerState.enabled] is false.
+     *
+     * @param levelMillibels clamped to [EqualizerState.minPreampMillibels]..[EqualizerState.maxPreampMillibels]
+     */
+    public suspend fun setPreamp(levelMillibels: Int) {}
+
+    /** Returns every band to flat, clears bass boost and selects the Flat preset; keeps pre-amp. */
     public suspend fun reset()
 }
 

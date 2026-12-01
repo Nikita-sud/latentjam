@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,9 +58,10 @@ import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
 import io.github.nikitasud.latentjam.app.generated.resources.output_selection_failed
 import io.github.nikitasud.latentjam.app.generated.resources.output_title
+import io.github.nikitasud.latentjam.app.generated.resources.output_usb_audio
 import org.jetbrains.compose.resources.stringResource
 
-/** Device selection only: media volume remains owned by Android's hardware/system controls. */
+/** Device selection plus per-output pre-amp trim; system media volume stays owned by Android. */
 @Composable
 internal actual fun rememberAudioOutputChooser(): (() -> Unit)? {
     var visible by remember { mutableStateOf(false) }
@@ -160,7 +161,7 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
             choices.forEach { choice ->
                 val kind = if (choice.selected) currentOutput?.kind else null
                 val icon = when {
-                    kind == AudioOutputKind.WIRED -> Icons.Rounded.Headphones
+                    kind == AudioOutputKind.WIRED || kind == AudioOutputKind.USB -> Icons.Rounded.Headphones
                     kind == AudioOutputKind.BLUETOOTH || choice.bluetooth -> Icons.Rounded.Bluetooth
                     else -> Icons.AutoMirrored.Rounded.VolumeUp
                 }
@@ -168,6 +169,7 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                     currentOutput.name ?: stringResource(when (currentOutput.kind) {
                         AudioOutputKind.SPEAKER -> Res.string.output_phone_speaker
                         AudioOutputKind.WIRED -> Res.string.output_headphones
+                        AudioOutputKind.USB -> Res.string.output_usb_audio
                         AudioOutputKind.BLUETOOTH -> Res.string.output_bluetooth
                         AudioOutputKind.OTHER -> Res.string.output_current
                     })
@@ -201,6 +203,11 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                         },
                 )
             }
+            AppDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            PreampControlSection(
+                equalizer = AppGraph.equalizer,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
             AppDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             ListItem(
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),

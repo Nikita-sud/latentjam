@@ -49,8 +49,8 @@ private fun currentOutputRoute(): AudioOutputRoute? {
         AVAudioSessionPortBluetoothLE,
         AVAudioSessionPortBluetoothHFP,
         -> AudioOutputKind.BLUETOOTH
+        AVAudioSessionPortUSBAudio -> AudioOutputKind.USB
         AVAudioSessionPortHeadphones,
-        AVAudioSessionPortUSBAudio,
         AVAudioSessionPortLineOut,
         -> AudioOutputKind.WIRED
         AVAudioSessionPortBuiltInSpeaker,

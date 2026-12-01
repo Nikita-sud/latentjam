@@ -73,6 +73,15 @@ def main():
                     "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"], check=True)
     subprocess.run(["cmake", "--build", str(audio_build), "--parallel", "2"], check=True)
     subprocess.run(["ctest", "--test-dir", str(audio_build), "--output-on-failure"], check=True)
+    audio_tsan = ROOT / "build/audio-contracts-tsan"
+    subprocess.run(["cmake", "-S", str(ROOT / "core/audio-dsp/src/main/cpp"), "-B", str(audio_tsan),
+                    "-DLJ_EQ_TESTS=ON", "-DCMAKE_BUILD_TYPE=Debug",
+                    "-DCMAKE_C_FLAGS=-fsanitize=thread -fno-omit-frame-pointer",
+                    "-DCMAKE_CXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer",
+                    "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread"], check=True)
+    subprocess.run(["cmake", "--build", str(audio_tsan), "--parallel", "2"], check=True)
+    subprocess.run(["ctest", "--test-dir", str(audio_tsan), "--output-on-failure"], check=True)
     build = ROOT / "build/native-contracts"
     subprocess.run(["cmake", "-S", str(ROOT / "core/map-native/src/main/cpp"),
                     "-B", str(build), "-DLJMAP_TESTS=ON", "-DCMAKE_BUILD_TYPE=Debug",

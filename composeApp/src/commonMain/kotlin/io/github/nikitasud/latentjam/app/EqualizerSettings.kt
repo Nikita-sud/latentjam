@@ -16,10 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -30,19 +26,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nikitasud.latentjam.app.generated.resources.*
-import io.github.nikitasud.latentjam.playback.MAX_CROSSFADE_SECONDS
 import io.github.nikitasud.latentjam.playback.EqualizerController
+import io.github.nikitasud.latentjam.playback.EqualizerFrequencyResponse
+import io.github.nikitasud.latentjam.playback.EqualizerOutputKind
 import io.github.nikitasud.latentjam.playback.EqualizerPreset
 import io.github.nikitasud.latentjam.playback.EqualizerPresetKind
-import io.github.nikitasud.latentjam.playback.EqualizerState
-import io.github.nikitasud.latentjam.playback.EqualizerFrequencyResponse
 import io.github.nikitasud.latentjam.playback.EqualizerProcessingState
+import io.github.nikitasud.latentjam.playback.EqualizerState
+import io.github.nikitasud.latentjam.playback.MAX_CROSSFADE_SECONDS
 import io.github.nikitasud.latentjam.playback.frequencyResponse
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.ceil
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,6 +93,13 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                 }
             }
         }
+        if (state.available && state.preampSupported) {
+            item {
+                ToneCard {
+                    PreampControlSection(equalizer = equalizer)
+                }
+            }
+        }
         if (state.available) {
             item {
                 ToneCard {
@@ -117,8 +122,13 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.equalizer_response), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             val rate = kilohertzLabel(curve.sampleRateHz.toFloat())
+                            val signalLabel = when {
+                                processing.sampleRateHz == null -> stringResource(Res.string.equalizer_response_preview, rate)
+                                processing.floatOutput -> stringResource(Res.string.equalizer_signal_float, rate)
+                                else -> "$rate kHz"
+                            }
                             Text(
-                                if (processing.sampleRateHz == null) stringResource(Res.string.equalizer_response_preview, rate) else "$rate kHz",
+                                signalLabel,
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -168,7 +178,8 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
         }
         if (state.available && processing.limiterReductionDb != null) item {
             ToneCard {
-                val reduction = if (state.enabled) processing.limiterReductionDb ?: 0f else 0f
+                val limiterActive = state.enabled || state.preampMillibels > 0
+                val reduction = if (limiterActive) processing.limiterReductionDb ?: 0f else 0f
                 Text(
                     stringResource(Res.string.equalizer_peak_reduction, formatReductionDb(reduction)),
                     style = MaterialTheme.typography.titleSmall,
@@ -243,6 +254,92 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                 }
             }
         }
+    }
+}
+
+/**
+ * Route-aware pre-amp control shared between Equalizer settings and the Android output chooser,
+ * offering both a continuous 0.5 dB-stepped slider and ±0.5 dB fine buttons for sensitive IEMs.
+ */
+@Composable
+internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modifier = Modifier) {
+    val state by equalizer.state.collectAsState()
+    if (!state.available || !state.preampSupported) return
+    val scope = rememberCoroutineScope()
+    val preampLabel = stringResource(Res.string.equalizer_preamp)
+    val routeName = equalizerOutputLabel(state)
+    val minMb = state.minPreampMillibels
+    val maxMb = state.maxPreampMillibels
+    val currentMb = state.preampMillibels.coerceIn(minMb, maxMb)
+    val valueText = "${formatEqualizerDb(currentMb.toFloat())} dB"
+    val quieterDescription = stringResource(Res.string.equalizer_preamp_quieter)
+    val louderDescription = stringResource(Res.string.equalizer_preamp_louder)
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(preampLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (currentMb != 0) {
+                TextButton(
+                    onClick = { scope.launch { equalizer.setPreamp(0) } },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(stringResource(Res.string.equalizer_reset_short))
+                }
+            }
+            Text(valueText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+        }
+        Text(
+            text = if (routeName != null) {
+                stringResource(Res.string.equalizer_preamp_route, routeName)
+            } else {
+                stringResource(Res.string.equalizer_preamp_subtitle)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { scope.launch { equalizer.setPreamp((currentMb - 50).coerceAtLeast(minMb)) } },
+                enabled = currentMb > minMb,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(32.dp).semantics { contentDescription = quieterDescription },
+            ) {
+                Text(formatEqualizerDb(-50f), style = MaterialTheme.typography.labelMedium)
+            }
+            AppSlider(
+                value = currentMb.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(minMb, maxMb)
+                    scope.launch { equalizer.setPreamp(snapped) }
+                },
+                valueRange = minMb.toFloat()..maxMb.toFloat(),
+                modifier = Modifier.weight(1f).named(preampLabel, valueText),
+            )
+            OutlinedButton(
+                onClick = { scope.launch { equalizer.setPreamp((currentMb + 50).coerceAtMost(maxMb)) } },
+                enabled = currentMb < maxMb,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(32.dp).semantics { contentDescription = louderDescription },
+            ) {
+                Text(formatEqualizerDb(50f), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun equalizerOutputLabel(state: EqualizerState): String? {
+    state.outputRouteName?.takeIf { it.isNotBlank() }?.let { return it }
+    return when (state.outputRouteKind) {
+        EqualizerOutputKind.SPEAKER -> stringResource(Res.string.output_phone_speaker)
+        EqualizerOutputKind.WIRED -> stringResource(Res.string.output_headphones)
+        EqualizerOutputKind.USB -> stringResource(Res.string.output_usb_audio)
+        EqualizerOutputKind.BLUETOOTH -> stringResource(Res.string.output_bluetooth)
+        EqualizerOutputKind.OTHER, null -> null
     }
 }
 

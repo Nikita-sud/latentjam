@@ -6,7 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 AVAudioUnit * _Nullable lj_eq_ios_create(void);
-void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass);
+void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass, int preamp);
 /* A gain on the unit's output, after the equalizer and its limiter; 1 (the default) touches no sample. The app's graph
  * sets the square root of two for a mono file: the main mixer, which comes next, plays a mono input 3 dB down (its
  * pan law), and this gives the file the level it has as two equal channels. After the limiter on purpose: the
