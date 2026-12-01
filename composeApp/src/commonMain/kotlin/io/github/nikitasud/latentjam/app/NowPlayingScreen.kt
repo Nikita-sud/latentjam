@@ -512,11 +512,11 @@ fun NowPlayingScreen(
                             val systemRoute = rememberAudioOutputRoute()
                             val outputChooser = rememberAudioOutputChooser()
                             val equalizerState by AppGraph.equalizer.state.collectAsState()
-                            // Where the platform route says only "other" (Android before 13 names a USB DAC so), the
-                            // level's own route detection knows the device: one name for the label and its level.
+                            // The device the level belongs to names the label too, so name and level never come from
+                            // two different detections (Android before 13, an iOS app back from suspension); the
+                            // platform's own route stands in until the level's route is known.
                             val outputRoute = systemRoute?.let { route ->
-                                if (route.kind != AudioOutputKind.OTHER) route
-                                else equalizerState.outputRouteKind?.toAudioOutputKind()
+                                equalizerState.outputRouteKind?.toAudioOutputKind()
                                     ?.let { AudioOutputRoute(it, equalizerState.outputRouteName) } ?: route
                             }
                             // The route takes what the actions leave (they are measured first), so a long
@@ -526,9 +526,12 @@ fun NowPlayingScreen(
                                     AudioOutputStatus(
                                         route = outputRoute,
                                         onOpen = outputChooser.takeIf { surface.allows(PlayerEntry.OUTPUT_CHOOSER) },
-                                        // Not applied where the app's own audio graph is bypassed (iOS Music library items).
+                                        // Not applied where the app's own audio graph is bypassed (iOS Music library items):
+                                        // then the bar says so instead of showing a level the track does not get.
                                         preampMillibels = equalizerState.preampMillibels
                                             .takeIf { equalizerState.available && equalizerState.preampSupported } ?: 0,
+                                        levelNotApplied = equalizerState.preampSupported && !equalizerState.available &&
+                                            equalizerState.preampMillibels < 0,
                                     )
                                 }
                             }

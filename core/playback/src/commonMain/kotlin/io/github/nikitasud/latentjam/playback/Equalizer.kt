@@ -64,6 +64,8 @@ public data class EqualizerState(
     public val preampSupported: Boolean = false,
     public val outputRouteKind: EqualizerOutputKind? = null,
     public val outputRouteName: String? = null,
+    /** The stored identity of the output [preampMillibels] belongs to; edits name it (see [EqualizerController.setPreamp]). */
+    public val outputRouteKey: String? = null,
 )
 
 /** Sample rate of the configured PCM stream and recent peak attenuation, in positive dB. */
@@ -104,8 +106,11 @@ public interface EqualizerController {
      * Sets pre-amp gain for the active output route, applied even while [EqualizerState.enabled] is false.
      *
      * @param levelMillibels clamped to [EqualizerState.minPreampMillibels]..[EqualizerState.maxPreampMillibels]
+     * @param routeKey the [EqualizerState.outputRouteKey] the value was chosen for. When the output changed since,
+     *   the edit is dropped: a value chosen against one device's level must never land on another, far more
+     *   sensitive one. Null applies to whatever output is in use.
      */
-    public suspend fun setPreamp(levelMillibels: Int) {}
+    public suspend fun setPreamp(levelMillibels: Int, routeKey: String? = null) {}
 
     /** Returns every band to flat, clears bass boost and selects the Flat preset; keeps pre-amp. */
     public suspend fun reset()

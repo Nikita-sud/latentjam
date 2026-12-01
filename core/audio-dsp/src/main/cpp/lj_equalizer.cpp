@@ -124,16 +124,19 @@ struct ConfigMailbox {
 struct Limiter {
     int channels, latency, window, hold;
     std::vector<float> delayed;
+    /* The output level each delayed frame was rendered at, so a settle can rescale every frame exactly. */
+    std::vector<double> levels;
     std::vector<double> gains, peaks;
     std::vector<uint64_t> frames;
     int head = 0, count = 0, position = 0;
     uint64_t frameNumber = 0;
     double sum, envelope = 1, release, currentGain = 1;
     Limiter(int rate, int channelCount) : channels(channelCount), latency(std::max(1, rate / 200)),
-        window(latency + 1), hold(std::max(latency, rate / 50)), delayed(window * channels),
+        window(latency + 1), hold(std::max(latency, rate / 50)), delayed(window * channels), levels(window, 1),
         gains(window, 1), peaks(hold + 2), frames(hold + 2), sum(window), release(std::exp(-1.0 / (rate * 0.1))) {}
     void reset() {
-        std::fill(delayed.begin(), delayed.end(), 0); std::fill(gains.begin(), gains.end(), 1);
+        std::fill(delayed.begin(), delayed.end(), 0); std::fill(levels.begin(), levels.end(), 1);
+        std::fill(gains.begin(), gains.end(), 1);
         head = count = position = 0; frameNumber = 0; sum = window; envelope = currentGain = 1;
     }
     /* Everything but the delay line: what the next frame's gain is computed from. Same-sized limiters. */
@@ -143,9 +146,18 @@ struct Limiter {
         other.head = head; other.count = count; other.position = position; other.frameNumber = frameNumber;
         other.sum = sum; other.envelope = envelope; other.currentGain = currentGain;
     }
-    /* The delay line holds frames already scaled by the old pre-amp; they leave scaled by the new one. */
-    void scaleDelayed(double ratio) { for (float &sample : delayed) sample = float(sample * ratio); }
-    void process(float *frame, double ceiling) {
+    /* The delayed frames, each rendered at its own level (a ramp may have been under way), leave at [target]. */
+    void relevel(double target) {
+        for (int slot = 0; slot < window; ++slot) {
+            if (levels[slot] > 0 && levels[slot] != target) {
+                const double ratio = target / levels[slot];
+                for (int c = 0; c < channels; ++c) delayed[slot * channels + c] = float(delayed[slot * channels + c] * ratio);
+            }
+            levels[slot] = target;
+        }
+    }
+    void process(float *frame, double ceiling, double level = 1) {
+        levels[position] = level;
         double peak = 0;
         for (int c = 0; c < channels; ++c) {
             const float sample = std::isfinite(frame[c]) ? frame[c] : 0;
@@ -190,7 +202,7 @@ int16_t quantize(float sample, bool dither, uint64_t &rng) {
 }
 
 struct lj_equalizer {
-    int rate, channels, transitionFrames, transitionPosition = 0, active = 0, fadeFrames, fadePosition;
+    int rate, channels, transitionFrames, riseFrames, transitionPosition = 0, active = 0, fadeFrames, fadePosition;
     bool transitioning = false;
     ConfigMailbox mailbox;
     std::array<Bank, 2> banks;
@@ -219,7 +231,7 @@ struct lj_equalizer {
     std::atomic<float> meterGain{1};
     std::atomic<uint64_t> lastRender{0};
     lj_equalizer(int sampleRate, int channelCount) : rate(sampleRate), channels(channelCount),
-        transitionFrames(std::max(1, rate / 50)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
+        transitionFrames(std::max(1, rate / 50)), riseFrames(std::max(1, rate / 2)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
         limiter(rate, channels), priming(limiter.latency), keptLimiter(rate, channels) {}
     bool toneBypass() const { return !transitioning && banks[active].count == 0 && banks[active].gain == 1.0; }
     bool unityBypass() const { return toneBypass() && preamp == 1.0 && preampRemaining == 0; }
@@ -244,14 +256,16 @@ struct lj_equalizer {
         if (settleRequested.exchange(false, std::memory_order_acq_rel)) { settlePreamp(); return; }
         const double target = preampPublished.load(std::memory_order_acquire);
         if (target != preampTarget) {
-            preampTarget = target; preampRemaining = transitionFrames;
-            preampStep = (target - preamp) / transitionFrames;
+            // Quieter in 20 ms; louder over half a second, so a mis-tap to 0 dB never jumps into sensitive ears.
+            preampTarget = target; preampRemaining = target < preamp ? transitionFrames : riseFrames;
+            preampStep = (target - preamp) / preampRemaining;
         }
     }
-    /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too. */
+    /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too. The level is
+     * applied after the filters, so their histories carry no level and need no change. */
     void settlePreamp() {
         const double target = preampPublished.load(std::memory_order_acquire);
-        if (preamp != 0) limiter.scaleDelayed(target / preamp);
+        limiter.relevel(target);
         preamp = preampTarget = target; preampStep = 0; preampRemaining = 0;
     }
     void frame(float *samples) {
@@ -263,13 +277,15 @@ struct lj_equalizer {
         const double level = preamp;
         const double mix = transitioning ? double(transitionPosition + 1) / transitionFrames : 0;
         for (int c = 0; c < channels; ++c) {
-            const double input = std::isfinite(samples[c]) ? double(samples[c]) * level : 0;
+            const double input = std::isfinite(samples[c]) ? double(samples[c]) : 0;
             const double old = banks[active].sample(input, c);
-            samples[c] = float(transitioning ? old + mix * (banks[1 - active].sample(input, c) - old) : old);
+            // The level after the filters, before the limiter: all linear, so its place changes only rounding, but
+            // the filters then hold no level, and a settle only has the limiter's delayed frames to rescale.
+            samples[c] = float(level * (transitioning ? old + mix * (banks[1 - active].sample(input, c) - old) : old));
         }
         if (transitioning && ++transitionPosition >= transitionFrames) { active = 1 - active; transitioning = false; }
         // The 0.5 dB margin is for tone (filter overshoots); attenuation alone cannot overshoot.
-        limiter.process(samples, toneBypass() ? 1.0 : double(0.9440609f));
+        limiter.process(samples, toneBypass() ? 1.0 : double(0.9440609f), level);
     }
     void report(double gain) {
         float value = float(gain), old = meterGain.load(std::memory_order_relaxed);

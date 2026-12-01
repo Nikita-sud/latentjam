@@ -1,10 +1,11 @@
 <resources>
     <string name="equalizer_preamp">出力レベル</string>
-    <string name="equalizer_preamp_subtitle">LatentJamで再生する音量を下げます（イコライザーがオフでも有効）。高感度IEM向けのプリアンプです。出力ごとに記憶されます。初めて接続したUSB DACやヘッドホンは、同じ種類の出力に保存された最も低いレベルから始まります。</string>
+    <string name="equalizer_preamp_subtitle">LatentJamで再生する音量を下げます（イコライザーがオフでも有効）。高感度IEM向けのプリアンプです。出力ごとに記憶されます。初めて接続したUSB DACや有線ヘッドホンは、これらの出力に保存された最も低いレベルから始まります。Bluetoothは独自のレベルです。</string>
     <string name="equalizer_preamp_route">出力：%1$s</string>
     <string name="equalizer_preamp_quieter">出力レベルを0.5 dB下げる</string>
     <string name="equalizer_preamp_louder">出力レベルを0.5 dB上げる</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USBオーディオ</string>
     <string name="equalizer_preamp_not_applied">Apple Musicライブラリの曲には適用されません。</string>
+    <string name="equalizer_preamp_off_short">レベル未適用</string>
 </resources>

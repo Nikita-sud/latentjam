@@ -129,8 +129,10 @@ internal class SessionTransportFades(
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
-            // A seek flushes the output buffer: what the guard covered is gone.
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) clearRouteGuard()
+            // A seek flushes the output buffer: what the guard covered is gone. A seek to the same place may be
+            // skipped without a flush, so only a real move counts.
+            val moved = oldPosition.mediaItemIndex != newPosition.mediaItemIndex || oldPosition.positionMs != newPosition.positionMs
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && moved) clearRouteGuard()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -180,13 +182,23 @@ internal class SessionTransportFades(
         applyVolume()
         routeGuardJob?.cancel()
         routeGuardJob = scope.launch {
+            // Played means the playhead moved: it follows the output's own consumption, so a stall while the new
+            // device opens (isPlaying, nothing drained) does not count. A jump (seek, new track) counts as a tick.
             var played = 0L
-            var last = nowMs()
+            var lastIndex = player.currentMediaItemIndex
+            var lastPosition = player.currentPosition
             while (played < ROUTE_GUARD_PLAYED_MS) {
                 delay(GAIN_RAMP_TICK_MS)
-                val now = nowMs()
-                if (player.isPlaying) played += now - last
-                last = now
+                val index = player.currentMediaItemIndex
+                val position = player.currentPosition
+                val moved = position - lastPosition
+                val speed = player.playbackParameters.speed.takeIf { it > 0f } ?: 1f
+                played += when {
+                    index != lastIndex || moved < 0 || moved > ROUTE_GUARD_MAX_TICK_MS -> if (player.isPlaying) GAIN_RAMP_TICK_MS else 0L
+                    else -> (moved / speed).toLong()
+                }
+                lastIndex = index
+                lastPosition = position
             }
             val from = routeGuard
             val start = nowMs()
@@ -373,7 +385,8 @@ internal class SessionTransportFades(
             player.pause()
         }
         reset()
-        clearRouteGuard()
+        // The new queue empties the output buffer just after this call, on the playback thread: let it, then clear.
+        if (routeGuardJob?.isActive == true) scope.launch { delay(ROUTE_GUARD_QUEUE_SETTLE_MS); clearRouteGuard() }
         updateGainLoop()
     }
 
@@ -535,4 +548,7 @@ internal open class TransportFadingPlayer(
  */
 internal const val ROUTE_GUARD_PLAYED_MS: Long = 1_000L
 internal const val ROUTE_GUARD_RISE_MS: Long = 300L
+/** A playhead move larger than this in one tick is a jump (seek, catch-up), not playout. */
+private const val ROUTE_GUARD_MAX_TICK_MS: Long = 200L
+private const val ROUTE_GUARD_QUEUE_SETTLE_MS: Long = 200L
 private const val MIN_ROUTE_GUARD: Float = 0.001f

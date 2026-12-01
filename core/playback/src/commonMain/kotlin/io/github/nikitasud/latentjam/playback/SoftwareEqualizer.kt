@@ -34,6 +34,7 @@ internal data class SoftwareEqualizerSettings(
     fun asState(
         outputRouteKind: EqualizerOutputKind? = null,
         outputRouteName: String? = null,
+        outputRouteKey: String? = null,
     ): EqualizerState = EqualizerState(
         available = true,
         enabled = enabled,
@@ -55,6 +56,7 @@ internal data class SoftwareEqualizerSettings(
         preampSupported = true,
         outputRouteKind = outputRouteKind,
         outputRouteName = outputRouteName,
+        outputRouteKey = outputRouteKey,
     )
 
     companion object {
@@ -92,6 +94,7 @@ internal class SoftwareEqualizer(
     private var bank = Bank(settings)
     private var next: Bank? = null
     private val transitionFrames = max(1, sampleRate / 50)
+    private val riseFrames = max(1, sampleRate / 2)
     private var transitionPosition = 0
     private var preamp = preampGain(settings.preamp)
     private var preampTarget = preamp
@@ -108,9 +111,10 @@ internal class SoftwareEqualizer(
         // The level ramps on its own over 20 ms and never rebuilds the filters.
         val target = preampGain(clean.preamp)
         if (target != preampTarget) {
+            // Quieter in 20 ms; louder over half a second, so a mis-tap to 0 dB never jumps into sensitive ears.
             preampTarget = target
-            preampRemaining = transitionFrames
-            preampStep = (target - preamp) / transitionFrames
+            preampRemaining = if (target < preamp) transitionFrames else riseFrames
+            preampStep = (target - preamp) / preampRemaining
         }
         // Coalesce rapid tone edits; finish the current 20 ms crossfade before starting another.
         if (clean.tone() == settings.tone() || next != null) return
@@ -127,10 +131,11 @@ internal class SoftwareEqualizer(
         val level = preamp
         val mix = if (pending == null) 0.0 else (transitionPosition + 1).toDouble() / transitionFrames
         for (channel in 0 until channels) {
-            val input = if (frame[channel].isFinite()) frame[channel].toDouble() * level else 0.0
+            val input = if (frame[channel].isFinite()) frame[channel].toDouble() else 0.0
             val old = bank.sample(input, channel)
             val output = if (pending == null) old else old + mix * (pending.sample(input, channel) - old)
-            frame[channel] = output.toFloat()
+            // The level after the filters, as in the native core: the filters hold no level.
+            frame[channel] = (level * output).toFloat()
         }
         if (pending != null && ++transitionPosition >= transitionFrames) {
             bank = pending

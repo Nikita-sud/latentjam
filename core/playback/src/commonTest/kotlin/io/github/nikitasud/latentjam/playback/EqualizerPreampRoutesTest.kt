@@ -61,7 +61,7 @@ internal class EqualizerPreampRoutesTest {
         assertEquals(null, EqualizerPreampRoutes.switchTo("usb:cx31993", null, null), "no output is no device")
         assertEquals(null, EqualizerPreampRoutes.switchTo("usb:cx31993", EqualizerOutputKind.USB, " CX31993 "))
         assertEquals("speaker", EqualizerPreampRoutes.switchTo("usb:cx31993", EqualizerOutputKind.SPEAKER, null))
-        assertEquals("default", EqualizerPreampRoutes.switchTo("speaker", EqualizerOutputKind.OTHER, null))
+        assertEquals("other", EqualizerPreampRoutes.switchTo("speaker", EqualizerOutputKind.OTHER, null), "an unnamed dock is not 'unknown'")
     }
 
     @Test
@@ -70,7 +70,7 @@ internal class EqualizerPreampRoutesTest {
         routes = EqualizerPreampRoutes.updated(routes, "bluetooth:buds", -600)
         assertEquals(-1800 to true, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:other dac"))
         assertEquals(-1800 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:cx31993"))
-        assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.WIRED, "wired"), "another kind inherits nothing")
+        assertEquals(-1800 to true, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.WIRED, "wired"), "the same IEMs on the phone's jack")
         assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.BLUETOOTH, "bluetooth:car"))
         routes = EqualizerPreampRoutes.updated(routes, "usb:big amp", 0)
         assertEquals(-1800 to true, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:third"), "an amp used in between does not make it loud")

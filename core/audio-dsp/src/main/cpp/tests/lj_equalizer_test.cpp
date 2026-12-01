@@ -123,6 +123,45 @@ int main() {
         for (int i = 0; i < 24000; ++i) require(a[i] == b[i], "before the step both streams are identical");
         lj_eq_destroy(moved); lj_eq_destroy(held);
     }
+    // A settle with the tone on, also in the middle of a ramp: from that block on, the stream is exactly the one that
+    // had the new level all along — filters ringing and frames in the limiter's delay line included.
+    for (int midRamp : {0, 1}) {
+        int32_t bassy[10] = {1500, 1500};
+        auto *moved = lj_eq_create(48000, 2), *always = lj_eq_create(48000, 2);
+        lj_eq_set_settings(moved, 1, bassy, 1000, 0); lj_eq_reset(moved);
+        lj_eq_set_settings(always, 1, bassy, 1000, -1800); lj_eq_reset(always);
+        const int frames = 24000;
+        std::vector<float> a(frames * 2), b(frames * 2);
+        for (int i = 0; i < frames; ++i) a[2 * i] = a[2 * i + 1] = b[2 * i] = b[2 * i + 1] = float(0.01 * std::sin(2 * 3.141592653589793 * 40 * i / 48000));
+        const int cut = 12000;
+        lj_eq_process_f32(moved, a.data(), cut - (midRamp ? 200 : 0));
+        if (midRamp) {
+            lj_eq_set_settings(moved, 1, bassy, 1000, -600);
+            lj_eq_process_f32(moved, a.data() + (cut - 200) * 2, 200);
+        }
+        lj_eq_process_f32(always, b.data(), cut);
+        lj_eq_set_settings(moved, 1, bassy, 1000, -1800);
+        lj_eq_settle_preamp(moved);
+        lj_eq_process_f32(moved, a.data() + cut * 2, frames - cut);
+        lj_eq_process_f32(always, b.data() + cut * 2, frames - cut);
+        double worst = 0;
+        for (int i = cut * 2; i < frames * 2; ++i) worst = std::max(worst, double(std::abs(a[i] - b[i])));
+        require(worst < 1e-7, midRamp ? "a settle mid-ramp holds the new level exactly" : "a settle with the tone on holds the new level exactly");
+        lj_eq_destroy(moved); lj_eq_destroy(always);
+    }
+    // Louder is slow: from -18 dB back to 0 dB takes half a second, so a mis-tap does not jump into the ears.
+    {
+        auto *core = lj_eq_create(48000, 1);
+        lj_eq_set_settings(core, 0, levels, 0, -1800); lj_eq_reset(core);
+        const int latency = lj_eq_latency_frames(core), frames = latency + 30000;
+        std::vector<float> ones(frames, 0.5f);
+        lj_eq_set_settings(core, 0, levels, 0, 0);
+        lj_eq_process_f32(core, ones.data(), frames);
+        require(ones[latency + 4800] < 0.5f * 0.35f, "100 ms into a rise the level is still well down");
+        require(ones[latency + 12000] > ones[latency + 4800], "and climbing");
+        require(ones[latency + 24000] == 0.5f && ones[frames - 1] == 0.5f, "after half a second it is exactly unity again");
+        lj_eq_destroy(core);
+    }
     // Settled while stopped: the frames already in the limiter's delay line leave at the new level too.
     {
         auto *core = lj_eq_create(48000, 2);

@@ -36,6 +36,17 @@ internal class SessionTransportFadesTest {
         var volume = 1f
         val listeners = mutableListOf<Player.Listener>()
 
+        /** When set, the playhead advances with this clock while playing, as a real output drains its buffer. */
+        var clock: (() -> Long)? = null
+        private var playingSince = 0L
+
+        fun startClock(now: () -> Long) {
+            clock = now
+            playingSince = now()
+        }
+
+        private fun playhead(): Long = clock?.takeIf { isPlaying }?.let { positionMs + (it() - playingSince) } ?: positionMs
+
         /** Transport commands that reached the player, with their arguments. */
         val calls = mutableListOf<String>()
 
@@ -49,7 +60,8 @@ internal class SessionTransportFadesTest {
                 "isPlaying" -> isPlaying
                 "getPlayWhenReady" -> playWhenReady
                 "getPlaybackState" -> playbackState
-                "getCurrentPosition" -> positionMs
+                "getCurrentPosition" -> playhead()
+                "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT
                 "getCurrentMediaItemIndex" -> index
                 "getMediaItemCount" -> ids.size
                 "getMediaItemAt" -> MediaItem.Builder().setMediaId(ids[args[0] as Int]).build()
@@ -94,6 +106,8 @@ internal class SessionTransportFadesTest {
             calls += if (value) "play" else "pause"
             if (playWhenReady == value) return
             val wasPlaying = isPlaying
+            positionMs = playhead()
+            clock?.let { playingSince = it() }
             playWhenReady = value
             listeners.toList().forEach {
                 it.onPlayWhenReadyChanged(value, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
@@ -163,6 +177,7 @@ internal class SessionTransportFadesTest {
     @Test
     fun aQuieterOutputLowersTheBufferedAudioAtOnceAndOnlyCountsPlayedTime() = runTest {
         val rig = Rig(this)
+        rig.exo.startClock { currentTime }
         val ratio = AndroidEqualizerController.levelRatio(0, -1800)
         rig.exo.playWhenReady = false
         rig.fades.guardLevelDrop(0, -1800)
@@ -185,6 +200,20 @@ internal class SessionTransportFadesTest {
     }
 
     @Test
+    fun aStalledOutputDoesNotCountAsPlayed() = runTest {
+        val rig = Rig(this)
+        // Playing but the playhead stands still (the new device is opening): nothing drains, the guard holds.
+        rig.fades.guardLevelDrop(0, -1800)
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertEquals(AndroidEqualizerController.levelRatio(0, -1800), rig.exo.volume, 1e-6f)
+        rig.exo.startClock { currentTime }
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + ROUTE_GUARD_RISE_MS + 100L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume, "once the playhead moves a second, it lifts")
+    }
+
+    @Test
     fun guardsDoNotMultiplyAndASeekEndsThem() = runTest {
         val rig = Rig(this)
         rig.fades.guardLevelDrop(0, -1800)
@@ -193,12 +222,18 @@ internal class SessionTransportFadesTest {
         assertEquals(AndroidEqualizerController.levelRatio(0, -1800), rig.exo.volume, 1e-6f, "a DAC that drops out and back")
         rig.fades.guardLevelDrop(-1800, -3000)
         assertEquals(AndroidEqualizerController.levelRatio(0, -3000), rig.exo.volume, 1e-6f, "the 0 dB audio may still be buffered")
-        val position = Player.PositionInfo(null, 0, null, null, 0, 0L, 0L, C.INDEX_UNSET, C.INDEX_UNSET)
-        rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(position, position, Player.DISCONTINUITY_REASON_SEEK) }
+        val here = Player.PositionInfo(null, 0, null, null, 0, 5_000L, 5_000L, C.INDEX_UNSET, C.INDEX_UNSET)
+        val there = Player.PositionInfo(null, 0, null, null, 0, 9_000L, 9_000L, C.INDEX_UNSET, C.INDEX_UNSET)
+        rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, here, Player.DISCONTINUITY_REASON_SEEK) }
+        assertTrue(rig.exo.volume < 1f, "a seek to the same place may flush nothing: still guarded")
+        rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, there, Player.DISCONTINUITY_REASON_SEEK) }
         assertEquals(1f, rig.exo.volume, "a seek emptied the buffer")
         rig.fades.guardLevelDrop(0, -1800)
         rig.fades.replaceQueue()
-        assertEquals(1f, rig.exo.volume, "so does a new queue")
+        assertTrue(rig.exo.volume < 1f, "the new queue empties the buffer just after")
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume, "then the guard ends")
     }
 
     @Test

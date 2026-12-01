@@ -31,7 +31,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.cd_output_route
+import io.github.nikitasud.latentjam.app.generated.resources.equalizer_preamp_off_short
 import io.github.nikitasud.latentjam.app.generated.resources.equalizer_preamp_value
+import io.github.nikitasud.latentjam.app.generated.resources.output_current
 import io.github.nikitasud.latentjam.app.generated.resources.output_bluetooth
 import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
@@ -65,22 +67,26 @@ internal fun AudioOutputStatus(
     route: AudioOutputRoute,
     onOpen: (() -> Unit)?,
     preampMillibels: Int = 0,
+    /** The output has a lowered level that this track does not get (iOS Music library items): say so. */
+    levelNotApplied: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    val showsLevel = preampMillibels < 0 || levelNotApplied
     val name = route.name ?: stringResource(
         when (route.kind) {
             AudioOutputKind.SPEAKER -> Res.string.output_phone_speaker
             AudioOutputKind.WIRED -> Res.string.output_headphones
             AudioOutputKind.USB -> Res.string.output_usb_audio
             AudioOutputKind.BLUETOOTH -> Res.string.output_bluetooth
-            AudioOutputKind.OTHER -> return
+            // An unnamed output is worth a status only when it carries a level.
+            AudioOutputKind.OTHER -> if (showsLevel) Res.string.output_current else return
         },
     )
-    val level = if (preampMillibels < 0) {
-        stringResource(Res.string.equalizer_preamp_value, formatEqualizerDb(preampMillibels.toFloat()))
-    } else {
-        null
+    val level = when {
+        levelNotApplied -> stringResource(Res.string.equalizer_preamp_off_short)
+        preampMillibels < 0 -> stringResource(Res.string.equalizer_preamp_value, formatEqualizerDb(preampMillibels.toFloat()))
+        else -> null
     }
     val label = if (level != null) "$name · $level" else name
     val description = if (onOpen != null) stringResource(Res.string.cd_output_route, label) else label
@@ -124,9 +130,9 @@ internal fun AudioOutputStatus(
         )
         if (level != null) {
             Text(
-                text = level,
+                text = "· $level",
                 style = MaterialTheme.typography.labelMedium.metadata(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (levelNotApplied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -134,11 +140,11 @@ internal fun AudioOutputStatus(
     }
 }
 
-/** The level's route kind as a label kind; null for a route the label cannot name. */
-internal fun EqualizerOutputKind.toAudioOutputKind(): AudioOutputKind? = when (this) {
+/** The level's route kind as a label kind. */
+internal fun EqualizerOutputKind.toAudioOutputKind(): AudioOutputKind = when (this) {
     EqualizerOutputKind.SPEAKER -> AudioOutputKind.SPEAKER
     EqualizerOutputKind.WIRED -> AudioOutputKind.WIRED
     EqualizerOutputKind.USB -> AudioOutputKind.USB
     EqualizerOutputKind.BLUETOOTH -> AudioOutputKind.BLUETOOTH
-    EqualizerOutputKind.OTHER -> null
+    EqualizerOutputKind.OTHER -> AudioOutputKind.OTHER
 }

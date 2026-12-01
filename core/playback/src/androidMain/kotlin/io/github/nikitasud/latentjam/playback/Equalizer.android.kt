@@ -61,7 +61,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
      * the player volume by the difference until that audio has played out.
      */
     internal val levelDrops: SharedFlow<Pair<Int, Int>> = mutableLevelDrops.asSharedFlow()
-    private val mutableState = MutableStateFlow(settings.asState(currentRoute.kind, currentRoute.name))
+    private val mutableState = MutableStateFlow(settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey))
     override val state: StateFlow<EqualizerState> = mutableState.asStateFlow()
     internal val meter = EqualizerMeter()
     override val processing: Flow<EqualizerProcessingState> = flow {
@@ -103,23 +103,24 @@ internal class AndroidEqualizerController private constructor(context: Context) 
 
     internal fun refreshOutputRoute(detected: DetectedRoute = detectOutputRoute(audioManager, mediaRouter)) {
         synchronized(lock) {
-            val nextKey = EqualizerPreampRoutes.switchTo(currentRouteKey, detected.kind, detected.name)
-            if (nextKey == null) {
+            // What the buffered audio carries, read BEFORE the new level is published: the audio thread may pick the
+            // new level up at once, and a later read would see it and skip the guard the buffer still needs.
+            val buffered = meter.processedPreamp
+            val switch = switchRoute(currentRouteKey, detected, buffered, store.preamps::enter)
+            if (switch == null) {
                 // Same device; its name's spelling may still have changed.
                 if (detected.kind != null && detected != currentRoute) {
                     currentRoute = detected
-                    mutableState.value = settings.asState(currentRoute.kind, currentRoute.name)
+                    mutableState.value = settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
                 }
                 return
             }
             currentRoute = detected
-            currentRouteKey = nextKey
-            val updated = settings.copy(preamp = store.preamps.enter(detected.kind, nextKey)).sanitized()
+            currentRouteKey = switch.key
+            val updated = settings.copy(preamp = switch.preamp).sanitized()
             settings = updated
-            mutableState.value = updated.asState(currentRoute.kind, currentRoute.name)
-            // Guard against what the buffered audio carries, not the previous route's setting: audio processed
-            // for a device unplugged earlier may already be at the new level, and nothing buffered needs nothing.
-            if (levelDrop(meter.processedPreamp, updated.preamp)) mutableLevelDrops.tryEmit(meter.processedPreamp to updated.preamp)
+            mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
+            switch.drop?.let(mutableLevelDrops::tryEmit)
         }
     }
 
@@ -168,7 +169,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 if (updated != settings || (replaceCurve && store.migrationPending)) {
                     store.persist(updated, replaceCurve)
                     settings = updated
-                    mutableState.value = updated.asState(currentRoute.kind, currentRoute.name)
+                    mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
                 }
             }
         }
@@ -184,14 +185,15 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         if (presetIndex in SoftwareEqualizerSettings.PRESETS.indices) edit(replaceCurve = true) { it.withPreset(presetIndex) }
     }
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
-    override suspend fun setPreamp(levelMillibels: Int) {
+    override suspend fun setPreamp(levelMillibels: Int, routeKey: String?) {
         withContext(Dispatchers.Main.immediate) {
             synchronized(lock) {
+                if (routeKey != null && routeKey != currentRouteKey) return@withContext
                 val clamped = store.preamps.set(currentRouteKey, levelMillibels)
                 val updated = settings.copy(preamp = clamped).sanitized()
                 if (updated != settings || mutableState.value.preampMillibels != clamped) {
                     settings = updated
-                    mutableState.value = updated.asState(currentRoute.kind, currentRoute.name)
+                    mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
                 }
             }
         }
@@ -227,9 +229,12 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         /** Headphones on a jack. */
         private val WIRED_TYPES: Set<Int> = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
 
-        /** External outputs that are no headphones: their own levels, never inherited from headphones. */
-        private val OTHER_EXTERNAL_TYPES: Set<Int> =
-            setOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_ACCESSORY)
+        /** Wired outputs in the order Android's audio policy routes media to them (AOSP engine, media strategy). */
+        private val WIRED_MEDIA_ORDER: List<Int> = listOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY,
+            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_DOCK, AudioDeviceInfo.TYPE_HDMI,
+        )
 
         /** [model] is the phone's own model: a built-in jack reports it as its product name, which names no device. */
         internal fun describe(device: OutputDevice, model: String?): DetectedRoute {
@@ -253,8 +258,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         /**
          * The output media plays through, from what the system offers. [mediaDevice] is Android 13+'s own answer
          * (null before 13, or when it fails). Otherwise the device list decides, in the system's own media order:
-         * Bluetooth when the media route is Bluetooth ([bluetoothRouteName], the router's name for it), then wired,
-         * then USB, then other external outputs, then the speaker. Names come from the device list, as on 13+, so an
+         * Bluetooth when the media route is Bluetooth ([bluetoothRouteName], the router's name for it), then the
+         * wired outputs in [WIRED_MEDIA_ORDER], then the speaker. Names come from the device list, as on 13+, so an
          * OS upgrade keeps the keys; never a translated route name. A null kind means nothing could be read.
          */
         internal fun chooseRoute(
@@ -275,13 +280,32 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 return DetectedRoute(EqualizerOutputKind.BLUETOOTH, bluetoothRouteName?.trim()?.takeIf { it.isNotEmpty() })
             }
             if (outputs == null) return DetectedRoute(null, null)
-            val external = outputs.firstOrNull { it.type in WIRED_TYPES } ?: outputs.firstOrNull { it.type in USB_TYPES }
-                ?: outputs.firstOrNull { it.type in OTHER_EXTERNAL_TYPES }
+            val external = WIRED_MEDIA_ORDER.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } }
             return when {
                 external != null -> describe(external, model)
                 outputs.isEmpty() -> DetectedRoute(null, null)
                 else -> DetectedRoute(EqualizerOutputKind.SPEAKER, null)
             }
+        }
+
+        /** A route change: the new key and level, and the volume guard it needs as (buffered level, new level). */
+        internal data class RouteSwitch(val key: String, val preamp: Int, val drop: Pair<Int, Int>?)
+
+        /**
+         * Decides a route change. [buffered] is the level the newest processed audio carries (read before anything
+         * new is published), [enter] the route table's lookup that records the use. Null: no change.
+         */
+        internal fun switchRoute(
+            currentKey: String,
+            detected: DetectedRoute,
+            buffered: Int,
+            enter: (EqualizerOutputKind?, String) -> Int,
+        ): RouteSwitch? {
+            val key = EqualizerPreampRoutes.switchTo(currentKey, detected.kind, detected.name) ?: return null
+            val preamp = EqualizerPreampRoutes.sanitize(enter(detected.kind, key))
+            // Measured from what the buffer carries, not the previous route's setting: audio processed for a device
+            // unplugged earlier may already be at the new level, and nothing buffered needs nothing.
+            return RouteSwitch(key, preamp, (buffered to preamp).takeIf { levelDrop(buffered, preamp) })
         }
 
         /** Whether a route change needs the volume guard: only buffered audio louder than the new level does. */

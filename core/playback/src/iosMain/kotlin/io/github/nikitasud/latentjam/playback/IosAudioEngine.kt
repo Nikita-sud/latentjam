@@ -87,7 +87,12 @@ internal class IosAudioEngine(
     private var currentRoute: DetectedRoute = routeSource()
     private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     private var settings = restoreSettings()
+    @kotlin.concurrent.Volatile
     private var equalizer = checkNotNull(lj_eq_ios_create()) { "Could not instantiate the shared EQ Audio Unit" }
+
+    /** What the unit was last given (main thread writes), for [applyQuieterRouteNow] off the main thread. */
+    @kotlin.concurrent.Volatile
+    private var applied: SoftwareEqualizerSettings = settings
 
     private val mutableState = MutableStateFlow(EqualizerState())
     override val state: StateFlow<EqualizerState> = mutableState.asStateFlow()
@@ -882,13 +887,13 @@ internal class IosAudioEngine(
     }
     override suspend fun applyPreset(presetIndex: Int) { edit { it.withPreset(presetIndex) } }
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
-    override suspend fun setPreamp(levelMillibels: Int) {
+    override suspend fun setPreamp(levelMillibels: Int, routeKey: String?) {
         withContext(Dispatchers.Main.immediate) {
             // The route may have changed while the app was suspended. The value was chosen against the level shown
             // for the old output: never write it to another device (it could be far louder); show the real level.
             val key = currentRouteKey
             refreshOutputRoute()
-            if (currentRouteKey != key) return@withContext
+            if (currentRouteKey != key || (routeKey != null && routeKey != currentRouteKey)) return@withContext
             val clamped = preamps.set(currentRouteKey, levelMillibels)
             val updated = settings.copy(preamp = clamped).sanitized()
             if (updated != settings || mutableState.value.preampMillibels != clamped) {
@@ -930,7 +935,26 @@ internal class IosAudioEngine(
             }
         }
 
+    /**
+     * Any thread, from the route-change notice as the system posts it: when the output now in use has a lower stored
+     * level than the unit applies, the unit takes it at its next rendered block. Touches no main-thread state; the
+     * main-queue [refreshOutputRoute] that follows records the route and publishes the same level.
+     */
+    internal fun applyQuieterRouteNow() {
+        val route = routeSource()
+        val kind = route.kind ?: return
+        val level = EqualizerPreampRoutes.resolve(preamps.snapshot, kind, EqualizerPreampRoutes.keyFor(kind, route.name)).first
+        val current = applied
+        if (level >= current.preamp) return
+        val unit = equalizer
+        current.levels.toIntArray().usePinned {
+            lj_eq_ios_set_settings(unit, if (current.enabled) 1 else 0, it.addressOf(0), current.bass, level)
+        }
+        lj_eq_ios_settle_preamp(unit)
+    }
+
     private fun applySettings() {
+        applied = settings
         settings.levels.toIntArray().usePinned {
             lj_eq_ios_set_settings(
                 equalizer,
@@ -979,7 +1003,7 @@ internal class IosAudioEngine(
     }
 
     private fun publishEqualizerState() {
-        mutableState.value = settings.asState(currentRoute.kind, currentRoute.name).copy(available = outputSupportsEqualizer)
+        mutableState.value = settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey).copy(available = outputSupportsEqualizer)
     }
 
     internal data class DetectedRoute(val kind: EqualizerOutputKind?, val name: String?)

@@ -1977,6 +1977,10 @@ internal class IosPlaybackController(
             null,
             NSOperationQueue.mainQueue,
         ) { note -> onAudioInterruption(note) }
+        // On the thread that posts it, before any queue hop: a quieter new output gets its level at the next block.
+        center.addObserverForName(AVAudioSessionRouteChangeNotification, null, null) { _ ->
+            audioEngine.applyQuieterRouteNow()
+        }
         center.addObserverForName(
             AVAudioSessionRouteChangeNotification,
             null,

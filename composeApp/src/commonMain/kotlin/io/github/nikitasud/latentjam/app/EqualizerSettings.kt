@@ -267,6 +267,8 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
     val minMb = state.minPreampMillibels
     val maxMb = state.maxPreampMillibels
     val currentMb = state.preampMillibels.coerceIn(minMb, maxMb)
+    // Every edit names the output it was made for: one that lands after the output changed is dropped.
+    val routeKey = state.outputRouteKey
     val valueText = stringResource(Res.string.equalizer_preamp_value, formatEqualizerDb(currentMb.toFloat()))
     val quieterDescription = stringResource(Res.string.equalizer_preamp_quieter)
     val louderDescription = stringResource(Res.string.equalizer_preamp_louder)
@@ -276,7 +278,7 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
             Text(preampLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (currentMb != 0) {
                 TextButton(
-                    onClick = { scope.launch { equalizer.setPreamp(0) } },
+                    onClick = { scope.launch { equalizer.setPreamp(0, routeKey) } },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 ) {
                     Text(stringResource(Res.string.equalizer_reset_short))
@@ -302,13 +304,14 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
+        // A new output recreates the controls: a drag under way for the old one ends instead of carrying on.
+        key(routeKey) { Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
-                onClick = { scope.launch { equalizer.setPreamp((currentMb - 50).coerceAtLeast(minMb)) } },
+                onClick = { scope.launch { equalizer.setPreamp((currentMb - 50).coerceAtLeast(minMb), routeKey) } },
                 enabled = currentMb > minMb,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 modifier = Modifier.height(32.dp).semantics { contentDescription = quieterDescription },
@@ -319,20 +322,20 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
                 value = currentMb.toFloat(),
                 onValueChange = { raw ->
                     val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(minMb, maxMb)
-                    scope.launch { equalizer.setPreamp(snapped) }
+                    scope.launch { equalizer.setPreamp(snapped, routeKey) }
                 },
                 valueRange = minMb.toFloat()..maxMb.toFloat(),
                 modifier = Modifier.weight(1f).named(preampLabel, valueText),
             )
             OutlinedButton(
-                onClick = { scope.launch { equalizer.setPreamp((currentMb + 50).coerceAtMost(maxMb)) } },
+                onClick = { scope.launch { equalizer.setPreamp((currentMb + 50).coerceAtMost(maxMb), routeKey) } },
                 enabled = currentMb < maxMb,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 modifier = Modifier.height(32.dp).semantics { contentDescription = louderDescription },
             ) {
                 Text(formatEqualizerDb(50f), style = MaterialTheme.typography.labelMedium)
             }
-        }
+        } }
     }
 }
 

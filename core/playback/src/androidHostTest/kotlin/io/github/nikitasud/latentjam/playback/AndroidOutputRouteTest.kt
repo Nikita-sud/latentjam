@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.playback
 import android.media.AudioDeviceInfo
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.OutputDevice
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.chooseRoute
+import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.switchRoute
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.DetectedRoute
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +40,12 @@ internal class AndroidOutputRouteTest {
         assertEquals(EqualizerOutputKind.BLUETOOTH, before13(listOf(speaker, buds, dac), bluetooth = "x").kind)
         assertEquals(EqualizerOutputKind.USB, before13(listOf(speaker, buds, dac)).kind, "Bluetooth only when media is routed there")
         assertEquals(DetectedRoute(EqualizerOutputKind.OTHER, "Car"), before13(listOf(speaker, dock)), "a dock is no headphone DAC")
+        val plainUsb = OutputDevice(AudioDeviceInfo.TYPE_USB_DEVICE, "Apple USB-C to 3.5mm")
+        assertEquals("Car", before13(listOf(speaker, plainUsb, dock)).name, "an accessory before a plain USB device, as Android routes")
+        val line = OutputDevice(AudioDeviceInfo.TYPE_LINE_ANALOG, null)
+        assertEquals(EqualizerOutputKind.OTHER, before13(listOf(speaker, dac, line)).kind, "line out before USB, kept apart from headphones")
+        val hdmi = OutputDevice(AudioDeviceInfo.TYPE_HDMI, "TV")
+        assertEquals(DetectedRoute(EqualizerOutputKind.OTHER, "TV"), before13(listOf(speaker, hdmi)), "HDMI is not the speaker")
     }
 
     @Test
@@ -46,5 +53,20 @@ internal class AndroidOutputRouteTest {
         assertEquals(DetectedRoute(null, null), before13(null))
         assertEquals(DetectedRoute(null, null), before13(emptyList()))
         assertEquals(DetectedRoute(EqualizerOutputKind.BLUETOOTH, "Car kit"), before13(null, bluetooth = " Car kit "))
+    }
+
+    @Test
+    fun aRouteChangeAsksForTheGuardFromWhatIsBuffered() {
+        val stored = mapOf("usb:cx31993 384k hifi audio" to -1800)
+        val enter = { _: EqualizerOutputKind?, key: String -> stored[key] ?: 0 }
+        val dac = DetectedRoute(EqualizerOutputKind.USB, "CX31993 384K HiFi Audio")
+        val plugIn = switchRoute("speaker", dac, 0, enter)!!
+        assertEquals(-1800, plugIn.preamp)
+        assertEquals(0 to -1800, plugIn.drop, "speaker audio still buffered: guard it")
+        assertEquals(null, switchRoute("speaker", dac, -1800, enter)!!.drop, "replugged while paused: nothing louder buffered")
+        assertEquals(null, switchRoute("speaker", dac, EqualizerMeter.NOTHING_PROCESSED, enter)!!.drop, "nothing played yet")
+        assertEquals(null, switchRoute("usb:cx31993 384k hifi audio", dac, 0, enter), "same device: nothing to do")
+        assertEquals(null, switchRoute("usb:cx31993 384k hifi audio", DetectedRoute(null, null), 0, enter), "no output: keep")
+        assertEquals(null, switchRoute("usb:cx31993 384k hifi audio", DetectedRoute(EqualizerOutputKind.SPEAKER, null), -1800, enter)!!.drop)
     }
 }

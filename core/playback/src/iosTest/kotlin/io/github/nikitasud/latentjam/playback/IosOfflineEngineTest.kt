@@ -124,6 +124,40 @@ internal class IosOfflineEngineTest {
         }
     }
 
+    @Test fun aQuieterOutputTakesItsLevelFromTheNoticeThreadBeforeTheMainQueue() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val before = engine.renderOffline(4410)
+                route = dac
+                // Only the posting-thread path: the main-queue refresh has not run yet.
+                engine.applyQuieterRouteNow()
+                val after = engine.renderOffline(4410)
+                assertEquals(0, engine.state.value.preampMillibels, "main-thread state is the refresh's job")
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (before.size + j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j: ${after[j]} vs $expected")
+                }
+                engine.refreshOutputRoute()
+                assertEquals(-1800, engine.state.value.preampMillibels)
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
     @Test fun anOverlapsPositionAskedBeforeItsFirstRenderDoesNotRaise() = engine { engine ->
         assertTrue(engine.load(first(), autoPlay = true) {})
         engine.render(1000)

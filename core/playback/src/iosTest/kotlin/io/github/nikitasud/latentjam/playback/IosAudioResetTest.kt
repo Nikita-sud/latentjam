@@ -236,6 +236,11 @@ class IosAudioResetTest {
             assertEquals(-1800, engine.state.value.preampMillibels)
             runBlocking { engine.setPreamp(-1850) }
             assertEquals(-1850, engine.state.value.preampMillibels, "an edit against the shown output applies")
+            // A drag still under way when the output changed names the old output: dropped, never written here.
+            runBlocking { engine.setPreamp(0, routeKey = "speaker") }
+            assertEquals(-1850, engine.state.value.preampMillibels)
+            runBlocking { engine.setPreamp(-1900, routeKey = engine.state.value.outputRouteKey) }
+            assertEquals(-1900, engine.state.value.preampMillibels)
         } finally { engine.stop() }
     }
 

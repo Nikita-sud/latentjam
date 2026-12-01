@@ -31,7 +31,8 @@ internal object EqualizerPreampRoutes {
             EqualizerOutputKind.WIRED -> "wired"
             EqualizerOutputKind.USB -> "usb"
             EqualizerOutputKind.BLUETOOTH -> "bluetooth"
-            EqualizerOutputKind.OTHER -> DEFAULT_KEY
+            // Not [DEFAULT_KEY]: that is "nothing could be read", and an unnamed dock is a device of its own.
+            EqualizerOutputKind.OTHER -> "other"
         }
     }
 
@@ -51,15 +52,16 @@ internal object EqualizerPreampRoutes {
 
     /**
      * The level for [key], and whether it was inherited. A USB DAC or wired headphones met for the
-     * first time start at the lowest level saved for an output of the same kind, when that is an
-     * attenuation: a second dongle on the same sensitive IEMs must not start 18 dB louder, even if
-     * a louder amp was used in between. It can only start quieter than 0 dB, never louder.
+     * first time start at the lowest level saved for any USB DAC or wired headphones, when that is
+     * an attenuation: the same sensitive IEMs on a second dongle, or moved to the phone's own jack,
+     * must not start 18 dB louder, even if a louder amp was used in between. It can only start
+     * quieter than 0 dB, never louder. Bluetooth and other outputs start at their own level or 0 dB.
      */
     fun resolve(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Pair<Int, Boolean> {
         routes[key]?.let { return sanitize(it) to false }
         if (kind != EqualizerOutputKind.USB && kind != EqualizerOutputKind.WIRED) return 0 to false
-        val prefix = kind.name.lowercase()
-        val inherited = routes.entries.filter { it.key == prefix || it.key.startsWith("$prefix:") }
+        val headphones = listOf("usb", "wired")
+        val inherited = routes.entries.filter { entry -> headphones.any { entry.key == it || entry.key.startsWith("$it:") } }
             .minOfOrNull { sanitize(it.value) }?.takeIf { it < 0 }
         return (inherited ?: 0) to (inherited != null)
     }
@@ -165,11 +167,13 @@ internal object EqualizerPreampRoutes {
  * controller calls it under its own confinement (Android: its lock; iOS: the main thread).
  */
 internal class PreampRouteTable(private val load: () -> String?, private val save: (String) -> Unit) {
+    // Written by the owner's thread only; read from any (iOS applies a quieter route from the system's own thread).
+    @kotlin.concurrent.Volatile
     private var routes: Map<String, Int> = EqualizerPreampRoutes.decode(load())
 
     fun reload() { routes = EqualizerPreampRoutes.decode(load()) }
 
-    /** All stored levels, most recently used last. */
+    /** All stored levels, most recently used last. An immutable snapshot: safe to read from any thread. */
     val snapshot: Map<String, Int> get() = routes
 
     /** The level of the route now in use. Records the use, and an inherited level, so both are kept. */
