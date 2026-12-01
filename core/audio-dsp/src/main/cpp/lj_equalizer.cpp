@@ -207,6 +207,8 @@ struct lj_equalizer {
     } kept;
     /* Pre-amp: published apart from the tone and ramped linearly over 20 ms on the render thread. */
     std::atomic<double> preampPublished{1};
+    /* Set by any thread; the render thread takes it at its next block and holds the newest level at once. */
+    std::atomic<bool> settleRequested{false};
     double preamp = 1, preampTarget = 1, preampStep = 0;
     int preampRemaining = 0;
     /* Producer side only: the tone last published, so a pure level edit publishes no new filters. */
@@ -239,13 +241,14 @@ struct lj_equalizer {
             banks[1 - active].configure(mailbox.current(), channels);
             transitionPosition = 0; transitioning = true;
         }
+        if (settleRequested.exchange(false, std::memory_order_acq_rel)) { settlePreamp(); return; }
         const double target = preampPublished.load(std::memory_order_acquire);
         if (target != preampTarget) {
             preampTarget = target; preampRemaining = transitionFrames;
             preampStep = (target - preamp) / transitionFrames;
         }
     }
-    /* Rendering stopped: the newest pre-amp holds at once, for the frames still in the delay line too. */
+    /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too. */
     void settlePreamp() {
         const double target = preampPublished.load(std::memory_order_acquire);
         if (preamp != 0) limiter.scaleDelayed(target / preamp);
@@ -290,13 +293,13 @@ void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t *levels, in
     }
     eq->preampPublished.store(preampGain(preamp), std::memory_order_release);
 }
-void lj_eq_settle_preamp(lj_equalizer *eq) { if (eq) eq->settlePreamp(); }
+void lj_eq_settle_preamp(lj_equalizer *eq) { if (eq) eq->settleRequested.store(true, std::memory_order_release); }
 void lj_eq_reset(lj_equalizer *eq) {
     if (!eq) return;
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
     eq->preamp = eq->preampTarget = eq->preampPublished.load(std::memory_order_acquire);
-    eq->preampStep = 0; eq->preampRemaining = 0;
+    eq->preampStep = 0; eq->preampRemaining = 0; eq->settleRequested.store(false, std::memory_order_relaxed);
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
     eq->ditherState = kInitialDitherSeed;
     eq->draining = false;

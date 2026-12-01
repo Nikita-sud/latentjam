@@ -108,11 +108,12 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             if (detected == currentRoute && nextKey == currentRouteKey) return
             currentRoute = detected
             currentRouteKey = nextKey
-            val before = settings.preamp
             val updated = settings.copy(preamp = store.preamps.enter(detected.kind, nextKey)).sanitized()
             settings = updated
             mutableState.value = updated.asState(currentRoute.kind, currentRoute.name)
-            if (updated.preamp < before) mutableLevelDrops.tryEmit(levelRatio(before, updated.preamp))
+            // Guard against what the buffered audio carries, not the previous route's setting: audio processed
+            // for a device unplugged earlier may already be at the new level, and nothing buffered needs nothing.
+            levelDrop(meter.processedPreamp, updated.preamp)?.let(mutableLevelDrops::tryEmit)
         }
     }
 
@@ -218,21 +219,22 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             }
         }
 
+        /** Headphone DACs. */
         private val USB_TYPES: Set<Int> by lazy {
             buildSet {
                 add(AudioDeviceInfo.TYPE_USB_DEVICE)
-                add(AudioDeviceInfo.TYPE_USB_ACCESSORY)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) add(AudioDeviceInfo.TYPE_USB_HEADSET)
             }
         }
 
+        /** Headphones on a jack. */
         private val WIRED_TYPES: Set<Int> by lazy {
-            setOf(
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_LINE_ANALOG,
-                AudioDeviceInfo.TYPE_LINE_DIGITAL,
-            )
+            setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
+        }
+
+        /** External outputs that are no headphones: their own levels, never inherited from headphones. */
+        private val OTHER_EXTERNAL_TYPES: Set<Int> by lazy {
+            setOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_USB_ACCESSORY)
         }
 
         private fun describe(device: AudioDeviceInfo): DetectedRoute {
@@ -243,6 +245,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
                 AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
                 -> EqualizerOutputKind.SPEAKER
+                // Line outputs, docks and USB accessories (a car head unit) are no headphones: kept apart, so a
+                // first one never inherits a headphone DAC's attenuation.
                 else -> EqualizerOutputKind.OTHER
             }
             // A built-in jack reports the phone's own model as its product name: that is no device name.
@@ -251,6 +255,11 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             }
             return DetectedRoute(kind, name)
         }
+
+        /** The player-volume ratio a route change needs, or null: only buffered audio louder than the new level. */
+        internal fun levelDrop(bufferedMillibels: Int, newMillibels: Int): Float? =
+            if (bufferedMillibels == EqualizerMeter.NOTHING_PROCESSED || newMillibels >= bufferedMillibels) null
+            else levelRatio(bufferedMillibels, newMillibels)
 
         /** Linear gain from one level to another, both in millibels. */
         internal fun levelRatio(fromMillibels: Int, toMillibels: Int): Float =
@@ -277,6 +286,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             }
             val outputs = manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
             val external = outputs.firstOrNull { it.type in WIRED_TYPES } ?: outputs.firstOrNull { it.type in USB_TYPES }
+                ?: outputs.firstOrNull { it.type in OTHER_EXTERNAL_TYPES }
             when {
                 external != null -> describe(external)
                 outputs.isEmpty() -> DetectedRoute(null, null)

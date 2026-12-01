@@ -77,12 +77,17 @@ internal class EqualizerAudioProcessor(
         ended = false
     }
 
-    override fun onReset() { equalizer?.close(); equalizer = null; fadePending = false; ended = false }
+    override fun onReset() {
+        equalizer?.close(); equalizer = null; fadePending = false; ended = false
+        meter?.processedPreamp = EqualizerMeter.NOTHING_PROCESSED
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val dsp = checkNotNull(equalizer)
-        dsp.update(readSettings())
+        val settings = readSettings()
+        dsp.update(settings)
+        meter?.processedPreamp = settings.preamp
         val isFloat = outputEncoding == C.ENCODING_PCM_FLOAT
         val output = replaceOutputBuffer(if (isFloat) inputBuffer.remaining() * 2 else inputBuffer.remaining())
         if (isFloat) dsp.processPcm16ToFloat(inputBuffer, output) else dsp.processPcm16(inputBuffer, output)

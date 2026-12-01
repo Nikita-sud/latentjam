@@ -648,7 +648,7 @@
     <string name="settings_crossfade">なめらかな曲間</string>
     <string name="settings_crossfade_subtitle">曲の終わりと次の曲の始まりを重ねます</string>
     <string name="settings_sound">サウンド</string>
-    <string name="settings_sound_subtitle">イコライザーとトランジション</string>
+    <string name="settings_sound_subtitle">イコライザー、出力レベル、トランジション</string>
     <string name="settings_adaptive_crossfade">スマートクロスフェード</string>
     <string name="settings_adaptive_crossfade_subtitle">似た曲の間は長く、音の傾向が変わると短くします</string>
     <string name="settings_crossfade_value">%1$d 秒</string>

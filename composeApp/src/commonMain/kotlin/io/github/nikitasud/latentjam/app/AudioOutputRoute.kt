@@ -36,6 +36,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.output_bluetooth
 import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
 import io.github.nikitasud.latentjam.app.generated.resources.output_usb_audio
+import io.github.nikitasud.latentjam.playback.EqualizerOutputKind
 import org.jetbrains.compose.resources.stringResource
 
 /** Where the sound is going right now. */
@@ -131,4 +132,13 @@ internal fun AudioOutputStatus(
             )
         }
     }
+}
+
+/** The level's route kind as a label kind; null for a route the label cannot name. */
+internal fun EqualizerOutputKind.toAudioOutputKind(): AudioOutputKind? = when (this) {
+    EqualizerOutputKind.SPEAKER -> AudioOutputKind.SPEAKER
+    EqualizerOutputKind.WIRED -> AudioOutputKind.WIRED
+    EqualizerOutputKind.USB -> AudioOutputKind.USB
+    EqualizerOutputKind.BLUETOOTH -> AudioOutputKind.BLUETOOTH
+    EqualizerOutputKind.OTHER -> null
 }

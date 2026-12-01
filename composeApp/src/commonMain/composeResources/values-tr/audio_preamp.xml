@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">Çıkış seviyesi</string>
-    <string name="equalizer_preamp_subtitle">LatentJam'in çaldığı her şeyi, ekolayzer kapalıyken de kısar. Her çıkış için hatırlanır; yeni bir USB veya kablolu çıkış öncekinin seviyesiyle başlar.</string>
-    <string name="equalizer_preamp_route">%1$s için kaydedildi</string>
+    <string name="equalizer_preamp_subtitle">LatentJam'in çaldığını, ekolayzer kapalıyken de kısar: hassas IEM'ler için bir ön yükseltici. Her çıkış için hatırlanır. İlk kez takılan bir USB DAC veya kulaklık, öncekinin seviyesi daha düşükse onunla başlar.</string>
+    <string name="equalizer_preamp_route">Çıkış: %1$s</string>
     <string name="equalizer_preamp_quieter">Çıkış seviyesini 0,5 dB azalt</string>
     <string name="equalizer_preamp_louder">Çıkış seviyesini 0,5 dB artır</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB ses</string>
+    <string name="equalizer_preamp_not_applied">Apple Music arşivinden çalınan şarkılara uygulanmaz.</string>
 </resources>

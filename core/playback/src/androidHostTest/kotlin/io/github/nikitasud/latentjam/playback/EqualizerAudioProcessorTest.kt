@@ -76,6 +76,24 @@ internal class EqualizerAudioProcessorTest {
         assertTrue(read(processor.output).drop(4000).maxOf(::abs) < 2700)
     }
 
+    @Test fun theMeterKnowsTheLevelOfTheNewestProcessedAudioUntilRelease() {
+        val meter = EqualizerMeter()
+        var preamp = -600
+        val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.processedPreamp)
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(100) { 1000 }))
+        assertEquals(-600, meter.processedPreamp)
+        preamp = -1800
+        processor.flush(StreamMetadata.DEFAULT)
+        assertEquals(-600, meter.processedPreamp, "a flush between tracks keeps the output buffer, and its level")
+        processor.queueInput(buffer(List(100) { 1000 }))
+        assertEquals(-1800, meter.processedPreamp)
+        processor.reset()
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.processedPreamp)
+    }
+
     @Test fun formatChangeResetsChannelHistoriesAndHandlesMono() {
         val processor = EqualizerAudioProcessor { SoftwareEqualizerSettings().withPreset(1) }
         processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))

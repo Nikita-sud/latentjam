@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">출력 레벨</string>
-    <string name="equalizer_preamp_subtitle">LatentJam에서 재생하는 모든 소리를 낮춥니다. 이퀄라이저가 꺼져 있어도 적용됩니다. 출력마다 기억되며, 새 USB 또는 유선 출력은 이전 출력의 레벨로 시작합니다.</string>
-    <string name="equalizer_preamp_route">%1$s에 저장됨</string>
+    <string name="equalizer_preamp_subtitle">LatentJam에서 재생하는 소리를 낮춥니다. 이퀄라이저가 꺼져 있어도 적용되는 민감한 IEM용 프리앰프입니다. 출력마다 기억됩니다. 처음 연결한 USB DAC나 헤드폰은 이전 출력의 레벨이 더 낮았다면 그 레벨로 시작합니다.</string>
+    <string name="equalizer_preamp_route">출력: %1$s</string>
     <string name="equalizer_preamp_quieter">출력 레벨 0.5 dB 낮추기</string>
     <string name="equalizer_preamp_louder">출력 레벨 0.5 dB 높이기</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB 오디오</string>
+    <string name="equalizer_preamp_not_applied">Apple Music 보관함의 노래에는 적용되지 않습니다.</string>
 </resources>

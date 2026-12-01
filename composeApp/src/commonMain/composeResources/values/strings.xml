@@ -747,7 +747,7 @@
     <string name="settings_crossfade">Smooth transitions</string>
     <string name="settings_crossfade_subtitle">The end of a track overlaps the start of the next</string>
     <string name="settings_sound">Sound</string>
-    <string name="settings_sound_subtitle">Equalizer and transitions</string>
+    <string name="settings_sound_subtitle">Equalizer, output level and transitions</string>
     <string name="settings_adaptive_crossfade">Smart crossfade</string>
     <string name="settings_adaptive_crossfade_subtitle">Longer for similar tracks, shorter when the sound changes</string>
     <string name="settings_crossfade_value">%1$d s</string>

@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">Nível de saída</string>
-    <string name="equalizer_preamp_subtitle">Abaixa tudo o que o LatentJam toca, mesmo com o equalizador desligado. Salvo para cada saída; uma nova saída USB ou com fio começa no nível da anterior.</string>
-    <string name="equalizer_preamp_route">Salvo para %1$s</string>
+    <string name="equalizer_preamp_subtitle">Abaixa o que o LatentJam toca, mesmo com o equalizador desligado: um pré-amplificador para IEMs sensíveis. Salvo para cada saída. Um DAC USB ou fones conectados pela primeira vez começam no nível dos anteriores, se era mais baixo.</string>
+    <string name="equalizer_preamp_route">Saída: %1$s</string>
     <string name="equalizer_preamp_quieter">Abaixar o nível de saída em 0,5 dB</string>
     <string name="equalizer_preamp_louder">Aumentar o nível de saída em 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Áudio USB</string>
+    <string name="equalizer_preamp_not_applied">Não se aplica às músicas da biblioteca do Apple Music.</string>
 </resources>

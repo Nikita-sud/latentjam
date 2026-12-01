@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">输出电平</string>
-    <string name="equalizer_preamp_subtitle">降低 LatentJam 播放的所有声音，均衡器关闭时同样生效。按输出设备分别记住；新的 USB 或有线输出从上一个输出的电平开始。</string>
-    <string name="equalizer_preamp_route">已为 %1$s 保存</string>
+    <string name="equalizer_preamp_subtitle">降低 LatentJam 播放的音量，均衡器关闭时同样生效：适合高灵敏度入耳式耳机的前级。按输出设备分别记住。首次连接的 USB 解码器或耳机，如果上一个设备的电平更低，则从该电平开始。</string>
+    <string name="equalizer_preamp_route">输出：%1$s</string>
     <string name="equalizer_preamp_quieter">将输出电平降低 0.5 dB</string>
     <string name="equalizer_preamp_louder">将输出电平提高 0.5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB 音频</string>
+    <string name="equalizer_preamp_not_applied">不适用于 Apple Music 资料库中的歌曲。</string>
 </resources>

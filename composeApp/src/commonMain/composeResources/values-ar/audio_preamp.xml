@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">مستوى الخرج</string>
-    <string name="equalizer_preamp_subtitle">يخفض كل ما يشغّله LatentJam، حتى عند إيقاف المعادل. يُحفظ لكل مخرج؛ ويبدأ أي مخرج USB أو سلكي جديد بمستوى المخرج السابق.</string>
-    <string name="equalizer_preamp_route">محفوظ لـ %1$s</string>
+    <string name="equalizer_preamp_subtitle">يخفض ما يشغّله LatentJam، حتى عند إيقاف المعادل: مضخّم أولي لسماعات IEM الحساسة. يُحفظ لكل مخرج. ويبدأ محوّل USB DAC أو سماعة تُوصَل لأول مرة بمستوى السابق إن كان أخفض.</string>
+    <string name="equalizer_preamp_route">المخرج: %1$s</string>
     <string name="equalizer_preamp_quieter">خفض مستوى الخرج بمقدار 0.5 ديسيبل</string>
     <string name="equalizer_preamp_louder">رفع مستوى الخرج بمقدار 0.5 ديسيبل</string>
     <string name="equalizer_preamp_value">%1$s ديسيبل</string>
     <string name="output_usb_audio">صوت USB</string>
+    <string name="equalizer_preamp_not_applied">لا يُطبَّق على الأغاني من مكتبة Apple Music.</string>
 </resources>

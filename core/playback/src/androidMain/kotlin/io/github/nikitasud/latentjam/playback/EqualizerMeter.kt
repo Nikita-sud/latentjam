@@ -13,6 +13,12 @@ internal class EqualizerMeter {
     @Volatile private var lastReport = Long.MIN_VALUE
     private var lastPeak = Long.MIN_VALUE
 
+    /**
+     * The output level the newest processed buffer was rendered at, in millibels, or [NOTHING_PROCESSED]
+     * before any (and after the player released its output): what the audio already buffered for the output carries.
+     */
+    @Volatile var processedPreamp: Int = NOTHING_PROCESSED
+
     fun report(rate: Int, minimumGain: Float, now: Long = System.nanoTime()) {
         sampleRate = rate
         val gain = minimumGain.coerceIn(0.000001f, 1f)
@@ -30,6 +36,7 @@ internal class EqualizerMeter {
     }
 
     companion object {
+        const val NOTHING_PROCESSED = Int.MIN_VALUE
         private const val HOLD_NANOS = 400_000_000L
         private const val STALE_NANOS = 500_000_000L
     }

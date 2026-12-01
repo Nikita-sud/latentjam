@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">आउटपुट लेवल</string>
-    <string name="equalizer_preamp_subtitle">LatentJam जो कुछ भी बजाता है उसे धीमा करता है, इक्वलाइज़र बंद होने पर भी। हर आउटपुट के लिए याद रखा जाता है; नया USB या वायर्ड आउटपुट पिछले वाले के लेवल से शुरू होता है।</string>
-    <string name="equalizer_preamp_route">%1$s के लिए सहेजा गया</string>
+    <string name="equalizer_preamp_subtitle">LatentJam जो बजाता है उसे धीमा करता है, इक्वलाइज़र बंद होने पर भी: संवेदनशील IEM के लिए प्रीएम्प। हर आउटपुट के लिए याद रखा जाता है। पहली बार लगाया गया USB DAC या हेडफ़ोन पिछले वाले के लेवल से शुरू होता है, अगर वह कम था।</string>
+    <string name="equalizer_preamp_route">आउटपुट: %1$s</string>
     <string name="equalizer_preamp_quieter">आउटपुट लेवल 0.5 dB घटाएँ</string>
     <string name="equalizer_preamp_louder">आउटपुट लेवल 0.5 dB बढ़ाएँ</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB ऑडियो</string>
+    <string name="equalizer_preamp_not_applied">Apple Music लाइब्रेरी के गानों पर लागू नहीं होता।</string>
 </resources>

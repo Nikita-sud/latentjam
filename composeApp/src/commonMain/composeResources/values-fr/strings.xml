@@ -683,7 +683,7 @@
     <string name="settings_crossfade">Transitions douces</string>
     <string name="settings_crossfade_subtitle">La fin d’un titre se superpose au début du suivant</string>
     <string name="settings_sound">Son</string>
-    <string name="settings_sound_subtitle">Égaliseur et transitions</string>
+    <string name="settings_sound_subtitle">Égaliseur, niveau de sortie et transitions</string>
     <string name="settings_adaptive_crossfade">Transition intelligente</string>
     <string name="settings_adaptive_crossfade_subtitle">Plus longue entre titres similaires, plus courte si le son change</string>
     <string name="settings_crossfade_value">%1$d s</string>

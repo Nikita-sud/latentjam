@@ -226,13 +226,16 @@ class IosAudioResetTest {
             route = otherDac
             engine.refreshOutputRoute()
             assertEquals(-1800, engine.state.value.preampMillibels, "a new dongle starts as quiet as the last")
-            // Unplugged while suspended: an edit belongs to the output in use now, not the stale one.
+            // Changed while suspended: an edit made against the stale output's level is dropped, never written to
+            // the output in use (the speaker's 0 dB edit must not land on a −18 dB DAC), and the real level shows.
             route = speaker
-            runBlocking { engine.setPreamp(-300) }
-            assertEquals(EqualizerOutputKind.SPEAKER, engine.state.value.outputRouteKind)
-            route = otherDac
             engine.refreshOutputRoute()
+            route = usb
+            runBlocking { engine.setPreamp(-50) }
+            assertEquals(EqualizerOutputKind.USB, engine.state.value.outputRouteKind)
             assertEquals(-1800, engine.state.value.preampMillibels)
+            runBlocking { engine.setPreamp(-1850) }
+            assertEquals(-1850, engine.state.value.preampMillibels, "an edit against the shown output applies")
         } finally { engine.stop() }
     }
 

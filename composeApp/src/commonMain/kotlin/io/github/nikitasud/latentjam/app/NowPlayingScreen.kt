@@ -509,9 +509,16 @@ fun NowPlayingScreen(
                                 )
                             }
                             // Where the sound is going, before the first note says so.
-                            val outputRoute = rememberAudioOutputRoute()
+                            val systemRoute = rememberAudioOutputRoute()
                             val outputChooser = rememberAudioOutputChooser()
                             val equalizerState by AppGraph.equalizer.state.collectAsState()
+                            // Where the platform route says only "other" (Android before 13 names a USB DAC so), the
+                            // level's own route detection knows the device: one name for the label and its level.
+                            val outputRoute = systemRoute?.let { route ->
+                                if (route.kind != AudioOutputKind.OTHER) route
+                                else equalizerState.outputRouteKind?.toAudioOutputKind()
+                                    ?.let { AudioOutputRoute(it, equalizerState.outputRouteName) } ?: route
+                            }
                             // The route takes what the actions leave (they are measured first), so a long
                             // device name ellipsizes instead of squeezing the lock player's LatentJam button.
                             Box(modifier = Modifier.weight(1f)) {

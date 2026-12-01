@@ -52,6 +52,7 @@ import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
@@ -1981,6 +1982,12 @@ internal class IosPlaybackController(
             null,
             NSOperationQueue.mainQueue,
         ) { note -> onAudioRouteChange(note) }
+        // Suspended, the app hears no route change: the Sound page must show the output in use when it comes back.
+        center.addObserverForName(
+            UIApplicationWillEnterForegroundNotification,
+            null,
+            NSOperationQueue.mainQueue,
+        ) { _ -> audioEngine.refreshOutputRoute() }
         center.addObserverForName(
             AVAudioSessionMediaServicesWereResetNotification,
             null,
@@ -2176,15 +2183,15 @@ internal class IosPlaybackController(
     }
 
     private fun onAudioRouteChange(note: NSNotification?) {
+        // The new output's level at once, in this main-queue delivery: the engine keeps rendering through a route
+        // change with an unchanged format, and every later hop would play the new device at the old level.
+        audioEngine.refreshOutputRoute()
         val reason = (note?.userInfo?.get(AVAudioSessionRouteChangeReasonKey) as? NSNumber)?.longValue
             ?: return
         // Only "the thing I was playing to just vanished" — unplugging headphones
         // or pulling an AirPod. Everything else (new device, category change) is
         // none of our business and would pause on innocuous route reshuffles.
         val oldDeviceGone = reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable.toLong()
-        // The new output's level at once, in this main-queue delivery: the engine keeps rendering through a route
-        // change with an unchanged format, and every later hop would play the new device at the old level.
-        audioEngine.refreshOutputRoute()
         if (!oldDeviceGone) {
             // The music moves to the new route (a device that joined): it is where it sounds from now on. Not noted
             // for a device that went away, so that [recoverFileOutput] still sees what was lost.

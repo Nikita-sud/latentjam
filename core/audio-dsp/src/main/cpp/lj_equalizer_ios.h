@@ -15,8 +15,8 @@ void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *level
  * (not finite, not positive, above 4) is taken as 1. */
 void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain);
 void lj_eq_ios_reset(AVAudioUnit *unit);
-/* Stopped or paused graph only: the newest pre-amp holds at once (see lj_eq_settle_preamp), so a stream resumed
- * after the output changed does not start at the old output's level. */
+/* Any thread: from the next rendered block the newest pre-amp holds at once (see lj_eq_settle_preamp), so a
+ * quieter output never hears the old output's level, whether the graph is playing or resumes later. */
 void lj_eq_ios_settle_preamp(AVAudioUnit *unit);
 /* Reset for a stream resumed mid-track: its first 5 ms rise from silence (see lj_eq_fade_in). */
 void lj_eq_ios_restart(AVAudioUnit *unit);

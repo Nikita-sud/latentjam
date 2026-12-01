@@ -153,6 +153,14 @@ internal class SessionTransportFadesTest {
     }
 
     @Test
+    fun theGuardFollowsWhatIsBufferedNotThePreviousRoute() {
+        assertEquals(null, AndroidEqualizerController.levelDrop(EqualizerMeter.NOTHING_PROCESSED, -1800), "nothing buffered")
+        assertEquals(null, AndroidEqualizerController.levelDrop(-1800, -1800), "replugged while paused: buffer is already quiet")
+        assertEquals(null, AndroidEqualizerController.levelDrop(-1800, 0), "a louder output needs no guard")
+        assertEquals(AndroidEqualizerController.levelRatio(0, -1800), AndroidEqualizerController.levelDrop(0, -1800))
+    }
+
+    @Test
     fun aQuieterOutputLowersTheBufferedAudioAtOnceAndOnlyCountsPlayedTime() = runTest {
         val rig = Rig(this)
         val ratio = AndroidEqualizerController.levelRatio(0, -1800)

@@ -36,7 +36,6 @@ import platform.AVFAudio.AVAudioSessionPortBuiltInReceiver
 import platform.AVFAudio.AVAudioSessionPortBuiltInSpeaker
 import platform.AVFAudio.AVAudioSessionPortDescription
 import platform.AVFAudio.AVAudioSessionPortHeadphones
-import platform.AVFAudio.AVAudioSessionPortLineOut
 import platform.AVFAudio.AVAudioSessionPortUSBAudio
 import platform.AVFAudio.currentRoute
 import platform.Foundation.NSFileManager
@@ -885,8 +884,11 @@ internal class IosAudioEngine(
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
     override suspend fun setPreamp(levelMillibels: Int) {
         withContext(Dispatchers.Main.immediate) {
-            // The route may have changed while the app was suspended: the level belongs to the output now in use.
+            // The route may have changed while the app was suspended. The value was chosen against the level shown
+            // for the old output: never write it to another device (it could be far louder); show the real level.
+            val key = currentRouteKey
             refreshOutputRoute()
+            if (currentRouteKey != key) return@withContext
             val clamped = preamps.set(currentRouteKey, levelMillibels)
             val updated = settings.copy(preamp = clamped).sanitized()
             if (updated != settings || mutableState.value.preampMillibels != clamped) {
@@ -906,11 +908,12 @@ internal class IosAudioEngine(
         currentRoute = detected
         currentRouteKey = nextKey
         val updated = settings.copy(preamp = preamps.enter(detected.kind, nextKey)).sanitized()
-        val changed = updated.preamp != settings.preamp
+        val quieter = updated.preamp < settings.preamp
         settings = updated
         applySettings()
-        // Paused, the limiter still holds frames rendered at the old level, and resuming would ramp from it.
-        if (changed && !engine.running) lj_eq_ios_settle_preamp(equalizer)
+        // A quieter output takes its level at once, not over a ramp from the old one: the next rendered block,
+        // now or on resume, frames already in the limiter included. A louder one ramps up as an edit does.
+        if (quieter) lj_eq_ios_settle_preamp(equalizer)
         publishEqualizerState()
     }
 
@@ -1036,15 +1039,17 @@ internal class IosAudioEngine(
                 AVAudioSessionPortBluetoothHFP,
                 -> EqualizerOutputKind.BLUETOOTH
                 AVAudioSessionPortUSBAudio -> EqualizerOutputKind.USB
-                AVAudioSessionPortHeadphones,
-                AVAudioSessionPortLineOut,
-                -> EqualizerOutputKind.WIRED
+                // A line output is no headphones: its own level, never inherited from a headphone DAC.
+                AVAudioSessionPortHeadphones -> EqualizerOutputKind.WIRED
                 AVAudioSessionPortBuiltInSpeaker,
                 AVAudioSessionPortBuiltInReceiver,
                 -> EqualizerOutputKind.SPEAKER
                 else -> EqualizerOutputKind.OTHER
             }
-            val name = port.portName.takeIf { kind != EqualizerOutputKind.SPEAKER && it.isNotBlank() }
+            // The headphone jack's name is the system's translated "Headphones", not a device's: keyed by kind alone.
+            val name = port.portName.takeIf {
+                kind != EqualizerOutputKind.SPEAKER && port.portType != AVAudioSessionPortHeadphones && it.isNotBlank()
+            }
             return DetectedRoute(kind, name)
         }
     }

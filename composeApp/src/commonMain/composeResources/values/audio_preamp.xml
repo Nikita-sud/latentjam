@@ -1,9 +1,10 @@
 <resources>
     <string name="equalizer_preamp">Output level</string>
-    <string name="equalizer_preamp_subtitle">Lowers everything LatentJam plays, also with the equalizer off. Remembered for each output; a new USB or wired output starts at the level of the previous one.</string>
-    <string name="equalizer_preamp_route">Saved for %1$s</string>
+    <string name="equalizer_preamp_subtitle">Lowers what LatentJam plays, also with the equalizer off: a preamp for sensitive IEMs. Remembered for each output. A USB DAC or headphones plugged in for the first time start at the previous one's level when it was lower.</string>
+    <string name="equalizer_preamp_route">Output: %1$s</string>
     <string name="equalizer_preamp_quieter">Lower output level by 0.5 dB</string>
     <string name="equalizer_preamp_louder">Raise output level by 0.5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB audio</string>
+    <string name="equalizer_preamp_not_applied">Not applied to songs played from the Apple Music library.</string>
 </resources>

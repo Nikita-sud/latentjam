@@ -93,7 +93,9 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                 }
             }
         }
-        if (state.available && state.preampSupported) {
+        // Shown even where this track bypasses the app's audio (iOS Music library): the level stays settable for
+        // the tracks it does apply to, and the card says it is not applied now.
+        if (state.preampSupported) {
             item {
                 ToneCard {
                     PreampControlSection(equalizer = equalizer)
@@ -258,7 +260,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
 @Composable
 internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modifier = Modifier) {
     val state by equalizer.state.collectAsState()
-    if (!state.available || !state.preampSupported) return
+    if (!state.preampSupported) return
     val scope = rememberCoroutineScope()
     val preampLabel = stringResource(Res.string.equalizer_preamp)
     val routeName = equalizerOutputLabel(state)
@@ -286,6 +288,13 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
             Text(
                 text = stringResource(Res.string.equalizer_preamp_route, routeName),
                 style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (!state.available) {
+            Text(
+                text = stringResource(Res.string.equalizer_preamp_not_applied),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
             )
         }
         Text(
