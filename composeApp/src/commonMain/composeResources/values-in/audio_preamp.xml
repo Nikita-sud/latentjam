@@ -1,11 +1,11 @@
 <resources>
     <string name="equalizer_preamp">Level keluaran</string>
-    <string name="equalizer_preamp_subtitle">Menurunkan yang diputar LatentJam, juga saat equalizer mati: preamp untuk IEM yang sensitif. Diingat untuk setiap keluaran. DAC USB atau headphone kabel yang pertama kali dicolokkan mulai dari level terendah yang disimpan untuk keluaran semacam itu; Bluetooth dari levelnya sendiri.</string>
+    <string name="equalizer_preamp_subtitle">Menurunkan yang diputar LatentJam, juga saat equalizer mati: preamp untuk IEM yang sensitif. Disimpan untuk setiap keluaran. DAC USB atau headphone kabel tanpa level sendiri mulai dari level terendah yang disimpan untuk keluaran semacam itu; Bluetooth dan keluaran lain dari 0 dB.</string>
     <string name="equalizer_preamp_route">Keluaran: %1$s</string>
     <string name="equalizer_preamp_quieter">Turunkan level keluaran 0,5 dB</string>
     <string name="equalizer_preamp_louder">Naikkan level keluaran 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_preamp_not_applied">Tidak berlaku untuk lagu dari pustaka Apple Music.</string>
+    <string name="equalizer_preamp_not_applied">Tidak berlaku untuk lagu dari Pustaka musik: diputar dengan level penuh.</string>
     <string name="equalizer_preamp_off_short">level tidak diterapkan</string>
 </resources>

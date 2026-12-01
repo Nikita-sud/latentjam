@@ -129,8 +129,14 @@ internal fun AudioOutputStatus(
             modifier = Modifier.weight(1f, fill = false).widthIn(max = 150.dp),
         )
         if (level != null) {
+            // Its own text, so in a right-to-left row the dot stays between the name and a left-to-right "−18 dB".
             Text(
-                text = "· $level",
+                text = "·",
+                style = MaterialTheme.typography.labelMedium.metadata(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = level,
                 style = MaterialTheme.typography.labelMedium.metadata(),
                 color = if (levelNotApplied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

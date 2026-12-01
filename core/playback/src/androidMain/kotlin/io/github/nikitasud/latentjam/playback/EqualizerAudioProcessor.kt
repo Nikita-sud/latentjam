@@ -41,6 +41,8 @@ internal class EqualizerAudioProcessor(
     /** Set by the sink when the renderer repositions; the next stream then starts with a fade. */
     private val restart: AtomicBoolean = AtomicBoolean(false),
     private val outputEncoding: Int = C.ENCODING_PCM_16BIT,
+    /** Read at each configuration: false turns a float [outputEncoding] into 16-bit (see [AndroidFloatOutput]). */
+    private val floatAllowed: () -> Boolean = { true },
     private val readSettings: () -> SoftwareEqualizerSettings,
 ) : BaseAudioProcessor() {
     private var equalizer: NativeEqualizer? = null
@@ -64,7 +66,8 @@ internal class EqualizerAudioProcessor(
         ) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-        return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, outputEncoding)
+        val encoding = if (outputEncoding == C.ENCODING_PCM_FLOAT && !floatAllowed()) C.ENCODING_PCM_16BIT else outputEncoding
+        return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, encoding)
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
@@ -79,7 +82,7 @@ internal class EqualizerAudioProcessor(
 
     override fun onReset() {
         equalizer?.close(); equalizer = null; fadePending = false; ended = false
-        meter?.processedPreamp = EqualizerMeter.NOTHING_PROCESSED
+        meter?.forgetProcessed()
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -87,8 +90,8 @@ internal class EqualizerAudioProcessor(
         val dsp = checkNotNull(equalizer)
         val settings = readSettings()
         dsp.update(settings)
-        meter?.processedPreamp = settings.preamp
-        val isFloat = outputEncoding == C.ENCODING_PCM_FLOAT
+        meter?.recordProcessed(settings.preamp)
+        val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val output = replaceOutputBuffer(if (isFloat) inputBuffer.remaining() * 2 else inputBuffer.remaining())
         if (isFloat) dsp.processPcm16ToFloat(inputBuffer, output) else dsp.processPcm16(inputBuffer, output)
         fadePending = false
@@ -102,7 +105,7 @@ internal class EqualizerAudioProcessor(
         val pending = dsp.pendingFrames
         ended = true
         if (pending == 0) return
-        val isFloat = outputEncoding == C.ENCODING_PCM_FLOAT
+        val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val sampleBytes = if (isFloat) 4 else 2
         val previous = output
         val prefix = ByteArray(previous.remaining()).also { previous.get(it) }
@@ -150,12 +153,14 @@ internal open class EqualizerRenderersFactory(
     }
 
     protected open fun buildAudioProcessors(context: Context, restart: AtomicBoolean): Array<AudioProcessor> {
+        AndroidFloatOutput.load(context)
         val controller = AndroidEqualizerController.get(context)
         return arrayOf(
             EqualizerAudioProcessor(
                 meter = controller.meter,
                 restart = restart,
                 outputEncoding = C.ENCODING_PCM_FLOAT,
+                floatAllowed = { AndroidFloatOutput.allowed },
             ) { controller.settings },
         )
     }
@@ -383,6 +388,8 @@ internal class PcmOnlyAudioSink(
             throw failure
         } catch (failure: AudioSink.InitializationException) {
             if (streams != null) crossfade.onSinkError()
+            // Possibly a device that refuses float tracks: 16-bit from now on; the service restarts in place.
+            if (streams != null) AndroidFloatOutput.onTrackFailed()
             throw failure
         }
     }

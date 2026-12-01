@@ -149,17 +149,31 @@ int main() {
         require(worst < 1e-7, midRamp ? "a settle mid-ramp holds the new level exactly" : "a settle with the tone on holds the new level exactly");
         lj_eq_destroy(moved); lj_eq_destroy(always);
     }
-    // Louder is slow: from -18 dB back to 0 dB takes half a second, so a mis-tap does not jump into the ears.
+    // Louder is slow and even in dB: from -18 dB back to 0 dB over a second, 1.8 dB per 100 ms, so a mis-tap does
+    // not reach most of its loudness at once.
     {
         auto *core = lj_eq_create(48000, 1);
         lj_eq_set_settings(core, 0, levels, 0, -1800); lj_eq_reset(core);
-        const int latency = lj_eq_latency_frames(core), frames = latency + 30000;
+        const int latency = lj_eq_latency_frames(core), frames = latency + 50000;
         std::vector<float> ones(frames, 0.5f);
         lj_eq_set_settings(core, 0, levels, 0, 0);
         lj_eq_process_f32(core, ones.data(), frames);
-        require(ones[latency + 4800] < 0.5f * 0.35f, "100 ms into a rise the level is still well down");
-        require(ones[latency + 12000] > ones[latency + 4800], "and climbing");
-        require(ones[latency + 24000] == 0.5f && ones[frames - 1] == 0.5f, "after half a second it is exactly unity again");
+        auto db = [&](int frame) { return 20 * std::log10(ones[latency + frame] / 0.5); };
+        require(std::abs(db(4800) - (-16.2)) < 0.05, "100 ms into a rise: 1.8 dB up");
+        require(std::abs(db(24000) - (-9.0)) < 0.05, "half way in time is half way in dB");
+        require(ones[latency + 48000] == 0.5f && ones[frames - 1] == 0.5f, "after a second it is exactly unity again");
+        lj_eq_destroy(core);
+    }
+    // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
+    {
+        auto *core = lj_eq_create(48000, 1);
+        lj_eq_set_settings(core, 0, levels, 0, -1800); lj_eq_reset(core);
+        const int latency = lj_eq_latency_frames(core);
+        std::vector<float> block(latency + 4800, 0.5f);
+        lj_eq_set_settings(core, 0, levels, 0, 0);
+        lj_eq_settle_preamp(core);
+        lj_eq_process_f32(core, block.data(), int(block.size()));
+        require(block.back() < 0.5f * 0.2f, "100 ms after a louder settle request the level is still low");
         lj_eq_destroy(core);
     }
     // Settled while stopped: the frames already in the limiter's delay line leave at the new level too.

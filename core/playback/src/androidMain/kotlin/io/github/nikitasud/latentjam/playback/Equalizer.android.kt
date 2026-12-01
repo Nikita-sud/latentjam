@@ -48,7 +48,10 @@ internal class AndroidEqualizerController private constructor(context: Context) 
     private val mediaRouter = context.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
     private val store = AndroidEqualizerSettingsStore(preferences) { migrateNativeCurve(context) }
     private val lock = Any()
-    private var currentRoute: DetectedRoute = detectOutputRoute(audioManager, mediaRouter)
+    /** The output device this process saw connect last: Android 11 and 12 route media to it first. */
+    @Volatile private var lastAddedOutputId: Int? = null
+
+    private var currentRoute: DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)
     private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     @Volatile internal var settings: SoftwareEqualizerSettings = store.restore(currentRoute.kind, currentRouteKey)
         private set
@@ -86,7 +89,10 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             }
             audioManager?.registerAudioDeviceCallback(
                 object : AudioDeviceCallback() {
-                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refresh()
+                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                        addedDevices?.lastOrNull { it.isSink }?.let { lastAddedOutputId = it.id }
+                        refresh()
+                    }
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
                 },
                 handler,
@@ -101,11 +107,11 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         }
     }
 
-    internal fun refreshOutputRoute(detected: DetectedRoute = detectOutputRoute(audioManager, mediaRouter)) {
+    internal fun refreshOutputRoute(detected: DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)) {
         synchronized(lock) {
             // What the buffered audio carries, read BEFORE the new level is published: the audio thread may pick the
             // new level up at once, and a later read would see it and skip the guard the buffer still needs.
-            val buffered = meter.processedPreamp
+            val buffered = meter.bufferedPreamp()
             val switch = switchRoute(currentRouteKey, detected, buffered, store.preamps::enter)
             if (switch == null) {
                 // Same device; its name's spelling may still have changed.
@@ -215,7 +221,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         }
 
         /** One output as the system lists it: its type constant and product name. */
-        internal data class OutputDevice(val type: Int, val productName: String?)
+        internal data class OutputDevice(val type: Int, val productName: String?, val id: Int = 0)
 
         // Plain constants (a type a device's Android does not know never appears), so the choice is host-testable.
         private val BLUETOOTH_TYPES: Set<Int> = setOf(
@@ -268,6 +274,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             bluetoothRouteSelected: Boolean,
             outputs: List<OutputDevice>?,
             model: String?,
+            /** Android 11–12: the removable output connected last wins, as the system routes media there first. */
+            lastConnectedId: Int? = null,
         ): DetectedRoute {
             mediaDevice?.let { device ->
                 val route = describe(device, model)
@@ -280,7 +288,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 return DetectedRoute(EqualizerOutputKind.BLUETOOTH, bluetoothRouteName?.trim()?.takeIf { it.isNotEmpty() })
             }
             if (outputs == null) return DetectedRoute(null, null)
-            val external = WIRED_MEDIA_ORDER.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } }
+            val external = outputs.firstOrNull { it.id == lastConnectedId && it.type in WIRED_MEDIA_ORDER }
+                ?: WIRED_MEDIA_ORDER.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } }
             return when {
                 external != null -> describe(external, model)
                 outputs.isEmpty() -> DetectedRoute(null, null)
@@ -318,10 +327,10 @@ internal class AndroidEqualizerController private constructor(context: Context) 
 
         private val ROUTE_RECHECK_MS = longArrayOf(300L, 1000L)
 
-        private fun AudioDeviceInfo.asOutput() = OutputDevice(type, productName?.toString())
+        private fun AudioDeviceInfo.asOutput() = OutputDevice(type, productName?.toString(), id)
 
         /** Each system call fails on its own: one OEM exception must not stop the level following the output. */
-        private fun detectOutputRoute(manager: AudioManager?, router: MediaRouter?): DetectedRoute {
+        private fun detectOutputRoute(manager: AudioManager?, router: MediaRouter?, lastAddedId: Int? = null): DetectedRoute {
             val mediaDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 runCatching { manager?.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES)?.firstOrNull()?.asOutput() }.getOrNull()
             } else {
@@ -337,6 +346,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 bluetoothRouteSelected = selected?.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH,
                 outputs = outputs,
                 model = Build.MODEL,
+                lastConnectedId = lastAddedId.takeIf { Build.VERSION.SDK_INT in Build.VERSION_CODES.R..Build.VERSION_CODES.S_V2 },
             )
         }
     }

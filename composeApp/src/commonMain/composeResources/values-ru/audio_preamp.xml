@@ -1,11 +1,11 @@
 <resources>
     <string name="equalizer_preamp">Уровень выхода</string>
-    <string name="equalizer_preamp_subtitle">Снижает громкость того, что играет LatentJam, даже при выключенном эквалайзере: предусилитель для чувствительных IEM. Запоминается для каждого выхода. USB-ЦАП или проводные наушники, подключённые впервые, начинают с самого низкого уровня, сохранённого для таких выходов; Bluetooth — со своего.</string>
+    <string name="equalizer_preamp_subtitle">Снижает громкость того, что играет LatentJam, даже при выключенном эквалайзере: предусилитель для чувствительных IEM. Сохраняется для каждого выхода. USB-ЦАП или проводные наушники без своего уровня начинают с самого низкого уровня, сохранённого для таких выходов; Bluetooth и другие выходы — с 0 дБ.</string>
     <string name="equalizer_preamp_route">Выход: %1$s</string>
     <string name="equalizer_preamp_quieter">Уменьшить уровень выхода на 0,5 дБ</string>
     <string name="equalizer_preamp_louder">Увеличить уровень выхода на 0,5 дБ</string>
     <string name="equalizer_preamp_value">%1$s дБ</string>
     <string name="output_usb_audio">USB-аудио</string>
-    <string name="equalizer_preamp_not_applied">Не применяется к песням из медиатеки Apple Music.</string>
+    <string name="equalizer_preamp_not_applied">Не применяется к песням из медиатеки: они звучат на полной громкости.</string>
     <string name="equalizer_preamp_off_short">уровень не применён</string>
 </resources>

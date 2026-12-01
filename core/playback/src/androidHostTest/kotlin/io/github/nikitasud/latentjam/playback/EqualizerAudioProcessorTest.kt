@@ -76,22 +76,53 @@ internal class EqualizerAudioProcessorTest {
         assertTrue(read(processor.output).drop(4000).maxOf(::abs) < 2700)
     }
 
-    @Test fun theMeterKnowsTheLevelOfTheNewestProcessedAudioUntilRelease() {
+    @Test fun theMeterKnowsTheLevelOfTheProcessedAudioUntilRelease() {
         val meter = EqualizerMeter()
         var preamp = -600
         val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
-        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.processedPreamp)
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp())
         processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
         processor.queueInput(buffer(List(100) { 1000 }))
-        assertEquals(-600, meter.processedPreamp)
+        assertEquals(-600, meter.bufferedPreamp())
         preamp = -1800
         processor.flush(StreamMetadata.DEFAULT)
-        assertEquals(-600, meter.processedPreamp, "a flush between tracks keeps the output buffer, and its level")
+        assertEquals(-600, meter.bufferedPreamp(), "a flush between tracks keeps the output buffer, and its level")
         processor.queueInput(buffer(List(100) { 1000 }))
-        assertEquals(-1800, meter.processedPreamp)
+        assertEquals(-600, meter.bufferedPreamp(), "the louder audio of a moment ago may still be queued")
         processor.reset()
-        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.processedPreamp)
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp())
+    }
+
+    @Test fun aRefusedFloatTrackSwitchesTheStageTo16BitOnceForGood() {
+        AndroidFloatOutput.resetForTest()
+        try {
+            val processor = EqualizerAudioProcessor(outputEncoding = C.ENCODING_PCM_FLOAT, floatAllowed = { AndroidFloatOutput.allowed }) {
+                SoftwareEqualizerSettings(preamp = -600)
+            }
+            val format = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)
+            assertEquals(C.ENCODING_PCM_FLOAT, processor.configure(format).encoding)
+            assertTrue(AndroidFloatOutput.onTrackFailed(nowNanos = 1_000L))
+            assertTrue(AndroidFloatOutput.justFellBack(nowNanos = 2_000L))
+            assertTrue(!AndroidFloatOutput.onTrackFailed(nowNanos = 3_000L), "only the first failure is the fallback")
+            assertTrue(!AndroidFloatOutput.justFellBack(nowNanos = 20_000_000_000L), "a later failure is the player's to handle")
+            assertEquals(C.ENCODING_PCM_16BIT, processor.configure(format).encoding)
+            processor.flush(StreamMetadata.DEFAULT)
+            processor.queueInput(buffer(List(400) { 1000 }))
+            processor.queueEndOfStream()
+            assertEquals(400, read(processor.output).size, "16-bit samples out, frames intact")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun theMeterForgetsLouderAudioOnceItHasHadTimeToPlay() {
+        val meter = EqualizerMeter()
+        meter.recordProcessed(0, nowMs = 10_000L)
+        meter.recordProcessed(-1800, nowMs = 10_400L)
+        assertEquals(0, meter.bufferedPreamp(nowMs = 10_500L))
+        assertEquals(-1800, meter.bufferedPreamp(nowMs = 10_000L + EqualizerMeter.BUFFERED_WINDOW_MS + 1))
+        assertEquals(-1800, meter.bufferedPreamp(nowMs = 60_000L), "paused long: the newest level is what is buffered")
     }
 
     @Test fun formatChangeResetsChannelHistoriesAndHandlesMono() {

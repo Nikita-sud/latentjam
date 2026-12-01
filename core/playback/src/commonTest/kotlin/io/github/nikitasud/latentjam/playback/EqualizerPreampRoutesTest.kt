@@ -99,13 +99,14 @@ internal class EqualizerPreampRoutesTest {
     @Test
     fun evictionDropsTheLeastRecentlyUsedRouteAndRejectsCorruptLines() {
         var routes: Map<String, Int> = emptyMap()
-        for (i in 0 until 40) routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-$i", -500 - i)
+        val cap = EqualizerPreampRoutes.MAX_STORED_ROUTES
+        for (i in 0 until cap + 8) routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-$i", -500 - i)
         routes = EqualizerPreampRoutes.touched(routes, "usb:dongle-8")
-        routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-40", -1200)
+        routes = EqualizerPreampRoutes.updated(routes, "usb:newest", -1200)
         assertEquals(EqualizerPreampRoutes.MAX_STORED_ROUTES, routes.size)
         assertFalse(routes.containsKey("usb:dongle-9"))
         assertEquals(-508, routes["usb:dongle-8"], "used, so kept")
-        assertEquals(-1200, routes["usb:dongle-40"])
+        assertEquals(-1200, routes["usb:newest"])
 
         val malformed = "garbage\nv1|zz|-500\nv1|757362|-1200\nv1|7769726564|0\n"
         val parsed = EqualizerPreampRoutes.decode(malformed)

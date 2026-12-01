@@ -216,13 +216,16 @@ struct lj_equalizer {
         bool transitioning = false;
         double preamp = 1, preampTarget = 1, preampStep = 0;
         int preampRemaining = 0;
+        bool preampRising = false;
     } kept;
     /* Pre-amp: published apart from the tone and ramped linearly over 20 ms on the render thread. */
     std::atomic<double> preampPublished{1};
     /* Set by any thread; the render thread takes it at its next block and holds the newest level at once. */
     std::atomic<bool> settleRequested{false};
+    /* A fall steps linearly in gain over 20 ms; a rise multiplies by preampStep per frame, even in dB over a second. */
     double preamp = 1, preampTarget = 1, preampStep = 0;
     int preampRemaining = 0;
+    bool preampRising = false;
     /* Producer side only: the tone last published, so a pure level edit publishes no new filters. */
     ToneKey publishedTone{};
     bool tonePublished = false;
@@ -231,21 +234,21 @@ struct lj_equalizer {
     std::atomic<float> meterGain{1};
     std::atomic<uint64_t> lastRender{0};
     lj_equalizer(int sampleRate, int channelCount) : rate(sampleRate), channels(channelCount),
-        transitionFrames(std::max(1, rate / 50)), riseFrames(std::max(1, rate / 2)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
+        transitionFrames(std::max(1, rate / 50)), riseFrames(std::max(1, rate)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
         limiter(rate, channels), priming(limiter.latency), keptLimiter(rate, channels) {}
     bool toneBypass() const { return !transitioning && banks[active].count == 0 && banks[active].gain == 1.0; }
     bool unityBypass() const { return toneBypass() && preamp == 1.0 && preampRemaining == 0; }
     void keep() {
         kept.banks = banks; kept.transitionPosition = transitionPosition; kept.active = active;
         kept.fadePosition = fadePosition; kept.transitioning = transitioning;
-        kept.preamp = preamp; kept.preampTarget = preampTarget; kept.preampStep = preampStep; kept.preampRemaining = preampRemaining;
+        kept.preamp = preamp; kept.preampTarget = preampTarget; kept.preampStep = preampStep; kept.preampRemaining = preampRemaining; kept.preampRising = preampRising;
         limiter.copyStateTo(keptLimiter); draining = true;
     }
     /* The drained frames are out; the delay line holds only the silence that pushed them, to be primed over again. */
     void resume() {
         banks = kept.banks; transitionPosition = kept.transitionPosition; active = kept.active;
         fadePosition = kept.fadePosition; transitioning = kept.transitioning;
-        preamp = kept.preamp; preampTarget = kept.preampTarget; preampStep = kept.preampStep; preampRemaining = kept.preampRemaining;
+        preamp = kept.preamp; preampTarget = kept.preampTarget; preampStep = kept.preampStep; preampRemaining = kept.preampRemaining; preampRising = kept.preampRising;
         keptLimiter.copyStateTo(limiter); priming = limiter.latency; draining = false;
     }
     void beginBlock() {
@@ -253,12 +256,16 @@ struct lj_equalizer {
             banks[1 - active].configure(mailbox.current(), channels);
             transitionPosition = 0; transitioning = true;
         }
-        if (settleRequested.exchange(false, std::memory_order_acq_rel)) { settlePreamp(); return; }
+        // A settle only ever lowers at once; a louder level that raced in rises as an edit does.
+        if (settleRequested.exchange(false, std::memory_order_acq_rel) &&
+            preampPublished.load(std::memory_order_acquire) < preamp) { settlePreamp(); return; }
         const double target = preampPublished.load(std::memory_order_acquire);
         if (target != preampTarget) {
-            // Quieter in 20 ms; louder over half a second, so a mis-tap to 0 dB never jumps into sensitive ears.
-            preampTarget = target; preampRemaining = target < preamp ? transitionFrames : riseFrames;
-            preampStep = (target - preamp) / preampRemaining;
+            // Quieter in 20 ms. Louder evenly in dB over a second (-30 to 0 dB: 3 dB per 100 ms), so a mis-tap to
+            // 0 dB rises gently instead of reaching most of its loudness in the first moments, as a gain ramp would.
+            preampTarget = target; preampRising = target > preamp;
+            preampRemaining = preampRising ? riseFrames : transitionFrames;
+            preampStep = preampRising ? std::pow(target / preamp, 1.0 / preampRemaining) : (target - preamp) / preampRemaining;
         }
     }
     /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too. The level is
@@ -266,14 +273,16 @@ struct lj_equalizer {
     void settlePreamp() {
         const double target = preampPublished.load(std::memory_order_acquire);
         limiter.relevel(target);
-        preamp = preampTarget = target; preampStep = 0; preampRemaining = 0;
+        preamp = preampTarget = target; preampStep = 0; preampRemaining = 0; preampRising = false;
     }
     void frame(float *samples) {
         // Raised-cosine rise; before the filters, so their zeroed histories see a gentle start.
         const double fade = fadePosition < fadeFrames
             ? std::pow(std::sin(1.5707963267948966 * double(++fadePosition) / fadeFrames), 2) : 1;
         if (fade < 1) for (int c = 0; c < channels; ++c) samples[c] = float(samples[c] * fade);
-        if (preampRemaining > 0) preamp = --preampRemaining == 0 ? preampTarget : preamp + preampStep;
+        if (preampRemaining > 0) {
+            preamp = --preampRemaining == 0 ? preampTarget : preampRising ? preamp * preampStep : preamp + preampStep;
+        }
         const double level = preamp;
         const double mix = transitioning ? double(transitionPosition + 1) / transitionFrames : 0;
         for (int c = 0; c < channels; ++c) {
@@ -315,7 +324,7 @@ void lj_eq_reset(lj_equalizer *eq) {
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
     eq->preamp = eq->preampTarget = eq->preampPublished.load(std::memory_order_acquire);
-    eq->preampStep = 0; eq->preampRemaining = 0; eq->settleRequested.store(false, std::memory_order_relaxed);
+    eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->settleRequested.store(false, std::memory_order_relaxed);
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
     eq->ditherState = kInitialDitherSeed;
     eq->draining = false;

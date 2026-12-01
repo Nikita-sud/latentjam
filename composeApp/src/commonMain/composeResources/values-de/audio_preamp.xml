@@ -1,11 +1,11 @@
 <resources>
     <string name="equalizer_preamp">Ausgangspegel</string>
-    <string name="equalizer_preamp_subtitle">Senkt, was LatentJam abspielt, auch bei ausgeschaltetem Equalizer: ein Preamp für empfindliche IEMs. Wird für jeden Ausgang gespeichert. Ein zum ersten Mal angeschlossener USB-DAC oder kabelgebundener Kopfhörer beginnt mit dem niedrigsten für solche Ausgänge gespeicherten Pegel; Bluetooth mit seinem eigenen.</string>
+    <string name="equalizer_preamp_subtitle">Senkt, was LatentJam abspielt, auch bei ausgeschaltetem Equalizer: ein Preamp für empfindliche IEMs. Wird für jeden Ausgang gespeichert. Ein USB-DAC oder kabelgebundener Kopfhörer ohne eigenen Pegel beginnt mit dem niedrigsten für solche Ausgänge gespeicherten Pegel; Bluetooth und andere Ausgänge mit 0 dB.</string>
     <string name="equalizer_preamp_route">Ausgang: %1$s</string>
     <string name="equalizer_preamp_quieter">Ausgangspegel um 0,5 dB senken</string>
     <string name="equalizer_preamp_louder">Ausgangspegel um 0,5 dB erhöhen</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB-Audio</string>
-    <string name="equalizer_preamp_not_applied">Gilt nicht für Songs aus der Apple-Music-Mediathek.</string>
+    <string name="equalizer_preamp_not_applied">Gilt nicht für Songs aus der Musikmediathek: Sie spielen mit voller Lautstärke.</string>
     <string name="equalizer_preamp_off_short">Pegel nicht angewendet</string>
 </resources>

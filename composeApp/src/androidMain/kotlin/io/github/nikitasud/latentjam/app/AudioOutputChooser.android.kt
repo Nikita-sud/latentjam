@@ -207,6 +207,7 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
             PreampControlSection(
                 equalizer = AppGraph.equalizer,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                compact = true,
             )
             AppDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             ListItem(

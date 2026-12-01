@@ -150,6 +150,13 @@ internal class IosOfflineEngineTest {
                     val expected = (before.size + j - DELAY - n) / 32768.0 * gain
                     assertTrue(abs(after[j] - expected) < 2e-6, "frame $j: ${after[j]} vs $expected")
                 }
+                // A track load on the main thread before the refresh must not put the speaker's 0 dB back.
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val reloaded = engine.renderOffline(4410)
+                for (j in DELAY until reloaded.size) {
+                    val expected = (j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(reloaded[j] - expected) < 2e-6, "reloaded frame $j: ${reloaded[j]} vs $expected")
+                }
                 engine.refreshOutputRoute()
                 assertEquals(-1800, engine.state.value.preampMillibels)
             }

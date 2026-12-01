@@ -24,6 +24,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaLibraryInfo
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -781,6 +782,14 @@ public class PlaybackService : MediaLibraryService() {
 
     /** Keeps stateful notification icons in step with changes from either the app or System UI. */
     private val playerListener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            // The output refused a float track and float is off now: the same track again, where it was, in 16-bit.
+            if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && AndroidFloatOutput.justFellBack()) {
+                recordExternalMediaEvent("player", "float output refused; 16-bit from now on")
+                playbackPlayer?.prepare()
+            }
+        }
+
         // The black box records commands ARRIVING; these two record what playback DID and why.
         // Together they close the loop: a pause that executed and was then undone by focus or a
         // remote becomes two attributable lines instead of "the tap did nothing".

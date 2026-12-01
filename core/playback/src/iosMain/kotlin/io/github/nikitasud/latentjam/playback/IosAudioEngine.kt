@@ -94,6 +94,18 @@ internal class IosAudioEngine(
     @kotlin.concurrent.Volatile
     private var applied: SoftwareEqualizerSettings = settings
 
+    /** The level the unit actually plays now, whichever thread set it last. */
+    @kotlin.concurrent.Volatile
+    private var unitLevel: Int = settings.preamp
+
+    /**
+     * A quieter output's level that [applyQuieterRouteNow] gave the unit before the main-queue refresh ran, or
+     * [NO_FLOOR]. Until that refresh, every main-thread publication (a track load, a band edit) is held at or below
+     * it, so it cannot put the old output's louder level back.
+     */
+    @kotlin.concurrent.Volatile
+    private var noticeFloor: Int = NO_FLOOR
+
     private val mutableState = MutableStateFlow(EqualizerState())
     override val state: StateFlow<EqualizerState> = mutableState.asStateFlow()
     override val processing: Flow<EqualizerProcessingState> = flow {
@@ -909,13 +921,18 @@ internal class IosAudioEngine(
         // No output (a moment during a route change, or a media-services reset) is not a device: keep the level in use.
         val nextKey = EqualizerPreampRoutes.switchTo(currentRouteKey, detected.kind, detected.name)
         if (nextKey == null) {
-            if (detected.kind != null && detected != currentRoute) { currentRoute = detected; publishEqualizerState() }
+            if (detected.kind == null) return
+            // The route is known again: a notice-thread floor for a device met only in passing ends here.
+            if (noticeFloor != NO_FLOOR) { noticeFloor = NO_FLOOR; applySettings() }
+            if (detected != currentRoute) { currentRoute = detected; publishEqualizerState() }
             return
         }
         currentRoute = detected
         currentRouteKey = nextKey
         val updated = settings.copy(preamp = preamps.enter(detected.kind, nextKey)).sanitized()
-        val quieter = updated.preamp < settings.preamp
+        // Against what the unit plays (a notice may have lowered it already), so a settle is never a jump up.
+        val quieter = updated.preamp < unitLevel
+        noticeFloor = NO_FLOOR
         settings = updated
         applySettings()
         // A quieter output takes its level at once, not over a ramp from the old one: the next rendered block,
@@ -944,9 +961,12 @@ internal class IosAudioEngine(
         val route = routeSource()
         val kind = route.kind ?: return
         val level = EqualizerPreampRoutes.resolve(preamps.snapshot, kind, EqualizerPreampRoutes.keyFor(kind, route.name)).first
+        if (level >= unitLevel) return
+        // The floor first: a main-thread publication racing this one then also carries the quieter level.
+        noticeFloor = if (noticeFloor == NO_FLOOR) level else minOf(noticeFloor, level)
         val current = applied
-        if (level >= current.preamp) return
         val unit = equalizer
+        unitLevel = level
         current.levels.toIntArray().usePinned {
             lj_eq_ios_set_settings(unit, if (current.enabled) 1 else 0, it.addressOf(0), current.bass, level)
         }
@@ -955,13 +975,16 @@ internal class IosAudioEngine(
 
     private fun applySettings() {
         applied = settings
+        val floor = noticeFloor
+        val level = if (floor == NO_FLOOR) settings.preamp else minOf(settings.preamp, floor)
+        unitLevel = level
         settings.levels.toIntArray().usePinned {
             lj_eq_ios_set_settings(
                 equalizer,
                 if (settings.enabled) 1 else 0,
                 it.addressOf(0),
                 settings.bass,
-                settings.preamp,
+                level,
             )
         }
     }
@@ -1003,7 +1026,10 @@ internal class IosAudioEngine(
     }
 
     private fun publishEqualizerState() {
-        mutableState.value = settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey).copy(available = outputSupportsEqualizer)
+        mutableState.value = settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey).copy(
+            available = outputSupportsEqualizer,
+            preampBypassedForSomeTracks = true,
+        )
     }
 
     internal data class DetectedRoute(val kind: EqualizerOutputKind?, val name: String?)
@@ -1053,6 +1079,8 @@ internal class IosAudioEngine(
         const val KEY_BASS = "ios_equalizer_software_bass"
         const val KEY_VERSION = "ios_equalizer_software_version"
         const val KEY_PREAMP_ROUTES = "ios_equalizer_preamp_routes"
+        /** No floor: levels are at most 0 mB. */
+        private const val NO_FLOOR = 1
         fun bandKey(index: Int): String = "ios_equalizer_band_$index"
 
         fun detectCurrentRoute(): DetectedRoute {

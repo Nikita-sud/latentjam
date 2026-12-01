@@ -132,7 +132,7 @@ internal class SessionTransportFades(
             // A seek flushes the output buffer: what the guard covered is gone. A seek to the same place may be
             // skipped without a flush, so only a real move counts.
             val moved = oldPosition.mediaItemIndex != newPosition.mediaItemIndex || oldPosition.positionMs != newPosition.positionMs
-            if (reason == Player.DISCONTINUITY_REASON_SEEK && moved) clearRouteGuard()
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && moved) clearRouteGuardAfterFlush()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -182,13 +182,14 @@ internal class SessionTransportFades(
         applyVolume()
         routeGuardJob?.cancel()
         routeGuardJob = scope.launch {
-            // Played means the playhead moved: it follows the output's own consumption, so a stall while the new
-            // device opens (isPlaying, nothing drained) does not count. A jump (seek, new track) counts as a tick.
+            // Played means the playhead moved. Media3 smooths it toward wall time, so a stall while the new device
+            // opens still counts for most of its length: [ROUTE_GUARD_PLAYED_MS] leaves room for that. A jump (seek,
+            // new track) counts as one tick. Paused, it looks less often.
             var played = 0L
             var lastIndex = player.currentMediaItemIndex
             var lastPosition = player.currentPosition
             while (played < ROUTE_GUARD_PLAYED_MS) {
-                delay(GAIN_RAMP_TICK_MS)
+                delay(if (player.isPlaying) GAIN_RAMP_TICK_MS else ROUTE_GUARD_IDLE_TICK_MS)
                 val index = player.currentMediaItemIndex
                 val position = player.currentPosition
                 val moved = position - lastPosition
@@ -214,7 +215,18 @@ internal class SessionTransportFades(
         }
     }
 
-    /** The output buffer was emptied (a seek, a new queue): nothing processed for the old device is left. */
+    /**
+     * A seek or a new queue empties the output buffer on the playback thread just after the app's call. The guard
+     * that was holding then, and only that one, ends once that had time to happen; a newer guard stays.
+     */
+    private fun clearRouteGuardAfterFlush() {
+        val job = routeGuardJob?.takeIf { it.isActive } ?: return
+        scope.launch {
+            delay(ROUTE_GUARD_FLUSH_SETTLE_MS)
+            if (routeGuardJob === job) clearRouteGuard()
+        }
+    }
+
     private fun clearRouteGuard() {
         if (routeGuardJob == null && routeGuard == 1f) return
         routeGuardJob?.cancel()
@@ -386,7 +398,7 @@ internal class SessionTransportFades(
         }
         reset()
         // The new queue empties the output buffer just after this call, on the playback thread: let it, then clear.
-        if (routeGuardJob?.isActive == true) scope.launch { delay(ROUTE_GUARD_QUEUE_SETTLE_MS); clearRouteGuard() }
+        clearRouteGuardAfterFlush()
         updateGainLoop()
     }
 
@@ -543,12 +555,14 @@ internal open class TransportFadingPlayer(
 }
 
 /**
- * Played time after an output change before the player volume comes back: longer than Media3's
- * largest PCM AudioTrack buffer (750 ms) plus the stage outputs queued in front of it.
+ * Played time after an output change before the player volume comes back: Media3's largest PCM AudioTrack buffer
+ * (750 ms) plus the stage outputs queued in front of it, plus room for a stall of up to about 0.7 s while the new
+ * device opens (the playhead Media3 reports keeps moving through one at about 90 % of wall time).
  */
-internal const val ROUTE_GUARD_PLAYED_MS: Long = 1_000L
+internal const val ROUTE_GUARD_PLAYED_MS: Long = 1_500L
 internal const val ROUTE_GUARD_RISE_MS: Long = 300L
 /** A playhead move larger than this in one tick is a jump (seek, catch-up), not playout. */
 private const val ROUTE_GUARD_MAX_TICK_MS: Long = 200L
-private const val ROUTE_GUARD_QUEUE_SETTLE_MS: Long = 200L
+private const val ROUTE_GUARD_FLUSH_SETTLE_MS: Long = 200L
+private const val ROUTE_GUARD_IDLE_TICK_MS: Long = 200L
 private const val MIN_ROUTE_GUARD: Float = 0.001f

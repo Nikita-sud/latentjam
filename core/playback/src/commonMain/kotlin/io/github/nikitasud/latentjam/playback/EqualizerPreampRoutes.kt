@@ -15,7 +15,7 @@ package io.github.nikitasud.latentjam.playback
  */
 internal object EqualizerPreampRoutes {
     const val DEFAULT_KEY = "default"
-    const val MAX_STORED_ROUTES = 32
+    const val MAX_STORED_ROUTES = 64
     /** Long enough for any real product name; bounded so a stored key always decodes again. */
     const val MAX_NAME_CODE_POINTS = 64
     private const val VERSION = "v1"

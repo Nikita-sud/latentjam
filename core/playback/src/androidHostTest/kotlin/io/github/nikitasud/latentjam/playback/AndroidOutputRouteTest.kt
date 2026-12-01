@@ -49,6 +49,17 @@ internal class AndroidOutputRouteTest {
     }
 
     @Test
+    fun onAndroid11And12TheOutputConnectedLastWins() {
+        val jackHeadphones = OutputDevice(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, "Poco X3 Pro", id = 7)
+        val usbDac = OutputDevice(AudioDeviceInfo.TYPE_USB_HEADSET, "CX31993 384K HiFi Audio", id = 9)
+        val both = listOf(speaker, jackHeadphones, usbDac)
+        assertEquals(EqualizerOutputKind.USB, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = 9).kind)
+        assertEquals(EqualizerOutputKind.WIRED, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = 7).kind)
+        assertEquals(EqualizerOutputKind.WIRED, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = null).kind)
+        assertEquals(EqualizerOutputKind.WIRED, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = 42).kind, "gone")
+    }
+
+    @Test
     fun nothingReadableIsNoRoute() {
         assertEquals(DetectedRoute(null, null), before13(null))
         assertEquals(DetectedRoute(null, null), before13(emptyList()))

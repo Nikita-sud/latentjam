@@ -258,7 +258,12 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
  * a 0.5 dB-stepped slider and ±0.5 dB buttons. Attenuation only (−30…0 dB), for sensitive IEMs.
  */
 @Composable
-internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modifier = Modifier) {
+internal fun PreampControlSection(
+    equalizer: EqualizerController,
+    modifier: Modifier = Modifier,
+    /** In the output chooser: the device list above already names the output, and the page explains the rest. */
+    compact: Boolean = false,
+) {
     val state by equalizer.state.collectAsState()
     if (!state.preampSupported) return
     val scope = rememberCoroutineScope()
@@ -275,35 +280,31 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // No one-tap reset: for sensitive ears, the way back to 0 dB is a deliberate drag.
             Text(preampLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (currentMb != 0) {
-                TextButton(
-                    onClick = { scope.launch { equalizer.setPreamp(0, routeKey) } },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                ) {
-                    Text(stringResource(Res.string.equalizer_reset_short))
-                }
-            }
             Text(valueText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
         }
-        if (routeName != null) {
+        if (routeName != null && !compact) {
             Text(
                 text = stringResource(Res.string.equalizer_preamp_route, routeName),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        if (!state.available) {
+        // Said up front where some tracks bypass the level, in red while one plays.
+        if (!state.available || state.preampBypassedForSomeTracks) {
             Text(
                 text = stringResource(Res.string.equalizer_preamp_not_applied),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = if (!state.available) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(
-            text = stringResource(Res.string.equalizer_preamp_subtitle),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!compact) {
+            Text(
+                text = stringResource(Res.string.equalizer_preamp_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         // A new output recreates the controls: a drag under way for the old one ends instead of carrying on.
         key(routeKey) { Row(
             modifier = Modifier.fillMaxWidth(),
@@ -321,7 +322,9 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
             AppSlider(
                 value = currentMb.toFloat(),
                 onValueChange = { raw ->
+                    // A tap far to the right is one event: it raises by at most 3 dB. A drag gets there step by step.
                     val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(minMb, maxMb)
+                        .coerceAtMost(currentMb + MAX_RAISE_PER_EDIT_MB)
                     scope.launch { equalizer.setPreamp(snapped, routeKey) }
                 },
                 valueRange = minMb.toFloat()..maxMb.toFloat(),
@@ -338,6 +341,9 @@ internal fun PreampControlSection(equalizer: EqualizerController, modifier: Modi
         } }
     }
 }
+
+/** The most one slider event may raise the output level, in millibels. */
+private const val MAX_RAISE_PER_EDIT_MB = 300
 
 @Composable
 private fun equalizerOutputLabel(state: EqualizerState): String? {

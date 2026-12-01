@@ -66,6 +66,8 @@ public data class EqualizerState(
     public val outputRouteName: String? = null,
     /** The stored identity of the output [preampMillibels] belongs to; edits name it (see [EqualizerController.setPreamp]). */
     public val outputRouteKey: String? = null,
+    /** Some tracks play outside the app's audio and never get [preampMillibels] (iOS Music library items). */
+    public val preampBypassedForSomeTracks: Boolean = false,
 )
 
 /** Sample rate of the configured PCM stream and recent peak attenuation, in positive dB. */

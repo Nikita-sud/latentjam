@@ -1,11 +1,11 @@
 <resources>
     <string name="equalizer_preamp">Nível de saída</string>
-    <string name="equalizer_preamp_subtitle">Baixa o que o LatentJam reproduz, mesmo com o equalizador desligado: um pré-amplificador para auriculares sensíveis. Guardado para cada saída. Um DAC USB ou uns auscultadores com fios ligados pela primeira vez começam no nível mais baixo guardado para essas saídas; o Bluetooth, no seu.</string>
+    <string name="equalizer_preamp_subtitle">Baixa o que o LatentJam reproduz, mesmo com o equalizador desligado: um pré-amplificador para auriculares sensíveis. Guardado para cada saída. Um DAC USB ou uns auscultadores com fios sem nível próprio começam no nível mais baixo guardado para essas saídas; o Bluetooth e outras saídas, em 0 dB.</string>
     <string name="equalizer_preamp_route">Saída: %1$s</string>
     <string name="equalizer_preamp_quieter">Baixar o nível de saída em 0,5 dB</string>
     <string name="equalizer_preamp_louder">Subir o nível de saída em 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Áudio USB</string>
-    <string name="equalizer_preamp_not_applied">Não se aplica às músicas da biblioteca do Apple Music.</string>
+    <string name="equalizer_preamp_not_applied">Não se aplica às músicas da Biblioteca de música: tocam com volume total.</string>
     <string name="equalizer_preamp_off_short">nível não aplicado</string>
 </resources>

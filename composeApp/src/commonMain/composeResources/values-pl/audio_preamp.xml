@@ -1,11 +1,11 @@
 <resources>
     <string name="equalizer_preamp">Poziom wyjścia</string>
-    <string name="equalizer_preamp_subtitle">Ścisza to, co odtwarza LatentJam, także przy wyłączonym korektorze: przedwzmacniacz dla czułych IEM. Zapamiętywany dla każdego wyjścia. Przetwornik USB lub słuchawki przewodowe podłączone po raz pierwszy zaczynają od najniższego poziomu zapisanego dla takich wyjść; Bluetooth od własnego.</string>
+    <string name="equalizer_preamp_subtitle">Ścisza to, co odtwarza LatentJam, także przy wyłączonym korektorze: przedwzmacniacz dla czułych IEM. Zapisywany dla każdego wyjścia. Przetwornik USB lub słuchawki przewodowe bez własnego poziomu zaczynają od najniższego poziomu zapisanego dla takich wyjść; Bluetooth i inne wyjścia od 0 dB.</string>
     <string name="equalizer_preamp_route">Wyjście: %1$s</string>
     <string name="equalizer_preamp_quieter">Zmniejsz poziom wyjścia o 0,5 dB</string>
     <string name="equalizer_preamp_louder">Zwiększ poziom wyjścia o 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Dźwięk USB</string>
-    <string name="equalizer_preamp_not_applied">Nie dotyczy utworów z biblioteki Apple Music.</string>
+    <string name="equalizer_preamp_not_applied">Nie dotyczy utworów z Biblioteki muzycznej: grają z pełną głośnością.</string>
     <string name="equalizer_preamp_off_short">poziom nie zastosowany</string>
 </resources>

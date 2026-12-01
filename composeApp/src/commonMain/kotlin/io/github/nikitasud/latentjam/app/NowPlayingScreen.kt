@@ -517,6 +517,8 @@ fun NowPlayingScreen(
                             // platform's own route stands in until the level's route is known.
                             val outputRoute = systemRoute?.let { route ->
                                 equalizerState.outputRouteKind?.toAudioOutputKind()
+                                    // An unnamed "other" output: the platform's own name for it says more.
+                                    ?.takeIf { it != AudioOutputKind.OTHER || equalizerState.outputRouteName != null }
                                     ?.let { AudioOutputRoute(it, equalizerState.outputRouteName) } ?: route
                             }
                             // The route takes what the actions leave (they are measured first), so a long

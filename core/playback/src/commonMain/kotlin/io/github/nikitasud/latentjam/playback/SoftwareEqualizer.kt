@@ -94,12 +94,13 @@ internal class SoftwareEqualizer(
     private var bank = Bank(settings)
     private var next: Bank? = null
     private val transitionFrames = max(1, sampleRate / 50)
-    private val riseFrames = max(1, sampleRate / 2)
+    private val riseFrames = max(1, sampleRate)
     private var transitionPosition = 0
     private var preamp = preampGain(settings.preamp)
     private var preampTarget = preamp
     private var preampStep = 0.0
     private var preampRemaining = 0
+    private var preampRising = false
     private val limiter = LookaheadPeakLimiter(sampleRate, channels)
 
     /** Fixed for the stream, including bypass, so live toggles cannot drop or repeat samples. */
@@ -111,10 +112,11 @@ internal class SoftwareEqualizer(
         // The level ramps on its own over 20 ms and never rebuilds the filters.
         val target = preampGain(clean.preamp)
         if (target != preampTarget) {
-            // Quieter in 20 ms; louder over half a second, so a mis-tap to 0 dB never jumps into sensitive ears.
+            // Quieter in 20 ms; louder evenly in dB over a second, as the native core.
             preampTarget = target
-            preampRemaining = if (target < preamp) transitionFrames else riseFrames
-            preampStep = (target - preamp) / preampRemaining
+            preampRising = target > preamp
+            preampRemaining = if (preampRising) riseFrames else transitionFrames
+            preampStep = if (preampRising) (target / preamp).pow(1.0 / preampRemaining) else (target - preamp) / preampRemaining
         }
         // Coalesce rapid tone edits; finish the current 20 ms crossfade before starting another.
         if (clean.tone() == settings.tone() || next != null) return
@@ -127,7 +129,13 @@ internal class SoftwareEqualizer(
     fun process(frame: FloatArray) {
         require(frame.size == channels)
         val pending = next
-        if (preampRemaining > 0) preamp = if (--preampRemaining == 0) preampTarget else preamp + preampStep
+        if (preampRemaining > 0) {
+            preamp = when {
+                --preampRemaining == 0 -> preampTarget
+                preampRising -> preamp * preampStep
+                else -> preamp + preampStep
+            }
+        }
         val level = preamp
         val mix = if (pending == null) 0.0 else (transitionPosition + 1).toDouble() / transitionFrames
         for (channel in 0 until channels) {

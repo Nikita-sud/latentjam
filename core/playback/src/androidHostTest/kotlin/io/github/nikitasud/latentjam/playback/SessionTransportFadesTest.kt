@@ -227,6 +227,9 @@ internal class SessionTransportFadesTest {
         rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, here, Player.DISCONTINUITY_REASON_SEEK) }
         assertTrue(rig.exo.volume < 1f, "a seek to the same place may flush nothing: still guarded")
         rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, there, Player.DISCONTINUITY_REASON_SEEK) }
+        assertTrue(rig.exo.volume < 1f, "the playback thread flushes just after the seek call")
+        advanceTimeBy(300L)
+        runCurrent()
         assertEquals(1f, rig.exo.volume, "a seek emptied the buffer")
         rig.fades.guardLevelDrop(0, -1800)
         rig.fades.replaceQueue()
@@ -234,6 +237,14 @@ internal class SessionTransportFadesTest {
         advanceTimeBy(300L)
         runCurrent()
         assertEquals(1f, rig.exo.volume, "then the guard ends")
+        // A guard that starts after the new queue's flush (the route re-checked late) is not the one to end.
+        rig.fades.guardLevelDrop(0, -1800)
+        rig.fades.replaceQueue()
+        advanceTimeBy(100L)
+        rig.fades.guardLevelDrop(0, -1800)
+        advanceTimeBy(300L)
+        runCurrent()
+        assertTrue(rig.exo.volume < 1f, "the newer guard holds")
     }
 
     @Test

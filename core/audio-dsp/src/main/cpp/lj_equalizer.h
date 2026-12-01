@@ -15,9 +15,11 @@ void lj_eq_destroy(lj_equalizer *eq);
  * preamp alone ramps the level over 20 ms and keeps the filters running; a tone change crossfades
  * to a new filter bank. Serialized producer only. */
 void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t levels[10], int bass, int preamp);
-/* Any thread, after lj_eq_set_settings: at the next rendered block the newest preamp holds at once,
- * without the 20 ms ramp and including the frames the limiter delays. For a quieter output that
- * replaces a louder one: playing or resumed, the new device never hears the old level. */
+/* Any thread, after lj_eq_set_settings: at the next rendered block the newest preamp, when it is
+ * lower than the level in use, holds at once, without the 20 ms ramp and including the frames the
+ * limiter delays (each rescaled by the level it was rendered at; the limiter's gain memory is kept,
+ * so a limited passage can come out a little quieter, never louder). A louder level ramps as usual.
+ * For a quieter output that replaces a louder one: the new device never hears the old level. */
 void lj_eq_settle_preamp(lj_equalizer *eq);
 void lj_eq_reset(lj_equalizer *eq);
 /* Rendering stopped or on the render thread. After a seek or restart the first input frames
