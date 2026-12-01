@@ -102,20 +102,13 @@ internal class EqualizerAudioProcessorTest {
             }
             val format = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)
             assertEquals(C.ENCODING_PCM_FLOAT, processor.configure(format).encoding)
-            assertTrue(!AndroidFloatOutput.passRecovery(), "no fallback: the app's own recovery handles a failure")
+            assertTrue(!AndroidFloatOutput.isRestarted(7L), "no fallback: the app's own recovery handles a failure")
             assertTrue(AndroidFloatOutput.onTrackFailed())
             assertTrue(!AndroidFloatOutput.onTrackFailed(), "only the first failure is the fallback")
-            assertTrue(!AndroidFloatOutput.passRecovery(), "not before the service restarted")
-            assertTrue(AndroidFloatOutput.takeRestart(), "the service restarts the track once")
-            assertTrue(!AndroidFloatOutput.takeRestart())
-            assertTrue(AndroidFloatOutput.passRecovery(), "the app lets that error pass")
-            assertTrue(!AndroidFloatOutput.passRecovery(), "a second error after the restart is the app's to handle")
-            // The app often never sees the restarted error: a pass left over must not swallow a later failure.
-            AndroidFloatOutput.resetForTest()
-            assertTrue(AndroidFloatOutput.onTrackFailed())
-            assertTrue(AndroidFloatOutput.takeRestart())
-            assertTrue(!AndroidFloatOutput.passRecovery(nowNanos = System.nanoTime() + 3_000_000_000L), "a stale pass is void")
-            assertTrue(!AndroidFloatOutput.passRecovery(), "and gone for good")
+            assertTrue(AndroidFloatOutput.takeRestart(errorTimestampMs = 7L), "the service restarts the track once")
+            assertTrue(!AndroidFloatOutput.takeRestart(errorTimestampMs = 9L))
+            assertTrue(AndroidFloatOutput.isRestarted(7L), "the app lets exactly that error pass, whenever it arrives")
+            assertTrue(!AndroidFloatOutput.isRestarted(9L), "any other error is the app's to handle")
             assertEquals(C.ENCODING_PCM_16BIT, processor.configure(format).encoding)
             processor.flush(StreamMetadata.DEFAULT)
             processor.queueInput(buffer(List(400) { 1000 }))
@@ -159,7 +152,7 @@ internal class EqualizerAudioProcessorTest {
             AndroidFloatOutput.floatInUse = true
             assertTrue(runCatching { sink.handleBuffer(pcm(), 0L, 1) }.isFailure, "the player still hears the failure")
             assertTrue(!AndroidFloatOutput.allowed, "a float track that fails switches float off")
-            assertTrue(AndroidFloatOutput.takeRestart(), "and asks the service to restart in place")
+            assertTrue(AndroidFloatOutput.takeRestart(errorTimestampMs = 1L), "and asks the service to restart in place")
             AndroidFloatOutput.floatInUse = false
             fail = false
             assertTrue(sink.handleBuffer(pcm(), 0L, 1))
@@ -168,6 +161,90 @@ internal class EqualizerAudioProcessorTest {
             AndroidFloatOutput.resetForTest()
         }
     }
+
+    @Test fun theFailureCountsOnlyInARowAndOnlyWhen16BitPlays() {
+        val values = mutableMapOf<String, Any>()
+        val prefs = memoryPreferences(values)
+        try {
+            fun session(version: Long = 1L) { AndroidFloatOutput.resetForTest(); AndroidFloatOutput.loadFrom(prefs, version) }
+            session()
+            AndroidFloatOutput.floatInUse = true
+            AndroidFloatOutput.onTrackFailed()
+            AndroidFloatOutput.floatInUse = false
+            AndroidFloatOutput.onSixteenBitFailed()
+            AndroidFloatOutput.onTrackWorking()
+            assertEquals(0, values["float_output_failures"] ?: 0, "16-bit failed too: the output, not float")
+            session()
+            AndroidFloatOutput.floatInUse = true
+            AndroidFloatOutput.onTrackFailed()
+            AndroidFloatOutput.floatInUse = false
+            AndroidFloatOutput.onTrackWorking()
+            assertEquals(1, values["float_output_failures"], "16-bit played: float's failure")
+            session()
+            assertTrue(AndroidFloatOutput.allowed, "one failure does not cost float")
+            AndroidFloatOutput.floatInUse = true
+            AndroidFloatOutput.onTrackWorking()
+            assertEquals(0, values["float_output_failures"], "a float track that plays clears the count")
+            repeat(2) {
+                session()
+                AndroidFloatOutput.floatInUse = true
+                AndroidFloatOutput.onTrackFailed()
+                AndroidFloatOutput.floatInUse = false
+                AndroidFloatOutput.onTrackWorking()
+            }
+            session()
+            assertTrue(!AndroidFloatOutput.allowed, "two in a row: 16-bit until an update")
+            session(version = 2L)
+            assertTrue(AndroidFloatOutput.allowed, "an update tries float again")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun aRendererResetDuringARiseStartsTheNextCoreWhereTheRiseHadGot() {
+        var settings = SoftwareEqualizerSettings(preamp = -2400)
+        val processor = EqualizerAudioProcessor { settings }
+        val format = AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT)
+        processor.configure(format)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        settings = settings.copy(preamp = 0)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        processor.reset()
+        processor.configure(format)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        val after = read(processor.output)
+        assertTrue(after.isNotEmpty() && after.last() < 2000, "still well down after the reset: ${after.lastOrNull()}")
+    }
+
+    private fun memoryPreferences(values: MutableMap<String, Any>): android.content.SharedPreferences =
+        Proxy.newProxyInstance(
+            android.content.SharedPreferences::class.java.classLoader,
+            arrayOf(android.content.SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getInt", "getLong" -> values[args!![0] as String] ?: args[1]
+                "edit" -> {
+                    val pending = mutableMapOf<String, Any>()
+                    lateinit var editor: android.content.SharedPreferences.Editor
+                    editor = Proxy.newProxyInstance(
+                        android.content.SharedPreferences.Editor::class.java.classLoader,
+                        arrayOf(android.content.SharedPreferences.Editor::class.java),
+                    ) { _, m, a ->
+                        when (m.name) {
+                            "putInt", "putLong" -> { pending[a!![0] as String] = a[1]; editor }
+                            "apply" -> { values.putAll(pending); null }
+                            else -> error("Unexpected editor call ${m.name}")
+                        }
+                    } as android.content.SharedPreferences.Editor
+                    editor
+                }
+                else -> error("Unexpected preferences call ${method.name}")
+            }
+        } as android.content.SharedPreferences
 
     @Test fun aSeekDuringARiseStartsTheNewStreamWhereTheRiseHadGot() {
         var settings = SoftwareEqualizerSettings(preamp = -2400)

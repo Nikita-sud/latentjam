@@ -189,6 +189,39 @@ internal class IosOfflineEngineTest {
         }
     }
 
+    @Test fun aNewTrackOnAQuieterOutputStartsAtItsLevelWhateverTheOldCoreHadReached() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                engine.pause()
+                // Unplugged speaker → DAC while paused; the next track builds a new core from the old one's 0 dB.
+                route = dac
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val next = engine.renderOffline(4410)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in DELAY until next.size) {
+                    val expected = (j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(next[j] - expected) < 2e-6, "frame $j on the DAC: ${next[j]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
     @Test fun aDeviceMetOnlyInPassingLeavesNoFloorBehind() {
         val defaults = NSUserDefaults.standardUserDefaults
         val saved = defaults.objectForKey(PREAMP_ROUTES)

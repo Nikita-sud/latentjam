@@ -923,7 +923,11 @@ internal class IosAudioEngine(
         if (nextKey == null) {
             if (detected.kind == null) return
             // The route is known again: a notice-thread floor for a device met only in passing ends here.
-            if (noticeFloor != NO_FLOOR) { noticeFloor = NO_FLOOR; applySettings() }
+            if (noticeFloor != NO_FLOOR) {
+                noticeFloor = NO_FLOOR
+                applySettings()
+                applyQuieterRouteNow()
+            }
             if (detected != currentRoute) { currentRoute = detected; publishEqualizerState() }
             return
         }
@@ -938,6 +942,9 @@ internal class IosAudioEngine(
         // downward (a louder output ramps up as an edit does), so no bookkeeping race can make it miss a drop.
         lj_eq_ios_settle_preamp(equalizer)
         publishEqualizerState()
+        // A further change may have come in since the route was read (A → B read here, C already playing): its notice
+        // floor was just cleared, so look again; a quieter device now in use gets its level at once.
+        applyQuieterRouteNow()
     }
 
     private suspend fun edit(change: (SoftwareEqualizerSettings) -> SoftwareEqualizerSettings): Unit =
@@ -987,9 +994,12 @@ internal class IosAudioEngine(
             )
         }
         // The notice thread may have set a floor between the read above and this publication, which then put the
-        // louder level back: publish the floor again and hold it at once.
-        val after = noticeFloor
-        if (after != NO_FLOOR && after < level) {
+        // louder level back: publish the floor again and hold it at once, until no lower floor has come in meanwhile.
+        var published = level
+        repeat(FLOOR_RECHECKS) {
+            val after = noticeFloor
+            if (after == NO_FLOOR || after >= published) return
+            published = after
             unitLevel = after
             settings.levels.toIntArray().usePinned {
                 lj_eq_ios_set_settings(equalizer, if (settings.enabled) 1 else 0, it.addressOf(0), settings.bass, after)
@@ -1090,6 +1100,7 @@ internal class IosAudioEngine(
         const val KEY_PREAMP_ROUTES = "ios_equalizer_preamp_routes"
         /** No floor: levels are at most 0 mB. */
         private const val NO_FLOOR = 1
+        private const val FLOOR_RECHECKS = 4
         fun bandKey(index: Int): String = "ios_equalizer_band_$index"
 
         fun detectCurrentRoute(): DetectedRoute {

@@ -83,9 +83,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         val handler = Handler(looper)
         runCatching {
             // A device callback can arrive before media is routed to the device: look again shortly after.
-            // Registering delivers every device already present as "added" at once: that listing says nothing about
-            // order. Timed rather than "the first call", so a listing the system skips does not swallow a real plug-in.
-            val registeredAt = android.os.SystemClock.elapsedRealtime()
+            // Registering always delivers every device already present as "added": that listing says nothing about order.
+            var initialListing = true
             val refresh = {
                 refreshOutputRoute()
                 for (delayMs in ROUTE_RECHECK_MS) handler.postDelayed({ refreshOutputRoute() }, delayMs)
@@ -94,7 +93,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                         // Only a wired output: a Bluetooth watch or a remote submix joining says nothing about them.
-                        if (android.os.SystemClock.elapsedRealtime() - registeredAt >= INITIAL_LISTING_MS) addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
+                        if (initialListing) initialListing = false
+                        else addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
                         refresh()
                     }
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
@@ -335,7 +335,6 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             10.0.pow((toMillibels - fromMillibels) / 2000.0).toFloat()
 
         private val ROUTE_RECHECK_MS = longArrayOf(300L, 1000L)
-        private const val INITIAL_LISTING_MS = 500L
 
         private fun AudioDeviceInfo.asOutput() = OutputDevice(type, productName?.toString(), id)
 

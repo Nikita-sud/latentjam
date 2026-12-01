@@ -6,6 +6,6 @@
     <string name="equalizer_preamp_louder">Mărește nivelul de ieșire cu 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_preamp_not_applied">Nu se aplică melodiilor din Biblioteca muzicală: se aud fără această reducere.</string>
+    <string name="equalizer_preamp_not_applied">Nu se aplică melodiilor din biblioteca muzicală: se aud fără această reducere.</string>
     <string name="equalizer_preamp_off_short">nivel neaplicat</string>
 </resources>

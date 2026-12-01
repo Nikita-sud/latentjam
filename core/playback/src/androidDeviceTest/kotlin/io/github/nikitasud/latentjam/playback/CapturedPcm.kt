@@ -30,12 +30,14 @@ class UnityOutputLevel : ExternalResource() {
     private var saved = 0
 
     override fun before() {
+        AndroidFloatOutput.resetForTest()
         val controller = AndroidEqualizerController.get(InstrumentationRegistry.getInstrumentation().targetContext)
         saved = controller.state.value.preampMillibels
         runBlocking { controller.setPreamp(0) }
     }
 
     override fun after() {
+        AndroidFloatOutput.resetForTest()
         val controller = AndroidEqualizerController.get(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking { controller.setPreamp(saved) }
     }

@@ -1931,7 +1931,9 @@ internal class IosPlaybackController(
 
     /** Configures and activates only when samples are about to be requested. */
     private fun activateAudioSession(): Boolean {
-        if (audioSessionActive) return true
+        // Before every start, also with the session still active (a failed deactivation, a background remote Play):
+        // a device plugged in while suspended gets its level before the first sample.
+        if (audioSessionActive) { audioEngine.refreshOutputRoute(); return true }
         val session = AVAudioSession.sharedInstance()
         if (!audioSessionConfigured) {
             // .playback is what makes audio survive the lock screen and ignore the ring/silent

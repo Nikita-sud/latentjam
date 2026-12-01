@@ -6,6 +6,6 @@
     <string name="equalizer_preamp_louder">Aumentar o nível de saída em 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Áudio USB</string>
-    <string name="equalizer_preamp_not_applied">Não se aplica às músicas da Biblioteca de música: tocam sem esta redução.</string>
+    <string name="equalizer_preamp_not_applied">Não se aplica às músicas da biblioteca de música: tocam sem esta redução.</string>
     <string name="equalizer_preamp_off_short">nível não aplicado</string>
 </resources>

@@ -258,8 +258,11 @@ struct lj_equalizer {
             transitionPosition = 0; transitioning = true;
         }
         // A settle only ever lowers at once; a louder level that raced in rises as an edit does.
-        if (settleRequested.exchange(false, std::memory_order_acq_rel) &&
-            preampPublished.load(std::memory_order_acquire) < preamp) { settlePreamp(); return; }
+        if (settleRequested.exchange(false, std::memory_order_acq_rel)) {
+            // The value tested is the value held: a louder one landing in between must not slip through at once.
+            const double lower = preampPublished.load(std::memory_order_acquire);
+            if (lower < preamp) { settlePreamp(lower); return; }
+        }
         const double target = preampPublished.load(std::memory_order_acquire);
         if (target != preampTarget) {
             // Quieter in 20 ms. Louder evenly in dB over a second (-30 to 0 dB: 3 dB per 100 ms), so a mis-tap to
@@ -271,8 +274,7 @@ struct lj_equalizer {
     }
     /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too. The level is
      * applied after the filters, so their histories carry no level and need no change. */
-    void settlePreamp() {
-        const double target = preampPublished.load(std::memory_order_acquire);
+    void settlePreamp(double target) {
         limiter.relevel(target);
         preamp = preampTarget = target; preampStep = 0; preampRemaining = 0; preampRising = false;
     }

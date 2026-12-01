@@ -784,7 +784,7 @@ public class PlaybackService : MediaLibraryService() {
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             // The output refused a float track and float is off now: the same track again, where it was, in 16-bit.
-            if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && AndroidFloatOutput.takeRestart()) {
+            if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && AndroidFloatOutput.takeRestart(error.timestampMs)) {
                 recordExternalMediaEvent("player", "float output refused; 16-bit from now on")
                 playbackPlayer?.prepare()
             }

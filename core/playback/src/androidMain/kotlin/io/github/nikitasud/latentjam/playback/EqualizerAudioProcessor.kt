@@ -60,6 +60,8 @@ internal class EqualizerAudioProcessor(
      * reaches onFlush twice; the fade waits for the first PCM instead of riding on a single flush.
      */
     private var fadePending = false
+    /** The level the last core had reached when the stage was reset; null before any. */
+    private var reachedBeforeReset: Double? = null
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if ((outputEncoding != C.ENCODING_PCM_16BIT && outputEncoding != C.ENCODING_PCM_FLOAT) ||
@@ -77,7 +79,7 @@ internal class EqualizerAudioProcessor(
         onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
         // The level the old core had reached: a rise under way (a seek or Next inside its second) carries on.
-        val reached = equalizer?.level
+        val reached = equalizer?.level ?: reachedBeforeReset
         equalizer?.close()
         val settings = readSettings()
         equalizer = (reached?.let { NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings, it) }
@@ -88,6 +90,8 @@ internal class EqualizerAudioProcessor(
     }
 
     override fun onReset() {
+        // An error restart or a stop then prepare: a rise under way carries on in the core built after it.
+        equalizer?.let { reachedBeforeReset = it.level }
         equalizer?.close(); equalizer = null; fadePending = false; ended = false
         meter?.forgetProcessed()
     }
@@ -406,7 +410,9 @@ internal class PcmOnlyAudioSink(
         } catch (failure: AudioSink.InitializationException) {
             if (streams != null) crossfade.onSinkError()
             // A float track that would not start: 16-bit from now on; the service restarts in place.
-            if (streams != null && AndroidFloatOutput.floatInUse) AndroidFloatOutput.onTrackFailed()
+            if (streams != null) {
+                if (AndroidFloatOutput.floatInUse) AndroidFloatOutput.onTrackFailed() else AndroidFloatOutput.onSixteenBitFailed()
+            }
             throw failure
         }
     }
