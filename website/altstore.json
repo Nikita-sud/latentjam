@@ -18,13 +18,20 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.9.7",
+          "date": "2026-12-01T06:57:39Z",
+          "localizedDescription": "Folders can be albums again, the sound of a video can become a track, moved files keep their history on Android 11+, and SMART builds its queues with a new engine. Plus a long list of fixes on Android and iOS. Still fully on-device: no account, no catalogue, no network.",
+          "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.7/LatentJam-v0.9.7-unsigned.ipa",
+          "size": 46134642,
+          "buildVersion": "48",
+          "minOSVersion": "15.1"
+        },
+        {
           "version": "0.9.6",
           "date": "2026-11-24T18:55:09Z",
           "localizedDescription": "A release of fixes: more than a hundred of them, across playback, history, the library, tags, backups and analysis, on Android and on iOS. Two things are new: a smart crossfade, and albums that play without gaps on iPhone. Still fully on-device: no account, no catalogue, no network.",
           "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.6/LatentJam-v0.9.6-unsigned.ipa",
-          "size": 46300119,
-          "buildVersion": "47",
-          "minOSVersion": "15.1"
+          "size": 46300119
         },
         {
           "version": "0.9.5",
@@ -145,11 +152,11 @@
           "NSAppleMusicUsageDescription": "LatentJam uses your on-device music library to organize tracks and make private recommendations locally."
         }
       },
-      "version": "0.9.6",
-      "versionDate": "2026-11-24T18:55:09Z",
-      "versionDescription": "A release of fixes: more than a hundred of them, across playback, history, the library, tags, backups and analysis, on Android and on iOS. Two things are new: a smart crossfade, and albums that play without gaps on iPhone. Still fully on-device: no account, no catalogue, no network.",
-      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.6/LatentJam-v0.9.6-unsigned.ipa",
-      "size": 46300119
+      "version": "0.9.7",
+      "versionDate": "2026-12-01T06:57:39Z",
+      "versionDescription": "Folders can be albums again, the sound of a video can become a track, moved files keep their history on Android 11+, and SMART builds its queues with a new engine. Plus a long list of fixes on Android and iOS. Still fully on-device: no account, no catalogue, no network.",
+      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.7/LatentJam-v0.9.7-unsigned.ipa",
+      "size": 46134642
     }
   ],
   "news": []
