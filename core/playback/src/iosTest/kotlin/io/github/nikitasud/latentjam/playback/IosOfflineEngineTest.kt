@@ -165,6 +165,30 @@ internal class IosOfflineEngineTest {
         }
     }
 
+    @Test fun aRiseUnderWayCarriesOnIntoTheNextTrack() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                runBlocking { engine.setPreamp(-2400) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                runBlocking { engine.setPreamp(-600) }
+                engine.renderOffline(4410)
+                // Next inside the second of the rise: a new track, a new core, the same gentle climb.
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                val next = engine.renderOffline(4410)
+                val j = next.size - 1
+                val atTarget = (j - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(next[j]) < abs(atTarget) * 0.5, "still well below the target: ${next[j]} vs $atTarget")
+                assertTrue(abs(next[j]) > abs(atTarget) * 10.0.pow(-24.0 / 20.0 + 6.0 / 20.0), "and above where it started")
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
     @Test fun aDeviceMetOnlyInPassingLeavesNoFloorBehind() {
         val defaults = NSUserDefaults.standardUserDefaults
         val saved = defaults.objectForKey(PREAMP_ROUTES)

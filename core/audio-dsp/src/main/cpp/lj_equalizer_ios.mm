@@ -27,6 +27,9 @@ struct LJRenderState {
     std::mutex _control;
     std::array<int32_t, 10> _levels;
     int _enabled, _bass, _preamp;
+    /* The level the last core had reached when its resources went: a load or a cue builds a new core, and a rise
+     * under way carries on in it instead of jumping to the target. 0 before any core. */
+    double _lastLevel;
 }
 - (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp;
 - (void)setOutputGain:(float)gain;
@@ -88,12 +91,14 @@ struct LJRenderState {
     _render.channels = input.channelCount; _render.capacity = self.maximumFramesToRender;
     for (uint32_t c = 0; c < _render.channels; ++c) _render.storage[c] = _render.input->mBuffers[c].mData;
     lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass, _preamp);
+    if (_lastLevel > 0) lj_eq_start_level(_render.core, _lastLevel);
     lj_eq_reset(_render.core);
     if (_render.fadePending.load()) lj_eq_fade_in(_render.core);
     return YES;
 }
 - (void)deallocateRenderResources {
     std::lock_guard<std::mutex> guard(_control);
+    if (_render.core) _lastLevel = lj_eq_current_level(_render.core);
     lj_eq_destroy(_render.core); _render.core = nullptr; _render.input = nullptr;
     _inputBuffer = nil;
     [super deallocateRenderResources];

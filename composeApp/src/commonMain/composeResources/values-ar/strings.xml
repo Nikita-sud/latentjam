@@ -775,7 +775,7 @@
     <string name="settings_crossfade">انتقالات سلسة</string>
     <string name="settings_crossfade_subtitle">تتداخل نهاية المقطع مع بداية المقطع التالي</string>
     <string name="settings_sound">الصوت</string>
-    <string name="settings_sound_subtitle">المعادل ومستوى الخرج والانتقالات</string>
+    <string name="settings_sound_subtitle">المعادل ومستوى الإخراج والانتقالات</string>
     <string name="settings_adaptive_crossfade">تداخل ذكي</string>
     <string name="settings_adaptive_crossfade_subtitle">يطول بين المقاطع المتشابهة ويقصر عند اختلاف الصوت</string>
     <string name="settings_crossfade_value">%1$d ث</string>

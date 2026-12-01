@@ -654,7 +654,7 @@
     <string name="settings_crossfade">Transisi mulus</string>
     <string name="settings_crossfade_subtitle">Akhir lagu bertumpuk dengan awal lagu berikutnya</string>
     <string name="settings_sound">Suara</string>
-    <string name="settings_sound_subtitle">Equalizer, level keluaran, dan transisi</string>
+    <string name="settings_sound_subtitle">Equalizer, level output, dan transisi</string>
     <string name="settings_adaptive_crossfade">Crossfade cerdas</string>
     <string name="settings_adaptive_crossfade_subtitle">Lebih lama untuk lagu serupa, lebih singkat saat karakter suara berubah</string>
     <string name="settings_crossfade_value">%1$d dtk</string>

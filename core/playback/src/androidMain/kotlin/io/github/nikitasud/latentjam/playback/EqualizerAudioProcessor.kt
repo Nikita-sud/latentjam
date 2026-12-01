@@ -394,9 +394,10 @@ internal class PcmOnlyAudioSink(
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
         return try {
-            super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also {
+            super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { accepted ->
                 meter?.outputBufferUs = audioTrackBufferSizeUs
-                if (streams != null) AndroidFloatOutput.onTrackWorking()
+                // Accepted means a track plays: false also covers a track still failing to start (for up to 200 ms).
+                if (accepted && streams != null) AndroidFloatOutput.onTrackWorking()
             }
         } catch (failure: AudioSink.WriteException) {
             // Media3 may recover from this by itself, restarting the track it reads at 0:00: see CrossfadeSettings.interruptedJoin.

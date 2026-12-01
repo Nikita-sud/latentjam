@@ -36,6 +36,8 @@ internal class AndroidOutputRouteTest {
     fun theSystemMediaOrderPicksTheOutput() {
         assertEquals(EqualizerOutputKind.WIRED, before13(listOf(speaker, dac, jack)).kind, "wired before USB")
         assertEquals(DetectedRoute(EqualizerOutputKind.WIRED, null), before13(listOf(speaker, jack)), "the jack's model name is no name")
+        val h2w = OutputDevice(AudioDeviceInfo.TYPE_WIRED_HEADSET, "h2w")
+        assertEquals(DetectedRoute(EqualizerOutputKind.WIRED, null), before13(listOf(speaker, h2w)), "nor is the kernel switch's name")
         assertEquals(DetectedRoute(EqualizerOutputKind.SPEAKER, null), before13(listOf(speaker)))
         assertEquals(EqualizerOutputKind.BLUETOOTH, before13(listOf(speaker, buds, dac), bluetooth = "x").kind)
         assertEquals(EqualizerOutputKind.USB, before13(listOf(speaker, buds, dac)).kind, "Bluetooth only when media is routed there")

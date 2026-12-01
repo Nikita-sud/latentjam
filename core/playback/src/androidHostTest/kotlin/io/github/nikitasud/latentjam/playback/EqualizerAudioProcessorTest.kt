@@ -110,6 +110,12 @@ internal class EqualizerAudioProcessorTest {
             assertTrue(!AndroidFloatOutput.takeRestart())
             assertTrue(AndroidFloatOutput.passRecovery(), "the app lets that error pass")
             assertTrue(!AndroidFloatOutput.passRecovery(), "a second error after the restart is the app's to handle")
+            // The app often never sees the restarted error: a pass left over must not swallow a later failure.
+            AndroidFloatOutput.resetForTest()
+            assertTrue(AndroidFloatOutput.onTrackFailed())
+            assertTrue(AndroidFloatOutput.takeRestart())
+            assertTrue(!AndroidFloatOutput.passRecovery(nowNanos = System.nanoTime() + 3_000_000_000L), "a stale pass is void")
+            assertTrue(!AndroidFloatOutput.passRecovery(), "and gone for good")
             assertEquals(C.ENCODING_PCM_16BIT, processor.configure(format).encoding)
             processor.flush(StreamMetadata.DEFAULT)
             processor.queueInput(buffer(List(400) { 1000 }))
@@ -161,6 +167,24 @@ internal class EqualizerAudioProcessorTest {
         } finally {
             AndroidFloatOutput.resetForTest()
         }
+    }
+
+    @Test fun aSeekDuringARiseStartsTheNewStreamWhereTheRiseHadGot() {
+        var settings = SoftwareEqualizerSettings(preamp = -2400)
+        val processor = EqualizerAudioProcessor { settings }
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        settings = settings.copy(preamp = 0)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        // A seek inside the second of the rise: a new core for the new stream.
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        val after = read(processor.output)
+        assertTrue(after.isNotEmpty() && after.last() < 2000, "still well down after the seek: ${after.lastOrNull()}")
+        assertTrue(after.last() > 10000 * 0.063, "and above where it started")
     }
 
     @Test fun theMeterKeepsTheLoudestLevelOfTheLastSecondAndAHalfOfAudio() {

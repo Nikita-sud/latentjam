@@ -671,7 +671,7 @@
     <string name="settings_crossfade">Yumuşak geçişler</string>
     <string name="settings_crossfade_subtitle">Bir parçanın sonu bir sonrakinin başlangıcıyla örtüşür</string>
     <string name="settings_sound">Ses</string>
-    <string name="settings_sound_subtitle">Ekolayzer, çıkış seviyesi ve geçişler</string>
+    <string name="settings_sound_subtitle">Ekolayzır, çıkış seviyesi ve geçişler</string>
     <string name="settings_adaptive_crossfade">Akıllı geçiş</string>
     <string name="settings_adaptive_crossfade_subtitle">Benzer parçalar arasında daha uzun, ses değiştiğinde daha kısa</string>
     <string name="settings_crossfade_value">%1$d sn</string>

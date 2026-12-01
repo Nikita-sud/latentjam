@@ -83,8 +83,9 @@ internal class AndroidEqualizerController private constructor(context: Context) 
         val handler = Handler(looper)
         runCatching {
             // A device callback can arrive before media is routed to the device: look again shortly after.
-            // Registering delivers every device already present as "added": that listing says nothing about order.
-            var initialListing = true
+            // Registering delivers every device already present as "added" at once: that listing says nothing about
+            // order. Timed rather than "the first call", so a listing the system skips does not swallow a real plug-in.
+            val registeredAt = android.os.SystemClock.elapsedRealtime()
             val refresh = {
                 refreshOutputRoute()
                 for (delayMs in ROUTE_RECHECK_MS) handler.postDelayed({ refreshOutputRoute() }, delayMs)
@@ -92,9 +93,8 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             audioManager?.registerAudioDeviceCallback(
                 object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                        if (initialListing) initialListing = false
                         // Only a wired output: a Bluetooth watch or a remote submix joining says nothing about them.
-                        else addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
+                        if (android.os.SystemClock.elapsedRealtime() - registeredAt >= INITIAL_LISTING_MS) addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
                         refresh()
                     }
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
@@ -246,6 +246,9 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_DOCK, AudioDeviceInfo.TYPE_HDMI,
         )
 
+        /** What a built-in jack reports as its product name on many phones (the kernel switch's name): no device. */
+        private val JACK_SWITCH_NAMES = setOf("h2w", "headset", "headphone", "headphones", "wired headset", "wired headphones")
+
         /** [model] is the phone's own model: a built-in jack reports it as its product name, which names no device. */
         internal fun describe(device: OutputDevice, model: String?): DetectedRoute {
             val kind = when (device.type) {
@@ -260,7 +263,9 @@ internal class AndroidEqualizerController private constructor(context: Context) 
                 else -> EqualizerOutputKind.OTHER
             }
             val name = if (kind == EqualizerOutputKind.SPEAKER) null else {
-                device.productName?.trim()?.takeIf { it.isNotEmpty() && it != model }
+                device.productName?.trim()?.takeIf {
+                    it.isNotEmpty() && it != model && !(kind == EqualizerOutputKind.WIRED && it.lowercase() in JACK_SWITCH_NAMES)
+                }
             }
             return DetectedRoute(kind, name)
         }
@@ -330,6 +335,7 @@ internal class AndroidEqualizerController private constructor(context: Context) 
             10.0.pow((toMillibels - fromMillibels) / 2000.0).toFloat()
 
         private val ROUTE_RECHECK_MS = longArrayOf(300L, 1000L)
+        private const val INITIAL_LISTING_MS = 500L
 
         private fun AudioDeviceInfo.asOutput() = OutputDevice(type, productName?.toString(), id)
 

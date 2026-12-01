@@ -986,6 +986,16 @@ internal class IosAudioEngine(
                 level,
             )
         }
+        // The notice thread may have set a floor between the read above and this publication, which then put the
+        // louder level back: publish the floor again and hold it at once.
+        val after = noticeFloor
+        if (after != NO_FLOOR && after < level) {
+            unitLevel = after
+            settings.levels.toIntArray().usePinned {
+                lj_eq_ios_set_settings(equalizer, if (settings.enabled) 1 else 0, it.addressOf(0), settings.bass, after)
+            }
+            lj_eq_ios_settle_preamp(equalizer)
+        }
     }
 
     private fun restoreCurve() {
