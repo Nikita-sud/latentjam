@@ -11,8 +11,13 @@ extern "C" {
 typedef struct lj_equalizer lj_equalizer;
 lj_equalizer *lj_eq_create(int sample_rate, int channels);
 void lj_eq_destroy(lj_equalizer *eq);
-/* preamp is in millibels (-3000..600) and applies even while enabled == 0; 0 is unity. */
+/* preamp is in millibels (-3000..0) and applies even while enabled == 0; 0 is unity. A change of
+ * preamp alone ramps the level over 20 ms and keeps the filters running; a tone change crossfades
+ * to a new filter bank. Serialized producer only. */
 void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t levels[10], int bass, int preamp);
+/* Rendering stopped only: the newest preamp holds at once, including for the frames the limiter
+ * delays, so a stream resumed after an output change does not start at the old level. */
+void lj_eq_settle_preamp(lj_equalizer *eq);
 void lj_eq_reset(lj_equalizer *eq);
 /* Rendering stopped or on the render thread. After a seek or restart the first input frames
  * rise from silence over 5 ms, so a waveform resumed mid-cycle does not click. Reset cancels it. */

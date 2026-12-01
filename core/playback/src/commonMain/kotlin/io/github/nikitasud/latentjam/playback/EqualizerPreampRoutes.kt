@@ -5,15 +5,19 @@
 package io.github.nikitasud.latentjam.playback
 
 /**
- * Maps an active output route to a stable persistence key and bounds per-route pre-amp storage.
+ * Maps an active output route to a stable persistence key and keeps the per-route levels.
  *
  * Keys distinguish unnamed wired headphones from unnamed USB DACs while grouping named dongles and
  * Bluetooth headsets by their normalized product name, so unplugging an amplified USB dongle
- * restores the speaker's 0 dB gain automatically and plugging it back in restores its attenuation.
+ * restores the speaker's level and plugging it back in restores its attenuation. Entries are kept
+ * in order of last use; a route set back to 0 dB stays recorded, so it is not mistaken for a
+ * device never met.
  */
 internal object EqualizerPreampRoutes {
     const val DEFAULT_KEY = "default"
     const val MAX_STORED_ROUTES = 32
+    /** Long enough for any real product name; bounded so a stored key always decodes again. */
+    const val MAX_NAME_CODE_POINTS = 64
     private const val VERSION = "v1"
     private val WHITESPACE = Regex("\\s+")
 
@@ -21,7 +25,7 @@ internal object EqualizerPreampRoutes {
         if (kind == null) return DEFAULT_KEY
         if (kind == EqualizerOutputKind.SPEAKER) return "speaker"
         val normalized = name?.trim()?.replace(WHITESPACE, " ")?.lowercase()?.takeIf { it.isNotEmpty() }
-        if (normalized != null) return "${kind.name.lowercase()}:${normalized.take(96)}"
+        if (normalized != null) return "${kind.name.lowercase()}:${normalized.takeCodePoints(MAX_NAME_CODE_POINTS)}"
         return when (kind) {
             EqualizerOutputKind.SPEAKER -> "speaker"
             EqualizerOutputKind.WIRED -> "wired"
@@ -36,38 +40,52 @@ internal object EqualizerPreampRoutes {
         SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS,
     )
 
+    /**
+     * The level for [key], and whether it was inherited. A USB DAC or wired output met for the
+     * first time starts at the level the most recently used output of the same kind had, when that
+     * was an attenuation: a second dongle on the same sensitive IEMs must not start 18 dB louder.
+     * It can only start quieter than 0 dB, never louder.
+     */
+    fun resolve(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Pair<Int, Boolean> {
+        routes[key]?.let { return sanitize(it) to false }
+        if (kind != EqualizerOutputKind.USB && kind != EqualizerOutputKind.WIRED) return 0 to false
+        val prefix = kind.name.lowercase()
+        val inherited = routes.entries.lastOrNull { it.key == prefix || it.key.startsWith("$prefix:") }
+            ?.value?.let(::sanitize)?.takeIf { it < 0 }
+        return (inherited ?: 0) to (inherited != null)
+    }
+
+    /** [key] set to [millibels] (0 included) and made the most recently used; the oldest beyond the cap go. */
     fun updated(routes: Map<String, Int>, key: String, millibels: Int): LinkedHashMap<String, Int> {
-        val clamped = sanitize(millibels)
         val result = LinkedHashMap<String, Int>(routes.size + 1)
         for ((existingKey, existingValue) in routes) {
-            val clean = sanitize(existingValue)
-            if (existingKey != key && clean != 0 && existingKey.isNotEmpty()) {
-                result[existingKey] = clean
-            }
+            if (existingKey != key && existingKey.isNotEmpty()) result[existingKey] = sanitize(existingValue)
         }
-        if (clamped != 0 && key.isNotEmpty()) {
-            result[key] = clamped
-            while (result.size > MAX_STORED_ROUTES) {
-                val oldest = result.keys.firstOrNull() ?: break
-                result.remove(oldest)
-            }
+        if (key.isNotEmpty()) result[key] = sanitize(millibels)
+        while (result.size > MAX_STORED_ROUTES) {
+            val oldest = result.keys.firstOrNull() ?: break
+            result.remove(oldest)
         }
         return result
     }
 
+    /** [key] made the most recently used, when it is stored; otherwise [routes] unchanged. */
+    fun touched(routes: Map<String, Int>, key: String): Map<String, Int> {
+        val value = routes[key] ?: return routes
+        if (routes.keys.lastOrNull() == key) return routes
+        return updated(routes, key, value)
+    }
+
     fun encode(routes: Map<String, Int>): String = buildString {
-        var written = 0
-        val entries = routes.entries.filter { it.key.isNotEmpty() && sanitize(it.value) != 0 }
+        val entries = routes.entries.filter { it.key.isNotEmpty() }
         val tail = if (entries.size > MAX_STORED_ROUTES) entries.drop(entries.size - MAX_STORED_ROUTES) else entries
-        for ((key, rawValue) in tail) {
-            val value = sanitize(rawValue)
-            if (written > 0) append('\n')
+        tail.forEachIndexed { index, (key, rawValue) ->
+            if (index > 0) append('\n')
             append(VERSION)
             append('|')
             append(key.encodeHex())
             append('|')
-            append(value)
-            written++
+            append(sanitize(rawValue))
         }
     }
 
@@ -78,7 +96,7 @@ internal object EqualizerPreampRoutes {
             val parts = line.split('|')
             if (parts.size != 3 || parts[0] != VERSION) continue
             val key = parts[1].decodeHex()?.takeIf { it.isNotEmpty() } ?: continue
-            val value = parts[2].toIntOrNull()?.let(::sanitize)?.takeIf { it != 0 } ?: continue
+            val value = parts[2].toIntOrNull()?.let(::sanitize) ?: continue
             result.remove(key)
             result[key] = value
             while (result.size > MAX_STORED_ROUTES) {
@@ -87,6 +105,17 @@ internal object EqualizerPreampRoutes {
             }
         }
         return result
+    }
+
+    /** At most [count] code points, never splitting a surrogate pair. */
+    private fun String.takeCodePoints(count: Int): String {
+        var index = 0
+        var taken = 0
+        while (index < length && taken < count) {
+            index += if (this[index].isHighSurrogate() && index + 1 < length && this[index + 1].isLowSurrogate()) 2 else 1
+            taken++
+        }
+        return substring(0, index)
     }
 
     private fun String.encodeHex(): String {
@@ -101,7 +130,7 @@ internal object EqualizerPreampRoutes {
     }
 
     private fun String.decodeHex(): String? {
-        if (isEmpty() || length % 2 != 0 || length > 512) return null
+        if (isEmpty() || length % 2 != 0 || length > 1024) return null
         val bytes = ByteArray(length / 2)
         for (i in bytes.indices) {
             val hi = hexDigit(this[i * 2])
@@ -120,4 +149,38 @@ internal object EqualizerPreampRoutes {
     }
 
     private const val HEX = "0123456789abcdef"
+}
+
+/**
+ * The per-route levels of one platform, persisted through [load]/[save]. Not thread-safe: each
+ * controller calls it under its own confinement (Android: its lock; iOS: the main thread).
+ */
+internal class PreampRouteTable(private val load: () -> String?, private val save: (String) -> Unit) {
+    private var routes: Map<String, Int> = EqualizerPreampRoutes.decode(load())
+
+    fun reload() { routes = EqualizerPreampRoutes.decode(load()) }
+
+    /** All stored levels, most recently used last. */
+    val snapshot: Map<String, Int> get() = routes
+
+    /** The level of the route now in use. Records the use, and an inherited level, so both are kept. */
+    fun enter(kind: EqualizerOutputKind?, key: String): Int {
+        val (level, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key)
+        val next = if (inherited) EqualizerPreampRoutes.updated(routes, key, level) else EqualizerPreampRoutes.touched(routes, key)
+        if (next !== routes) write(next)
+        return level
+    }
+
+    /** Sets [key]'s level; returns it clamped. Writes only when something changed. */
+    fun set(key: String, millibels: Int): Int {
+        val level = EqualizerPreampRoutes.sanitize(millibels)
+        if (routes[key] == level && routes.keys.lastOrNull() == key) return level
+        write(EqualizerPreampRoutes.updated(routes, key, level))
+        return level
+    }
+
+    private fun write(next: Map<String, Int>) {
+        routes = next
+        save(EqualizerPreampRoutes.encode(next))
+    }
 }

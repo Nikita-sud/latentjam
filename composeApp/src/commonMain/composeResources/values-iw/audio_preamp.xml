@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">קדם-מגבר</string>
-    <string name="equalizer_preamp_subtitle">הגבר יציאה בצעדים של 0.5 dB, פעיל גם כשהאקוולייזר כבוי. הנמך עבור אוזניות IEM רגישות וממירי USB DAC מוגברים.</string>
-    <string name="equalizer_preamp_route">נשמר עבור %1$s · פעיל גם ללא אקוולייזר</string>
-    <string name="equalizer_preamp_quieter">הנמך קדם-מגבר ב-0.5 dB</string>
-    <string name="equalizer_preamp_louder">הגבר קדם-מגבר ב-0.5 dB</string>
+    <string name="equalizer_preamp">רמת יציאה</string>
+    <string name="equalizer_preamp_subtitle">מנמיך את כל מה ש-LatentJam מנגן, גם כשהאקוולייזר כבוי. נשמר לכל יציאה; יציאת USB או חוטית חדשה מתחילה ברמה של הקודמת.</string>
+    <string name="equalizer_preamp_route">נשמר עבור %1$s</string>
+    <string name="equalizer_preamp_quieter">הנמך את רמת היציאה ב-0.5 dB</string>
+    <string name="equalizer_preamp_louder">הגבר את רמת היציאה ב-0.5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">שמע USB</string>
-    <string name="equalizer_signal_float">%1$s קילוהרץ · 32 סיביות צפה</string>
 </resources>

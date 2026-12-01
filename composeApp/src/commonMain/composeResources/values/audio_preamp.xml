@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">Pre-amp</string>
-    <string name="equalizer_preamp_subtitle">Output gain in 0.5 dB steps, active even when the equalizer is off. Lower it for sensitive IEMs and amplified USB DACs.</string>
-    <string name="equalizer_preamp_route">Saved for %1$s · active even when the equalizer is off</string>
-    <string name="equalizer_preamp_quieter">Lower pre-amp by 0.5 dB</string>
-    <string name="equalizer_preamp_louder">Raise pre-amp by 0.5 dB</string>
+    <string name="equalizer_preamp">Output level</string>
+    <string name="equalizer_preamp_subtitle">Lowers everything LatentJam plays, also with the equalizer off. Remembered for each output; a new USB or wired output starts at the level of the previous one.</string>
+    <string name="equalizer_preamp_route">Saved for %1$s</string>
+    <string name="equalizer_preamp_quieter">Lower output level by 0.5 dB</string>
+    <string name="equalizer_preamp_louder">Raise output level by 0.5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB audio</string>
-    <string name="equalizer_signal_float">%1$s kHz · 32-bit float</string>
 </resources>

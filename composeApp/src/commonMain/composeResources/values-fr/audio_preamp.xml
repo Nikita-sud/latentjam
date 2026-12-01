@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">Préampli</string>
-    <string name="equalizer_preamp_subtitle">Gain de sortie par pas de 0,5 dB, actif même lorsque l’égaliseur est désactivé. Baissez-le pour les écouteurs sensibles et les DAC USB.</string>
-    <string name="equalizer_preamp_route">Mémorisé pour %1$s · actif même sans égaliseur</string>
-    <string name="equalizer_preamp_quieter">Baisser le préampli de 0,5 dB</string>
-    <string name="equalizer_preamp_louder">Monter le préampli de 0,5 dB</string>
+    <string name="equalizer_preamp">Niveau de sortie</string>
+    <string name="equalizer_preamp_subtitle">Baisse tout ce que joue LatentJam, même égaliseur désactivé. Mémorisé pour chaque sortie ; une nouvelle sortie USB ou filaire démarre au niveau de la précédente.</string>
+    <string name="equalizer_preamp_route">Enregistré pour %1$s</string>
+    <string name="equalizer_preamp_quieter">Baisser le niveau de sortie de 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Monter le niveau de sortie de 0,5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_signal_float">%1$s kHz · flottant 32 bits</string>
 </resources>

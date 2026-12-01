@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.playback
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -96,19 +97,42 @@ internal class SoftwareEqualizerTest {
         assertEquals(preset, preset.withPreset(-1))
     }
 
-    @Test fun preampAttenuatesEvenWhenEqualizerIsOffAndLimitsBoostedPeaks() {
+    @Test fun preampAttenuatesEvenWhenEqualizerIsOffAndNeverBoosts() {
         val unity = SoftwareEqualizerSettings(enabled = false, preamp = 0)
         val attenuated = SoftwareEqualizerSettings(enabled = false, levels = List(10) { 1500 }, preamp = -1800)
         val deltaDb = 20 * log10(amplitude(attenuated, 1000.0) / amplitude(unity, 1000.0))
         assertTrue(abs(deltaDb - (-18.0)) < 0.05, "Expected -18 dB with EQ off, measured=$deltaDb dB")
 
-        val boosted = SoftwareEqualizer(48000, 2, SoftwareEqualizerSettings(enabled = false, preamp = 600))
-        val frame = FloatArray(2)
+        assertEquals(0, SoftwareEqualizerSettings(preamp = 600).sanitized().preamp)
+        val requestedBoost = SoftwareEqualizer(48000, 2, SoftwareEqualizerSettings(enabled = false, preamp = 600))
+        val bypass = SoftwareEqualizer(48000, 2, SoftwareEqualizerSettings(enabled = false))
+        val a = FloatArray(2)
+        val b = FloatArray(2)
         repeat(4800) {
-            frame[0] = 0.9f; frame[1] = -0.225f
-            boosted.process(frame)
-            assertTrue(abs(frame[0]) <= 0.944062f && abs(frame[1] + frame[0] / 4f) < 1e-5f)
+            a[0] = 0.9f; a[1] = -0.225f; b[0] = 0.9f; b[1] = -0.225f
+            requestedBoost.process(a); bypass.process(b)
+            assertTrue(a.contentEquals(b), "a boost request is unity")
         }
+    }
+
+    @Test fun aLevelChangeKeepsTheToneFiltersRunning() {
+        val tone = SoftwareEqualizerSettings(true, List(10) { if (it < 2) 1500 else 0 }, 1000)
+        val moved = SoftwareEqualizer(48000, 1, tone.copy(preamp = -600))
+        val held = SoftwareEqualizer(48000, 1, tone.copy(preamp = -600))
+        val a = FloatArray(1)
+        val b = FloatArray(1)
+        var peak = 0.0
+        var deviation = 0.0
+        repeat(48000) { index ->
+            if (index == 24000) moved.update(tone.copy(preamp = -650))
+            val input = (0.01 * sin(2 * PI * 40 * index / 48000)).toFloat()
+            a[0] = input; b[0] = input
+            moved.process(a); held.process(b)
+            peak = maxOf(peak, abs(b[0]).toDouble())
+            deviation = maxOf(deviation, abs(a[0] - b[0]).toDouble())
+        }
+        val step = 1 - 10.0.pow(-0.5 / 20)
+        assertTrue(deviation <= step * peak * 1.02, "deviation=$deviation, step=${step * peak}")
     }
 
     @Test fun liveEditsAndBypassTakeEffectWithoutRecreatingTheProcessor() {

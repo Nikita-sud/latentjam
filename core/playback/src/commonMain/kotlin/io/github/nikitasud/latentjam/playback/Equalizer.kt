@@ -60,21 +60,17 @@ public data class EqualizerState(
     public val supportsFrequencyResponse: Boolean = false,
     public val preampMillibels: Int = 0,
     public val minPreampMillibels: Int = -3000,
-    public val maxPreampMillibels: Int = 600,
+    public val maxPreampMillibels: Int = 0,
     public val preampSupported: Boolean = false,
     public val outputRouteKind: EqualizerOutputKind? = null,
     public val outputRouteName: String? = null,
 )
 
-/**
- * Sample rate of the configured PCM stream, recent peak attenuation in positive dB, and whether
- * the DSP stage feeds a 32-bit floating-point output track.
- */
+/** Sample rate of the configured PCM stream and recent peak attenuation, in positive dB. */
 public data class EqualizerProcessingState(
     public val sampleRateHz: Int? = null,
     /** Null means this output cannot report its limiter; zero means no recent attenuation. */
     public val limiterReductionDb: Float? = null,
-    public val floatOutput: Boolean = false,
 )
 
 /**

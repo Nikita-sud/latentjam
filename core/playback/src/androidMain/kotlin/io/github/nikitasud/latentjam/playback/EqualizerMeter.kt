@@ -9,14 +9,12 @@ import kotlin.math.log10
 /** Audio-owned primitive writes; UI snapshots are allocated only by an active collector. */
 internal class EqualizerMeter {
     @Volatile private var sampleRate = 0
-    @Volatile private var floatOutput = false
     @Volatile private var heldGain = 1f
     @Volatile private var lastReport = Long.MIN_VALUE
     private var lastPeak = Long.MIN_VALUE
 
-    fun report(rate: Int, minimumGain: Float, now: Long = System.nanoTime(), isFloatOutput: Boolean = false) {
+    fun report(rate: Int, minimumGain: Float, now: Long = System.nanoTime()) {
         sampleRate = rate
-        floatOutput = isFloatOutput
         val gain = minimumGain.coerceIn(0.000001f, 1f)
         if (lastPeak == Long.MIN_VALUE || now - lastPeak >= HOLD_NANOS || gain <= heldGain) {
             heldGain = gain
@@ -27,12 +25,8 @@ internal class EqualizerMeter {
 
     fun snapshot(now: Long = System.nanoTime()): EqualizerProcessingState {
         val recent = lastReport != Long.MIN_VALUE && now - lastReport <= STALE_NANOS
-        val rate = sampleRate.takeIf { it > 0 }
-        return EqualizerProcessingState(
-            sampleRateHz = rate,
-            limiterReductionDb = if (recent && heldGain < 1f) (-20 * log10(heldGain.toDouble())).toFloat() else 0f,
-            floatOutput = rate != null && floatOutput,
-        )
+        return EqualizerProcessingState(sampleRate.takeIf { it > 0 },
+            if (recent && heldGain < 1f) (-20 * log10(heldGain.toDouble())).toFloat() else 0f)
     }
 
     companion object {

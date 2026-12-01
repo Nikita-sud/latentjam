@@ -2182,17 +2182,18 @@ internal class IosPlaybackController(
         // or pulling an AirPod. Everything else (new device, category change) is
         // none of our business and would pause on innocuous route reshuffles.
         val oldDeviceGone = reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable.toLong()
+        // The new output's level at once, in this main-queue delivery: the engine keeps rendering through a route
+        // change with an unchanged format, and every later hop would play the new device at the old level.
+        audioEngine.refreshOutputRoute()
         if (!oldDeviceGone) {
             // The music moves to the new route (a device that joined): it is where it sounds from now on. Not noted
             // for a device that went away, so that [recoverFileOutput] still sees what was lost.
             mainScope.launch {
-                audioEngine.refreshOutputRoute()
                 if (activeBackend == PlaybackBackend.FILE && playing) playingRoute = currentOutputPorts()
             }
             return
         }
         mainScope.launch {
-            audioEngine.refreshOutputRoute()
             if (activeBackend == PlaybackBackend.FILE && (playing || transportFade.pausePending)) {
                 pauseFromSystem()
             }

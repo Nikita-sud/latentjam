@@ -78,8 +78,14 @@ internal class IosAudioEngine(
     private var playerBus = 0
     private var standbyBus = 1
     private val preferences = NSUserDefaults.standardUserDefaults
-    private var preampRoutes: LinkedHashMap<String, Int> = LinkedHashMap()
-    private var currentRoute: DetectedRoute = if (offlineFormat == null) detectCurrentRoute() else DetectedRoute(null, null)
+    private val preamps = PreampRouteTable(
+        load = { preferences.stringForKey(KEY_PREAMP_ROUTES) },
+        save = { preferences.setObject(it, KEY_PREAMP_ROUTES) },
+    )
+    /** Where the output route comes from: the audio session, or nothing for an offline engine. Tests replace it. */
+    internal var routeSource: () -> DetectedRoute =
+        if (offlineFormat == null) ::detectCurrentRoute else { -> DetectedRoute(null, null) }
+    private var currentRoute: DetectedRoute = routeSource()
     private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     private var settings = restoreSettings()
     private var equalizer = checkNotNull(lj_eq_ios_create()) { "Could not instantiate the shared EQ Audio Unit" }
@@ -99,7 +105,7 @@ internal class IosAudioEngine(
                 }
                 val rate = lj_eq_ios_sample_rate(equalizer).takeIf { it > 0 }
                 val reduction = if (heldGain < 1f) (-20 * log10(heldGain.toDouble())).toFloat() else 0f
-                emit(EqualizerProcessingState(rate, reduction, floatOutput = rate != null))
+                emit(EqualizerProcessingState(rate, reduction))
             }
             delay(100)
         }
@@ -879,10 +885,9 @@ internal class IosAudioEngine(
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
     override suspend fun setPreamp(levelMillibels: Int) {
         withContext(Dispatchers.Main.immediate) {
-            val updatedRoutes = EqualizerPreampRoutes.updated(preampRoutes, currentRouteKey, levelMillibels)
-            preampRoutes = updatedRoutes
-            preferences.setObject(EqualizerPreampRoutes.encode(updatedRoutes), KEY_PREAMP_ROUTES)
-            val clamped = updatedRoutes[currentRouteKey] ?: 0
+            // The route may have changed while the app was suspended: the level belongs to the output now in use.
+            refreshOutputRoute()
+            val clamped = preamps.set(currentRouteKey, levelMillibels)
             val updated = settings.copy(preamp = clamped).sanitized()
             if (updated != settings || mutableState.value.preampMillibels != clamped) {
                 settings = updated
@@ -893,15 +898,19 @@ internal class IosAudioEngine(
     }
     override suspend fun reset() { edit { SoftwareEqualizerSettings(enabled = it.enabled, preset = 0, preamp = it.preamp) } }
 
-    internal fun refreshOutputRoute(detected: DetectedRoute = if (offlineFormat == null) detectCurrentRoute() else currentRoute) {
+    internal fun refreshOutputRoute(detected: DetectedRoute = routeSource()) {
+        // No output (a moment during a route change, or a media-services reset) is not a device: keep the level in use.
+        if (detected.kind == null) return
         val nextKey = EqualizerPreampRoutes.keyFor(detected.kind, detected.name)
         if (detected == currentRoute && nextKey == currentRouteKey) return
         currentRoute = detected
         currentRouteKey = nextKey
-        val nextPreamp = preampRoutes[nextKey] ?: 0
-        val updated = settings.copy(preamp = nextPreamp).sanitized()
+        val updated = settings.copy(preamp = preamps.enter(detected.kind, nextKey)).sanitized()
+        val changed = updated.preamp != settings.preamp
         settings = updated
         applySettings()
+        // Paused, the limiter still holds frames rendered at the old level, and resuming would ramp from it.
+        if (changed && !engine.running) lj_eq_ios_settle_preamp(equalizer)
         publishEqualizerState()
     }
 
@@ -929,9 +938,9 @@ internal class IosAudioEngine(
     }
 
     private fun restoreCurve() {
-        if (offlineFormat == null) {
-            currentRoute = detectCurrentRoute()
-            currentRouteKey = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
+        routeSource().takeIf { it.kind != null }?.let { route ->
+            currentRoute = route
+            currentRouteKey = EqualizerPreampRoutes.keyFor(route.kind, route.name)
         }
         settings = restoreSettings()
         applySettings()
@@ -946,13 +955,13 @@ internal class IosAudioEngine(
             preferences.objectForKey(KEY_PRESET) != null && it in SoftwareEqualizerSettings.PRESETS.indices &&
                 levels == SoftwareEqualizerSettings.PRESETS[it]
         }
-        preampRoutes = EqualizerPreampRoutes.decode(preferences.stringForKey(KEY_PREAMP_ROUTES))
+        preamps.reload()
         return SoftwareEqualizerSettings(
             enabled = preferences.boolForKey(KEY_ENABLED),
             levels = levels,
             bass = if (software) preferences.integerForKey(KEY_BASS).toInt() else 0,
             preset = preset,
-            preamp = preampRoutes[currentRouteKey] ?: 0,
+            preamp = preamps.enter(currentRoute.kind, currentRouteKey),
         ).sanitized()
     }
 

@@ -9,6 +9,9 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,6 +63,29 @@ internal class IosOfflineEngineTest {
         pump()
         assertEquals(1, ended)
         assertEquals(500L, engine.positionMs())
+    }
+
+    @Test fun theOutputLevelLowersEverySampleWithTheEqualizerOff() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                engine.refreshOutputRoute(IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC"))
+                runBlocking { engine.setPreamp(-1800) }
+                assertEquals(-1800, engine.state.value.preampMillibels)
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val samples = engine.renderOffline(n)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                // Past the unit's delay and any ramp: every sample is the file's, 18 dB down.
+                for (i in DELAY + 2000 until n) {
+                    val expected = (i - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(samples[i] - expected) < 2e-6, "frame $i: ${samples[i]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
     }
 
     @Test fun anOverlapsPositionAskedBeforeItsFirstRenderDoesNotRaise() = engine { engine ->
@@ -301,6 +327,7 @@ internal class IosOfflineEngineTest {
 
         /** The equalizer unit's delay at 44.1 kHz: a two-hundredth of a second. */
         const val DELAY = 220
+        const val PREAMP_ROUTES = "ios_equalizer_preamp_routes"
 
         /** 1.2 s at 44.1 kHz. */
         const val LONG = 52_920

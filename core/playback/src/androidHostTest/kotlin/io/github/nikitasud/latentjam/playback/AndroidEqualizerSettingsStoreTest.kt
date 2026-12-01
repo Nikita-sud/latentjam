@@ -79,17 +79,17 @@ internal class AndroidEqualizerSettingsStoreTest {
         val store = AndroidEqualizerSettingsStore(preferences.value) { null }
         val usbKey = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.USB, "ddHiFi CX31993")
         val speakerKey = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.SPEAKER, null)
-        assertEquals(0, store.restore(usbKey).preamp)
-        assertEquals(-1850, store.persistPreamp(usbKey, -1850))
-        assertEquals(0, store.preampForRoute(speakerKey))
+        assertEquals(0, store.restore(EqualizerOutputKind.USB, usbKey).preamp)
+        assertEquals(-1850, store.preamps.set(usbKey, -1850))
+        assertEquals(0, store.preamps.enter(EqualizerOutputKind.SPEAKER, speakerKey))
         assertTrue(store.migrationPending)
 
         val curve = List(10) { 900 }
         val reopened = AndroidEqualizerSettingsStore(preferences.value) { curve }
-        val restoredUsb = reopened.restore(usbKey)
+        val restoredUsb = reopened.restore(EqualizerOutputKind.USB, usbKey)
         assertEquals(curve, restoredUsb.levels)
         assertEquals(-1850, restoredUsb.preamp)
-        assertEquals(0, reopened.preampForRoute(speakerKey))
+        assertEquals(0, reopened.preamps.enter(EqualizerOutputKind.SPEAKER, speakerKey))
     }
 
     /** Implements only the preferences operations the real store uses; no Android runtime needed. */

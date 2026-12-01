@@ -45,7 +45,10 @@ internal class NativeEqualizerTest {
             repeat(40) { block ->
                 if (block == 3) settings = settings.withPreset(1).copy(bass = 1000)
                 if (block == 6) settings = settings.withPreset(3)
+                if (block == 10) settings = settings.copy(preamp = -600)
+                if (block == 12) settings = settings.copy(preamp = -650)
                 if (block == 24) settings = settings.copy(enabled = false)
+                if (block == 30) settings = settings.copy(preamp = 0)
                 native.update(settings); reference.update(settings)
                 val input = FloatArray(128 * 2) { (random.nextFloat() - 0.5f) * 0.3f }
                 val expected = input.copyOf()

@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.playback
 
 import kotlin.math.max
+import kotlin.math.pow
 
 /** Immutable settings shared with the audio thread; never mutate a published band list. */
 internal data class SoftwareEqualizerSettings(
@@ -25,6 +26,9 @@ internal data class SoftwareEqualizerSettings(
         // A selected preset is audible immediately and replaces the tone curve, while keeping route pre-amp.
         copy(enabled = true, levels = it, bass = 0, preset = index)
     } ?: this
+
+    /** Everything but the pre-amp: what decides whether an edit needs new filters. */
+    fun tone(): SoftwareEqualizerSettings = copy(preset = null, preamp = 0)
 
     fun asState(
         outputRouteKind: EqualizerOutputKind? = null,
@@ -56,7 +60,8 @@ internal data class SoftwareEqualizerSettings(
         const val MIN_LEVEL_MILLIBELS = -1500
         const val MAX_LEVEL_MILLIBELS = 1500
         const val MIN_PREAMP_MILLIBELS = -3000
-        const val MAX_PREAMP_MILLIBELS = 600
+        /** Attenuation only: a boost would only feed the limiter (and contradict normalization). */
+        const val MAX_PREAMP_MILLIBELS = 0
         val FREQUENCIES = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
         val PRESETS = listOf(
             List(10) { 0 },
@@ -87,6 +92,10 @@ internal class SoftwareEqualizer(
     private var next: Bank? = null
     private val transitionFrames = max(1, sampleRate / 50)
     private var transitionPosition = 0
+    private var preamp = preampGain(settings.preamp)
+    private var preampTarget = preamp
+    private var preampStep = 0.0
+    private var preampRemaining = 0
     private val limiter = LookaheadPeakLimiter(sampleRate, channels)
 
     /** Fixed for the stream, including bypass, so live toggles cannot drop or repeat samples. */
@@ -94,9 +103,16 @@ internal class SoftwareEqualizer(
     val limiterGain: Float get() = limiter.currentGain
 
     fun update(value: SoftwareEqualizerSettings) {
-        // Coalesce rapid slider edits; finish the current 20 ms ramp before starting another.
         val clean = value.sanitized()
-        if (clean == settings || next != null) return
+        // The level ramps on its own over 20 ms and never rebuilds the filters.
+        val target = preampGain(clean.preamp)
+        if (target != preampTarget) {
+            preampTarget = target
+            preampRemaining = transitionFrames
+            preampStep = (target - preamp) / transitionFrames
+        }
+        // Coalesce rapid tone edits; finish the current 20 ms crossfade before starting another.
+        if (clean.tone() == settings.tone() || next != null) return
         settings = clean
         next = Bank(clean)
         transitionPosition = 0
@@ -106,9 +122,11 @@ internal class SoftwareEqualizer(
     fun process(frame: FloatArray) {
         require(frame.size == channels)
         val pending = next
+        if (preampRemaining > 0) preamp = if (--preampRemaining == 0) preampTarget else preamp + preampStep
+        val level = preamp
         val mix = if (pending == null) 0.0 else (transitionPosition + 1).toDouble() / transitionFrames
         for (channel in 0 until channels) {
-            val input = if (frame[channel].isFinite()) frame[channel].toDouble() else 0.0
+            val input = if (frame[channel].isFinite()) frame[channel].toDouble() * level else 0.0
             val old = bank.sample(input, channel)
             val output = if (pending == null) old else old + mix * (pending.sample(input, channel) - old)
             frame[channel] = output.toFloat()
@@ -117,12 +135,18 @@ internal class SoftwareEqualizer(
             bank = pending
             next = null
         }
-        // Leave 0.5 dB at the sample ceiling while processing tone or pre-amp. Flat/0 dB bypass is
-        // bit-exact within the nominal ±1 PCM range; over-full-scale decoder values still limit.
-        val unityBypass = bank.filters.isEmpty() && bank.gain == 1.0 && next == null
-        val ceiling = if (unityBypass) 1f else 0.9440609f
+        // Leave 0.5 dB at the sample ceiling while processing tone (filter overshoots); attenuation
+        // alone cannot overshoot. Flat bypass is bit-exact within the nominal ±1 PCM range;
+        // over-full-scale decoder values still limit.
+        val toneBypass = bank.filters.isEmpty() && bank.gain == 1.0 && next == null
+        val ceiling = if (toneBypass) 1f else 0.9440609f
         limiter.process(frame, ceiling)
     }
+
+    private fun preampGain(millibels: Int): Double =
+        if (millibels == 0) 1.0 else 10.0.pow(millibels.coerceIn(
+            SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS,
+        ) / 2000.0)
 
     private inner class Bank(value: SoftwareEqualizerSettings) {
         private val design = EqualizerFilterDesign(sampleRate, value)

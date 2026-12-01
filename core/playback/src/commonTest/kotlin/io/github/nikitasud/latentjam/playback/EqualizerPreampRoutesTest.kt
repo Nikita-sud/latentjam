@@ -28,7 +28,7 @@ internal class EqualizerPreampRoutesTest {
     }
 
     @Test
-    fun encodeAndDecodeRoundTripUnicodeKeysClampBoundsAndDropZeroEntries() {
+    fun encodeAndDecodeRoundTripUnicodeKeysClampBoundsAndKeepZeroEntries() {
         var routes = mapOf<String, Int>()
         routes = EqualizerPreampRoutes.updated(routes, "usb:ddhifi | cx31993\nhi-res", -1850)
         routes = EqualizerPreampRoutes.updated(routes, "bluetooth:наушники", -99999)
@@ -38,30 +38,67 @@ internal class EqualizerPreampRoutesTest {
         val decoded = EqualizerPreampRoutes.decode(EqualizerPreampRoutes.encode(routes))
         assertEquals(-1850, decoded["usb:ddhifi | cx31993\nhi-res"])
         assertEquals(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, decoded["bluetooth:наушники"])
-        assertEquals(SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS, decoded["wired"])
-        assertFalse(decoded.containsKey("speaker"))
-
-        // Returning an output to 0 dB removes its stored override.
-        val cleared = EqualizerPreampRoutes.updated(decoded, "usb:ddhifi | cx31993\nhi-res", 0)
-        assertFalse(cleared.containsKey("usb:ddhifi | cx31993\nhi-res"))
+        assertEquals(0, decoded["wired"], "a boost is never stored: the level tops out at 0 dB")
+        assertEquals(0, decoded["speaker"], "a route set to 0 dB stays known")
+        assertEquals(listOf("usb:ddhifi | cx31993\nhi-res", "bluetooth:наушники", "wired", "speaker"), decoded.keys.toList())
     }
 
     @Test
-    fun lruEvictsOldestRouteBeyondCapAndRejectsCorruptLines() {
-        var routes = mapOf<String, Int>()
-        for (i in 0 until 40) {
-            routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-$i", -500 - i)
-        }
-        // Touch dongle-8 so it moves to MRU and survives another insertion.
-        routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-8", -1800)
+    fun longNamesAreCutOnCodePointsAndSurviveARestart() {
+        val name = "🎧".repeat(40) + "耳机".repeat(60)
+        val key = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.BLUETOOTH, name)
+        assertEquals(
+            EqualizerPreampRoutes.MAX_NAME_CODE_POINTS,
+            key.removePrefix("bluetooth:").let { it.length - it.count { c -> c.isLowSurrogate() } },
+        )
+        assertFalse(key.last().isHighSurrogate(), "never half an emoji")
+        val stored = EqualizerPreampRoutes.updated(emptyMap(), key, -1200)
+        assertEquals(-1200, EqualizerPreampRoutes.decode(EqualizerPreampRoutes.encode(stored))[key])
+    }
+
+    @Test
+    fun aNewDongleStartsAtTheLastDongleLevelButNeverLouder() {
+        var routes: Map<String, Int> = EqualizerPreampRoutes.updated(emptyMap(), "usb:cx31993", -1800)
+        routes = EqualizerPreampRoutes.updated(routes, "bluetooth:buds", -600)
+        assertEquals(-1800 to true, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:other dac"))
+        assertEquals(-1800 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:cx31993"))
+        assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.WIRED, "wired"), "another kind inherits nothing")
+        assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.BLUETOOTH, "bluetooth:car"))
+        routes = EqualizerPreampRoutes.updated(routes, "usb:big amp", 0)
+        assertEquals(0 to false, EqualizerPreampRoutes.resolve(routes, EqualizerOutputKind.USB, "usb:third"), "the last dongle used was at 0 dB")
+    }
+
+    @Test
+    fun theTableRecordsUseAndInheritanceAndWritesOnlyChanges() {
+        var stored: String? = null
+        var writes = 0
+        val table = PreampRouteTable(load = { stored }, save = { stored = it; writes++ })
+        assertEquals(0, table.enter(EqualizerOutputKind.USB, "usb:a"))
+        assertEquals(0, writes, "a device met at 0 dB is not written")
+        assertEquals(-1800, table.set("usb:a", -1800))
+        assertEquals(-1800, table.set("usb:a", -1800))
+        assertEquals(1, writes, "an unchanged level is not written again")
+        assertEquals(0, table.enter(EqualizerOutputKind.SPEAKER, "speaker"))
+        assertEquals(-1800, table.enter(EqualizerOutputKind.USB, "usb:b"), "a second dongle starts as quiet")
+        assertEquals(-1800, PreampRouteTable(load = { stored }, save = {}).snapshot["usb:b"], "and keeps it after a restart")
+        table.set("speaker", 0)
+        assertEquals(-1800, table.enter(EqualizerOutputKind.USB, "usb:a"))
+        assertEquals("usb:a", table.snapshot.keys.last(), "use moves a route to the end")
+    }
+
+    @Test
+    fun evictionDropsTheLeastRecentlyUsedRouteAndRejectsCorruptLines() {
+        var routes: Map<String, Int> = emptyMap()
+        for (i in 0 until 40) routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-$i", -500 - i)
+        routes = EqualizerPreampRoutes.touched(routes, "usb:dongle-8")
         routes = EqualizerPreampRoutes.updated(routes, "usb:dongle-40", -1200)
         assertEquals(EqualizerPreampRoutes.MAX_STORED_ROUTES, routes.size)
         assertFalse(routes.containsKey("usb:dongle-9"))
-        assertEquals(-1800, routes["usb:dongle-8"])
+        assertEquals(-508, routes["usb:dongle-8"], "used, so kept")
         assertEquals(-1200, routes["usb:dongle-40"])
 
         val malformed = "garbage\nv1|zz|-500\nv1|757362|-1200\nv1|7769726564|0\n"
         val parsed = EqualizerPreampRoutes.decode(malformed)
-        assertTrue(parsed.size == 1 && parsed["usb"] == -1200)
+        assertTrue(parsed.size == 2 && parsed["usb"] == -1200 && parsed["wired"] == 0)
     }
 }

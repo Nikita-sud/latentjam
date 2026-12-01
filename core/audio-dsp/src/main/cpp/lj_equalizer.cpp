@@ -12,13 +12,14 @@
 
 namespace {
 constexpr int kBands = 10, kFilters = 11, kMaxChannels = 32;
-constexpr int kMinPreamp = -3000, kMaxPreamp = 600;
+constexpr int kMinPreamp = -3000, kMaxPreamp = 0;
 constexpr uint64_t kInitialDitherSeed = 0x9e3779b97f4a7c15ULL;
 constexpr int kFrequencies[kBands] = {31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
 using Filter = signalsmith::filters::BiquadStatic<double>;
 using Design = signalsmith::filters::BiquadDesign;
 static_assert(std::atomic<int>::is_always_lock_free, "Settings publication must be lock-free");
 static_assert(std::atomic<float>::is_always_lock_free, "Meter publication must be lock-free");
+static_assert(std::atomic<double>::is_always_lock_free, "Pre-amp publication must be lock-free");
 
 struct ScopedDenormals {
 #if defined(__aarch64__)
@@ -36,14 +37,29 @@ struct ScopedDenormals {
 #endif
 };
 
+/* The tone a bank is built from: what decides whether an edit needs new filters. */
+using ToneKey = std::array<int32_t, kBands + 2>;
+ToneKey toneKey(int enabled, const int32_t *levels, int bass) {
+    ToneKey key{};
+    if (!enabled) return key;
+    key[0] = 1;
+    for (int i = 0; i < kBands; ++i) key[i + 1] = std::clamp(levels[i], -1500, 1500);
+    key[kBands + 1] = std::clamp(bass, 0, 1000);
+    return key;
+}
+/* Millibels to the linear pre-amp gain; exactly 1 at 0 so a flat stream stays bit-exact. */
+double preampGain(int preamp) {
+    const int clamped = std::clamp(preamp, kMinPreamp, kMaxPreamp);
+    return clamped == 0 ? 1.0 : std::pow(10.0, clamped / 2000.0);
+}
+
+/* The tone curve. The pre-amp is not part of it: a level change never rebuilds the filters. */
 struct Config {
     std::array<Filter, kFilters> filters{};
     int count = 0;
     double headroom = 0, gain = 1;
     Config() = default;
-    Config(int rate, int enabled, const int32_t *levels, int bass, int preamp = 0) {
-        const int clampedPreamp = std::clamp(preamp, kMinPreamp, kMaxPreamp);
-        const double preampDb = clampedPreamp / 100.0;
+    Config(int rate, int enabled, const int32_t *levels, int bass) {
         if (enabled) {
             double boost = 0;
             for (int i = 0; i < kBands; ++i) {
@@ -59,7 +75,7 @@ struct Config {
             }
             headroom = std::clamp(boost, 0.0, 2.0);
         }
-        gain = (clampedPreamp == 0 && headroom == 0.0) ? 1.0 : std::pow(10.0, (preampDb - headroom) / 20.0);
+        gain = headroom == 0.0 ? 1.0 : std::pow(10.0, -headroom / 20.0);
     }
     double response(double frequency, int rate) const {
         double result = -headroom;
@@ -127,6 +143,8 @@ struct Limiter {
         other.head = head; other.count = count; other.position = position; other.frameNumber = frameNumber;
         other.sum = sum; other.envelope = envelope; other.currentGain = currentGain;
     }
+    /* The delay line holds frames already scaled by the old pre-amp; they leave scaled by the new one. */
+    void scaleDelayed(double ratio) { for (float &sample : delayed) sample = float(sample * ratio); }
     void process(float *frame, double ceiling) {
         double peak = 0;
         for (int c = 0; c < channels; ++c) {
@@ -184,7 +202,16 @@ struct lj_equalizer {
         std::array<Bank, 2> banks;
         int transitionPosition = 0, active = 0, fadePosition = 0;
         bool transitioning = false;
+        double preamp = 1, preampTarget = 1, preampStep = 0;
+        int preampRemaining = 0;
     } kept;
+    /* Pre-amp: published apart from the tone and ramped linearly over 20 ms on the render thread. */
+    std::atomic<double> preampPublished{1};
+    double preamp = 1, preampTarget = 1, preampStep = 0;
+    int preampRemaining = 0;
+    /* Producer side only: the tone last published, so a pure level edit publishes no new filters. */
+    ToneKey publishedTone{};
+    bool tonePublished = false;
     Limiter keptLimiter;
     bool draining = false;
     std::atomic<float> meterGain{1};
@@ -192,18 +219,19 @@ struct lj_equalizer {
     lj_equalizer(int sampleRate, int channelCount) : rate(sampleRate), channels(channelCount),
         transitionFrames(std::max(1, rate / 50)), fadeFrames(std::max(1, rate / 200)), fadePosition(fadeFrames),
         limiter(rate, channels), priming(limiter.latency), keptLimiter(rate, channels) {}
-    bool unityBypass() const {
-        return !transitioning && banks[active].count == 0 && banks[active].gain == 1.0;
-    }
+    bool toneBypass() const { return !transitioning && banks[active].count == 0 && banks[active].gain == 1.0; }
+    bool unityBypass() const { return toneBypass() && preamp == 1.0 && preampRemaining == 0; }
     void keep() {
         kept.banks = banks; kept.transitionPosition = transitionPosition; kept.active = active;
         kept.fadePosition = fadePosition; kept.transitioning = transitioning;
+        kept.preamp = preamp; kept.preampTarget = preampTarget; kept.preampStep = preampStep; kept.preampRemaining = preampRemaining;
         limiter.copyStateTo(keptLimiter); draining = true;
     }
     /* The drained frames are out; the delay line holds only the silence that pushed them, to be primed over again. */
     void resume() {
         banks = kept.banks; transitionPosition = kept.transitionPosition; active = kept.active;
         fadePosition = kept.fadePosition; transitioning = kept.transitioning;
+        preamp = kept.preamp; preampTarget = kept.preampTarget; preampStep = kept.preampStep; preampRemaining = kept.preampRemaining;
         keptLimiter.copyStateTo(limiter); priming = limiter.latency; draining = false;
     }
     void beginBlock() {
@@ -211,20 +239,34 @@ struct lj_equalizer {
             banks[1 - active].configure(mailbox.current(), channels);
             transitionPosition = 0; transitioning = true;
         }
+        const double target = preampPublished.load(std::memory_order_acquire);
+        if (target != preampTarget) {
+            preampTarget = target; preampRemaining = transitionFrames;
+            preampStep = (target - preamp) / transitionFrames;
+        }
+    }
+    /* Rendering stopped: the newest pre-amp holds at once, for the frames still in the delay line too. */
+    void settlePreamp() {
+        const double target = preampPublished.load(std::memory_order_acquire);
+        if (preamp != 0) limiter.scaleDelayed(target / preamp);
+        preamp = preampTarget = target; preampStep = 0; preampRemaining = 0;
     }
     void frame(float *samples) {
         // Raised-cosine rise; before the filters, so their zeroed histories see a gentle start.
         const double fade = fadePosition < fadeFrames
             ? std::pow(std::sin(1.5707963267948966 * double(++fadePosition) / fadeFrames), 2) : 1;
         if (fade < 1) for (int c = 0; c < channels; ++c) samples[c] = float(samples[c] * fade);
+        if (preampRemaining > 0) preamp = --preampRemaining == 0 ? preampTarget : preamp + preampStep;
+        const double level = preamp;
         const double mix = transitioning ? double(transitionPosition + 1) / transitionFrames : 0;
         for (int c = 0; c < channels; ++c) {
-            const double input = std::isfinite(samples[c]) ? double(samples[c]) : 0;
+            const double input = std::isfinite(samples[c]) ? double(samples[c]) * level : 0;
             const double old = banks[active].sample(input, c);
             samples[c] = float(transitioning ? old + mix * (banks[1 - active].sample(input, c) - old) : old);
         }
         if (transitioning && ++transitionPosition >= transitionFrames) { active = 1 - active; transitioning = false; }
-        limiter.process(samples, unityBypass() ? 1.0 : double(0.9440609f));
+        // The 0.5 dB margin is for tone (filter overshoots); attenuation alone cannot overshoot.
+        limiter.process(samples, toneBypass() ? 1.0 : double(0.9440609f));
     }
     void report(double gain) {
         float value = float(gain), old = meterGain.load(std::memory_order_relaxed);
@@ -240,12 +282,21 @@ lj_equalizer *lj_eq_create(int rate, int channels) {
 }
 void lj_eq_destroy(lj_equalizer *eq) { delete eq; }
 void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t *levels, int bass, int preamp) {
-    if (eq && levels) eq->mailbox.publish(Config(eq->rate, enabled, levels, bass, preamp));
+    if (!eq || !levels) return;
+    const ToneKey tone = toneKey(enabled, levels, bass);
+    if (!eq->tonePublished || tone != eq->publishedTone) {
+        eq->mailbox.publish(Config(eq->rate, enabled, levels, bass));
+        eq->publishedTone = tone; eq->tonePublished = true;
+    }
+    eq->preampPublished.store(preampGain(preamp), std::memory_order_release);
 }
+void lj_eq_settle_preamp(lj_equalizer *eq) { if (eq) eq->settlePreamp(); }
 void lj_eq_reset(lj_equalizer *eq) {
     if (!eq) return;
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
+    eq->preamp = eq->preampTarget = eq->preampPublished.load(std::memory_order_acquire);
+    eq->preampStep = 0; eq->preampRemaining = 0;
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
     eq->ditherState = kInitialDitherSeed;
     eq->draining = false;
@@ -345,7 +396,7 @@ float lj_eq_take_meter_gain(lj_equalizer *eq) {
 }
 float lj_eq_frequency_response(int rate, int enabled, const int32_t *levels, int bass, const float *frequencies, float *out, int count) {
     if (rate <= 0 || !levels || !frequencies || !out || count < 0) return 0;
-    const Config config(rate, enabled, levels, bass, 0);
+    const Config config(rate, enabled, levels, bass);
     for (int i = 0; i < count; ++i) out[i] = float(config.response(frequencies[i], rate));
     return float(config.headroom);
 }

@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">Vorverstärker</string>
-    <string name="equalizer_preamp_subtitle">Ausgangspegel in 0,5-dB-Schritten, auch bei ausgeschaltetem Equalizer aktiv. Für empfindliche In-Ears und USB-DACs absenken.</string>
-    <string name="equalizer_preamp_route">Für %1$s gespeichert · auch ohne Equalizer aktiv</string>
-    <string name="equalizer_preamp_quieter">Vorverstärker um 0,5 dB senken</string>
-    <string name="equalizer_preamp_louder">Vorverstärker um 0,5 dB anheben</string>
+    <string name="equalizer_preamp">Ausgangspegel</string>
+    <string name="equalizer_preamp_subtitle">Senkt alles, was LatentJam abspielt, auch bei ausgeschaltetem Equalizer. Wird für jeden Ausgang gespeichert; ein neuer USB- oder Kabelausgang beginnt mit dem Pegel des vorigen.</string>
+    <string name="equalizer_preamp_route">Gespeichert für %1$s</string>
+    <string name="equalizer_preamp_quieter">Ausgangspegel um 0,5 dB senken</string>
+    <string name="equalizer_preamp_louder">Ausgangspegel um 0,5 dB erhöhen</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB-Audio</string>
-    <string name="equalizer_signal_float">%1$s kHz · 32-Bit-Gleitkomma</string>
 </resources>

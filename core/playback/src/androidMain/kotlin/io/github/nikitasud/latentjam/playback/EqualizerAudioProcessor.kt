@@ -30,10 +30,11 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Always stays in the PCM chain, so toggling EQ or adjusting pre-amp mid-track never needs a seek
- * or player rebuild. Production renders 32-bit float ([C.ENCODING_PCM_FLOAT]) to AudioTrack so
- * deep digital pre-attenuation (e.g. -24 dB for sensitive IEMs on USB DACs) keeps full dynamic
- * range without 16-bit integer requantization; [C.ENCODING_PCM_16BIT] remains available with TPDF dither.
+ * Always stays in the PCM chain, so toggling EQ or changing the output level mid-track never needs
+ * a seek or player rebuild. Its input is PCM16 (Media3 reduces 24-bit sources to 16 bits before the
+ * chain). Production writes 32-bit float ([C.ENCODING_PCM_FLOAT]) to the AudioTrack, so a deep
+ * attenuation (−24 dB for sensitive IEMs) keeps the 16-bit source's quiet detail instead of
+ * requantizing it; [C.ENCODING_PCM_16BIT] output remains, with TPDF dither.
  */
 internal class EqualizerAudioProcessor(
     private val meter: EqualizerMeter? = null,
@@ -88,7 +89,7 @@ internal class EqualizerAudioProcessor(
         fadePending = false
         ended = false
         output.flip()
-        meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain(), isFloatOutput = isFloat)
+        meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain())
     }
 
     override fun onQueueEndOfStream() {
@@ -104,7 +105,7 @@ internal class EqualizerAudioProcessor(
         output.put(prefix)
         if (isFloat) dsp.drainFloat(output) else dsp.drainPcm16(output)
         output.flip()
-        meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain(), isFloatOutput = isFloat)
+        meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain())
     }
 }
 
@@ -114,8 +115,8 @@ internal class EqualizerAudioProcessor(
  *
  * In front of the sink, [SeamResamplingAudioSink] keeps one rate across a seam. Inside the sink,
  * [CrossfadeAudioProcessor] (loudness, transitions, overlaps) and Media3's speed/silence stages run
- * on PCM16, followed by [EqualizerAudioProcessor] outputting 32-bit float ([C.ENCODING_PCM_FLOAT])
- * directly to AudioTrack so pre-amp attenuation and EQ preserve full dynamic range on 24/32-bit DACs.
+ * on PCM16, followed by [EqualizerAudioProcessor] writing 32-bit float ([C.ENCODING_PCM_FLOAT])
+ * to the AudioTrack, so the output level and EQ add no requantization of their own.
  */
 internal open class EqualizerRenderersFactory(
     context: Context,

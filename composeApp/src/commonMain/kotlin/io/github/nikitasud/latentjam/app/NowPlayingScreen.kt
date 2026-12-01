@@ -519,7 +519,9 @@ fun NowPlayingScreen(
                                     AudioOutputStatus(
                                         route = outputRoute,
                                         onOpen = outputChooser.takeIf { surface.allows(PlayerEntry.OUTPUT_CHOOSER) },
-                                        preampMillibels = equalizerState.preampMillibels,
+                                        // Not applied where the app's own audio graph is bypassed (iOS Music library items).
+                                        preampMillibels = equalizerState.preampMillibels
+                                            .takeIf { equalizerState.available && equalizerState.preampSupported } ?: 0,
                                     )
                                 }
                             }

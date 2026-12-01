@@ -61,7 +61,7 @@ int main() {
         require(after[latency*2]==0.5f,"reset cancels an armed fade");
         lj_eq_destroy(eq);
     }
-    // Pre-amp works even with EQ bands disabled, preserves quiet LSBs in float output at -24 dB, and limits +6 dB boosts.
+    // Pre-amp works even with EQ bands disabled and preserves quiet LSBs in float output at -24 dB.
     {
         int32_t boostedBands[10]; for (auto &b : boostedBands) b = 1500;
         auto *eq = lj_eq_create(48000, 2);
@@ -93,17 +93,49 @@ int main() {
         require(dw == 20000 && std::abs(mean - 4.0 * expectedScale) < 0.03, "TPDF dither preserves sub-LSB mean level");
         lj_eq_destroy(monoEq);
 
-        // +6 dB pre-amp with EQ disabled boosts quiet signals and engages the -0.5 dBFS peak limiter on loud signals.
+        // The level is capped at 0 dB: a boost request is unity, so the stream stays bit-exact.
         lj_eq_set_settings(eq, 0, boostedBands, 0, 600); lj_eq_reset(eq);
         const int latency = lj_eq_latency_frames(eq);
-        std::vector<float> loud((latency + 4000) * 2);
+        std::vector<float> loud((latency + 4000) * 2), sent;
         for (int i = 0; i < 4000; ++i) { loud[2 * i] = 0.9f; loud[2 * i + 1] = -0.225f; }
+        sent = loud;
         lj_eq_process_f32(eq, loud.data(), latency + 4000);
-        for (int i = latency; i < latency + 4000; ++i) {
-            require(std::abs(loud[2 * i]) <= 0.944062f, "positive pre-amp obeys -0.5 dBFS ceiling");
-            require(std::abs(loud[2 * i + 1] + loud[2 * i] / 4.0f) < 1e-6f, "positive pre-amp limiter stays stereo-linked");
-        }
+        for (int i = 0; i < 4000 * 2; ++i) require(loud[latency * 2 + i] == sent[i], "a positive pre-amp request is unity, never a boost");
         lj_eq_destroy(eq);
+    }
+    // A level step with the tone on keeps the filters running: the output moves by the step, smoothly.
+    {
+        int32_t bassy[10] = {1500, 1500}; // 31 and 62 Hz bells, plus the bass shelf
+        auto *moved = lj_eq_create(48000, 1), *held = lj_eq_create(48000, 1);
+        for (auto *core : {moved, held}) { lj_eq_set_settings(core, 1, bassy, 1000, -600); lj_eq_reset(core); }
+        const int frames = 48000;
+        std::vector<float> a(frames), b(frames);
+        for (int i = 0; i < frames; ++i) a[i] = b[i] = float(0.01 * std::sin(2 * 3.141592653589793 * 40 * i / 48000));
+        lj_eq_process_f32(moved, a.data(), 24000); lj_eq_process_f32(held, b.data(), 24000);
+        lj_eq_set_settings(moved, 1, bassy, 1000, -650);
+        for (int i = 24000; i < frames; i += 256) { const int n = std::min(256, frames - i); lj_eq_process_f32(moved, a.data() + i, n); lj_eq_process_f32(held, b.data() + i, n); }
+        double peak = 0, deviation = 0, settledRatio = 0;
+        for (int i = 0; i < frames; ++i) { peak = std::max(peak, double(std::abs(b[i]))); deviation = std::max(deviation, double(std::abs(a[i] - b[i]))); }
+        for (int i = frames - 2400; i < frames; ++i) if (std::abs(b[i]) > 0.5 * peak) settledRatio = std::max(settledRatio, std::abs(double(a[i]) / b[i]));
+        const double step = 1 - std::pow(10.0, -0.5 / 20.0);
+        require(deviation <= step * peak * 1.02, "a 0.5 dB level step never moves the output by more than the step");
+        require(std::abs(settledRatio - std::pow(10.0, -0.5 / 20.0)) < 1e-4, "the level settles exactly 0.5 dB lower");
+        for (int i = 0; i < 24000; ++i) require(a[i] == b[i], "before the step both streams are identical");
+        lj_eq_destroy(moved); lj_eq_destroy(held);
+    }
+    // Settled while stopped: the frames already in the limiter's delay line leave at the new level too.
+    {
+        auto *core = lj_eq_create(48000, 2);
+        lj_eq_set_settings(core, 0, levels, 0, 0); lj_eq_reset(core);
+        const int latency = lj_eq_latency_frames(core);
+        std::vector<float> first(latency * 2, 0.5f), next(latency * 2, 0.5f);
+        lj_eq_process_f32(core, first.data(), latency);
+        lj_eq_set_settings(core, 0, levels, 0, -1800);
+        lj_eq_settle_preamp(core);
+        lj_eq_process_f32(core, next.data(), latency);
+        const float expected = float(0.5 * std::pow(10.0, -18.0 / 20.0));
+        for (float sample : next) require(std::abs(sample - expected) < 1e-6f, "a settled level holds from the first frame out");
+        lj_eq_destroy(core);
     }
     auto *eq=lj_eq_create(48000,2);
     for (auto &level:levels) level=1200;

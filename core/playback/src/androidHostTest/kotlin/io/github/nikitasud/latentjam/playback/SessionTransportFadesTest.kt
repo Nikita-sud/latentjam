@@ -153,6 +153,30 @@ internal class SessionTransportFadesTest {
     }
 
     @Test
+    fun aQuieterOutputLowersTheBufferedAudioAtOnceAndOnlyCountsPlayedTime() = runTest {
+        val rig = Rig(this)
+        val ratio = AndroidEqualizerController.levelRatio(0, -1800)
+        rig.exo.playWhenReady = false
+        rig.fades.guardLevelDrop(ratio)
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "the paused buffer already plays at the new level")
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "time paused does not play the buffer out")
+        rig.exo.changePlayWhenReady(true)
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS - 100L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "held until the old buffer has played")
+        advanceTimeBy(100L + ROUTE_GUARD_RISE_MS / 2)
+        runCurrent()
+        assertTrue(rig.exo.volume > ratio && rig.exo.volume < 1f, "rises, does not jump: ${rig.exo.volume}")
+        advanceTimeBy(ROUTE_GUARD_RISE_MS)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume)
+        rig.fades.guardLevelDrop(1.5f)
+        assertEquals(1f, rig.exo.volume, "a louder output needs no guard")
+    }
+
+    @Test
     fun anOutsidePauseLetsTheSoundLeaveBeforeThePlayerStops() = runTest {
         val rig = Rig(this)
         rig.session.pause()

@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">Підсилення</string>
-    <string name="equalizer_preamp_subtitle">Рівень виходу з кроком 0,5 дБ, діє навіть коли еквалайзер вимкнено. Зменште для чутливих IEM та підсилених USB-ЦАП.</string>
-    <string name="equalizer_preamp_route">Збережено для %1$s · діє навіть без еквалайзера</string>
-    <string name="equalizer_preamp_quieter">Зменшити підсилення на 0,5 дБ</string>
-    <string name="equalizer_preamp_louder">Збільшити підсилення на 0,5 дБ</string>
+    <string name="equalizer_preamp">Рівень виходу</string>
+    <string name="equalizer_preamp_subtitle">Знижує гучність усього, що грає LatentJam, навіть із вимкненим еквалайзером. Запам'ятовується для кожного виходу; новий USB- або дротовий вихід починає з рівня попереднього.</string>
+    <string name="equalizer_preamp_route">Збережено для %1$s</string>
+    <string name="equalizer_preamp_quieter">Зменшити рівень виходу на 0,5 дБ</string>
+    <string name="equalizer_preamp_louder">Збільшити рівень виходу на 0,5 дБ</string>
+    <string name="equalizer_preamp_value">%1$s дБ</string>
     <string name="output_usb_audio">USB-аудіо</string>
-    <string name="equalizer_signal_float">%1$s кГц · 32 біти з рухомою комою</string>
 </resources>

@@ -105,6 +105,10 @@ internal class SessionTransportFades(
         private set
     private var unmutedVolume = 1f
 
+    /** Below 1 while audio processed for the previous output is still playing out (see [guardLevelDrop]). */
+    private var routeGuard = 1f
+    private var routeGuardJob: Job? = null
+
     val pausePending: Boolean get() = fade.pausePending
 
     private val listener = object : Player.Listener {
@@ -146,7 +150,43 @@ internal class SessionTransportFades(
         pendingPause = null
         gainJob?.cancel()
         gainJob = null
+        routeGuardJob?.cancel()
+        routeGuardJob = null
         publishPausePending(false)
+    }
+
+    /**
+     * The output changed to one with a lower level, by [ratio]. Up to [ROUTE_GUARD_PLAYED_MS] of
+     * audio was already processed at the old level and sits in the output buffer: the player volume
+     * (which acts on that buffer at once) drops by [ratio] until that much has played, then rises
+     * back over [ROUTE_GUARD_RISE_MS]. In between the new audio is briefly quieter, never louder.
+     */
+    fun guardLevelDrop(ratio: Float) {
+        if (!(ratio > 0f && ratio < 1f)) return
+        routeGuard = (routeGuard * ratio).coerceIn(MIN_ROUTE_GUARD, 1f)
+        applyVolume()
+        routeGuardJob?.cancel()
+        routeGuardJob = scope.launch {
+            var played = 0L
+            var last = nowMs()
+            while (played < ROUTE_GUARD_PLAYED_MS) {
+                delay(GAIN_RAMP_TICK_MS)
+                val now = nowMs()
+                if (player.isPlaying) played += now - last
+                last = now
+            }
+            val from = routeGuard
+            val start = nowMs()
+            while (true) {
+                val progress = ((nowMs() - start).toFloat() / ROUTE_GUARD_RISE_MS).coerceIn(0f, 1f)
+                routeGuard = from + (1f - from) * progress
+                applyVolume()
+                if (progress >= 1f) break
+                delay(GAIN_RAMP_TICK_MS)
+            }
+            routeGuard = 1f
+            applyVolume()
+        }
     }
 
     /** The music is sounding and no pause is on its way. */
@@ -358,7 +398,7 @@ internal class SessionTransportFades(
     }
 
     private fun applyVolume() {
-        val volume = (baseVolume * fade.gainAt(nowMs())).coerceIn(0f, 1f)
+        val volume = (baseVolume * fade.gainAt(nowMs()) * routeGuard).coerceIn(0f, 1f)
         if (player.volume != volume) player.volume = volume
     }
 
@@ -465,3 +505,11 @@ internal open class TransportFadingPlayer(
 
     override fun unmute() = fades.unmute()
 }
+
+/**
+ * Played time after an output change before the player volume comes back: longer than Media3's
+ * largest PCM AudioTrack buffer (750 ms) plus the stage outputs queued in front of it.
+ */
+internal const val ROUTE_GUARD_PLAYED_MS: Long = 1_000L
+internal const val ROUTE_GUARD_RISE_MS: Long = 300L
+private const val MIN_ROUTE_GUARD: Float = 0.001f

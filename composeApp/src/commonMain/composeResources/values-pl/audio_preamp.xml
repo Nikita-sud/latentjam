@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">Przedwzmacniacz</string>
-    <string name="equalizer_preamp_subtitle">Wzmocnienie wyjścia co 0,5 dB, aktywne także przy wyłączonym korektorze. Obniż dla czułych słuchawek IEM i wzmacnianych DAC USB.</string>
-    <string name="equalizer_preamp_route">Zapisano dla %1$s · działa także bez korektora</string>
-    <string name="equalizer_preamp_quieter">Obniż przedwzmacniacz o 0,5 dB</string>
-    <string name="equalizer_preamp_louder">Podnieś przedwzmacniacz o 0,5 dB</string>
+    <string name="equalizer_preamp">Poziom wyjścia</string>
+    <string name="equalizer_preamp_subtitle">Ścisza wszystko, co odtwarza LatentJam, także przy wyłączonym korektorze. Zapamiętywany dla każdego wyjścia; nowe wyjście USB lub przewodowe zaczyna od poziomu poprzedniego.</string>
+    <string name="equalizer_preamp_route">Zapisano dla %1$s</string>
+    <string name="equalizer_preamp_quieter">Zmniejsz poziom wyjścia o 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Zwiększ poziom wyjścia o 0,5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Dźwięk USB</string>
-    <string name="equalizer_signal_float">%1$s kHz · 32-bit zmiennoprzecinkowe</string>
 </resources>

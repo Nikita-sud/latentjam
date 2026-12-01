@@ -202,8 +202,11 @@ class IosAudioResetTest {
         val engine = IosAudioEngine()
         try {
             val usb = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "ddHiFi CX31993")
+            val otherDac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Another DAC")
             val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
-            engine.refreshOutputRoute(usb)
+            var route = usb
+            engine.routeSource = { route }
+            engine.refreshOutputRoute()
             runBlocking {
                 engine.setPreamp(-1800)
                 engine.applyPreset(1)
@@ -211,9 +214,24 @@ class IosAudioResetTest {
                 engine.reset()
                 assertEquals(-1800, engine.state.value.preampMillibels)
             }
-            engine.refreshOutputRoute(speaker)
+            route = speaker
+            engine.refreshOutputRoute()
             assertEquals(0, engine.state.value.preampMillibels)
-            engine.refreshOutputRoute(usb)
+            route = IosAudioEngine.DetectedRoute(null, null)
+            engine.refreshOutputRoute()
+            assertEquals(EqualizerOutputKind.SPEAKER, engine.state.value.outputRouteKind, "no output is no device: kept")
+            route = usb
+            engine.refreshOutputRoute()
+            assertEquals(-1800, engine.state.value.preampMillibels)
+            route = otherDac
+            engine.refreshOutputRoute()
+            assertEquals(-1800, engine.state.value.preampMillibels, "a new dongle starts as quiet as the last")
+            // Unplugged while suspended: an edit belongs to the output in use now, not the stale one.
+            route = speaker
+            runBlocking { engine.setPreamp(-300) }
+            assertEquals(EqualizerOutputKind.SPEAKER, engine.state.value.outputRouteKind)
+            route = otherDac
+            engine.refreshOutputRoute()
             assertEquals(-1800, engine.state.value.preampMillibels)
         } finally { engine.stop() }
     }

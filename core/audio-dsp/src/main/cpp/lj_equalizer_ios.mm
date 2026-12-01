@@ -31,6 +31,7 @@ struct LJRenderState {
 - (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp;
 - (void)setOutputGain:(float)gain;
 - (void)resetDSP;
+- (void)settlePreamp;
 - (void)restartDSP;
 - (int)sampleRate;
 - (float)takeMeterGain;
@@ -144,6 +145,7 @@ struct LJRenderState {
 }
 - (void)setOutputGain:(float)gain { _render.outputGain.store(gain, std::memory_order_relaxed); }
 - (void)resetDSP { std::lock_guard<std::mutex> guard(_control); _render.fadePending.store(false); if (_render.core) lj_eq_reset(_render.core); }
+- (void)settlePreamp { std::lock_guard<std::mutex> guard(_control); if (_render.core) lj_eq_settle_preamp(_render.core); }
 // The engine is stopped here, and stop() may have released the render resources: the fade then
 // waits for the next allocation instead of vanishing with the old core.
 - (void)restartDSP {
@@ -170,6 +172,7 @@ void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain) {
     [(LJEqualizerAudioUnit *)unit.AUAudioUnit setOutputGain:sane ? gain : 1.f];
 }
 void lj_eq_ios_reset(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit resetDSP]; }
+void lj_eq_ios_settle_preamp(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit settlePreamp]; }
 void lj_eq_ios_restart(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit restartDSP]; }
 int lj_eq_ios_sample_rate(AVAudioUnit *unit) { return [(LJEqualizerAudioUnit *)unit.AUAudioUnit sampleRate]; }
 float lj_eq_ios_take_meter_gain(AVAudioUnit *unit) { return [(LJEqualizerAudioUnit *)unit.AUAudioUnit takeMeterGain]; }

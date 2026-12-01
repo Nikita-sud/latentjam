@@ -534,7 +534,6 @@ internal class EqualizerAudioProcessorTest {
         sink.playToEndOfStream()
 
         assertEquals(C.ENCODING_PCM_FLOAT, observedEncoding)
-        assertTrue(meter.snapshot().floatOutput)
         assertEquals(frames * 2, captured.size)
         val expected = ((1.0 / 32768.0) * Math.pow(10.0, -24.0 / 20.0)).toFloat()
         // DefaultAudioSink's maybeRampUpVolume fades the first 20 ms (960 frames at 48 kHz) from 0;

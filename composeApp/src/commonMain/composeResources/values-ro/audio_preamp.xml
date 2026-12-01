@@ -1,9 +1,9 @@
 <resources>
-    <string name="equalizer_preamp">Preamplificator</string>
-    <string name="equalizer_preamp_subtitle">Câștig de ieșire în pași de 0,5 dB, activ chiar și când egalizatorul este oprit. Reduceți-l pentru căști IEM sensibile și DAC-uri USB.</string>
-    <string name="equalizer_preamp_route">Salvat pentru %1$s · activ și fără egalizator</string>
-    <string name="equalizer_preamp_quieter">Scade preamplificatorul cu 0,5 dB</string>
-    <string name="equalizer_preamp_louder">Crește preamplificatorul cu 0,5 dB</string>
+    <string name="equalizer_preamp">Nivel de ieșire</string>
+    <string name="equalizer_preamp_subtitle">Coboară tot ce redă LatentJam, chiar și cu egalizatorul oprit. Este reținut pentru fiecare ieșire; o ieșire USB sau cu fir nouă pornește de la nivelul celei anterioare.</string>
+    <string name="equalizer_preamp_route">Salvat pentru %1$s</string>
+    <string name="equalizer_preamp_quieter">Scade nivelul de ieșire cu 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Crește nivelul de ieșire cu 0,5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_signal_float">%1$s kHz · virgulă mobilă pe 32 biți</string>
 </resources>

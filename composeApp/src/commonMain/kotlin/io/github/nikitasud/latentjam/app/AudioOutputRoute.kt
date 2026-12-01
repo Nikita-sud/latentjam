@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.cd_output_route
+import io.github.nikitasud.latentjam.app.generated.resources.equalizer_preamp_value
 import io.github.nikitasud.latentjam.app.generated.resources.output_bluetooth
 import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
@@ -52,8 +53,9 @@ internal expect fun rememberAudioOutputRoute(): AudioOutputRoute?
 internal expect fun rememberAudioOutputChooser(): (() -> Unit)?
 
 /**
- * The output as a status in the player's top bar: an icon, the device's name, and any active
- * non-zero pre-amp gain so sensitive IEM listeners can confirm attenuation before pressing Play.
+ * The output as a status in the player's top bar: an icon, the device's name, and the output
+ * level when it is lowered, so a listener with sensitive IEMs sees it before pressing Play. Only a
+ * long name is shortened; the level always shows. Pass 0 where the level is not applied.
  *
  * A tap opens the output chooser where one exists; otherwise the status simply states the fact.
  */
@@ -65,7 +67,7 @@ internal fun AudioOutputStatus(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val baseLabel = route.name ?: stringResource(
+    val name = route.name ?: stringResource(
         when (route.kind) {
             AudioOutputKind.SPEAKER -> Res.string.output_phone_speaker
             AudioOutputKind.WIRED -> Res.string.output_headphones
@@ -74,11 +76,12 @@ internal fun AudioOutputStatus(
             AudioOutputKind.OTHER -> return
         },
     )
-    val label = if (preampMillibels != 0) {
-        "$baseLabel · ${formatEqualizerDb(preampMillibels.toFloat())} dB"
+    val level = if (preampMillibels < 0) {
+        stringResource(Res.string.equalizer_preamp_value, formatEqualizerDb(preampMillibels.toFloat()))
     } else {
-        baseLabel
+        null
     }
+    val label = if (level != null) "$name · $level" else name
     val description = if (onOpen != null) stringResource(Res.string.cd_output_route, label) else label
     Row(
         modifier = modifier
@@ -111,12 +114,21 @@ internal fun AudioOutputStatus(
             modifier = Modifier.size(16.dp),
         )
         Text(
-            text = label,
+            text = name,
             style = MaterialTheme.typography.labelMedium.metadata(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 188.dp),
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 150.dp),
         )
+        if (level != null) {
+            Text(
+                text = level,
+                style = MaterialTheme.typography.labelMedium.metadata(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
