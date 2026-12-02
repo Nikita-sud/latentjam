@@ -52,6 +52,10 @@ internal class EqualizerAudioProcessor(
      * starts at its own level at once).
      */
     private val carryPendingRaise: () -> Boolean = { true },
+    /** Takes the start level of a raise made while stopped (no core alive yet), or null. */
+    private val takeStoppedRaiseLevel: () -> Double? = { null },
+    /** Increments on each output route switch so a level saved across reset never bleeds onto another route. */
+    private val routeEpoch: () -> Long = { 0L },
     private val readSettings: () -> SoftwareEqualizerSettings,
 ) : BaseAudioProcessor() {
     private var equalizer: NativeEqualizer? = null
@@ -67,8 +71,9 @@ internal class EqualizerAudioProcessor(
      * reaches onFlush twice; the fade waits for the first PCM instead of riding on a single flush.
      */
     private var fadePending = false
-    /** The level the last core had reached when the stage was reset; null before any. */
+    /** The level the last core had reached when the stage was reset, and the route epoch it belonged to. */
     private var reachedBeforeReset: Double? = null
+    private var reachedEpoch: Long = 0L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if ((outputEncoding != C.ENCODING_PCM_16BIT && outputEncoding != C.ENCODING_PCM_FLOAT) ||
@@ -88,11 +93,14 @@ internal class EqualizerAudioProcessor(
         if (restart.getAndSet(false)) fadePending = true
         onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
-        // A rise under way, or the listener's own raise made while paused, carries on into the new core: a steady
-        // attenuated output never drags a louder new route through a one-second fade; a reset level is consumed once.
+        // A rise under way, or the listener's own raise made while paused/stopped, carries on into the new core:
+        // a steady attenuated output never drags a louder new route through a one-second fade.
         val settings = readSettings()
-        val reached = equalizer?.carriedLevel(settings) ?: reachedBeforeReset
+        val resetLevel = reachedBeforeReset.takeIf { reachedEpoch == routeEpoch() }
         reachedBeforeReset = null
+        val fromCore = equalizer?.carriedLevel(settings)
+        val stoppedRaise = takeStoppedRaiseLevel()
+        val reached = fromCore ?: resetLevel ?: stoppedRaise
         equalizer?.close()
         equalizer = (reached?.let { NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings, it) }
             ?: NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings))
@@ -102,8 +110,13 @@ internal class EqualizerAudioProcessor(
     }
 
     override fun onReset() {
-        // An error restart or a stop then prepare: only a rise under way (or a raise not yet begun) carries on.
-        reachedBeforeReset = equalizer?.carriedLevel(readSettings())
+        // An error restart or a stop then prepare: keep a rise under way across a second onReset() while equalizer is null.
+        equalizer?.let {
+            val carried = it.carriedLevel(readSettings())
+            reachedBeforeReset = carried
+            reachedEpoch = routeEpoch()
+            if (carried != null) takeStoppedRaiseLevel()
+        }
         equalizer?.close(); equalizer = null; fadePending = false; ended = false
         meter?.forgetProcessed()
     }
@@ -123,7 +136,8 @@ internal class EqualizerAudioProcessor(
         if (!inputBuffer.hasRemaining()) return
         val dsp = checkNotNull(equalizer)
         val settings = readSettings()
-        dsp.update(settings)
+        val stoppedRaise = takeStoppedRaiseLevel()
+        if (stoppedRaise != null) dsp.seedPendingRaise(stoppedRaise, settings) else dsp.update(settings)
         meter?.recordProcessed(settings.preamp)
         val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val output = replaceOutputBuffer(if (isFloat) inputBuffer.remaining() * 2 else inputBuffer.remaining())
@@ -203,6 +217,8 @@ internal open class EqualizerRenderersFactory(
                 floatAllowed = { AndroidFloatOutput.isAllowed(controller.routeKey) },
                 onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
                 carryPendingRaise = controller::raisedOnCurrentRoute,
+                takeStoppedRaiseLevel = controller::takePendingRaiseLevel,
+                routeEpoch = { controller.routeEpoch },
             ) { controller.settings },
         )
     }

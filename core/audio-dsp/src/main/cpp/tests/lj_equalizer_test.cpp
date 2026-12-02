@@ -190,10 +190,15 @@ int main() {
         lj_eq_set_settings(core, 0, levels, 0, -2400); lj_eq_reset(core);
         require(std::abs(lj_eq_current_level(core) - std::pow(10.0, -24.0 / 20.0)) < 1e-12 && lj_eq_rising_level(core) == 0.0,
             "a lower level holds at once and reports no active rise");
-        // A steady -24 dB core reset after switching to a 0 dB route starts at 0 dB immediately (no 1-second muffle).
+        // A paused raise followed by a seek/reset on the SAME core still rises over 1s; a route snap starts at 0 dB immediately.
+        const double quiet24 = std::pow(10.0, -24.0 / 20.0);
         lj_eq_set_settings(core, 0, levels, 0, 0); lj_eq_reset(core);
+        require(std::abs(lj_eq_current_level(core) - quiet24) < 1e-12 && lj_eq_rising_level(core) == quiet24,
+            "a paused raise followed by reset keeps the quiet level and arms the 1-second rise");
+        lj_eq_set_settings(core, 0, levels, 0, -2400); lj_eq_reset(core);
+        lj_eq_set_settings(core, 0, levels, 0, 0); lj_eq_snap_preamp(core); lj_eq_reset(core);
         require(lj_eq_current_level(core) == 1.0 && lj_eq_rising_level(core) == 0.0,
-            "steady attenuation never triggers a 1-second rise on a fresh louder stream");
+            "a route switch snapped while stopped starts at 0 dB immediately without a 1-second muffle");
         auto *fresh = lj_eq_create(48000, 1);
         lj_eq_set_settings(fresh, 0, levels, 0, 0);
         lj_eq_start_level(fresh, mid); lj_eq_reset(fresh);
@@ -243,8 +248,23 @@ int main() {
         lj_eq_snap_preamp(paused);
         require(lj_eq_current_level(paused) == 1.0 && lj_eq_pending_raise_level(paused) == 0, "a snap holds the new level");
         lj_eq_set_settings(paused, 0, levels, 0, -1200); lj_eq_snap_preamp(paused);
-        require(std::abs(lj_eq_current_level(paused) - std::pow(10.0, -0.6)) < 1e-12, "down too");
-        lj_eq_destroy(next); lj_eq_destroy(paused);
+        const double mid12 = std::pow(10.0, -0.6);
+        require(std::abs(lj_eq_current_level(paused) - mid12) < 1e-12, "down too");
+        // A paused raise made AFTER a stopped route snap still rises from the snapped route's level.
+        lj_eq_set_settings(paused, 0, levels, 0, 0);
+        require(std::abs(lj_eq_pending_raise_level(paused) - mid12) < 1e-12, "post-snap raise starts from snapped level");
+        lj_eq_process_f32(paused, some.data(), 4800);
+        require(lj_eq_current_level(paused) > mid12 && lj_eq_current_level(paused) < 0.4, "post-snap raise climbs over 1s");
+        // Lowered while paused (settle) and then raised before any block renders: still rises from the settled floor.
+        auto *cold = lj_eq_create(48000, 1);
+        lj_eq_set_settings(cold, 0, levels, 0, 0); lj_eq_reset(cold);
+        lj_eq_set_settings(cold, 0, levels, 0, -2400); lj_eq_settle_preamp(cold);
+        lj_eq_set_settings(cold, 0, levels, 0, -600);
+        const double floor24 = std::pow(10.0, -1.2);
+        require(std::abs(lj_eq_pending_raise_level(cold) - floor24) < 1e-12, "settled drop seeds subsequent paused raise");
+        lj_eq_process_f32(cold, some.data(), 4800);
+        require(lj_eq_current_level(cold) > floor24 && lj_eq_current_level(cold) < 0.2, "settled drop then raise climbs over 1s");
+        lj_eq_destroy(next); lj_eq_destroy(paused); lj_eq_destroy(cold);
     }
     // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
     {
@@ -332,8 +352,10 @@ int main() {
         for (int i=0;i<20000;++i) {
             int32_t curve[10]; for (int j=0;j<10;++j) curve[j]=(i+j)%2?1200:-1200;
             lj_eq_set_settings(eq,i%3!=0,curve,i%1001,(i%73)*50-3000);
+            if (i%7==0) lj_eq_settle_preamp(eq);
+            if (i%11==0) lj_eq_snap_preamp(eq);
         }
-        int32_t flat[10]={}; lj_eq_set_settings(eq,0,flat,0,0);
+        int32_t flat[10]={}; lj_eq_set_settings(eq,0,flat,0,0); lj_eq_snap_preamp(eq);
     });
     float block[256*2]={}; start.store(true, std::memory_order_release);
     for (int i=0;i<20000;++i) {

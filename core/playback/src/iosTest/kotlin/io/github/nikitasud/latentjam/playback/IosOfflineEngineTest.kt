@@ -184,6 +184,35 @@ internal class IosOfflineEngineTest {
                 val atTarget = (j - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
                 assertTrue(abs(next[j]) < abs(atTarget) * 0.5, "still well below the target: ${next[j]} vs $atTarget")
                 assertTrue(abs(next[j]) > abs(atTarget) * 10.0.pow(-18.0 / 20.0), "and above where it was")
+
+                // Also when seeking while paused (same core, no deallocateRenderResources) after a stray raise.
+                runBlocking { engine.setPreamp(-2400) }
+                engine.renderOffline(rate)
+                engine.pause()
+                runBlocking { engine.setPreamp(-600) }
+                engine.seekTo(100L, resume = false)
+                assertTrue(engine.play())
+                val sought = engine.renderOffline(4410)
+                val k = sought.size - 1
+                val soughtTarget = (4410 + k - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(sought[k]) < abs(soughtTarget) * 0.5, "seek while paused still rises gently: ${sought[k]} vs $soughtTarget")
+
+                // And when raised while completely stopped (after stop() or before any core ever existed).
+                runBlocking { engine.setPreamp(-2400) }
+                engine.stop()
+                runBlocking { engine.setPreamp(-600) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                val fromStopped = engine.renderOffline(4410)
+                assertTrue(abs(fromStopped[j]) < abs(atTarget) * 0.5, "stopped raise still rises gently: ${fromStopped[j]} vs $atTarget")
+            }
+            engine { cold ->
+                runBlocking { cold.setPreamp(-2400) }
+                runBlocking { cold.setPreamp(-600) }
+                assertTrue(cold.load(long(), autoPlay = true) {})
+                val fromCold = cold.renderOffline(4410)
+                val j = fromCold.size - 1
+                val atTarget = (j - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(fromCold[j]) < abs(atTarget) * 0.5, "pre-load raise still rises gently: ${fromCold[j]} vs $atTarget")
             }
         } finally {
             if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)

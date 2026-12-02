@@ -248,6 +248,41 @@ internal class EqualizerAudioProcessorTest {
                 assertEquals(10000, after.last(), "a louder output chosen while stopped starts at its own level")
             }
         }
+        // Also when playback already stopped/reset BEFORE the raise, and across a double onReset() or second flush.
+        var stoppedSettings = SoftwareEqualizerSettings(preamp = -2400)
+        var pendingStoppedRaise: Double? = null
+        var epoch = 1L
+        val format = AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT)
+        val stopped = EqualizerAudioProcessor(
+            carryPendingRaise = { pendingStoppedRaise != null },
+            takeStoppedRaiseLevel = { pendingStoppedRaise.also { pendingStoppedRaise = null } },
+            routeEpoch = { epoch },
+        ) { stoppedSettings }
+        stopped.configure(format)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.queueInput(buffer(List(4800) { 10000 }))
+        read(stopped.output)
+        // Queue ends / player resets while still at -24 dB, then reset is called twice.
+        stopped.reset()
+        stopped.reset()
+        // Listener raises to 0 dB while stopped, then starts a track (Media3 issues two flushes before PCM).
+        pendingStoppedRaise = Math.pow(10.0, -24.0 / 20.0)
+        stoppedSettings = SoftwareEqualizerSettings(preamp = 0)
+        stopped.configure(format)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.queueInput(buffer(List(4800) { 10000 }))
+        val afterStoppedRaise = read(stopped.output)
+        assertTrue(afterStoppedRaise.isNotEmpty() && afterStoppedRaise.last() < 2000, "stopped raise still rises: ${afterStoppedRaise.lastOrNull()}")
+
+        // Double onReset() mid-rise preserves reachedBeforeReset unless the route changes before the next flush.
+        stopped.reset()
+        stopped.reset()
+        epoch++ // route changed to 0 dB Speaker while reset
+        stopped.configure(format)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.queueInput(buffer(List(1000) { 10000 }))
+        assertEquals(10000, read(stopped.output).first(), "route switch discards pre-reset rise")
     }
 
     @Test fun aRendererResetDuringARiseStartsTheNextCoreWhereTheRiseHadGot() {

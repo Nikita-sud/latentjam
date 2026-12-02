@@ -209,8 +209,10 @@ struct lj_equalizer {
     /* Pre-amp: published apart from the tone; on the render thread a fall ramps over 20 ms, a rise evenly in dB over
      * a second. */
     std::atomic<double> preampPublished{1};
-    /* Set by any thread; the render thread takes it at its next block and holds the newest level at once. */
-    std::atomic<bool> settleRequested{false};
+    /* Set by any thread (> 0): downward ceiling from lj_eq_settle_preamp, held at once without ever raising preamp. */
+    std::atomic<double> settledCeiling{0};
+    /* Set by any thread (> 0): the level a stopped route switch snapped to, before any further paused edits. */
+    std::atomic<double> snappedLevel{0};
     /* A fall steps linearly in gain over 20 ms; a rise multiplies by preampStep per frame, even in dB over a second. */
     double preamp = 1, preampTarget = 1, preampStep = 0;
     int preampRemaining = 0;
@@ -245,11 +247,13 @@ struct lj_equalizer {
             banks[1 - active].configure(mailbox.current(), channels);
             transitionPosition = 0; transitioning = true;
         }
-        // A settle only ever lowers at once; a louder level that raced in rises as an edit does.
-        if (settleRequested.exchange(false, std::memory_order_acq_rel)) {
-            // The value tested is the value held: a louder one landing in between must not slip through at once.
-            const double lower = preampPublished.load(std::memory_order_acquire);
-            if (lower < preamp || (lower == preamp && preampRemaining > 0)) { settlePreamp(lower); return; }
+        const double snapped = snappedLevel.exchange(0.0, std::memory_order_acq_rel);
+        if (snapped > 0.0) settlePreamp(snapped);
+        // A settle only ever lowers at once; a louder level that raced in or followed rises as an edit does.
+        const double cap = settledCeiling.exchange(0.0, std::memory_order_acq_rel);
+        if (cap > 0.0) {
+            const double effective = std::min(cap, preampPublished.load(std::memory_order_acquire));
+            if (effective < preamp || (effective == preamp && preampRemaining > 0)) settlePreamp(effective);
         }
         const double target = preampPublished.load(std::memory_order_acquire);
         if (target != preampTarget) {
@@ -316,20 +320,34 @@ void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t *levels, in
     }
     eq->preampPublished.store(preampGain(preamp), std::memory_order_release);
 }
-void lj_eq_settle_preamp(lj_equalizer *eq) { if (eq) eq->settleRequested.store(true, std::memory_order_release); }
+void lj_eq_settle_preamp(lj_equalizer *eq) {
+    if (!eq) return;
+    const double cap = eq->preampPublished.load(std::memory_order_acquire);
+    double prev = eq->settledCeiling.load(std::memory_order_relaxed);
+    while ((prev == 0.0 || cap < prev) &&
+           !eq->settledCeiling.compare_exchange_weak(prev, cap, std::memory_order_release, std::memory_order_relaxed)) {}
+}
 void lj_eq_reset(lj_equalizer *eq) {
     if (!eq) return;
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
-    // A new stream (a seek, a track change, a restart) keeps a rise under way or an explicit start level; a settled
-    // old level never drags a louder new route through a one-second fade.
+    const double snapped = eq->snappedLevel.exchange(0.0, std::memory_order_acq_rel);
+    if (snapped > 0.0) {
+        eq->preamp = eq->preampTarget = snapped;
+        eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->startLevelSeeded = false;
+    }
+    const double cap = eq->settledCeiling.exchange(0.0, std::memory_order_acq_rel);
+    if (cap > 0.0 && (cap < eq->preamp || (cap == eq->preamp && eq->preampRemaining > 0))) {
+        eq->preamp = eq->preampTarget = cap;
+        eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->startLevelSeeded = false;
+    }
+    // A new stream (a seek, a track change, a restart) keeps a rise under way, an unrendered raise made while paused,
+    // or an explicit start level; a route switch while stopped called lj_eq_snap_preamp above, so its level holds.
     const double published = eq->preampPublished.load(std::memory_order_acquire);
-    const bool carryRise = (eq->preampRising && eq->preampRemaining > 0) || eq->startLevelSeeded;
     const int remaining = (eq->preampRising && eq->preampRemaining > 0 && published == eq->preampTarget)
         ? eq->preampRemaining : eq->riseFrames;
     eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->startLevelSeeded = false;
-    eq->settleRequested.store(false, std::memory_order_relaxed);
-    if (carryRise && published > eq->preamp && eq->preamp > 0) {
+    if (published > eq->preamp && eq->preamp > 0) {
         eq->preampTarget = published; eq->preampRising = true; eq->preampRemaining = remaining;
         eq->preampStep = std::pow(published / eq->preamp, 1.0 / remaining);
     } else {
@@ -342,22 +360,34 @@ void lj_eq_reset(lj_equalizer *eq) {
 }
 void lj_eq_fade_in(lj_equalizer *eq) { if (eq) eq->fadePosition = 0; }
 int lj_eq_latency_frames(const lj_equalizer *eq) { return eq ? eq->limiter.latency : 0; }
-double lj_eq_current_level(const lj_equalizer *eq) { return eq ? eq->preamp : 1.0; }
+double lj_eq_current_level(const lj_equalizer *eq) {
+    if (!eq) return 1.0;
+    const double snapped = eq->snappedLevel.load(std::memory_order_acquire);
+    double base = snapped > 0.0 ? snapped : eq->preamp;
+    const double cap = eq->settledCeiling.load(std::memory_order_acquire);
+    return (cap > 0.0 && cap < base) ? cap : base;
+}
 double lj_eq_rising_level(const lj_equalizer *eq) {
-    return (eq && eq->preampRising && eq->preampRemaining > 0) ? eq->preamp : 0.0;
+    if (!eq || eq->snappedLevel.load(std::memory_order_acquire) > 0.0) return 0.0;
+    if (!(eq->preampRising && eq->preampRemaining > 0)) return 0.0;
+    const double cap = eq->settledCeiling.load(std::memory_order_acquire);
+    return (cap > 0.0 && cap <= eq->preamp) ? 0.0 : eq->preamp;
 }
 double lj_eq_pending_raise_level(const lj_equalizer *eq) {
-    if (!eq || (eq->preampRising && eq->preampRemaining > 0)) return 0.0;
-    return eq->preampPublished.load(std::memory_order_acquire) > eq->preamp ? eq->preamp : 0.0;
+    if (!eq || lj_eq_rising_level(eq) > 0.0) return 0.0;
+    const double base = lj_eq_current_level(eq);
+    return eq->preampPublished.load(std::memory_order_acquire) > base ? base : 0.0;
 }
 void lj_eq_snap_preamp(lj_equalizer *eq) {
     if (!eq) return;
-    eq->preamp = eq->preampTarget = eq->preampPublished.load(std::memory_order_acquire);
-    eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->startLevelSeeded = false;
-    eq->settleRequested.store(false, std::memory_order_relaxed);
+    const double target = eq->preampPublished.load(std::memory_order_acquire);
+    eq->settledCeiling.store(0.0, std::memory_order_release);
+    eq->snappedLevel.store(target, std::memory_order_release);
 }
 void lj_eq_start_level(lj_equalizer *eq, double level) {
     if (!eq || !(level > 0) || level > 1) return;
+    eq->snappedLevel.store(0.0, std::memory_order_relaxed);
+    eq->settledCeiling.store(0.0, std::memory_order_relaxed);
     eq->preamp = level; eq->preampTarget = level; eq->preampStep = 0; eq->preampRemaining = 0;
     eq->preampRising = false; eq->startLevelSeeded = true;
 }

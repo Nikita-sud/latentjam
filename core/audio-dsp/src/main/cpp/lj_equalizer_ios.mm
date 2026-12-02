@@ -27,8 +27,9 @@ struct LJRenderState {
     std::mutex _control;
     std::array<int32_t, 10> _levels;
     int _enabled, _bass, _preamp;
-    /* The level the last core had reached when its resources went: a load or a cue builds a new core, and a rise
-     * under way carries on in it instead of jumping to the target. 0 before any core. */
+    bool _hasSettings;
+    /* The level the last core had reached (or was raised from while stopped) when its resources went: a load or a cue
+     * builds a new core, and a rise carries on in it instead of jumping to the target. 0 before any core. */
     double _lastLevel;
 }
 - (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp;
@@ -153,7 +154,17 @@ struct LJRenderState {
 }
 - (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp {
     std::lock_guard<std::mutex> guard(_control);
-    _enabled = enabled; _bass = bass; _preamp = preamp; std::memcpy(_levels.data(), levels, sizeof(int32_t) * 10);
+    if (!_render.core && _hasSettings && preamp > _preamp && _lastLevel <= 0) {
+        const int clamped = std::clamp(_preamp, -3000, 0);
+        _lastLevel = clamped == 0 ? 1.0 : std::pow(10.0, clamped / 2000.0);
+    }
+    if (_hasSettings && preamp < _preamp && _lastLevel > 0) {
+        const int clampedNew = std::clamp(preamp, -3000, 0);
+        const double newGain = clampedNew == 0 ? 1.0 : std::pow(10.0, clampedNew / 2000.0);
+        if (newGain <= _lastLevel * 1.0000001) _lastLevel = 0;
+    }
+    _enabled = enabled; _bass = bass; _preamp = preamp; _hasSettings = true;
+    std::memcpy(_levels.data(), levels, sizeof(int32_t) * 10);
     if (_render.core) lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass, _preamp);
 }
 - (void)setOutputGain:(float)gain { _render.outputGain.store(gain, std::memory_order_relaxed); }
