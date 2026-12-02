@@ -8,4 +8,5 @@
     <string name="output_usb_audio">صوت USB</string>
     <string name="equalizer_preamp_not_applied">لا يُطبَّق على أغاني مكتبة الموسيقى: تُشغَّل دون هذا الخفض.</string>
     <string name="equalizer_preamp_off_short">المستوى غير مطبّق</string>
+    <string name="equalizer_not_applied_library">لا يُطبَّق المعادل على أغاني مكتبة الموسيقى: يشغّلها النظام. ويعمل من جديد مع الأغاني الأخرى.</string>
 </resources>

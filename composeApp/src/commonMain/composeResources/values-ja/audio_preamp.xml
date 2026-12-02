@@ -8,4 +8,5 @@
     <string name="output_usb_audio">USBオーディオ</string>
     <string name="equalizer_preamp_not_applied">ミュージックライブラリの曲には適用されず、この調整なしで再生されます。</string>
     <string name="equalizer_preamp_off_short">レベル未適用</string>
+    <string name="equalizer_not_applied_library">イコライザはミュージックライブラリの曲には適用されません（システムが再生します）。ほかの曲では再び有効になります。</string>
 </resources>

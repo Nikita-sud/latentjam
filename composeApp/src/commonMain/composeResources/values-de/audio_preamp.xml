@@ -8,4 +8,5 @@
     <string name="output_usb_audio">USB-Audio</string>
     <string name="equalizer_preamp_not_applied">Gilt nicht für Titel aus der Musikmediathek: sie werden ohne diese Absenkung abgespielt.</string>
     <string name="equalizer_preamp_off_short">Pegel nicht angewendet</string>
+    <string name="equalizer_not_applied_library">Der Equalizer gilt nicht für Titel aus der Musikmediathek: sie spielt das System ab. Für die anderen Titel wirkt er wieder.</string>
 </resources>

@@ -87,7 +87,14 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                         AppSwitch(checked = state.enabled, onCheckedChange = null, enabled = state.available)
                     }
                     Text(
-                        stringResource(if (state.available) Res.string.equalizer_hint else Res.string.equalizer_unavailable_body),
+                        stringResource(
+                            when {
+                                state.available -> Res.string.equalizer_hint
+                                // iOS Music library songs: the track, not the output, bypasses the app's audio.
+                                state.preampBypassedForSomeTracks -> Res.string.equalizer_not_applied_library
+                                else -> Res.string.equalizer_unavailable_body
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

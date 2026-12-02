@@ -8,4 +8,5 @@
     <string name="output_usb_audio">USB audio</string>
     <string name="equalizer_preamp_not_applied">Not applied to songs from the Music library: they play without this level.</string>
     <string name="equalizer_preamp_off_short">level not applied</string>
+    <string name="equalizer_not_applied_library">The equalizer does not apply to songs from the Music library: the system plays them. It works again for the other songs.</string>
 </resources>

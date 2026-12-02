@@ -8,4 +8,5 @@
     <string name="output_usb_audio">Audio USB</string>
     <string name="equalizer_preamp_not_applied">Tidak berlaku untuk lagu dari Pustaka musik: diputar tanpa penurunan ini.</string>
     <string name="equalizer_preamp_off_short">level tidak diterapkan</string>
+    <string name="equalizer_not_applied_library">Ekualiser tidak berlaku untuk lagu dari Pustaka musik: sistem yang memutarnya. Untuk lagu lain, ekualiser kembali berfungsi.</string>
 </resources>

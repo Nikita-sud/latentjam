@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Niveau de sortie</string>
-    <string name="equalizer_preamp_subtitle">Baisse ce que joue LatentJam, même égaliseur désactivé, pour les intra-auriculaires sensibles. Enregistré pour chaque sortie : chaque prise, DAC USB ou appareil Bluetooth, pas pour chaque casque qui y est branché. Un DAC USB ou un casque filaire sans niveau propre démarre au niveau le plus bas enregistré pour ces sorties ; le Bluetooth et les autres sorties, à 0 dB.</string>
+    <string name="equalizer_preamp_subtitle">Baisse ce que joue LatentJam, même avec l'égaliseur désactivé, pour les intra-auriculaires sensibles. Enregistré pour chaque sortie : chaque prise, DAC USB ou appareil Bluetooth, pas pour chaque casque qui y est branché. Un DAC USB ou un casque filaire sans niveau propre démarre au niveau le plus bas enregistré pour ces sorties ; le Bluetooth et les autres sorties, à 0 dB.</string>
     <string name="equalizer_preamp_route">Sortie : %1$s</string>
     <string name="equalizer_preamp_quieter">Baisser le niveau de sortie de 0,5 dB</string>
     <string name="equalizer_preamp_louder">Monter le niveau de sortie de 0,5 dB</string>
@@ -8,4 +8,5 @@
     <string name="output_usb_audio">Audio USB</string>
     <string name="equalizer_preamp_not_applied">Ne s'applique pas aux morceaux de la bibliothèque musicale : ils jouent sans cette baisse.</string>
     <string name="equalizer_preamp_off_short">niveau non appliqué</string>
+    <string name="equalizer_not_applied_library">L'égaliseur ne s'applique pas aux morceaux de la bibliothèque musicale : c'est le système qui les joue. Il fonctionne à nouveau pour les autres morceaux.</string>
 </resources>

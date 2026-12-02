@@ -222,6 +222,45 @@ internal class IosOfflineEngineTest {
         }
     }
 
+    @Test fun aRefreshThatReadsAnOlderRouteStillGivesTheQuieterDeviceInUseItsLevel() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val buds = IosAudioEngine.DetectedRoute(EqualizerOutputKind.BLUETOOTH, "Buds")
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var reads = mutableListOf(buds)
+                var route = buds
+                engine.routeSource = { reads.removeFirstOrNull() ?: route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1000) }
+                route = dac
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                // speaker → buds → DAC: this refresh still reads the buds, the DAC is already playing.
+                reads = mutableListOf(buds)
+                route = dac
+                engine.refreshOutputRoute()
+                val after = engine.renderOffline(4410)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (4410 + j - DELAY - LONG / 2) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j on the DAC: ${after[j]} vs $expected")
+                }
+                engine.refreshOutputRoute()
+                assertEquals(-1800, engine.state.value.preampMillibels, "the DAC's own refresh leaves its level, no floor")
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
     @Test fun aDeviceMetOnlyInPassingLeavesNoFloorBehind() {
         val defaults = NSUserDefaults.standardUserDefaults
         val saved = defaults.objectForKey(PREAMP_ROUTES)

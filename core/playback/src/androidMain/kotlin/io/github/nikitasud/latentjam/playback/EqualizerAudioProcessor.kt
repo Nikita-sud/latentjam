@@ -71,6 +71,9 @@ internal class EqualizerAudioProcessor(
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         val encoding = if (outputEncoding == C.ENCODING_PCM_FLOAT && !floatAllowed()) C.ENCODING_PCM_16BIT else outputEncoding
+        // Also here, not only at flush: a sink's first AudioTrack is built from this configuration before any flush,
+        // and a refused float track then must be known as float's.
+        onOutputEncoding(encoding)
         return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, encoding)
     }
 

@@ -8,4 +8,5 @@
     <string name="output_usb_audio">USB-аудио</string>
     <string name="equalizer_preamp_not_applied">Не применяется к песням из медиатеки: они звучат без этого снижения.</string>
     <string name="equalizer_preamp_off_short">уровень не применён</string>
+    <string name="equalizer_not_applied_library">Эквалайзер не применяется к песням из медиатеки: их воспроизводит система. Для остальных песен он снова работает.</string>
 </resources>

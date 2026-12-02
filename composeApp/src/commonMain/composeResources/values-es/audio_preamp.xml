@@ -8,4 +8,5 @@
     <string name="output_usb_audio">Audio USB</string>
     <string name="equalizer_preamp_not_applied">No se aplica a las canciones de la biblioteca musical: suenan sin esta reducción.</string>
     <string name="equalizer_preamp_off_short">nivel no aplicado</string>
+    <string name="equalizer_not_applied_library">El ecualizador no se aplica a las canciones de la biblioteca musical: las reproduce el sistema. Vuelve a funcionar con las demás canciones.</string>
 </resources>

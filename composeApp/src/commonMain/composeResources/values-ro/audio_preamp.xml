@@ -8,4 +8,5 @@
     <string name="output_usb_audio">Audio USB</string>
     <string name="equalizer_preamp_not_applied">Nu se aplică melodiilor din biblioteca muzicală: se aud fără această reducere.</string>
     <string name="equalizer_preamp_off_short">nivel neaplicat</string>
+    <string name="equalizer_not_applied_library">Egalizatorul nu se aplică melodiilor din biblioteca muzicală: le redă sistemul. Funcționează din nou pentru celelalte melodii.</string>
 </resources>

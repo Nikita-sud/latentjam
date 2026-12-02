@@ -162,6 +162,25 @@ internal class EqualizerAudioProcessorTest {
         }
     }
 
+    @Test fun theFirstTrackOfAProcessIsKnownAsFloatBeforeAnyFlush() {
+        AndroidFloatOutput.resetForTest()
+        try {
+            val processor = EqualizerAudioProcessor(
+                outputEncoding = C.ENCODING_PCM_FLOAT,
+                floatAllowed = { AndroidFloatOutput.allowed },
+                onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
+            ) { SoftwareEqualizerSettings() }
+            // A sink builds its first AudioTrack from the configuration, before the pipeline is flushed.
+            processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+            assertTrue(AndroidFloatOutput.floatInUse, "a refused first track is float's")
+            assertTrue(AndroidFloatOutput.onTrackFailed())
+            processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+            assertTrue(!AndroidFloatOutput.floatInUse, "the restart configures 16-bit")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
     @Test fun theFailureCountsOnlyInARowAndOnlyWhen16BitPlays() {
         val values = mutableMapOf<String, Any>()
         val prefs = memoryPreferences(values)
@@ -198,6 +217,15 @@ internal class EqualizerAudioProcessorTest {
             assertTrue(AndroidFloatOutput.allowed, "an update tries float again")
         } finally {
             AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun aStaleLouderStartLevelNeverWinsOverALowerOne() {
+        val core = NativeEqualizer(48000, 1, SoftwareEqualizerSettings(preamp = -3000), startLevel = 1.0)
+        try {
+            assertTrue(abs(core.level - Math.pow(10.0, -1.5)) < 1e-12, "stopped at 0 dB, now on IEMs at -30 dB: -30 from the start")
+        } finally {
+            core.close()
         }
     }
 

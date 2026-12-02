@@ -10,8 +10,8 @@ import android.content.SharedPreferences
 /**
  * Whether the equalizer stage writes 32-bit float to the AudioTrack. Float keeps the output level and the
  * equalizer free of a requantization of their own, but a device whose audio stack refuses a float track would play
- * nothing. A float AudioTrack that fails to start switches float off for the rest of the process (16-bit with
- * dither, as before the output level existed), and the service restarts that track where it was, once.
+ * nothing. A float AudioTrack that fails to start switches float off for the rest of the process (the stage then
+ * writes 16-bit with TPDF dither), and the service restarts that track where it was, once.
  *
  * Only when a 16-bit track then plays is the failure counted on the device as float's (if 16-bit fails too, the
  * output was the problem, and nothing counts); a float track that plays clears the count. After two such failures

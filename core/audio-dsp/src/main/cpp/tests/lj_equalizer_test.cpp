@@ -185,7 +185,12 @@ int main() {
         lj_eq_set_settings(fresh, 0, levels, 0, 0);
         lj_eq_start_level(fresh, mid); lj_eq_reset(fresh);
         require(lj_eq_current_level(fresh) == mid, "a fresh core starts where the old one was");
-        lj_eq_destroy(fresh); lj_eq_destroy(core);
+        auto *quiet = lj_eq_create(48000, 1);
+        lj_eq_set_settings(quiet, 0, levels, 0, -3000);
+        lj_eq_start_level(quiet, 1.0); lj_eq_reset(quiet);
+        require(std::abs(lj_eq_current_level(quiet) - std::pow(10.0, -1.5)) < 1e-12,
+            "a stale louder start never wins over a lower published level");
+        lj_eq_destroy(quiet); lj_eq_destroy(fresh); lj_eq_destroy(core);
     }
     // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
     {

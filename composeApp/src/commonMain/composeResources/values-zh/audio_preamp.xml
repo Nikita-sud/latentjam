@@ -8,4 +8,5 @@
     <string name="output_usb_audio">USB 音频</string>
     <string name="equalizer_preamp_not_applied">不适用于音乐资料库中的歌曲：它们播放时没有这项降低。</string>
     <string name="equalizer_preamp_off_short">电平未应用</string>
+    <string name="equalizer_not_applied_library">均衡器不适用于音乐资料库中的歌曲：它们由系统播放。其他歌曲会重新生效。</string>
 </resources>
