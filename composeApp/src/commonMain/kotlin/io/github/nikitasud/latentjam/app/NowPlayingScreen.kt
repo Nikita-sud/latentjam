@@ -182,6 +182,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.sleep_timer_off
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_artist
 import io.github.nikitasud.latentjam.app.generated.resources.track_untitled
 import io.github.nikitasud.latentjam.playback.NowPlaying
+import io.github.nikitasud.latentjam.playback.EqualizerController
+import io.github.nikitasud.latentjam.playback.EqualizerState
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.PREVIOUS_RESTART_THRESHOLD_MS
 import io.github.nikitasud.latentjam.playback.RepeatMode
@@ -341,6 +343,7 @@ fun NowPlayingScreen(
     surface: PlayerSurface = PlayerSurface.APP,
     /** Shown as a small LatentJam button at the top end; the lock screen's way into the app. */
     onBrand: (() -> Unit)? = null,
+    equalizer: EqualizerController? = AppGraph.equalizerOrNull,
     onClose: () -> Unit,
 ) {
     // Position is intentionally projected out. It changes twice per second, while artwork, queue,
@@ -511,16 +514,14 @@ fun NowPlayingScreen(
                             // Where the sound is going, before the first note says so.
                             val systemRoute = rememberAudioOutputRoute()
                             val outputChooser = rememberAudioOutputChooser()
-                            val equalizerState by AppGraph.equalizer.state.collectAsState()
-                            // The device the level belongs to names the label too, so name and level never come from
-                            // two different detections (Android before 13, an iOS app back from suspension); the
-                            // platform's own route stands in until the level's route is known.
-                            val outputRoute = systemRoute?.let { route ->
-                                equalizerState.outputRouteKind?.toAudioOutputKind()
-                                    // An unnamed "other" output: the platform's own name for it says more.
-                                    ?.takeIf { it != AudioOutputKind.OTHER || equalizerState.outputRouteName != null }
-                                    ?.let { AudioOutputRoute(it, equalizerState.outputRouteName) } ?: route
+                            val equalizerState = if (equalizer != null) {
+                                equalizer.state.collectAsState().value
+                            } else {
+                                EqualizerState()
                             }
+                            // The device the level belongs to names the label too, so name and level never come from
+                            // two different detections (Android before 13, an iOS app back from suspension).
+                            val outputRoute = reconcileOutputRoute(systemRoute, equalizerState)
                             // The route takes what the actions leave (they are measured first), so a long
                             // device name ellipsizes instead of squeezing the lock player's LatentJam button.
                             Box(modifier = Modifier.weight(1f)) {

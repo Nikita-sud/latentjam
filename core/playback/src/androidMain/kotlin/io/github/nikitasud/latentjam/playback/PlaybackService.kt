@@ -786,6 +786,7 @@ public class PlaybackService : MediaLibraryService() {
             // The output refused a float track and float is off now: the same track again, where it was, in 16-bit.
             if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && AndroidFloatOutput.takeRestart(error.timestampMs)) {
                 recordExternalMediaEvent("player", "float output refused; 16-bit from now on")
+                crossfade?.resumeInterruptedJoin(allowPaused = true)
                 playbackPlayer?.prepare()
             }
         }
@@ -1011,8 +1012,14 @@ public class PlaybackService : MediaLibraryService() {
             },
         )
         transportFades = fades
-        // A new output with a lower level: what is already buffered was processed for the old one.
-        serviceScope.launch { AndroidEqualizerController.get(this@PlaybackService).levelDrops.collect { (from, to) -> fades.guardLevelDrop(from, to) } }
+        // A new output with a lower level, or a manual drop while paused: what is buffered was processed louder.
+        serviceScope.launch {
+            AndroidEqualizerController.get(this@PlaybackService).levelDrops.collect { drop ->
+                if (drop.routeChanged || playbackPlayer?.isPlaying != true) {
+                    fades.guardLevelDrop(drop.fromMillibels, drop.toMillibels)
+                }
+            }
+        }
         val sessionPlayer = object : TransportFadingPlayer(player, fades, ::commandMayWaitForFade) {
             override fun setPlaylistMetadata(playlistMetadata: MediaMetadata) {
                 val marker = playlistMetadata.extras?.getBundle(AndroidQueueCommand.KEY)

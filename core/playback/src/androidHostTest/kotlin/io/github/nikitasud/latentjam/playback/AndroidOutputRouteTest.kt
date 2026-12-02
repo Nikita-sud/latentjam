@@ -59,6 +59,16 @@ internal class AndroidOutputRouteTest {
         assertEquals(EqualizerOutputKind.WIRED, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = 7).kind)
         assertEquals(EqualizerOutputKind.WIRED, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = null).kind)
         assertEquals(EqualizerOutputKind.WIRED, chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = 42).kind, "gone")
+        // Explicit Speaker choice in System UI overrides connected wired/USB peripherals; BLE/Hearing Aid routes win when active.
+        assertEquals(
+            EqualizerOutputKind.SPEAKER,
+            chooseRoute(null, null, false, both, "Poco X3 Pro", lastConnectedId = 9, speakerRouteSelected = true).kind,
+        )
+        val hearingAid = OutputDevice(AudioDeviceInfo.TYPE_HEARING_AID, "Oticon More", id = 11)
+        assertEquals(
+            DetectedRoute(EqualizerOutputKind.BLUETOOTH, "Oticon More"),
+            chooseRoute(null, null, false, listOf(speaker, hearingAid), "Poco X3 Pro", nonSpeakerDefaultRoute = true),
+        )
     }
 
     @Test

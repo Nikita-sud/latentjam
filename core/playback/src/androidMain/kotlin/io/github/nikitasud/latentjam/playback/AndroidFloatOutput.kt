@@ -20,6 +20,7 @@ import android.content.SharedPreferences
  */
 internal object AndroidFloatOutput {
     private const val KEY_FAILURES = "float_output_failures"
+    private const val KEY_ROUTE_FAILURES = "float_output_route_failures"
     private const val KEY_VERSION = "float_output_failures_version"
     private const val FAILURES_FOR_GOOD = 2
     private const val NO_ERROR = Long.MIN_VALUE
@@ -27,17 +28,28 @@ internal object AndroidFloatOutput {
     @Volatile var allowed: Boolean = true
         private set
     @Volatile private var preferences: SharedPreferences? = null
+    @Volatile private var routeFailures: Map<String, Int> = emptyMap()
+    private val failedRoutesThisProcess = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    /** Set by the equalizer stage at each flush: whether the main player's output is float now. */
+    /** Set by the equalizer stage at each configure/flush: whether the main player's output is float now. */
     @Volatile var floatInUse = false
 
     @Volatile private var restartPending = false
     /** The player error (by its timestamp) the service restarted in place: that one, and only that one, is handled. */
     @Volatile private var restartedError = NO_ERROR
-    /** A fallback whose 16-bit start has not been seen yet. */
+    /** A fallback whose 16-bit start has not been seen yet, and the route key it failed on (if known). */
     @Volatile private var confirmPending = false
-    /** Whether this process has already cleared the count after a float track played. */
+    @Volatile private var confirmRouteKey: String? = null
+    /** Whether this process has already cleared the global count after a float track played. */
     @Volatile private var floatStartSeen = false
+    private val clearedRoutesThisProcess = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun isAllowed(routeKey: String? = null): Boolean {
+        if (!allowed) return false
+        if (routeKey.isNullOrEmpty()) return true
+        if (routeKey in failedRoutesThisProcess) return false
+        return (routeFailures[routeKey] ?: 0) < FAILURES_FOR_GOOD
+    }
 
     fun load(context: Context) {
         if (preferences != null) return
@@ -51,40 +63,81 @@ internal object AndroidFloatOutput {
 
     internal fun loadFrom(stored: SharedPreferences, versionCode: Long) {
         if (stored.getLong(KEY_VERSION, -1L) != versionCode) {
-            stored.edit().putLong(KEY_VERSION, versionCode).putInt(KEY_FAILURES, 0).apply()
+            stored.edit().putLong(KEY_VERSION, versionCode).putInt(KEY_FAILURES, 0).remove(KEY_ROUTE_FAILURES).apply()
         }
         preferences = stored
+        routeFailures = EqualizerPreampRoutes.decode(stored.getString(KEY_ROUTE_FAILURES, null))
+            .mapValues { (_, v) -> -v }
         allowed = stored.getInt(KEY_FAILURES, 0) < FAILURES_FOR_GOOD
     }
 
+    /**
+     * Sink thread, during [androidx.media3.exoplayer.audio.AudioSink.configure]: float output configuration was
+     * refused before any AudioTrack started. Switches float off so the caller can immediately retry [configure] in
+     * 16-bit without raising a player error.
+     */
+    fun onConfigureFailed(routeKey: String? = null): Boolean {
+        if (!isAllowed(routeKey)) return false
+        if (routeKey.isNullOrEmpty()) allowed = false else failedRoutesThisProcess += routeKey
+        if (routeKey == null) allowed = false
+        confirmPending = true
+        confirmRouteKey = routeKey
+        return true
+    }
+
     /** Sink thread: a float AudioTrack failed to start. True when this switched float off (so a restart may succeed). */
-    fun onTrackFailed(): Boolean {
-        if (!allowed) return false
-        allowed = false
+    fun onTrackFailed(routeKey: String? = null): Boolean {
+        if (!isAllowed(routeKey)) return false
+        if (routeKey.isNullOrEmpty()) allowed = false else failedRoutesThisProcess += routeKey
+        if (routeKey == null) allowed = false
         restartPending = true
         confirmPending = true
+        confirmRouteKey = routeKey
         return true
     }
 
     /** Sink thread: a 16-bit AudioTrack failed to start too: the output, not float, was the problem. */
     fun onSixteenBitFailed() {
         confirmPending = false
+        confirmRouteKey = null
     }
 
     /**
      * Sink thread, after a buffer was accepted (so a track plays): a 16-bit track after a fallback counts float's
-     * failure; a float track clears the count, so only failures in a row add up.
+     * failure; a float track clears the count for that route (and the global count), so a working speaker never
+     * erases a secondary route's repeated float refusal.
      */
-    fun onTrackWorking() {
+    fun onTrackWorking(routeKey: String? = null) {
         if (floatInUse) {
-            if (floatStartSeen) return
-            floatStartSeen = true
-            preferences?.let { if (it.getInt(KEY_FAILURES, 0) != 0) it.edit().putInt(KEY_FAILURES, 0).apply() }
+            if (!floatStartSeen) {
+                floatStartSeen = true
+                preferences?.let { if (it.getInt(KEY_FAILURES, 0) != 0) it.edit().putInt(KEY_FAILURES, 0).apply() }
+            }
+            if (!routeKey.isNullOrEmpty() && clearedRoutesThisProcess.add(routeKey) && (routeFailures[routeKey] ?: 0) != 0) {
+                val next = LinkedHashMap(routeFailures).apply { remove(routeKey) }
+                routeFailures = next
+                saveRouteFailures(next)
+            }
             return
         }
         if (!confirmPending) return
+        val failedRoute = confirmRouteKey
         confirmPending = false
-        preferences?.let { it.edit().putInt(KEY_FAILURES, it.getInt(KEY_FAILURES, 0) + 1).apply() }
+        confirmRouteKey = null
+        if (!failedRoute.isNullOrEmpty()) {
+            val count = (routeFailures[failedRoute] ?: 0) + 1
+            val next = LinkedHashMap(routeFailures).apply { remove(failedRoute); put(failedRoute, count) }
+            routeFailures = next
+            saveRouteFailures(next)
+        } else {
+            preferences?.let { it.edit().putInt(KEY_FAILURES, it.getInt(KEY_FAILURES, 0) + 1).apply() }
+        }
+    }
+
+    private fun saveRouteFailures(counts: Map<String, Int>) {
+        // EqualizerPreampRoutes encodes non-positive millibels (-3000..0); store counts negated (-1, -2, ...).
+        val encoded = EqualizerPreampRoutes.encode(counts.mapValues { (_, count) -> -count.coerceIn(0, 100) })
+        preferences?.edit()?.putString(KEY_ROUTE_FAILURES, encoded)?.apply()
     }
 
     /** Service, on the player's error: true once per fallback, when it should prepare the same track again. */
@@ -101,10 +154,14 @@ internal object AndroidFloatOutput {
     internal fun resetForTest(allow: Boolean = true) {
         allowed = allow
         preferences = null
+        routeFailures = emptyMap()
+        failedRoutesThisProcess.clear()
+        clearedRoutesThisProcess.clear()
         floatInUse = false
         restartPending = false
         restartedError = NO_ERROR
         confirmPending = false
+        confirmRouteKey = null
         floatStartSeen = false
     }
 }

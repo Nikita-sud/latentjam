@@ -178,10 +178,23 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
 
     /** The level of the route now in use. Records the use, and an inherited level, so both are kept. */
     fun enter(kind: EqualizerOutputKind?, key: String): Int {
-        val (level, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key)
-        val next = if (inherited) EqualizerPreampRoutes.updated(routes, key, level) else EqualizerPreampRoutes.touched(routes, key)
+        // An attenuation set before the platform could name any route ("default") moves to the first real non-speaker
+        // output once, instead of snapping back to 0 dB when the audio session activates on Play.
+        val pendingDefault = if (key != EqualizerPreampRoutes.DEFAULT_KEY && routes[key] == null && kind != EqualizerOutputKind.SPEAKER) {
+            routes[EqualizerPreampRoutes.DEFAULT_KEY]?.let(EqualizerPreampRoutes::sanitize)?.takeIf { it < 0 }
+        } else {
+            null
+        }
+        val (resolved, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key)
+        if (pendingDefault != null) {
+            val level = minOf(resolved, pendingDefault)
+            val withoutDefault = LinkedHashMap(routes).apply { remove(EqualizerPreampRoutes.DEFAULT_KEY) }
+            write(EqualizerPreampRoutes.updated(withoutDefault, key, level))
+            return level
+        }
+        val next = if (inherited) EqualizerPreampRoutes.updated(routes, key, resolved) else EqualizerPreampRoutes.touched(routes, key)
         if (next !== routes) write(next)
-        return level
+        return resolved
     }
 
     /** Sets [key]'s level; returns it clamped. Writes only when something changed. */

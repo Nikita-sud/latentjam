@@ -24,10 +24,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.nikitasud.latentjam.app.generated.resources.Res
 import io.github.nikitasud.latentjam.app.generated.resources.cd_output_route
@@ -39,6 +41,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
 import io.github.nikitasud.latentjam.app.generated.resources.output_usb_audio
 import io.github.nikitasud.latentjam.playback.EqualizerOutputKind
+import io.github.nikitasud.latentjam.playback.EqualizerState
 import org.jetbrains.compose.resources.stringResource
 
 /** Where the sound is going right now. */
@@ -83,9 +86,13 @@ internal fun AudioOutputStatus(
             AudioOutputKind.OTHER -> if (showsLevel) Res.string.output_current else return
         },
     )
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val level = when {
         levelNotApplied -> stringResource(Res.string.equalizer_preamp_off_short)
-        preampMillibels < 0 -> stringResource(Res.string.equalizer_preamp_value, formatEqualizerDb(preampMillibels.toFloat()))
+        preampMillibels < 0 -> stringResource(
+            Res.string.equalizer_preamp_value,
+            bidiSignedNumber(formatEqualizerDb(preampMillibels.toFloat()), rtl),
+        )
         else -> null
     }
     val label = if (level != null) "$name · $level" else name
@@ -153,4 +160,19 @@ internal fun EqualizerOutputKind.toAudioOutputKind(): AudioOutputKind = when (th
     EqualizerOutputKind.USB -> AudioOutputKind.USB
     EqualizerOutputKind.BLUETOOTH -> AudioOutputKind.BLUETOOTH
     EqualizerOutputKind.OTHER -> AudioOutputKind.OTHER
+}
+
+/**
+ * Reconciles the platform UI route with the equalizer's active route so device icon, name and output level never
+ * disagree (including when the platform query is null before session activation or generic on Android < 13).
+ */
+internal fun reconcileOutputRoute(
+    systemRoute: AudioOutputRoute?,
+    equalizerState: EqualizerState,
+): AudioOutputRoute? {
+    val eqKind = equalizerState.outputRouteKind?.toAudioOutputKind()
+    if (eqKind != null && (eqKind != AudioOutputKind.OTHER || equalizerState.outputRouteName != null)) {
+        return AudioOutputRoute(eqKind, equalizerState.outputRouteName)
+    }
+    return systemRoute
 }

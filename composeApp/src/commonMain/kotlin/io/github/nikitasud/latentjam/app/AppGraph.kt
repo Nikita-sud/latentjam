@@ -579,6 +579,9 @@ object AppGraph {
     val equalizer: EqualizerController
         get() = koin.get()
 
+    internal val equalizerOrNull: EqualizerController?
+        get() = koinApp?.koin?.getOrNull()
+
     /** The playback controller (media-session-backed on Android). */
     val playback: PlaybackController
         get() = koin.get()

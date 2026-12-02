@@ -23,19 +23,32 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
 
     /** The linear output level in force now, mid-ramp included. */
     val level: Double get() = NativeEqualizerJni.level(requireHandle())
+    /** The linear output level when a rise is currently under way, or null when steady or falling. */
+    val risingLevel: Double? get() = NativeEqualizerJni.risingLevel(requireHandle()).takeIf { it > 0.0 }
     actual val latencyFrames: Int get() = NativeEqualizerJni.latency(requireHandle())
     actual fun update(settings: SoftwareEqualizerSettings) {
         if (settings == this.settings) return
         val value = settings.sanitized()
+        val lowered = value.preamp < this.settings.preamp
         NativeEqualizerJni.update(requireHandle(), value.enabled, value.levels.toIntArray(), value.bass, value.preamp)
         this.settings = value
+        if (lowered) settleDownwardIfSilent()
+    }
+    /** Settles a downward pre-amp immediately at the next rendered block (delayed frames included). */
+    fun settlePreamp() = NativeEqualizerJni.settlePreamp(requireHandle())
+    private var renderedAny = false
+    private fun settleDownwardIfSilent() {
+        if (!renderedAny) NativeEqualizerJni.settlePreamp(requireHandle())
     }
     actual fun process(interleaved: FloatArray, frames: Int) {
+        renderedAny = true
         NativeEqualizerJni.processFloat(requireHandle(), interleaved, frames, channels)
     }
     fun processPcm16(input: ByteBuffer, output: ByteBuffer): Int {
         require(input.remaining() % (channels * 2) == 0)
         val bytes = input.remaining()
+        require(output.remaining() >= bytes) { "Output buffer has ${output.remaining()} bytes, needs $bytes" }
+        renderedAny = true
         val frames = NativeEqualizerJni.processPcm16(requireHandle(), input, input.position(), output, output.position(), bytes / (channels * 2), channels)
         input.position(input.position() + bytes)
         output.position(output.position() + frames * channels * 2)
@@ -44,6 +57,9 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
     fun processPcm16ToFloat(input: ByteBuffer, output: ByteBuffer): Int {
         require(input.remaining() % (channels * 2) == 0)
         val inBytes = input.remaining()
+        val outBytes = (inBytes / (channels * 2)) * channels * 4
+        require(output.remaining() >= outBytes) { "Output buffer has ${output.remaining()} bytes, needs $outBytes" }
+        renderedAny = true
         val frames = NativeEqualizerJni.processPcm16ToFloat(
             requireHandle(), input, input.position(), output, output.position(), inBytes / (channels * 2), channels,
         )
@@ -88,7 +104,9 @@ internal object NativeEqualizerJni {
     external fun fadeIn(handle: Long)
     external fun latency(handle: Long): Int
     external fun level(handle: Long): Double
+    external fun risingLevel(handle: Long): Double
     external fun startLevel(handle: Long, level: Double)
+    external fun settlePreamp(handle: Long)
     external fun processFloat(handle: Long, samples: FloatArray, frames: Int, channels: Int)
     external fun processPcm16(handle: Long, input: ByteBuffer, inputOffset: Int, output: ByteBuffer, outputOffset: Int, frames: Int, channels: Int): Int
     external fun processPcm16ToFloat(handle: Long, input: ByteBuffer, inputOffset: Int, output: ByteBuffer, outputOffset: Int, frames: Int, channels: Int): Int

@@ -29,6 +29,7 @@ import platform.AVFAudio.AVAudioPlayerNodeCompletionCallbackType
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataRendered
 import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionPortBluetoothA2DP
 import platform.AVFAudio.AVAudioSessionPortBluetoothHFP
 import platform.AVFAudio.AVAudioSessionPortBluetoothLE
@@ -84,6 +85,13 @@ internal class IosAudioEngine(
     /** Where the output route comes from: the audio session, or nothing for an offline engine. Tests replace it. */
     internal var routeSource: () -> DetectedRoute =
         if (offlineFormat == null) ::detectCurrentRoute else { -> DetectedRoute(null, null) }
+    init {
+        if (offlineFormat == null) {
+            // Set .playback category passively (without setActive) so pre-play route queries in Settings -> Sound see
+            // the playback output (Speaker / A2DP / USB) instead of SoloAmbient's receiver/default route.
+            runCatching { AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null) }
+        }
+    }
     private var currentRoute: DetectedRoute = routeSource()
     private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     private var settings = restoreSettings()
@@ -909,12 +917,15 @@ internal class IosAudioEngine(
             val clamped = preamps.set(currentRouteKey, levelMillibels)
             val updated = settings.copy(preamp = clamped).sanitized()
             if (updated != settings || mutableState.value.preampMillibels != clamped) {
+                val lowered = clamped < settings.preamp
                 settings = updated
                 applySettings()
+                if (lowered && (!engine.running || !playing)) lj_eq_ios_settle_preamp(equalizer)
                 publishEqualizerState()
             }
         }
     }
+    override fun refreshRoute() = refreshOutputRoute()
     override suspend fun reset() { edit { SoftwareEqualizerSettings(enabled = it.enabled, preset = 0, preamp = it.preamp) } }
 
     internal fun refreshOutputRoute(detected: DetectedRoute = routeSource()) {

@@ -124,18 +124,16 @@ struct ConfigMailbox {
 struct Limiter {
     int channels, latency, window, hold;
     std::vector<float> delayed;
-    /* The output level each delayed frame was rendered at, so a settle can rescale every frame exactly. */
-    std::vector<double> levels;
     std::vector<double> gains, peaks;
     std::vector<uint64_t> frames;
     int head = 0, count = 0, position = 0;
     uint64_t frameNumber = 0;
     double sum, envelope = 1, release, currentGain = 1;
     Limiter(int rate, int channelCount) : channels(channelCount), latency(std::max(1, rate / 200)),
-        window(latency + 1), hold(std::max(latency, rate / 50)), delayed(window * channels), levels(window, 1),
+        window(latency + 1), hold(std::max(latency, rate / 50)), delayed(size_t(window) * size_t(channels)),
         gains(window, 1), peaks(hold + 2), frames(hold + 2), sum(window), release(std::exp(-1.0 / (rate * 0.1))) {}
     void reset() {
-        std::fill(delayed.begin(), delayed.end(), 0); std::fill(levels.begin(), levels.end(), 1);
+        std::fill(delayed.begin(), delayed.end(), 0);
         std::fill(gains.begin(), gains.end(), 1);
         head = count = position = 0; frameNumber = 0; sum = window; envelope = currentGain = 1;
     }
@@ -146,22 +144,12 @@ struct Limiter {
         other.head = head; other.count = count; other.position = position; other.frameNumber = frameNumber;
         other.sum = sum; other.envelope = envelope; other.currentGain = currentGain;
     }
-    /* The delayed frames, each rendered at its own level (a ramp may have been under way), leave at [target]. */
-    void relevel(double target) {
-        for (int slot = 0; slot < window; ++slot) {
-            if (levels[slot] > 0 && levels[slot] != target) {
-                const double ratio = target / levels[slot];
-                for (int c = 0; c < channels; ++c) delayed[slot * channels + c] = float(delayed[slot * channels + c] * ratio);
-            }
-            levels[slot] = target;
-        }
-    }
-    void process(float *frame, double ceiling, double level = 1) {
-        levels[position] = level;
+    void process(float *frame, double ceiling) {
         double peak = 0;
+        const size_t stride = size_t(channels);
         for (int c = 0; c < channels; ++c) {
             const float sample = std::isfinite(frame[c]) ? frame[c] : 0;
-            delayed[position * channels + c] = sample;
+            delayed[size_t(position) * stride + size_t(c)] = sample;
             peak = std::max(peak, std::abs(double(sample)));
         }
         peak /= ceiling;
@@ -176,7 +164,7 @@ struct Limiter {
         sum += envelope - gains[position]; gains[position] = envelope;
         currentGain = std::clamp(sum / window, 0.0, 1.0);
         const int oldest = (position + 1) % window;
-        for (int c = 0; c < channels; ++c) frame[c] = float(std::clamp(delayed[oldest * channels + c] * currentGain, -1.0, 1.0));
+        for (int c = 0; c < channels; ++c) frame[c] = float(std::clamp(delayed[size_t(oldest) * stride + size_t(c)] * currentGain, -1.0, 1.0));
         position = oldest;
     }
 };
@@ -226,7 +214,7 @@ struct lj_equalizer {
     /* A fall steps linearly in gain over 20 ms; a rise multiplies by preampStep per frame, even in dB over a second. */
     double preamp = 1, preampTarget = 1, preampStep = 0;
     int preampRemaining = 0;
-    bool preampRising = false;
+    bool preampRising = false, startLevelSeeded = false;
     /* Producer side only: the tone last published, so a pure level edit publishes no new filters. */
     ToneKey publishedTone{};
     bool tonePublished = false;
@@ -261,10 +249,15 @@ struct lj_equalizer {
         if (settleRequested.exchange(false, std::memory_order_acq_rel)) {
             // The value tested is the value held: a louder one landing in between must not slip through at once.
             const double lower = preampPublished.load(std::memory_order_acquire);
-            if (lower < preamp) { settlePreamp(lower); return; }
+            if (lower < preamp || (lower == preamp && preampRemaining > 0)) { settlePreamp(lower); return; }
         }
         const double target = preampPublished.load(std::memory_order_acquire);
         if (target != preampTarget) {
+            // Before the first real frame has emerged from the fresh core's delay line, a lower level holds at once.
+            if (target < preamp && limiter.frameNumber <= uint64_t(limiter.latency) && !startLevelSeeded) {
+                settlePreamp(target);
+                return;
+            }
             // Quieter in 20 ms. Louder evenly in dB over a second (-30 to 0 dB: 3 dB per 100 ms), so a mis-tap to
             // 0 dB rises gently instead of reaching most of its loudness in the first moments, as a gain ramp would.
             preampTarget = target; preampRising = target > preamp;
@@ -272,10 +265,9 @@ struct lj_equalizer {
             preampStep = preampRising ? std::pow(target / preamp, 1.0 / preampRemaining) : (target - preamp) / preampRemaining;
         }
     }
-    /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too. The level is
-     * applied after the filters, so their histories carry no level and need no change. */
+    /* Render thread: the newest pre-amp holds at once, for the frames still in the delay line too (applied after the
+     * limiter, as each delayed frame leaves it). */
     void settlePreamp(double target) {
-        limiter.relevel(target);
         preamp = preampTarget = target; preampStep = 0; preampRemaining = 0; preampRising = false;
     }
     void frame(float *samples) {
@@ -283,21 +275,24 @@ struct lj_equalizer {
         const double fade = fadePosition < fadeFrames
             ? std::pow(std::sin(1.5707963267948966 * double(++fadePosition) / fadeFrames), 2) : 1;
         if (fade < 1) for (int c = 0; c < channels; ++c) samples[c] = float(samples[c] * fade);
-        if (preampRemaining > 0) {
-            preamp = --preampRemaining == 0 ? preampTarget : preampRising ? preamp * preampStep : preamp + preampStep;
-        }
-        const double level = preamp;
         const double mix = transitioning ? double(transitionPosition + 1) / transitionFrames : 0;
         for (int c = 0; c < channels; ++c) {
             const double input = std::isfinite(samples[c]) ? double(samples[c]) : 0;
             const double old = banks[active].sample(input, c);
-            // The level after the filters, before the limiter: all linear, so its place changes only rounding, but
-            // the filters then hold no level, and a settle only has the limiter's delayed frames to rescale.
-            samples[c] = float(level * (transitioning ? old + mix * (banks[1 - active].sample(input, c) - old) : old));
+            samples[c] = float(transitioning ? old + mix * (banks[1 - active].sample(input, c) - old) : old);
         }
         if (transitioning && ++transitionPosition >= transitionFrames) { active = 1 - active; transitioning = false; }
-        // The 0.5 dB margin is for tone (filter overshoots); attenuation alone cannot overshoot.
-        limiter.process(samples, toneBypass() ? 1.0 : double(0.9440609f), level);
+        // Tone overshoots are limited to -0.5 dBFS BEFORE the output level: boosted EQ can never exceed the output
+        // level, limiter reduction stays independent of output attenuation, and delayed frames take a settled level
+        // immediately as they leave the limiter.
+        limiter.process(samples, toneBypass() ? 1.0 : double(0.9440609f));
+        if (preampRemaining > 0 && limiter.frameNumber > uint64_t(limiter.latency)) {
+            preamp = --preampRemaining == 0 ? preampTarget : preampRising ? preamp * preampStep : preamp + preampStep;
+        }
+        const double level = preamp;
+        if (level != 1.0) {
+            for (int c = 0; c < channels; ++c) samples[c] = float(double(samples[c]) * level);
+        }
     }
     void report(double gain) {
         float value = float(gain), old = meterGain.load(std::memory_order_relaxed);
@@ -326,12 +321,17 @@ void lj_eq_reset(lj_equalizer *eq) {
     if (!eq) return;
     eq->mailbox.consume(); eq->banks[0].configure(eq->mailbox.current(), eq->channels);
     eq->active = 0; eq->transitioning = false; eq->transitionPosition = 0;
-    // A new stream (a seek, a track change, a restart) keeps a rise under way: only lower levels hold at once.
+    // A new stream (a seek, a track change, a restart) keeps a rise under way or an explicit start level; a settled
+    // old level never drags a louder new route through a one-second fade.
     const double published = eq->preampPublished.load(std::memory_order_acquire);
-    eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->settleRequested.store(false, std::memory_order_relaxed);
-    if (published > eq->preamp && eq->preamp > 0) {
-        eq->preampTarget = published; eq->preampRising = true; eq->preampRemaining = eq->riseFrames;
-        eq->preampStep = std::pow(published / eq->preamp, 1.0 / eq->riseFrames);
+    const bool carryRise = (eq->preampRising && eq->preampRemaining > 0) || eq->startLevelSeeded;
+    const int remaining = (eq->preampRising && eq->preampRemaining > 0 && published == eq->preampTarget)
+        ? eq->preampRemaining : eq->riseFrames;
+    eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->startLevelSeeded = false;
+    eq->settleRequested.store(false, std::memory_order_relaxed);
+    if (carryRise && published > eq->preamp && eq->preamp > 0) {
+        eq->preampTarget = published; eq->preampRising = true; eq->preampRemaining = remaining;
+        eq->preampStep = std::pow(published / eq->preamp, 1.0 / remaining);
     } else {
         eq->preamp = eq->preampTarget = published;
     }
@@ -343,15 +343,20 @@ void lj_eq_reset(lj_equalizer *eq) {
 void lj_eq_fade_in(lj_equalizer *eq) { if (eq) eq->fadePosition = 0; }
 int lj_eq_latency_frames(const lj_equalizer *eq) { return eq ? eq->limiter.latency : 0; }
 double lj_eq_current_level(const lj_equalizer *eq) { return eq ? eq->preamp : 1.0; }
+double lj_eq_rising_level(const lj_equalizer *eq) {
+    return (eq && eq->preampRising && eq->preampRemaining > 0) ? eq->preamp : 0.0;
+}
 void lj_eq_start_level(lj_equalizer *eq, double level) {
     if (!eq || !(level > 0) || level > 1) return;
-    eq->preamp = level; eq->preampTarget = level; eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false;
+    eq->preamp = level; eq->preampTarget = level; eq->preampStep = 0; eq->preampRemaining = 0;
+    eq->preampRising = false; eq->startLevelSeeded = true;
 }
 int lj_eq_channel_count(const lj_equalizer *eq) { return eq ? eq->channels : 0; }
 void lj_eq_process_f32(lj_equalizer *eq, float *data, int count) {
     if (!eq || !data || count <= 0) return;
     ScopedDenormals denormals; eq->beginBlock(); double minimum = 1;
-    for (int i = 0; i < count; ++i) { eq->frame(data + i * eq->channels); minimum = std::min(minimum, eq->limiter.currentGain); }
+    const size_t stride = size_t(eq->channels);
+    for (int i = 0; i < count; ++i) { eq->frame(data + size_t(i) * stride); minimum = std::min(minimum, eq->limiter.currentGain); }
     eq->report(minimum);
 }
 void lj_eq_process_planar(lj_equalizer *eq, float *const *data, int count) {
@@ -368,14 +373,15 @@ int lj_eq_render_s16(lj_equalizer *eq, const void *input, void *output, int coun
     if (!eq || !input || !output || count <= 0) return 0;
     ScopedDenormals denormals; eq->beginBlock(); float frame[kMaxChannels]; double minimum = 1; int written = 0;
     eq->draining = false;
+    const size_t stride = size_t(eq->channels);
     const auto *in = static_cast<const unsigned char *>(input); auto *out = static_cast<unsigned char *>(output);
     for (int i = 0; i < count; ++i) {
-        for (int c = 0; c < eq->channels; ++c) { int16_t sample; std::memcpy(&sample, in + (i * eq->channels + c) * 2, 2); frame[c] = sample / 32768.0f; }
+        for (int c = 0; c < eq->channels; ++c) { int16_t sample; std::memcpy(&sample, in + (size_t(i) * stride + size_t(c)) * 2, 2); frame[c] = sample / 32768.0f; }
         eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain); ++eq->pending;
         if (eq->priming > 0) --eq->priming;
         else {
             const bool dither = !eq->unityBypass();
-            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c], dither, eq->ditherState); std::memcpy(out + (written * eq->channels + c) * 2, &sample, 2); }
+            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c], dither, eq->ditherState); std::memcpy(out + (size_t(written) * stride + size_t(c)) * 2, &sample, 2); }
             ++written; --eq->pending;
         }
     }
@@ -385,13 +391,14 @@ int lj_eq_render_s16_to_f32(lj_equalizer *eq, const void *input, void *output, i
     if (!eq || !input || !output || count <= 0) return 0;
     ScopedDenormals denormals; eq->beginBlock(); float frame[kMaxChannels]; double minimum = 1; int written = 0;
     eq->draining = false;
+    const size_t stride = size_t(eq->channels);
     const auto *in = static_cast<const unsigned char *>(input); auto *out = static_cast<unsigned char *>(output);
     for (int i = 0; i < count; ++i) {
-        for (int c = 0; c < eq->channels; ++c) { int16_t sample; std::memcpy(&sample, in + (i * eq->channels + c) * 2, 2); frame[c] = sample / 32768.0f; }
+        for (int c = 0; c < eq->channels; ++c) { int16_t sample; std::memcpy(&sample, in + (size_t(i) * stride + size_t(c)) * 2, 2); frame[c] = sample / 32768.0f; }
         eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain); ++eq->pending;
         if (eq->priming > 0) --eq->priming;
         else {
-            for (int c = 0; c < eq->channels; ++c) std::memcpy(out + (written * eq->channels + c) * sizeof(float), &frame[c], sizeof(float));
+            for (int c = 0; c < eq->channels; ++c) std::memcpy(out + (size_t(written) * stride + size_t(c)) * sizeof(float), &frame[c], sizeof(float));
             ++written; --eq->pending;
         }
     }
@@ -401,6 +408,7 @@ int lj_eq_pending_frames(const lj_equalizer *eq) { return eq ? eq->pending : 0; 
 int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity) {
     if (!eq || !output || capacity <= 0) return 0;
     ScopedDenormals denormals; float frame[kMaxChannels]; double minimum = 1; int written = 0;
+    const size_t stride = size_t(eq->channels);
     auto *out = static_cast<unsigned char *>(output);
     if (eq->pending && !eq->draining) eq->keep();
     while (eq->pending && written < capacity) {
@@ -408,7 +416,7 @@ int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity) {
         if (eq->priming > 0) --eq->priming;
         else {
             const bool dither = !eq->unityBypass();
-            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c], dither, eq->ditherState); std::memcpy(out + (written * eq->channels + c) * 2, &sample, 2); }
+            for (int c = 0; c < eq->channels; ++c) { int16_t sample = quantize(frame[c], dither, eq->ditherState); std::memcpy(out + (size_t(written) * stride + size_t(c)) * 2, &sample, 2); }
             ++written; --eq->pending;
         }
     }
@@ -418,13 +426,14 @@ int lj_eq_drain_s16(lj_equalizer *eq, void *output, int capacity) {
 int lj_eq_drain_f32(lj_equalizer *eq, void *output, int capacity) {
     if (!eq || !output || capacity <= 0) return 0;
     ScopedDenormals denormals; float frame[kMaxChannels]; double minimum = 1; int written = 0;
+    const size_t stride = size_t(eq->channels);
     auto *out = static_cast<unsigned char *>(output);
     if (eq->pending && !eq->draining) eq->keep();
     while (eq->pending && written < capacity) {
         std::fill(frame, frame + eq->channels, 0); eq->frame(frame); minimum = std::min(minimum, eq->limiter.currentGain);
         if (eq->priming > 0) --eq->priming;
         else {
-            for (int c = 0; c < eq->channels; ++c) std::memcpy(out + (written * eq->channels + c) * sizeof(float), &frame[c], sizeof(float));
+            for (int c = 0; c < eq->channels; ++c) std::memcpy(out + (size_t(written) * stride + size_t(c)) * sizeof(float), &frame[c], sizeof(float));
             ++written; --eq->pending;
         }
     }

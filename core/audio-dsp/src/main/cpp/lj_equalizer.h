@@ -17,10 +17,10 @@ void lj_eq_destroy(lj_equalizer *eq);
  * higher one rising. Serialized producer only. */
 void lj_eq_set_settings(lj_equalizer *eq, int enabled, const int32_t levels[10], int bass, int preamp);
 /* Any thread, after lj_eq_set_settings: at the next rendered block the newest preamp, when it is
- * lower than the level in use, holds at once, without the 20 ms ramp and including the frames the
- * limiter delays (each rescaled by the level it was rendered at; the limiter's gain memory is kept,
- * so a limited passage can come out a little quieter, never louder). A louder level ramps as usual.
- * For a quieter output that replaces a louder one: the new device never hears the old level. */
+ * lower than the level in use, holds at once without the 20 ms ramp, including the frames the
+ * limiter delays (the level is applied after the limiter, as delayed frames leave it). A louder
+ * level ramps as usual. For a quieter output that replaces a louder one: the new device never
+ * hears the old level. */
 void lj_eq_settle_preamp(lj_equalizer *eq);
 void lj_eq_reset(lj_equalizer *eq);
 /* Rendering stopped or on the render thread. After a seek or restart the first input frames
@@ -29,6 +29,8 @@ void lj_eq_fade_in(lj_equalizer *eq);
 int lj_eq_latency_frames(const lj_equalizer *eq);
 /* Render thread or stopped: the linear pre-amp gain in force now (mid-ramp included). */
 double lj_eq_current_level(const lj_equalizer *eq);
+/* Render thread or stopped: the linear pre-amp gain when a rise is currently under way, else 0. */
+double lj_eq_rising_level(const lj_equalizer *eq);
 /* Stopped, before lj_eq_reset: the level a new core starts from, so a rise under way in the stream it replaces
  * carries on instead of jumping to the target. Ignored outside (0, 1]. */
 void lj_eq_start_level(lj_equalizer *eq, double level);

@@ -9,6 +9,7 @@ import kotlin.math.log10
 
 /** Audio-owned primitive writes; UI snapshots are allocated only by an active collector. */
 internal class EqualizerMeter {
+    private val originNanos = System.nanoTime()
     @Volatile private var sampleRate = 0
     @Volatile private var heldGain = 1f
     @Volatile private var lastReport = Long.MIN_VALUE
@@ -18,15 +19,15 @@ internal class EqualizerMeter {
     @Volatile var outputBufferUs: Long = Long.MIN_VALUE + 1
 
     /**
-     * The loudest level processed in each recent 100 ms bucket, packed as (bucket << 20) | (level + LEVEL_OFFSET), in
-     * a ring indexed by bucket; 0 is empty. Only the audio thread writes; every slot is atomic.
+     * The loudest level processed in each recent 100 ms bucket, packed as (shiftedBucket << 20) | (level + LEVEL_OFFSET),
+     * in a ring indexed by bucket; 0 is empty. Only the audio thread writes; every slot is atomic.
      */
     private val buckets = AtomicLongArray(BUCKET_SLOTS)
 
-    /** Audio thread, per processed buffer: the level it was rendered at. No allocation. */
-    fun recordProcessed(levelMillibels: Int, nowMs: Long = System.nanoTime() / 1_000_000L) {
-        val bucket = nowMs / BUCKET_MS
-        val slot = (bucket % BUCKET_SLOTS).toInt()
+    /** Audio thread, per processed buffer: the level it was rendered at. No allocation; safe for negative [nowMs]. */
+    fun recordProcessed(levelMillibels: Int, nowMs: Long = (System.nanoTime() - originNanos) / 1_000_000L) {
+        val bucket = (Math.floorDiv(nowMs, BUCKET_MS) + BUCKET_ORIGIN).coerceIn(1L, MAX_SHIFTED_BUCKET)
+        val slot = bucket.mod(BUCKET_SLOTS)
         val packed = buckets.get(slot)
         val level = if (packed != 0L && packed ushr 20 == bucket) maxOf(unpackLevel(packed), levelMillibels) else levelMillibels
         buckets.set(slot, (bucket shl 20) or (level + LEVEL_OFFSET).toLong())
@@ -84,6 +85,8 @@ internal class EqualizerMeter {
         private const val BUCKET_SLOTS = 25
         /** Longer than Media3's largest PCM AudioTrack buffer (750 ms) and the stage outputs before it. */
         const val BUFFERED_WINDOW_MS = 1_500L
+        private const val BUCKET_ORIGIN = 1L shl 41
+        private const val MAX_SHIFTED_BUCKET = (1L shl 42) - 1
         private const val LEVEL_OFFSET = 1 shl 19
         private const val LEVEL_MASK = (1L shl 20) - 1
         private const val HOLD_NANOS = 400_000_000L

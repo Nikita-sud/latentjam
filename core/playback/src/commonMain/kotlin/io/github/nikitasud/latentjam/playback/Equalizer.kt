@@ -114,6 +114,9 @@ public interface EqualizerController {
      */
     public suspend fun setPreamp(levelMillibels: Int, routeKey: String? = null) {}
 
+    /** Re-queries the platform's active audio output so UI surfaces show and edit the live route. */
+    public fun refreshRoute() {}
+
     /** Returns every band to flat, clears bass boost and selects the Flat preset; keeps pre-amp. */
     public suspend fun reset()
 }

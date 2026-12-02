@@ -36,6 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,7 +105,9 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
     val router = remember(context) {
         context.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
     }
-    val currentOutput = rememberAudioOutputRoute()
+    val equalizer = AppGraph.equalizer
+    val equalizerState by equalizer.state.collectAsState()
+    val currentOutput = reconcileOutputRoute(rememberAudioOutputRoute(), equalizerState)
     var choices by remember(router) { mutableStateOf(router?.outputChoices().orEmpty()) }
     var failed by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -111,7 +115,11 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
     val reduceMotion = rememberReduceMotion()
     var dismissing by remember { mutableStateOf(false) }
 
-    fun refresh() { choices = router?.outputChoices().orEmpty() }
+    LaunchedEffect(equalizer) { equalizer.refreshRoute() }
+    fun refresh() {
+        equalizer.refreshRoute()
+        choices = router?.outputChoices().orEmpty()
+    }
     PlatformForegroundEffect(onReturn = ::refresh)
     DisposableEffect(router) {
         val callback = object : MediaRouter.SimpleCallback() {
@@ -205,7 +213,7 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
             }
             AppDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             PreampControlSection(
-                equalizer = AppGraph.equalizer,
+                equalizer = equalizer,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 compact = true,
             )

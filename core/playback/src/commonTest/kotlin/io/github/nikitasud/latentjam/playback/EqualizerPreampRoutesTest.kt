@@ -97,6 +97,21 @@ internal class EqualizerPreampRoutesTest {
     }
 
     @Test
+    fun aPrePlayDefaultAttenuationMovesOnceToTheFirstNonSpeakerOutput() {
+        var stored: String? = null
+        val table = PreampRouteTable(load = { stored }, save = { stored = it })
+        // Listener sets -24 dB in Settings -> Sound before the OS audio session has named any route ("default").
+        assertEquals(-2400, table.set(EqualizerPreampRoutes.DEFAULT_KEY, -2400))
+        // Speaker never inherits the headphone attenuation; "default" stays armed for the real external route.
+        assertEquals(0, table.enter(EqualizerOutputKind.SPEAKER, "speaker"))
+        assertEquals(-2400, table.snapshot[EqualizerPreampRoutes.DEFAULT_KEY])
+        // Pressing Play on Bluetooth or USB migrates the -24 dB once instead of snapping to 0 dB.
+        assertEquals(-2400, table.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:airpods"))
+        assertFalse(table.snapshot.containsKey(EqualizerPreampRoutes.DEFAULT_KEY), "migrated once, then cleared")
+        assertEquals(0, table.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:kitchen speaker"), "later Bluetooth devices start at 0 dB")
+    }
+
+    @Test
     fun evictionDropsTheLeastRecentlyUsedRouteAndRejectsCorruptLines() {
         var routes: Map<String, Int> = emptyMap()
         val cap = EqualizerPreampRoutes.MAX_STORED_ROUTES

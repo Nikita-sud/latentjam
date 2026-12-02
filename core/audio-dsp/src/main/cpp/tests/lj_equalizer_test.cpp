@@ -12,9 +12,17 @@
 
 static std::atomic<bool> watch{false};
 static std::atomic<int> allocations{0};
+#if defined(__SANITIZE_THREAD__) || (defined(__has_feature) && __has_feature(thread_sanitizer))
+#define LJ_TRACK_ALLOCATIONS 0
+#else
+#define LJ_TRACK_ALLOCATIONS 1
 void *operator new(std::size_t size) { if (watch.load(std::memory_order_relaxed)) allocations.fetch_add(1, std::memory_order_relaxed); if (void *p = std::malloc(size)) return p; throw std::bad_alloc(); }
+void *operator new[](std::size_t size) { if (watch.load(std::memory_order_relaxed)) allocations.fetch_add(1, std::memory_order_relaxed); if (void *p = std::malloc(size)) return p; throw std::bad_alloc(); }
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
+#endif
 static void require(bool value, const char *message) { if (!value) { std::fprintf(stderr,"FAIL: %s\n",message); std::abort(); } }
 
 int main() {
@@ -174,13 +182,18 @@ int main() {
         std::vector<float> some(4800, 0.5f);
         lj_eq_process_f32(core, some.data(), 4800);
         const double mid = lj_eq_current_level(core);
-        require(mid > 0.13 && mid < 0.2, "100 ms into the rise");
+        require(mid > 0.13 && mid < 0.2 && lj_eq_rising_level(core) == mid, "100 ms into the rise");
         lj_eq_reset(core);
         require(lj_eq_current_level(core) == mid, "a reset keeps the level reached");
         lj_eq_process_f32(core, some.data(), 4800);
         require(lj_eq_current_level(core) > mid && lj_eq_current_level(core) < 0.3, "and rises on from there");
         lj_eq_set_settings(core, 0, levels, 0, -2400); lj_eq_reset(core);
-        require(std::abs(lj_eq_current_level(core) - std::pow(10.0, -24.0 / 20.0)) < 1e-12, "a lower level holds at once");
+        require(std::abs(lj_eq_current_level(core) - std::pow(10.0, -24.0 / 20.0)) < 1e-12 && lj_eq_rising_level(core) == 0.0,
+            "a lower level holds at once and reports no active rise");
+        // A steady -24 dB core reset after switching to a 0 dB route starts at 0 dB immediately (no 1-second muffle).
+        lj_eq_set_settings(core, 0, levels, 0, 0); lj_eq_reset(core);
+        require(lj_eq_current_level(core) == 1.0 && lj_eq_rising_level(core) == 0.0,
+            "steady attenuation never triggers a 1-second rise on a fresh louder stream");
         auto *fresh = lj_eq_create(48000, 1);
         lj_eq_set_settings(fresh, 0, levels, 0, 0);
         lj_eq_start_level(fresh, mid); lj_eq_reset(fresh);
@@ -191,6 +204,24 @@ int main() {
         require(std::abs(lj_eq_current_level(quiet) - std::pow(10.0, -1.5)) < 1e-12,
             "a stale louder start never wins over a lower published level");
         lj_eq_destroy(quiet); lj_eq_destroy(fresh); lj_eq_destroy(core);
+    }
+    // Boosted EQ (+15 dB bands + 100% bass boost) at -24 dB output level is limited BEFORE output attenuation:
+    // peaks never exceed the -24 dB ceiling and peak-reduction metering matches 0 dB output level.
+    {
+        int32_t maxed[10]; for (auto &b : maxed) b = 1500;
+        auto *attenuated = lj_eq_create(48000, 2);
+        lj_eq_set_settings(attenuated, 1, maxed, 1000, -2400); lj_eq_reset(attenuated);
+        std::vector<float> loud(24000 * 2);
+        for (int i = 0; i < 24000; ++i) {
+            const float s = float(0.95 * std::sin(2 * 3.141592653589793 * 50 * i / 48000));
+            loud[2 * i] = s; loud[2 * i + 1] = -s;
+        }
+        lj_eq_process_f32(attenuated, loud.data(), 24000);
+        const float maxAllowed = float(0.944062 * std::pow(10.0, -24.0 / 20.0));
+        for (float sample : loud) require(std::isfinite(sample) && std::abs(sample) <= maxAllowed,
+            "boosted EQ must never exceed the attenuated output ceiling");
+        require(lj_eq_take_meter_gain(attenuated) < 0.5f, "limiter reduction meter works identically under deep attenuation");
+        lj_eq_destroy(attenuated);
     }
     // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
     {

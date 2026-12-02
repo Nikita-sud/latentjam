@@ -135,6 +135,19 @@ internal class SoftwareEqualizerTest {
         assertTrue(deviation <= step * peak * 1.02, "deviation=$deviation, step=${step * peak}")
     }
 
+    @Test fun boostedEqualizerNeverExceedsTheAttenuatedOutputCeiling() {
+        val maxed = SoftwareEqualizerSettings(enabled = true, levels = List(10) { 1500 }, bass = 1000, preamp = -2400)
+        val dsp = SoftwareEqualizer(48000, 2, maxed)
+        val frame = FloatArray(2)
+        val maxAllowed = (0.944062 * 10.0.pow(-24.0 / 20.0)).toFloat()
+        repeat(24000) { i ->
+            val s = (0.95 * sin(2 * PI * 50 * i / 48000)).toFloat()
+            frame[0] = s; frame[1] = -s
+            dsp.process(frame)
+            assertTrue(frame.all { it.isFinite() && abs(it) <= maxAllowed }, "Peak ${frame.maxOf(::abs)} exceeded $maxAllowed")
+        }
+    }
+
     @Test fun liveEditsAndBypassTakeEffectWithoutRecreatingTheProcessor() {
         val settings = SoftwareEqualizerSettings(true, List(10) { if (it == 5) -1200 else 0 })
         val dsp = SoftwareEqualizer(48000, 1, SoftwareEqualizerSettings())

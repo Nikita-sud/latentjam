@@ -190,6 +190,36 @@ internal class IosOfflineEngineTest {
         }
     }
 
+    @Test fun aSteadyAttenuatedRouteDoesNotMuffleTheFirstSecondOfALouderSpeakerTrack() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-2400) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                engine.pause()
+                // Unplug DAC -> Speaker (0 dB), then start a track: full level from the first frame past delay.
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val speakerSamples = engine.renderOffline(2000)
+                for (j in DELAY until speakerSamples.size) {
+                    val expected = (j - DELAY - n) / 32768.0
+                    assertTrue(abs(speakerSamples[j] - expected) < 2e-6, "speaker frame $j: ${speakerSamples[j]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
     @Test fun aNewTrackOnAQuieterOutputStartsAtItsLevelWhateverTheOldCoreHadReached() {
         val defaults = NSUserDefaults.standardUserDefaults
         val saved = defaults.objectForKey(PREAMP_ROUTES)

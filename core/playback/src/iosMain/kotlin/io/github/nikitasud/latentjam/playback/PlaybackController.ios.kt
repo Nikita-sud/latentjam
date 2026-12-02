@@ -1741,7 +1741,11 @@ internal class IosPlaybackController(
     /** Resolves a persistent Music-library ID and cues it in Apple's local player. */
     private fun loadMediaLibraryItem(track: TrackDescriptor, autoPlay: Boolean): RowLoad {
         val item = resolveMediaItem(track.id.value) ?: return RowLoad.UNREADABLE
-        if (autoPlay && !activateAudioSession()) return RowLoad.NO_OUTPUT
+        // Switching from a deeply attenuated local file (<= -6 dB) to a system-played Music library item would jump up
+        // to +30 dB because MPMusicPlayerController bypasses the app's output level: cue paused so the listener decides.
+        val guardLoudJump = activeBackend == PlaybackBackend.FILE && audioEngine.state.value.preampMillibels <= -600
+        val safeAutoPlay = autoPlay && !guardLoudJump
+        if (safeAutoPlay && !activateAudioSession()) return RowLoad.NO_OUTPUT
 
         ++playbackItemGeneration
         audioEngine.stop()
@@ -1755,7 +1759,7 @@ internal class IosPlaybackController(
         mediaPlayer.setQueueWithItemCollection(MPMediaItemCollection(items = listOf(item)))
         activeBackend = PlaybackBackend.MEDIA_LIBRARY
         playing = false
-        if (autoPlay) {
+        if (safeAutoPlay) {
             // The Playing notification, not this request, proves the new native item started.
             // Keeping this false closes the window in which a delayed Stopped notification from
             // the queue we just replaced could be mistaken for completion of the new item.

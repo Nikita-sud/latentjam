@@ -81,8 +81,10 @@ internal class EqualizerAudioProcessor(
         if (restart.getAndSet(false)) fadePending = true
         onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
-        // The level the old core had reached: a rise under way (a seek or Next inside its second) carries on.
-        val reached = equalizer?.level ?: reachedBeforeReset
+        // Only an active rise carries on into the new core: a steady attenuated output never drags a louder new
+        // route through a one-second fade, and a reset level is consumed once.
+        val reached = equalizer?.risingLevel ?: reachedBeforeReset
+        reachedBeforeReset = null
         equalizer?.close()
         val settings = readSettings()
         equalizer = (reached?.let { NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings, it) }
@@ -93,8 +95,8 @@ internal class EqualizerAudioProcessor(
     }
 
     override fun onReset() {
-        // An error restart or a stop then prepare: a rise under way carries on in the core built after it.
-        equalizer?.let { reachedBeforeReset = it.level }
+        // An error restart or a stop then prepare: only a rise under way carries on in the core built after it.
+        reachedBeforeReset = equalizer?.risingLevel
         equalizer?.close(); equalizer = null; fadePending = false; ended = false
         meter?.forgetProcessed()
     }
@@ -163,9 +165,12 @@ internal open class EqualizerRenderersFactory(
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessorChain(chain)
             .build()
+        val controller = AndroidEqualizerController.get(context)
         return PcmOnlyAudioSink(
             SeamResamplingAudioSink(sink, crossfade, streams), restart, streams, crossfade,
-            meter = AndroidEqualizerController.get(context).meter,
+            meter = controller.meter,
+            currentRouteKey = { controller.routeKey },
+            onSinkActivity = controller::refreshOutputRouteFromAudioThread,
         )
     }
 
@@ -177,7 +182,7 @@ internal open class EqualizerRenderersFactory(
                 meter = controller.meter,
                 restart = restart,
                 outputEncoding = C.ENCODING_PCM_FLOAT,
-                floatAllowed = { AndroidFloatOutput.allowed },
+                floatAllowed = { AndroidFloatOutput.isAllowed(controller.routeKey) },
                 onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
             ) { controller.settings },
         )
@@ -383,8 +388,45 @@ internal class PcmOnlyAudioSink(
     private val crossfade: CrossfadeSettings = AndroidCrossfade.settings,
     /** Told the AudioTrack's buffer size, which sizes the volume guard after an output change. */
     private val meter: EqualizerMeter? = null,
+    private val currentRouteKey: () -> String? = { null },
+    private val onSinkActivity: () -> Unit = {},
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
+
+    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        onSinkActivity()
+        try {
+            super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        } catch (failure: AudioSink.ConfigurationException) {
+            val route = currentRouteKey()
+            if (streams == null || !AndroidFloatOutput.floatInUse || !AndroidFloatOutput.onConfigureFailed(route)) {
+                if (streams != null && !AndroidFloatOutput.floatInUse) AndroidFloatOutput.onSixteenBitFailed()
+                throw failure
+            }
+            retryConfigureSixteenBit(inputFormat, specifiedBufferSize, outputChannels)
+        } catch (failure: IllegalStateException) {
+            // AudioTrackAudioOutputProvider.getAudioTrackMinBufferSize throws IllegalStateException on ERROR_BAD_VALUE (-2).
+            val route = currentRouteKey()
+            if (streams == null || !AndroidFloatOutput.floatInUse || !AndroidFloatOutput.onConfigureFailed(route)) {
+                throw failure
+            }
+            retryConfigureSixteenBit(inputFormat, specifiedBufferSize, outputChannels)
+        }
+    }
+
+    private fun retryConfigureSixteenBit(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        try {
+            super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        } catch (failure: Exception) {
+            AndroidFloatOutput.onSixteenBitFailed()
+            throw failure
+        }
+    }
+
+    override fun play() {
+        onSinkActivity()
+        super.play()
+    }
 
     override fun flush() {
         restart.set(true)
@@ -404,7 +446,7 @@ internal class PcmOnlyAudioSink(
             super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { accepted ->
                 meter?.outputBufferUs = audioTrackBufferSizeUs
                 // Accepted means a track plays: false also covers a track still failing to start (for up to 200 ms).
-                if (accepted && streams != null) AndroidFloatOutput.onTrackWorking()
+                if (accepted && streams != null) AndroidFloatOutput.onTrackWorking(currentRouteKey())
             }
         } catch (failure: AudioSink.WriteException) {
             // Media3 may recover from this by itself, restarting the track it reads at 0:00: see CrossfadeSettings.interruptedJoin.
@@ -414,7 +456,8 @@ internal class PcmOnlyAudioSink(
             if (streams != null) crossfade.onSinkError()
             // A float track that would not start: 16-bit from now on; the service restarts in place.
             if (streams != null) {
-                if (AndroidFloatOutput.floatInUse) AndroidFloatOutput.onTrackFailed() else AndroidFloatOutput.onSixteenBitFailed()
+                val route = currentRouteKey()
+                if (AndroidFloatOutput.floatInUse) AndroidFloatOutput.onTrackFailed(route) else AndroidFloatOutput.onSixteenBitFailed()
             }
             throw failure
         }

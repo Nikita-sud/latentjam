@@ -129,6 +129,22 @@ internal class SoftwareEqualizer(
     fun process(frame: FloatArray) {
         require(frame.size == channels)
         val pending = next
+        val mix = if (pending == null) 0.0 else (transitionPosition + 1).toDouble() / transitionFrames
+        for (channel in 0 until channels) {
+            val input = if (frame[channel].isFinite()) frame[channel].toDouble() else 0.0
+            val old = bank.sample(input, channel)
+            val output = if (pending == null) old else old + mix * (pending.sample(input, channel) - old)
+            frame[channel] = output.toFloat()
+        }
+        if (pending != null && ++transitionPosition >= transitionFrames) {
+            bank = pending
+            next = null
+        }
+        // Leave 0.5 dB at the sample ceiling while processing tone (filter overshoots), BEFORE applying
+        // the output level, so boosted EQ never exceeds the output level and flat bypass stays bit-exact.
+        val toneBypass = bank.filters.isEmpty() && bank.gain == 1.0 && next == null
+        val ceiling = if (toneBypass) 1f else 0.9440609f
+        limiter.process(frame, ceiling)
         if (preampRemaining > 0) {
             preamp = when {
                 --preampRemaining == 0 -> preampTarget
@@ -137,24 +153,9 @@ internal class SoftwareEqualizer(
             }
         }
         val level = preamp
-        val mix = if (pending == null) 0.0 else (transitionPosition + 1).toDouble() / transitionFrames
-        for (channel in 0 until channels) {
-            val input = if (frame[channel].isFinite()) frame[channel].toDouble() else 0.0
-            val old = bank.sample(input, channel)
-            val output = if (pending == null) old else old + mix * (pending.sample(input, channel) - old)
-            // The level after the filters, as in the native core: the filters hold no level.
-            frame[channel] = (level * output).toFloat()
+        if (level != 1.0) {
+            for (channel in 0 until channels) frame[channel] = (frame[channel].toDouble() * level).toFloat()
         }
-        if (pending != null && ++transitionPosition >= transitionFrames) {
-            bank = pending
-            next = null
-        }
-        // Leave 0.5 dB at the sample ceiling while processing tone (filter overshoots); attenuation
-        // alone cannot overshoot. Flat bypass is bit-exact within the nominal ±1 PCM range;
-        // over-full-scale decoder values still limit.
-        val toneBypass = bank.filters.isEmpty() && bank.gain == 1.0 && next == null
-        val ceiling = if (toneBypass) 1f else 0.9440609f
-        limiter.process(frame, ceiling)
     }
 
     private fun preampGain(millibels: Int): Double =
