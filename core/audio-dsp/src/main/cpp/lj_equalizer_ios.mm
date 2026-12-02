@@ -35,6 +35,7 @@ struct LJRenderState {
 - (void)setOutputGain:(float)gain;
 - (void)resetDSP;
 - (void)settlePreamp;
+- (void)snapPreamp;
 - (void)restartDSP;
 - (int)sampleRate;
 - (float)takeMeterGain;
@@ -101,7 +102,11 @@ struct LJRenderState {
 }
 - (void)deallocateRenderResources {
     std::lock_guard<std::mutex> guard(_control);
-    if (_render.core) _lastLevel = lj_eq_rising_level(_render.core);
+    // A rise under way, or a louder level published while stopped (an edit made while paused): the next core rises on.
+    if (_render.core) {
+        const double rising = lj_eq_rising_level(_render.core);
+        _lastLevel = rising > 0 ? rising : lj_eq_pending_raise_level(_render.core);
+    }
     lj_eq_destroy(_render.core); _render.core = nullptr; _render.input = nullptr;
     _inputBuffer = nil;
     [super deallocateRenderResources];
@@ -154,6 +159,11 @@ struct LJRenderState {
 - (void)setOutputGain:(float)gain { _render.outputGain.store(gain, std::memory_order_relaxed); }
 - (void)resetDSP { std::lock_guard<std::mutex> guard(_control); _render.fadePending.store(false); if (_render.core) lj_eq_reset(_render.core); }
 - (void)settlePreamp { std::lock_guard<std::mutex> guard(_control); if (_render.core) lj_eq_settle_preamp(_render.core); }
+- (void)snapPreamp {
+    std::lock_guard<std::mutex> guard(_control);
+    _lastLevel = 0;
+    if (_render.core) lj_eq_snap_preamp(_render.core);
+}
 // The engine is stopped here, and stop() may have released the render resources: the fade then
 // waits for the next allocation instead of vanishing with the old core.
 - (void)restartDSP {
@@ -181,6 +191,7 @@ void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain) {
 }
 void lj_eq_ios_reset(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit resetDSP]; }
 void lj_eq_ios_settle_preamp(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit settlePreamp]; }
+void lj_eq_ios_snap_preamp(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit snapPreamp]; }
 void lj_eq_ios_restart(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit restartDSP]; }
 int lj_eq_ios_sample_rate(AVAudioUnit *unit) { return [(LJEqualizerAudioUnit *)unit.AUAudioUnit sampleRate]; }
 float lj_eq_ios_take_meter_gain(AVAudioUnit *unit) { return [(LJEqualizerAudioUnit *)unit.AUAudioUnit takeMeterGain]; }

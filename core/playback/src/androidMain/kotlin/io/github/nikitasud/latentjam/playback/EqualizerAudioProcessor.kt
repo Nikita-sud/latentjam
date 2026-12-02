@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.pow
 
 /**
  * Always stays in the PCM chain, so toggling EQ or changing the output level mid-track never needs
@@ -45,6 +46,12 @@ internal class EqualizerAudioProcessor(
     private val floatAllowed: () -> Boolean = { true },
     /** Told the encoding this stage writes from each flush on. */
     private val onOutputEncoding: (Int) -> Unit = {},
+    /**
+     * Whether a louder level set but not yet rendered is the listener's own raise on the output in use (it then rises
+     * over its second in the next core, as when playing) rather than a louder output chosen while stopped (which
+     * starts at its own level at once).
+     */
+    private val carryPendingRaise: () -> Boolean = { true },
     private val readSettings: () -> SoftwareEqualizerSettings,
 ) : BaseAudioProcessor() {
     private var equalizer: NativeEqualizer? = null
@@ -81,12 +88,12 @@ internal class EqualizerAudioProcessor(
         if (restart.getAndSet(false)) fadePending = true
         onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
-        // Only an active rise carries on into the new core: a steady attenuated output never drags a louder new
-        // route through a one-second fade, and a reset level is consumed once.
-        val reached = equalizer?.risingLevel ?: reachedBeforeReset
+        // A rise under way, or the listener's own raise made while paused, carries on into the new core: a steady
+        // attenuated output never drags a louder new route through a one-second fade; a reset level is consumed once.
+        val settings = readSettings()
+        val reached = equalizer?.carriedLevel(settings) ?: reachedBeforeReset
         reachedBeforeReset = null
         equalizer?.close()
-        val settings = readSettings()
         equalizer = (reached?.let { NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings, it) }
             ?: NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings))
             .also { if (fadePending) it.fadeIn() }
@@ -95,10 +102,21 @@ internal class EqualizerAudioProcessor(
     }
 
     override fun onReset() {
-        // An error restart or a stop then prepare: only a rise under way carries on in the core built after it.
-        reachedBeforeReset = equalizer?.risingLevel
+        // An error restart or a stop then prepare: only a rise under way (or a raise not yet begun) carries on.
+        reachedBeforeReset = equalizer?.carriedLevel(readSettings())
         equalizer?.close(); equalizer = null; fadePending = false; ended = false
         meter?.forgetProcessed()
+    }
+
+    /**
+     * The level a new core starts from: a rise under way, or (paused, this core never received the new settings) a
+     * louder [next] level than the one reached, when [carryPendingRaise] says the listener raised it on this output.
+     */
+    private fun NativeEqualizer.carriedLevel(next: SoftwareEqualizerSettings): Double? {
+        risingLevel?.let { return it }
+        val reachedLevel = level
+        val target = if (next.preamp == 0) 1.0 else 10.0.pow(next.sanitized().preamp / 2000.0)
+        return reachedLevel.takeIf { target > it * 1.0000001 && carryPendingRaise() }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -184,6 +202,7 @@ internal open class EqualizerRenderersFactory(
                 outputEncoding = C.ENCODING_PCM_FLOAT,
                 floatAllowed = { AndroidFloatOutput.isAllowed(controller.routeKey) },
                 onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
+                carryPendingRaise = controller::raisedOnCurrentRoute,
             ) { controller.settings },
         )
     }

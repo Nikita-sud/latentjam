@@ -223,6 +223,29 @@ int main() {
         require(lj_eq_take_meter_gain(attenuated) < 0.5f, "limiter reduction meter works identically under deep attenuation");
         lj_eq_destroy(attenuated);
     }
+    // A raise published while nothing renders (an edit made while paused) is a rise not yet begun: a new core carries
+    // it and rises over its second. A snap (the output changed while stopped) holds the new level, nothing pending.
+    {
+        auto *paused = lj_eq_create(48000, 1);
+        lj_eq_set_settings(paused, 0, levels, 0, -2400); lj_eq_reset(paused);
+        const double quiet = std::pow(10.0, -24.0 / 20.0);
+        require(lj_eq_pending_raise_level(paused) == 0, "steady: nothing pending");
+        lj_eq_set_settings(paused, 0, levels, 0, 0);
+        require(std::abs(lj_eq_pending_raise_level(paused) - quiet) < 1e-12, "a raise while paused is pending");
+        require(lj_eq_rising_level(paused) == 0, "but not under way");
+        auto *next = lj_eq_create(48000, 1);
+        lj_eq_set_settings(next, 0, levels, 0, 0);
+        lj_eq_start_level(next, lj_eq_pending_raise_level(paused)); lj_eq_reset(next);
+        require(std::abs(lj_eq_current_level(next) - quiet) < 1e-12, "the next track starts where the paused one was");
+        std::vector<float> some(4800, 0.5f);
+        lj_eq_process_f32(next, some.data(), 4800);
+        require(lj_eq_current_level(next) > quiet && lj_eq_current_level(next) < 0.2, "and rises from there, not at once");
+        lj_eq_snap_preamp(paused);
+        require(lj_eq_current_level(paused) == 1.0 && lj_eq_pending_raise_level(paused) == 0, "a snap holds the new level");
+        lj_eq_set_settings(paused, 0, levels, 0, -1200); lj_eq_snap_preamp(paused);
+        require(std::abs(lj_eq_current_level(paused) - std::pow(10.0, -0.6)) < 1e-12, "down too");
+        lj_eq_destroy(next); lj_eq_destroy(paused);
+    }
     // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
     {
         auto *core = lj_eq_create(48000, 1);

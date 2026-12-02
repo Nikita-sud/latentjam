@@ -229,6 +229,27 @@ internal class EqualizerAudioProcessorTest {
         }
     }
 
+    @Test fun aRaiseMadeWhilePausedRisesInTheNextTrackButALouderOutputStartsAtItsLevel() {
+        for (listenerRaised in listOf(true, false)) {
+            var settings = SoftwareEqualizerSettings(preamp = -2400)
+            val processor = EqualizerAudioProcessor(carryPendingRaise = { listenerRaised }) { settings }
+            processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+            processor.flush(StreamMetadata.DEFAULT)
+            processor.queueInput(buffer(List(4800) { 10000 }))
+            read(processor.output)
+            // Paused: the level goes to 0 dB with nothing rendered, then Next (a new core for the new stream).
+            settings = settings.copy(preamp = 0)
+            processor.flush(StreamMetadata.DEFAULT)
+            processor.queueInput(buffer(List(4800) { 10000 }))
+            val after = read(processor.output)
+            if (listenerRaised) {
+                assertTrue(after.isNotEmpty() && after.last() < 2000, "the listener's raise still rises: ${after.lastOrNull()}")
+            } else {
+                assertEquals(10000, after.last(), "a louder output chosen while stopped starts at its own level")
+            }
+        }
+    }
+
     @Test fun aRendererResetDuringARiseStartsTheNextCoreWhereTheRiseHadGot() {
         var settings = SoftwareEqualizerSettings(preamp = -2400)
         val processor = EqualizerAudioProcessor { settings }

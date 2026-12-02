@@ -951,7 +951,9 @@ internal class IosAudioEngine(
         // A quieter output takes its level at once, not over a ramp from the old one: the next rendered block, now
         // or on resume, frames already in the limiter included. Asked on every switch: the core settles only
         // downward (a louder output ramps up as an edit does), so no bookkeeping race can make it miss a drop.
-        lj_eq_ios_settle_preamp(equalizer)
+        // Stopped or paused, the new device simply has its own level, up or down: nothing is carried into the next
+        // track as if the listener had raised it (only their own raise while paused rises over its second there).
+        if (engine.running) lj_eq_ios_settle_preamp(equalizer) else lj_eq_ios_snap_preamp(equalizer)
         publishEqualizerState()
         // A further change may have come in since the route was read (A → B read here, C already playing): its notice
         // floor was just cleared, so look again; a quieter device now in use gets its level at once.

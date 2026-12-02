@@ -18,6 +18,9 @@ void lj_eq_ios_reset(AVAudioUnit *unit);
 /* Any thread: from the next rendered block the newest pre-amp holds at once (see lj_eq_settle_preamp), so a
  * quieter output never hears the old output's level, whether the graph is playing or resumes later. */
 void lj_eq_ios_settle_preamp(AVAudioUnit *unit);
+/* Stopped or paused graph only: the newest level holds at once, up or down, and no rise carries into the next core:
+ * the output changed while nothing played, so the new device starts at its own level. */
+void lj_eq_ios_snap_preamp(AVAudioUnit *unit);
 /* Reset for a stream resumed mid-track: its first 5 ms rise from silence (see lj_eq_fade_in). */
 void lj_eq_ios_restart(AVAudioUnit *unit);
 /* Stopped graph only. Configure both buses while detached, then reconnect source -> unit -> main

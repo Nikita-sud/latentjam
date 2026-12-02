@@ -346,6 +346,16 @@ double lj_eq_current_level(const lj_equalizer *eq) { return eq ? eq->preamp : 1.
 double lj_eq_rising_level(const lj_equalizer *eq) {
     return (eq && eq->preampRising && eq->preampRemaining > 0) ? eq->preamp : 0.0;
 }
+double lj_eq_pending_raise_level(const lj_equalizer *eq) {
+    if (!eq || (eq->preampRising && eq->preampRemaining > 0)) return 0.0;
+    return eq->preampPublished.load(std::memory_order_acquire) > eq->preamp ? eq->preamp : 0.0;
+}
+void lj_eq_snap_preamp(lj_equalizer *eq) {
+    if (!eq) return;
+    eq->preamp = eq->preampTarget = eq->preampPublished.load(std::memory_order_acquire);
+    eq->preampStep = 0; eq->preampRemaining = 0; eq->preampRising = false; eq->startLevelSeeded = false;
+    eq->settleRequested.store(false, std::memory_order_relaxed);
+}
 void lj_eq_start_level(lj_equalizer *eq, double level) {
     if (!eq || !(level > 0) || level > 1) return;
     eq->preamp = level; eq->preampTarget = level; eq->preampStep = 0; eq->preampRemaining = 0;

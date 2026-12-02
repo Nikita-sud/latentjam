@@ -177,7 +177,13 @@ internal class AndroidEqualizerController private constructor(private val appCon
         }
     }
 
-    override fun refreshRoute() = refreshOutputRoute()
+    /** The output on which the listener last raised the level; cleared when the output changes. */
+    @Volatile private var raisedOnRouteKey: String? = null
+
+    /** Whether the listener's last raise was made on the output in use (see EqualizerAudioProcessor.carryPendingRaise). */
+    internal fun raisedOnCurrentRoute(): Boolean = raisedOnRouteKey == currentRouteKey
+
+        override fun refreshRoute() = refreshOutputRoute()
     internal fun refreshOutputRouteFromAudioThread() = refreshOutputRoute()
 
     internal fun refreshOutputRoute(detected: DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)) {
@@ -196,6 +202,7 @@ internal class AndroidEqualizerController private constructor(private val appCon
             }
             currentRoute = detected
             currentRouteKey = switch.key
+            raisedOnRouteKey = null
             val updated = settings.copy(preamp = switch.preamp).sanitized()
             settings = updated
             mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
@@ -273,6 +280,7 @@ internal class AndroidEqualizerController private constructor(private val appCon
                 val updated = settings.copy(preamp = clamped).sanitized()
                 if (updated != settings || mutableState.value.preampMillibels != clamped) {
                     val lowered = clamped < settings.preamp
+                    if (clamped > settings.preamp) raisedOnRouteKey = currentRouteKey
                     settings = updated
                     mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
                     if (lowered && levelDrop(buffered, clamped)) {
