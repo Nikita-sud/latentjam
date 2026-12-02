@@ -190,8 +190,10 @@ internal class AndroidEqualizerController private constructor(private val appCon
     internal fun raisedOnCurrentRoute(): Boolean = pendingRaiseFromLevel > 0.0
 
     /** Takes the linear start level of an unconsumed raise on the current route (including when stopped), or null. */
-    internal fun takePendingRaiseLevel(): Double? = synchronized(lock) {
-        pendingRaiseFromLevel.takeIf { it > 0.0 }?.also { pendingRaiseFromLevel = 0.0 }
+    internal fun takePendingRaiseLevel(): Double? {
+        // Called for every buffer on the playback thread: skip the lock while no raise waits (almost always).
+        if (pendingRaiseFromLevel <= 0.0) return null
+        return synchronized(lock) { pendingRaiseFromLevel.takeIf { it > 0.0 }?.also { pendingRaiseFromLevel = 0.0 } }
     }
 
     override fun refreshRoute() = refreshOutputRoute()

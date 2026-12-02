@@ -285,6 +285,26 @@ internal class EqualizerAudioProcessorTest {
         assertEquals(10000, read(stopped.output).first(), "route switch discards pre-reset rise")
     }
 
+    @Test fun aQuickLowerThenRaiseWhilePlayingNeverDipsBelowWhereTheLevelWas() {
+        var settings = SoftwareEqualizerSettings(preamp = 0)
+        var pending: Double? = null
+        val processor = EqualizerAudioProcessor(
+            carryPendingRaise = { pending != null },
+            takeStoppedRaiseLevel = { pending.also { pending = null } },
+        ) { settings }
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        repeat(3) { processor.queueInput(buffer(List(960) { 10000 })); read(processor.output) }
+        // Mid-playback the slider goes to -24 dB and back up to -6 dB before the next buffer: the raise starts from
+        // -24 dB, a level this playing core never reached; it must fall from where it is, not step down to -24 dB.
+        pending = Math.pow(10.0, -2400 / 2000.0)
+        settings = settings.copy(preamp = -600)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        val after = read(processor.output)
+        assertTrue(after.min() > 4800, "no step down to -24 dB while playing: ${after.min()}")
+        assertTrue(after.last() in 4900..5100, "settles at -6 dB: ${after.last()}")
+    }
+
     @Test fun aRendererResetDuringARiseStartsTheNextCoreWhereTheRiseHadGot() {
         var settings = SoftwareEqualizerSettings(preamp = -2400)
         val processor = EqualizerAudioProcessor { settings }

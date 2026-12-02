@@ -37,13 +37,14 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
     /** Settles a downward pre-amp immediately at the next rendered block (delayed frames included). */
     fun settlePreamp() = NativeEqualizerJni.settlePreamp(requireHandle())
     /**
-     * Seeds [startLevel] as the floor for a raise made while paused/stopped before [target] has rendered, keeping
-     * live filter and limiter history intact when frames were already processed.
+     * Seeds [startLevel] as the floor for a raise made while stopped, before this core has rendered anything. A core
+     * that has rendered holds a level the listener heard: a raise rises from there and a quieter target falls in its
+     * 20 ms, so it takes a plain update; a seed there would step the playing sound down to [startLevel] at once.
      */
     fun seedPendingRaise(startLevel: Double, target: SoftwareEqualizerSettings) {
         val value = target.sanitized()
         val targetGain = if (value.preamp == 0) 1.0 else Math.pow(10.0, value.preamp / 2000.0)
-        if (startLevel > 0.0 && startLevel < level && targetGain > startLevel * 1.0000001) {
+        if (!renderedAny && startLevel > 0.0 && startLevel < level && targetGain > startLevel * 1.0000001) {
             val startMillibels = Math.round(2000.0 * Math.log10(startLevel)).toInt().coerceIn(-3000, 0)
             NativeEqualizerJni.update(requireHandle(), value.enabled, value.levels.toIntArray(), value.bass, startMillibels)
             NativeEqualizerJni.settlePreamp(requireHandle())
