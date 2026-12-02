@@ -74,6 +74,7 @@ internal class IosOfflineEngineTest {
                 engine.refreshOutputRoute(IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC"))
                 runBlocking { engine.setPreamp(-1800) }
                 assertEquals(-1800, engine.state.value.preampMillibels)
+                assertFalse(engine.state.value.enabled, "the equalizer is off")
                 assertTrue(engine.load(first(), autoPlay = true) {})
                 val samples = engine.renderOffline(n)
                 val gain = 10.0.pow(-18.0 / 20.0)

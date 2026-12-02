@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">출력 레벨 0.5 dB 높이기</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB 오디오</string>
-    <string name="equalizer_preamp_not_applied">음악 보관함의 노래에는 적용되지 않으며 이 조정 없이 재생됩니다.</string>
+    <string name="equalizer_preamp_not_applied">음악 보관함의 노래 중 보호된 노래처럼 시스템만 재생할 수 있는 노래는 이 조정 없이 재생됩니다.</string>
     <string name="equalizer_preamp_off_short">레벨 미적용</string>
-    <string name="equalizer_not_applied_library">이퀄라이저는 음악 보관함의 노래에는 적용되지 않습니다. 시스템이 재생하기 때문입니다. 다른 노래에서는 다시 작동합니다.</string>
+    <string name="equalizer_not_applied_library">이퀄라이저는 음악 보관함의 이 노래에는 적용되지 않습니다. 시스템이 재생하기 때문입니다. 다른 노래에서는 다시 작동합니다.</string>
 </resources>

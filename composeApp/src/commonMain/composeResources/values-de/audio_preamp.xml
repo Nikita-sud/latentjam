@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">Ausgangspegel um 0,5 dB erhöhen</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB-Audio</string>
-    <string name="equalizer_preamp_not_applied">Gilt nicht für Titel aus der Musikmediathek: sie werden ohne diese Absenkung abgespielt.</string>
+    <string name="equalizer_preamp_not_applied">Titel aus der Musikmediathek, die nur das System abspielen kann, etwa geschützte, werden ohne diese Absenkung abgespielt.</string>
     <string name="equalizer_preamp_off_short">Pegel nicht angewendet</string>
-    <string name="equalizer_not_applied_library">Der Equalizer gilt nicht für Titel aus der Musikmediathek: sie spielt das System ab. Für die anderen Titel wirkt er wieder.</string>
+    <string name="equalizer_not_applied_library">Der Equalizer gilt nicht für diesen Titel aus der Musikmediathek: das System spielt ihn ab. Für andere Titel wirkt er wieder.</string>
 </resources>

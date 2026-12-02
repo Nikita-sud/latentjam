@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">Mărește nivelul de ieșire cu 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_preamp_not_applied">Nu se aplică melodiilor din biblioteca muzicală: se aud fără această reducere.</string>
+    <string name="equalizer_preamp_not_applied">Melodiile din biblioteca muzicală pe care doar sistemul le poate reda, de exemplu cele protejate, se aud fără această reducere.</string>
     <string name="equalizer_preamp_off_short">nivel neaplicat</string>
-    <string name="equalizer_not_applied_library">Egalizatorul nu se aplică melodiilor din biblioteca muzicală: le redă sistemul. Funcționează din nou pentru celelalte melodii.</string>
+    <string name="equalizer_not_applied_library">Egalizatorul nu se aplică acestei melodii din biblioteca muzicală: o redă sistemul. Funcționează din nou pentru alte melodii.</string>
 </resources>

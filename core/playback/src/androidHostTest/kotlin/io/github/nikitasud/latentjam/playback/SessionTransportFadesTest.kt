@@ -252,6 +252,8 @@ internal class SessionTransportFadesTest {
         advanceTimeBy(300L)
         runCurrent()
         assertTrue(rig.exo.volume < 1f, "the newer guard holds")
+        rig.exo.listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_IDLE) }
+        assertEquals(1f, rig.exo.volume, "a stop released the buffer: the guard ends")
     }
 
     @Test

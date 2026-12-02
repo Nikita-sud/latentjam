@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">出力レベルを0.5 dB上げる</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USBオーディオ</string>
-    <string name="equalizer_preamp_not_applied">ミュージックライブラリの曲には適用されず、この調整なしで再生されます。</string>
+    <string name="equalizer_preamp_not_applied">ミュージックライブラリの曲のうち、保護された曲などシステムでしか再生できない曲には、この調整は適用されません。</string>
     <string name="equalizer_preamp_off_short">レベル未適用</string>
-    <string name="equalizer_not_applied_library">イコライザはミュージックライブラリの曲には適用されません（システムが再生します）。ほかの曲では再び有効になります。</string>
+    <string name="equalizer_not_applied_library">このミュージックライブラリの曲にはイコライザは適用されません（システムが再生します）。ほかの曲では再び有効になります。</string>
 </resources>

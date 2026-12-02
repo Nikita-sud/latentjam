@@ -994,7 +994,8 @@ internal class IosAudioEngine(
             )
         }
         // The notice thread may have set a floor between the read above and this publication, which then put the
-        // louder level back: publish the floor again and hold it at once, until no lower floor has come in meanwhile.
+        // louder level back: publish the floor again and hold it at once, a few times over if ever lower floors race in
+        // (the main-queue refresh that follows each notice settles whatever is left).
         var published = level
         repeat(FLOOR_RECHECKS) {
             val after = noticeFloor

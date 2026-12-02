@@ -100,9 +100,11 @@ private val MEDIA_ATTRIBUTES = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_MEDIA)
     .build()
 
-/** The product name, unless it is only the phone's own model echoed back. */
+/** The product name, unless it is only the phone's own model echoed back, or a jack's kernel switch name ("h2w"). */
 private fun AudioDeviceInfo.displayName(): String? =
-    productName?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != Build.MODEL }
+    productName?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != Build.MODEL && it.lowercase() !in JACK_SWITCH_NAMES }
+
+private val JACK_SWITCH_NAMES = setOf("h2w", "headset", "headphone", "headphones", "wired headset", "wired headphones")
 
 private val BLUETOOTH_TYPES: Set<Int> = buildSet {
     add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
@@ -115,15 +117,14 @@ private val BLUETOOTH_TYPES: Set<Int> = buildSet {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(AudioDeviceInfo.TYPE_BLE_BROADCAST)
 }
 
+// The same kinds as the output level's own detection: a USB accessory (a car head unit) and a line output are no
+// headphones, so they show as "other" with their own name, as their level is kept apart.
 private val USB_TYPES: Set<Int> = buildSet {
     add(AudioDeviceInfo.TYPE_USB_DEVICE)
-    add(AudioDeviceInfo.TYPE_USB_ACCESSORY)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) add(AudioDeviceInfo.TYPE_USB_HEADSET)
 }
 
 private val WIRED_TYPES: Set<Int> = setOf(
     AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
     AudioDeviceInfo.TYPE_WIRED_HEADSET,
-    AudioDeviceInfo.TYPE_LINE_ANALOG,
-    AudioDeviceInfo.TYPE_LINE_DIGITAL,
 )

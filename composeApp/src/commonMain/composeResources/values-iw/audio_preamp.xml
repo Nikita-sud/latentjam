@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">הגברת רמת היציאה ב־0.5 דציבל</string>
     <string name="equalizer_preamp_value">%1$s דציבל</string>
     <string name="output_usb_audio">שמע USB</string>
-    <string name="equalizer_preamp_not_applied">לא חל על שירים מספריית המוזיקה: הם מתנגנים בלי ההנמכה הזו.</string>
+    <string name="equalizer_preamp_not_applied">שירים מספריית המוזיקה שרק המערכת יכולה לנגן, למשל שירים מוגנים, מתנגנים בלי ההנמכה הזו.</string>
     <string name="equalizer_preamp_off_short">הרמה לא מוחלת</string>
-    <string name="equalizer_not_applied_library">האקולייזר לא חל על שירים מספריית המוזיקה: המערכת מנגנת אותם. הוא פועל שוב בשאר השירים.</string>
+    <string name="equalizer_not_applied_library">האקולייזר לא חל על השיר הזה מספריית המוזיקה: המערכת מנגנת אותו. הוא פועל שוב בשירים אחרים.</string>
 </resources>

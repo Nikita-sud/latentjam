@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">Monter le niveau de sortie de 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_preamp_not_applied">Ne s'applique pas aux morceaux de la bibliothèque musicale : ils jouent sans cette baisse.</string>
+    <string name="equalizer_preamp_not_applied">Les morceaux de la bibliothèque musicale que seul le système peut lire, comme les morceaux protégés, jouent sans cette baisse.</string>
     <string name="equalizer_preamp_off_short">niveau non appliqué</string>
-    <string name="equalizer_not_applied_library">L'égaliseur ne s'applique pas aux morceaux de la bibliothèque musicale : c'est le système qui les joue. Il fonctionne à nouveau pour les autres morceaux.</string>
+    <string name="equalizer_not_applied_library">L'égaliseur ne s'applique pas à ce morceau de la bibliothèque musicale : c'est le système qui le joue. Il fonctionne à nouveau pour les autres morceaux.</string>
 </resources>

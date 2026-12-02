@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">Збільшити рівень виходу на 0,5 дБ</string>
     <string name="equalizer_preamp_value">%1$s дБ</string>
     <string name="output_usb_audio">USB-аудіо</string>
-    <string name="equalizer_preamp_not_applied">Не застосовується до пісень із медіатеки: вони звучать без цього зниження.</string>
+    <string name="equalizer_preamp_not_applied">Пісні з медіатеки, які може відтворити лише система (наприклад, захищені), звучать без цього зниження.</string>
     <string name="equalizer_preamp_off_short">рівень не застосовано</string>
-    <string name="equalizer_not_applied_library">Еквалайзер не застосовується до пісень із медіатеки: їх відтворює система. Для решти пісень він знову працює.</string>
+    <string name="equalizer_not_applied_library">Еквалайзер не застосовується до цієї пісні з медіатеки: її відтворює система. Для інших пісень він знову працює.</string>
 </resources>

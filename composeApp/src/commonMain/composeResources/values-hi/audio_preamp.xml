@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">आउटपुट लेवल 0.5 dB बढ़ाएँ</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB ऑडियो</string>
-    <string name="equalizer_preamp_not_applied">संगीत लाइब्रेरी के गानों पर लागू नहीं होता: वे इस कमी के बिना बजते हैं।</string>
+    <string name="equalizer_preamp_not_applied">संगीत लाइब्रेरी के वे गाने जिन्हें केवल सिस्टम बजा सकता है, जैसे सुरक्षित गाने, इस कमी के बिना बजते हैं।</string>
     <string name="equalizer_preamp_off_short">लेवल लागू नहीं</string>
-    <string name="equalizer_not_applied_library">इक्वलाइज़र संगीत लाइब्रेरी के गानों पर लागू नहीं होता: उन्हें सिस्टम बजाता है। बाकी गानों के लिए यह फिर से काम करता है।</string>
+    <string name="equalizer_not_applied_library">इक्वलाइज़र संगीत लाइब्रेरी के इस गाने पर लागू नहीं होता: इसे सिस्टम बजाता है। दूसरे गानों के लिए यह फिर से काम करता है।</string>
 </resources>

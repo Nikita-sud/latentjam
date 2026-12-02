@@ -126,6 +126,11 @@ internal class SessionTransportFades(
             updateGainLoop()
         }
 
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            // A stop, an error or the end released the output and its buffer: nothing old is left to guard.
+            if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) clearRouteGuard()
+        }
+
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo,
             newPosition: Player.PositionInfo,

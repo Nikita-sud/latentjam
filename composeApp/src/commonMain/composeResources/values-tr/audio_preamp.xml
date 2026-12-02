@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">Çıkış seviyesini 0,5 dB artır</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">USB ses</string>
-    <string name="equalizer_preamp_not_applied">Müzik arşivindeki şarkılara uygulanmaz: bu kısma olmadan çalarlar.</string>
+    <string name="equalizer_preamp_not_applied">Müzik arşivindeki yalnızca sistemin çalabildiği şarkılar (örneğin korumalı olanlar) bu kısma olmadan çalar.</string>
     <string name="equalizer_preamp_off_short">seviye uygulanmıyor</string>
-    <string name="equalizer_not_applied_library">Ekolayzır, Müzik arşivindeki şarkılara uygulanmaz: onları sistem çalar. Diğer şarkılarda yeniden çalışır.</string>
+    <string name="equalizer_not_applied_library">Ekolayzır, Müzik arşivindeki bu şarkıya uygulanmaz: onu sistem çalar. Diğer şarkılarda yeniden çalışır.</string>
 </resources>

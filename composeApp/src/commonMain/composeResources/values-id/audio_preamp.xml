@@ -6,7 +6,7 @@
     <string name="equalizer_preamp_louder">Naikkan level output 0,5 dB</string>
     <string name="equalizer_preamp_value">%1$s dB</string>
     <string name="output_usb_audio">Audio USB</string>
-    <string name="equalizer_preamp_not_applied">Tidak berlaku untuk lagu dari Pustaka musik: diputar tanpa penurunan ini.</string>
+    <string name="equalizer_preamp_not_applied">Lagu dari Pustaka musik yang hanya bisa diputar oleh sistem, seperti lagu yang dilindungi, diputar tanpa penurunan ini.</string>
     <string name="equalizer_preamp_off_short">level tidak diterapkan</string>
-    <string name="equalizer_not_applied_library">Ekualiser tidak berlaku untuk lagu dari Pustaka musik: sistem yang memutarnya. Untuk lagu lain, ekualiser kembali berfungsi.</string>
+    <string name="equalizer_not_applied_library">Ekualiser tidak berlaku untuk lagu dari Pustaka musik ini: sistem yang memutarnya. Untuk lagu lain, ekualiser kembali berfungsi.</string>
 </resources>
