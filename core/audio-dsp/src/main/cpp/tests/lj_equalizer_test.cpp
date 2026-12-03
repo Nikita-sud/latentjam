@@ -345,6 +345,37 @@ int main() {
         require(std::equal(oneF.begin()+cut*channels,oneF.end(),twoF.begin()+cut*channels),"float32 next render continues bit-exactly");
         lj_eq_destroy(whole); lj_eq_destroy(split); lj_eq_destroy(wholeF); lj_eq_destroy(splitF);
     }
+    {
+        // An automatic track change in the middle of a level change: a rise over its second, a fall over its 20 ms.
+        // Ending a stream runs the ramp on through the frames still in the delay line, and the next stream primes
+        // over the same stretch again; every frame must still leave at the level it has inside one stream, so the
+        // ramp neither starts over nor runs ahead at the seam.
+        int32_t flat[10]={};
+        const int frames=60000, lead=1000;
+        const std::vector<int16_t> steady(frames*2,16384);
+        for (int rising : {1,0}) for (int cut : {lead+100,lead+240,lead+241,lead+700,lead+30000}) {
+            auto *whole=lj_eq_create(48000,2), *split=lj_eq_create(48000,2);
+            const int from=rising?-1800:0, to=rising?0:-1800;
+            std::vector<float> one(frames*2), two(frames*2);
+            for (auto *core : {whole,split}) { lj_eq_set_settings(core,0,flat,0,from); lj_eq_reset(core); }
+            int w=lj_eq_render_s16_to_f32(whole,steady.data(),one.data(),lead);
+            int s=lj_eq_render_s16_to_f32(split,steady.data(),two.data(),lead);
+            for (auto *core : {whole,split}) lj_eq_set_settings(core,0,flat,0,to);
+            w+=lj_eq_render_s16_to_f32(whole,steady.data()+lead*2,one.data()+w*2,frames-lead);
+            w+=lj_eq_drain_f32(whole,one.data()+w*2,frames-w);
+            s+=lj_eq_render_s16_to_f32(split,steady.data()+lead*2,two.data()+s*2,cut-lead);
+            s+=lj_eq_drain_f32(split,two.data()+s*2,frames-s);
+            require(s==cut,"a stream ended in the middle of a level change returns its frames");
+            s+=lj_eq_render_s16_to_f32(split,steady.data()+cut*2,two.data()+s*2,frames-cut);
+            s+=lj_eq_drain_f32(split,two.data()+s*2,frames-s);
+            require(w==frames && s==frames,"and so does the stream after it");
+            require(one==two,"a level change carries across an ended stream exactly as inside one stream");
+            for (int i=1;i<frames;++i) require(rising ? two[2*i]>=two[2*i-2] : two[2*i]<=two[2*i-2],"the level never steps back at the seam");
+            const float reached=float(0.5*std::pow(10.0,to/2000.0));
+            require(two[2*lead]!=reached && std::abs(two[2*(frames-1)]-reached)<1e-7f,"the change was under way and arrives");
+            lj_eq_destroy(whole); lj_eq_destroy(split);
+        }
+    }
     lj_eq_reset(eq);
     std::atomic<bool> start{false};
     std::thread producer([&] {
