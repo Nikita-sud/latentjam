@@ -92,9 +92,13 @@ internal class TemporaryTrackCache(private val root: File) {
     ): StagedTemporaryCopy {
         if (declaredSize != null && declaredSize > MAX_BYTES) throw TemporaryCopyRefused("the file is larger than a track can be")
         if (declaredSize != null && declaredSize + HEADROOM_BYTES > freeBytes()) throw TemporaryCopyRefused("not enough free space")
+        // Before anything is touched: a copy cancelled while its sender was still answering the open stops here.
+        checkActive()
         if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) throw IOException("the cache folder could not be made")
-        // A staging file still here is of an open the process did not survive.
-        root.listFiles { file -> file.name.endsWith(STAGING_SUFFIX) }?.forEach { it.delete() }
+        // A staging file not written to for this long is of an open the process did not survive; a newer one may be
+        // of an open that is only now being cancelled, and removes its own.
+        val stale = System.currentTimeMillis() - STALE_STAGING_MS
+        root.listFiles { file -> file.name.endsWith(STAGING_SUFFIX) && file.lastModified() < stale }?.forEach { it.delete() }
         val staging = File(root, "${java.util.UUID.randomUUID()}$STAGING_SUFFIX")
         val digest = MessageDigest.getInstance("SHA-256")
         var written = 0L
@@ -137,14 +141,14 @@ internal class TemporaryTrackCache(private val root: File) {
      * opened again keeps its id, its audio where it is (it may be the very file that is playing) and its mark of
      * having been added to the library; only what was read of it is written afresh.
      */
-    fun keep(staged: StagedTemporaryCopy, info: TemporaryTrackInfo, cover: ByteArray?): TemporaryTrackEntry {
+    fun keep(staged: StagedTemporaryCopy, info: TemporaryTrackInfo, cover: ByteArray?): TemporaryTrackEntry = synchronized(LOCK) {
         val folder = File(root, staged.contentHash)
         val id = temporaryTrackId(staged.contentHash).value
         val before = entry(id)
         if (before != null && before.audio.length() == staged.sizeBytes) {
             // The same bytes are kept already. A failure here must leave that copy as it was.
             staged.file.delete()
-            return try {
+            return@synchronized try {
                 val kept = info.copy(addedToLibrary = before.info.addedToLibrary)
                 val coverFile = File(folder, COVER_FILE)
                 val bytes = cover?.takeIf { it.isNotEmpty() }
@@ -163,7 +167,7 @@ internal class TemporaryTrackCache(private val root: File) {
             val coverFile = cover?.takeIf { it.isNotEmpty() }?.let { bytes -> File(folder, COVER_FILE).also { it.writeBytes(bytes) } }
             // Written last: a folder without it is no copy [entry] hands out.
             writeInfo(folder, info)
-            return TemporaryTrackEntry(id, audio, coverFile, info)
+            TemporaryTrackEntry(id, audio, coverFile, info)
         } catch (failure: Throwable) {
             staged.file.delete()
             folder.deleteRecursively()
@@ -184,15 +188,21 @@ internal class TemporaryTrackCache(private val root: File) {
     }
 
     /**
-     * Removes the kept copies no queue names any more, called when the last temporary track has left the player's
-     * queue. A copy kept after [keptBefore] (a time of [File.lastModified]) stays: it may be of a file that is about
-     * to play. Staging files are left alone for the same reason. Never throws.
+     * Removes the kept copies no queue names any more: all but those of the ids in [keep]. A copy kept after
+     * [keptBefore] (a time of [File.lastModified]) stays: it may be of a file that is about to play. Staging files
+     * are left alone for the same reason, unless [stagedBefore] is given: one not written to since then is of a copy
+     * the process did not survive. Never throws.
      */
-    fun releaseUnused(keptBefore: Long) {
+    fun releaseUnused(keptBefore: Long, keep: Set<String> = emptySet(), stagedBefore: Long? = null): Unit = synchronized(LOCK) {
         try {
-            root.listFiles { file -> file.isDirectory }?.forEach { folder ->
-                val keptAt = File(folder, AUDIO_FILE).lastModified().coerceAtLeast(File(folder, INFO_FILE).lastModified())
-                if (keptAt < keptBefore) folder.deleteRecursively()
+            val spared = keep.mapNotNullTo(HashSet()) { id -> entry(id)?.audio?.parentFile }
+            root.listFiles()?.forEach { file ->
+                if (file.isDirectory) {
+                    val keptAt = File(file, AUDIO_FILE).lastModified().coerceAtLeast(File(file, INFO_FILE).lastModified())
+                    if (file !in spared && keptAt < keptBefore) file.deleteRecursively()
+                } else if (stagedBefore != null && file.name.endsWith(STAGING_SUFFIX) && file.lastModified() < stagedBefore) {
+                    file.delete()
+                }
             }
         } catch (_: Exception) {
             // What could not be removed now goes with the next file opened, or when the system clears the cache.
@@ -204,8 +214,8 @@ internal class TemporaryTrackCache(private val root: File) {
      * are left alone: one may belong to an open still under way. Does nothing when [id] names no kept copy, so a
      * wrong id never empties the cache. Never throws.
      */
-    fun retainOnly(id: String) {
-        val kept = entry(id)?.audio?.parentFile ?: return
+    fun retainOnly(id: String): Unit = synchronized(LOCK) {
+        val kept = entry(id)?.audio?.parentFile ?: return@synchronized
         try {
             root.listFiles { file -> file.isDirectory && file != kept }?.forEach { it.deleteRecursively() }
         } catch (_: Exception) {
@@ -213,15 +223,24 @@ internal class TemporaryTrackCache(private val root: File) {
         }
     }
 
+    /** Removes the kept copy of [id], which will not be played after all. Never throws. */
+    fun remove(id: String): Unit = synchronized(LOCK) {
+        try {
+            entry(id)?.audio?.parentFile?.deleteRecursively()
+        } catch (_: Exception) {
+            // It goes with the next release instead.
+        }
+    }
+
     /**
      * Marks the kept copy of [id] as added to the library, so the mark outlives the process. False when there is no
      * such copy or the mark could not be written; never throws.
      */
-    fun markAdded(id: String): Boolean {
-        val entry = entry(id) ?: return false
-        if (entry.info.addedToLibrary) return true
-        val folder = entry.audio.parentFile ?: return false
-        return try {
+    fun markAdded(id: String): Boolean = synchronized(LOCK) {
+        val entry = entry(id) ?: return@synchronized false
+        if (entry.info.addedToLibrary) return@synchronized true
+        val folder = entry.audio.parentFile ?: return@synchronized false
+        try {
             writeInfo(folder, entry.info.copy(addedToLibrary = true))
             true
         } catch (_: Exception) {
@@ -246,6 +265,9 @@ internal class TemporaryTrackCache(private val root: File) {
     }
 
     internal companion object {
+        /** Every change to the kept copies, from whichever thread and whichever instance: they share one folder. */
+        private val LOCK = Any()
+
         /**
          * The largest file kept: 4 GiB less a byte, the most a FAT32 card or stick (where such files often come from)
          * can hold in one file, and far beyond any song or album-length recording a phone is asked to play.
@@ -260,6 +282,7 @@ internal class TemporaryTrackCache(private val root: File) {
         private const val HASH_BYTES = 16
         private val HASH_PATTERN = Regex("[0-9a-f]{${HASH_BYTES * 2}}")
         private const val STAGING_SUFFIX = ".partial"
+        private const val STALE_STAGING_MS = 120_000L
         private const val AUDIO_FILE = "audio"
         private const val COVER_FILE = "cover"
         private const val INFO_FILE = "info.properties"

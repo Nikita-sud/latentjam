@@ -1,6 +1,6 @@
 <resources>
     <string name="snack_audio_open_unavailable">Ce fichier audio est indisponible dans votre bibliothèque LatentJam. Vérifiez l’accès à la musique et actualisez la bibliothèque.</string>
-    <string name="snack_audio_open_failed">Impossible d’ouvrir ce fichier. Il est peut-être illisible, n’est pas un fichier audio ou est trop volumineux.</string>
+    <string name="snack_audio_open_failed">Impossible d’ouvrir ce fichier. Il est peut-être illisible, n’est pas un fichier audio, est trop volumineux, ou l’espace libre est insuffisant.</string>
     <string name="snack_audio_opening">Ouverture du fichier…</string>
     <string name="action_add_to_library">Ajouter à la bibliothèque</string>
     <string name="temporary_track_note">Ouvert depuis une autre app : absent de votre bibliothèque et de votre historique</string>

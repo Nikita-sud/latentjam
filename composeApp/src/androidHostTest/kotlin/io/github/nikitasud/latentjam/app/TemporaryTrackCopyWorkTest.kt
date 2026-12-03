@@ -31,21 +31,72 @@ internal class TemporaryTrackCopyWorkTest {
         var started = 0
         val work: suspend () -> String? = { started++; finish.await(); "track" }
 
-        val first = launch { copies.run("content://a", work) }
+        val first = launch { copies.run("content://a", work = work) }
         runCurrent()
         first.cancelAndJoin()
         // The screen that asked was rebuilt: the copy goes on, and the new asker waits for the same one.
-        val second = async { copies.run("content://a", work) }
-        val third = async { copies.run("content://a", work) }
+        val second = async { copies.run("content://a", work = work) }
+        val third = async { copies.run("content://a", work = work) }
         runCurrent()
         finish.complete(Unit)
 
         assertEquals("track", second.await())
         assertEquals("track", third.await())
         assertEquals(1, started)
+    }
 
-        // Finished work is not handed out again: the file may have changed since.
-        assertEquals("track", copies.run("content://a") { started++; "track" })
+    @Test
+    fun `a copy that ended while nobody waited is handed to the asker who comes back`() = runTest {
+        val copies = SharedWork<String>(backgroundScope)
+        val finish = CompletableDeferred<Unit>()
+        var started = 0
+        var good = true
+        val work: suspend () -> String? = { started++; finish.await(); "track" }
+
+        // The app went to the background during the copy: the asker is gone, the copy ends without it.
+        val first = launch { copies.run("content://a", work = work) }
+        runCurrent()
+        first.cancelAndJoin()
+        finish.complete(Unit)
+        runCurrent()
+
+        assertEquals("track", copies.run("content://a", stillGood = { good }, work = work))
+        assertEquals("track", copies.run("content://a", stillGood = { good }, work = work))
+        assertEquals(1, started)
+
+        // The copy was cleared meanwhile: it is made again.
+        good = false
+        assertEquals("track", copies.run("content://a", stillGood = { good }, work = work))
+        assertEquals(2, started)
+
+        // It has played: opening the same file later reads the file again.
+        good = true
+        copies.forget()
+        assertEquals("track", copies.run("content://a", stillGood = { good }, work = work))
+        assertEquals(3, started)
+    }
+
+    @Test
+    fun `a copy nobody wants any more is ended and leaves nothing to hand out`() = runTest {
+        val copies = SharedWork<String>(backgroundScope)
+        var ended = 0
+        var started = 0
+        val endless: suspend () -> String? = { started++; try { awaitCancellation() } finally { ended++ } }
+
+        val asker = async { copies.run("content://a", work = endless) }
+        runCurrent()
+        copies.cancelUnless("content://a")
+        runCurrent()
+        assertEquals(0, ended) // it is the file being opened: left alone
+
+        copies.cancelUnless("content://library-file")
+        assertNull(asker.await())
+        assertEquals(1, ended)
+
+        // What a finished copy made is forgotten too once another file is the one being opened.
+        assertEquals("track", copies.run("content://b") { "track" })
+        copies.cancelUnless(null)
+        assertEquals("again", copies.run("content://b") { started++; "again" })
         assertEquals(2, started)
     }
 

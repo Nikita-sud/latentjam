@@ -1,6 +1,6 @@
 <resources>
     <string name="snack_audio_open_unavailable">この音声ファイルはLatentJamのライブラリで利用できません。音楽へのアクセス権限を確認し、ライブラリを更新してください。</string>
-    <string name="snack_audio_open_failed">このファイルを開けませんでした。読み取れない、音声ファイルではない、または大きすぎる可能性があります。</string>
+    <string name="snack_audio_open_failed">このファイルを開けませんでした。読み取れない、音声ファイルではない、大きすぎる、または空き容量が不足している可能性があります。</string>
     <string name="snack_audio_opening">ファイルを開いています…</string>
     <string name="action_add_to_library">ライブラリに追加</string>
     <string name="temporary_track_note">別のアプリから開いた曲です。ライブラリにも再生履歴にも含まれません</string>

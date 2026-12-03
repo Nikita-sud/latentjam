@@ -98,6 +98,25 @@ internal class TemporaryTrackTest {
     }
 
     @Test
+    fun `the second release comes after a copy has stopped counting as fresh`() {
+        assertTrue(TEMPORARY_COPY_SECOND_RELEASE_MS > TEMPORARY_COPY_FRESH_MS)
+    }
+
+    @Test
+    fun `the copies a launch keeps are those the saved session and the player name`() {
+        val other = TrackDescriptor(temporaryTrackId("ffff0000"), title = "Other")
+        val saved = ResumePlayback(
+            trackId = "1", shuffleMode = "OFF", positionMs = 0, queueTrackIds = listOf("1", opened.id.value),
+            sourceQueueTrackIds = listOf("2"),
+        )
+        val now = NowPlaying(track = a, queue = listOf(a), queueIndex = 0, sourceQueue = listOf(other))
+
+        assertEquals(setOf(opened.id.value, other.id.value), namedTemporaryTracks(saved, now))
+        assertEquals(setOf(other.id.value), namedTemporaryTracks(null, now))
+        assertEquals(emptySet(), namedTemporaryTracks(null, NowPlaying(track = a, queue = listOf(a, b), queueIndex = 0)))
+    }
+
+    @Test
     fun `only a track with the temporary id is temporary`() {
         assertTrue(isTemporaryTrack(opened))
         assertFalse(isTemporaryTrack(a))

@@ -1,6 +1,6 @@
 <resources>
     <string name="snack_audio_open_unavailable">File audio ini tidak tersedia di pustaka LatentJam Anda. Periksa akses musik dan segarkan pustaka.</string>
-    <string name="snack_audio_open_failed">File ini tidak dapat dibuka. Mungkin tidak dapat dibaca, bukan file audio, atau terlalu besar.</string>
+    <string name="snack_audio_open_failed">File ini tidak dapat dibuka. Mungkin tidak dapat dibaca, bukan file audio, terlalu besar, atau ruang kosong tidak cukup.</string>
     <string name="snack_audio_opening">Membuka file…</string>
     <string name="action_add_to_library">Tambahkan ke pustaka</string>
     <string name="temporary_track_note">Dibuka dari aplikasi lain: tidak ada di pustaka maupun riwayat Anda</string>

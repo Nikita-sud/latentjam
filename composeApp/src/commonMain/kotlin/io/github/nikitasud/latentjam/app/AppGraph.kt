@@ -329,8 +329,6 @@ object AppGraph {
                     normalizer.start(appScope)
                 }
                 if (FADE_ENTRIES_ON && boundaryFadeControlsAvailable) appScope.launch { playback.setFadeEntry(FADE_ENTRY_RULE) }
-                // The app's copy of a file opened from another app is needed only while that track is in the queue.
-                appScope.launch { releaseTemporaryCopiesWhenUnused(playback.state) { temporaryTracksLeftTheQueue() } }
                 // Boundary fades follow the preference where the platform implements them.
                 if (boundaryFadeControlsAvailable) appScope.launch {
                     settings.crossfadeSeconds.collect { playback.setCrossfadeSeconds(it) }
@@ -339,6 +337,8 @@ object AppGraph {
                     settings.adaptiveCrossfade.collect { playback.setAdaptiveCrossfade(it) }
                 }
             }
+            // The app's copy of a file opened from another app is needed only while that track is in the queue.
+            appScope.launch { releaseTemporaryCopiesWhenUnused(playback.state) { temporaryTracksLeftTheQueue() } }
             // History observes playback for the app's whole lifetime.
             val smartLog = koin.getOrNull<SmartLogRecorder>()
             appScope.launchPlaybackHistoryRecorder(

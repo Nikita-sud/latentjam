@@ -1,9 +1,9 @@
 <resources>
     <string name="snack_audio_open_unavailable">Bu ses dosyası LatentJam kitaplığınızda kullanılamıyor. Müzik erişimini kontrol edip kitaplığı yenileyin.</string>
-    <string name="snack_audio_open_failed">Bu dosya açılamadı. Okunamıyor, ses dosyası değil veya çok büyük olabilir.</string>
+    <string name="snack_audio_open_failed">Bu dosya açılamadı. Okunamıyor, ses dosyası değil veya çok büyük olabilir ya da yeterli boş alan yok.</string>
     <string name="snack_audio_opening">Dosya açılıyor…</string>
     <string name="action_add_to_library">Kitaplığa ekle</string>
     <string name="temporary_track_note">Başka bir uygulamadan açıldı: kitaplığınızda ve geçmişinizde yok</string>
     <string name="snack_added_to_library">Kitaplığınıza eklendi</string>
-    <string name="snack_add_to_library_failed">Şarkı kitaplığınıza eklenemedi</string>
+    <string name="snack_add_to_library_failed">Parça kitaplığınıza eklenemedi</string>
 </resources>

@@ -101,6 +101,31 @@ internal expect suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): 
 internal expect suspend fun temporaryTrackStarted(track: TrackDescriptor)
 
 /**
+ * The file [exceptUri] is the one being opened now, or with null none is: a copy still being made of any other file
+ * serves nobody and is ended.
+ */
+internal expect fun temporaryOpenSuperseded(exceptUri: String?)
+
+/** The temporary track [track] was made ready but will not be played (the listener chose other music): its copy goes. */
+internal expect suspend fun temporaryTrackNotPlayed(track: TrackDescriptor)
+
+/**
+ * Once per launch, when the saved session is known: the copies kept of files opened in an earlier run that neither
+ * that session nor the player names ([named], temporary track ids) are let go.
+ */
+internal expect suspend fun temporaryCopiesAtLaunch(named: Set<String>)
+
+/** The ids of the temporary tracks the saved session [saved] and the player's state [now] name. */
+internal fun namedTemporaryTracks(saved: ResumePlayback?, now: NowPlaying): Set<String> = buildSet {
+    if (saved != null) {
+        (sequenceOf(saved.trackId) + saved.queueTrackIds + saved.sourceQueueTrackIds).filterTo(this, ::isTemporaryTrackId)
+    }
+    (sequenceOf(now.track?.id?.value) + now.queue.map { it.id.value } + now.sourceQueue.map { it.id.value })
+        .filterNotNull()
+        .filterTo(this, ::isTemporaryTrackId)
+}
+
+/**
  * No temporary track is left in the player's queue: the copies kept of such files are let go, so a large file does
  * not stay in the app's cache after the music has moved on.
  */
@@ -139,8 +164,11 @@ internal suspend fun releaseTemporaryCopiesWhenUnused(
 
 internal const val TEMPORARY_COPY_SETTLE_MS: Long = 10_000
 
-/** Longer than a copy counts as just kept ([temporaryTracksLeftTheQueue]). */
-internal const val TEMPORARY_COPY_SECOND_RELEASE_MS: Long = 90_000
+/** A copy kept this recently may be of a file that is about to play: a release spares it. */
+internal const val TEMPORARY_COPY_FRESH_MS: Long = 60_000
+
+/** Longer than a copy counts as just kept, so the second release takes what the first spared. */
+internal const val TEMPORARY_COPY_SECOND_RELEASE_MS: Long = TEMPORARY_COPY_FRESH_MS + 30_000
 
 /**
  * Temporary tracks whose "Add to library" is not offered: those already added (the mark is kept beside the app's copy

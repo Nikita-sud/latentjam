@@ -14,3 +14,9 @@ internal actual suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): 
 internal actual suspend fun temporaryTrackStarted(track: TrackDescriptor) = Unit
 
 internal actual suspend fun temporaryTracksLeftTheQueue() = Unit
+
+internal actual fun temporaryOpenSuperseded(exceptUri: String?) = Unit
+
+internal actual suspend fun temporaryTrackNotPlayed(track: TrackDescriptor) = Unit
+
+internal actual suspend fun temporaryCopiesAtLaunch(named: Set<String>) = Unit

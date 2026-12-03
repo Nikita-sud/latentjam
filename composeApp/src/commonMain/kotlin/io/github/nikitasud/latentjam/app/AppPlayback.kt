@@ -104,15 +104,33 @@ internal fun PlaybackRestoreEffect(
             // A temporary track (a file not in the library) is no pick anything learns from.
             if (!isTemporaryTrack(track)) PersonalSignals.pick(PickSurface.EXTERNAL)
             playback.play(listOf(track), 0)
-            // Only now may the copy of the file opened before this one go: until here it could still be playing.
-            if (isTemporaryTrack(track)) temporaryTrackStarted(track)
+            // Only now may the copy of the file opened before this one go: until here it could still be playing. And
+            // only when the player took this track: a start that another request overtook has changed nothing.
+            if (isTemporaryTrack(track) && track.id.value in namedTemporaryTracks(null, playback.state.value)) {
+                temporaryTrackStarted(track)
+            }
             onOpenPlayer()
         },
         onUnavailable = { failure ->
             restoreAttempt.externalOpenFoundNothing()
             onUnavailable(failure)
         },
+        onNotPlayed = { track ->
+            // Unless it is the very file that is in the queue already, opened a second time.
+            if (isTemporaryTrack(track) && track.id.value !in namedTemporaryTracks(null, playback.state.value)) {
+                temporaryTrackNotPlayed(track)
+            }
+        },
     )
+
+    // Copies of files opened in an earlier run that nothing names any more. After the library and the playlists have
+    // loaded, as the restore is: the saved session is read by then, and it is what says which copy is still wanted.
+    var copiesSwept by remember { mutableStateOf(false) }
+    LaunchedEffect(tracks != null, playlistsState.playlistsLoaded) {
+        if (copiesSwept || tracks == null || !playlistsState.playlistsLoaded) return@LaunchedEffect
+        copiesSwept = true
+        temporaryCopiesAtLaunch(namedTemporaryTracks(AppGraph.settings.resumePlayback.value, playback.state.value))
+    }
 
 }
 

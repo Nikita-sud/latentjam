@@ -111,7 +111,10 @@ internal suspend fun resolveExternalAudio(
 ): TrackDescriptor? = libraryTrackOfExternalAudio(context, source, visibleTracks, library)
     ?: openTemporaryTrack(context, source)
 
-/** Never creates a track from an arbitrary URI: hidden, unindexed and inaccessible files fail closed. */
+/**
+ * The visible library track the file is, or null. A hidden track, one in a folder that is switched off and a file the
+ * library has not indexed are not found here; the caller then plays the file as a temporary track.
+ */
 private suspend fun libraryTrackOfExternalAudio(
     context: Context,
     source: String,

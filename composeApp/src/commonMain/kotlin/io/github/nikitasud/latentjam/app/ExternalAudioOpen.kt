@@ -17,6 +17,7 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -103,6 +104,8 @@ internal fun ExternalAudioOpenEffect(
     onOpening: suspend () -> Unit,
     onPlay: suspend (TrackDescriptor) -> Unit,
     onUnavailable: (ExternalOpenFailure) -> Unit,
+    /** A track was made ready for the file but the listener chose other music first. */
+    onNotPlayed: suspend (TrackDescriptor) -> Unit,
 ) {
     if (opener == null) return
     val request by opener.pending.collectAsState()
@@ -115,21 +118,62 @@ internal fun ExternalAudioOpenEffect(
     val currentOpening by rememberUpdatedState(onOpening)
     val currentPlay by rememberUpdatedState(onPlay)
     val currentUnavailable by rememberUpdatedState(onUnavailable)
+    val currentNotPlayed by rememberUpdatedState(onNotPlayed)
     LaunchedEffect(opener, request, active, tracks, playbackReady) {
         val selected = request ?: return@LaunchedEffect
+        // A copy still being made of the file opened before this one serves nobody now.
+        temporaryOpenSuperseded(exceptUri = selected.uri)
         val loaded = tracks ?: return@LaunchedEffect
         if (!active || !playbackReady) return@LaunchedEffect
         currentBegin()
+        val stillCurrent = { currentRevision() == selected.userChoiceRevisionAtRequest }
         withOpeningNotice(notice = { currentOpening() }) {
-            openExternalAudio(
-                opener, selected, loaded, library,
-                stillCurrent = { currentRevision() == selected.userChoiceRevisionAtRequest },
-                onPlay = { currentPlay(it) },
-                onUnavailable = { currentUnavailable(externalOpenFailure(selected.uri)) },
-            )
+            unlessSuperseded(
+                stillCurrent = stillCurrent,
+                // The listener chose other music while the file was on its way: the request is spent, its copy is
+                // ended, and the notice goes with it. A request that has played already has nothing left to end.
+                onSuperseded = { opener.consume(selected).also { spent -> if (spent) temporaryOpenSuperseded(exceptUri = null) } },
+            ) {
+                openExternalAudio(
+                    opener, selected, loaded, library,
+                    stillCurrent = stillCurrent,
+                    onPlay = { currentPlay(it) },
+                    onUnavailable = { currentUnavailable(externalOpenFailure(selected.uri)) },
+                    onNotPlayed = { currentNotPlayed(it) },
+                )
+            }
         }
     }
 }
+
+/**
+ * Runs [work] for as long as [stillCurrent] holds, asked every [pollMs]. Once it does not, [onSuperseded] says whether
+ * the work is to be ended (true) or has gone too far to end (false); either way nothing more is asked. Null when the
+ * work was ended.
+ */
+internal suspend fun <T> unlessSuperseded(
+    stillCurrent: () -> Boolean,
+    pollMs: Long = SUPERSEDED_POLL_MS,
+    onSuperseded: () -> Boolean,
+    work: suspend () -> T,
+): T? = coroutineScope {
+    val running = async { work() }
+    val watch = launch {
+        while (stillCurrent()) delay(pollMs)
+        if (onSuperseded()) running.cancel()
+    }
+    try {
+        running.await()
+    } catch (cancelled: CancellationException) {
+        // The caller's own cancellation goes on up; the watch's is just the end of the work.
+        ensureActive()
+        null
+    } finally {
+        watch.cancel()
+    }
+}
+
+internal const val SUPERSEDED_POLL_MS: Long = 250
 
 /**
  * Runs [work] and, once it has taken longer than [OPENING_NOTICE_DELAY_MS], [notice] beside it, which is cancelled
@@ -170,6 +214,7 @@ internal suspend fun openExternalAudio(
     stillCurrent: () -> Boolean = { true },
     onPlay: suspend (TrackDescriptor) -> Unit,
     onUnavailable: () -> Unit,
+    onNotPlayed: suspend (TrackDescriptor) -> Unit = {},
 ) {
     val track = try {
         opener.resolve(request, tracks, library)
@@ -181,7 +226,11 @@ internal suspend fun openExternalAudio(
     currentCoroutineContext().ensureActive()
     if (!opener.active.value) return
     val superseded = !stillCurrent()
-    if (!opener.consume(request) || superseded) return
+    if (!opener.consume(request)) return
+    if (superseded) {
+        if (track != null) withContext(NonCancellable) { onNotPlayed(track) }
+        return
+    }
     if (track == null) {
         onUnavailable()
         return

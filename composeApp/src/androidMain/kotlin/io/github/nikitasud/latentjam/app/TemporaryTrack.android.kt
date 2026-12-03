@@ -16,6 +16,7 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -29,7 +30,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -39,32 +42,64 @@ private fun temporaryTrackCache(context: Context) = TemporaryTrackCache(File(con
 /**
  * One piece of work per key at a time, shared by everyone who asks for that key while it runs, in [scope] and not in
  * the asker's own: an asker that is cancelled and asks again (the screen that asked was rebuilt, the library list it
- * waited on was published anew) joins the work under way instead of starting it over. Asking for another key cancels
- * the work for the key before it, which nobody can use any more.
+ * waited on was published anew, the app came back from the background) joins the work under way instead of starting
+ * it over, and is handed what it made when it has ended meanwhile. Asking for another key cancels the work for the
+ * key before it and forgets what it made, which nobody can use any more.
  */
 internal class SharedWork<T : Any>(private val scope: CoroutineScope) {
     private val lock = Any()
     private var running: Pair<String, Deferred<T?>>? = null
+    private var finished: Pair<String, T>? = null
 
-    /** What [work] answers for [key]; null also when the work was cancelled by a later key while this asker lives on. */
-    suspend fun run(key: String, work: suspend () -> T?): T? {
-        val shared = synchronized(lock) {
+    /**
+     * What [work] answers for [key]; null also when the work was cancelled meanwhile while this asker lives on. What
+     * an earlier run for [key] made is handed out again, without a new run, for as long as it is [stillGood] and
+     * nobody has said it was used ([forget]).
+     */
+    suspend fun run(key: String, stillGood: (T) -> Boolean = { true }, work: suspend () -> T?): T? {
+        val shared: Deferred<T?> = synchronized(lock) {
+            val made = finished
+            if (made != null && made.first == key && stillGood(made.second)) return made.second
+            finished = null
             val now = running
             if (now != null && now.first == key && now.second.isActive) {
                 now.second
             } else {
                 now?.second?.cancel()
-                scope.async { work() }.also { running = key to it }
+                lateinit var mine: Deferred<T?>
+                mine = scope.async(start = CoroutineStart.LAZY) {
+                    work()?.also { result ->
+                        // Kept only while this run is still the one wanted: a cancelled run leaves nothing to hand out.
+                        synchronized(lock) { if (running?.second === mine) finished = key to result }
+                    }
+                }
+                running = key to mine
+                mine
             }
         }
+        shared.start()
         return try {
             shared.await()
         } catch (cancelled: CancellationException) {
-            // The asker's own cancellation goes on up; the work's (a later key took its place) is just no answer.
+            // The asker's own cancellation goes on up; the work's (another key took its place) is just no answer.
             currentCoroutineContext().ensureActive()
             null
         }
     }
+
+    /** Ends the work under way and forgets what was made, unless it is for [key]; with null, whatever the key. */
+    fun cancelUnless(key: String?) = synchronized(lock) {
+        val now = running
+        if (now != null && (key == null || now.first != key)) {
+            now.second.cancel()
+            running = null
+        }
+        val made = finished
+        if (made != null && (key == null || made.first != key)) finished = null
+    }
+
+    /** What was made has been used: the next asker for the same key gets a new run. */
+    fun forget() = synchronized(lock) { finished = null }
 }
 
 /**
@@ -115,7 +150,11 @@ internal suspend fun openTemporaryTrack(context: Context, source: String): Track
     // Only a provider's file: a bare path is readable only with storage access, and no sender may hand one over now.
     if (!isProviderFile(source)) return null
     val appContext = context.applicationContext
-    return temporaryOpens.run(source) { copyAsTemporaryTrack(appContext, source) }
+    return temporaryOpens.run(
+        key = source,
+        // A copy the system cleared, or one let go since, is made again.
+        stillGood = { track -> temporaryTrackCache(appContext).entry(track.id.value) != null },
+    ) { copyAsTemporaryTrack(appContext, source) }
 }
 
 private suspend fun copyAsTemporaryTrack(context: Context, source: String): TrackDescriptor? = withContext(Dispatchers.IO) {
@@ -123,28 +162,15 @@ private suspend fun copyAsTemporaryTrack(context: Context, source: String): Trac
     val resolver = context.contentResolver
     var displayName: String? = null
     var declaredSize: Long? = null
-    try {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) displayName = cursor.getString(nameIndex)
-                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex).takeIf { it > 0 }
-            }
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        // Some providers answer no query: the copy itself still tells the size, the tags the title.
-    }
-    val statedType = try { resolver.getType(uri) } catch (_: Exception) { null }
+    var statedType: String? = null
     val cache = temporaryTrackCache(context)
     val copying = currentCoroutineContext()
-    // The sender may stop answering at any point, and neither its open nor its reads can be asked to give up: the
-    // watch cancels the open and closes the stream, which ends a read that is waiting.
+    // The sender may stop answering at any point, and neither its answers, its open nor its reads can be asked to
+    // give up: the watch cancels what is being asked and closes the stream, which ends a read that is waiting.
     val opening = CancellationSignal()
     val reading = AtomicReference<Closeable?>()
     val progress = AtomicLong(monotonicMs())
+    val stopped = AtomicBoolean(false)
     val staged = try {
         withStallWatch(
             limitMs = COPY_STALL_LIMIT_MS,
@@ -152,18 +178,47 @@ private suspend fun copyAsTemporaryTrack(context: Context, source: String): Trac
             now = ::monotonicMs,
             lastProgress = progress::get,
             stop = {
+                // Said first: a sender that answers only now, after the watch has gone, is not read from either.
+                stopped.set(true)
                 opening.cancel()
                 try { reading.get()?.close() } catch (_: Exception) { /* It is being let go either way. */ }
             },
         ) {
-            resolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()?.use { input ->
+            try {
+                resolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null, opening,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIndex >= 0 && !cursor.isNull(nameIndex)) displayName = cursor.getString(nameIndex)
+                        if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex).takeIf { it > 0 }
+                    }
+                }
+            } catch (_: Exception) {
+                // Some providers answer no query: the copy itself still tells the size, the tags the title. A query
+                // ended by the watch is followed by an open that ends the same way.
+                copying.ensureActive()
+            }
+            statedType = try { resolver.getType(uri) } catch (_: Exception) { null }
+            progress.set(monotonicMs())
+            val descriptor = resolver.openAssetFileDescriptor(uri, "r", opening)
+            val stream = try {
+                descriptor?.createInputStream()
+            } catch (failure: Exception) {
+                try { descriptor?.close() } catch (_: Exception) { /* The first failure is the one to report. */ }
+                throw failure
+            }
+            stream?.use { input ->
                 reading.set(input)
+                if (stopped.get()) throw IOException("the sender answered too late")
                 cache.stage(
                     input = input,
                     declaredSize = declaredSize,
                     freeBytes = { cacheFreeBytes(context.cacheDir) },
                     checkActive = {
                         copying.ensureActive()
+                        if (stopped.get()) throw IOException("the sender stopped answering")
                         progress.set(monotonicMs())
                     },
                 )
@@ -296,15 +351,31 @@ private fun withoutAddOffer(entry: TemporaryTrackEntry) {
 }
 
 internal actual suspend fun temporaryTrackStarted(track: TrackDescriptor): Unit = withContext(Dispatchers.IO) {
+    temporaryOpens.forget()
     temporaryTrackCache(AndroidAppContext.value).retainOnly(track.id.value)
 }
 
-internal actual suspend fun temporaryTracksLeftTheQueue(): Unit = withContext(Dispatchers.IO) {
-    temporaryTrackCache(AndroidAppContext.value).releaseUnused(keptBefore = System.currentTimeMillis() - FRESH_COPY_MS)
+internal actual fun temporaryOpenSuperseded(exceptUri: String?) = temporaryOpens.cancelUnless(exceptUri)
+
+internal actual suspend fun temporaryTrackNotPlayed(track: TrackDescriptor): Unit = withContext(Dispatchers.IO) {
+    temporaryOpens.forget()
+    temporaryTrackCache(AndroidAppContext.value).remove(track.id.value)
 }
 
-/** A copy kept this recently may be of a file that is about to play; it goes with a later release. */
-private const val FRESH_COPY_MS = 60_000L
+internal actual suspend fun temporaryTracksLeftTheQueue(): Unit = withContext(Dispatchers.IO) {
+    temporaryTrackCache(AndroidAppContext.value)
+        .releaseUnused(keptBefore = System.currentTimeMillis() - TEMPORARY_COPY_FRESH_MS)
+}
+
+internal actual suspend fun temporaryCopiesAtLaunch(named: Set<String>): Unit = withContext(Dispatchers.IO) {
+    val now = System.currentTimeMillis()
+    temporaryTrackCache(AndroidAppContext.value).releaseUnused(
+        keptBefore = now - TEMPORARY_COPY_FRESH_MS,
+        keep = named,
+        // A copy under way is written to all the time, and one that is not for a minute is cut off.
+        stagedBefore = now - 2 * COPY_STALL_LIMIT_MS,
+    )
+}
 
 /** One "Add to library" at a time: a second tap waits for the first and finds the copy already made. */
 private val addToLibraryLock = Mutex()

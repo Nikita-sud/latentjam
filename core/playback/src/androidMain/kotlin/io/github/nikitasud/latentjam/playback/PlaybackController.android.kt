@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -215,6 +216,11 @@ internal class AndroidPlaybackController(
         // removed from the queue before it. The first, replayed value finds nothing to forget.
         mainScope.launch {
             AndroidPlaybackStarts.externalQueues.collect { smartRemovedIds.clear() }
+        }
+        // Such a queue is the listener choosing music as much as a tap in the app is. The replayed value is of a
+        // queue from before this controller, and no choice made since.
+        mainScope.launch {
+            AndroidPlaybackStarts.externalQueues.drop(1).collect { userChoices.incrementAndGet() }
         }
         // The service owns the pause fade for every source; a pause on its way shows as paused.
         mainScope.launch {
@@ -852,7 +858,12 @@ internal class AndroidPlaybackController(
 
     override suspend fun retainQueue(trackIds: Set<TrackId>): Unit = withContext(Dispatchers.Main) {
         val player = controller ?: return@withContext
-        val keep = trackIds.mapTo(HashSet()) { it.value }
+        // A temporary track is in no library a scan could miss it from: it stays whatever the caller knew of the
+        // queue when it listed what to keep.
+        val known = trackIds.mapTo(HashSet()) { it.value }
+        val keep = object {
+            operator fun contains(id: String): Boolean = id in known || isTemporaryTrackId(id)
+        }
         // Backwards, so surviving indices stay valid while earlier ones are removed, and in runs of
         // neighbouring rows: one command each. Media3 treats removing the current item as that item
         // ending: playback advances on its own, except where [leaveRowBeforeItsRemoval] has to send it on.

@@ -158,6 +158,62 @@ internal class TemporaryTrackCacheTest {
     }
 
     @Test
+    fun `a launch lets go of what the saved session does not name and of copies cut short long ago`() {
+        val wanted = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        val orphan = cache.keep(stage(byteArrayOf(4, 5, 6)), info, null)
+        val fresh = cache.keep(stage(byteArrayOf(7, 8, 9)), info, null)
+        val cutShort = stage(byteArrayOf(1, 1, 1))
+        val underWay = stage(byteArrayOf(2, 2, 2))
+        val now = System.currentTimeMillis()
+        listOf(wanted, orphan).forEach { kept -> kept.audio.parentFile!!.listFiles()!!.forEach { it.setLastModified(now - 600_000) } }
+        cutShort.file.setLastModified(now - 600_000)
+
+        cache.releaseUnused(keptBefore = now - 60_000, keep = setOf(wanted.id, "ext:../outside", "12345"), stagedBefore = now - 120_000)
+
+        assertNotNull(cache.entry(wanted.id))
+        assertNull(cache.entry(orphan.id))
+        assertNotNull(cache.entry(fresh.id))
+        assertTrue(!cutShort.file.exists())
+        assertTrue(underWay.file.isFile)
+    }
+
+    @Test
+    fun `a copy that will not be played is removed alone`() {
+        val playing = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        val dropped = cache.keep(stage(byteArrayOf(4, 5, 6)), info, null)
+
+        cache.remove(dropped.id)
+        cache.remove("ext:../outside")
+        cache.remove("12345")
+
+        assertNull(cache.entry(dropped.id))
+        assertNotNull(cache.entry(playing.id))
+    }
+
+    @Test
+    fun `a new copy leaves the staging file of a copy still under way and takes one cut short long ago`() {
+        val underWay = stage(byteArrayOf(1, 2, 3))
+        val cutShort = stage(byteArrayOf(4, 5, 6))
+        cutShort.file.setLastModified(System.currentTimeMillis() - 600_000)
+
+        val next = stage(byteArrayOf(7, 8, 9))
+
+        assertTrue(underWay.file.isFile)
+        assertTrue(!cutShort.file.exists())
+        assertTrue(next.file.isFile)
+    }
+
+    @Test
+    fun `a copy cancelled before it began touches nothing`() {
+        val underWay = stage(byteArrayOf(1, 2, 3))
+        underWay.file.setLastModified(System.currentTimeMillis() - 600_000)
+        assertFailsWith<IllegalStateException> {
+            cache.stage(ByteArrayInputStream(byteArrayOf(9)), 1, freeBytes = { Long.MAX_VALUE }, checkActive = { error("cancelled") })
+        }
+        assertTrue(underWay.file.isFile)
+    }
+
+    @Test
     fun `a mark for a copy that is gone is refused`() {
         assertTrue(!cache.markAdded("ext:" + "0".repeat(32)))
         assertTrue(!cache.markAdded("12345"))

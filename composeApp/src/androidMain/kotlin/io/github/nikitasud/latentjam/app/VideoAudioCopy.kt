@@ -274,8 +274,10 @@ internal class AppMediaFolderPlace(
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
             throw IOException("the folder for imported tracks could not be made")
         }
-        // One import runs at a time, so an unfinished track that is here now is of one the process did not survive.
-        directory.listFiles { file -> file.name.endsWith(PARTIAL_SUFFIX) }?.forEach { it.delete() }
+        // An unfinished track not written to for this long is of an import the process did not survive. A newer one
+        // may be another writer's: a video's sound and a file added to the library can be on their way at once.
+        val stale = System.currentTimeMillis() - STALE_PARTIAL_MS
+        directory.listFiles { file -> file.name.endsWith(PARTIAL_SUFFIX) && file.lastModified() < stale }?.forEach { it.delete() }
         // Not named after the track: a name as long as a file name may be would leave no room for the suffix.
         val partial = File(directory, "${java.util.UUID.randomUUID()}$PARTIAL_SUFFIX")
         return object : PendingAudio {
@@ -311,4 +313,5 @@ private fun numberedName(name: String, attempt: Int): String {
 }
 
 private const val PARTIAL_SUFFIX = ".partial"
+private const val STALE_PARTIAL_MS = 10 * 60_000L
 private const val MAX_NAME_ATTEMPTS = 100
