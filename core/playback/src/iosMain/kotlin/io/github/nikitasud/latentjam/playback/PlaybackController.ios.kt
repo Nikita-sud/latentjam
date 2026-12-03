@@ -644,9 +644,13 @@ internal class IosPlaybackController(
 
     /**
      * The backend the listener heard last, or null before anything played. Not [activeBackend], which is also set
-     * for a load that then fails and for a row that is only cued.
+     * for a load that then fails and for a row that is only cued. Apple's player counts once it says it plays
+     * ([wireMediaPlayer]), not when it is asked to: a song it cannot fetch never sounds.
      */
     private var lastSoundingBackend: PlaybackBackend? = null
+
+    /** The key of the output [lastSoundingBackend] was heard on, as the equalizer names outputs. */
+    private var lastSoundingOutputKey: String? = null
 
     /** True only after this controller asked the MediaPlayer backend to start. */
     private var mediaItemStarted: Boolean = false
@@ -1738,7 +1742,7 @@ internal class IosPlaybackController(
         }
         audioEngine.setOutputSupportsEqualizer(true)
         playing = autoPlay
-        if (autoPlay) lastSoundingBackend = PlaybackBackend.FILE
+        if (autoPlay) noteSounding(PlaybackBackend.FILE)
         if (!autoPlay) deactivateAudioSession()
         updateTicker()
         invalidateNowPlayingInfo()
@@ -1752,10 +1756,16 @@ internal class IosPlaybackController(
         // to +30 dB because MPMusicPlayerController bypasses the app's output level: cue paused so the listener decides.
         // The level asked about is that of the output in use now, read here and not as it was last noticed. The jump
         // is one for whoever last heard the app's own engine, or nothing yet; after a song Apple's player already
-        // played, the next one is no louder.
+        // played on this same output, the next one is no louder. On another output it is: the speaker had Apple's
+        // player at full level, the sensitive pair plugged in since never did.
         audioEngine.refreshOutputRoute()
-        val guardLoudJump = lastSoundingBackend != PlaybackBackend.MEDIA_LIBRARY &&
-            audioEngine.state.value.preampMillibels <= -600
+        val output = audioEngine.state.value
+        val guardLoudJump = libraryLoudJump(
+            outputLevelMillibels = output.preampMillibels,
+            outputKey = output.outputRouteKey,
+            libraryHeardLast = lastSoundingBackend == PlaybackBackend.MEDIA_LIBRARY,
+            heardOnOutputKey = lastSoundingOutputKey,
+        )
         val safeAutoPlay = autoPlay && !guardLoudJump
         if (safeAutoPlay && !activateAudioSession()) return RowLoad.NO_OUTPUT
 
@@ -1781,7 +1791,6 @@ internal class IosPlaybackController(
             mediaPlayerStartRequestedAt = uptimeSeconds()
             mediaPlayer.play()
             playing = true
-            lastSoundingBackend = PlaybackBackend.MEDIA_LIBRARY
         } else {
             deactivateAudioSession()
         }
@@ -2278,6 +2287,9 @@ internal class IosPlaybackController(
                             mediaStartRefusedIds.clear()
                             mediaPlayerStartRequestedAt = null
                             playing = true
+                            // Now it sounds, on the output in use at this moment.
+                            audioEngine.refreshOutputRoute()
+                            noteSounding(PlaybackBackend.MEDIA_LIBRARY)
                             updateTicker()
                             pushState()
                         }
@@ -2371,8 +2383,15 @@ internal class IosPlaybackController(
         if (!holding) {
             if (started && fading) fadeInAfterStart() else resetTransportFade()
         }
-        if (started) lastSoundingBackend = activeBackend
+        // Apple's player was only asked: its Playing state says when it sounds (wireMediaPlayer).
+        if (started && activeBackend == PlaybackBackend.FILE) noteSounding(PlaybackBackend.FILE)
         return started
+    }
+
+    /** [backend] is what the listener hears now, on the output the equalizer knows to be in use. */
+    private fun noteSounding(backend: PlaybackBackend) {
+        lastSoundingBackend = backend
+        lastSoundingOutputKey = audioEngine.state.value.outputRouteKey
     }
 
     private fun seekActiveBackend(positionMs: Long) {
