@@ -293,6 +293,16 @@ internal class EqualizerPreampRoutesTest {
         assertFalse(inheriting.isInherited("usb:cx31993"))
         assertEquals(-900, inheriting.snapshot["wired"])
 
+        // The floor of a damaged table belongs to the install that lost its levels, not to a backup.
+        var broken: String? = EqualizerPreampRoutes.encode(mapOf("usb:cx31993" to -1800)) + "\nv2|62746c65|-2100|x|y"
+        val floored = PreampRouteTable(load = { broken }, save = { broken = it })
+        floored.set("wired", -400)
+        assertEquals(-2100, floored.snapshot[EqualizerPreampRoutes.QUIET_FLOOR_KEY])
+        assertEquals(
+            mapOf("usb:cx31993" to -1800, "wired" to -400),
+            EqualizerPreampRoutes.decodePortable(floored.exportHandSet()),
+        )
+
         // What does not read is skipped; what reads still counts.
         assertEquals(mapOf("usb" to -500), EqualizerPreampRoutes.decodePortable("zz:1,757362:-500,757362,:-3,7573:x"))
         table.mergeLowest("not a backup")

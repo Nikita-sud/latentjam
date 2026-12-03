@@ -451,6 +451,84 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun theOutputLevelsTravelInABackupWithoutANewFormatVersion() = runTest {
+        // Two outputs as the player writes them: hex of the output's key, a colon, the level in millibels.
+        val levels = "7573623a63783331393933:-1800,737065616b6572:0"
+        fun serviceOf(fixture: Fixture, capture: () -> String?, restored: MutableList<String>) = LocalBackupService(
+            fixture.settings, fixture.playlists, fixture.history, fixture.searches, fixture.library, fixture.exclusions,
+            fixture.favorites,
+            captureOutputLevels = capture,
+            restoreOutputLevels = { restored += it },
+        )
+        val source = fixture(emptyList())
+        val encoded = serviceOf(source, { levels }, mutableListOf()).exportEncoded()
+
+        // One more key of the look record: the file keeps the version older builds read, and their reader of the
+        // look (decodeAppearance, unchanged) gives the same look with the key in the list.
+        assertTrue(encoded.startsWith("LATENTJAM-LOCAL-BACKUP\t12\n"))
+        val record = encoded.lineSequence().single { it.startsWith("K\t") }.split('\t')
+        assertEquals(3, record.size)
+        val look = record[1].drop(1).chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+        assertContains(look, ";output_levels=$levels")
+        assertEquals(source.settings.appearance.value, decodeAppearance(look))
+        assertEquals(source.settings.smartEnabled.value, LocalBackupCodec.decode(encoded).settings.smartEnabled)
+        assertEquals(source.settings.albumFolders.value, LocalBackupCodec.decode(encoded).settings.albumFolders)
+
+        // Replacing or merging, the levels are handed to the player, which keeps the lower one per output.
+        for (mode in LocalBackupRestoreMode.entries) {
+            val restored = mutableListOf<String>()
+            serviceOf(fixture(emptyList()), { null }, restored).importEncoded(encoded, mode)
+            assertEquals(listOf(levels), restored, "$mode")
+        }
+
+        // A file that says nothing of them (0.9.7 and older, or made with none set) restores as before and
+        // leaves the levels alone.
+        val older = encoded.lineSequence().joinToString("\n") { line ->
+            if (line.startsWith("K\t")) "K\ts${encodeAppearance(Appearance()).hex()}\tdots" else line
+        }
+        val none = serviceOf(fixture(emptyList()), { null }, mutableListOf()).exportEncoded()
+        assertFalse(none.lineSequence().single { it.startsWith("K\t") }.contains(";output_levels=".hex()))
+        for (file in listOf(older, none)) {
+            val restored = mutableListOf<String>()
+            val destination = fixture(emptyList())
+            destination.settings.setAlbumFolders(setOf("external_primary:Old"))
+            serviceOf(destination, { null }, restored).importEncoded(file, LocalBackupRestoreMode.MERGE)
+            assertEquals(emptyList(), restored)
+            assertEquals(setOf("external_primary:Old"), destination.settings.albumFolders.value)
+        }
+    }
+
+    @Test
+    fun onlyAWellFormedLineOfOutputLevelsEntersOrLeavesABackup() {
+        val base = emptySnapshot()
+        for (levels in listOf(null, "7573623a63783331393933:-1800", "757362:-600,7769726564:-2400")) {
+            val snapshot = base.copy(settings = base.settings.copy(outputLevels = levels))
+            assertEquals(snapshot, LocalBackupCodec.decode(LocalBackupCodec.encode(snapshot)))
+        }
+        // A line that could end its pair, the key list or the field never gets into the file, and the rest of
+        // the look record reads as it would without it.
+        for (hostile in listOf("", "757362:-600;smart=false", "757362:-600\tx", "usb:-600", "7".repeat(64 * 1024 + 1))) {
+            val snapshot = base.copy(settings = base.settings.copy(outputLevels = hostile, smartEnabled = true))
+            val decoded = LocalBackupCodec.decode(LocalBackupCodec.encode(snapshot)).settings
+            assertNull(decoded.outputLevels, hostile.take(40))
+            assertEquals(true, decoded.smartEnabled)
+        }
+        // Nor is one read from a file written by something else.
+        val written = LocalBackupCodec.encode(base.copy(settings = base.settings.copy(outputLevels = "757362:-600")))
+        val tampered = written.lineSequence().joinToString("\n") { line ->
+            if (!line.startsWith("K\t")) line else {
+                val fields = line.split('\t')
+                val look = fields[1].drop(1).chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+                "K\ts${look.replace("output_levels=757362:-600", "output_levels=USB:+600").hex()}\t${fields[2]}"
+            }
+        }
+        assertNull(LocalBackupCodec.decode(tampered).settings.outputLevels)
+        // Before the look record existed there is nowhere to carry them.
+        val legacy = base.copy(formatVersion = 10, settings = base.settings.copy(outputLevels = "757362:-600"))
+        assertNull(LocalBackupCodec.decode(LocalBackupCodec.encode(legacy)).settings.outputLevels)
+    }
+
+    @Test
     fun appearanceRoundTripsInTheCodecAndRejectsInvalidDuplicateAndPrematureRecords() {
         val snapshot = emptySnapshot().copy(
             settings = emptySnapshot().settings.copy(

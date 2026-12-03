@@ -210,10 +210,11 @@ internal object EqualizerPreampRoutes {
     /**
      * The levels set by hand as one line of hex digits, colons, commas and minus signs, for a backup: no character
      * of it can end a field or a key list there. Inherited levels stay behind; the device they belong to starts
-     * from the restored hand-set ones again.
+     * from the restored hand-set ones again. So does the floor of a damaged table ([QUIET_FLOOR_KEY]): it says what
+     * this install lost, nothing about the outputs of the device a backup is restored on.
      */
     fun encodePortable(routes: Map<String, Int>, inherited: Set<String> = emptySet()): String =
-        routes.entries.filter { it.key.isNotEmpty() && it.key !in inherited }
+        routes.entries.filter { it.key.isNotEmpty() && it.key !in inherited && it.key != QUIET_FLOOR_KEY }
             .joinToString(",") { (key, value) -> "${key.encodeHex()}:${sanitize(value)}" }
 
     /** What [encodePortable] wrote; a pair that does not read is skipped, as a backup from a later build may hold one. */
