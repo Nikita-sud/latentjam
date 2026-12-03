@@ -12,28 +12,44 @@ package io.github.nikitasud.latentjam.playback
  * restores the speaker's level and plugging it back in restores its attenuation. Entries are kept
  * in order of last use; a route set back to 0 dB stays recorded, so it is not mistaken for a
  * device never met.
+ *
+ * A level is either set by hand or inherited (a device met for the first time that started at another
+ * device's level). Only levels set by hand are ever handed on to a new device.
  */
 internal object EqualizerPreampRoutes {
     const val DEFAULT_KEY = "default"
+
+    /**
+     * Not an output: the level every output without one of its own starts at, kept after a stored table could not be
+     * read in full. What the lost entries held is unknown, so nothing met again may start louder than this.
+     */
+    const val QUIET_FLOOR_KEY = "floor"
     const val MAX_STORED_ROUTES = 64
     /** Long enough for any real product name; bounded so a stored key always decodes again. */
     const val MAX_NAME_CODE_POINTS = 64
     private const val VERSION = "v1"
+    private const val INHERITED_MARK = "i"
     private val WHITESPACE = Regex("\\s+")
+
+    /**
+     * The first part of every stored key. Written out, never derived from the constant's name: renaming a kind in
+     * code must not orphan every level saved under it (an orphaned output starts over at 0 dB).
+     */
+    fun prefixOf(kind: EqualizerOutputKind): String = when (kind) {
+        EqualizerOutputKind.SPEAKER -> "speaker"
+        EqualizerOutputKind.WIRED -> "wired"
+        EqualizerOutputKind.USB -> "usb"
+        EqualizerOutputKind.BLUETOOTH -> "bluetooth"
+        // Not [DEFAULT_KEY]: that is "nothing could be read", and an unnamed dock is a device of its own.
+        EqualizerOutputKind.OTHER -> "other"
+    }
 
     fun keyFor(kind: EqualizerOutputKind?, name: String?): String {
         if (kind == null) return DEFAULT_KEY
-        if (kind == EqualizerOutputKind.SPEAKER) return "speaker"
+        val prefix = prefixOf(kind)
+        if (kind == EqualizerOutputKind.SPEAKER) return prefix
         val normalized = name?.trim()?.replace(WHITESPACE, " ")?.lowercase()?.takeIf { it.isNotEmpty() }
-        if (normalized != null) return "${kind.name.lowercase()}:${normalized.takeCodePoints(MAX_NAME_CODE_POINTS)}"
-        return when (kind) {
-            EqualizerOutputKind.SPEAKER -> "speaker"
-            EqualizerOutputKind.WIRED -> "wired"
-            EqualizerOutputKind.USB -> "usb"
-            EqualizerOutputKind.BLUETOOTH -> "bluetooth"
-            // Not [DEFAULT_KEY]: that is "nothing could be read", and an unnamed dock is a device of its own.
-            EqualizerOutputKind.OTHER -> "other"
-        }
+        return if (normalized != null) "$prefix:${normalized.takeCodePoints(MAX_NAME_CODE_POINTS)}" else prefix
     }
 
     /**
@@ -51,71 +67,197 @@ internal object EqualizerPreampRoutes {
     )
 
     /**
-     * The level for [key], and whether it was inherited. A USB DAC or wired headphones met for the
-     * first time start at the lowest level saved for any USB DAC or wired headphones, when that is
+     * The level for [key], and whether it is not the output's own. A USB DAC or wired headphones met for the
+     * first time start at the lowest level set by hand for any USB DAC or wired headphones, when that is
      * an attenuation: the same sensitive IEMs on a second dongle, or moved to the phone's own jack,
      * must not start 18 dB louder, even if a louder amp was used in between. It can only start
      * quieter than 0 dB, never louder. Bluetooth and other outputs start at their own level or 0 dB.
+     *
+     * [inherited] names the stored levels that were themselves inherited: they are kept for their own output but
+     * never handed on, so one hand-set level does not spread from device to device after it was raised again.
+     * After a damaged table ([QUIET_FLOOR_KEY]) no output but the speaker starts above the floor.
      */
-    fun resolve(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Pair<Int, Boolean> {
-        routes[key]?.let { return sanitize(it) to false }
-        if (kind != EqualizerOutputKind.USB && kind != EqualizerOutputKind.WIRED) return 0 to false
-        val headphones = listOf("usb", "wired")
-        val inherited = routes.entries.filter { entry -> headphones.any { entry.key == it || entry.key.startsWith("$it:") } }
-            .minOfOrNull { sanitize(it.value) }?.takeIf { it < 0 }
-        return (inherited ?: 0) to (inherited != null)
+    fun resolve(
+        routes: Map<String, Int>,
+        kind: EqualizerOutputKind?,
+        key: String,
+        inherited: Set<String> = emptySet(),
+    ): Pair<Int, Boolean> {
+        if (key != QUIET_FLOOR_KEY) routes[key]?.let { return sanitize(it) to false }
+        val floor = if (kind == EqualizerOutputKind.SPEAKER) 0 else routes[QUIET_FLOOR_KEY]?.let(::sanitize) ?: 0
+        val handedOn = if (kind == EqualizerOutputKind.USB || kind == EqualizerOutputKind.WIRED) {
+            routes.entries.filter { it.key !in inherited && kindPrefix(it.key) in HEADPHONE_PREFIXES }
+                .minOfOrNull { sanitize(it.value) } ?: 0
+        } else {
+            0
+        }
+        val level = minOf(floor, handedOn, 0)
+        return level to (level < 0)
     }
 
-    /** [key] set to [millibels] (0 included) and made the most recently used; the oldest beyond the cap go. */
-    fun updated(routes: Map<String, Int>, key: String, millibels: Int): LinkedHashMap<String, Int> {
+    private val HEADPHONE_PREFIXES = setOf("usb", "wired")
+
+    /** The part of a stored key that names its kind: "usb" of "usb:cx31993". */
+    private fun kindPrefix(key: String): String = key.substringBefore(':')
+
+    /**
+     * [key] set to [millibels] (0 included) and made the most recently used; the oldest beyond the cap go, except
+     * the entries [evict] keeps. [inherited] names the inherited levels of the result, [key] among them or not.
+     */
+    fun updated(
+        routes: Map<String, Int>,
+        key: String,
+        millibels: Int,
+        inherited: Set<String> = emptySet(),
+    ): LinkedHashMap<String, Int> {
         val result = LinkedHashMap<String, Int>(routes.size + 1)
         for ((existingKey, existingValue) in routes) {
             if (existingKey != key && existingKey.isNotEmpty()) result[existingKey] = sanitize(existingValue)
         }
         if (key.isNotEmpty()) result[key] = sanitize(millibels)
-        while (result.size > MAX_STORED_ROUTES) {
-            val oldest = result.keys.firstOrNull() ?: break
-            result.remove(oldest)
-        }
+        evict(result, inherited)
         return result
     }
 
-    /** [key] made the most recently used, when it is stored; otherwise [routes] unchanged. */
-    fun touched(routes: Map<String, Int>, key: String): Map<String, Int> {
-        val value = routes[key] ?: return routes
-        if (routes.keys.lastOrNull() == key) return routes
-        return updated(routes, key, value)
+    /**
+     * Drops the least recently used entries beyond [MAX_STORED_ROUTES]. Never the floor, and never the lowest level
+     * set by hand of each kind: that one is what a new device of the kind starts from, and losing it to sixty-four
+     * louder outputs used since would start the next sensitive pair at 0 dB.
+     */
+    private fun evict(routes: LinkedHashMap<String, Int>, inherited: Set<String>) {
+        if (routes.size <= MAX_STORED_ROUTES) return
+        val kept = HashSet<String>()
+        kept += QUIET_FLOOR_KEY
+        val lowest = HashMap<String, String>()
+        for ((key, value) in routes) {
+            if (key in inherited || key == QUIET_FLOOR_KEY) continue
+            val kind = kindPrefix(key)
+            val held = lowest[kind]
+            // On a tie the later, more recently used entry.
+            if (held == null || value <= routes.getValue(held)) lowest[kind] = key
+        }
+        kept += lowest.values
+        val oldestFirst = routes.keys.iterator()
+        while (routes.size > MAX_STORED_ROUTES && oldestFirst.hasNext()) {
+            if (oldestFirst.next() !in kept) oldestFirst.remove()
+        }
     }
 
-    fun encode(routes: Map<String, Int>): String = buildString {
-        val entries = routes.entries.filter { it.key.isNotEmpty() }
-        val tail = if (entries.size > MAX_STORED_ROUTES) entries.drop(entries.size - MAX_STORED_ROUTES) else entries
-        tail.forEachIndexed { index, (key, rawValue) ->
-            if (index > 0) append('\n')
+    /** [key] made the most recently used, when it is stored; otherwise [routes] unchanged. */
+    fun touched(routes: Map<String, Int>, key: String, inherited: Set<String> = emptySet()): Map<String, Int> {
+        val value = routes[key] ?: return routes
+        if (routes.keys.lastOrNull() == key) return routes
+        return updated(routes, key, value, inherited)
+    }
+
+    fun encode(routes: Map<String, Int>, inherited: Set<String> = emptySet()): String = buildString {
+        val entries = LinkedHashMap<String, Int>().apply { routes.forEach { (key, value) -> if (key.isNotEmpty()) put(key, value) } }
+        evict(entries, inherited)
+        var first = true
+        for ((key, rawValue) in entries) {
+            if (!first) append('\n')
+            first = false
             append(VERSION)
             append('|')
             append(key.encodeHex())
             append('|')
             append(sanitize(rawValue))
+            if (key in inherited) append('|').append(INHERITED_MARK)
         }
     }
 
-    fun decode(payload: String?): LinkedHashMap<String, Int> {
+    /**
+     * A stored table as it could be read. [damaged]: at least one line was not understood (cut off, or written by a
+     * later version), so levels may be missing; [lowestSeen] is then the lowest level any line held, understood or
+     * not, or null when no line gave one.
+     */
+    class Decoded(
+        val levels: LinkedHashMap<String, Int>,
+        val inherited: Set<String>,
+        val damaged: Boolean,
+        val lowestSeen: Int?,
+    )
+
+    fun decode(payload: String?): LinkedHashMap<String, Int> = decodeChecked(payload).levels
+
+    fun decodeChecked(payload: String?): Decoded {
         val result = LinkedHashMap<String, Int>()
-        if (payload.isNullOrEmpty()) return result
+        val inherited = HashSet<String>()
+        if (payload.isNullOrEmpty()) return Decoded(result, inherited, damaged = false, lowestSeen = null)
+        var damaged = false
+        var lowest: Int? = null
         for (line in payload.lineSequence()) {
+            if (line.isEmpty()) continue
             val parts = line.split('|')
-            if (parts.size != 3 || parts[0] != VERSION) continue
-            val key = parts[1].decodeHex()?.takeIf { it.isNotEmpty() } ?: continue
-            val value = parts[2].toIntOrNull()?.let(::sanitize) ?: continue
+            // Whatever else the line is, a level in its place still says how quiet something was.
+            val value = parts.getOrNull(2)?.toIntOrNull()?.let(::sanitize)
+            if (value != null) lowest = minOf(lowest ?: value, value)
+            val key = parts.getOrNull(1)?.decodeHex()?.takeIf { it.isNotEmpty() }
+            val mark = parts.getOrNull(3)
+            if (parts[0] != VERSION || parts.size !in 3..4 || key == null || value == null || (mark != null && mark != INHERITED_MARK)) {
+                damaged = true
+                continue
+            }
             result.remove(key)
             result[key] = value
-            while (result.size > MAX_STORED_ROUTES) {
-                val oldest = result.keys.firstOrNull() ?: break
-                result.remove(oldest)
-            }
+            if (mark != null) inherited += key else inherited -= key
+        }
+        evict(result, inherited)
+        inherited.retainAll(result.keys)
+        return Decoded(result, inherited, damaged, lowest)
+    }
+
+    /**
+     * The levels set by hand as one line of hex digits, colons, commas and minus signs, for a backup: no character
+     * of it can end a field or a key list there. Inherited levels stay behind; the device they belong to starts
+     * from the restored hand-set ones again.
+     */
+    fun encodePortable(routes: Map<String, Int>, inherited: Set<String> = emptySet()): String =
+        routes.entries.filter { it.key.isNotEmpty() && it.key !in inherited }
+            .joinToString(",") { (key, value) -> "${key.encodeHex()}:${sanitize(value)}" }
+
+    /** What [encodePortable] wrote; a pair that does not read is skipped, as a backup from a later build may hold one. */
+    fun decodePortable(encoded: String?): LinkedHashMap<String, Int> {
+        val result = LinkedHashMap<String, Int>()
+        if (encoded.isNullOrEmpty()) return result
+        for (pair in encoded.split(',')) {
+            if (result.size >= MAX_STORED_ROUTES) break
+            val parts = pair.split(':')
+            if (parts.size != 2) continue
+            val key = parts[0].decodeHex()?.takeIf { it.isNotEmpty() } ?: continue
+            val value = parts[1].toIntOrNull()?.takeIf { it <= 0 }?.let(::sanitize) ?: continue
+            result[key] = minOf(result[key] ?: value, value)
         }
         return result
+    }
+
+    /**
+     * [restored] folded into [routes]: per output the lower of the two levels, so a restore can lower a level but
+     * never raise one. Outputs only the backup knows come in as the least recently used. Returns the levels and
+     * which of them are still inherited.
+     */
+    fun mergedLowest(
+        routes: Map<String, Int>,
+        inherited: Set<String>,
+        restored: Map<String, Int>,
+    ): Pair<LinkedHashMap<String, Int>, Set<String>> {
+        val result = LinkedHashMap<String, Int>(routes.size + restored.size)
+        val stillInherited = HashSet(inherited)
+        for ((key, value) in restored) if (key.isNotEmpty() && key !in routes) result[key] = sanitize(value)
+        for ((key, value) in routes) {
+            val own = sanitize(value)
+            val other = restored[key]?.let(::sanitize)
+            if (other != null && other <= own) {
+                // The backup's level was set by hand and is the one in force now.
+                result[key] = other
+                stillInherited -= key
+            } else {
+                result[key] = own
+            }
+        }
+        evict(result, stillInherited)
+        stillInherited.retainAll(result.keys)
+        return result to stillInherited
     }
 
     /** At most [count] code points, never splitting a surrogate pair. */
@@ -167,17 +309,60 @@ internal object EqualizerPreampRoutes {
  * controller calls it under its own confinement (Android: its lock; iOS: the main thread).
  */
 internal class PreampRouteTable(private val load: () -> String?, private val save: (String) -> Unit) {
+    /** The levels, most recently used last, and which of them were inherited. Immutable once published. */
+    private class Stored(val levels: Map<String, Int>, val inherited: Set<String>)
+
     // Written by the owner's thread only; read from any (iOS applies a quieter route from the system's own thread).
     @kotlin.concurrent.Volatile
-    private var routes: Map<String, Int> = EqualizerPreampRoutes.decode(load())
+    private var stored: Stored = Stored(emptyMap(), emptySet())
 
-    fun reload() { routes = EqualizerPreampRoutes.decode(load()) }
+    /** Whether a table has been read or written in this process: only then is there a last good one to keep. */
+    private var known = false
+
+    init { reload() }
+
+    /**
+     * Reads the stored table again. One that cannot be read in full never becomes "no level saved" (0 dB for every
+     * output): the table already in memory stays when there is one; at a cold start the lines that do read are
+     * taken and every other output is held to the lowest level the payload shows ([EqualizerPreampRoutes.QUIET_FLOOR_KEY]),
+     * or to the quietest setting when it shows none.
+     */
+    fun reload() {
+        val decoded = EqualizerPreampRoutes.decodeChecked(load())
+        if (!decoded.damaged) {
+            stored = Stored(decoded.levels, decoded.inherited)
+            known = true
+            return
+        }
+        if (known) return
+        val floor = minOf(
+            decoded.lowestSeen ?: SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS,
+            decoded.levels[EqualizerPreampRoutes.QUIET_FLOOR_KEY] ?: 0,
+        )
+        val levels = LinkedHashMap<String, Int>(decoded.levels.size + 1)
+        // First, so it is never the most recently used entry; eviction passes over it by name.
+        levels[EqualizerPreampRoutes.QUIET_FLOOR_KEY] = floor
+        for ((key, value) in decoded.levels) if (key != EqualizerPreampRoutes.QUIET_FLOOR_KEY) levels[key] = value
+        stored = Stored(levels, decoded.inherited)
+        known = true
+    }
 
     /** All stored levels, most recently used last. An immutable snapshot: safe to read from any thread. */
-    val snapshot: Map<String, Int> get() = routes
+    val snapshot: Map<String, Int> get() = stored.levels
 
-    /** The level of the route now in use. Records the use, and an inherited level, so both are kept. */
+    /** The level [key] would play at, without recording anything. Safe to read from any thread. */
+    fun levelFor(kind: EqualizerOutputKind?, key: String): Int {
+        val current = stored
+        return EqualizerPreampRoutes.resolve(current.levels, kind, key, current.inherited).first
+    }
+
+    /** Whether [key]'s stored level was inherited rather than set by hand. */
+    fun isInherited(key: String): Boolean = key in stored.inherited
+
+    /** The level of the route now in use. Records the use, and an inherited level as inherited, so both are kept. */
     fun enter(kind: EqualizerOutputKind?, key: String): Int {
+        val current = stored
+        val routes = current.levels
         // An attenuation set before the platform could name any route ("default") moves to the first real non-speaker
         // output once, instead of snapping back to 0 dB when the audio session activates on Play.
         val pendingDefault = if (key != EqualizerPreampRoutes.DEFAULT_KEY && routes[key] == null && kind != EqualizerOutputKind.SPEAKER) {
@@ -185,28 +370,56 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
         } else {
             null
         }
-        val (resolved, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key)
+        val (resolved, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key, current.inherited)
         if (pendingDefault != null) {
+            // The listener set this level by hand, for whatever output would come first: it is this output's own.
             val level = minOf(resolved, pendingDefault)
             val withoutDefault = LinkedHashMap(routes).apply { remove(EqualizerPreampRoutes.DEFAULT_KEY) }
-            write(EqualizerPreampRoutes.updated(withoutDefault, key, level))
+            val handSet = current.inherited - key
+            write(EqualizerPreampRoutes.updated(withoutDefault, key, level, handSet), handSet)
             return level
         }
-        val next = if (inherited) EqualizerPreampRoutes.updated(routes, key, resolved) else EqualizerPreampRoutes.touched(routes, key)
-        if (next !== routes) write(next)
+        if (inherited) {
+            val marked = current.inherited + key
+            write(EqualizerPreampRoutes.updated(routes, key, resolved, marked), marked)
+        } else {
+            val next = EqualizerPreampRoutes.touched(routes, key, current.inherited)
+            if (next !== routes) write(next, current.inherited)
+        }
         return resolved
     }
 
-    /** Sets [key]'s level; returns it clamped. Writes only when something changed. */
+    /** Sets [key]'s level by hand; returns it clamped. Writes only when something changed. */
     fun set(key: String, millibels: Int): Int {
+        val current = stored
         val level = EqualizerPreampRoutes.sanitize(millibels)
-        if (routes[key] == level && routes.keys.lastOrNull() == key) return level
-        write(EqualizerPreampRoutes.updated(routes, key, level))
+        if (current.levels[key] == level && current.levels.keys.lastOrNull() == key && key !in current.inherited) return level
+        val handSet = current.inherited - key
+        write(EqualizerPreampRoutes.updated(current.levels, key, level, handSet), handSet)
         return level
     }
 
-    private fun write(next: Map<String, Int>) {
-        routes = next
-        save(EqualizerPreampRoutes.encode(next))
+    /** The levels set by hand, for a backup ([EqualizerPreampRoutes.encodePortable]); null when there is none. */
+    fun exportHandSet(): String? {
+        val current = stored
+        return EqualizerPreampRoutes.encodePortable(current.levels, current.inherited).takeIf { it.isNotEmpty() }
+    }
+
+    /** Folds a backup's levels in, never raising one ([EqualizerPreampRoutes.mergedLowest]). */
+    fun mergeLowest(encoded: String?) {
+        val restored = EqualizerPreampRoutes.decodePortable(encoded)
+        if (restored.isEmpty()) return
+        val current = stored
+        val (levels, inherited) = EqualizerPreampRoutes.mergedLowest(current.levels, current.inherited, restored)
+        if (levels != current.levels || levels.keys.toList() != current.levels.keys.toList() || inherited != current.inherited) {
+            write(levels, inherited)
+        }
+    }
+
+    private fun write(next: Map<String, Int>, inherited: Set<String>) {
+        val kept = inherited.filterTo(HashSet()) { it in next }
+        stored = Stored(next, kept)
+        known = true
+        save(EqualizerPreampRoutes.encode(next, kept))
     }
 }
