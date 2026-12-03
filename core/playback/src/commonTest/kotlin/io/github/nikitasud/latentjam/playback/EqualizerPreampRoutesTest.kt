@@ -112,6 +112,40 @@ internal class EqualizerPreampRoutesTest {
     }
 
     @Test
+    fun theLevelAnOutputWouldPlayAtIsTheOneItThenEntersAt() {
+        var stored: String? = null
+        val table = PreampRouteTable(load = { stored }, save = { stored = it })
+        table.set(EqualizerPreampRoutes.DEFAULT_KEY, -2400)
+        table.set("bluetooth:car", -600)
+        val before = stored
+        // Asked about before it is entered (a hold for an output that just connected): the level set before any
+        // output could be named is the one this output will take, not 0 dB.
+        assertEquals(-2400, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:airpods"))
+        assertEquals(-2400, table.levelFor(EqualizerOutputKind.OTHER, "other:dock"))
+        assertEquals(0, table.levelFor(EqualizerOutputKind.SPEAKER, "speaker"), "never the speaker")
+        assertEquals(-600, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:car"), "nor an output with a level of its own")
+        assertEquals(-2400, table.levelFor(null, EqualizerPreampRoutes.DEFAULT_KEY))
+        assertEquals(before, stored, "asking records nothing")
+        assertTrue(table.snapshot.containsKey(EqualizerPreampRoutes.DEFAULT_KEY), "and the level still waits for its output")
+        for ((kind, key) in listOf(
+            EqualizerOutputKind.SPEAKER to "speaker",
+            EqualizerOutputKind.BLUETOOTH to "bluetooth:car",
+            EqualizerOutputKind.BLUETOOTH to "bluetooth:airpods",
+            EqualizerOutputKind.BLUETOOTH to "bluetooth:kitchen speaker",
+        )) {
+            val asked = table.levelFor(kind, key)
+            assertEquals(asked, table.enter(kind, key), key)
+        }
+        // A new DAC takes the lower of what it inherits and what waited for the first output.
+        var mixed: String? = null
+        val both = PreampRouteTable(load = { mixed }, save = { mixed = it })
+        both.set("wired", -1800)
+        both.set(EqualizerPreampRoutes.DEFAULT_KEY, -900)
+        assertEquals(-1800, both.levelFor(EqualizerOutputKind.USB, "usb:new"))
+        assertEquals(-1800, both.enter(EqualizerOutputKind.USB, "usb:new"))
+    }
+
+    @Test
     fun evictionDropsTheLeastRecentlyUsedRouteAndRejectsCorruptLines() {
         var routes: Map<String, Int> = emptyMap()
         val cap = EqualizerPreampRoutes.MAX_STORED_ROUTES

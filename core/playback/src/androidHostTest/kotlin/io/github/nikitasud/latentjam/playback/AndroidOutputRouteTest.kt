@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.playback
 import android.media.AudioDeviceInfo
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.OutputDevice
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.chooseRoute
+import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.routeOf
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.Companion.switchRoute
 import io.github.nikitasud.latentjam.playback.AndroidEqualizerController.DetectedRoute
 import kotlin.test.Test
@@ -30,6 +31,27 @@ internal class AndroidOutputRouteTest {
         val bluetooth = DetectedRoute(EqualizerOutputKind.BLUETOOTH, "WH-1000XM5")
         assertEquals(bluetooth, before13(listOf(speaker, buds), bluetooth = "My renamed buds"), "the device's name, as on 13+")
         assertEquals(bluetooth, chooseRoute(buds, null, false, null, null))
+    }
+
+    @Test
+    fun anOutputTheMusicMayMoveToIsKeyedAsItIsOnceTheMusicIsThere() {
+        fun key(route: DetectedRoute) = EqualizerPreampRoutes.keyFor(route.kind, route.name)
+        // Before Android 13 a headset without a product name goes by the media router's name for it. The hold for
+        // an output that just connected must look its level up under that same key, not under a bare "bluetooth".
+        for (nameless in listOf(null, "", "  ")) {
+            val headset = OutputDevice(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, nameless)
+            val inUse = before13(listOf(speaker, headset), bluetooth = " Car kit ")
+            assertEquals("bluetooth:car kit", key(inUse))
+            assertEquals(inUse, routeOf(headset, "Poco X3 Pro", " Car kit "), "the candidate is the route detection finds")
+        }
+        // A product name of its own wins in both, and no other kind ever takes the router's name.
+        assertEquals(before13(listOf(speaker, buds), bluetooth = "Renamed"), routeOf(buds, "Poco X3 Pro", "Renamed"))
+        assertEquals(DetectedRoute(EqualizerOutputKind.WIRED, null), routeOf(jack, "Poco X3 Pro", "Car kit"))
+        assertEquals(before13(listOf(speaker, dac)), routeOf(dac, "Poco X3 Pro", "Car kit"))
+        // Android 13+: the system's own answer names a nameless headset "bluetooth", and so does the candidate.
+        val bare = OutputDevice(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, null)
+        assertEquals(chooseRoute(bare, null, false, null, "Poco X3 Pro"), routeOf(bare, "Poco X3 Pro", null))
+        assertEquals("bluetooth", key(routeOf(bare, "Poco X3 Pro", null)))
     }
 
     @Test

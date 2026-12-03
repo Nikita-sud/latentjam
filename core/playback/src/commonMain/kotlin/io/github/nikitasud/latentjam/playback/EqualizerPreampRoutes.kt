@@ -380,11 +380,23 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
     /** All stored levels, most recently used last. An immutable snapshot: safe to read from any thread. */
     val snapshot: Map<String, Int> get() = stored.levels
 
-    /** The level [key] would play at, without recording anything. Safe to read from any thread. */
+    /** The level [key] would play at: what [enter] would give it, without recording anything. Safe to read from any thread. */
     fun levelFor(kind: EqualizerOutputKind?, key: String): Int {
         val current = stored
-        return EqualizerPreampRoutes.resolve(current.levels, kind, key, current.inherited).first
+        val resolved = EqualizerPreampRoutes.resolve(current.levels, kind, key, current.inherited).first
+        return pendingDefault(current.levels, kind, key)?.let { minOf(resolved, it) } ?: resolved
     }
+
+    /**
+     * An attenuation set before the platform could name any route ("default"), when [key] is the output it moves to:
+     * the first real non-speaker output without a level of its own. Null otherwise.
+     */
+    private fun pendingDefault(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Int? =
+        if (key != EqualizerPreampRoutes.DEFAULT_KEY && routes[key] == null && kind != EqualizerOutputKind.SPEAKER) {
+            routes[EqualizerPreampRoutes.DEFAULT_KEY]?.let(EqualizerPreampRoutes::sanitize)?.takeIf { it < 0 }
+        } else {
+            null
+        }
 
     /** Whether [key]'s stored level was inherited rather than set by hand. */
     fun isInherited(key: String): Boolean = key in stored.inherited
@@ -395,11 +407,7 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
         val routes = current.levels
         // An attenuation set before the platform could name any route ("default") moves to the first real non-speaker
         // output once, instead of snapping back to 0 dB when the audio session activates on Play.
-        val pendingDefault = if (key != EqualizerPreampRoutes.DEFAULT_KEY && routes[key] == null && kind != EqualizerOutputKind.SPEAKER) {
-            routes[EqualizerPreampRoutes.DEFAULT_KEY]?.let(EqualizerPreampRoutes::sanitize)?.takeIf { it < 0 }
-        } else {
-            null
-        }
+        val pendingDefault = pendingDefault(routes, kind, key)
         val (resolved, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key, current.inherited)
         if (pendingDefault != null) {
             // The listener set this level by hand, for whatever output would come first: it is this output's own.

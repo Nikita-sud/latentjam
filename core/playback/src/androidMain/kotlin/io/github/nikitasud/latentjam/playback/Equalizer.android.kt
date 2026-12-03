@@ -418,6 +418,19 @@ internal class AndroidEqualizerController internal constructor(
         }
 
         /**
+         * [device] as the output its level is kept under: the one place a listed device gets the kind and name of
+         * its key, for the output in use ([chooseRoute]) and for one the music may move to ([SystemOutputs.connected])
+         * alike. A Bluetooth device without a product name of its own goes by [bluetoothRouteName], the media
+         * router's name for its Bluetooth route, where the router is what says that media plays there (before
+         * Android 13); null where the system names the output itself.
+         */
+        internal fun routeOf(device: OutputDevice, model: String?, bluetoothRouteName: String?): DetectedRoute {
+            val route = describe(device, model)
+            if (route.kind != EqualizerOutputKind.BLUETOOTH || route.name != null) return route
+            return DetectedRoute(EqualizerOutputKind.BLUETOOTH, bluetoothRouteName?.trim()?.takeIf { it.isNotEmpty() })
+        }
+
+        /**
          * The output media plays through, from what the system offers. [mediaDevice] is Android 13+'s own answer
          * (null before 13, or when it fails). Otherwise the device list decides, in the system's own media order:
          * Bluetooth when the media route is Bluetooth ([bluetoothRouteName], the router's name for it), then the
@@ -444,8 +457,8 @@ internal class AndroidEqualizerController internal constructor(
             if (bluetoothRouteSelected) {
                 val listed = outputs?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
                     ?: outputs?.firstOrNull { it.type in BLUETOOTH_TYPES }
-                listed?.let { device -> describe(device, model).takeIf { it.name != null }?.let { return it } }
-                return DetectedRoute(EqualizerOutputKind.BLUETOOTH, bluetoothRouteName?.trim()?.takeIf { it.isNotEmpty() })
+                // No device listed: the route alone says a headset plays, and names it.
+                return routeOf(listed ?: OutputDevice(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, null), model, bluetoothRouteName)
             }
             if (outputs == null) return DetectedRoute(null, null)
             if (speakerRouteSelected) return DetectedRoute(EqualizerOutputKind.SPEAKER, null)
@@ -570,10 +583,25 @@ internal class AndroidEqualizerController internal constructor(
 
         fun detect(): DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)
 
-        /** Every output media could play through now. */
-        fun connected(): List<DetectedRoute> =
-            runCatching { audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
-                .filter { it.carriesMedia() }.map { describe(it.asOutput(), Build.MODEL) }
+        /** Every output media could play through now, each named as [detect] names it once the music is there. */
+        fun connected(): List<DetectedRoute> {
+            val bluetoothName = bluetoothRouteName()
+            return runCatching { audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+                .filter { it.carriesMedia() }.map { routeOf(it.asOutput(), Build.MODEL, bluetoothName) }
+        }
+
+        /**
+         * The media router's name for its Bluetooth route, selected or not, where [detect] goes by it: before
+         * Android 13. There the route exists as soon as a headset is connected, and carries the headset's name.
+         */
+        private fun bluetoothRouteName(): String? {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return null
+            val router = mediaRouter ?: return null
+            return runCatching {
+                (0 until router.routeCount).map(router::getRouteAt)
+                    .firstOrNull { it.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH }?.name?.toString()
+            }.getOrNull()
+        }
 
         private fun AudioDeviceInfo.carriesMedia(): Boolean = isSink &&
             (type in WIRED_MEDIA_ORDER || type in BLUETOOTH_TYPES || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
@@ -593,10 +621,11 @@ internal class AndroidEqualizerController internal constructor(
                             }
                             // Only a wired output: a Bluetooth watch or a remote submix joining says nothing about them.
                             addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
+                            val bluetoothName = bluetoothRouteName()
                             onAdded(
                                 addedDevices.orEmpty()
                                     .filter { it.isSink && (it.type in WIRED_MEDIA_ORDER || it.type in BLUETOOTH_TYPES) }
-                                    .map { describe(it.asOutput(), Build.MODEL) },
+                                    .map { routeOf(it.asOutput(), Build.MODEL, bluetoothName) },
                             )
                         }
                         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = onChange()
