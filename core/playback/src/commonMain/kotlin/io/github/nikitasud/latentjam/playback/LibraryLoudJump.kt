@@ -18,8 +18,9 @@ internal const val LIBRARY_LOUD_JUMP_MILLIBELS: Int = -600
  * level. [outputLevelMillibels] is the level saved for the output in use now, [outputKey] that output's key.
  *
  * It is no jump only for whoever already hears Apple's player on this very output: [libraryHeardLast] says the last
- * sound the listener heard from the app came from Apple's player (a start that was confirmed, not one only asked
- * for), [heardOnOutputKey] names the output it sounded on. After the app's own engine, after nothing at all, on
+ * sound the listener heard from the app came from Apple's player, or that they pressed Play on a song of it (a
+ * start the app made by itself counts once confirmed, not when only asked for); [heardOnOutputKey] names the output
+ * that was on. After the app's own engine, after nothing at all, on
  * another output than the one Apple's player was heard on, or when either output is not known, it is one.
  */
 internal fun libraryLoudJump(

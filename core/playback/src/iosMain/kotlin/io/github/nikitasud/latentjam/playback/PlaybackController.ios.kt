@@ -644,8 +644,10 @@ internal class IosPlaybackController(
 
     /**
      * The backend the listener heard last, or null before anything played. Not [activeBackend], which is also set
-     * for a load that then fails and for a row that is only cued. Apple's player counts once it says it plays
-     * ([wireMediaPlayer]), not when it is asked to: a song it cannot fetch never sounds.
+     * for a load that then fails and for a row that is only cued. A start the app makes by itself counts for Apple's
+     * player once it says it plays ([wireMediaPlayer]), not when it is asked to: a song it cannot fetch never sounds.
+     * A Play of the row in place counts at once ([playActiveBackend]): it is the listener's word, or the return of
+     * what they were hearing.
      */
     private var lastSoundingBackend: PlaybackBackend? = null
 
@@ -1759,15 +1761,13 @@ internal class IosPlaybackController(
         // played on this same output, the next one is no louder. On another output it is: the speaker had Apple's
         // player at full level, the sensitive pair plugged in since never did.
         audioEngine.refreshOutputRoute()
-        val output = audioEngine.state.value
-        val guardLoudJump = libraryLoudJump(
-            outputLevelMillibels = output.preampMillibels,
-            outputKey = output.outputRouteKey,
-            libraryHeardLast = lastSoundingBackend == PlaybackBackend.MEDIA_LIBRARY,
-            heardOnOutputKey = lastSoundingOutputKey,
-        )
-        val safeAutoPlay = autoPlay && !guardLoudJump
-        if (safeAutoPlay && !activateAudioSession()) return RowLoad.NO_OUTPUT
+        var safeAutoPlay = autoPlay && !libraryLoudJumpNow()
+        if (safeAutoPlay) {
+            if (!activateAudioSession()) return RowLoad.NO_OUTPUT
+            // Activating the session is when the system settles the output: asked again about the one it gave. A row
+            // that is a jump after all is cued paused below, where the session is given back.
+            if (libraryLoudJumpNow()) safeAutoPlay = false
+        }
 
         ++playbackItemGeneration
         audioEngine.stop()
@@ -2231,6 +2231,7 @@ internal class IosPlaybackController(
             // for a device that went away, so that [recoverFileOutput] still sees what was lost.
             mainScope.launch {
                 if (activeBackend == PlaybackBackend.FILE && playing) playingRoute = currentOutputPorts()
+                followLibraryOutput()
             }
             return
         }
@@ -2383,9 +2384,36 @@ internal class IosPlaybackController(
         if (!holding) {
             if (started && fading) fadeInAfterStart() else resetTransportFade()
         }
-        // Apple's player was only asked: its Playing state says when it sounds (wireMediaPlayer).
-        if (started && activeBackend == PlaybackBackend.FILE) noteSounding(PlaybackBackend.FILE)
+        // A Play of the row in place is the listener's word for this output, or the return of what they were hearing.
+        // For Apple's player too, although only its Playing state says when it sounds (wireMediaPlayer): a row cued
+        // paused for its full level is one the listener has now chosen to hear, and the rows after it follow.
+        if (started) {
+            if (activeBackend == PlaybackBackend.MEDIA_LIBRARY) audioEngine.refreshOutputRoute()
+            noteSounding(activeBackend)
+        }
         return started
+    }
+
+    /** [libraryLoudJump] for a Music-library song starting now, on the output the equalizer knows to be in use. */
+    private fun libraryLoudJumpNow(): Boolean {
+        val output = audioEngine.state.value
+        return libraryLoudJump(
+            outputLevelMillibels = output.preampMillibels,
+            outputKey = output.outputRouteKey,
+            libraryHeardLast = lastSoundingBackend == PlaybackBackend.MEDIA_LIBRARY,
+            heardOnOutputKey = lastSoundingOutputKey,
+        )
+    }
+
+    /**
+     * Apple's player keeps sounding through an output change, at full level as before: from then on the new output
+     * is the one it was heard on, so the next song of it is no jump there. (Whether the song should stop when a
+     * quiet output joins is not decided here.)
+     */
+    private fun followLibraryOutput() {
+        if (activeBackend == PlaybackBackend.MEDIA_LIBRARY && playing && mediaItemStarted) {
+            noteSounding(PlaybackBackend.MEDIA_LIBRARY)
+        }
     }
 
     /** [backend] is what the listener hears now, on the output the equalizer knows to be in use. */
@@ -2536,6 +2564,7 @@ internal class IosPlaybackController(
                     while (isActive) {
                         // No notice is trusted to arrive: an output that changed without one is found here.
                         audioEngine.refreshOutputRoute()
+                        followLibraryOutput()
                         reconcilePlayingState()
                         pushState()
                         delay(TICKER_INTERVAL_MS)
