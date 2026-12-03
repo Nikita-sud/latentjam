@@ -15,7 +15,6 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.audio.BaseAudioProcessor
-import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
@@ -91,6 +90,8 @@ internal class EqualizerAudioProcessor(
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
+        // Whatever this stage had put out and the output had not taken is dropped by a flush.
+        meter?.onStageFlushed()
         if (restart.getAndSet(false)) fadePending = true
         onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
@@ -120,6 +121,7 @@ internal class EqualizerAudioProcessor(
         }
         equalizer?.close(); equalizer = null; fadePending = false; ended = false
         meter?.forgetProcessed()
+        meter?.onStageFlushed()
     }
 
     /**
@@ -136,16 +138,20 @@ internal class EqualizerAudioProcessor(
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val dsp = checkNotNull(equalizer)
+        val frames = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
+        // Before the level is read: a level lowered after this is one the block may not have, and whoever lowered
+        // it then finds the block counted among the audio rendered before.
+        meter?.onStageBlock(framesToUs(dsp.pendingFrames + frames))
         val settings = readSettings()
         val stoppedRaise = takeStoppedRaiseLevel()
         if (stoppedRaise != null) dsp.seedPendingRaise(stoppedRaise, settings) else dsp.update(settings)
         // What the block will carry, said before it is rendered: a level lowered while it renders must still find
         // it. Two blocks' worth, for the one that may start before that lower level is published.
-        val frames = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
         meter?.expectProcessed(EqualizerMeter.millibelsAtLeast(dsp.levelAhead(2 * frames)))
         val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val output = replaceOutputBuffer(if (isFloat) inputBuffer.remaining() * 2 else inputBuffer.remaining())
-        if (isFloat) dsp.processPcm16ToFloat(inputBuffer, output) else dsp.processPcm16(inputBuffer, output)
+        val rendered = if (isFloat) dsp.processPcm16ToFloat(inputBuffer, output) else dsp.processPcm16(inputBuffer, output)
+        meter?.onStageOutput(framesToUs(rendered))
         recordProcessed(dsp)
         fadePending = false
         ended = false
@@ -164,7 +170,8 @@ internal class EqualizerAudioProcessor(
         val prefix = ByteArray(previous.remaining()).also { previous.get(it) }
         val output = replaceOutputBuffer(prefix.size + pending * inputAudioFormat.channelCount * sampleBytes)
         output.put(prefix)
-        if (isFloat) dsp.drainFloat(output) else dsp.drainPcm16(output)
+        val drained = if (isFloat) dsp.drainFloat(output) else dsp.drainPcm16(output)
+        meter?.onStageOutput(framesToUs(drained))
         recordProcessed(dsp)
         output.flip()
         meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain())
@@ -179,6 +186,9 @@ internal class EqualizerAudioProcessor(
         val meter = meter ?: return
         dsp.takePeakLevel()?.let { meter.recordProcessed(EqualizerMeter.millibelsAtLeast(it)) }
     }
+
+    /** The time [frames] take at the stream's rate, which is the output's: nothing after this stage changes it. */
+    private fun framesToUs(frames: Int): Long = frames * 1_000_000L / inputAudioFormat.sampleRate
 }
 
 /**
@@ -438,7 +448,7 @@ internal class PcmOnlyAudioSink(
     private val restart: AtomicBoolean = AtomicBoolean(false),
     internal val streams: PcmStreams? = null,
     private val crossfade: CrossfadeSettings = AndroidCrossfade.settings,
-    /** Told the AudioTrack's buffer size, which sizes the volume guard after an output change. */
+    /** Told the AudioTrack's buffer size and each time it is emptied: what a volume guard for buffered audio goes by. */
     private val meter: EqualizerMeter? = null,
     private val currentRouteKey: () -> String? = { null },
     private val onSinkActivity: () -> Unit = {},
@@ -450,22 +460,12 @@ internal class PcmOnlyAudioSink(
     private val onSinkWrite: () -> Unit = {},
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
-    private var frameBytes = 0
-    private var sampleRate = 0
-    private var offeredTimeUs = C.TIME_UNSET
 
     /** Playback thread only: the output was told to play and not since to pause, as DefaultAudioSink keeps it. */
     private var playRequested = false
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         onSinkActivity()
-        // A format whose frames cannot be sized gives no end of buffer; the guard then goes by played time alone.
-        frameBytes = if (inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW && inputFormat.channelCount > 0) {
-            runCatching { Util.getPcmFrameSize(inputFormat.pcmEncoding, inputFormat.channelCount) }.getOrDefault(0)
-        } else {
-            0
-        }
-        sampleRate = inputFormat.sampleRate
         try {
             super.configure(inputFormat, specifiedBufferSize, outputChannels)
         } catch (failure: AudioSink.ConfigurationException) {
@@ -514,12 +514,8 @@ internal class PcmOnlyAudioSink(
         restart.set(true)
         streams?.let { it.repositions++ }
         super.flush()
-        offeredTimeUs = C.TIME_UNSET
         meter?.onOutputFlushed()
     }
-
-    override fun getCurrentPositionUs(sourceEnded: Boolean): Long =
-        super.getCurrentPositionUs(sourceEnded).also { if (it != AudioSink.CURRENT_POSITION_NOT_SET) meter?.outputPlayedUs = it }
 
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         this.outputStreamOffsetUs = outputStreamOffsetUs
@@ -530,12 +526,6 @@ internal class PcmOnlyAudioSink(
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
         if (playRequested) onSinkWrite()
-        // The same buffer is offered again until all of it is taken, each time with less left: its end is where it
-        // ended when first offered.
-        if (presentationTimeUs != offeredTimeUs && frameBytes > 0 && sampleRate > 0) {
-            offeredTimeUs = presentationTimeUs
-            meter?.outputOfferedUs = presentationTimeUs + buffer.remaining().toLong() / frameBytes * 1_000_000L / sampleRate
-        }
         return try {
             super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { accepted ->
                 meter?.outputBufferUs = audioTrackBufferSizeUs

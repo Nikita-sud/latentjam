@@ -20,23 +20,51 @@ internal class EqualizerMeter {
     @Volatile var outputBufferUs: Long = Long.MIN_VALUE + 1
 
     /**
-     * Where the output stands, in the sink's own time (the presentation times the renderer hands it; they run on
-     * across automatic track changes and start over at a reposition). [outputOfferedUs]: the end of the newest
-     * buffer offered to the output. [outputPlayedUs]: what has left the device, as the sink last told the renderer.
-     * Audio offered before a level drop has played out once the second passes what the first was at the drop.
-     * [NO_OUTPUT_TIME] before either is known. Written by the playback thread only.
+     * How much audio the last stage before the output has handed on, counted in the output's own frames and given as
+     * their time: neither a playback speed nor the opening an overlap skips moves it, and no clock is in it. It runs
+     * on for as long as the meter lives; only differences mean anything.
+     *
+     * [stageTakenUs]: where the block the stage took last ends, at the latest. Audio rendered before a level was
+     * lowered lies before the value read after the lowering. [stageWrittenUs]: where the audio the output has taken
+     * whole ends, at the least: the stage is given a block only once the output has all of the one before. The
+     * output's buffer is first in, first out, so audio lying a whole buffer before the second has left it.
+     * Written by the playback thread only.
      */
-    @Volatile var outputOfferedUs: Long = NO_OUTPUT_TIME
-    @Volatile var outputPlayedUs: Long = NO_OUTPUT_TIME
+    @Volatile var stageTakenUs: Long = 0L
+        private set
+    @Volatile var stageWrittenUs: Long = 0L
+        private set
+
+    /** Playback thread only: what the stage put out and the output is not yet known to have taken. */
+    private var stageUnconfirmedUs = 0L
+
+    /**
+     * Playback thread, as the stage takes a block and before it reads the level to render it at: what it put out
+     * before is in the output, and this block puts out [atMostUs] at the most (now, or when the stream ends).
+     */
+    fun onStageBlock(atMostUs: Long) {
+        val written = stageWrittenUs + stageUnconfirmedUs
+        stageUnconfirmedUs = 0L
+        stageWrittenUs = written
+        stageTakenUs = written + atMostUs
+    }
+
+    /** Playback thread: the stage put out [us] of audio for the output to take. */
+    fun onStageOutput(us: Long) {
+        stageUnconfirmedUs += us
+    }
+
+    /** Playback thread: what the stage had put out and the output had not taken may have been dropped. */
+    fun onStageFlushed() {
+        stageUnconfirmedUs = 0L
+    }
 
     /** How often the output was emptied by a reposition (a seek, a new queue, a stop). */
     @Volatile var outputFlushes: Int = 0
         private set
 
-    /** Playback thread: the output dropped everything it held; its times start over. */
+    /** Playback thread: the output dropped everything it held. */
     fun onOutputFlushed() {
-        outputOfferedUs = NO_OUTPUT_TIME
-        outputPlayedUs = NO_OUTPUT_TIME
         outputFlushes++
     }
 
@@ -132,7 +160,6 @@ internal class EqualizerMeter {
             else -> ceil(2000.0 * log10(gain) - 1e-6).toInt()
                 .coerceIn(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS)
         }
-        const val NO_OUTPUT_TIME = Long.MIN_VALUE
         private const val BUCKET_MS = 100L
         /** Two and a half seconds of buckets: more than the window, so it never wraps onto itself. */
         private const val BUCKET_SLOTS = 25

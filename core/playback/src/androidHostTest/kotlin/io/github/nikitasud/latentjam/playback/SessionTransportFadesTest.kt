@@ -281,33 +281,40 @@ internal class SessionTransportFadesTest {
         assertEquals(AndroidEqualizerController.levelRatio(0, -1800), rig.exo.volume, 1e-6f)
     }
 
+    /** The last stage takes [count] blocks of a tenth of a second and puts each out whole, as while music plays. */
+    private fun EqualizerMeter.takeTenths(count: Int) = repeat(count) {
+        onStageBlock(100_000L)
+        onStageOutput(100_000L)
+    }
+
     @Test
-    fun whereTheOutputReportsItsPositionTheGuardWaitsForTheOldAudioToPlayOut() = runTest {
+    fun whereTheOutputReportsTheGuardWaitsForAWholeBufferOfNewAudio() = runTest {
         val output = EqualizerMeter()
         val rig = Rig(this, output)
         rig.exo.startClock { currentTime }
         val ratio = AndroidEqualizerController.levelRatio(0, -1800)
-        // Five seconds of audio were offered to the output; it has played 4.8 of them, and then the new device
-        // opening stalls it. The playhead Media3 reports keeps moving all the same.
-        output.outputOfferedUs = 5_000_000L
-        output.outputPlayedUs = 4_800_000L
+        output.outputBufferUs = 250_000L
+        // Music has been playing; then the drop, and the new device opening stalls the output: it takes nothing
+        // more. The playhead Media3 reports keeps moving all the same.
+        output.takeTenths(50)
         rig.fades.guardLevelDrop(0, -1800)
         advanceTimeBy(ROUTE_GUARD_PLAYED_MS + 1_000L)
         runCurrent()
-        assertEquals(ratio, rig.exo.volume, 1e-6f, "played time alone does not end it: the old audio has not left the device")
-        output.outputPlayedUs = 5_020_000L
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "played time alone does not end it: the old audio is still in the buffer")
+        // The output takes audio again. A block counts once the next one is asked for, so five blocks are 0.4 s the
+        // output is known to have: short of its quarter-second buffer and the quarter second on top.
+        output.takeTenths(5)
         advanceTimeBy(100L)
         runCurrent()
-        assertEquals(ratio, rig.exo.volume, 1e-6f, "nor the last of it: the level was still falling there")
-        output.outputPlayedUs = 5_060_000L
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "not a whole buffer of new audio yet")
+        output.takeTenths(1)
         advanceTimeBy(50L + ROUTE_GUARD_RISE_MS + 50L)
         runCurrent()
-        assertEquals(1f, rig.exo.volume, "played out: the guard rises")
+        assertEquals(1f, rig.exo.volume, "the buffer holds only audio rendered after the drop: the guard rises")
 
-        // Played out long before the least time is over: the least time still holds.
-        output.outputOfferedUs = 9_000_000L
+        // New audio taken long before the least time is over: the least time still holds.
         rig.fades.guardLevelDrop(0, -1800)
-        output.outputPlayedUs = 9_500_000L
+        output.takeTenths(20)
         advanceTimeBy(ROUTE_GUARD_PLAYED_MS - 100L)
         runCurrent()
         assertEquals(ratio, rig.exo.volume, 1e-6f)
@@ -315,10 +322,34 @@ internal class SessionTransportFadesTest {
         runCurrent()
         assertEquals(1f, rig.exo.volume)
 
-        // A position that never arrives does not hold the music down for good.
-        output.outputOfferedUs = 20_000_000L
+        // A larger buffer needs more new audio; one that never said its size counts as Media3's largest.
+        val unknown = EqualizerMeter()
+        val other = Rig(this, unknown)
+        other.exo.startClock { currentTime }
+        unknown.takeTenths(50)
+        other.fades.guardLevelDrop(0, -1800)
+        unknown.takeTenths(10)
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + 500L)
+        runCurrent()
+        assertEquals(ratio, other.exo.volume, 1e-6f, "0.9 s of new audio is less than 0.75 s and a quarter")
+        unknown.takeTenths(1)
+        advanceTimeBy(50L + ROUTE_GUARD_RISE_MS + 50L)
+        runCurrent()
+        assertEquals(1f, other.exo.volume)
+
+        // What the stage put out before a flush may never have reached the output: it is not counted.
         rig.fades.guardLevelDrop(0, -1800)
-        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + ROUTE_GUARD_OVERTIME_MS - 100L)
+        repeat(20) {
+            output.onStageBlock(100_000L)
+            output.onStageOutput(100_000L)
+            output.onStageFlushed()
+        }
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + 1_000L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "nothing is known to have been taken")
+
+        // Audio that never comes does not hold the music down for good.
+        advanceTimeBy(ROUTE_GUARD_OVERTIME_MS - 1_000L - 100L)
         runCurrent()
         assertEquals(ratio, rig.exo.volume, 1e-6f)
         advanceTimeBy(100L + ROUTE_GUARD_RISE_MS + 50L)
@@ -330,8 +361,7 @@ internal class SessionTransportFadesTest {
     fun aSeekEndsTheGuardOnlyOnceTheOutputWasEmptied() = runTest {
         val output = EqualizerMeter()
         val rig = Rig(this, output)
-        output.outputOfferedUs = 5_000_000L
-        output.outputPlayedUs = 4_800_000L
+        output.takeTenths(50)
         val here = Player.PositionInfo(null, 0, null, null, 0, 5_000L, 5_000L, C.INDEX_UNSET, C.INDEX_UNSET)
         val there = Player.PositionInfo(null, 0, null, null, 0, 9_000L, 9_000L, C.INDEX_UNSET, C.INDEX_UNSET)
         rig.fades.guardLevelDrop(0, -1800)
@@ -346,13 +376,17 @@ internal class SessionTransportFadesTest {
         assertEquals(1f, rig.exo.volume, "emptied: nothing old is left to guard")
 
         // A seek after which the output is never emptied leaves the guard to its own course.
-        output.outputOfferedUs = 5_000_000L
-        output.outputPlayedUs = 4_800_000L
         rig.fades.guardLevelDrop(0, -1800)
         rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, there, Player.DISCONTINUITY_REASON_SEEK) }
         advanceTimeBy(10_000L)
         runCurrent()
         assertTrue(rig.exo.volume < 1f, "the playhead stands still and nothing was flushed: still guarded")
+        // An emptied output ends a guard by itself too, seek or not: its count says so whoever asked for it.
+        output.onOutputFlushed()
+        rig.exo.startClock { currentTime }
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + ROUTE_GUARD_RISE_MS + 100L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume)
     }
 
     @Test

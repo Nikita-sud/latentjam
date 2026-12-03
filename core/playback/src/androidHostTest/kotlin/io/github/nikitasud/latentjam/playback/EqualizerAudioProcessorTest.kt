@@ -162,52 +162,55 @@ internal class EqualizerAudioProcessorTest {
         }
     }
 
-    @Test fun theOutputTellsTheGuardWhatItWasOfferedWhatItPlayedAndWhenItWasEmptied() {
-        var position = AudioSink.CURRENT_POSITION_NOT_SET
+    @Test fun theStageCountsTheAudioTheOutputHasTakenAndTheSinkEachTimeItIsEmptied() {
+        val meter = EqualizerMeter()
+        var preamp = 0
+        val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        assertEquals(0L, meter.stageTakenUs)
+        assertEquals(0L, meter.stageWrittenUs)
+        // A tenth of a second, both channels. The limiter keeps the last 5 ms back until more comes.
+        val tenth = List(4800 * 2) { 1000 }
+        processor.queueInput(buffer(tenth))
+        assertEquals(100_000L, meter.stageTakenUs, "everything rendered so far lies before this")
+        assertEquals(0L, meter.stageWrittenUs, "put out, but the output is not known to have it")
+        read(processor.output)
+        // Asked for the next block, so the output has all of the one before: 95 ms came out of it.
+        processor.queueInput(buffer(tenth))
+        assertEquals(95_000L, meter.stageWrittenUs)
+        assertEquals(95_000L + 5_000L + 100_000L, meter.stageTakenUs, "what was held back and the new block, at the most")
+        // The end of the stream pushes the held 5 ms out; the next track's first block finds all of it taken.
+        processor.queueEndOfStream()
+        assertEquals(95_000L, meter.stageWrittenUs, "nothing is confirmed by an end")
+        read(processor.output)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(tenth))
+        assertEquals(95_000L, meter.stageWrittenUs, "what was put out before a flush may have been dropped with it")
+        read(processor.output)
+        processor.queueInput(buffer(tenth))
+        assertEquals(190_000L, meter.stageWrittenUs, "the continued stream's first block: the limiter holds 5 ms back again")
+        // A level lowered now: the block being rendered is counted before its level is read.
+        val taken = meter.stageTakenUs
+        preamp = -1800
+        assertTrue(meter.stageWrittenUs < taken, "the audio rendered before lies before what was taken")
+        read(processor.output)
+        processor.queueInput(buffer(tenth))
+        assertEquals(290_000L, meter.stageWrittenUs)
+
         val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
-            when (method.name) {
-                "handleBuffer" -> false
-                "getCurrentPositionUs" -> position
-                else -> when (method.returnType) {
-                    java.lang.Boolean.TYPE -> false
-                    java.lang.Integer.TYPE -> 0
-                    java.lang.Long.TYPE -> 0L
-                    java.lang.Float.TYPE -> 0f
-                    else -> null
-                }
+            when (method.returnType) {
+                java.lang.Boolean.TYPE -> false
+                java.lang.Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                java.lang.Float.TYPE -> 0f
+                else -> null
             }
         } as AudioSink
-        val meter = EqualizerMeter()
         val sink = PcmOnlyAudioSink(inner, meter = meter)
-        val stereo = Format.Builder()
-            .setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48000).setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_16BIT)
-            .build()
-        sink.configure(stereo, 0, null)
-        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputOfferedUs)
-        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputPlayedUs)
-
-        // A tenth of a second of audio at 1.0 s: it ends at 1.1 s.
-        val tenth = ByteBuffer.allocateDirect(4800 * 4).order(ByteOrder.nativeOrder())
-        sink.handleBuffer(tenth, 1_000_000L, 1)
-        assertEquals(1_100_000L, meter.outputOfferedUs)
-        // The output took only part of it; the rest is offered again and still ends where it did.
-        tenth.position(4800 * 2)
-        sink.handleBuffer(tenth, 1_000_000L, 1)
-        assertEquals(1_100_000L, meter.outputOfferedUs)
-
-        sink.getCurrentPositionUs(false)
-        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputPlayedUs, "no position yet is not a position")
-        position = 1_040_000L
-        assertEquals(1_040_000L, sink.getCurrentPositionUs(false))
-        assertEquals(1_040_000L, meter.outputPlayedUs)
-
+        assertEquals(0, meter.outputFlushes)
         sink.flush()
-        assertEquals(1, meter.outputFlushes)
-        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputOfferedUs, "emptied: the times start over")
-        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputPlayedUs)
-        tenth.position(0)
-        sink.handleBuffer(tenth, 1_000_000L, 1)
-        assertEquals(1_100_000L, meter.outputOfferedUs, "the same time after a reposition is new audio")
+        assertEquals(1, meter.outputFlushes, "emptied: nothing rendered before is left in it")
     }
 
     @Test fun theSinkAsksForALookAtTheRouteOnlyWhileItPlays() {
