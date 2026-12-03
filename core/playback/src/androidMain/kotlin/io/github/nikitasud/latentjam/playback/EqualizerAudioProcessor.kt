@@ -427,13 +427,20 @@ internal class PcmOnlyAudioSink(
     private val meter: EqualizerMeter? = null,
     private val currentRouteKey: () -> String? = { null },
     private val onSinkActivity: () -> Unit = {},
-    /** For every buffer the output is offered. Cheap: it only asks for a look at the route now and then. */
+    /**
+     * For every buffer the output is offered while it plays. Cheap: it only asks for a look at the route now and
+     * then. Not while paused, when Media3 still offers the waiting buffer about once a second: nothing sounds then,
+     * and [play] looks at the route itself before anything does.
+     */
     private val onSinkWrite: () -> Unit = {},
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
     private var frameBytes = 0
     private var sampleRate = 0
     private var offeredTimeUs = C.TIME_UNSET
+
+    /** Playback thread only: the output was told to play and not since to pause, as DefaultAudioSink keeps it. */
+    private var playRequested = false
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         onSinkActivity()
@@ -474,7 +481,18 @@ internal class PcmOnlyAudioSink(
 
     override fun play() {
         onSinkActivity()
+        playRequested = true
         super.play()
+    }
+
+    override fun pause() {
+        playRequested = false
+        super.pause()
+    }
+
+    override fun reset() {
+        playRequested = false
+        super.reset()
     }
 
     override fun flush() {
@@ -496,7 +514,7 @@ internal class PcmOnlyAudioSink(
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
-        onSinkWrite()
+        if (playRequested) onSinkWrite()
         // The same buffer is offered again until all of it is taken, each time with less left: its end is where it
         // ended when first offered.
         if (presentationTimeUs != offeredTimeUs && frameBytes > 0 && sampleRate > 0) {
