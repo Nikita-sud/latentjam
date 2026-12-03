@@ -195,16 +195,18 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                     modifier = Modifier.semantics { selected = choice.selected }
                         .clickable(enabled = choice.enabled && !dismissing, role = Role.RadioButton) {
                             // A device may disappear between the callback and this tap.
-                            val available = router?.outputChoices()?.any {
+                            val tapped = router?.outputChoices()?.firstOrNull {
                                 it.route === choice.route && it.enabled
-                            } == true
-                            if (!available) {
+                            }
+                            if (router == null || tapped == null) {
                                 failed = true
                                 refresh()
                             } else try {
                                 // Before the system is asked: the output level holds at the quietest connected
                                 // output until the new one is known, so the music never arrives there too loud.
-                                equalizer.outputChangeRequested()
+                                // Not for the output the router has selected now (as it says at this tap, not as
+                                // the row was drawn): picking it moves nothing, and the hold would only dip the music.
+                                if (!tapped.selected) equalizer.outputChangeRequested()
                                 router.selectRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, choice.route)
                                 failed = false
                                 refresh()
