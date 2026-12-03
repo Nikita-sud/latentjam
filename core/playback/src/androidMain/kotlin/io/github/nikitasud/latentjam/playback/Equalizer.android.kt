@@ -42,14 +42,15 @@ import kotlin.math.roundToInt
 
 /**
  * Audio already handed to Android was processed at [fromMillibels]; the output now wants [toMillibels]. The service
- * lowers the player volume by the difference until that audio has played out.
+ * lowers the player volume by the difference until that audio has played out. [byHand]: the listener lowered the
+ * level of the output in use, and nothing else did (no other output, no hold for one, no restored backup).
  */
-internal data class LevelDropEvent(val fromMillibels: Int, val toMillibels: Int)
+internal data class LevelDropEvent(val fromMillibels: Int, val toMillibels: Int, val byHand: Boolean = false)
 
 /**
  * Level drops on their way to the service. None is ever lost: one posted while another still waits is folded into
- * it (the loudest audio buffered, the quietest level wanted), and one posted while nobody listens waits for the next
- * listener. Posted from the main and the playback thread; taken on the main thread.
+ * it (the loudest audio buffered, the quietest level wanted, by hand only when both were), and one posted while nobody
+ * listens waits for the next listener. Posted from the main and the playback thread; taken on the main thread.
  */
 internal class LevelDropMailbox {
     private val pending = AtomicReference<LevelDropEvent?>(null)
@@ -63,6 +64,7 @@ internal class LevelDropMailbox {
             if (waiting == null || posted == null) posted ?: waiting else LevelDropEvent(
                 maxOf(waiting.fromMillibels, posted.fromMillibels),
                 minOf(waiting.toMillibels, posted.toMillibels),
+                waiting.byHand && posted.byHand,
             )
         }
         posts.update { it + 1 }
@@ -301,7 +303,7 @@ internal class AndroidEqualizerController internal constructor(
                     publish(updated)
                     // Playing or paused: what is buffered was processed at the louder level either way.
                     val level = rendered.preamp
-                    if (lowered && levelDrop(buffered, level)) levelDrops.post(LevelDropEvent(buffered, level))
+                    if (lowered && levelDrop(buffered, level)) levelDrops.post(LevelDropEvent(buffered, level, byHand = true))
                 }
             }
         }

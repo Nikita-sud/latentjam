@@ -1017,7 +1017,7 @@ public class PlaybackService : MediaLibraryService() {
         // processed louder, and the listener who pulls the level down must not wait out the buffer to hear it.
         serviceScope.launch {
             val drops = AndroidEqualizerController.get(this@PlaybackService).levelDrops
-            drops.signal.collect { drops.take()?.let { drop -> fades.guardLevelDrop(drop.fromMillibels, drop.toMillibels) } }
+            drops.signal.collect { drops.take()?.let { drop -> fades.guardLevelDrop(drop.fromMillibels, drop.toMillibels, drop.byHand) } }
         }
         val sessionPlayer = object : TransportFadingPlayer(player, fades, ::commandMayWaitForFade) {
             override fun setPlaylistMetadata(playlistMetadata: MediaMetadata) {

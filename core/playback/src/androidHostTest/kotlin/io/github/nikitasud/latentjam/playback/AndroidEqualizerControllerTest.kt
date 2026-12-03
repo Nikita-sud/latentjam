@@ -122,12 +122,16 @@ internal class AndroidEqualizerControllerTest {
         val rig = Rig(dac)
         rig.play()
         rig.set(-1200)
-        assertEquals(LevelDropEvent(0, -1200), rig.controller.levelDrops.take(), "what is buffered was processed at 0 dB")
+        assertEquals(LevelDropEvent(0, -1200, byHand = true), rig.controller.levelDrops.take(), "what is buffered was processed at 0 dB")
         rig.play()
         rig.set(-600)
         assertNull(rig.controller.levelDrops.take(), "a raise leaves nothing buffered that is too loud")
         rig.set(-2000)
-        assertEquals(LevelDropEvent(0, -2000), rig.controller.levelDrops.take(), "the 0 dB audio of a moment ago may still be buffered")
+        assertEquals(
+            LevelDropEvent(0, -2000, byHand = true),
+            rig.controller.levelDrops.take(),
+            "the 0 dB audio of a moment ago may still be buffered",
+        )
     }
 
     @Test
@@ -145,6 +149,13 @@ internal class AndroidEqualizerControllerTest {
         drops.post(LevelDropEvent(0, -300))
         assertTrue(drops.signal.value != seen)
         assertEquals(LevelDropEvent(0, -300), drops.take())
+        // A drag of the level is a row of drops by hand; one drop of another kind among them makes the whole no longer one.
+        repeat(10) { drops.post(LevelDropEvent(0, -50 * (it + 1), byHand = true)) }
+        assertEquals(LevelDropEvent(0, -500, byHand = true), drops.take())
+        drops.post(LevelDropEvent(0, -100, byHand = true))
+        drops.post(LevelDropEvent(-100, -1800))
+        drops.post(LevelDropEvent(-1800, -1900, byHand = true))
+        assertEquals(LevelDropEvent(0, -1900, byHand = false), drops.take())
     }
 
     @Test

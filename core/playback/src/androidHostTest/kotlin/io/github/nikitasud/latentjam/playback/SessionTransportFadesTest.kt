@@ -358,6 +358,70 @@ internal class SessionTransportFadesTest {
     }
 
     @Test
+    fun aLevelLoweredByHandIsGuardedOnlyUntilTheOldAudioIsGone() = runTest {
+        val output = EqualizerMeter()
+        val rig = Rig(this, output)
+        rig.exo.startClock { currentTime }
+        output.outputBufferUs = 250_000L
+        output.takeTenths(50)
+        /** Music plays for [tenths] tenths of a second. */
+        suspend fun play(tenths: Int) = repeat(tenths) {
+            output.takeTenths(1)
+            advanceTimeBy(100L)
+            runCurrent()
+        }
+        // Dragged down by 6 dB in steps of half a dB, a step every tenth of a second: each step is a drop.
+        for (step in 1..12) {
+            rig.fades.guardLevelDrop(0, -50 * step, byHand = true)
+            play(1)
+        }
+        val ratio = AndroidEqualizerController.levelRatio(0, -600)
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "held through the drag: the 0 dB audio is in the buffer until then")
+        // After the last step the output needs its quarter-second buffer and a quarter second more of new audio.
+        // The step's own tenth is in; four more are not enough, the fifth is.
+        play(3)
+        assertEquals(ratio, rig.exo.volume, 1e-6f)
+        play(2)
+        assertTrue(rig.exo.volume > ratio, "no least time for a drop by hand: it rises after 0.6 s, not 1.5: ${rig.exo.volume}")
+        play(4)
+        assertEquals(1f, rig.exo.volume)
+
+        // A drop by hand never shortens a guard that has a least time: the output it covers may still be opening.
+        val deep = AndroidEqualizerController.levelRatio(0, -1800)
+        rig.fades.guardLevelDrop(0, -1800)
+        rig.fades.guardLevelDrop(-600, -900, byHand = true)
+        assertEquals(deep, rig.exo.volume, 1e-6f)
+        play(10)
+        assertEquals(deep, rig.exo.volume, 1e-6f, "a second of new audio, but the least time is not over")
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS - 1_000L + ROUTE_GUARD_RISE_MS + 100L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume)
+        // Once that guard is over, a drop by hand is one by hand again.
+        rig.fades.guardLevelDrop(0, -600, byHand = true)
+        play(7)
+        assertTrue(rig.exo.volume > ratio)
+        play(4)
+
+        // Paused, nothing is taken and nothing plays: the guard stays for as long as the pause.
+        rig.fades.guardLevelDrop(0, -600, byHand = true)
+        rig.exo.changePlayWhenReady(false)
+        advanceTimeBy(20_000L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f)
+
+        // Where no output reports, played time is all there is: it holds for a drop by hand too.
+        val blind = Rig(this)
+        blind.exo.startClock { currentTime }
+        blind.fades.guardLevelDrop(0, -600, byHand = true)
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS - 100L)
+        runCurrent()
+        assertEquals(ratio, blind.exo.volume, 1e-6f)
+        advanceTimeBy(100L + ROUTE_GUARD_RISE_MS + 100L)
+        runCurrent()
+        assertEquals(1f, blind.exo.volume)
+    }
+
+    @Test
     fun aSeekEndsTheGuardOnlyOnceTheOutputWasEmptied() = runTest {
         val output = EqualizerMeter()
         val rig = Rig(this, output)

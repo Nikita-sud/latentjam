@@ -118,6 +118,9 @@ internal class SessionTransportFades(
     private var routeGuardFrom = 0
     private var routeGuardJob: Job? = null
 
+    /** Whether the guard under way lasts its least played time whatever the output took: any drop not made by hand. */
+    private var routeGuardLeastTime = false
+
     val pausePending: Boolean get() = fade.pausePending
 
     private val listener = object : Player.Listener {
@@ -191,10 +194,18 @@ internal class SessionTransportFades(
      * Where the output reports ([output]), the played time is only the least the guard holds: it then stays until
      * the output has taken a whole buffer of audio rendered after the drop, or was emptied ([oldAudioGone]). A
      * playhead that Media3 keeps moving through a stalled output cannot end it early.
+     *
+     * [byHand]: the listener lowered the level of the output in use. No device is opening, so there is no stall to
+     * leave room for: such a guard has no least played time and ends as soon as the old audio is gone. Dragging the
+     * level down is a row of such drops, each starting the wait over; it ends half a second or so after the last
+     * instead of a second and a half. A drop by hand that joins a guard with a least time keeps it, and where no
+     * output reports the played time is all there is to go by.
      */
-    fun guardLevelDrop(fromMillibels: Int, toMillibels: Int) {
+    fun guardLevelDrop(fromMillibels: Int, toMillibels: Int, byHand: Boolean = false) {
         if (toMillibels >= fromMillibels) return
         val active = routeGuardJob?.isActive == true
+        val leastTime = !byHand || output == null || (active && routeGuardLeastTime)
+        routeGuardLeastTime = leastTime
         val reference = if (active) maxOf(routeGuardFrom, fromMillibels) else fromMillibels
         routeGuardFrom = reference
         val ratio = AndroidEqualizerController.levelRatio(reference, toMillibels).coerceIn(MIN_ROUTE_GUARD, 1f)
@@ -211,7 +222,8 @@ internal class SessionTransportFades(
             var lastIndex = player.currentMediaItemIndex
             var lastPosition = player.currentPosition
             val hold = routeGuardHoldMs()
-            while (played < hold || !oldAudioGone(takenAtDrop, flushesAtDrop, played - hold)) {
+            val least = if (leastTime) hold else 0L
+            while (played < least || !oldAudioGone(takenAtDrop, flushesAtDrop, played - hold)) {
                 delay(if (player.isPlaying) GAIN_RAMP_TICK_MS else ROUTE_GUARD_IDLE_TICK_MS)
                 val index = player.currentMediaItemIndex
                 val position = player.currentPosition
