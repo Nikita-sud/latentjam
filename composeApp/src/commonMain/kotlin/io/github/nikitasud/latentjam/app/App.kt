@@ -73,6 +73,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -164,7 +165,7 @@ import io.github.nikitasud.latentjam.app.generated.resources.snack_track_include
 import io.github.nikitasud.latentjam.app.generated.resources.snack_removed_from_latentjam
 import io.github.nikitasud.latentjam.app.generated.resources.snack_add_to_library_failed
 import io.github.nikitasud.latentjam.app.generated.resources.snack_added_to_library
-import io.github.nikitasud.latentjam.app.generated.resources.snack_audio_open_unavailable
+import io.github.nikitasud.latentjam.app.generated.resources.snack_audio_opening
 import io.github.nikitasud.latentjam.app.generated.resources.tags_saved
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_artist
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_genre
@@ -1247,9 +1248,10 @@ private fun AppShell(
         PlaybackRestoreEffect(
             playback, library, libraryIndexingRequest, playlistsState, externalAudioOpener,
             onOpenPlayer = { showNowPlaying = true },
-            onUnavailable = {
-                scope.launch { snackbar.showSnackbar(getString(Res.string.snack_audio_open_unavailable)) }
+            onOpening = {
+                snackbar.showSnackbar(getString(Res.string.snack_audio_opening), duration = SnackbarDuration.Indefinite)
             },
+            onUnavailable = { failure -> scope.launch { snackbar.showSnackbar(getString(externalOpenFailureText(failure))) } },
         )
 
         // Library clustering serves these pages only. Starting playback or browsing

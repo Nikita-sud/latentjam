@@ -10,3 +10,7 @@ import io.github.nikitasud.latentjam.smart.TrackDescriptor
 internal actual suspend fun savedTemporaryTrack(id: String): TrackDescriptor? = null
 
 internal actual suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): Boolean = false
+
+internal actual suspend fun temporaryTrackStarted(track: TrackDescriptor) = Unit
+
+internal actual suspend fun temporaryTracksLeftTheQueue() = Unit

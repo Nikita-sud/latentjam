@@ -29,7 +29,7 @@ import java.util.UUID
 /** Small saved metadata survives a permission prompt or process recreation; consumed intents do not. */
 internal class AndroidExternalAudioOpener(
     private val handle: SavedStateHandle,
-    private val userPlaybackRevision: () -> Long = { 0L },
+    private val userChoiceRevision: () -> Long = { 0L },
     private val readPlaylist: suspend (String) -> ImportedLocalDocument = {
         error("This opener reads no playlists")
     },
@@ -37,9 +37,9 @@ internal class AndroidExternalAudioOpener(
 ) : ViewModel(), ExternalAudioOpener, ExternalPlaylistOpener {
     private val pendingRequest = MutableStateFlow(
         handle.get<ArrayList<String>>(PENDING_KEY)?.takeIf { it.size == 2 }?.let {
-            // The process owns the playback counter. A new process starts from its current
-            // counter; Activity recreation keeps this ViewModel and its original baseline.
-            ExternalAudioRequest(it[0], it[1], userPlaybackRevision())
+            // The process owns the counter of the listener's choices. A new process starts from its
+            // current counter; Activity recreation keeps this ViewModel and its original baseline.
+            ExternalAudioRequest(it[0], it[1], userChoiceRevision())
         },
     )
     override val pending: StateFlow<ExternalAudioRequest?> = pendingRequest
@@ -76,7 +76,7 @@ internal class AndroidExternalAudioOpener(
             }
             return
         }
-        val request = ExternalAudioRequest(UUID.randomUUID().toString(), uri, userPlaybackRevision())
+        val request = ExternalAudioRequest(UUID.randomUUID().toString(), uri, userChoiceRevision())
         handle[PENDING_KEY] = arrayListOf(request.id, request.uri)
         pendingRequest.value = request
     }

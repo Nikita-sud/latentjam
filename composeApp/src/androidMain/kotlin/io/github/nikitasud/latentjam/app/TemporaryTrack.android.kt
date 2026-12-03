@@ -8,31 +8,118 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Where the copy of the last file opened from another app lives: the cache, which the system may clear. */
 private fun temporaryTrackCache(context: Context) = TemporaryTrackCache(File(context.cacheDir, TEMPORARY_TRACK_FOLDER))
 
 /**
- * Makes the file another app opened ([source], a `content://` URI whose grant still holds) a temporary track: copies
- * it into the cache, reads its tags, title, cover and length from the copy, and keeps it as the one temporary track.
- * Null when it cannot be read, is too large ([TemporaryTrackCache.MAX_BYTES]), or is no audio the platform or the tag
- * readers recognise; nothing of it is left behind then, and the copy kept before stays. Cancellable while it copies.
+ * One piece of work per key at a time, shared by everyone who asks for that key while it runs, in [scope] and not in
+ * the asker's own: an asker that is cancelled and asks again (the screen that asked was rebuilt, the library list it
+ * waited on was published anew) joins the work under way instead of starting it over. Asking for another key cancels
+ * the work for the key before it, which nobody can use any more.
  */
-internal suspend fun openTemporaryTrack(context: Context, source: String): TrackDescriptor? = withContext(Dispatchers.IO) {
-    val uri = Uri.parse(source)
+internal class SharedWork<T : Any>(private val scope: CoroutineScope) {
+    private val lock = Any()
+    private var running: Pair<String, Deferred<T?>>? = null
+
+    /** What [work] answers for [key]; null also when the work was cancelled by a later key while this asker lives on. */
+    suspend fun run(key: String, work: suspend () -> T?): T? {
+        val shared = synchronized(lock) {
+            val now = running
+            if (now != null && now.first == key && now.second.isActive) {
+                now.second
+            } else {
+                now?.second?.cancel()
+                scope.async { work() }.also { running = key to it }
+            }
+        }
+        return try {
+            shared.await()
+        } catch (cancelled: CancellationException) {
+            // The asker's own cancellation goes on up; the work's (a later key took its place) is just no answer.
+            currentCoroutineContext().ensureActive()
+            null
+        }
+    }
+}
+
+/**
+ * Runs [work] and ends it through [stop] when it has made no progress for [limitMs] ([lastProgress] and [now] are
+ * read on the same clock, every [checkMs]) or when the caller is cancelled. A sender that stops answering holds a
+ * blocking read for ever: only closing what is being read, which is what [stop] does, ends it. [stop] is also called
+ * once when [work] has ended by itself, where it has nothing left to do.
+ */
+internal suspend fun <T> withStallWatch(
+    limitMs: Long,
+    checkMs: Long,
+    now: () -> Long,
+    lastProgress: () -> Long,
+    stop: () -> Unit,
+    work: suspend () -> T,
+): T = coroutineScope {
+    val watch = launch {
+        try {
+            while (now() - lastProgress() <= limitMs) delay(checkMs)
+        } finally {
+            stop()
+        }
+    }
+    try {
+        work()
+    } finally {
+        watch.cancel()
+    }
+}
+
+private fun monotonicMs(): Long = System.nanoTime() / 1_000_000
+
+/** A sender that hands over nothing for this long is taken for one that never will. */
+private const val COPY_STALL_LIMIT_MS = 60_000L
+private const val COPY_STALL_CHECK_MS = 1_000L
+
+// Made on first use: the app's scope exists only in the running app.
+private val temporaryOpens by lazy { SharedWork<TrackDescriptor>(AppGraph.appScope) }
+
+/**
+ * Makes the file another app opened ([source], a `content://` URI whose grant still holds) a temporary track: copies
+ * it into the cache, reads its tags, title, cover and length from the copy, and keeps it.
+ * Null when it cannot be read, is too large ([TemporaryTrackCache.MAX_BYTES]), or is no audio the platform or the tag
+ * readers recognise; nothing of it is left behind then, and the copies kept before stay. One copy of a file runs at a
+ * time and is joined by whoever asks for the same file meanwhile ([SharedWork]); opening another file cancels it.
+ */
+internal suspend fun openTemporaryTrack(context: Context, source: String): TrackDescriptor? {
     // Only a provider's file: a bare path is readable only with storage access, and no sender may hand one over now.
-    if (uri.scheme != "content") return@withContext null
+    if (!isProviderFile(source)) return null
+    val appContext = context.applicationContext
+    return temporaryOpens.run(source) { copyAsTemporaryTrack(appContext, source) }
+}
+
+private suspend fun copyAsTemporaryTrack(context: Context, source: String): TrackDescriptor? = withContext(Dispatchers.IO) {
+    val uri = Uri.parse(source)
     val resolver = context.contentResolver
     var displayName: String? = null
     var declaredSize: Long? = null
@@ -53,27 +140,47 @@ internal suspend fun openTemporaryTrack(context: Context, source: String): Track
     val statedType = try { resolver.getType(uri) } catch (_: Exception) { null }
     val cache = temporaryTrackCache(context)
     val copying = currentCoroutineContext()
+    // The sender may stop answering at any point, and neither its open nor its reads can be asked to give up: the
+    // watch cancels the open and closes the stream, which ends a read that is waiting.
+    val opening = CancellationSignal()
+    val reading = AtomicReference<Closeable?>()
+    val progress = AtomicLong(monotonicMs())
     val staged = try {
-        resolver.openInputStream(uri)?.use { input ->
-            cache.stage(
-                input = input,
-                declaredSize = declaredSize,
-                freeBytes = { cacheFreeBytes(context.cacheDir) },
-                checkActive = { copying.ensureActive() },
-            )
+        withStallWatch(
+            limitMs = COPY_STALL_LIMIT_MS,
+            checkMs = COPY_STALL_CHECK_MS,
+            now = ::monotonicMs,
+            lastProgress = progress::get,
+            stop = {
+                opening.cancel()
+                try { reading.get()?.close() } catch (_: Exception) { /* It is being let go either way. */ }
+            },
+        ) {
+            resolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()?.use { input ->
+                reading.set(input)
+                cache.stage(
+                    input = input,
+                    declaredSize = declaredSize,
+                    freeBytes = { cacheFreeBytes(context.cacheDir) },
+                    checkActive = {
+                        copying.ensureActive()
+                        progress.set(monotonicMs())
+                    },
+                )
+            }
         } ?: return@withContext null
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        // A stream closed because the open was cancelled reads as a failure of the stream: it is a cancellation.
+        copying.ensureActive()
         println("Open: the file could not be copied: ${failure.message ?: failure::class.simpleName}")
         return@withContext null
     }
+    // Whatever ends this before the copy is kept, an Error included, takes the staged file with it.
+    var kept = false
     try {
-        val read = readTemporaryAudio(staged.file)
-        if (read == null) {
-            cache.drop(staged)
-            return@withContext null
-        }
+        val read = readTemporaryAudio(staged.file) ?: return@withContext null
         currentCoroutineContext().ensureActive()
         val extensionType = displayName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.isNotEmpty() }
             ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
@@ -82,14 +189,20 @@ internal suspend fun openTemporaryTrack(context: Context, source: String): Track
             displayName = displayName,
             mimeType = temporaryTrackMimeType(read.info.mimeType, statedType, extensionType),
         )
-        cache.keep(staged, info, read.cover).descriptor()
+        val entry = cache.keep(staged, info, read.cover)
+        kept = true
+        withoutAddOffer(entry)
+        entry.descriptor()
     } catch (cancelled: CancellationException) {
-        cache.drop(staged)
         throw cancelled
     } catch (failure: Exception) {
-        cache.drop(staged)
         println("Open: the copied file could not be kept: ${failure.message ?: failure::class.simpleName}")
         null
+    } catch (_: OutOfMemoryError) {
+        println("Open: the copied file needs more memory than there is")
+        null
+    } finally {
+        if (!kept) cache.drop(staged)
     }
 }
 
@@ -109,13 +222,12 @@ private class TemporaryAudioRead(val info: TemporaryTrackInfo, val cover: ByteAr
  * length, the type found in the bytes, and the words and cover of the formats the app's readers do not know.
  */
 private fun readTemporaryAudio(file: File): TemporaryAudioRead? {
-    val tags = try {
+    // The tag readers take a tag whole: one as large as the heap must read as no tags, not end the process.
+    val tags = readOrNull {
         RandomAccessFile(file, "r").use { access ->
             val source = FileChannelSource(access.channel)
-            TagCodecs.read(source)?.let { snapshot -> snapshot to TagCodecs.readCover(source)?.bytes }
+            TagCodecs.read(source)?.let { snapshot -> snapshot to readOrNull { TagCodecs.readCover(source)?.bytes } }
         }
-    } catch (_: Exception) {
-        null
     }
     val retriever = MediaMetadataRetriever()
     try {
@@ -145,10 +257,9 @@ private fun readTemporaryAudio(file: File): TemporaryAudioRead? {
             durationMs = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 },
             mimeType = meta(MediaMetadataRetriever.METADATA_KEY_MIMETYPE),
         )
-        val cover = tags?.second ?: if (!platform) null else try {
+        // The platform hands the picture over whole, before its size can be asked.
+        val cover = tags?.second ?: if (!platform) null else readOrNull {
             retriever.embeddedPicture?.takeIf { it.size <= TagCodecs.MAX_COVER_BYTES }
-        } catch (_: Exception) {
-            null
         }
         return TemporaryAudioRead(info, cover)
     } finally {
@@ -169,10 +280,66 @@ private fun leadingNumber(text: String?): Int? = text?.substringBefore('/')?.tri
 
 internal actual suspend fun savedTemporaryTrack(id: String): TrackDescriptor? = withContext(Dispatchers.IO) {
     try {
-        temporaryTrackCache(AndroidAppContext.value).entry(id)?.descriptor()
+        temporaryTrackCache(AndroidAppContext.value).entry(id)?.also(::withoutAddOffer)?.descriptor()
     } catch (_: Exception) {
         null
     }
+}
+
+/**
+ * "Add to library" is not offered for a copy that was added already (the mark is kept beside the copy, so a restart
+ * does not offer it a second time) nor for one whose audio type nobody could tell: the library takes a file only
+ * under a type, and an action that can only fail is not shown.
+ */
+private fun withoutAddOffer(entry: TemporaryTrackEntry) {
+    if (entry.info.addedToLibrary || entry.info.mimeType == null) TemporaryTracksAdded.add(TrackId(entry.id))
+}
+
+internal actual suspend fun temporaryTrackStarted(track: TrackDescriptor): Unit = withContext(Dispatchers.IO) {
+    temporaryTrackCache(AndroidAppContext.value).retainOnly(track.id.value)
+}
+
+internal actual suspend fun temporaryTracksLeftTheQueue(): Unit = withContext(Dispatchers.IO) {
+    temporaryTrackCache(AndroidAppContext.value).releaseUnused(keptBefore = System.currentTimeMillis() - FRESH_COPY_MS)
+}
+
+/** A copy kept this recently may be of a file that is about to play; it goes with a later release. */
+private const val FRESH_COPY_MS = 60_000L
+
+/** One "Add to library" at a time: a second tap waits for the first and finds the copy already made. */
+private val addToLibraryLock = Mutex()
+
+/** The temporary tracks copied into the library in this run; read and written only under [addToLibraryLock]. */
+private val addedThisRun = HashSet<String>()
+
+/**
+ * Puts the kept copy of the temporary track [id] into the library through [copy], once. A copy already made (in this
+ * run or an earlier one) is not made again and answers true. While [copy] runs, and for good once it succeeds, [id] is
+ * in [TemporaryTracksAdded], so the action is not offered meanwhile; a failure takes it out again. False when there is
+ * no kept copy or [copy] says it failed.
+ */
+internal suspend fun addTemporaryCopyOnce(
+    cache: TemporaryTrackCache,
+    id: TrackId,
+    copy: suspend (TemporaryTrackEntry) -> Boolean,
+): Boolean = addToLibraryLock.withLock {
+    val entry = cache.entry(id.value) ?: return@withLock false
+    TemporaryTracksAdded.add(id)
+    if (entry.info.addedToLibrary || id.value in addedThisRun) return@withLock true
+    val added = try {
+        copy(entry)
+    } catch (failure: Throwable) {
+        TemporaryTracksAdded.remove(id)
+        throw failure
+    }
+    if (added) {
+        // Remembered here too: this run makes no second copy even where the mark beside the file could not be written.
+        addedThisRun += id.value
+        cache.markAdded(id.value)
+    } else {
+        TemporaryTracksAdded.remove(id)
+    }
+    added
 }
 
 /**
@@ -183,8 +350,11 @@ internal actual suspend fun savedTemporaryTrack(id: String): TrackDescriptor? = 
  */
 internal actual suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): Boolean = withContext(Dispatchers.IO) {
     val context = AndroidAppContext.value
-    val entry = temporaryTrackCache(context).entry(track.id.value) ?: return@withContext false
-    val mimeType = entry.info.mimeType ?: return@withContext false
+    addTemporaryCopyOnce(temporaryTrackCache(context), track.id) { entry -> copyIntoLibrary(context, entry) }
+}
+
+private suspend fun copyIntoLibrary(context: Context, entry: TemporaryTrackEntry): Boolean {
+    val mimeType = entry.info.mimeType ?: return false
     val place = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         MediaStoreAudioPlace(context.contentResolver, mimeType)
     } else {
@@ -197,7 +367,7 @@ internal actual suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): 
         throw cancelled
     } catch (failure: Exception) {
         println("Add to library: no place for the file: ${failure.message ?: failure::class.simpleName}")
-        return@withContext false
+        return false
     }
     try {
         pending.output().use { output -> entry.audio.inputStream().use { input -> input.copyTo(output) } }
@@ -208,11 +378,10 @@ internal actual suspend fun addTemporaryTrackToLibrary(track: TrackDescriptor): 
     } catch (failure: Exception) {
         pending.discard()
         println("Add to library: the file could not be copied: ${failure.message ?: failure::class.simpleName}")
-        return@withContext false
+        return false
     }
     AndroidTagWrites.requestLibraryRescan()
-    TemporaryTracksAdded.add(track.id)
-    true
+    return true
 }
 
 private const val TEMPORARY_TRACK_FOLDER = "external-track"

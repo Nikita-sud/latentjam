@@ -9,21 +9,31 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import io.github.nikitasud.latentjam.app.generated.resources.Res
+import io.github.nikitasud.latentjam.app.generated.resources.snack_audio_open_failed
+import io.github.nikitasud.latentjam.app.generated.resources.snack_audio_open_unavailable
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.StringResource
 
 /** One explicit request from a platform file browser, retained until the library can resolve it. */
 data class ExternalAudioRequest(
     val id: String,
     val uri: String,
-    /** Bound by the request owner, so rebuilding the UI cannot make a superseded request current. */
-    val userPlaybackRevisionAtRequest: Long = 0L,
+    /**
+     * The listener's choices of music so far ([io.github.nikitasud.latentjam.playback.PlaybackController.userChoiceRevision])
+     * when the file was sent. Bound by the request owner, so rebuilding the UI cannot make a superseded request current.
+     */
+    val userChoiceRevisionAtRequest: Long = 0L,
 )
 
 /**
@@ -87,18 +97,22 @@ internal fun ExternalAudioOpenEffect(
     library: MusicLibrary,
     tracks: List<TrackDescriptor>?,
     playbackReady: Boolean,
-    userPlaybackRevision: () -> Long,
+    userChoiceRevision: () -> Long,
     onBegin: () -> Unit,
+    /** Shows that a file is being opened, for as long as it is left running; cancelled when the open ends. */
+    onOpening: suspend () -> Unit,
     onPlay: suspend (TrackDescriptor) -> Unit,
-    onUnavailable: () -> Unit,
+    onUnavailable: (ExternalOpenFailure) -> Unit,
 ) {
     if (opener == null) return
     val request by opener.pending.collectAsState()
     val active by opener.active.collectAsState()
     // The platform owner retains the original selection revision across UI recreation too.
-    // A later tap in the app wins over this request even if its URI lookup finishes last.
-    val currentRevision by rememberUpdatedState(userPlaybackRevision)
+    // Music chosen in the app later wins over this request even if its lookup or its copy finishes last. Pausing,
+    // seeking or skipping what still plays meanwhile is no such choice: the file the listener asked for still opens.
+    val currentRevision by rememberUpdatedState(userChoiceRevision)
     val currentBegin by rememberUpdatedState(onBegin)
+    val currentOpening by rememberUpdatedState(onOpening)
     val currentPlay by rememberUpdatedState(onPlay)
     val currentUnavailable by rememberUpdatedState(onUnavailable)
     LaunchedEffect(opener, request, active, tracks, playbackReady) {
@@ -106,14 +120,46 @@ internal fun ExternalAudioOpenEffect(
         val loaded = tracks ?: return@LaunchedEffect
         if (!active || !playbackReady) return@LaunchedEffect
         currentBegin()
-        openExternalAudio(
-            opener, selected, loaded, library,
-            stillCurrent = { currentRevision() == selected.userPlaybackRevisionAtRequest },
-            onPlay = { currentPlay(it) },
-            onUnavailable = { currentUnavailable() },
-        )
+        withOpeningNotice(notice = { currentOpening() }) {
+            openExternalAudio(
+                opener, selected, loaded, library,
+                stillCurrent = { currentRevision() == selected.userChoiceRevisionAtRequest },
+                onPlay = { currentPlay(it) },
+                onUnavailable = { currentUnavailable(externalOpenFailure(selected.uri)) },
+            )
+        }
     }
 }
+
+/**
+ * Runs [work] and, once it has taken longer than [OPENING_NOTICE_DELAY_MS], [notice] beside it, which is cancelled
+ * the moment [work] ends, however it ends. A file found in the library resolves at once and shows nothing; a file
+ * that has to be copied first can take as long as its size and its sender make it, with the music before it still
+ * playing, and the listener is owed a word that something is happening.
+ */
+internal suspend fun <T> withOpeningNotice(notice: suspend () -> Unit, work: suspend () -> T): T = coroutineScope {
+    val shown = launch {
+        delay(OPENING_NOTICE_DELAY_MS)
+        notice()
+    }
+    try {
+        work()
+    } finally {
+        shown.cancel()
+    }
+}
+
+/**
+ * What the listener is told when a file from another app did not play. The advice to check music access and refresh
+ * the library is true only where the library was the file's one way in.
+ */
+internal fun externalOpenFailureText(failure: ExternalOpenFailure): StringResource = when (failure) {
+    ExternalOpenFailure.NOT_IN_LIBRARY -> Res.string.snack_audio_open_unavailable
+    ExternalOpenFailure.NOT_OPENED -> Res.string.snack_audio_open_failed
+}
+
+/** Long enough that a file found in the library never flashes a notice; short enough to answer a tap. */
+internal const val OPENING_NOTICE_DELAY_MS: Long = 400
 
 /** Resolving is cancellable; once claimed, dispatch survives the pending-flow update or rotation. */
 internal suspend fun openExternalAudio(

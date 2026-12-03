@@ -214,6 +214,14 @@ public interface PlaybackController {
     public val userPlaybackRevision: Long get() = 0L
 
     /**
+     * Advances only when the listener chooses what plays: a new queue, or a row of the queue. Pause, seek, next and
+     * previous do not count. A file opened from another app may take as long to resolve as its copy takes, and the
+     * listener may well pause or skip what is still playing meanwhile; only another choice of music takes the place
+     * of the file they asked for. Platforms without deferred external-file opening may keep the default.
+     */
+    public val userChoiceRevision: Long get() = 0L
+
+    /**
      * Synchronizes [state] with an already-running platform session before launch restore decides
      * whether the saved queue is still needed. Platforms whose player state is already local can
      * keep the default no-op.

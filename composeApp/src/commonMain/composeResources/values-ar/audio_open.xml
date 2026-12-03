@@ -1,5 +1,7 @@
 <resources>
     <string name="snack_audio_open_unavailable">هذا الملف الصوتي غير متاح في مكتبة LatentJam. تحقق من إذن الوصول إلى الموسيقى وحدّث المكتبة.</string>
+    <string name="snack_audio_open_failed">تعذّر فتح هذا الملف. قد يكون غير قابل للقراءة، أو ليس ملفًا صوتيًا، أو كبيرًا جدًا.</string>
+    <string name="snack_audio_opening">جارٍ فتح الملف…</string>
     <string name="action_add_to_library">إضافة إلى المكتبة</string>
     <string name="temporary_track_note">فُتح من تطبيق آخر: ليس في مكتبتك ولا في سجلّ الاستماع</string>
     <string name="snack_added_to_library">أُضيف إلى مكتبتك</string>

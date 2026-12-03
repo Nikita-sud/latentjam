@@ -752,7 +752,8 @@ public class PlaybackService : MediaLibraryService() {
         .setUri(track.audioUri)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(track.title ?: track.id.value)
+                // A temporary track's id is a name of the app's own making, nothing a lock screen should show.
+                .setTitle(track.title ?: if (track.id.isTemporary) track.fileName.orEmpty() else track.id.value)
                 .setArtist(track.artist)
                 .setAlbumTitle(track.album)
                 .setGenre(track.genre)

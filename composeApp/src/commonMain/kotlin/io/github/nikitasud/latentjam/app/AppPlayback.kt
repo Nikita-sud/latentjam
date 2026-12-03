@@ -22,7 +22,9 @@ internal fun PlaybackRestoreEffect(
     playlistsState: PlaylistsState,
     externalAudioOpener: ExternalAudioOpener?,
     onOpenPlayer: () -> Unit,
-    onUnavailable: () -> Unit,
+    /** Shown while a file from another app is being opened, for as long as it runs; see [ExternalAudioOpenEffect]. */
+    onOpening: suspend () -> Unit,
+    onUnavailable: (ExternalOpenFailure) -> Unit,
 ) {
     PlaylistShortcutsSync(playlistsState)
     val tracks = request?.tracks
@@ -94,18 +96,21 @@ internal fun PlaybackRestoreEffect(
         library = library,
         tracks = tracks,
         playbackReady = playlistsState.playlistsLoaded,
-        userPlaybackRevision = { playback.userPlaybackRevision },
+        userChoiceRevision = { playback.userChoiceRevision },
         onBegin = { restoreAttempt.spendOnExternalOpen() },
+        onOpening = onOpening,
         onPlay = { track ->
             AppGraph.queueSource.value = null
             // A temporary track (a file not in the library) is no pick anything learns from.
             if (!isTemporaryTrack(track)) PersonalSignals.pick(PickSurface.EXTERNAL)
             playback.play(listOf(track), 0)
+            // Only now may the copy of the file opened before this one go: until here it could still be playing.
+            if (isTemporaryTrack(track)) temporaryTrackStarted(track)
             onOpenPlayer()
         },
-        onUnavailable = {
+        onUnavailable = { failure ->
             restoreAttempt.externalOpenFoundNothing()
-            onUnavailable()
+            onUnavailable(failure)
         },
     )
 

@@ -68,13 +68,106 @@ internal class TemporaryTrackCacheTest {
     }
 
     @Test
-    fun `only the last opened file is kept`() {
+    fun `the copy before stays until the new track has started`() {
         val first = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
         val second = cache.keep(stage(byteArrayOf(4, 5, 6)), info, null)
+
+        // The first may still be playing, and the second may never start.
+        assertNotNull(cache.entry(first.id))
+        assertNotNull(cache.entry(second.id))
+
+        cache.retainOnly(second.id)
 
         assertNull(cache.entry(first.id))
         assertNotNull(cache.entry(second.id))
         assertEquals(1, File(root, "external-track").listFiles()!!.size)
+    }
+
+    @Test
+    fun `letting go of the older copies leaves a copy under way and ignores an unknown id`() {
+        val kept = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        val underWay = stage(byteArrayOf(7, 8, 9))
+
+        cache.retainOnly("ext:" + "0".repeat(32))
+        cache.retainOnly("12345")
+        assertNotNull(cache.entry(kept.id))
+
+        cache.retainOnly(kept.id)
+        assertTrue(underWay.file.isFile)
+        assertNotNull(cache.entry(kept.id))
+    }
+
+    @Test
+    fun `the added mark outlives the process and a second opening of the same file`() {
+        val kept = cache.keep(stage(byteArrayOf(1, 2, 3)), info, cover = byteArrayOf(9))
+        assertTrue(!kept.info.addedToLibrary)
+
+        assertTrue(cache.markAdded(kept.id))
+        assertTrue(cache.markAdded(kept.id))
+
+        val afterRestart = TemporaryTrackCache(File(root, "external-track"))
+        val restored = assertNotNull(afterRestart.entry(kept.id))
+        assertTrue(restored.info.addedToLibrary)
+        assertEquals("Song", restored.info.title)
+        assertNotNull(restored.cover)
+        assertEquals(listOf("audio", "cover", "info.properties"), restored.audio.parentFile!!.list()!!.sorted())
+
+        val again = afterRestart.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        assertTrue(again.info.addedToLibrary)
+        assertTrue(assertNotNull(afterRestart.entry(kept.id)).info.addedToLibrary)
+
+        val other = afterRestart.keep(stage(byteArrayOf(4, 5, 6)), info, null)
+        assertTrue(!other.info.addedToLibrary)
+    }
+
+    @Test
+    fun `the same file opened again leaves the audio that may be playing where it is`() {
+        val first = cache.keep(stage(byteArrayOf(1, 2, 3)), info, cover = byteArrayOf(9))
+        val playing = first.audio.inputStream()
+        val keptAt = first.audio.lastModified()
+
+        val again = cache.keep(stage(byteArrayOf(1, 2, 3)), info.copy(title = "Retagged"), cover = null)
+
+        assertEquals(first.audio, again.audio)
+        assertEquals(keptAt, again.audio.lastModified())
+        assertContentEquals(byteArrayOf(1, 2, 3), playing.use { it.readBytes() })
+        val restored = assertNotNull(cache.entry(first.id))
+        assertEquals("Retagged", restored.info.title)
+        assertNull(restored.cover)
+        assertEquals(listOf("audio", "info.properties"), first.audio.parentFile!!.list()!!.sorted())
+        assertEquals(1, File(root, "external-track").listFiles()!!.size)
+    }
+
+    @Test
+    fun `copies no queue names are released and one kept a moment ago stays`() {
+        val old = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        val fresh = cache.keep(stage(byteArrayOf(4, 5, 6)), info, null)
+        val underWay = stage(byteArrayOf(7, 8, 9))
+        val now = System.currentTimeMillis()
+        old.audio.parentFile!!.listFiles()!!.forEach { it.setLastModified(now - 120_000) }
+
+        cache.releaseUnused(keptBefore = now - 60_000)
+
+        assertNull(cache.entry(old.id))
+        assertNotNull(cache.entry(fresh.id))
+        assertTrue(underWay.file.isFile)
+
+        cache.releaseUnused(keptBefore = now + 60_000)
+        assertNull(cache.entry(fresh.id))
+        assertTrue(underWay.file.isFile)
+    }
+
+    @Test
+    fun `a mark for a copy that is gone is refused`() {
+        assertTrue(!cache.markAdded("ext:" + "0".repeat(32)))
+        assertTrue(!cache.markAdded("12345"))
+    }
+
+    @Test
+    fun `a tag or cover too large for memory reads as nothing`() {
+        assertNull(readOrNull<String> { throw OutOfMemoryError("a 900 MB cover") })
+        assertNull(readOrNull<String> { throw IllegalStateException("a broken tag") })
+        assertEquals("tag", readOrNull { "tag" })
     }
 
     @Test
@@ -88,8 +181,18 @@ internal class TemporaryTrackCacheTest {
     @Test
     fun `ids that are not a kept copy reach nothing`() {
         assertNull(cache.entry("12345"))
-        assertNull(cache.entry("ext:../../etc"))
         assertNull(cache.entry("ext:0123"))
+
+        // A complete copy outside the cache folder, so only the check of the id's shape keeps it out of reach.
+        val kept = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        val outside = File(root, "outside").apply { mkdirs() }
+        File(root, "external-track/${kept.id.removePrefix("ext:")}").copyRecursively(outside)
+        assertTrue(File(root, "external-track/../outside/audio").isFile)
+        assertNull(cache.entry("ext:../outside"))
+        assertNull(cache.entry("ext:" + kept.id.removePrefix("ext:").uppercase()))
+        cache.retainOnly("ext:../outside")
+        assertNotNull(cache.entry(kept.id))
+        assertTrue(!cache.markAdded("ext:../outside"))
     }
 
     @Test

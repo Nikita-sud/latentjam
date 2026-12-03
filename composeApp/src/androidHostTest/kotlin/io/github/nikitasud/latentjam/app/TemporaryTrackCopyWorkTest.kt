@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.app
+
+import java.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class TemporaryTrackCopyWorkTest {
+
+    @Test
+    fun `an asker that is cancelled and asks again joins the copy under way`() = runTest {
+        val copies = SharedWork<String>(backgroundScope)
+        val finish = CompletableDeferred<Unit>()
+        var started = 0
+        val work: suspend () -> String? = { started++; finish.await(); "track" }
+
+        val first = launch { copies.run("content://a", work) }
+        runCurrent()
+        first.cancelAndJoin()
+        // The screen that asked was rebuilt: the copy goes on, and the new asker waits for the same one.
+        val second = async { copies.run("content://a", work) }
+        val third = async { copies.run("content://a", work) }
+        runCurrent()
+        finish.complete(Unit)
+
+        assertEquals("track", second.await())
+        assertEquals("track", third.await())
+        assertEquals(1, started)
+
+        // Finished work is not handed out again: the file may have changed since.
+        assertEquals("track", copies.run("content://a") { started++; "track" })
+        assertEquals(2, started)
+    }
+
+    @Test
+    fun `another file ends the copy before it and its asker is told nothing`() = runTest {
+        val copies = SharedWork<String>(backgroundScope)
+        var firstEnded = false
+        val old = async {
+            copies.run("content://old") {
+                try { awaitCancellation() } finally { firstEnded = true }
+            }
+        }
+        runCurrent()
+
+        assertEquals("new", copies.run("content://new") { "new" })
+
+        assertNull(old.await())
+        assertTrue(firstEnded)
+    }
+
+    @Test
+    fun `a failure of the copy reaches the asker and the next asker starts afresh`() = runTest {
+        val copies = SharedWork<String>(backgroundScope)
+        assertNull(copies.run("content://a") { null })
+        assertEquals("track", copies.run("content://a") { "track" })
+    }
+
+    @Test
+    fun `a sender that stops answering is cut off and one that keeps going is not`() = runTest {
+        var clock = 0L
+        var progressAt = 0L
+        var stopped = 0
+        val read = CompletableDeferred<Unit>()
+        val ticking = launch { while (true) { delay(100); clock += 100 } }
+
+        // Progress every half second for three seconds: never cut off.
+        val steady = withStallWatch(limitMs = 1_000, checkMs = 100, now = { clock }, lastProgress = { progressAt }, stop = { stopped++ }) {
+            repeat(6) { delay(500); progressAt = clock }
+            "copied"
+        }
+        assertEquals("copied", steady)
+        assertEquals(1, stopped) // the one call after the work has ended
+
+        // No progress at all: stopped once the limit has passed, which is what ends the read.
+        progressAt = clock
+        val stalled = async {
+            assertFailsWith<IOException> {
+                withStallWatch(limitMs = 1_000, checkMs = 100, now = { clock }, lastProgress = { progressAt }, stop = {
+                    stopped++
+                    read.completeExceptionally(IOException("stream closed"))
+                }) { read.await() }
+            }
+        }
+        advanceTimeBy(900)
+        assertEquals(1, stopped)
+        advanceTimeBy(400)
+        assertEquals(2, stopped)
+        stalled.await()
+        ticking.cancelAndJoin()
+    }
+
+    @Test
+    fun `cancelling the asker closes what is being read`() = runTest {
+        var stopped = 0
+        val job = launch {
+            withStallWatch(limitMs = 60_000, checkMs = 1_000, now = { 0L }, lastProgress = { 0L }, stop = { stopped++ }) {
+                awaitCancellation()
+            }
+        }
+        runCurrent()
+        assertEquals(0, stopped)
+        job.cancelAndJoin()
+        assertEquals(1, stopped)
+        assertTrue(job.isCancelled)
+    }
+}

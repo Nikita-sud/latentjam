@@ -238,7 +238,8 @@ private fun TrackInfoSheetContent(
             track.folderPath?.takeIf(String::isNotBlank)?.let { folder ->
                 "${folder.trimEnd('/')}/$name"
             } ?: name
-        } ?: track.audioUri
+            // A temporary track plays from the app's own copy: that path is no place the listener put a file.
+        } ?: track.audioUri?.takeUnless { isTemporaryTrack(track) }
     }
     val formatLabel = remember(track.fileName, track.sizeBytes, track.durationMs) {
         fileFormatLabel(track.fileName, track.sizeBytes, track.durationMs)

@@ -96,6 +96,9 @@ internal class AndroidPlaybackController(
     private val userInteractionRevision = AtomicLong()
     override val userPlaybackRevision: Long get() = userInteractionRevision.get()
 
+    private val userChoices = AtomicLong()
+    override val userChoiceRevision: Long get() = userChoices.get()
+
     /** Main-thread-owned identity of the queue used to reject stale SMART inference results. */
     private var queueGeneration = 0L
 
@@ -597,6 +600,7 @@ internal class AndroidPlaybackController(
     ) {
         if (tracks.isEmpty()) return
         userInteractionRevision.incrementAndGet()
+        userChoices.incrementAndGet()
         val requestGeneration = playRequestGeneration.incrementAndGet()
         val modeAtRequest = withContext(Dispatchers.Main.immediate) {
             pendingAdvance.invalidate()
@@ -803,6 +807,7 @@ internal class AndroidPlaybackController(
 
     override suspend fun playAt(queueIndex: Int): Unit = withContext(Dispatchers.Main) {
         userInteractionRevision.incrementAndGet()
+        userChoices.incrementAndGet()
         val player = controller ?: return@withContext
         val mediaItemIndex = cachedQueueMediaIndices.getOrNull(queueIndex) ?: return@withContext
         if (mediaItemIndex !in 0 until player.mediaItemCount) return@withContext

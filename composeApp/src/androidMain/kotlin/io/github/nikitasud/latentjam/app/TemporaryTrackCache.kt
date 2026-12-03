@@ -30,6 +30,8 @@ internal data class TemporaryTrackInfo(
     val durationMs: Long? = null,
     val displayName: String? = null,
     val mimeType: String? = null,
+    /** A copy of this file was put into the library ([TemporaryTrackCache.markAdded]): it is not offered again. */
+    val addedToLibrary: Boolean = false,
 )
 
 /** A copied file waiting to be kept ([TemporaryTrackCache.keep]) or dropped ([TemporaryTrackCache.drop]). */
@@ -65,9 +67,10 @@ internal class TemporaryCopyRefused(reason: String) : IOException(reason)
 
 /**
  * The app's copy of the last file another app opened in LatentJam that matched no library track, under [root] (a
- * folder of the app's cache). One copy at a time: keeping a new one removes the one before. Plain files, so the system
- * may clear them when it needs room; a restart then finds no copy and the saved session falls back as it does for a
- * deleted track.
+ * folder of the app's cache). One copy at a time, once it plays: the copies before it go when the new track has
+ * started ([retainOnly]), never earlier, so an open that is dropped on the way leaves the track still playing its
+ * file. Plain files, so the system may clear them when it needs room; a restart then finds no copy and the saved
+ * session falls back as it does for a deleted track.
  *
  * Copying is the only safe way to keep such a file: the sender's permission to read it lasts as long as the screen it
  * opened, a file inside an archive exists only while the file manager serves it, and both are gone after a restart.
@@ -129,11 +132,29 @@ internal class TemporaryTrackCache(private val root: File) {
     }
 
     /**
-     * Keeps [staged] as the one temporary track, with what was read of it ([info]) and its cover bytes, and removes
-     * every copy kept before. The same file opened again keeps its id and is simply kept afresh.
+     * Keeps [staged] as a temporary track, with what was read of it ([info]) and its cover bytes. The copies kept
+     * before stay until [retainOnly]: one of them may be playing, and this one may never be played. The same file
+     * opened again keeps its id, its audio where it is (it may be the very file that is playing) and its mark of
+     * having been added to the library; only what was read of it is written afresh.
      */
     fun keep(staged: StagedTemporaryCopy, info: TemporaryTrackInfo, cover: ByteArray?): TemporaryTrackEntry {
         val folder = File(root, staged.contentHash)
+        val id = temporaryTrackId(staged.contentHash).value
+        val before = entry(id)
+        if (before != null && before.audio.length() == staged.sizeBytes) {
+            // The same bytes are kept already. A failure here must leave that copy as it was.
+            staged.file.delete()
+            return try {
+                val kept = info.copy(addedToLibrary = before.info.addedToLibrary)
+                val coverFile = File(folder, COVER_FILE)
+                val bytes = cover?.takeIf { it.isNotEmpty() }
+                if (bytes == null) coverFile.delete() else coverFile.writeBytes(bytes)
+                writeInfo(folder, kept)
+                TemporaryTrackEntry(id, before.audio, coverFile.takeIf { it.isFile }, kept)
+            } catch (_: Exception) {
+                before
+            }
+        }
         try {
             if (folder.exists()) folder.deleteRecursively()
             if (!folder.mkdirs()) throw IOException("the folder for the copy could not be made")
@@ -141,13 +162,70 @@ internal class TemporaryTrackCache(private val root: File) {
             if (!staged.file.renameTo(audio)) throw IOException("the copy could not be moved into place")
             val coverFile = cover?.takeIf { it.isNotEmpty() }?.let { bytes -> File(folder, COVER_FILE).also { it.writeBytes(bytes) } }
             // Written last: a folder without it is no copy [entry] hands out.
-            File(folder, INFO_FILE).outputStream().use { output -> info.toProperties().store(output, null) }
-            root.listFiles()?.forEach { other -> if (other != folder) other.deleteRecursively() }
-            return TemporaryTrackEntry(temporaryTrackId(staged.contentHash).value, audio, coverFile, info)
+            writeInfo(folder, info)
+            return TemporaryTrackEntry(id, audio, coverFile, info)
         } catch (failure: Throwable) {
             staged.file.delete()
             folder.deleteRecursively()
             throw failure
+        }
+    }
+
+    /** Through a second file and a rename: a write cut short must not leave a copy [entry] no longer reads. */
+    private fun writeInfo(folder: File, info: TemporaryTrackInfo) {
+        val next = File(folder, "$INFO_FILE$STAGING_SUFFIX")
+        try {
+            next.outputStream().use { output -> info.toProperties().store(output, null) }
+            if (!next.renameTo(File(folder, INFO_FILE))) throw IOException("what was read of the copy could not be saved")
+        } catch (failure: Throwable) {
+            next.delete()
+            throw failure
+        }
+    }
+
+    /**
+     * Removes the kept copies no queue names any more, called when the last temporary track has left the player's
+     * queue. A copy kept after [keptBefore] (a time of [File.lastModified]) stays: it may be of a file that is about
+     * to play. Staging files are left alone for the same reason. Never throws.
+     */
+    fun releaseUnused(keptBefore: Long) {
+        try {
+            root.listFiles { file -> file.isDirectory }?.forEach { folder ->
+                val keptAt = File(folder, AUDIO_FILE).lastModified().coerceAtLeast(File(folder, INFO_FILE).lastModified())
+                if (keptAt < keptBefore) folder.deleteRecursively()
+            }
+        } catch (_: Exception) {
+            // What could not be removed now goes with the next file opened, or when the system clears the cache.
+        }
+    }
+
+    /**
+     * Removes every kept copy but the one of the temporary track [id], which has just started playing. Staging files
+     * are left alone: one may belong to an open still under way. Does nothing when [id] names no kept copy, so a
+     * wrong id never empties the cache. Never throws.
+     */
+    fun retainOnly(id: String) {
+        val kept = entry(id)?.audio?.parentFile ?: return
+        try {
+            root.listFiles { file -> file.isDirectory && file != kept }?.forEach { it.deleteRecursively() }
+        } catch (_: Exception) {
+            // What could not be removed now goes with the next file opened, or when the system clears the cache.
+        }
+    }
+
+    /**
+     * Marks the kept copy of [id] as added to the library, so the mark outlives the process. False when there is no
+     * such copy or the mark could not be written; never throws.
+     */
+    fun markAdded(id: String): Boolean {
+        val entry = entry(id) ?: return false
+        if (entry.info.addedToLibrary) return true
+        val folder = entry.audio.parentFile ?: return false
+        return try {
+            writeInfo(folder, entry.info.copy(addedToLibrary = true))
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -206,6 +284,7 @@ private fun TemporaryTrackInfo.toProperties(): Properties = Properties().apply {
     put("durationMs", durationMs)
     put("displayName", displayName)
     put("mimeType", mimeType)
+    if (addedToLibrary) put("addedToLibrary", true)
 }
 
 private fun Properties.toTemporaryTrackInfo(): TemporaryTrackInfo = TemporaryTrackInfo(
@@ -220,7 +299,21 @@ private fun Properties.toTemporaryTrackInfo(): TemporaryTrackInfo = TemporaryTra
     durationMs = getProperty("durationMs")?.toLongOrNull(),
     displayName = getProperty("displayName"),
     mimeType = getProperty("mimeType"),
+    addedToLibrary = getProperty("addedToLibrary") == "true",
 )
+
+/**
+ * What [read] finds in a file another app sent, or null when it cannot: also when a tag or a cover in it is larger
+ * than the memory left, which reaches here as an Error and would otherwise end the process. The library's scan guards
+ * its own reads the same way; a file from outside deserves no more trust.
+ */
+internal inline fun <T> readOrNull(read: () -> T?): T? = try {
+    read()
+} catch (_: Exception) {
+    null
+} catch (_: OutOfMemoryError) {
+    null
+}
 
 /**
  * The title of a temporary track: its own title tag, or else the name the sending app gave the file without its
