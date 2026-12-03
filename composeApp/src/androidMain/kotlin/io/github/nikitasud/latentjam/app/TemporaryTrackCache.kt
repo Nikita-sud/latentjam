@@ -248,6 +248,9 @@ internal class TemporaryTrackCache(private val root: File) {
         }
     }
 
+    /** When the copy of [id] was last kept ([File.lastModified] of what was read of it); null when there is none. */
+    fun keptAt(id: String): Long? = entry(id)?.audio?.parentFile?.let { File(it, INFO_FILE).lastModified() }
+
     /** The kept copy of the temporary track [id]; null when it is gone, was never kept, or [id] names none. */
     fun entry(id: String): TemporaryTrackEntry? {
         if (!id.startsWith(TEMPORARY_TRACK_ID_PREFIX)) return null

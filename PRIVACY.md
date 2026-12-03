@@ -52,7 +52,7 @@ developer or with any third party.
   manager or another app plays even when it is not in your library. To go on playing it the app
   keeps its own copy of the file in its cache. It removes that copy within a couple of minutes
   after the track has left the queue, or when another such file starts playing; a copy left
-  behind because the app was closed first is removed the next time the app is opened, and
+  behind because the app was closed first is removed when the app is opened again later, and
   Android may clear the cache sooner. Playing such a file is left out of the listening history,
   the statistics and the recommendations. *Add to library* in the track's menu saves a copy of
   the file to `Music/LatentJam` on Android 10 and newer, and on older versions to the app's own

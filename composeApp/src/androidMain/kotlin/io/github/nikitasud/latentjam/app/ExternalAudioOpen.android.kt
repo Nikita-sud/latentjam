@@ -87,6 +87,11 @@ internal class AndroidExternalAudioOpener(
         library: MusicLibrary,
     ): TrackDescriptor? = lookup(request.uri, visibleTracks, library)
 
+    /** The screen that asked is gone for good, with a file still on its way: nobody is left to play it. */
+    override fun onCleared() {
+        if (pendingRequest.value != null) temporaryOpenSuperseded(exceptUri = null)
+    }
+
     override fun consume(request: ExternalAudioRequest): Boolean {
         if (pendingRequest.value != request) return false
         handle.remove<ArrayList<String>>(PENDING_KEY)

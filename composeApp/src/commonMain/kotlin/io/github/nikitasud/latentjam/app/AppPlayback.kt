@@ -125,14 +125,16 @@ internal fun PlaybackRestoreEffect(
 
     // Copies of files opened in an earlier run that nothing names any more. After the library and the playlists have
     // loaded, as the restore is: the saved session is read by then, and it is what says which copy is still wanted.
-    var copiesSwept by remember { mutableStateOf(false) }
     LaunchedEffect(tracks != null, playlistsState.playlistsLoaded) {
-        if (copiesSwept || tracks == null || !playlistsState.playlistsLoaded) return@LaunchedEffect
-        copiesSwept = true
+        if (temporaryCopiesSwept || tracks == null || !playlistsState.playlistsLoaded) return@LaunchedEffect
+        temporaryCopiesSwept = true
         temporaryCopiesAtLaunch(namedTemporaryTracks(AppGraph.settings.resumePlayback.value, playback.state.value))
     }
 
 }
+
+/** Once per process, not per screen: a second screen of the app must not sweep what the first is waiting for. */
+private var temporaryCopiesSwept = false
 
 /**
  * The one restore of the saved session a launch gets, and who spent it. A file opened from another app takes the

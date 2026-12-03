@@ -77,6 +77,59 @@ internal class TemporaryTrackCopyWorkTest {
     }
 
     @Test
+    fun `a finished copy nobody came back for is discarded when another file takes its place`() = runTest {
+        val discarded = mutableListOf<String>()
+        val copies = SharedWork<String>(backgroundScope, onDiscard = { discarded += it })
+
+        assertEquals("a", copies.run("content://a") { "a" })
+        assertEquals("a", copies.waiting())
+        copies.cancelUnless("content://a")
+        assertEquals(emptyList(), discarded)
+
+        // A library file is opened: the copy of the file before it will never be asked for.
+        copies.cancelUnless("content://library-file")
+        assertEquals(listOf("a"), discarded)
+        assertNull(copies.waiting())
+
+        // Another file that needs a copy does the same; a copy that was played is not discarded.
+        assertEquals("b", copies.run("content://b") { "b" })
+        assertEquals("c", copies.run("content://c") { "c" })
+        assertEquals(listOf("a", "b"), discarded)
+        copies.forget()
+        copies.cancelUnless(null)
+        assertEquals(listOf("a", "b"), discarded)
+
+        // The same file again, its copy no longer good: made again in place, nothing to discard.
+        assertEquals("d", copies.run("content://d") { "d" })
+        assertEquals("d2", copies.run("content://d", stillGood = { false }) { "d2" })
+        assertEquals(listOf("a", "b"), discarded)
+    }
+
+    @Test
+    fun `time the app itself was suspended is not the sender's silence`() = runTest {
+        var clock = 0L
+        var stopped = 0
+        val done = CompletableDeferred<String>()
+        val copy = async {
+            withStallWatch(limitMs = 1_000, checkMs = 100, now = { clock }, lastProgress = { 0L }, stop = { stopped++ }) {
+                done.await()
+            }
+        }
+        // Three ticks awake, then the process is suspended for ten minutes between two ticks.
+        repeat(3) { clock += 100; advanceTimeBy(100) }
+        clock += 600_000
+        advanceTimeBy(100)
+        assertEquals(0, stopped)
+        // Awake again and still nothing from the sender: cut off a limit later, not at once.
+        repeat(9) { clock += 100; advanceTimeBy(100) }
+        assertEquals(0, stopped)
+        repeat(3) { clock += 100; advanceTimeBy(100) }
+        assertEquals(1, stopped)
+        done.complete("late")
+        assertEquals("late", copy.await())
+    }
+
+    @Test
     fun `a copy nobody wants any more is ended and leaves nothing to hand out`() = runTest {
         val copies = SharedWork<String>(backgroundScope)
         var ended = 0

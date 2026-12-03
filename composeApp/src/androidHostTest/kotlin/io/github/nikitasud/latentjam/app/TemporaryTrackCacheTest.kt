@@ -178,6 +178,18 @@ internal class TemporaryTrackCacheTest {
     }
 
     @Test
+    fun `when a copy was kept is the time of its last keeping`() {
+        val kept = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        val folder = kept.audio.parentFile!!
+        File(folder, "info.properties").setLastModified(1_000_000)
+        assertEquals(1_000_000, cache.keptAt(kept.id))
+
+        cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
+        assertTrue(assertNotNull(cache.keptAt(kept.id)) > 1_000_000)
+        assertNull(cache.keptAt("ext:" + "0".repeat(32)))
+    }
+
+    @Test
     fun `a copy that will not be played is removed alone`() {
         val playing = cache.keep(stage(byteArrayOf(1, 2, 3)), info, null)
         val dropped = cache.keep(stage(byteArrayOf(4, 5, 6)), info, null)

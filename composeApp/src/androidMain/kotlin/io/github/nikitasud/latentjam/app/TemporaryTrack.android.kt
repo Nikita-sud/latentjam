@@ -44,9 +44,10 @@ private fun temporaryTrackCache(context: Context) = TemporaryTrackCache(File(con
  * the asker's own: an asker that is cancelled and asks again (the screen that asked was rebuilt, the library list it
  * waited on was published anew, the app came back from the background) joins the work under way instead of starting
  * it over, and is handed what it made when it has ended meanwhile. Asking for another key cancels the work for the
- * key before it and forgets what it made, which nobody can use any more.
+ * key before it and forgets what it made, which nobody can use any more: [onDiscard] is told of a result that is
+ * forgotten that way without having been used.
  */
-internal class SharedWork<T : Any>(private val scope: CoroutineScope) {
+internal class SharedWork<T : Any>(private val scope: CoroutineScope, private val onDiscard: (T) -> Unit = {}) {
     private val lock = Any()
     private var running: Pair<String, Deferred<T?>>? = null
     private var finished: Pair<String, T>? = null
@@ -61,6 +62,8 @@ internal class SharedWork<T : Any>(private val scope: CoroutineScope) {
             val made = finished
             if (made != null && made.first == key && stillGood(made.second)) return made.second
             finished = null
+            // A result for the same key that is no longer good is made again in its place: nothing to discard.
+            if (made != null && made.first != key) onDiscard(made.second)
             val now = running
             if (now != null && now.first == key && now.second.isActive) {
                 now.second
@@ -95,18 +98,26 @@ internal class SharedWork<T : Any>(private val scope: CoroutineScope) {
             running = null
         }
         val made = finished
-        if (made != null && (key == null || made.first != key)) finished = null
+        if (made != null && (key == null || made.first != key)) {
+            finished = null
+            onDiscard(made.second)
+        }
     }
 
     /** What was made has been used: the next asker for the same key gets a new run. */
     fun forget() = synchronized(lock) { finished = null }
+
+    /** What a run made that is still waiting for its asker to come back, if anything is. */
+    fun waiting(): T? = synchronized(lock) { finished?.second }
 }
 
 /**
  * Runs [work] and ends it through [stop] when it has made no progress for [limitMs] ([lastProgress] and [now] are
  * read on the same clock, every [checkMs]) or when the caller is cancelled. A sender that stops answering holds a
  * blocking read for ever: only closing what is being read, which is what [stop] does, ends it. [stop] is also called
- * once when [work] has ended by itself, where it has nothing left to do.
+ * once when [work] has ended by itself, where it has nothing left to do. Time the process itself was not running
+ * (the system suspends an app in the background) is no silence of the sender's: when the watch finds that it was not
+ * run for far longer than [checkMs], it counts from that moment on.
  */
 internal suspend fun <T> withStallWatch(
     limitMs: Long,
@@ -118,7 +129,15 @@ internal suspend fun <T> withStallWatch(
 ): T = coroutineScope {
     val watch = launch {
         try {
-            while (now() - lastProgress() <= limitMs) delay(checkMs)
+            var lastCheck = now()
+            var awakeSince = lastCheck
+            while (true) {
+                val time = now()
+                if (time - lastCheck > checkMs * ASLEEP_FACTOR) awakeSince = time
+                lastCheck = time
+                if (time - maxOf(lastProgress(), awakeSince) > limitMs) break
+                delay(checkMs)
+            }
         } finally {
             stop()
         }
@@ -130,6 +149,9 @@ internal suspend fun <T> withStallWatch(
     }
 }
 
+/** A check this many times later than asked for was not late: the process was not running. */
+private const val ASLEEP_FACTOR = 5
+
 private fun monotonicMs(): Long = System.nanoTime() / 1_000_000
 
 /** A sender that hands over nothing for this long is taken for one that never will. */
@@ -137,7 +159,22 @@ private const val COPY_STALL_LIMIT_MS = 60_000L
 private const val COPY_STALL_CHECK_MS = 1_000L
 
 // Made on first use: the app's scope exists only in the running app.
-private val temporaryOpens by lazy { SharedWork<TrackDescriptor>(AppGraph.appScope) }
+private val temporaryOpens by lazy {
+    SharedWork<TrackDescriptor>(
+        scope = AppGraph.appScope,
+        // A copy made ready for a file the listener has since replaced with another, and never played.
+        onDiscard = { track ->
+            AppGraph.appScope.launch(Dispatchers.IO) {
+                if (track.id.value !in namedTemporaryTracks(null, AppGraph.playback.state.value)) {
+                    temporaryTrackCache(AndroidAppContext.value).remove(track.id.value)
+                }
+            }
+        },
+    )
+}
+
+/** What a finished copy made is handed to an asker who comes back within this time; later the file is read again. */
+private const val FINISHED_COPY_GOOD_MS = 10 * 60_000L
 
 /**
  * Makes the file another app opened ([source], a `content://` URI whose grant still holds) a temporary track: copies
@@ -150,11 +187,18 @@ internal suspend fun openTemporaryTrack(context: Context, source: String): Track
     // Only a provider's file: a bare path is readable only with storage access, and no sender may hand one over now.
     if (!isProviderFile(source)) return null
     val appContext = context.applicationContext
-    return temporaryOpens.run(
-        key = source,
-        // A copy the system cleared, or one let go since, is made again.
-        stillGood = { track -> temporaryTrackCache(appContext).entry(track.id.value) != null },
-    ) { copyAsTemporaryTrack(appContext, source) }
+    // Off the main thread: whether a finished copy is still good is asked of the storage.
+    return withContext(Dispatchers.IO) {
+        temporaryOpens.run(
+            key = source,
+            // A copy the system cleared, or one let go since, is made again; so is one from long enough ago that
+            // the sender may serve other bytes under the same address by now.
+            stillGood = { track ->
+                val keptAt = temporaryTrackCache(appContext).keptAt(track.id.value)
+                keptAt != null && System.currentTimeMillis() - keptAt < FINISHED_COPY_GOOD_MS
+            },
+        ) { copyAsTemporaryTrack(appContext, source) }
+    }
 }
 
 private suspend fun copyAsTemporaryTrack(context: Context, source: String): TrackDescriptor? = withContext(Dispatchers.IO) {
@@ -363,15 +407,20 @@ internal actual suspend fun temporaryTrackNotPlayed(track: TrackDescriptor): Uni
 }
 
 internal actual suspend fun temporaryTracksLeftTheQueue(): Unit = withContext(Dispatchers.IO) {
-    temporaryTrackCache(AndroidAppContext.value)
-        .releaseUnused(keptBefore = System.currentTimeMillis() - TEMPORARY_COPY_FRESH_MS)
+    temporaryTrackCache(AndroidAppContext.value).releaseUnused(
+        keptBefore = System.currentTimeMillis() - TEMPORARY_COPY_FRESH_MS,
+        keep = waitingCopy(),
+    )
 }
+
+/** The copy a finished open holds for an asker that has not come back for it yet. */
+private fun waitingCopy(): Set<String> = setOfNotNull(temporaryOpens.waiting()?.id?.value)
 
 internal actual suspend fun temporaryCopiesAtLaunch(named: Set<String>): Unit = withContext(Dispatchers.IO) {
     val now = System.currentTimeMillis()
     temporaryTrackCache(AndroidAppContext.value).releaseUnused(
         keptBefore = now - TEMPORARY_COPY_FRESH_MS,
-        keep = named,
+        keep = named + waitingCopy(),
         // A copy under way is written to all the time, and one that is not for a minute is cut off.
         stagedBefore = now - 2 * COPY_STALL_LIMIT_MS,
     )

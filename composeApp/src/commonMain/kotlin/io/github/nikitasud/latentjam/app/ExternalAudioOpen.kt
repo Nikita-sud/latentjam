@@ -121,10 +121,10 @@ internal fun ExternalAudioOpenEffect(
     val currentNotPlayed by rememberUpdatedState(onNotPlayed)
     LaunchedEffect(opener, request, active, tracks, playbackReady) {
         val selected = request ?: return@LaunchedEffect
-        // A copy still being made of the file opened before this one serves nobody now.
-        temporaryOpenSuperseded(exceptUri = selected.uri)
         val loaded = tracks ?: return@LaunchedEffect
         if (!active || !playbackReady) return@LaunchedEffect
+        // A copy still being made of the file opened before this one serves nobody now.
+        temporaryOpenSuperseded(exceptUri = selected.uri)
         currentBegin()
         val stillCurrent = { currentRevision() == selected.userChoiceRevisionAtRequest }
         withOpeningNotice(notice = { currentOpening() }) {
