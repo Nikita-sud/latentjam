@@ -125,6 +125,51 @@ internal class IosOfflineEngineTest {
         }
     }
 
+    @Test fun anOutputThatChangedWithoutAnyNoticeGetsItsLevelBeforeTheFirstFrameOfAStart() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val before = engine.renderOffline(4410)
+                engine.pause()
+                // The DAC joins while paused, and neither the notice nor a refresh reaches the engine before Play.
+                route = dac
+                assertTrue(engine.play())
+                val after = engine.renderOffline(4410)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (before.size + j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j after the start: ${after[j]} vs $expected")
+                }
+                assertEquals(0, engine.state.value.preampMillibels, "main-thread state is the refresh's job")
+                engine.refreshOutputRoute()
+                assertEquals(-1800, engine.state.value.preampMillibels)
+
+                // A backup restored with a lower level for the output in use lowers it at once; a higher one does not raise it.
+                runBlocking { engine.restoreOutputLevels(EqualizerPreampRoutes.encodePortable(mapOf("usb:test dac" to -2400))) }
+                assertEquals(-2400, engine.state.value.preampMillibels)
+                runBlocking { engine.restoreOutputLevels(EqualizerPreampRoutes.encodePortable(mapOf("usb:test dac" to -300))) }
+                assertEquals(-2400, engine.state.value.preampMillibels)
+                assertEquals(
+                    mapOf("usb:test dac" to -2400),
+                    EqualizerPreampRoutes.decodePortable(engine.exportOutputLevels()).filterKeys { it.startsWith("usb:") },
+                )
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
     @Test fun aQuieterOutputTakesItsLevelFromTheNoticeBeforeTheMainQueueRefresh() {
         val defaults = NSUserDefaults.standardUserDefaults
         val saved = defaults.objectForKey(PREAMP_ROUTES)

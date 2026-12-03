@@ -873,6 +873,9 @@ internal class IosAudioEngine(
     }
 
     private fun ensureEngineRunning(): Boolean {
+        // Before anything can sound, whether the engine has to start or only the node: an output that changed while
+        // nothing played may not have been told to anyone yet, and a quieter one gets its level before the first frame.
+        applyQuieterRouteNow()
         if (engine.running) return true
         // Before the first frame can sound, not only at the next change of the gain.
         if (silentOutput) engine.mainMixerNode.outputVolume = 0f
@@ -921,11 +924,31 @@ internal class IosAudioEngine(
                 settings = updated
                 applySettings()
                 if (lowered && (!engine.running || !playing)) lj_eq_ios_settle_preamp(equalizer)
+                // The output may have changed again since it was read above: the level just set belongs to the one
+                // shown, and a quieter output now in use keeps its own.
+                applyQuieterRouteNow()
                 publishEqualizerState()
             }
         }
     }
     override fun refreshRoute() = refreshOutputRoute()
+
+    override fun exportOutputLevels(): String? = preamps.exportHandSet()
+
+    override suspend fun restoreOutputLevels(encoded: String) {
+        withContext(Dispatchers.Main.immediate) {
+            preamps.mergeLowest(encoded)
+            // A restore only ever lowers: the output in use takes a lower level at once, as a drop by hand does.
+            val level = minOf(settings.preamp, preamps.enter(currentRoute.kind, currentRouteKey))
+            if (level < settings.preamp) {
+                settings = settings.copy(preamp = level).sanitized()
+                applySettings()
+                lj_eq_ios_settle_preamp(equalizer)
+                publishEqualizerState()
+            }
+            applyQuieterRouteNow()
+        }
+    }
     override suspend fun reset() { edit { SoftwareEqualizerSettings(enabled = it.enabled, preset = 0, preamp = it.preamp) } }
 
     internal fun refreshOutputRoute(detected: DetectedRoute = routeSource()) {
@@ -979,7 +1002,7 @@ internal class IosAudioEngine(
     internal fun applyQuieterRouteNow() {
         val route = routeSource()
         val kind = route.kind ?: return
-        val level = EqualizerPreampRoutes.resolve(preamps.snapshot, kind, EqualizerPreampRoutes.keyFor(kind, route.name)).first
+        val level = preamps.levelFor(kind, EqualizerPreampRoutes.keyFor(kind, route.name))
         if (level >= unitLevel) return
         // The floor first: a main-thread publication racing this one then also carries the quieter level.
         noticeFloor = if (noticeFloor == NO_FLOOR) level else minOf(noticeFloor, level)
