@@ -50,7 +50,9 @@ developer or with any third party.
 - **Delete file** removes a file through the system's own confirmation dialog.
 - **Local backup** writes a backup file to the location you choose, and restores from it. The file
   carries your playlists, favourites, listening history, recent searches, hidden tracks, SMART
-  exclusions, the duplicate finder's decisions and settings.
+  exclusions, the duplicate finder's decisions and settings. The settings include the output levels
+  you set by hand, each saved with the name of its output (for example the name of a Bluetooth
+  headset or a USB DAC).
 - **Listening history import** reads a file you choose (a ListenBrainz export or a Last.fm CSV),
   on the device, and adds the listens that match your library to the listening history.
 
