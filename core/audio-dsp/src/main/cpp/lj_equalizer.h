@@ -34,6 +34,14 @@ double lj_eq_rising_level(const lj_equalizer *eq);
 /* Render thread or stopped: the linear pre-amp gain in force when a louder level was published but no block has
  * rendered since (an edit made while paused), else 0. Carried into a new core, it rises over its second there. */
 double lj_eq_pending_raise_level(const lj_equalizer *eq);
+/* Render thread or stopped: the loudest linear pre-amp gain applied to any frame rendered since the previous call
+ * (the frames of a drain included), or 0 when none was. What the audio handed on really carries, mid-ramp
+ * included, where the published level only says where it is heading. lj_eq_reset forgets it. */
+double lj_eq_take_peak_level(lj_equalizer *eq);
+/* Render thread or stopped: the loudest linear pre-amp gain any of the next `frames` rendered frames can carry
+ * with what is published now. Never below what they then carry; equal to it unless a level is published in
+ * between. A rise climbs evenly in dB, so this is the level `frames` further into it. */
+double lj_eq_level_ahead(const lj_equalizer *eq, int frames);
 /* Any thread: the newest published level holds at once at the next rendered block (or reset), up or down, with
  * nothing pending (the output changed while stopped: the new device's level, not a rise from the old one's). */
 void lj_eq_snap_preamp(lj_equalizer *eq);

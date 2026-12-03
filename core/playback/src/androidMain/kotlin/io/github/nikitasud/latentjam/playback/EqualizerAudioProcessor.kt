@@ -139,10 +139,14 @@ internal class EqualizerAudioProcessor(
         val settings = readSettings()
         val stoppedRaise = takeStoppedRaiseLevel()
         if (stoppedRaise != null) dsp.seedPendingRaise(stoppedRaise, settings) else dsp.update(settings)
-        meter?.recordProcessed(settings.preamp)
+        // What the block will carry, said before it is rendered: a level lowered while it renders must still find
+        // it. Two blocks' worth, for the one that may start before that lower level is published.
+        val frames = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
+        meter?.expectProcessed(EqualizerMeter.millibelsAtLeast(dsp.levelAhead(2 * frames)))
         val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val output = replaceOutputBuffer(if (isFloat) inputBuffer.remaining() * 2 else inputBuffer.remaining())
         if (isFloat) dsp.processPcm16ToFloat(inputBuffer, output) else dsp.processPcm16(inputBuffer, output)
+        recordProcessed(dsp)
         fadePending = false
         ended = false
         output.flip()
@@ -161,8 +165,19 @@ internal class EqualizerAudioProcessor(
         val output = replaceOutputBuffer(prefix.size + pending * inputAudioFormat.channelCount * sampleBytes)
         output.put(prefix)
         if (isFloat) dsp.drainFloat(output) else dsp.drainPcm16(output)
+        recordProcessed(dsp)
         output.flip()
         meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain())
+    }
+
+    /**
+     * Tells the meter the level the frames just rendered really carried: the core's own loudest gain over them. Not
+     * the level in the settings, which a rise only reaches after its second: a guard for a level raised by mistake
+     * and taken straight back is measured from the little the rise had reached, not from where it was heading.
+     */
+    private fun recordProcessed(dsp: NativeEqualizer) {
+        val meter = meter ?: return
+        dsp.takePeakLevel()?.let { meter.recordProcessed(EqualizerMeter.millibelsAtLeast(it)) }
     }
 }
 

@@ -25,6 +25,13 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
     val level: Double get() = NativeEqualizerJni.level(requireHandle())
     /** The linear output level when a rise is currently under way, or null when steady or falling. */
     val risingLevel: Double? get() = NativeEqualizerJni.risingLevel(requireHandle()).takeIf { it > 0.0 }
+    /**
+     * The loudest linear output level any frame rendered since this was last asked was given, the frames of a drain
+     * included; null when none was rendered. Mid-ramp it is what the audio carries, not the level it is heading for.
+     */
+    fun takePeakLevel(): Double? = NativeEqualizerJni.takePeakLevel(requireHandle()).takeIf { it > 0.0 }
+    /** The loudest linear output level any of the next [frames] frames can carry with the settings given so far. */
+    fun levelAhead(frames: Int): Double = NativeEqualizerJni.levelAhead(requireHandle(), frames)
     actual val latencyFrames: Int get() = NativeEqualizerJni.latency(requireHandle())
     actual fun update(settings: SoftwareEqualizerSettings) {
         if (settings == this.settings) return
@@ -123,6 +130,8 @@ internal object NativeEqualizerJni {
     external fun latency(handle: Long): Int
     external fun level(handle: Long): Double
     external fun risingLevel(handle: Long): Double
+    external fun takePeakLevel(handle: Long): Double
+    external fun levelAhead(handle: Long, frames: Int): Double
     external fun startLevel(handle: Long, level: Double)
     external fun settlePreamp(handle: Long)
     external fun processFloat(handle: Long, samples: FloatArray, frames: Int, channels: Int)

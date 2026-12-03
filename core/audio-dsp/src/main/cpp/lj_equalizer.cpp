@@ -217,6 +217,8 @@ struct lj_equalizer {
     double preamp = 1, preampTarget = 1, preampStep = 0;
     int preampRemaining = 0;
     bool preampRising = false, startLevelSeeded = false;
+    /* The loudest pre-amp gain applied to a frame since lj_eq_take_peak_level last asked; 0: none rendered. */
+    double peakLevel = 0;
     /* Producer side only: the tone last published, so a pure level edit publishes no new filters. */
     ToneKey publishedTone{};
     bool tonePublished = false;
@@ -294,6 +296,7 @@ struct lj_equalizer {
             preamp = --preampRemaining == 0 ? preampTarget : preampRising ? preamp * preampStep : preamp + preampStep;
         }
         const double level = preamp;
+        if (level > peakLevel) peakLevel = level;
         if (level != 1.0) {
             for (int c = 0; c < channels; ++c) samples[c] = float(double(samples[c]) * level);
         }
@@ -355,7 +358,7 @@ void lj_eq_reset(lj_equalizer *eq) {
     }
     eq->limiter.reset(); eq->priming = eq->limiter.latency; eq->pending = 0; eq->fadePosition = eq->fadeFrames;
     eq->ditherState = kInitialDitherSeed;
-    eq->draining = false;
+    eq->draining = false; eq->peakLevel = 0;
     eq->meterGain.store(1); eq->lastRender.store(0);
 }
 void lj_eq_fade_in(lj_equalizer *eq) { if (eq) eq->fadePosition = 0; }
@@ -377,6 +380,33 @@ double lj_eq_pending_raise_level(const lj_equalizer *eq) {
     if (!eq || lj_eq_rising_level(eq) > 0.0) return 0.0;
     const double base = lj_eq_current_level(eq);
     return eq->preampPublished.load(std::memory_order_acquire) > base ? base : 0.0;
+}
+double lj_eq_take_peak_level(lj_equalizer *eq) {
+    if (!eq) return 0.0;
+    const double peak = eq->peakLevel;
+    eq->peakLevel = 0;
+    return peak;
+}
+double lj_eq_level_ahead(const lj_equalizer *eq, int frames) {
+    if (!eq) return 1.0;
+    // What the next block's first frame starts from: a snap holds at once, up or down; a settle only lowers.
+    const double snapped = eq->snappedLevel.load(std::memory_order_acquire);
+    const double target = eq->preampPublished.load(std::memory_order_acquire);
+    double base = snapped > 0.0 ? snapped : eq->preamp;
+    bool ramping = snapped <= 0.0 && eq->preampRemaining > 0;
+    const double cap = eq->settledCeiling.load(std::memory_order_acquire);
+    if (cap > 0.0 && std::min(cap, target) < base) { base = std::min(cap, target); ramping = false; }
+    if (target <= base) {
+        // Steady, or falling from here; a fresh core takes a lower level before its first frame.
+        const bool fresh = eq->limiter.frameNumber <= uint64_t(eq->limiter.latency) && !eq->startLevelSeeded;
+        return target < base && target != eq->preampTarget && fresh ? target : base;
+    }
+    if (frames <= 0 || !(base > 0)) return base;
+    // The rise under way keeps its step; a level published since starts a new one over the full second.
+    if (ramping && eq->preampRising && target == eq->preampTarget) {
+        return frames >= eq->preampRemaining ? target : std::min(target, base * std::pow(eq->preampStep, frames));
+    }
+    return frames >= eq->riseFrames ? target : std::min(target, base * std::pow(target / base, double(frames) / eq->riseFrames));
 }
 void lj_eq_snap_preamp(lj_equalizer *eq) {
     if (!eq) return;

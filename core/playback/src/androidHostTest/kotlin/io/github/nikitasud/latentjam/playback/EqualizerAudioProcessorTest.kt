@@ -465,6 +465,53 @@ internal class EqualizerAudioProcessorTest {
         assertTrue(after.last() > 10000 * 0.063, "and above where it started")
     }
 
+    @Test fun theMeterKnowsWhatARiseReachedNotWhereItIsHeading() {
+        val meter = EqualizerMeter()
+        var preamp = -3000
+        val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        val tenth = List(4800) { 1000 }
+        processor.queueInput(buffer(tenth))
+        assertEquals(-3000, meter.bufferedPreamp())
+        // Raised to 0 dB by mistake. The rise takes a second: a tenth of a second in, the audio is 3 dB up, and a
+        // block that may be on its way while a lower level is set can add 3 more. Nothing is anywhere near 0 dB.
+        preamp = 0
+        processor.queueInput(buffer(tenth))
+        assertTrue(meter.bufferedPreamp() in -2401..-2399, "3 dB reached, 3 more for the block after: ${meter.bufferedPreamp()}")
+        // Taken straight back: what is buffered is what the rise reached, and the guard is measured from that.
+        preamp = -3000
+        processor.queueInput(buffer(tenth))
+        assertTrue(meter.bufferedPreamp() in -2701..-2699, "the loudest audio rendered: ${meter.bufferedPreamp()}")
+        // The end of a stream pushes out the frames the limiter held; mid-rise they are a little louder still.
+        preamp = 0
+        processor.queueInput(buffer(tenth))
+        processor.queueEndOfStream()
+        assertTrue(meter.bufferedPreamp() in -2401..-2399, "${meter.bufferedPreamp()}")
+        processor.reset()
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp(), "a released output holds nothing, expected or rendered")
+    }
+
+    @Test fun aGainInMillibelsIsNeverQuieterThanTheGain() {
+        for (level in -3000..0 step 50) {
+            assertEquals(level, EqualizerMeter.millibelsAtLeast(Math.pow(10.0, level / 2000.0)), "a steady level is itself")
+        }
+        assertEquals(-599, EqualizerMeter.millibelsAtLeast(Math.pow(10.0, -599.5 / 2000.0)), "between two: the louder")
+        assertEquals(0, EqualizerMeter.millibelsAtLeast(1.0))
+        assertEquals(0, EqualizerMeter.millibelsAtLeast(Double.NaN), "unknown is as loud as it gets")
+        assertEquals(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, EqualizerMeter.millibelsAtLeast(1e-9))
+        // A block being rendered counts before it is recorded, and nothing expected outlives a release.
+        val meter = EqualizerMeter()
+        meter.expectProcessed(-1200)
+        assertEquals(-1200, meter.bufferedPreamp(), "the first block, while it renders")
+        meter.recordProcessed(-1800, nowMs = 1_000L)
+        assertEquals(-1200, meter.bufferedPreamp())
+        meter.expectProcessed(-2400)
+        assertEquals(-1800, meter.bufferedPreamp(), "what was rendered stays for as long as it may be buffered")
+        meter.forgetProcessed()
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp())
+    }
+
     @Test fun theMeterKeepsTheLoudestLevelOfTheLastSecondAndAHalfOfAudio() {
         val meter = EqualizerMeter()
         meter.recordProcessed(0, nowMs = 10_000L)

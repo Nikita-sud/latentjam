@@ -266,6 +266,63 @@ int main() {
         require(lj_eq_current_level(cold) > floor24 && lj_eq_current_level(cold) < 0.2, "settled drop then raise climbs over 1s");
         lj_eq_destroy(next); lj_eq_destroy(paused); lj_eq_destroy(cold);
     }
+    // The level the rendered audio carried, mid-ramp included, and the level ahead: the first is the loudest gain
+    // given to any frame since it was last asked for, the second never falls short of it for the frames named.
+    {
+        auto *core = lj_eq_create(48000, 1);
+        lj_eq_set_settings(core, 0, levels, 0, -3000); lj_eq_reset(core);
+        require(lj_eq_take_peak_level(core) == 0.0, "nothing rendered: no level");
+        const double quiet = std::pow(10.0, -1.5);
+        std::vector<float> block(4800, 0.5f);
+        lj_eq_process_f32(core, block.data(), 4800);
+        require(std::abs(lj_eq_take_peak_level(core) - quiet) < 1e-12, "steady: the level itself");
+        require(lj_eq_take_peak_level(core) == 0.0, "told once");
+        // A raise to 0 dB by mistake: 100 ms later the audio is 3 dB up, not 30.
+        lj_eq_set_settings(core, 0, levels, 0, 0);
+        const double ahead = lj_eq_level_ahead(core, 4800);
+        lj_eq_process_f32(core, block.data(), 4800);
+        const double reached = lj_eq_take_peak_level(core);
+        require(std::abs(20 * std::log10(reached / quiet) - 3.0) < 0.01, "100 ms into the rise the audio carries 3 dB more");
+        require(reached == lj_eq_current_level(core), "a rising block is loudest at its last frame");
+        require(ahead >= reached * (1 - 1e-12) && ahead <= reached * (1 + 1e-9), "the level ahead is the one then reached");
+        require(lj_eq_level_ahead(core, 96000) == 1.0, "and never past the level it rises to");
+        // Straight back: the fall starts from what was reached, not from 0 dB.
+        lj_eq_set_settings(core, 0, levels, 0, -3000);
+        require(lj_eq_level_ahead(core, 4800) == reached, "falling: nothing ahead is louder than now");
+        lj_eq_process_f32(core, block.data(), 4800);
+        const double falling = lj_eq_take_peak_level(core);
+        require(falling < reached && falling > reached * 0.99, "a falling block is loudest at its first frame");
+        require(std::abs(lj_eq_current_level(core) - quiet) < 1e-12, "and is down within its 20 ms");
+        // Whatever is published, settled, snapped or restarted between blocks of any length.
+        uint32_t seed = 20261204u;
+        auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+        for (int i = 0; i < 6000; ++i) {
+            const uint32_t action = next() % 10;
+            if (action < 4) lj_eq_set_settings(core, 0, levels, 0, -int(next() % 61) * 50);
+            if (action == 1) lj_eq_settle_preamp(core);
+            if (action == 2) lj_eq_snap_preamp(core);
+            if (action == 3 || action == 4) lj_eq_reset(core);
+            const int count = 1 + int(next() % 4800);
+            const double bound = lj_eq_level_ahead(core, count);
+            lj_eq_process_f32(core, block.data(), count);
+            const double peak = lj_eq_take_peak_level(core);
+            require(peak >= quiet * (1 - 1e-12) && peak <= 1.0, "every rendered block carried a level");
+            require(bound >= peak * (1 - 1e-9), "the level ahead never falls short of what is then rendered");
+            // Above it only by a fall's first step, or by the rise a fresh core's delay line holds back.
+            require(bound <= peak * 1.02, "and is no guess: it is the level reached");
+        }
+        // The frames a drain pushes out carry a rise on; the stream itself stays where its last input frame left it.
+        auto *eos = lj_eq_create(48000, 1);
+        lj_eq_set_settings(eos, 0, levels, 0, -3000); lj_eq_reset(eos);
+        lj_eq_set_settings(eos, 0, levels, 0, 0);
+        std::vector<int16_t> in(4800, 1000), out(4800);
+        int taken = lj_eq_render_s16(eos, in.data(), out.data(), 4800);
+        const double beforeDrain = lj_eq_take_peak_level(eos);
+        taken += lj_eq_drain_s16(eos, out.data() + taken, 4800 - taken);
+        require(taken == 4800 && lj_eq_take_peak_level(eos) > beforeDrain, "drained frames are further into the rise");
+        require(lj_eq_current_level(eos) == beforeDrain, "the stream stands where its last input frame left it");
+        lj_eq_destroy(eos); lj_eq_destroy(core);
+    }
     // A settle never raises at once: a louder level that raced in rises over its second as an edit does.
     {
         auto *core = lj_eq_create(48000, 1);

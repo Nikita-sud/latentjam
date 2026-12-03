@@ -5,6 +5,7 @@
 package io.github.nikitasud.latentjam.playback
 
 import java.util.concurrent.atomic.AtomicLongArray
+import kotlin.math.ceil
 import kotlin.math.log10
 
 /** Audio-owned primitive writes; UI snapshots are allocated only by an active collector. */
@@ -45,7 +46,22 @@ internal class EqualizerMeter {
      */
     private val buckets = AtomicLongArray(BUCKET_SLOTS)
 
-    /** Audio thread, per processed buffer: the level it was rendered at. No allocation; safe for negative [nowMs]. */
+    /**
+     * The loudest level the audio thread may be rendering right now, or render next before a level published since
+     * reaches it: a block's level is recorded only once it is rendered, and one rendered mid-rise is louder than
+     * any before it. [NOTHING_PROCESSED] before the first block.
+     */
+    @Volatile private var expected = NOTHING_PROCESSED
+
+    /** Audio thread, before a block is rendered: no louder than [levelMillibels], it and the block after it. */
+    fun expectProcessed(levelMillibels: Int) {
+        expected = levelMillibels
+    }
+
+    /**
+     * Audio thread, per processed buffer: the loudest level it was rendered at. Mid-rise that is the level reached,
+     * not the one it rises to. No allocation; safe for negative [nowMs].
+     */
     fun recordProcessed(levelMillibels: Int, nowMs: Long = (System.nanoTime() - originNanos) / 1_000_000L) {
         val bucket = (Math.floorDiv(nowMs, BUCKET_MS) + BUCKET_ORIGIN).coerceIn(1L, MAX_SHIFTED_BUCKET)
         val slot = bucket.mod(BUCKET_SLOTS)
@@ -57,20 +73,23 @@ internal class EqualizerMeter {
     /** The player released its output: nothing processed is buffered any more. */
     fun forgetProcessed() {
         for (i in 0 until BUCKET_SLOTS) buckets.set(i, 0L)
+        expected = NOTHING_PROCESSED
     }
 
     /**
      * The loudest level among audio processed in the [BUFFERED_WINDOW_MS] up to the newest processed audio (what the
-     * output buffer may still hold, also while paused: a level lowered a moment before leaves louder audio queued),
-     * in millibels, or [NOTHING_PROCESSED].
+     * output buffer may still hold, also while paused: a level lowered a moment before leaves louder audio queued)
+     * and the block being rendered now ([expectProcessed]), in millibels, or [NOTHING_PROCESSED].
      */
     fun bufferedPreamp(): Int {
+        // First: a block recorded while this reads is then in one of the two.
+        val expected = expected
         var newest = -1L
         for (i in 0 until BUCKET_SLOTS) {
             val packed = buckets.get(i)
             if (packed != 0L) newest = maxOf(newest, packed ushr 20)
         }
-        if (newest < 0) return NOTHING_PROCESSED
+        if (newest < 0) return expected
         var loudest = NOTHING_PROCESSED
         for (i in 0 until BUCKET_SLOTS) {
             val packed = buckets.get(i)
@@ -78,7 +97,8 @@ internal class EqualizerMeter {
             val level = unpackLevel(packed)
             if (loudest == NOTHING_PROCESSED || level > loudest) loudest = level
         }
-        return loudest
+        // NOTHING_PROCESSED is below every level.
+        return maxOf(loudest, expected)
     }
 
     private fun unpackLevel(packed: Long): Int = (packed and LEVEL_MASK).toInt() - LEVEL_OFFSET
@@ -101,6 +121,17 @@ internal class EqualizerMeter {
 
     companion object {
         const val NOTHING_PROCESSED = Int.MIN_VALUE
+
+        /**
+         * A linear gain in millibels, rounded up: never quieter than the gain itself, so a guard measured from it
+         * is never too shallow. A gain that is a whole number of millibels (every steady level) stays that number.
+         */
+        fun millibelsAtLeast(gain: Double): Int = when {
+            gain.isNaN() || gain >= 1.0 -> 0
+            gain <= 0.0 -> SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS
+            else -> ceil(2000.0 * log10(gain) - 1e-6).toInt()
+                .coerceIn(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, SoftwareEqualizerSettings.MAX_PREAMP_MILLIBELS)
+        }
         const val NO_OUTPUT_TIME = Long.MIN_VALUE
         private const val BUCKET_MS = 100L
         /** Two and a half seconds of buckets: more than the window, so it never wraps onto itself. */
