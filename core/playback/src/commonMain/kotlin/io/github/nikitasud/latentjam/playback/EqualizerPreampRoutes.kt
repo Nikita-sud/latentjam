@@ -48,7 +48,10 @@ internal object EqualizerPreampRoutes {
         if (kind == null) return DEFAULT_KEY
         val prefix = prefixOf(kind)
         if (kind == EqualizerOutputKind.SPEAKER) return prefix
-        val normalized = name?.trim()?.replace(WHITESPACE, " ")?.lowercase()?.takeIf { it.isNotEmpty() }
+        // Through bytes and back, as a stored key goes: half of a surrogate pair in a name must not make a key that
+        // reads back as another one after a restart.
+        val normalized = name?.trim()?.replace(WHITESPACE, " ")?.lowercase()?.encodeToByteArray()?.decodeToString()
+            ?.takeIf { it.isNotEmpty() }
         return if (normalized != null) "$prefix:${normalized.takeCodePoints(MAX_NAME_CODE_POINTS)}" else prefix
     }
 
@@ -99,6 +102,12 @@ internal object EqualizerPreampRoutes {
 
     /** The part of a stored key that names its kind: "usb" of "usb:cx31993". */
     private fun kindPrefix(key: String): String = key.substringBefore(':')
+
+    /** The kind a stored key was written for, or null when its first part names none ("default", "floor", anything else). */
+    private fun kindOfKey(key: String): EqualizerOutputKind? {
+        val prefix = kindPrefix(key)
+        return EqualizerOutputKind.entries.firstOrNull { prefixOf(it) == prefix }
+    }
 
     /**
      * [key] set to [millibels] (0 included) and made the most recently used; the oldest beyond the cap go, except
@@ -196,6 +205,8 @@ internal object EqualizerPreampRoutes {
             val mark = parts.getOrNull(3)
             if (parts[0] != VERSION || parts.size !in 3..4 || key == null || value == null || (mark != null && mark != INHERITED_MARK)) {
                 damaged = true
+                // A line that lost its level could have held any: the lines that kept theirs say nothing about it.
+                if (value == null) lowest = SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS
                 continue
             }
             result.remove(key)
@@ -217,7 +228,12 @@ internal object EqualizerPreampRoutes {
         routes.entries.filter { it.key.isNotEmpty() && it.key !in inherited && it.key != QUIET_FLOOR_KEY }
             .joinToString(",") { (key, value) -> "${key.encodeHex()}:${sanitize(value)}" }
 
-    /** What [encodePortable] wrote; a pair that does not read is skipped, as a backup from a later build may hold one. */
+    /**
+     * What [encodePortable] wrote; a pair that does not read is skipped, as a backup from a later build may hold one.
+     * So is a key that names no output of a known kind: a backup is a file anyone can write, and neither the floor
+     * nor a made-up kind is a level somebody set for an output. The level set before any output could be named
+     * ([DEFAULT_KEY]) is one, and comes in.
+     */
     fun decodePortable(encoded: String?): LinkedHashMap<String, Int> {
         val result = LinkedHashMap<String, Int>()
         if (encoded.isNullOrEmpty()) return result
@@ -226,6 +242,7 @@ internal object EqualizerPreampRoutes {
             val parts = pair.split(':')
             if (parts.size != 2) continue
             val key = parts[0].decodeHex()?.takeIf { it.isNotEmpty() } ?: continue
+            if (key != DEFAULT_KEY && kindOfKey(key) == null) continue
             val value = parts[1].toIntOrNull()?.takeIf { it <= 0 }?.let(::sanitize) ?: continue
             result[key] = minOf(result[key] ?: value, value)
         }
@@ -234,8 +251,10 @@ internal object EqualizerPreampRoutes {
 
     /**
      * [restored] folded into [routes]: per output the lower of the two levels, so a restore can lower a level but
-     * never raise one. Outputs only the backup knows come in as the least recently used. Returns the levels and
-     * which of them are still inherited.
+     * never raise one. Outputs only the backup knows come in as the least recently used, no louder than they would
+     * have started here without the backup (an inherited level, or the floor of a damaged table), and only into the
+     * room that is left: a restore never pushes out a level of this phone. Returns the levels and which of them are
+     * still inherited.
      */
     fun mergedLowest(
         routes: Map<String, Int>,
@@ -244,7 +263,17 @@ internal object EqualizerPreampRoutes {
     ): Pair<LinkedHashMap<String, Int>, Set<String>> {
         val result = LinkedHashMap<String, Int>(routes.size + restored.size)
         val stillInherited = HashSet(inherited)
-        for ((key, value) in restored) if (key.isNotEmpty() && key !in routes) result[key] = sanitize(value)
+        val room = (MAX_STORED_ROUTES - routes.size).coerceAtLeast(0)
+        // Of more than fit, the ones the backup used last.
+        val incoming = restored.entries.filter { it.key.isNotEmpty() && it.key != QUIET_FLOOR_KEY && it.key !in routes }
+            .takeLast(room)
+        for ((key, value) in incoming) {
+            val fromBackup = sanitize(value)
+            val startsHereAt = resolve(routes, kindOfKey(key), key, inherited).first
+            result[key] = minOf(fromBackup, startsHereAt)
+            // The lower level is this phone's, not one set by hand for this output: kept for it, never handed on.
+            if (startsHereAt < fromBackup) stillInherited += key
+        }
         for ((key, value) in routes) {
             val own = sanitize(value)
             val other = restored[key]?.let(::sanitize)

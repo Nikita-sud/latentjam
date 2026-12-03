@@ -308,4 +308,89 @@ internal class EqualizerPreampRoutesTest {
         table.mergeLowest("not a backup")
         assertEquals(-2400, table.snapshot["usb:cx31993"])
     }
+
+    private fun portable(vararg levels: Pair<String, Int>): String = EqualizerPreampRoutes.encodePortable(linkedMapOf(*levels))
+
+    @Test
+    fun anOutputOnlyTheBackupKnowsComesInNoLouderThanItWouldHaveStartedHere() {
+        // This phone never met the dongle: it would have started at the level set by hand for the jack.
+        var stored: String? = null
+        val table = PreampRouteTable(load = { stored }, save = { stored = it })
+        table.set("wired", -2400)
+        assertEquals(-2400, table.levelFor(EqualizerOutputKind.USB, "usb:cx31993"))
+        table.mergeLowest(portable("usb:cx31993" to 0, "usb:quiet" to -2700, "bluetooth:buds" to -600))
+        assertEquals(-2400, table.levelFor(EqualizerOutputKind.USB, "usb:cx31993"), "a restore never makes an output louder")
+        assertTrue(table.isInherited("usb:cx31993"), "the level is this phone's, not one set for the dongle")
+        assertEquals(-2700, table.levelFor(EqualizerOutputKind.USB, "usb:quiet"), "a lower level of the backup is taken")
+        assertFalse(table.isInherited("usb:quiet"))
+        assertEquals(-600, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"), "nothing here said otherwise")
+        assertEquals(
+            mapOf("wired" to -2400, "usb:quiet" to -2700, "bluetooth:buds" to -600),
+            EqualizerPreampRoutes.decodePortable(table.exportHandSet()),
+            "the capped level is not passed on as hand-set",
+        )
+
+        // After a damaged table nothing but the speaker comes in above its floor.
+        var broken: String? = EqualizerPreampRoutes.encode(mapOf("usb:cx31993" to -1800)) + "\nv2|62746c65|-2100|x|y"
+        val floored = PreampRouteTable(load = { broken }, save = { broken = it })
+        floored.mergeLowest(portable("bluetooth:buds" to 0, "speaker" to 0, "default" to -300, "other:dock" to -2500))
+        assertEquals(-2100, floored.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"))
+        assertEquals(0, floored.levelFor(EqualizerOutputKind.SPEAKER, "speaker"))
+        assertEquals(-2100, floored.snapshot[EqualizerPreampRoutes.DEFAULT_KEY])
+        assertEquals(-2500, floored.levelFor(EqualizerOutputKind.OTHER, "other:dock"))
+        assertEquals(-2100, floored.snapshot[EqualizerPreampRoutes.QUIET_FLOOR_KEY])
+    }
+
+    @Test
+    fun aBackupNamesOnlyOutputsOfAKnownKindAndNeverPushesOutALevelOfThisPhone() {
+        // A file anyone can write: no floor, no kind made up to be "the lowest of its kind" sixty-four times.
+        val hostile = (0 until 64).map { "k$it:x" to -100 } + listOf("floor" to -3000, "usb:real" to -900, "default" to -200)
+        assertEquals(
+            mapOf("usb:real" to -900, "default" to -200),
+            EqualizerPreampRoutes.decodePortable(portable(*hostile.toTypedArray())),
+        )
+
+        var stored: String? = null
+        val table = PreampRouteTable(load = { stored }, save = { stored = it })
+        table.set("bluetooth:buds", -2000)
+        table.set("bluetooth:car", -3000)
+        table.set("usb:dac", -1800)
+        table.mergeLowest(portable(*hostile.toTypedArray()))
+        assertEquals(-2000, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"))
+        assertEquals(null, table.snapshot[EqualizerPreampRoutes.QUIET_FLOOR_KEY])
+        assertEquals(5, table.snapshot.size)
+
+        // A full table takes only what there is room for, the backup's most recent first; its own levels all stay.
+        var full: String? = null
+        val crowded = PreampRouteTable(load = { full }, save = { full = it })
+        for (i in 0 until 62) crowded.set("bluetooth:own-$i", -100 - i)
+        val before = crowded.snapshot.toMap()
+        crowded.mergeLowest(portable("bluetooth:a" to -3000, "bluetooth:b" to -2900, "bluetooth:c" to -2800, "bluetooth:own-0" to -500))
+        assertEquals(64, crowded.snapshot.size)
+        for ((key, level) in before) if (key != "bluetooth:own-0") assertEquals(level, crowded.snapshot[key], key)
+        assertEquals(-500, crowded.snapshot["bluetooth:own-0"], "a level both know still takes the lower")
+        assertEquals(null, crowded.snapshot["bluetooth:a"])
+        assertEquals(-2900, crowded.snapshot["bluetooth:b"])
+        assertEquals(-2800, crowded.snapshot["bluetooth:c"])
+    }
+
+    @Test
+    fun aDamagedLineWithoutItsLevelHoldsEveryLostOutputAtTheQuietestSetting() {
+        // The line of the DAC was cut after its key: the Bluetooth line above says nothing about what it held.
+        val cut = EqualizerPreampRoutes.encode(mapOf("bluetooth:buds" to 0)) + "\nv1|7573623a646163"
+        val decoded = EqualizerPreampRoutes.decodeChecked(cut)
+        assertTrue(decoded.damaged)
+        assertEquals(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, decoded.lowestSeen)
+        val table = PreampRouteTable(load = { cut }, save = {})
+        assertEquals(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, table.levelFor(EqualizerOutputKind.USB, "usb:dac"))
+        assertEquals(0, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"), "what reads keeps its level")
+    }
+
+    @Test
+    fun halfASurrogatePairInANameStillMakesAKeyThatReadsBack() {
+        val key = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.BLUETOOTH, "Buds \uD83C")
+        val stored = EqualizerPreampRoutes.encode(mapOf(key to -700))
+        assertEquals(mapOf(key to -700), EqualizerPreampRoutes.decode(stored))
+        assertEquals(key, EqualizerPreampRoutes.keyFor(EqualizerOutputKind.BLUETOOTH, "Buds \uD83C"))
+    }
 }
