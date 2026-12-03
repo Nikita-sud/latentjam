@@ -642,6 +642,12 @@ internal class IosPlaybackController(
 
     private var activeBackend: PlaybackBackend = PlaybackBackend.FILE
 
+    /**
+     * The backend the listener heard last, or null before anything played. Not [activeBackend], which is also set
+     * for a load that then fails and for a row that is only cued.
+     */
+    private var lastSoundingBackend: PlaybackBackend? = null
+
     /** True only after this controller asked the MediaPlayer backend to start. */
     private var mediaItemStarted: Boolean = false
 
@@ -1732,6 +1738,7 @@ internal class IosPlaybackController(
         }
         audioEngine.setOutputSupportsEqualizer(true)
         playing = autoPlay
+        if (autoPlay) lastSoundingBackend = PlaybackBackend.FILE
         if (!autoPlay) deactivateAudioSession()
         updateTicker()
         invalidateNowPlayingInfo()
@@ -1743,7 +1750,12 @@ internal class IosPlaybackController(
         val item = resolveMediaItem(track.id.value) ?: return RowLoad.UNREADABLE
         // Switching from a deeply attenuated local file (<= -6 dB) to a system-played Music library item would jump up
         // to +30 dB because MPMusicPlayerController bypasses the app's output level: cue paused so the listener decides.
-        val guardLoudJump = activeBackend == PlaybackBackend.FILE && audioEngine.state.value.preampMillibels <= -600
+        // The level asked about is that of the output in use now, read here and not as it was last noticed. The jump
+        // is one for whoever last heard the app's own engine, or nothing yet; after a song Apple's player already
+        // played, the next one is no louder.
+        audioEngine.refreshOutputRoute()
+        val guardLoudJump = lastSoundingBackend != PlaybackBackend.MEDIA_LIBRARY &&
+            audioEngine.state.value.preampMillibels <= -600
         val safeAutoPlay = autoPlay && !guardLoudJump
         if (safeAutoPlay && !activateAudioSession()) return RowLoad.NO_OUTPUT
 
@@ -1769,6 +1781,7 @@ internal class IosPlaybackController(
             mediaPlayerStartRequestedAt = uptimeSeconds()
             mediaPlayer.play()
             playing = true
+            lastSoundingBackend = PlaybackBackend.MEDIA_LIBRARY
         } else {
             deactivateAudioSession()
         }
@@ -1941,8 +1954,10 @@ internal class IosPlaybackController(
         val session = AVAudioSession.sharedInstance()
         if (!audioSessionConfigured) {
             // .playback is what makes audio survive the lock screen and ignore the ring/silent
-            // switch. Delaying this category change also means opening the app to browse never
-            // takes audio focus from another player.
+            // switch. The engine already asked for it when it was built, so that the Sound page can
+            // name the output before the first play; a category alone takes nothing from another
+            // player. It is the activation below, left until samples are about to be requested,
+            // that keeps opening the app to browse from stopping someone else's music.
             audioSessionConfigured = session.setCategory(AVAudioSessionCategoryPlayback, null)
             if (!audioSessionConfigured) return false
         }
@@ -2356,6 +2371,7 @@ internal class IosPlaybackController(
         if (!holding) {
             if (started && fading) fadeInAfterStart() else resetTransportFade()
         }
+        if (started) lastSoundingBackend = activeBackend
         return started
     }
 
@@ -2499,6 +2515,8 @@ internal class IosPlaybackController(
                 if (activeBackend == PlaybackBackend.FILE) playingRoute = currentOutputPorts()
                 tickerJob = mainScope.launch {
                     while (isActive) {
+                        // No notice is trusted to arrive: an output that changed without one is found here.
+                        audioEngine.refreshOutputRoute()
                         reconcilePlayingState()
                         pushState()
                         delay(TICKER_INTERVAL_MS)
