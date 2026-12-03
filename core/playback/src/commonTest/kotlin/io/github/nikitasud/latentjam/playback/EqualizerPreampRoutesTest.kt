@@ -425,6 +425,80 @@ internal class EqualizerPreampRoutesTest {
         val key = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.BLUETOOTH, "Buds \uD83C")
         val stored = EqualizerPreampRoutes.encode(mapOf(key to -700))
         assertEquals(mapOf(key to -700), EqualizerPreampRoutes.decode(stored))
-        assertEquals(key, EqualizerPreampRoutes.keyFor(EqualizerOutputKind.BLUETOOTH, "Buds \uD83C"))
+    }
+
+    @Test
+    fun aRestoreNeverLiftsAnOutputAboveTheLevelWaitingForTheFirstOutputToCome() {
+        // A level was set while no output could be named: whatever non-speaker output comes first takes it.
+        var stored: String? = null
+        val table = PreampRouteTable(load = { stored }, save = { stored = it })
+        table.set(EqualizerPreampRoutes.DEFAULT_KEY, -2400)
+        assertEquals(-2400, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:airpods"))
+        table.mergeLowest(portable("bluetooth:airpods" to 0, "speaker" to 0))
+        assertEquals(-2400, table.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:airpods"))
+        assertEquals(-2400, table.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:airpods"))
+        assertEquals(0, table.levelFor(EqualizerOutputKind.SPEAKER, "speaker"), "the speaker never took that level")
+
+        var second: String? = null
+        val withJack = PreampRouteTable(load = { second }, save = { second = it })
+        withJack.set("wired", -300)
+        withJack.set(EqualizerPreampRoutes.DEFAULT_KEY, -2400)
+        withJack.mergeLowest(portable("usb:x" to -600))
+        assertEquals(-2400, withJack.levelFor(EqualizerOutputKind.USB, "usb:x"))
+        assertTrue(withJack.isInherited("usb:x"))
+    }
+
+    private fun hexOf(bytes: ByteArray): String = bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    @Test
+    fun aBackupKeyNoOutputCouldOwnIsNotTakenAndTheTableNeverWritesALineItWouldCallDamage() {
+        val notText = hexOf("bluetooth:".encodeToByteArray() + ByteArray(180) { 0xff.toByte() })
+        val tooLong = hexOf(("usb:" + "a".repeat(EqualizerPreampRoutes.MAX_NAME_CODE_POINTS + 1)).encodeToByteArray())
+        val longest = "usb:" + "\uD83C\uDFA7".repeat(EqualizerPreampRoutes.MAX_NAME_CODE_POINTS)
+        val crafted = listOf(
+            "$notText:0",
+            "$tooLong:-100",
+            hexOf("usb:".encodeToByteArray()) + ":-3000",
+            hexOf("speaker:x".encodeToByteArray()) + ":-3000",
+            hexOf("default:x".encodeToByteArray()) + ":-3000",
+            hexOf(longest.encodeToByteArray()) + ":-700",
+            hexOf("wired".encodeToByteArray()).uppercase() + ":-200",
+        ).joinToString(",")
+        assertEquals(mapOf(longest to -700, "wired" to -200), EqualizerPreampRoutes.decodePortable(crafted))
+
+        var stored: String? = null
+        val table = PreampRouteTable(load = { stored }, save = { stored = it })
+        table.set("usb:iems", -2400)
+        table.set("bluetooth:car", 0)
+        table.mergeLowest(crafted)
+        assertFalse(EqualizerPreampRoutes.decodeChecked(stored).damaged, "what was written reads in full at the next start")
+        val reopened = PreampRouteTable(load = { stored }, save = { stored = it })
+        assertEquals(0, reopened.levelFor(EqualizerOutputKind.BLUETOOTH, "bluetooth:new"), "no floor came of it")
+        assertEquals(-2400, reopened.levelFor(EqualizerOutputKind.USB, "usb:new"), "and no level nobody can raise")
+
+        // Whatever a key is, a line the next start would not read is never written.
+        val written = EqualizerPreampRoutes.encode(mapOf("usb:" + "a".repeat(600) to -100, "wired" to -200))
+        val read = EqualizerPreampRoutes.decodeChecked(written)
+        assertFalse(read.damaged)
+        assertEquals(mapOf("wired" to -200), read.levels)
+
+        // Of more pairs than the table holds, the last ones; a key named twice counts where it was named last.
+        val many = (0 until 100).map { "bluetooth:d$it" to -100 - it } + ("bluetooth:d3" to -50)
+        val kept = EqualizerPreampRoutes.decodePortable(many.joinToString(",") { (key, level) -> hexOf(key.encodeToByteArray()) + ":" + level })
+        assertEquals(64, kept.size)
+        assertEquals("bluetooth:d3", kept.keys.last())
+        assertEquals(-103, kept["bluetooth:d3"], "the lower of its two levels")
+        assertEquals(null, kept["bluetooth:d0"])
+        assertEquals(-199, kept["bluetooth:d99"])
+    }
+
+    @Test
+    fun aLevelNobodySetStaysNotItsOwnWhenItMovesToTheFirstOutput() {
+        var broken: String? = EqualizerPreampRoutes.encode(mapOf("usb:cx31993" to -1800)) + "\nv2|62746c65|-2100|x|y"
+        val table = PreampRouteTable(load = { broken }, save = { broken = it })
+        assertEquals(-2100, table.enter(null, EqualizerPreampRoutes.DEFAULT_KEY), "no output could be named: the floor")
+        assertEquals(-2100, table.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"))
+        assertTrue(table.isInherited("bluetooth:buds"))
+        assertEquals(mapOf("usb:cx31993" to -1800), EqualizerPreampRoutes.decodePortable(table.exportHandSet()))
     }
 }

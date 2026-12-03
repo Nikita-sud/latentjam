@@ -100,6 +100,23 @@ internal object EqualizerPreampRoutes {
 
     private val HEADPHONE_PREFIXES = setOf("usb", "wired")
 
+    /**
+     * An attenuation set before the platform could name any route ([DEFAULT_KEY]), when [key] is the output it moves
+     * to: the first real non-speaker output without a level of its own. Null otherwise.
+     */
+    fun pendingDefault(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Int? =
+        if (key != DEFAULT_KEY && routes[key] == null && kind != EqualizerOutputKind.SPEAKER) {
+            routes[DEFAULT_KEY]?.let(::sanitize)?.takeIf { it < 0 }
+        } else {
+            null
+        }
+
+    /** The level [key] plays at when it is used next: [resolve], and the pending [DEFAULT_KEY] level when lower. */
+    fun startLevel(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String, inherited: Set<String>): Int {
+        val resolved = resolve(routes, kind, key, inherited).first
+        return pendingDefault(routes, kind, key)?.let { minOf(resolved, it) } ?: resolved
+    }
+
     /** The part of a stored key that names its kind: "usb" of "usb:cx31993". */
     private fun kindPrefix(key: String): String = key.substringBefore(':')
 
@@ -164,11 +181,14 @@ internal object EqualizerPreampRoutes {
         evict(entries, inherited)
         var first = true
         for ((key, rawValue) in entries) {
+            val hex = key.encodeHex()
+            // Never a line this build would then read as damage. No key made here is that long ([keyFor]).
+            if (hex.length > MAX_KEY_HEX) continue
             if (!first) append('\n')
             first = false
             append(VERSION)
             append('|')
-            append(key.encodeHex())
+            append(hex)
             append('|')
             append(sanitize(rawValue))
             if (key in inherited) append('|').append(INHERITED_MARK)
@@ -232,28 +252,52 @@ internal object EqualizerPreampRoutes {
      * What [encodePortable] wrote; a pair that does not read is skipped, as a backup from a later build may hold one.
      * So is a key that names no output of a known kind: a backup is a file anyone can write, and neither the floor
      * nor a made-up kind is a level somebody set for an output. The level set before any output could be named
-     * ([DEFAULT_KEY]) is one, and comes in.
+     * ([DEFAULT_KEY]) is one, and comes in. A key [keyFor] could not have made is skipped too ([isOutputKey]): no
+     * output would ever own it, so nobody could raise it again, and one that does not read back the same would be
+     * taken for damage at the next start. Of more pairs than the table holds, the last ones count.
      */
     fun decodePortable(encoded: String?): LinkedHashMap<String, Int> {
         val result = LinkedHashMap<String, Int>()
         if (encoded.isNullOrEmpty()) return result
+        if (encoded.length > MAX_PORTABLE_CHARS) return result
         for (pair in encoded.split(',')) {
-            if (result.size >= MAX_STORED_ROUTES) break
             val parts = pair.split(':')
             if (parts.size != 2) continue
             val key = parts[0].decodeHex()?.takeIf { it.isNotEmpty() } ?: continue
-            if (key != DEFAULT_KEY && kindOfKey(key) == null) continue
+            if (key != DEFAULT_KEY && !isOutputKey(key, parts[0])) continue
             val value = parts[1].toIntOrNull()?.takeIf { it <= 0 }?.let(::sanitize) ?: continue
-            result[key] = minOf(result[key] ?: value, value)
+            val level = minOf(result[key] ?: value, value)
+            // Named again: as recently used as its last mention.
+            result.remove(key)
+            result[key] = level
+        }
+        val tooMany = result.size - MAX_STORED_ROUTES
+        if (tooMany > 0) {
+            val oldestFirst = result.keys.iterator()
+            repeat(tooMany) { oldestFirst.next(); oldestFirst.remove() }
         }
         return result
     }
 
     /**
+     * Whether [key], read from [hex], is a key [keyFor] makes for an output: a known kind, alone or with a name of at
+     * most [MAX_NAME_CODE_POINTS] code points (the speaker has none), and text that goes to bytes and back unchanged.
+     */
+    private fun isOutputKey(key: String, hex: String): Boolean {
+        val kind = kindOfKey(key) ?: return false
+        if (!key.encodeHex().equals(hex, ignoreCase = true)) return false
+        val prefix = prefixOf(kind)
+        if (key == prefix) return true
+        if (kind == EqualizerOutputKind.SPEAKER) return false
+        val name = key.substring(prefix.length + 1)
+        return name.isNotEmpty() && name.takeCodePoints(MAX_NAME_CODE_POINTS).length == name.length
+    }
+
+    /**
      * [restored] folded into [routes]: per output the lower of the two levels, so a restore can lower a level but
      * never raise one. Outputs only the backup knows come in as the least recently used, no louder than they would
-     * have started here without the backup (an inherited level, or the floor of a damaged table), and only into the
-     * room that is left: a restore never pushes out a level of this phone. Returns the levels and which of them are
+     * have started here without the backup (an inherited level, the floor of a damaged table, or the level waiting
+     * under [DEFAULT_KEY] for the first output to come), and only into the room that is left: a restore never pushes out a level of this phone. Returns the levels and which of them are
      * still inherited.
      */
     fun mergedLowest(
@@ -269,7 +313,7 @@ internal object EqualizerPreampRoutes {
             .takeLast(room)
         for ((key, value) in incoming) {
             val fromBackup = sanitize(value)
-            val startsHereAt = resolve(routes, kindOfKey(key), key, inherited).first
+            val startsHereAt = startLevel(routes, kindOfKey(key), key, inherited)
             result[key] = minOf(fromBackup, startsHereAt)
             // The lower level is this phone's, not one set by hand for this output: kept for it, never handed on.
             if (startsHereAt < fromBackup) stillInherited += key
@@ -313,7 +357,7 @@ internal object EqualizerPreampRoutes {
     }
 
     private fun String.decodeHex(): String? {
-        if (isEmpty() || length % 2 != 0 || length > 1024) return null
+        if (isEmpty() || length % 2 != 0 || length > MAX_KEY_HEX) return null
         val bytes = ByteArray(length / 2)
         for (i in bytes.indices) {
             val hi = hexDigit(this[i * 2])
@@ -332,6 +376,12 @@ internal object EqualizerPreampRoutes {
     }
 
     private const val HEX = "0123456789abcdef"
+
+    /** The longest key, in hex digits, that is read back. Twice what the longest name [keyFor] makes needs. */
+    private const val MAX_KEY_HEX = 1024
+
+    /** Beyond any real table's line ([MAX_STORED_ROUTES] keys of [MAX_KEY_HEX] digits and their levels). */
+    private const val MAX_PORTABLE_CHARS = MAX_STORED_ROUTES * (MAX_KEY_HEX + 8)
 }
 
 /**
@@ -383,20 +433,8 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
     /** The level [key] would play at: what [enter] would give it, without recording anything. Safe to read from any thread. */
     fun levelFor(kind: EqualizerOutputKind?, key: String): Int {
         val current = stored
-        val resolved = EqualizerPreampRoutes.resolve(current.levels, kind, key, current.inherited).first
-        return pendingDefault(current.levels, kind, key)?.let { minOf(resolved, it) } ?: resolved
+        return EqualizerPreampRoutes.startLevel(current.levels, kind, key, current.inherited)
     }
-
-    /**
-     * An attenuation set before the platform could name any route ("default"), when [key] is the output it moves to:
-     * the first real non-speaker output without a level of its own. Null otherwise.
-     */
-    private fun pendingDefault(routes: Map<String, Int>, kind: EqualizerOutputKind?, key: String): Int? =
-        if (key != EqualizerPreampRoutes.DEFAULT_KEY && routes[key] == null && kind != EqualizerOutputKind.SPEAKER) {
-            routes[EqualizerPreampRoutes.DEFAULT_KEY]?.let(EqualizerPreampRoutes::sanitize)?.takeIf { it < 0 }
-        } else {
-            null
-        }
 
     /** Whether [key]'s stored level was inherited rather than set by hand. */
     fun isInherited(key: String): Boolean = key in stored.inherited
@@ -407,14 +445,15 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
         val routes = current.levels
         // An attenuation set before the platform could name any route ("default") moves to the first real non-speaker
         // output once, instead of snapping back to 0 dB when the audio session activates on Play.
-        val pendingDefault = pendingDefault(routes, kind, key)
+        val pendingDefault = EqualizerPreampRoutes.pendingDefault(routes, kind, key)
         val (resolved, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key, current.inherited)
         if (pendingDefault != null) {
             // The listener set this level by hand, for whatever output would come first: it is this output's own.
+            // A level nobody set (the floor, recorded while no output could be named) moves on as not its own.
             val level = minOf(resolved, pendingDefault)
             val withoutDefault = LinkedHashMap(routes).apply { remove(EqualizerPreampRoutes.DEFAULT_KEY) }
-            val handSet = current.inherited - key
-            write(EqualizerPreampRoutes.updated(withoutDefault, key, level, handSet), handSet)
+            val marks = if (EqualizerPreampRoutes.DEFAULT_KEY in current.inherited) current.inherited + key else current.inherited - key
+            write(EqualizerPreampRoutes.updated(withoutDefault, key, level, marks), marks)
             return level
         }
         if (inherited) {
