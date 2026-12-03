@@ -15,6 +15,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -66,10 +67,59 @@ internal class AndroidEqualizerControllerTest {
         fun play() = controller.meter.recordProcessed(controller.rendered.preamp, nowMs)
 
         fun set(millibels: Int) = runBlocking { controller.setPreamp(millibels, controller.state.value.outputRouteKey) }
+    }
 
-        /** What the route table holds for [route], without recording a use: the level the listener saved for it. */
-        fun saved(route: DetectedRoute): Int = PreampRouteTable(load = { preferences.values["preamp_routes"] as String? }, save = {})
-            .levelFor(route.kind, EqualizerPreampRoutes.keyFor(route.kind, route.name))
+    /**
+     * The level each output may play at, at the most, as the property test works it out for itself from what it
+     * did: the levels it set by hand and the backups it restored, by the rules the listener is told. It never reads
+     * a level back from the controller or its stored table, so a level the controller raised by mistake (a restore,
+     * an eviction, a lookup under another key) is not raised here with it. The one thing taken from the controller
+     * is where it says the music is ([meet]): an output takes a level of its own when the music first gets there.
+     */
+    private class SavedLevels(private val outputs: Map<String, DetectedRoute>) {
+        /** Set by hand: by the listener here, or in a backup that was restored. */
+        private val byHand = HashMap<String, Int>()
+
+        /** Taken from other headphone outputs when the music first reached this one: its own from then on. */
+        private val inherited = HashMap<String, Int>()
+
+        /** What a USB DAC or wired headphones met for the first time start at: the lowest level set by hand for any of them. */
+        private fun handedOn(key: String): Int {
+            val headphones = setOf(EqualizerOutputKind.USB, EqualizerOutputKind.WIRED)
+            if (outputs.getValue(key).kind !in headphones) return 0
+            return minOf(0, byHand.filterKeys { outputs.getValue(it).kind in headphones }.values.minOrNull() ?: 0)
+        }
+
+        fun ceiling(key: String): Int = byHand[key] ?: inherited[key] ?: handedOn(key)
+
+        fun set(key: String, millibels: Int) {
+            byHand[key] = millibels
+            inherited -= key
+        }
+
+        /** The music is on [key]: without a level of its own it keeps the attenuation it starts at. */
+        fun meet(key: String) {
+            if (key in byHand || key in inherited) return
+            handedOn(key).takeIf { it < 0 }?.let { inherited[key] = it }
+        }
+
+        /** A backup: per output the lower level; an output only the backup knows comes in no louder than it would start here. */
+        fun restore(backup: Map<String, Int>, inUse: String) {
+            val startsHereAt = backup.keys.associateWith(::ceiling)
+            for ((key, millibels) in backup) {
+                val own = byHand[key]
+                val kept = inherited[key]
+                when {
+                    own != null -> byHand[key] = minOf(own, millibels)
+                    // The backup's level was set by hand: once it is the lower one it is the output's own.
+                    kept != null -> if (millibels <= kept) set(key, millibels)
+                    startsHereAt.getValue(key) < millibels -> inherited[key] = startsHereAt.getValue(key)
+                    else -> byHand[key] = millibels
+                }
+            }
+            // The output in use takes its level again at once.
+            meet(inUse)
+        }
     }
 
     private fun tableOf(vararg levels: Pair<DetectedRoute, Int>): String =
@@ -113,6 +163,7 @@ internal class AndroidEqualizerControllerTest {
         phase.set(1)
         controller.refreshOutputRoute()
         fastLook.join(5_000)
+        assertFalse(fastLook.isAlive, "the other look came to an end")
         assertEquals(key(dac), controller.routeKey, "the newer look decides")
         assertEquals(-1800, controller.rendered.preamp, "and the DAC plays at its own level")
     }
@@ -300,6 +351,8 @@ internal class AndroidEqualizerControllerTest {
      * (music playing, that look comes within half a second). Audio processed louder and still in the output's
      * buffer must be covered by a guard: a drop posted after it was processed, from at least its level down to at
      * most the saved one.
+     *
+     * "Saved" is what the test itself knows it saved ([SavedLevels]), not what the controller's table says.
      */
     @Test
     fun noAudioReachesAnOutputAboveTheLevelSavedForIt() {
@@ -319,12 +372,19 @@ internal class AndroidEqualizerControllerTest {
             var order = 0
             val buffered = mutableListOf<Processed>()
             val drops = mutableListOf<Drop>()
+            val levels = SavedLevels(outputs.associateBy(::key))
+            var metKey = rig.controller.routeKey
+            levels.meet(metKey)
 
             fun check(step: String) {
                 rig.controller.levelDrops.take()?.let { drops += Drop(order++, it.fromMillibels, it.toMillibels) }
+                if (rig.controller.routeKey != metKey) {
+                    metKey = rig.controller.routeKey
+                    levels.meet(metKey)
+                }
                 val known = lag < 0 && rig.controller.routeKey == key(live)
                 if (!known && !announced) return
-                val saved = rig.saved(live)
+                val saved = levels.ceiling(key(live))
                 val rendered = rig.controller.rendered.preamp
                 assertTrue(rendered <= saved, "seed $seed, $step: $rendered mB rendered on ${key(live)}, saved $saved mB")
                 // Media3's largest output buffer holds three quarters of a second.
@@ -365,10 +425,15 @@ internal class AndroidEqualizerControllerTest {
                         lag = random.nextInt(1, 40)
                         rig.controller.routeMayHaveChanged()
                     }
-                    3 -> if (lag < 0 && rig.controller.routeKey == key(live)) rig.set(-100 * random.nextInt(0, 31))
+                    3 -> if (lag < 0 && rig.controller.routeKey == key(live)) {
+                        val level = -100 * random.nextInt(0, 31)
+                        rig.set(level)
+                        levels.set(key(live), level)
+                    }
                     4 -> {
-                        val levels = outputs.filter { random.nextBoolean() }.associate { key(it) to -100 * random.nextInt(0, 31) }
-                        runBlocking { rig.controller.restoreOutputLevels(EqualizerPreampRoutes.encodePortable(levels)) }
+                        val backup = outputs.filter { random.nextBoolean() }.associate { key(it) to -100 * random.nextInt(0, 31) }
+                        runBlocking { rig.controller.restoreOutputLevels(EqualizerPreampRoutes.encodePortable(backup)) }
+                        levels.restore(backup, inUse = metKey)
                     }
                     5 -> {
                         // A new queue or a seek: the output was emptied, nothing old is left in it.
