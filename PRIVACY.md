@@ -28,6 +28,10 @@ assistant, can read them on their own terms.
   recommendations. It is recorded only while *Save listening history* is on in Settings, where
   it can also be cleared at any time.
 - **Your playlists, favourites, hidden tracks, duplicate decisions and settings.**
+- **The audio output in use** — its kind (speaker, wired, USB, Bluetooth or other) and, when the
+  output has one, its name, such as the name of a Bluetooth headset or a USB DAC — to apply the
+  output level saved for it. A name is stored only together with such a level. Device names often
+  contain a person's name.
 
 All of this is stored in the app's private storage on the device. Nothing is shared with the
 developer or with any third party.
@@ -50,9 +54,9 @@ developer or with any third party.
 - **Delete file** removes a file through the system's own confirmation dialog.
 - **Local backup** writes a backup file to the location you choose, and restores from it. The file
   carries your playlists, favourites, listening history, recent searches, hidden tracks, SMART
-  exclusions, the duplicate finder's decisions and settings. The settings include the output levels
-  you set by hand, each saved with the name of its output (for example the name of a Bluetooth
-  headset or a USB DAC).
+  exclusions, the duplicate finder's decisions and settings. The settings include your output
+  levels, each saved with the name of its output (for example the name of a Bluetooth headset or a
+  USB DAC).
 - **Listening history import** reads a file you choose (a ListenBrainz export or a Last.fm CSV),
   on the device, and adds the listens that match your library to the listening history.
 
