@@ -645,11 +645,12 @@ internal class AndroidEqualizerController internal constructor(
 
         @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
         private fun registerMediaRouter2Callbacks(handler: Handler, onChange: () -> Unit) {
+            // System UI's Media Output Switcher switches between already-connected Speaker / USB / Wired / BLE outputs
+            // through MediaRouter2's system controller without firing AudioDeviceCallback or legacy MediaRouter.
+            val router2 = runCatching { MediaRouter2.getInstance(appContext) }.getOrNull() ?: return
+            val executor = java.util.concurrent.Executor { command -> handler.post(command) }
+            // Each registration fails on its own: one the system refuses must not cost the other two.
             runCatching {
-                // System UI's Media Output Switcher switches between already-connected Speaker / USB / Wired / BLE outputs
-                // through MediaRouter2's system controller without firing AudioDeviceCallback or legacy MediaRouter.
-                val router2 = MediaRouter2.getInstance(appContext)
-                val executor = java.util.concurrent.Executor { command -> handler.post(command) }
                 // A router is connected to the system's media router service only while it has a route callback
                 // registered; until then its controller and transfer callbacks are told nothing. Passive: no scan
                 // is asked for, and the system's own routes are listed without one.
@@ -667,12 +668,16 @@ internal class AndroidEqualizerController internal constructor(
                     },
                     RouteDiscoveryPreference.Builder(listOf(MediaRoute2Info.FEATURE_LIVE_AUDIO), false).build(),
                 )
+            }
+            runCatching {
                 router2.registerControllerCallback(
                     executor,
                     object : MediaRouter2.ControllerCallback() {
                         override fun onControllerUpdated(controller: MediaRouter2.RoutingController) = onChange()
                     },
                 )
+            }
+            runCatching {
                 router2.registerTransferCallback(
                     executor,
                     object : MediaRouter2.TransferCallback() {
