@@ -202,6 +202,9 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                                 failed = true
                                 refresh()
                             } else try {
+                                // Before the system is asked: the output level holds at the quietest connected
+                                // output until the new one is known, so the music never arrives there too loud.
+                                equalizer.outputChangeRequested()
                                 router.selectRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, choice.route)
                                 failed = false
                                 refresh()

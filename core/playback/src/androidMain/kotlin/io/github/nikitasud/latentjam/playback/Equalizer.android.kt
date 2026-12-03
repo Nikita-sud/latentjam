@@ -5,12 +5,15 @@
 package io.github.nikitasud.latentjam.playback
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRoute2Info
 import android.media.MediaRouter
 import android.media.MediaRouter2
+import android.media.RouteDiscoveryPreference
 import android.media.audiofx.Equalizer
 import android.os.Build
 import android.os.Handler
@@ -19,60 +22,102 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.koin.core.module.Module
 import org.koin.dsl.module
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * Audio already handed to Android was processed at [fromMillibels]; the output now wants [toMillibels]. The service
+ * lowers the player volume by the difference until that audio has played out.
+ */
+internal data class LevelDropEvent(val fromMillibels: Int, val toMillibels: Int)
+
+/**
+ * Level drops on their way to the service. None is ever lost: one posted while another still waits is folded into
+ * it (the loudest audio buffered, the quietest level wanted), and one posted while nobody listens waits for the next
+ * listener. Posted from the main and the playback thread; taken on the main thread.
+ */
+internal class LevelDropMailbox {
+    private val pending = AtomicReference<LevelDropEvent?>(null)
+    private val posts = MutableStateFlow(0L)
+
+    /** Changes with every post. A collector that takes on each value, the first included, misses nothing. */
+    val signal: StateFlow<Long> = posts.asStateFlow()
+
+    fun post(event: LevelDropEvent) {
+        pending.accumulateAndGet(event) { waiting, posted ->
+            if (waiting == null || posted == null) posted ?: waiting else LevelDropEvent(
+                maxOf(waiting.fromMillibels, posted.fromMillibels),
+                minOf(waiting.toMillibels, posted.toMillibels),
+            )
+        }
+        posts.update { it + 1 }
+    }
+
+    fun take(): LevelDropEvent? = pending.getAndSet(null)
+}
 
 /**
  * The service and UI share one app-owned curve and route-keyed pre-amp table, including when
  * playback starts without an Activity or while the screen is off. Playback consumes immutable
  * snapshots on its audio thread. Native effects are only queried once to migrate old
  * device-specific curves; they are never attached to the player's audio session.
+ *
+ * Everything the system is asked comes in through the constructor, so the whole of the level's logic runs in a
+ * host test: [detect] names the output media plays through now, [connected] every output it could move to,
+ * [later] runs a block on the main thread after a delay, and edits run in [editContext].
  */
-internal data class LevelDropEvent(
-    val fromMillibels: Int,
-    val toMillibels: Int,
-    /** True when the output device changed; false when lowered manually on the same output. */
-    val routeChanged: Boolean,
-)
-
-internal class AndroidEqualizerController private constructor(private val appContext: Context) : EqualizerController {
-    private val preferences = appContext.getSharedPreferences("equalizer", Context.MODE_PRIVATE)
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val mediaRouter = appContext.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
-    private val store = AndroidEqualizerSettingsStore(preferences) { migrateNativeCurve(appContext) }
+internal class AndroidEqualizerController internal constructor(
+    preferences: SharedPreferences,
+    private val detect: () -> DetectedRoute,
+    private val connected: () -> List<DetectedRoute>,
+    migrateNativeCurve: () -> List<Int>?,
+    private val later: (delayMs: Long, block: () -> Unit) -> Unit,
+    private val editContext: CoroutineContext = Dispatchers.Main.immediate,
+) : EqualizerController {
+    private val store = AndroidEqualizerSettingsStore(preferences, migrateNativeCurve)
     private val lock = Any()
-    /** The output device this process saw connect last: Android 11 and 12 route media to it first. */
-    @Volatile private var lastAddedOutputId: Int? = null
 
-    private var currentRoute: DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)
+    private var currentRoute: DetectedRoute = detect()
     @Volatile private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     internal val routeKey: String get() = currentRouteKey
+
+    /** The curve and the level of the output in use, as the listener set them and as the pages show them. */
     @Volatile internal var settings: SoftwareEqualizerSettings = store.restore(currentRoute.kind, currentRouteKey)
         private set
-    private val mutableLevelDrops =
-        MutableSharedFlow<LevelDropEvent>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /**
-     * A new output or a manual drop while paused took a lower level than the newest processed audio carries.
+     * The level of a quieter output the music may be moving to (one just connected, or any of those connected when
+     * the listener picks another output in the app), or [NO_HOLD]. Until the re-checks that follow such a notice
+     * are over, nothing is rendered above it: the system often says where media plays only after it plays there,
+     * and the moment in between must be too quiet, never too loud. Guarded by [lock].
+     */
+    private var routeHold = NO_HOLD
+
+    /** What the audio thread renders: [settings], at no more than [routeHold]. */
+    @Volatile internal var rendered: SoftwareEqualizerSettings = settings
+        private set
+
+    /**
+     * A new output or a manual drop took a lower level than the newest processed audio carries.
      * Audio already handed to Android plays through at the old level; the service lowers the player volume by the
      * difference until that audio has played out.
      */
-    internal val levelDrops: SharedFlow<LevelDropEvent> = mutableLevelDrops.asSharedFlow()
+    internal val levelDrops = LevelDropMailbox()
     private val mutableState = MutableStateFlow(settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey))
     override val state: StateFlow<EqualizerState> = mutableState.asStateFlow()
     internal val meter = EqualizerMeter()
@@ -83,97 +128,67 @@ internal class AndroidEqualizerController private constructor(private val appCon
         }
     }.distinctUntilChanged()
 
-    init {
-        registerRouteCallbacks()
-    }
+    private val recheckGeneration = AtomicInteger()
 
-    private fun registerRouteCallbacks() {
-        val looper = Looper.getMainLooper() ?: return
-        val handler = Handler(looper)
-        runCatching {
-            // A device callback can arrive milliseconds before AudioPolicyManager updates getAudioDevicesForAttributes:
-            // re-check promptly (20 ms, 60 ms, ...) without piling up duplicate delayed checks.
-            var initialListing = true
-            val rechecks = ROUTE_RECHECK_MS.map { Runnable { refreshOutputRoute() } }
-            val refresh = {
-                refreshOutputRoute()
-                rechecks.forEach(handler::removeCallbacks)
-                ROUTE_RECHECK_MS.forEachIndexed { index, delayMs -> handler.postDelayed(rechecks[index], delayMs) }
-            }
-            audioManager?.registerAudioDeviceCallback(
-                object : AudioDeviceCallback() {
-                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                        // Only a wired output: a Bluetooth watch or a remote submix joining says nothing about them.
-                        if (initialListing) {
-                            initialListing = false
-                        } else {
-                            addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
-                            guardNewlyAddedQuieterSink(addedDevices)
-                        }
-                        refresh()
-                    }
-                    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
-                },
-                handler,
-            )
-            mediaRouter?.addCallback(
-                MediaRouter.ROUTE_TYPE_LIVE_AUDIO,
-                object : MediaRouter.SimpleCallback() {
-                    override fun onRouteSelected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) = refresh()
-                    override fun onRouteChanged(router: MediaRouter, info: MediaRouter.RouteInfo) = refresh()
-                },
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                registerMediaRouter2Callbacks(handler, refresh)
-            }
-        }
-    }
+    /** Playback thread only: when [recheckWhilePlaying] last asked for a look. */
+    private var lastPlayingRecheckNanos = Long.MIN_VALUE
 
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
-    private fun registerMediaRouter2Callbacks(handler: Handler, refresh: () -> Unit) {
-        runCatching {
-            // System UI's Media Output Switcher switches between already-connected Speaker / USB / Wired / BLE outputs
-            // through MediaRouter2's system controller without firing AudioDeviceCallback or legacy MediaRouter.
-            val router2 = MediaRouter2.getInstance(appContext)
-            val executor = java.util.concurrent.Executor { command -> handler.post(command) }
-            router2.registerControllerCallback(
-                executor,
-                object : MediaRouter2.ControllerCallback() {
-                    override fun onControllerUpdated(controller: MediaRouter2.RoutingController) = refresh()
-                },
-            )
-            router2.registerTransferCallback(
-                executor,
-                object : MediaRouter2.TransferCallback() {
-                    override fun onTransfer(
-                        oldController: MediaRouter2.RoutingController,
-                        newController: MediaRouter2.RoutingController,
-                    ) = refresh()
-                },
-            )
-        }
+    /** [settings] replaced, on every surface that reads them. Under [lock]. */
+    private fun publish(updated: SoftwareEqualizerSettings) {
+        settings = updated
+        rendered = if (routeHold != NO_HOLD && routeHold < updated.preamp) updated.copy(preamp = routeHold) else updated
+        mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
     }
 
     /**
-     * On Android 13+, [AudioDeviceCallback.onAudioDevicesAdded] often arrives a few milliseconds before
-     * [AudioManager.getAudioDevicesForAttributes] switches away from Speaker. Duck the output buffer immediately when
-     * a newly attached media sink carries a quieter stored or inherited level than the audio currently buffered.
+     * Something says the output may have changed. The system's notice can come before its own answer changes, by
+     * milliseconds or, for a Bluetooth device handing over to a wired one, by much longer: look now, then every
+     * [ROUTE_RECHECK_INTERVAL_MS] for [ROUTE_RECHECK_WINDOW_MS]. A newer notice starts the looking over.
      */
-    private fun guardNewlyAddedQuieterSink(addedDevices: Array<out AudioDeviceInfo>?) {
-        val sinks = addedDevices?.filter { it.isSink && (it.type in WIRED_MEDIA_ORDER || it.type in BLUETOOTH_TYPES) }
-            ?.takeIf { it.isNotEmpty() } ?: return
+    internal fun routeMayHaveChanged() {
+        refreshOutputRoute()
+        val generation = recheckGeneration.incrementAndGet()
+        scheduleRecheck(generation, (ROUTE_RECHECK_WINDOW_MS / ROUTE_RECHECK_INTERVAL_MS).toInt())
+    }
+
+    private fun scheduleRecheck(generation: Int, left: Int) {
+        later(ROUTE_RECHECK_INTERVAL_MS) {
+            if (generation == recheckGeneration.get()) {
+                // The last look of the window ends a hold: by now the output is the one the system names.
+                refreshOutputRoute(settled = left <= 1)
+                if (left > 1) scheduleRecheck(generation, left - 1)
+            }
+        }
+    }
+
+    /** Outputs that connected just now: the music may be about to move to one of them. */
+    internal fun outputsAdded(added: List<DetectedRoute>) {
+        holdFor(added)
+        routeMayHaveChanged()
+    }
+
+    /** The listener picks another output in the app: the music is about to move to one of those connected. */
+    override fun outputChangeRequested() {
+        holdFor(runCatching(connected).getOrDefault(emptyList()))
+        routeMayHaveChanged()
+    }
+
+    /**
+     * Holds the level at the quietest of [candidates] while the route settles, and guards what is buffered against
+     * it at once. On Android 13+ the notice that a device was added often arrives a few milliseconds before the
+     * system's own answer switches away from the speaker; an output picked in the app can take seconds.
+     */
+    private fun holdFor(candidates: List<DetectedRoute>) {
         synchronized(lock) {
+            val quietest = candidates.filter { it.kind != null }.minOfOrNull { route ->
+                store.preamps.levelFor(route.kind, EqualizerPreampRoutes.keyFor(route.kind, route.name))
+            } ?: return
             val buffered = meter.bufferedPreamp()
-            if (buffered == EqualizerMeter.NOTHING_PROCESSED) return
-            val snapshot = store.preamps.snapshot
-            val quietestCandidate = sinks.minOf { sink ->
-                val route = describe(sink.asOutput(), Build.MODEL)
-                val key = EqualizerPreampRoutes.keyFor(route.kind, route.name)
-                EqualizerPreampRoutes.resolve(snapshot, route.kind, key).first
-            }
-            if (levelDrop(buffered, quietestCandidate)) {
-                mutableLevelDrops.tryEmit(LevelDropEvent(buffered, quietestCandidate, routeChanged = true))
-            }
+            // Also when the level in use is lower still: the looks that follow may first find another, louder
+            // output (one that changed without notice), and the hold must cap that one too.
+            routeHold = if (routeHold == NO_HOLD) quietest else minOf(routeHold, quietest)
+            publish(settings)
+            if (levelDrop(buffered, quietest)) levelDrops.post(LevelDropEvent(buffered, quietest))
         }
     }
 
@@ -196,66 +211,47 @@ internal class AndroidEqualizerController private constructor(private val appCon
         return synchronized(lock) { pendingRaiseFromLevel.takeIf { it > 0.0 }?.also { pendingRaiseFromLevel = 0.0 } }
     }
 
-    override fun refreshRoute() = refreshOutputRoute()
+    // A page that asks is usually one the listener just changed the output on: keep looking, as after any notice.
+    override fun refreshRoute() = routeMayHaveChanged()
     internal fun refreshOutputRouteFromAudioThread() = refreshOutputRoute()
 
-    internal fun refreshOutputRoute(detected: DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)) {
+    /**
+     * Playback thread, for every buffer the output takes: asks for a look at the route twice a second while music
+     * plays. No notice is trusted to arrive: without one, a route that changed is still found before long.
+     */
+    internal fun recheckWhilePlaying(nowNanos: Long = System.nanoTime()) {
+        if (lastPlayingRecheckNanos != Long.MIN_VALUE && nowNanos - lastPlayingRecheckNanos < PLAYING_RECHECK_NANOS) return
+        lastPlayingRecheckNanos = nowNanos
+        later(0L) { refreshOutputRoute() }
+    }
+
+    /**
+     * Reads the output and moves to its level. The read happens inside the lock: the main thread and the playback
+     * thread both look, and a look that started earlier must not finish later and put an output back that the
+     * music has already left. [settled] ends a hold.
+     */
+    internal fun refreshOutputRoute(settled: Boolean = false) {
         synchronized(lock) {
+            val detected = detect()
             // What the buffered audio carries, read BEFORE the new level is published: the audio thread may pick the
             // new level up at once, and a later read would see it and skip the guard the buffer still needs.
             val buffered = meter.bufferedPreamp()
             val switch = switchRoute(currentRouteKey, detected, buffered, store.preamps::enter)
+            val holdEnds = settled && routeHold != NO_HOLD
+            if (holdEnds) routeHold = NO_HOLD
             if (switch == null) {
                 // Same device; its name's spelling may still have changed.
-                if (detected.kind != null && detected != currentRoute) {
-                    currentRoute = detected
-                    mutableState.value = settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
-                }
+                val renamed = detected.kind != null && detected != currentRoute
+                if (renamed) currentRoute = detected
+                if (renamed || holdEnds) publish(settings)
                 return
             }
             currentRoute = detected
             currentRouteKey = switch.key
             pendingRaiseFromLevel = 0.0
             routeEpochCounter++
-            val updated = settings.copy(preamp = switch.preamp).sanitized()
-            settings = updated
-            mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
-            switch.drop?.let { (from, to) -> mutableLevelDrops.tryEmit(LevelDropEvent(from, to, routeChanged = true)) }
-        }
-    }
-
-    private fun migrateNativeCurve(context: Context): List<Int>? {
-        var effect: Equalizer? = null
-        return try {
-            val session = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
-            if (session <= 0) return null
-            val native = Equalizer(0, session).also { effect = it }
-            val preset = preferences.getInt("preset", -1)
-            if (preset in 0 until native.numberOfPresets) native.usePreset(preset.toShort())
-            val bands = (0 until native.numberOfBands).map { band ->
-                val level = if (preset in 0 until native.numberOfPresets) native.getBandLevel(band.toShort()).toInt()
-                    else preferences.getInt("band_$band", 0)
-                native.getCenterFreq(band.toShort()) / 1000.0 to level
-            }.filter { it.first > 0 }.sortedBy { it.first }
-            if (bands.isEmpty()) return null
-            SoftwareEqualizerSettings.FREQUENCIES.map { frequency ->
-                val upper = bands.indexOfFirst { it.first >= frequency }
-                when {
-                    upper == 0 -> bands.first().second
-                    upper < 0 -> bands.last().second
-                    else -> {
-                        val (lowHz, low) = bands[upper - 1]
-                        val (highHz, high) = bands[upper]
-                        val fraction = ln(frequency / lowHz) / ln(highHz / lowHz)
-                        (low + fraction * (high - low)).roundToInt()
-                    }
-                }
-            }
-        } catch (failure: Exception) {
-            Log.w("LatentJamEQ", "Could not migrate the device-specific curve; using flat bands", failure)
-            null
-        } finally {
-            runCatching { effect?.release() }
+            publish(settings.copy(preamp = switch.preamp).sanitized())
+            switch.drop?.let { (from, to) -> levelDrops.post(LevelDropEvent(from, to)) }
         }
     }
 
@@ -263,13 +259,12 @@ internal class AndroidEqualizerController private constructor(private val appCon
         replaceCurve: Boolean = false,
         change: (SoftwareEqualizerSettings) -> SoftwareEqualizerSettings,
     ) =
-        withContext(Dispatchers.Main.immediate) {
+        withContext(editContext) {
             synchronized(lock) {
                 val updated = change(settings).sanitized()
                 if (updated != settings || (replaceCurve && store.migrationPending)) {
                     store.persist(updated, replaceCurve)
-                    settings = updated
-                    mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
+                    publish(updated)
                 }
             }
         }
@@ -286,7 +281,7 @@ internal class AndroidEqualizerController private constructor(private val appCon
     }
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
     override suspend fun setPreamp(levelMillibels: Int, routeKey: String?) {
-        withContext(Dispatchers.Main.immediate) {
+        withContext(editContext) {
             synchronized(lock) {
                 if (routeKey != null && routeKey != currentRouteKey) return@withContext
                 val buffered = meter.bufferedPreamp()
@@ -303,12 +298,33 @@ internal class AndroidEqualizerController private constructor(private val appCon
                             if (newGain <= pendingRaiseFromLevel * 1.0000001) pendingRaiseFromLevel = 0.0
                         }
                     }
-                    settings = updated
-                    mutableState.value = updated.asState(currentRoute.kind, currentRoute.name, currentRouteKey)
-                    if (lowered && levelDrop(buffered, clamped)) {
-                        mutableLevelDrops.tryEmit(LevelDropEvent(buffered, clamped, routeChanged = false))
-                    }
+                    publish(updated)
+                    // Playing or paused: what is buffered was processed at the louder level either way.
+                    val level = rendered.preamp
+                    if (lowered && levelDrop(buffered, level)) levelDrops.post(LevelDropEvent(buffered, level))
                 }
+            }
+        }
+    }
+
+    override fun exportOutputLevels(): String? = synchronized(lock) { store.preamps.exportHandSet() }
+
+    override suspend fun restoreOutputLevels(encoded: String) {
+        withContext(editContext) {
+            synchronized(lock) {
+                val buffered = meter.bufferedPreamp()
+                val before = rendered.preamp
+                store.preamps.mergeLowest(encoded)
+                // The output a hold stands in for is not known by name: no restored level may undercut the hold.
+                if (routeHold != NO_HOLD) {
+                    routeHold = minOf(routeHold, EqualizerPreampRoutes.decodePortable(encoded).values.minOrNull() ?: 0)
+                }
+                // A restore only ever lowers: the output in use takes a lower level at once, as a drop by hand does.
+                val level = minOf(settings.preamp, store.preamps.enter(currentRoute.kind, currentRouteKey))
+                if (level < settings.preamp) pendingRaiseFromLevel = 0.0
+                publish(settings.copy(preamp = level).sanitized())
+                val now = rendered.preamp
+                if (now < before && levelDrop(buffered, now)) levelDrops.post(LevelDropEvent(buffered, now))
             }
         }
     }
@@ -321,8 +337,29 @@ internal class AndroidEqualizerController private constructor(private val appCon
     companion object {
         @Volatile private var instance: AndroidEqualizerController? = null
         fun get(context: Context): AndroidEqualizerController = instance ?: synchronized(this) {
-            instance ?: AndroidEqualizerController(context.applicationContext).also { instance = it }
+            instance ?: create(context.applicationContext).also { instance = it }
         }
+
+        private fun create(appContext: Context): AndroidEqualizerController {
+            val preferences = appContext.getSharedPreferences("equalizer", Context.MODE_PRIVATE)
+            val outputs = SystemOutputs(appContext)
+            val handler = Handler(Looper.getMainLooper())
+            val controller = AndroidEqualizerController(
+                preferences = preferences,
+                detect = outputs::detect,
+                connected = outputs::connected,
+                migrateNativeCurve = { migrateNativeCurve(appContext, preferences) },
+                later = { delayMs, block -> handler.postDelayed(block, delayMs) },
+            )
+            outputs.register(handler, onChange = controller::routeMayHaveChanged, onAdded = controller::outputsAdded)
+            return controller
+        }
+
+        /** No hold: levels are at most 0 mB. */
+        private const val NO_HOLD = 1
+        private const val ROUTE_RECHECK_INTERVAL_MS = 50L
+        private const val ROUTE_RECHECK_WINDOW_MS = 3_000L
+        private const val PLAYING_RECHECK_NANOS = 500_000_000L
 
         private val MEDIA_ATTRIBUTES: AudioAttributes by lazy {
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
@@ -450,8 +487,6 @@ internal class AndroidEqualizerController private constructor(private val appCon
         internal fun levelRatio(fromMillibels: Int, toMillibels: Int): Float =
             10.0.pow((toMillibels - fromMillibels) / 2000.0).toFloat()
 
-        private val ROUTE_RECHECK_MS = longArrayOf(20L, 60L, 150L, 300L, 1000L)
-
         private fun AudioDeviceInfo.asOutput() = OutputDevice(type, productName?.toString(), id)
 
         /** Each system call fails on its own: one OEM exception must not stop the level following the output. */
@@ -460,6 +495,12 @@ internal class AndroidEqualizerController private constructor(private val appCon
                 runCatching { manager?.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES)?.firstOrNull()?.asOutput() }.getOrNull()
             } else {
                 null
+            }
+            // Android 13+'s own answer, when it names an output, is the whole answer ([chooseRoute] would return
+            // it): the route is looked at many times a second while it settles, and this is one call, not three.
+            mediaDevice?.let { device ->
+                val route = describe(device, Build.MODEL)
+                if (route.kind != EqualizerOutputKind.OTHER || route.name != null) return route
             }
             val selected = runCatching { router?.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO) }.getOrNull()
             val outputs = runCatching {
@@ -481,6 +522,138 @@ internal class AndroidEqualizerController private constructor(private val appCon
                 speakerRouteSelected = selected != null && selected.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_SPEAKER,
                 nonSpeakerDefaultRoute = selected != null && selected.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_UNKNOWN,
             )
+        }
+
+        private fun migrateNativeCurve(context: Context, preferences: SharedPreferences): List<Int>? {
+            var effect: Equalizer? = null
+            return try {
+                val session = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
+                if (session <= 0) return null
+                val native = Equalizer(0, session).also { effect = it }
+                val preset = preferences.getInt("preset", -1)
+                if (preset in 0 until native.numberOfPresets) native.usePreset(preset.toShort())
+                val bands = (0 until native.numberOfBands).map { band ->
+                    val level = if (preset in 0 until native.numberOfPresets) native.getBandLevel(band.toShort()).toInt()
+                        else preferences.getInt("band_$band", 0)
+                    native.getCenterFreq(band.toShort()) / 1000.0 to level
+                }.filter { it.first > 0 }.sortedBy { it.first }
+                if (bands.isEmpty()) return null
+                SoftwareEqualizerSettings.FREQUENCIES.map { frequency ->
+                    val upper = bands.indexOfFirst { it.first >= frequency }
+                    when {
+                        upper == 0 -> bands.first().second
+                        upper < 0 -> bands.last().second
+                        else -> {
+                            val (lowHz, low) = bands[upper - 1]
+                            val (highHz, high) = bands[upper]
+                            val fraction = ln(frequency / lowHz) / ln(highHz / lowHz)
+                            (low + fraction * (high - low)).roundToInt()
+                        }
+                    }
+                }
+            } catch (failure: Exception) {
+                Log.w("LatentJamEQ", "Could not migrate the device-specific curve; using flat bands", failure)
+                null
+            } finally {
+                runCatching { effect?.release() }
+            }
+        }
+    }
+
+    /** The system's side of the route: what media plays through, what is connected, and its notices of change. */
+    private class SystemOutputs(private val appContext: Context) {
+        private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        private val mediaRouter = appContext.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
+
+        /** The output device this process saw connect last: Android 11 and 12 route media to it first. */
+        @Volatile private var lastAddedOutputId: Int? = null
+
+        fun detect(): DetectedRoute = detectOutputRoute(audioManager, mediaRouter, lastAddedOutputId)
+
+        /** Every output media could play through now. */
+        fun connected(): List<DetectedRoute> =
+            runCatching { audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+                .filter { it.carriesMedia() }.map { describe(it.asOutput(), Build.MODEL) }
+
+        private fun AudioDeviceInfo.carriesMedia(): Boolean = isSink &&
+            (type in WIRED_MEDIA_ORDER || type in BLUETOOTH_TYPES || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+
+        /** [onChange]: the output may have changed. [onAdded]: these outputs connected just now. Both on [handler]. */
+        fun register(handler: Handler, onChange: () -> Unit, onAdded: (List<DetectedRoute>) -> Unit) {
+            runCatching {
+                var initialListing = true
+                audioManager?.registerAudioDeviceCallback(
+                    object : AudioDeviceCallback() {
+                        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                            // The first call lists what was there already: nothing connected just now.
+                            if (initialListing) {
+                                initialListing = false
+                                onChange()
+                                return
+                            }
+                            // Only a wired output: a Bluetooth watch or a remote submix joining says nothing about them.
+                            addedDevices?.lastOrNull { it.isSink && it.type in WIRED_MEDIA_ORDER }?.let { lastAddedOutputId = it.id }
+                            onAdded(
+                                addedDevices.orEmpty()
+                                    .filter { it.isSink && (it.type in WIRED_MEDIA_ORDER || it.type in BLUETOOTH_TYPES) }
+                                    .map { describe(it.asOutput(), Build.MODEL) },
+                            )
+                        }
+                        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = onChange()
+                    },
+                    handler,
+                )
+                mediaRouter?.addCallback(
+                    MediaRouter.ROUTE_TYPE_LIVE_AUDIO,
+                    object : MediaRouter.SimpleCallback() {
+                        override fun onRouteSelected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) = onChange()
+                        override fun onRouteChanged(router: MediaRouter, info: MediaRouter.RouteInfo) = onChange()
+                    },
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) registerMediaRouter2Callbacks(handler, onChange)
+            }
+        }
+
+        @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+        private fun registerMediaRouter2Callbacks(handler: Handler, onChange: () -> Unit) {
+            runCatching {
+                // System UI's Media Output Switcher switches between already-connected Speaker / USB / Wired / BLE outputs
+                // through MediaRouter2's system controller without firing AudioDeviceCallback or legacy MediaRouter.
+                val router2 = MediaRouter2.getInstance(appContext)
+                val executor = java.util.concurrent.Executor { command -> handler.post(command) }
+                // A router is connected to the system's media router service only while it has a route callback
+                // registered; until then its controller and transfer callbacks are told nothing. Passive: no scan
+                // is asked for, and the system's own routes are listed without one.
+                router2.registerRouteCallback(
+                    executor,
+                    object : MediaRouter2.RouteCallback() {
+                        @Suppress("OVERRIDE_DEPRECATION")
+                        override fun onRoutesAdded(routes: List<MediaRoute2Info>) = onChange()
+                        @Suppress("OVERRIDE_DEPRECATION")
+                        override fun onRoutesRemoved(routes: List<MediaRoute2Info>) = onChange()
+                        @Suppress("OVERRIDE_DEPRECATION")
+                        override fun onRoutesChanged(routes: List<MediaRoute2Info>) = onChange()
+                        // Android 14+, where the three above are on their way out.
+                        override fun onRoutesUpdated(routes: List<MediaRoute2Info>) = onChange()
+                    },
+                    RouteDiscoveryPreference.Builder(listOf(MediaRoute2Info.FEATURE_LIVE_AUDIO), false).build(),
+                )
+                router2.registerControllerCallback(
+                    executor,
+                    object : MediaRouter2.ControllerCallback() {
+                        override fun onControllerUpdated(controller: MediaRouter2.RoutingController) = onChange()
+                    },
+                )
+                router2.registerTransferCallback(
+                    executor,
+                    object : MediaRouter2.TransferCallback() {
+                        override fun onTransfer(
+                            oldController: MediaRouter2.RoutingController,
+                            newController: MediaRouter2.RoutingController,
+                        ) = onChange()
+                    },
+                )
+            }
         }
     }
 }

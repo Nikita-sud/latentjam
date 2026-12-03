@@ -117,6 +117,24 @@ public interface EqualizerController {
     /** Re-queries the platform's active audio output so UI surfaces show and edit the live route. */
     public fun refreshRoute() {}
 
+    /**
+     * The listener is about to move the music to another output from inside the app. Called before the system is
+     * asked: until the new output is known, nothing plays above the quietest level of the outputs it could be.
+     */
+    public fun outputChangeRequested() {}
+
+    /**
+     * The output levels the listener set by hand, as one line for a backup: hex digits, colons, commas and minus
+     * signs only. Null when none is set, or where levels are not kept per output.
+     */
+    public fun exportOutputLevels(): String? = null
+
+    /**
+     * Folds the levels of a backup ([exportOutputLevels]) into the stored ones: per output the lower of the two,
+     * so a restore can make an output quieter but never louder. An output in use takes a lower level at once.
+     */
+    public suspend fun restoreOutputLevels(encoded: String) {}
+
     /** Returns every band to flat, clears bass boost and selects the Flat preset; keeps pre-amp. */
     public suspend fun reset()
 }

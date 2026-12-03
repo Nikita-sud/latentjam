@@ -1013,13 +1013,11 @@ public class PlaybackService : MediaLibraryService() {
             },
         )
         transportFades = fades
-        // A new output with a lower level, or a manual drop while paused: what is buffered was processed louder.
+        // A new output with a lower level, or a level lowered by hand, playing or paused: what is buffered was
+        // processed louder, and the listener who pulls the level down must not wait out the buffer to hear it.
         serviceScope.launch {
-            AndroidEqualizerController.get(this@PlaybackService).levelDrops.collect { drop ->
-                if (drop.routeChanged || playbackPlayer?.isPlaying != true) {
-                    fades.guardLevelDrop(drop.fromMillibels, drop.toMillibels)
-                }
-            }
+            val drops = AndroidEqualizerController.get(this@PlaybackService).levelDrops
+            drops.signal.collect { drops.take()?.let { drop -> fades.guardLevelDrop(drop.fromMillibels, drop.toMillibels) } }
         }
         val sessionPlayer = object : TransportFadingPlayer(player, fades, ::commandMayWaitForFade) {
             override fun setPlaylistMetadata(playlistMetadata: MediaMetadata) {
