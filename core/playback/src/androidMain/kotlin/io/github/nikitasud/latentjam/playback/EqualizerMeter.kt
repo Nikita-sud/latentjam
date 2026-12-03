@@ -19,6 +19,27 @@ internal class EqualizerMeter {
     @Volatile var outputBufferUs: Long = Long.MIN_VALUE + 1
 
     /**
+     * Where the output stands, in the sink's own time (the presentation times the renderer hands it; they run on
+     * across automatic track changes and start over at a reposition). [outputOfferedUs]: the end of the newest
+     * buffer offered to the output. [outputPlayedUs]: what has left the device, as the sink last told the renderer.
+     * Audio offered before a level drop has played out once the second passes what the first was at the drop.
+     * [NO_OUTPUT_TIME] before either is known. Written by the playback thread only.
+     */
+    @Volatile var outputOfferedUs: Long = NO_OUTPUT_TIME
+    @Volatile var outputPlayedUs: Long = NO_OUTPUT_TIME
+
+    /** How often the output was emptied by a reposition (a seek, a new queue, a stop). */
+    @Volatile var outputFlushes: Int = 0
+        private set
+
+    /** Playback thread: the output dropped everything it held; its times start over. */
+    fun onOutputFlushed() {
+        outputOfferedUs = NO_OUTPUT_TIME
+        outputPlayedUs = NO_OUTPUT_TIME
+        outputFlushes++
+    }
+
+    /**
      * The loudest level processed in each recent 100 ms bucket, packed as (shiftedBucket << 20) | (level + LEVEL_OFFSET),
      * in a ring indexed by bucket; 0 is empty. Only the audio thread writes; every slot is atomic.
      */
@@ -80,6 +101,7 @@ internal class EqualizerMeter {
 
     companion object {
         const val NOTHING_PROCESSED = Int.MIN_VALUE
+        const val NO_OUTPUT_TIME = Long.MIN_VALUE
         private const val BUCKET_MS = 100L
         /** Two and a half seconds of buckets: more than the window, so it never wraps onto itself. */
         private const val BUCKET_SLOTS = 25

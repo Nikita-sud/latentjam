@@ -15,6 +15,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
@@ -427,9 +428,19 @@ internal class PcmOnlyAudioSink(
     private val onSinkActivity: () -> Unit = {},
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
+    private var frameBytes = 0
+    private var sampleRate = 0
+    private var offeredTimeUs = C.TIME_UNSET
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         onSinkActivity()
+        // A format whose frames cannot be sized gives no end of buffer; the guard then goes by played time alone.
+        frameBytes = if (inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW && inputFormat.channelCount > 0) {
+            runCatching { Util.getPcmFrameSize(inputFormat.pcmEncoding, inputFormat.channelCount) }.getOrDefault(0)
+        } else {
+            0
+        }
+        sampleRate = inputFormat.sampleRate
         try {
             super.configure(inputFormat, specifiedBufferSize, outputChannels)
         } catch (failure: AudioSink.ConfigurationException) {
@@ -467,7 +478,12 @@ internal class PcmOnlyAudioSink(
         restart.set(true)
         streams?.let { it.repositions++ }
         super.flush()
+        offeredTimeUs = C.TIME_UNSET
+        meter?.onOutputFlushed()
     }
+
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long =
+        super.getCurrentPositionUs(sourceEnded).also { if (it != AudioSink.CURRENT_POSITION_NOT_SET) meter?.outputPlayedUs = it }
 
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         this.outputStreamOffsetUs = outputStreamOffsetUs
@@ -477,6 +493,12 @@ internal class PcmOnlyAudioSink(
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
+        // The same buffer is offered again until all of it is taken, each time with less left: its end is where it
+        // ended when first offered.
+        if (presentationTimeUs != offeredTimeUs && frameBytes > 0 && sampleRate > 0) {
+            offeredTimeUs = presentationTimeUs
+            meter?.outputOfferedUs = presentationTimeUs + buffer.remaining().toLong() / frameBytes * 1_000_000L / sampleRate
+        }
         return try {
             super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { accepted ->
                 meter?.outputBufferUs = audioTrackBufferSizeUs

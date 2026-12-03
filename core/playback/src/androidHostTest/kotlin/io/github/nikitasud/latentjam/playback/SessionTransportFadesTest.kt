@@ -150,7 +150,7 @@ internal class SessionTransportFadesTest {
         }
     }
 
-    private class Rig(scope: TestScope) {
+    private class Rig(scope: TestScope, output: EqualizerMeter? = null) {
         val exo = FakeExo()
         val announced = mutableListOf<Pair<StartCause, Int>>()
         val published = mutableListOf<Boolean>()
@@ -162,6 +162,7 @@ internal class SessionTransportFadesTest {
             nowMs = { scope.currentTime },
             announce = { cause, index -> announced += cause to index },
             publishPausePending = { published += it },
+            output = output,
         )
         val session = TransportFadingPlayer(exo.player, fades) { !fromApp && !noCaller }
     }
@@ -254,6 +255,104 @@ internal class SessionTransportFadesTest {
         assertTrue(rig.exo.volume < 1f, "the newer guard holds")
         rig.exo.listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_IDLE) }
         assertEquals(1f, rig.exo.volume, "a stop released the buffer: the guard ends")
+    }
+
+    @Test
+    fun aLaterWeakerDropNeverRelaxesAGuardThatHolds() = runTest {
+        val rig = Rig(this)
+        rig.exo.startClock { currentTime }
+        val deep = AndroidEqualizerController.levelRatio(0, -3000)
+        // A sensitive DAC connects (0 dB audio buffered, the DAC wants -30 dB); a moment later a smaller drop
+        // arrives, a level lowered by hand on the output the system still names. The first audio is still buffered.
+        rig.fades.guardLevelDrop(0, -3000)
+        rig.fades.guardLevelDrop(0, -1800)
+        assertEquals(deep, rig.exo.volume, 1e-6f, "the deeper guard stays")
+        rig.fades.guardLevelDrop(-600, -900)
+        assertEquals(deep, rig.exo.volume, 1e-6f)
+        // The weaker drop does start the hold over: the guard lasts until what it covers has played.
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS - 100L)
+        runCurrent()
+        assertEquals(deep, rig.exo.volume, 1e-6f)
+        advanceTimeBy(100L + ROUTE_GUARD_RISE_MS + 100L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume)
+        // Once it is over, a new drop is measured on its own.
+        rig.fades.guardLevelDrop(0, -1800)
+        assertEquals(AndroidEqualizerController.levelRatio(0, -1800), rig.exo.volume, 1e-6f)
+    }
+
+    @Test
+    fun whereTheOutputReportsItsPositionTheGuardWaitsForTheOldAudioToPlayOut() = runTest {
+        val output = EqualizerMeter()
+        val rig = Rig(this, output)
+        rig.exo.startClock { currentTime }
+        val ratio = AndroidEqualizerController.levelRatio(0, -1800)
+        // Five seconds of audio were offered to the output; it has played 4.8 of them, and then the new device
+        // opening stalls it. The playhead Media3 reports keeps moving all the same.
+        output.outputOfferedUs = 5_000_000L
+        output.outputPlayedUs = 4_800_000L
+        rig.fades.guardLevelDrop(0, -1800)
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + 1_000L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "played time alone does not end it: the old audio has not left the device")
+        output.outputPlayedUs = 5_020_000L
+        advanceTimeBy(100L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "nor the last of it: the level was still falling there")
+        output.outputPlayedUs = 5_060_000L
+        advanceTimeBy(50L + ROUTE_GUARD_RISE_MS + 50L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume, "played out: the guard rises")
+
+        // Played out long before the least time is over: the least time still holds.
+        output.outputOfferedUs = 9_000_000L
+        rig.fades.guardLevelDrop(0, -1800)
+        output.outputPlayedUs = 9_500_000L
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS - 100L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f)
+        advanceTimeBy(100L + ROUTE_GUARD_RISE_MS + 50L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume)
+
+        // A position that never arrives does not hold the music down for good.
+        output.outputOfferedUs = 20_000_000L
+        rig.fades.guardLevelDrop(0, -1800)
+        advanceTimeBy(ROUTE_GUARD_PLAYED_MS + ROUTE_GUARD_OVERTIME_MS - 100L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f)
+        advanceTimeBy(100L + ROUTE_GUARD_RISE_MS + 50L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume)
+    }
+
+    @Test
+    fun aSeekEndsTheGuardOnlyOnceTheOutputWasEmptied() = runTest {
+        val output = EqualizerMeter()
+        val rig = Rig(this, output)
+        output.outputOfferedUs = 5_000_000L
+        output.outputPlayedUs = 4_800_000L
+        val here = Player.PositionInfo(null, 0, null, null, 0, 5_000L, 5_000L, C.INDEX_UNSET, C.INDEX_UNSET)
+        val there = Player.PositionInfo(null, 0, null, null, 0, 9_000L, 9_000L, C.INDEX_UNSET, C.INDEX_UNSET)
+        rig.fades.guardLevelDrop(0, -1800)
+        rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, there, Player.DISCONTINUITY_REASON_SEEK) }
+        // The playback thread is busy: the output still holds the old audio long after the seek was asked for.
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertTrue(rig.exo.volume < 1f, "not by the clock: the output has not been emptied yet")
+        output.onOutputFlushed()
+        advanceTimeBy(50L)
+        runCurrent()
+        assertEquals(1f, rig.exo.volume, "emptied: nothing old is left to guard")
+
+        // A seek after which the output is never emptied leaves the guard to its own course.
+        output.outputOfferedUs = 5_000_000L
+        output.outputPlayedUs = 4_800_000L
+        rig.fades.guardLevelDrop(0, -1800)
+        rig.exo.listeners.toList().forEach { it.onPositionDiscontinuity(here, there, Player.DISCONTINUITY_REASON_SEEK) }
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertTrue(rig.exo.volume < 1f, "the playhead stands still and nothing was flushed: still guarded")
     }
 
     @Test

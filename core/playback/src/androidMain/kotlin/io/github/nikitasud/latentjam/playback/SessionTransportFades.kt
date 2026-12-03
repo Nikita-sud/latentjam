@@ -70,6 +70,11 @@ internal class SessionTransportFades(
     private val publishPausePending: (Boolean) -> Unit = AndroidTransportFade::publish,
     /** Played time a level-drop guard holds: sized from the output's real buffer where known. */
     private val routeGuardHoldMs: () -> Long = { ROUTE_GUARD_PLAYED_MS },
+    /**
+     * Where the output itself stands (what it was offered, what it has played, how often it was emptied), when a
+     * sink reports it. With it a guard ends on what was played and on a flush that happened, not on time alone.
+     */
+    private val output: EqualizerMeter? = null,
 ) {
     private val fade = TransportFadeState()
     private val changes = ManualChangeFades(
@@ -179,15 +184,24 @@ internal class SessionTransportFades(
      * [fromMillibels], the device now wants [toMillibels]. Up to [ROUTE_GUARD_PLAYED_MS] of it may still play: the
      * player volume (which acts on that buffer at once) drops by the difference until that much has played, then
      * rises back over [ROUTE_GUARD_RISE_MS]. In between, new audio is briefly quieter, never louder. A second change
-     * while the guard holds measures from the loudest level still buffered, so guards do not multiply.
+     * while the guard holds measures from the loudest level still buffered, so guards do not multiply, and it can
+     * only deepen the guard: the audio the first one covers is still in the buffer, whatever came after.
+     *
+     * Where the output reports its own position ([output]), the played time is only the least the guard holds: it
+     * then stays until the output has played past what it had been offered at the drop, or was emptied. A playhead
+     * that Media3 keeps moving through a stalled output cannot end it early.
      */
     fun guardLevelDrop(fromMillibels: Int, toMillibels: Int) {
         if (toMillibels >= fromMillibels) return
-        val reference = if (routeGuardJob?.isActive == true) maxOf(routeGuardFrom, fromMillibels) else fromMillibels
+        val active = routeGuardJob?.isActive == true
+        val reference = if (active) maxOf(routeGuardFrom, fromMillibels) else fromMillibels
         routeGuardFrom = reference
-        routeGuard = AndroidEqualizerController.levelRatio(reference, toMillibels).coerceIn(MIN_ROUTE_GUARD, 1f)
+        val ratio = AndroidEqualizerController.levelRatio(reference, toMillibels).coerceIn(MIN_ROUTE_GUARD, 1f)
+        routeGuard = if (active) minOf(routeGuard, ratio) else ratio
         applyVolume()
         routeGuardJob?.cancel()
+        val offeredAtDrop = output?.outputOfferedUs ?: EqualizerMeter.NO_OUTPUT_TIME
+        val flushesAtDrop = output?.outputFlushes ?: 0
         routeGuardJob = scope.launch {
             // Played means the playhead moved. Media3 smooths it toward wall time, so a stall while the new device
             // opens still counts for most of its length: [ROUTE_GUARD_PLAYED_MS] leaves room for that. A jump (seek,
@@ -196,7 +210,7 @@ internal class SessionTransportFades(
             var lastIndex = player.currentMediaItemIndex
             var lastPosition = player.currentPosition
             val hold = routeGuardHoldMs()
-            while (played < hold) {
+            while (played < hold || !playedOut(offeredAtDrop, flushesAtDrop, played - hold)) {
                 delay(if (player.isPlaying) GAIN_RAMP_TICK_MS else ROUTE_GUARD_IDLE_TICK_MS)
                 val index = player.currentMediaItemIndex
                 val position = player.currentPosition
@@ -224,13 +238,40 @@ internal class SessionTransportFades(
     }
 
     /**
+     * Whether the audio the output had been offered at a drop ([offeredAtDrop], in the sink's time) has left the
+     * device: the output played past it (and past the few milliseconds the level takes to fall after it), or was
+     * emptied since. True too where no output reports, and after [ROUTE_GUARD_OVERTIME_MS] more of played time: a
+     * position that never arrives must not hold the music down for good.
+     */
+    private fun playedOut(offeredAtDrop: Long, flushesAtDrop: Int, overtimeMs: Long): Boolean {
+        val sink = output ?: return true
+        if (offeredAtDrop == EqualizerMeter.NO_OUTPUT_TIME || sink.outputFlushes != flushesAtDrop) return true
+        val playedUs = sink.outputPlayedUs
+        if (playedUs != EqualizerMeter.NO_OUTPUT_TIME && playedUs >= offeredAtDrop + ROUTE_GUARD_FALL_US) return true
+        return overtimeMs >= ROUTE_GUARD_OVERTIME_MS
+    }
+
+    /**
      * A seek or a new queue empties the output buffer on the playback thread just after the app's call. The guard
-     * that was holding then, and only that one, ends once that had time to happen; a newer guard stays.
+     * that was holding then, and only that one, ends once that has happened (where the output says so; otherwise
+     * once it had time to); a newer guard stays. An output that is not emptied after all leaves the guard to run
+     * its own course.
      */
     private fun clearRouteGuardAfterFlush() {
         val job = routeGuardJob?.takeIf { it.isActive } ?: return
+        val sink = output
+        val flushesBefore = sink?.outputFlushes ?: 0
         scope.launch {
-            delay(ROUTE_GUARD_FLUSH_SETTLE_MS)
+            if (sink == null) {
+                delay(ROUTE_GUARD_FLUSH_SETTLE_MS)
+            } else {
+                var waited = 0L
+                while (sink.outputFlushes == flushesBefore) {
+                    if (waited >= ROUTE_GUARD_FLUSH_WAIT_MS) return@launch
+                    delay(GAIN_RAMP_TICK_MS)
+                    waited += GAIN_RAMP_TICK_MS
+                }
+            }
             if (routeGuardJob === job) clearRouteGuard()
         }
     }
@@ -580,5 +621,11 @@ internal const val ROUTE_GUARD_RISE_MS: Long = 300L
 /** A playhead move larger than this in one tick is a jump (seek, catch-up), not playout. */
 private const val ROUTE_GUARD_MAX_TICK_MS: Long = 200L
 private const val ROUTE_GUARD_FLUSH_SETTLE_MS: Long = 200L
+/** How long a guard waits to see the output emptied after a seek or a new queue before it carries on by itself. */
+private const val ROUTE_GUARD_FLUSH_WAIT_MS: Long = 2_000L
+/** The 20 ms a level takes to fall, and the limiter's delay in front of it, after the last audio at the old level. */
+private const val ROUTE_GUARD_FALL_US: Long = 50_000L
+/** Played time past its hold after which a guard ends although the output never reported the old audio through. */
+internal const val ROUTE_GUARD_OVERTIME_MS: Long = 3_000L
 private const val ROUTE_GUARD_IDLE_TICK_MS: Long = 200L
 private const val MIN_ROUTE_GUARD: Float = 0.001f

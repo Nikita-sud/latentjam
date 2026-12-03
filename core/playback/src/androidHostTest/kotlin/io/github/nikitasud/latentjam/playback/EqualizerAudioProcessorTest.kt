@@ -162,6 +162,54 @@ internal class EqualizerAudioProcessorTest {
         }
     }
 
+    @Test fun theOutputTellsTheGuardWhatItWasOfferedWhatItPlayedAndWhenItWasEmptied() {
+        var position = AudioSink.CURRENT_POSITION_NOT_SET
+        val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
+            when (method.name) {
+                "handleBuffer" -> false
+                "getCurrentPositionUs" -> position
+                else -> when (method.returnType) {
+                    java.lang.Boolean.TYPE -> false
+                    java.lang.Integer.TYPE -> 0
+                    java.lang.Long.TYPE -> 0L
+                    java.lang.Float.TYPE -> 0f
+                    else -> null
+                }
+            }
+        } as AudioSink
+        val meter = EqualizerMeter()
+        val sink = PcmOnlyAudioSink(inner, meter = meter)
+        val stereo = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48000).setChannelCount(2).setPcmEncoding(C.ENCODING_PCM_16BIT)
+            .build()
+        sink.configure(stereo, 0, null)
+        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputOfferedUs)
+        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputPlayedUs)
+
+        // A tenth of a second of audio at 1.0 s: it ends at 1.1 s.
+        val tenth = ByteBuffer.allocateDirect(4800 * 4).order(ByteOrder.nativeOrder())
+        sink.handleBuffer(tenth, 1_000_000L, 1)
+        assertEquals(1_100_000L, meter.outputOfferedUs)
+        // The output took only part of it; the rest is offered again and still ends where it did.
+        tenth.position(4800 * 2)
+        sink.handleBuffer(tenth, 1_000_000L, 1)
+        assertEquals(1_100_000L, meter.outputOfferedUs)
+
+        sink.getCurrentPositionUs(false)
+        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputPlayedUs, "no position yet is not a position")
+        position = 1_040_000L
+        assertEquals(1_040_000L, sink.getCurrentPositionUs(false))
+        assertEquals(1_040_000L, meter.outputPlayedUs)
+
+        sink.flush()
+        assertEquals(1, meter.outputFlushes)
+        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputOfferedUs, "emptied: the times start over")
+        assertEquals(EqualizerMeter.NO_OUTPUT_TIME, meter.outputPlayedUs)
+        tenth.position(0)
+        sink.handleBuffer(tenth, 1_000_000L, 1)
+        assertEquals(1_100_000L, meter.outputOfferedUs, "the same time after a reposition is new audio")
+    }
+
     @Test fun theFirstTrackOfAProcessIsKnownAsFloatBeforeAnyFlush() {
         AndroidFloatOutput.resetForTest()
         try {

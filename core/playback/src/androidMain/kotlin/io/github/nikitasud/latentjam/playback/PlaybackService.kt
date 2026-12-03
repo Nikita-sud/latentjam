@@ -1004,6 +1004,7 @@ public class PlaybackService : MediaLibraryService() {
             scope = serviceScope,
             nowMs = SystemClock::elapsedRealtime,
             routeGuardHoldMs = { routeGuardHoldMs(AndroidEqualizerController.get(this).meter.outputBufferUs) },
+            output = AndroidEqualizerController.get(this).meter,
             // During an overlap the next row is already sounding: Next from any controller
             // carries on from there instead of replaying its opening.
             landNext = {
