@@ -2288,11 +2288,18 @@ internal class IosPlaybackController(
                             mediaStartRefusedIds.clear()
                             mediaPlayerStartRequestedAt = null
                             playing = true
-                            // Now it sounds, on the output in use at this moment.
+                            // Now it sounds, on the output in use at this moment. That may no longer be the
+                            // one the Play was for (the output changed before Apple's player answered), and
+                            // Apple's player also starts again by itself, after a call for one: where a song of
+                            // it would have been cued paused, it is paused (followLibraryOutput).
                             audioEngine.refreshOutputRoute()
-                            noteSounding(PlaybackBackend.MEDIA_LIBRARY)
-                            updateTicker()
-                            pushState()
+                            if (libraryLoudJumpNow()) {
+                                pauseFromSystem()
+                            } else {
+                                noteSounding(PlaybackBackend.MEDIA_LIBRARY)
+                                updateTicker()
+                                pushState()
+                            }
                         }
                     }
                     MPMusicPlaybackState.MPMusicPlaybackStatePaused,
