@@ -31,11 +31,11 @@ assistant, can read them on their own terms.
 - **Your audio outputs** — the kind (speaker, wired, USB, Bluetooth or other) and, when it has one,
   the name of the output in use and, on Android, of the other connected outputs, such as the name
   of a Bluetooth headset or a USB DAC — to apply the output level saved for each. A name is stored
-  only for an output that has such a level (one you set, one the app carried over to it from
-  another output, or one that came with a restored backup) and, on Android, for an output on which
-  32-bit float audio failed to start: after two such failures in a row the app uses 16-bit audio
-  there. That note is removed when float audio plays on the output again, and when the app is
-  updated. Device names often contain a person's name.
+  only for an output that has such a level (one you set, one the app gave it so that it would not
+  start louder than your other outputs, or one that came with a restored backup) and, on Android,
+  for an output on which 32-bit float audio failed to start, so that the app can use 16-bit audio
+  there instead. That note is removed when float audio plays on the output again, and when the
+  app is updated. Device names often contain a person's name.
 
 All of this is stored in the app's private storage on the device. Nothing is shared with the
 developer or with any third party.
