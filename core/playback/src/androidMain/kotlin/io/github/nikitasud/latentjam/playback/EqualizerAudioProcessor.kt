@@ -184,7 +184,8 @@ internal class EqualizerAudioProcessor(
      */
     private fun recordProcessed(dsp: NativeEqualizer) {
         val meter = meter ?: return
-        dsp.takePeakLevel()?.let { meter.recordProcessed(EqualizerMeter.millibelsAtLeast(it)) }
+        val peak = dsp.takePeakLevel()
+        if (peak > 0.0) meter.recordProcessed(EqualizerMeter.millibelsAtLeast(peak))
     }
 
     /** The time [frames] take at the stream's rate, which is the output's: nothing after this stage changes it. */

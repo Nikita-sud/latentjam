@@ -190,9 +190,17 @@ internal class AndroidEqualizerController internal constructor(
             // output (one that changed without notice), and the hold must cap that one too.
             routeHold = if (routeHold == NO_HOLD) quietest else minOf(routeHold, quietest)
             publish(settings)
-            if (levelDrop(buffered, quietest)) levelDrops.post(LevelDropEvent(buffered, quietest))
+            val carried = carriedSince(buffered)
+            if (levelDrop(carried, quietest)) levelDrops.post(LevelDropEvent(carried, quietest))
         }
     }
+
+    /**
+     * What the buffered audio carries, for a guard: [before], read ahead of publishing a lower level, and what the
+     * meter says once it is published, whichever is louder. A block the audio thread began in between, with the old
+     * settings, is in the second reading; it may be longer than the one the first reading looked ahead for.
+     */
+    private fun carriedSince(before: Int): Int = maxOf(before, meter.bufferedPreamp())
 
     /**
      * Linear level before the listener's own unconsumed raise on [currentRouteKey], or 0.0 when none.
@@ -253,7 +261,8 @@ internal class AndroidEqualizerController internal constructor(
             pendingRaiseFromLevel = 0.0
             routeEpochCounter++
             publish(settings.copy(preamp = switch.preamp).sanitized())
-            switch.drop?.let { (from, to) -> levelDrops.post(LevelDropEvent(from, to)) }
+            val carried = carriedSince(buffered)
+            if (levelDrop(carried, switch.preamp)) levelDrops.post(LevelDropEvent(carried, switch.preamp))
         }
     }
 
@@ -303,7 +312,8 @@ internal class AndroidEqualizerController internal constructor(
                     publish(updated)
                     // Playing or paused: what is buffered was processed at the louder level either way.
                     val level = rendered.preamp
-                    if (lowered && levelDrop(buffered, level)) levelDrops.post(LevelDropEvent(buffered, level, byHand = true))
+                    val carried = carriedSince(buffered)
+                    if (lowered && levelDrop(carried, level)) levelDrops.post(LevelDropEvent(carried, level, byHand = true))
                 }
             }
         }
@@ -326,7 +336,8 @@ internal class AndroidEqualizerController internal constructor(
                 if (level < settings.preamp) pendingRaiseFromLevel = 0.0
                 publish(settings.copy(preamp = level).sanitized())
                 val now = rendered.preamp
-                if (now < before && levelDrop(buffered, now)) levelDrops.post(LevelDropEvent(buffered, now))
+                val carried = carriedSince(buffered)
+                if (now < before && levelDrop(carried, now)) levelDrops.post(LevelDropEvent(carried, now))
             }
         }
     }

@@ -165,7 +165,11 @@ internal class EqualizerAudioProcessorTest {
     @Test fun theStageCountsTheAudioTheOutputHasTakenAndTheSinkEachTimeItIsEmptied() {
         val meter = EqualizerMeter()
         var preamp = 0
-        val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
+        var takenWhenTheLevelWasRead = -1L
+        val processor = EqualizerAudioProcessor(meter) {
+            takenWhenTheLevelWasRead = meter.stageTakenUs
+            SoftwareEqualizerSettings(preamp = preamp)
+        }
         processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
         assertEquals(0L, meter.stageTakenUs)
@@ -190,13 +194,17 @@ internal class EqualizerAudioProcessorTest {
         read(processor.output)
         processor.queueInput(buffer(tenth))
         assertEquals(190_000L, meter.stageWrittenUs, "the continued stream's first block: the limiter holds 5 ms back again")
-        // A level lowered now: the block being rendered is counted before its level is read.
+        // A level lowered now: the audio rendered before lies before what was taken.
         val taken = meter.stageTakenUs
         preamp = -1800
         assertTrue(meter.stageWrittenUs < taken, "the audio rendered before lies before what was taken")
         read(processor.output)
         processor.queueInput(buffer(tenth))
         assertEquals(290_000L, meter.stageWrittenUs)
+        // And a block is counted before its level is read: whoever lowers the level after that read finds the block
+        // among the audio rendered before.
+        assertEquals(meter.stageTakenUs, takenWhenTheLevelWasRead, "the block was already counted when its level was read")
+        assertTrue(takenWhenTheLevelWasRead > taken)
 
         val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
             when (method.returnType) {
