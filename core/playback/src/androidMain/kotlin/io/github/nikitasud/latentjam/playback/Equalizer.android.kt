@@ -226,8 +226,10 @@ internal class AndroidEqualizerController internal constructor(
     internal fun refreshOutputRouteFromAudioThread() = refreshOutputRoute()
 
     /**
-     * Playback thread, for every buffer the output takes: asks for a look at the route twice a second while music
-     * plays. No notice is trusted to arrive: without one, a route that changed is still found before long.
+     * Playback thread, for every buffer the output is offered: asks for a look at the route twice a second while
+     * music plays, and about once a second while paused (when Media3 offers the waiting buffer again). No notice is
+     * trusted to arrive: without one, a route that changed is still found before long, and one that changed a
+     * second or more before Play is known by then.
      */
     internal fun recheckWhilePlaying(nowNanos: Long = System.nanoTime()) {
         if (lastPlayingRecheckNanos != Long.MIN_VALUE && nowNanos - lastPlayingRecheckNanos < PLAYING_RECHECK_NANOS) return

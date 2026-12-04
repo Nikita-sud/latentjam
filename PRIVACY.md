@@ -28,10 +28,12 @@ assistant, can read them on their own terms.
   recommendations. It is recorded only while *Save listening history* is on in Settings, where
   it can also be cleared at any time.
 - **Your playlists, favourites, hidden tracks, duplicate decisions and settings.**
-- **The audio output in use** — its kind (speaker, wired, USB, Bluetooth or other) and, when the
-  output has one, its name, such as the name of a Bluetooth headset or a USB DAC — to apply the
-  output level saved for it. A name is stored only together with such a level. Device names often
-  contain a person's name.
+- **Your audio outputs** — the kind (speaker, wired, USB, Bluetooth or other) and, when it has one,
+  the name of the output in use and, on Android, of the other connected outputs, such as the name
+  of a Bluetooth headset or a USB DAC — to apply the output level saved for each. A name is stored
+  only for an output that has such a level (also one that came with a restored backup) and, on
+  Android, for an output that refused 32-bit float audio, so that 16-bit audio is used there next
+  time. Device names often contain a person's name.
 
 All of this is stored in the app's private storage on the device. Nothing is shared with the
 developer or with any third party.
