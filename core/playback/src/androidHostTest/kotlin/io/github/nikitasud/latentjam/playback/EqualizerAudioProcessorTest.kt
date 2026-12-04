@@ -213,7 +213,7 @@ internal class EqualizerAudioProcessorTest {
         assertEquals(1, meter.outputFlushes, "emptied: nothing rendered before is left in it")
     }
 
-    @Test fun theSinkAsksForALookAtTheRouteOnlyWhileItPlays() {
+    @Test fun theSinkAsksForALookAtTheRouteForEveryBufferPausedToo() {
         val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
             when (method.returnType) {
                 java.lang.Boolean.TYPE -> false
@@ -226,24 +226,16 @@ internal class EqualizerAudioProcessorTest {
         var asked = 0
         val sink = PcmOnlyAudioSink(inner, onSinkWrite = { asked++ })
         val pcm = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
-        // Not yet playing, or paused: Media3 still offers the buffer that waits, about once a second.
-        repeat(3) { sink.handleBuffer(pcm, 0L, 1) }
-        assertEquals(0, asked, "nothing sounds: no look at the route")
-        sink.play()
-        repeat(2) { sink.handleBuffer(pcm, 0L, 1) }
-        assertEquals(2, asked)
-        sink.flush()
-        sink.handleBuffer(pcm, 0L, 1)
-        assertEquals(3, asked, "a seek leaves the output playing")
-        sink.pause()
+        // Not yet playing, or paused: Media3 still offers the buffer that waits, about once a second. An output that
+        // changed without notice meanwhile must be known before Play, not in the call that starts the track.
         repeat(3) { sink.handleBuffer(pcm, 0L, 1) }
         assertEquals(3, asked)
         sink.play()
-        sink.handleBuffer(pcm, 0L, 1)
-        assertEquals(4, asked)
-        sink.reset()
-        sink.handleBuffer(pcm, 0L, 1)
-        assertEquals(4, asked, "a released output plays nothing")
+        repeat(2) { sink.handleBuffer(pcm, 0L, 1) }
+        assertEquals(5, asked)
+        sink.pause()
+        repeat(3) { sink.handleBuffer(pcm, 0L, 1) }
+        assertEquals(8, asked, "paused: the waiting buffer still asks")
     }
 
     @Test fun theFirstTrackOfAProcessIsKnownAsFloatBeforeAnyFlush() {

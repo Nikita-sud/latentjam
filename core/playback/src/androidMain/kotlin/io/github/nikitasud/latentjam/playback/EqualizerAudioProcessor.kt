@@ -453,16 +453,14 @@ internal class PcmOnlyAudioSink(
     private val currentRouteKey: () -> String? = { null },
     private val onSinkActivity: () -> Unit = {},
     /**
-     * For every buffer the output is offered while it plays. Cheap: it only asks for a look at the route now and
-     * then. Not while paused, when Media3 still offers the waiting buffer about once a second: nothing sounds then,
-     * and [play] looks at the route itself before anything does.
+     * For every buffer the output is offered. Cheap: it only asks for a look at the route now and then. Paused too,
+     * when Media3 still offers the waiting buffer about once a second: an output that changed without notice during
+     * a pause is then known, and the audio already buffered for the old one guarded, before Play. The look [play]
+     * takes itself comes too late for that guard: the track starts in the same call.
      */
     private val onSinkWrite: () -> Unit = {},
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
-
-    /** Playback thread only: the output was told to play and not since to pause, as DefaultAudioSink keeps it. */
-    private var playRequested = false
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         onSinkActivity()
@@ -496,18 +494,7 @@ internal class PcmOnlyAudioSink(
 
     override fun play() {
         onSinkActivity()
-        playRequested = true
         super.play()
-    }
-
-    override fun pause() {
-        playRequested = false
-        super.pause()
-    }
-
-    override fun reset() {
-        playRequested = false
-        super.reset()
     }
 
     override fun flush() {
@@ -525,7 +512,7 @@ internal class PcmOnlyAudioSink(
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
-        if (playRequested) onSinkWrite()
+        onSinkWrite()
         return try {
             super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { accepted ->
                 meter?.outputBufferUs = audioTrackBufferSizeUs
