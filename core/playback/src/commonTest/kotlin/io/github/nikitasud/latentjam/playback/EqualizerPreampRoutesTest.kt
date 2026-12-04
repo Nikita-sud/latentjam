@@ -292,13 +292,13 @@ internal class EqualizerPreampRoutesTest {
         var stored: String? = null
         val old = PreampRouteTable(load = { stored }, save = { stored = it })
         old.set("usb:cx31993", -1800)
-        old.set("bluetooth:наушники; a=b\tc", -600)
+        old.set("bluetooth:наушники; a=b|c,d", -600)
         old.set("speaker", 0)
         old.enter(EqualizerOutputKind.WIRED, "wired")
         val backup = old.exportHandSet()!!
         assertTrue(backup.all { it in "0123456789abcdef:,-" }, "nothing that could end a field or a key list: $backup")
         assertEquals(
-            mapOf("usb:cx31993" to -1800, "bluetooth:наушники; a=b\tc" to -600, "speaker" to 0),
+            mapOf("usb:cx31993" to -1800, "bluetooth:наушники; a=b|c,d" to -600, "speaker" to 0),
             EqualizerPreampRoutes.decodePortable(backup),
             "the inherited copy stays behind",
         )
@@ -312,7 +312,7 @@ internal class EqualizerPreampRoutesTest {
         table.mergeLowest(backup)
         assertEquals(-2400, table.snapshot["usb:cx31993"], "the stored level is lower: it stays")
         assertEquals(-300, table.snapshot["speaker"], "a restore never raises a level")
-        assertEquals(-600, table.snapshot["bluetooth:наушники; a=b\tc"], "an output only the backup knows comes in")
+        assertEquals(-600, table.snapshot["bluetooth:наушники; a=b|c,d"], "an output only the backup knows comes in")
         assertEquals(-100, table.snapshot["bluetooth:car"])
         assertEquals("bluetooth:car", table.snapshot.keys.last(), "what was used here stays the most recent")
 
@@ -445,7 +445,21 @@ internal class EqualizerPreampRoutesTest {
         withJack.set(EqualizerPreampRoutes.DEFAULT_KEY, -2400)
         withJack.mergeLowest(portable("usb:x" to -600))
         assertEquals(-2400, withJack.levelFor(EqualizerOutputKind.USB, "usb:x"))
-        assertTrue(withJack.isInherited("usb:x"))
+        assertFalse(withJack.isInherited("usb:x"), "the level set by hand for the first output to come is its own")
+
+        // Set by hand, that level is handed on as it would have been without the restore: the first output took it
+        // as its own, and a second dongle started from it.
+        fun secondDongle(restore: String?): Int {
+            var text: String? = null
+            val third = PreampRouteTable(load = { text }, save = { text = it })
+            third.set(EqualizerPreampRoutes.DEFAULT_KEY, -3000)
+            restore?.let { third.mergeLowest(it) }
+            assertEquals(-3000, third.enter(EqualizerOutputKind.WIRED, "wired"))
+            third.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds")
+            return third.enter(EqualizerOutputKind.USB, "usb:cx31993")
+        }
+        assertEquals(-3000, secondDongle(restore = null))
+        assertEquals(-3000, secondDongle(restore = portable("wired" to -100)), "no louder with the backup than without")
     }
 
     private fun hexOf(bytes: ByteArray): String = bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
@@ -461,10 +475,25 @@ internal class EqualizerPreampRoutesTest {
             hexOf("usb:".encodeToByteArray()) + ":-3000",
             hexOf("speaker:x".encodeToByteArray()) + ":-3000",
             hexOf("default:x".encodeToByteArray()) + ":-3000",
+            // Short enough to pass as a name, but no text: it would not read back the same.
+            hexOf("bluetooth:".encodeToByteArray() + byteArrayOf(0xff.toByte(), 0xfe.toByte())) + ":0",
+            // Not as keyFor writes a name: capitals, a blank in front, two in a row, a tab, one at the end of a short name.
+            hexOf("usb:ABC".encodeToByteArray()) + ":-3000",
+            hexOf("usb: x".encodeToByteArray()) + ":-3000",
+            hexOf("usb:a  b".encodeToByteArray()) + ":-3000",
+            hexOf("usb:a\tb".encodeToByteArray()) + ":-3000",
+            hexOf("usb:x ".encodeToByteArray()) + ":-3000",
             hexOf(longest.encodeToByteArray()) + ":-700",
-            hexOf("wired".encodeToByteArray()).uppercase() + ":-200",
+            hexOf("usb:j".encodeToByteArray()).uppercase() + ":-200",
         ).joinToString(",")
-        assertEquals(mapOf(longest to -700, "wired" to -200), EqualizerPreampRoutes.decodePortable(crafted))
+        assertEquals(mapOf(longest to -700, "usb:j" to -200), EqualizerPreampRoutes.decodePortable(crafted))
+        // What keyFor itself makes is taken, a name cut at full length after a blank included.
+        val cutAfterBlank = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.USB, "a".repeat(63) + " tail")
+        assertTrue(cutAfterBlank.endsWith(" "))
+        val odd = listOf("Anna's AirPods  Pro", "\u041d\u0430\u0443\u0448\u043d\u0438\u043a\u0438 \uD83C\uDFA7", "dac:384k|hifi", "  JBL\tGO  ")
+            .map { EqualizerPreampRoutes.keyFor(EqualizerOutputKind.BLUETOOTH, it) } + cutAfterBlank
+        val own = portable(*odd.map { it to -500 }.toTypedArray())
+        assertEquals(odd.toSet(), EqualizerPreampRoutes.decodePortable(own).keys)
 
         var stored: String? = null
         val table = PreampRouteTable(load = { stored }, save = { stored = it })
@@ -500,5 +529,15 @@ internal class EqualizerPreampRoutesTest {
         assertEquals(-2100, table.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"))
         assertTrue(table.isInherited("bluetooth:buds"))
         assertEquals(mapOf("usb:cx31993" to -1800), EqualizerPreampRoutes.decodePortable(table.exportHandSet()))
+
+        // Nor is a level this output would have started at anyway, lower than the one set for the first to come.
+        var second: String? = null
+        val handedOn = PreampRouteTable(load = { second }, save = { second = it })
+        handedOn.set("usb:a", -2400)
+        handedOn.set(EqualizerPreampRoutes.DEFAULT_KEY, -600)
+        assertEquals(-2400, handedOn.enter(EqualizerOutputKind.USB, "usb:b"))
+        assertTrue(handedOn.isInherited("usb:b"))
+        handedOn.set("usb:a", 0)
+        assertEquals(0, handedOn.levelFor(EqualizerOutputKind.USB, "usb:c"), "the copy on usb:b is not handed on")
     }
 }
