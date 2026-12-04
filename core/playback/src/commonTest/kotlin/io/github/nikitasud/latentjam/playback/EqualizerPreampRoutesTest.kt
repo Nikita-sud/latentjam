@@ -553,6 +553,30 @@ internal class EqualizerPreampRoutesTest {
     }
 
     @Test
+    fun theFloorOfADamagedTableIsNobodysLevelAlsoUnderALevelSetForTheFirstOutput() {
+        // A level set by hand for the first output, above the floor: the output starts at the floor, which nobody
+        // set, and a backup must not carry it to another phone as this output's level.
+        fun damaged(): PreampRouteTable {
+            var text: String? = EqualizerPreampRoutes.encode(mapOf("usb:cx31993" to -1800)) + "\nv2|62746c65|-2100|x|y"
+            return PreampRouteTable(load = { text }, save = { text = it })
+        }
+        val above = damaged()
+        assertEquals(-2100, above.enter(null, EqualizerPreampRoutes.DEFAULT_KEY))
+        above.set(EqualizerPreampRoutes.DEFAULT_KEY, -600)
+        assertEquals(-2100, above.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"))
+        assertTrue(above.isInherited("bluetooth:buds"))
+        assertEquals(mapOf("usb:cx31993" to -1800), EqualizerPreampRoutes.decodePortable(above.exportHandSet()))
+
+        // Set below the floor, it is the listener's word and the output's own.
+        val below = damaged()
+        below.enter(null, EqualizerPreampRoutes.DEFAULT_KEY)
+        below.set(EqualizerPreampRoutes.DEFAULT_KEY, -2700)
+        assertEquals(-2700, below.enter(EqualizerOutputKind.BLUETOOTH, "bluetooth:buds"))
+        assertFalse(below.isInherited("bluetooth:buds"))
+        assertEquals(-2700, EqualizerPreampRoutes.decodePortable(below.exportHandSet())["bluetooth:buds"])
+    }
+
+    @Test
     fun aLevelSetByHandForTheFirstOutputIsNotLostWhereThatOutputStartsLowerStill() {
         // The level waiting for the first output is the listener's word. Taken by an output that would have started
         // lower anyway (here through a restored backup), it must still hold for the outputs after it, as it would

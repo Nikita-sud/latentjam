@@ -30,9 +30,9 @@ internal object EqualizerPreampRoutes {
     private const val VERSION = "v1"
     private const val INHERITED_MARK = "i"
     /**
-     * The blanks a name is cleaned of, written out: what "\\s" matches differs between the platforms' pattern
-     * engines (Android's leaves out the vertical tab and takes the no-break space), and a key must come out the same
-     * on each of them, and as [isOutputKey] expects it.
+     * The blanks a name is cleaned of, written out: what "\\s" matches is up to each platform's pattern engine (ICU's
+     * also takes the no-break space and other Unicode spaces), and a key must come out the same on each of them,
+     * and as [isOutputKey] expects it.
      */
     private const val ASCII_BLANKS = " \t\n\u000B\u000C\r"
     private val WHITESPACE = Regex("[$ASCII_BLANKS]+")
@@ -341,7 +341,9 @@ internal object EqualizerPreampRoutes {
             result[key] = minOf(fromBackup, startsHereAt)
             // A lower level of this phone's that nobody set by hand (inherited, or a floor) is kept for the output
             // and never handed on. The level set by hand for the first output to come is set by hand here too: the
-            // output would have taken it as its own, and a second dongle would have started from it.
+            // output would have taken it as its own, and a second dongle would have started from it. Where the
+            // output starts lower still, from another output's level, it keeps that as not its own and the level
+            // set by hand goes on waiting for the first output to come.
             val setByHand = minOf(fromBackup, pendingDefault(routes, kind, key)?.takeIf { DEFAULT_KEY !in inherited } ?: 0)
             if (startsHereAt < setByHand) stillInherited += key
         }
@@ -476,12 +478,14 @@ internal class PreampRouteTable(private val load: () -> String?, private val sav
         val (resolved, inherited) = EqualizerPreampRoutes.resolve(routes, kind, key, current.inherited)
         if (pendingDefault != null) {
             // The listener set this level by hand, for whatever output would come first: it is this output's own,
-            // also where the output would have started lower still, so that the outputs after it start no louder
-            // than the listener asked for. The floor recorded while no output could be named is a level nobody
-            // set: it moves on as not its own.
+            // also where the output would have started lower still from another level set by hand, so that the
+            // outputs after it start no louder than the listener asked for. A level nobody set moves on as not its
+            // own: the floor recorded while no output could be named, and the floor of a damaged table where it is
+            // what the output starts at, below the level the listener set.
             val level = minOf(resolved, pendingDefault)
             val withoutDefault = LinkedHashMap(routes).apply { remove(EqualizerPreampRoutes.DEFAULT_KEY) }
-            val own = EqualizerPreampRoutes.DEFAULT_KEY !in current.inherited
+            val floor = routes[EqualizerPreampRoutes.QUIET_FLOOR_KEY]?.let(EqualizerPreampRoutes::sanitize) ?: 0
+            val own = EqualizerPreampRoutes.DEFAULT_KEY !in current.inherited && (pendingDefault <= floor || level < floor)
             val marks = if (own) current.inherited - key else current.inherited + key
             write(EqualizerPreampRoutes.updated(withoutDefault, key, level, marks), marks)
             return level
