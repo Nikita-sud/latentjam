@@ -214,6 +214,7 @@ internal class SessionTransportFades(
         routeGuardJob?.cancel()
         val takenAtDrop = output?.stageTakenUs ?: 0L
         val flushesAtDrop = output?.outputFlushes ?: 0
+        val putOutAtDrop = output?.stagePutOutUs ?: 0L
         routeGuardJob = scope.launch {
             // Played means the playhead moved. Media3 smooths it toward wall time, so a stall while the new device
             // opens still counts for most of its length: [ROUTE_GUARD_PLAYED_MS] leaves room for that. A jump (seek,
@@ -223,7 +224,7 @@ internal class SessionTransportFades(
             var lastPosition = player.currentPosition
             val hold = routeGuardHoldMs()
             val least = if (leastTime) hold else 0L
-            while (played < least || !oldAudioGone(takenAtDrop, flushesAtDrop, played - hold)) {
+            while (played < least || !oldAudioGone(takenAtDrop, flushesAtDrop, putOutAtDrop)) {
                 delay(if (player.isPlaying) GAIN_RAMP_TICK_MS else ROUTE_GUARD_IDLE_TICK_MS)
                 val index = player.currentMediaItemIndex
                 val position = player.currentPosition
@@ -255,15 +256,18 @@ internal class SessionTransportFades(
      * has left the output's buffer. The buffer is first in, first out: it has, once the output took a whole buffer
      * of audio rendered since and [ROUTE_GUARD_NEW_AUDIO_US] more, or was emptied. That is a count of frames the
      * output accepted, not a position: no clock runs it on while the output stalls. True too where no output
-     * reports, and after [ROUTE_GUARD_OVERTIME_MS] more of played time: audio that never comes must not hold the
-     * music down for good.
+     * reports, and once the stage put out [ROUTE_GUARD_OVERTIME_MS] more audio than that since the drop
+     * ([putOutAtDrop], [EqualizerMeter.stagePutOutUs] then) without the output being known to have taken a buffer of
+     * it (dropped at flush after flush): audio that never comes must not hold the music down for good. That, too, is
+     * a count of audio and not of time. While an output stalls the stage is given nothing, however long the playhead
+     * runs on: what was buffered before the stall is still to come, and stays guarded.
      */
-    private fun oldAudioGone(takenAtDrop: Long, flushesAtDrop: Int, overtimeMs: Long): Boolean {
+    private fun oldAudioGone(takenAtDrop: Long, flushesAtDrop: Int, putOutAtDrop: Long): Boolean {
         val sink = output ?: return true
         if (sink.outputFlushes != flushesAtDrop) return true
         val bufferUs = sink.outputBufferUs.takeIf { it > 0L } ?: ROUTE_GUARD_LARGEST_BUFFER_US
         if (sink.stageWrittenUs - takenAtDrop >= bufferUs + ROUTE_GUARD_NEW_AUDIO_US) return true
-        return overtimeMs >= ROUTE_GUARD_OVERTIME_MS
+        return sink.stagePutOutUs - putOutAtDrop >= bufferUs + ROUTE_GUARD_NEW_AUDIO_US + ROUTE_GUARD_OVERTIME_MS * 1_000L
     }
 
     /**
@@ -646,7 +650,7 @@ private const val ROUTE_GUARD_FLUSH_WAIT_MS: Long = 2_000L
 internal const val ROUTE_GUARD_NEW_AUDIO_US: Long = 250_000L
 /** Media3's largest PCM AudioTrack buffer: assumed while the output has not reported its own. */
 private const val ROUTE_GUARD_LARGEST_BUFFER_US: Long = 750_000L
-/** Played time past its hold after which a guard ends although the output never took a buffer of new audio. */
+/** Audio the output's last stage put out, beyond a buffer of it, after which a guard ends although the output is not known to have taken that buffer. */
 internal const val ROUTE_GUARD_OVERTIME_MS: Long = 3_000L
 private const val ROUTE_GUARD_IDLE_TICK_MS: Long = 200L
 private const val MIN_ROUTE_GUARD: Float = 0.001f

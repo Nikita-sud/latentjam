@@ -348,10 +348,26 @@ internal class SessionTransportFadesTest {
         runCurrent()
         assertEquals(ratio, rig.exo.volume, 1e-6f, "nothing is known to have been taken")
 
-        // Audio that never comes does not hold the music down for good.
-        advanceTimeBy(ROUTE_GUARD_OVERTIME_MS - 1_000L - 100L)
+        // A stalled output is given nothing while the playhead runs on, for as long as a device takes to open: the
+        // old audio is still in its buffer, and no amount of such time ends the guard.
+        advanceTimeBy(ROUTE_GUARD_OVERTIME_MS + 5_000L)
+        runCurrent()
+        assertEquals(ratio, rig.exo.volume, 1e-6f, "a stall is not audio that never comes")
+
+        // Audio that flows and is never known to be taken does not hold the music down for good: three seconds of
+        // it beyond the buffer and its margin end the guard. Twenty tenths were given above.
+        val enoughTenths = ((250_000L + 250_000L) / 100_000L + ROUTE_GUARD_OVERTIME_MS / 100L).toInt()
+        repeat(enoughTenths - 20 - 1) {
+            output.onStageBlock(100_000L)
+            output.onStageOutput(100_000L)
+            output.onStageFlushed()
+        }
+        advanceTimeBy(200L)
         runCurrent()
         assertEquals(ratio, rig.exo.volume, 1e-6f)
+        output.onStageBlock(100_000L)
+        output.onStageOutput(100_000L)
+        output.onStageFlushed()
         advanceTimeBy(100L + ROUTE_GUARD_RISE_MS + 50L)
         runCurrent()
         assertEquals(1f, rig.exo.volume)

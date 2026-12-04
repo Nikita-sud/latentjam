@@ -49,9 +49,17 @@ internal class EqualizerMeter {
         stageTakenUs = written + atMostUs
     }
 
+    /**
+     * All the audio the stage ever put out, whether the output took it or a flush dropped it: it only grows, and
+     * only while the stage is given audio. A stalled output leaves it standing.
+     */
+    @Volatile var stagePutOutUs: Long = 0L
+        private set
+
     /** Playback thread: the stage put out [us] of audio for the output to take. */
     fun onStageOutput(us: Long) {
         stageUnconfirmedUs += us
+        stagePutOutUs += us
     }
 
     /** Playback thread: what the stage had put out and the output had not taken may have been dropped. */
