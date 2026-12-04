@@ -483,6 +483,16 @@ internal class EqualizerPreampRoutesTest {
             hexOf("usb:a  b".encodeToByteArray()) + ":-3000",
             hexOf("usb:a\tb".encodeToByteArray()) + ":-3000",
             hexOf("usb:x ".encodeToByteArray()) + ":-3000",
+            // The same, one rule at a time: a capital anywhere, each other blank, a blank that is not a space at
+            // either end, and a name of 65 characters that are two units each.
+            hexOf("usb:xZ".encodeToByteArray()) + ":-3000",
+            hexOf("usb:a\nb".encodeToByteArray()) + ":-3000",
+            hexOf("usb:a\u000Bb".encodeToByteArray()) + ":-3000",
+            hexOf("usb:a\u000Cb".encodeToByteArray()) + ":-3000",
+            hexOf("usb:a\rb".encodeToByteArray()) + ":-3000",
+            hexOf("usb:\u00A0x".encodeToByteArray()) + ":-3000",
+            hexOf("usb:x\u00A0".encodeToByteArray()) + ":-3000",
+            hexOf((longest + "\uD83C\uDFA7").encodeToByteArray()) + ":-3000",
             hexOf(longest.encodeToByteArray()) + ":-700",
             hexOf("usb:j".encodeToByteArray()).uppercase() + ":-200",
         ).joinToString(",")
@@ -530,14 +540,54 @@ internal class EqualizerPreampRoutesTest {
         assertTrue(table.isInherited("bluetooth:buds"))
         assertEquals(mapOf("usb:cx31993" to -1800), EqualizerPreampRoutes.decodePortable(table.exportHandSet()))
 
-        // Nor is a level this output would have started at anyway, lower than the one set for the first to come.
+        // Nor does a restore make it an output's own, while it still waits for the first output or after it moved:
+        // an output only the backup knows starts at that floor here.
+        var again: String? = EqualizerPreampRoutes.encode(mapOf("usb:cx31993" to -1800)) + "\nv2|62746c65|-2100|x|y"
+        val waiting = PreampRouteTable(load = { again }, save = { again = it })
+        assertEquals(-2100, waiting.enter(null, EqualizerPreampRoutes.DEFAULT_KEY))
+        for (restored in listOf(waiting, table)) {
+            restored.mergeLowest(portable("usb:new" to -300))
+            assertEquals(-2100, restored.levelFor(EqualizerOutputKind.USB, "usb:new"))
+            assertTrue(restored.isInherited("usb:new"))
+        }
+    }
+
+    @Test
+    fun aLevelSetByHandForTheFirstOutputIsNotLostWhereThatOutputStartsLowerStill() {
+        // The level waiting for the first output is the listener's word. Taken by an output that would have started
+        // lower anyway (here through a restored backup), it must still hold for the outputs after it, as it would
+        // have without the restore.
+        fun wiredAfterwards(restore: String?): Int {
+            var text: String? = null
+            val table = PreampRouteTable(load = { text }, save = { text = it })
+            table.set(EqualizerPreampRoutes.DEFAULT_KEY, -1200)
+            restore?.let { table.mergeLowest(it) }
+            table.enter(EqualizerOutputKind.USB, "usb:b")
+            assertFalse(table.isInherited("usb:b"))
+            table.set("usb:a", 0)
+            return table.enter(EqualizerOutputKind.WIRED, "wired")
+        }
+        assertEquals(-1200, wiredAfterwards(restore = null))
+        assertTrue(wiredAfterwards(restore = portable("usb:a" to -2400)) <= -1200)
+
+        // Equal to what the output would have started at, it is the output's own just the same.
         var second: String? = null
-        val handedOn = PreampRouteTable(load = { second }, save = { second = it })
-        handedOn.set("usb:a", -2400)
-        handedOn.set(EqualizerPreampRoutes.DEFAULT_KEY, -600)
-        assertEquals(-2400, handedOn.enter(EqualizerOutputKind.USB, "usb:b"))
-        assertTrue(handedOn.isInherited("usb:b"))
-        handedOn.set("usb:a", 0)
-        assertEquals(0, handedOn.levelFor(EqualizerOutputKind.USB, "usb:c"), "the copy on usb:b is not handed on")
+        val tie = PreampRouteTable(load = { second }, save = { second = it })
+        tie.set("usb:a", -900)
+        tie.set(EqualizerPreampRoutes.DEFAULT_KEY, -900)
+        assertEquals(-900, tie.enter(EqualizerOutputKind.USB, "usb:b"))
+        assertFalse(tie.isInherited("usb:b"))
+    }
+
+    @Test
+    fun aNameIsCleanedOfTheSameBlanksOnEveryPlatform() {
+        // Each of the six blanks, alone or in a run, becomes one space; nothing else does (a no-break space stays).
+        assertEquals("usb:a b", EqualizerPreampRoutes.keyFor(EqualizerOutputKind.USB, "A \t\n\u000B\u000C\rB"))
+        for (blank in " \t\n\u000B\u000C\r") {
+            assertEquals("usb:a b", EqualizerPreampRoutes.keyFor(EqualizerOutputKind.USB, "a${blank}b"))
+        }
+        val noBreak = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.USB, "a\u00A0\u00A0b")
+        assertEquals("usb:a\u00A0\u00A0b", noBreak)
+        assertEquals(mapOf(noBreak to -500), EqualizerPreampRoutes.decodePortable(portable(noBreak to -500)))
     }
 }
