@@ -2406,14 +2406,19 @@ internal class IosPlaybackController(
     }
 
     /**
-     * Apple's player keeps sounding through an output change, at full level as before: from then on the new output
-     * is the one it was heard on, so the next song of it is no jump there. (Whether the song should stop when a
-     * quiet output joins is not decided here.)
+     * Apple's player keeps sounding through an output change, at full level as before. Onto an output whose level
+     * is no jump, it is from then on the one it was heard on. Onto one where a song of it would have been cued
+     * paused ([libraryLoudJump]: 6 dB down or more, and Apple's player not yet heard there), it is paused, as that
+     * song would have been: the Play that follows is the listener's word for this output ([playActiveBackend]).
+     * Without this the song went on at full level into the pair just plugged in, and so did every song after it.
+     *
+     * Goes by what Apple's player itself says it does, not by this controller's flag: an output that went away
+     * pauses it before the flag is told, and nothing of it sounded on the output the route fell back to.
      */
     private fun followLibraryOutput() {
-        if (activeBackend == PlaybackBackend.MEDIA_LIBRARY && playing && mediaItemStarted) {
-            noteSounding(PlaybackBackend.MEDIA_LIBRARY)
-        }
+        if (activeBackend != PlaybackBackend.MEDIA_LIBRARY || !playing || !mediaItemStarted) return
+        if (mediaPlayer.playbackState != MPMusicPlaybackState.MPMusicPlaybackStatePlaying) return
+        if (libraryLoudJumpNow()) pauseFromSystem() else noteSounding(PlaybackBackend.MEDIA_LIBRARY)
     }
 
     /** [backend] is what the listener hears now, on the output the equalizer knows to be in use. */
@@ -2564,8 +2569,8 @@ internal class IosPlaybackController(
                     while (isActive) {
                         // No notice is trusted to arrive: an output that changed without one is found here.
                         audioEngine.refreshOutputRoute()
-                        followLibraryOutput()
                         reconcilePlayingState()
+                        followLibraryOutput()
                         pushState()
                         delay(TICKER_INTERVAL_MS)
                     }
