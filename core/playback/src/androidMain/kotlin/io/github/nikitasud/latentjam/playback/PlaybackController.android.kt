@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -95,6 +96,9 @@ internal class AndroidPlaybackController(
 
     private val userInteractionRevision = AtomicLong()
     override val userPlaybackRevision: Long get() = userInteractionRevision.get()
+
+    private val userChoices = AtomicLong()
+    override val userChoiceRevision: Long get() = userChoices.get()
 
     /** Main-thread-owned identity of the queue used to reject stale SMART inference results. */
     private var queueGeneration = 0L
@@ -212,6 +216,11 @@ internal class AndroidPlaybackController(
         // removed from the queue before it. The first, replayed value finds nothing to forget.
         mainScope.launch {
             AndroidPlaybackStarts.externalQueues.collect { smartRemovedIds.clear() }
+        }
+        // Such a queue is the listener choosing music as much as a tap in the app is. The replayed value is of a
+        // queue from before this controller, and no choice made since.
+        mainScope.launch {
+            AndroidPlaybackStarts.externalQueues.drop(1).collect { userChoices.incrementAndGet() }
         }
         // The service owns the pause fade for every source; a pause on its way shows as paused.
         mainScope.launch {
@@ -597,6 +606,7 @@ internal class AndroidPlaybackController(
     ) {
         if (tracks.isEmpty()) return
         userInteractionRevision.incrementAndGet()
+        userChoices.incrementAndGet()
         val requestGeneration = playRequestGeneration.incrementAndGet()
         val modeAtRequest = withContext(Dispatchers.Main.immediate) {
             pendingAdvance.invalidate()
@@ -803,6 +813,7 @@ internal class AndroidPlaybackController(
 
     override suspend fun playAt(queueIndex: Int): Unit = withContext(Dispatchers.Main) {
         userInteractionRevision.incrementAndGet()
+        userChoices.incrementAndGet()
         val player = controller ?: return@withContext
         val mediaItemIndex = cachedQueueMediaIndices.getOrNull(queueIndex) ?: return@withContext
         if (mediaItemIndex !in 0 until player.mediaItemCount) return@withContext
@@ -847,7 +858,12 @@ internal class AndroidPlaybackController(
 
     override suspend fun retainQueue(trackIds: Set<TrackId>): Unit = withContext(Dispatchers.Main) {
         val player = controller ?: return@withContext
-        val keep = trackIds.mapTo(HashSet()) { it.value }
+        // A temporary track is in no library a scan could miss it from: it stays whatever the caller knew of the
+        // queue when it listed what to keep.
+        val known = trackIds.mapTo(HashSet()) { it.value }
+        val keep = object {
+            operator fun contains(id: String): Boolean = id in known || isTemporaryTrackId(id)
+        }
         // Backwards, so surviving indices stay valid while earlier ones are removed, and in runs of
         // neighbouring rows: one command each. Media3 treats removing the current item as that item
         // ending: playback advances on its own, except where [leaveRowBeforeItsRemoval] has to send it on.
@@ -1455,11 +1471,14 @@ internal class AndroidPlaybackController(
             // would be asked to plan N chains to fill N slots.
             val tailIndex = player.mediaItemCount - 1
             val tailId = player.getMediaItemAt(tailIndex).mediaId
+            if (!smartMayPlanFrom(TrackId(tailId))) break
             val seed = trackById(tailId) ?: break
             val expectedGeneration = queueGeneration
             val expectedItemCount = player.mediaItemCount
+            // A temporary row earlier in the queue is no listening the engine may learn from either.
             val recentIds = (maxOf(0, tailIndex - RECENT_WINDOW) until tailIndex)
                 .map { index -> TrackId(player.getMediaItemAt(index).mediaId) }
+                .filterNot { it.isTemporary }
             // Everything ALREADY in the queue is off the table, not just the recent window: a track
             // appended twice would play twice in one sitting, and the queue list would hold two rows
             // claiming the same identity. So is every track the listener removed from this queue.

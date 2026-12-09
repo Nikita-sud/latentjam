@@ -1,3 +1,9 @@
 <resources>
     <string name="snack_audio_open_unavailable">यह ऑडियो फ़ाइल आपकी LatentJam लाइब्रेरी में उपलब्ध नहीं है। संगीत की अनुमति जाँचें और लाइब्रेरी रीफ़्रेश करें।</string>
+    <string name="snack_audio_open_failed">यह फ़ाइल खोली नहीं जा सकी। हो सकता है कि यह पढ़ी न जा सके, ऑडियो फ़ाइल न हो, बहुत बड़ी हो या पर्याप्त खाली जगह न हो।</string>
+    <string name="snack_audio_opening">फ़ाइल खोली जा रही है…</string>
+    <string name="action_add_to_library">लाइब्रेरी में जोड़ें</string>
+    <string name="temporary_track_note">किसी दूसरे ऐप से खोला गया: आपकी लाइब्रेरी और इतिहास में नहीं</string>
+    <string name="snack_added_to_library">आपकी लाइब्रेरी में जोड़ा गया</string>
+    <string name="snack_add_to_library_failed">गाना आपकी लाइब्रेरी में नहीं जोड़ा जा सका</string>
 </resources>

@@ -89,9 +89,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.APP_MUSIC" />
             </intent-filter>
-            <!-- Local files only. The activity resolves a visible library track before playing, and
-                 offers an M3U playlist (audio/x-mpegurl falls under audio/*; the two application
-                 types are listed for senders that use them) to the playlist import instead. -->
+            <!-- Local files only. The activity plays the visible library track the file is; a file a
+                 provider serves that is in no library plays from the app's own copy of it, as a
+                 temporary track that leaves no trace in the history. It offers an M3U playlist
+                 (audio/x-mpegurl falls under audio/*; the two application types are listed for
+                 senders that use them) to the playlist import instead. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

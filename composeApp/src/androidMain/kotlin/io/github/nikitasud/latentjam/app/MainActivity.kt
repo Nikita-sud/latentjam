@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
             initializer {
                 AndroidExternalAudioOpener(
                     createSavedStateHandle(),
-                    userPlaybackRevision = { AppGraph.playback.userPlaybackRevision },
+                    userChoiceRevision = { AppGraph.playback.userChoiceRevision },
                     readPlaylist = { uri -> readExternalPlaylist(context.contentResolver, uri) },
                 ) { uri, tracks, library ->
                     resolveExternalAudio(context, uri, tracks, library)

@@ -29,7 +29,7 @@ import java.util.UUID
 /** Small saved metadata survives a permission prompt or process recreation; consumed intents do not. */
 internal class AndroidExternalAudioOpener(
     private val handle: SavedStateHandle,
-    private val userPlaybackRevision: () -> Long = { 0L },
+    private val userChoiceRevision: () -> Long = { 0L },
     private val readPlaylist: suspend (String) -> ImportedLocalDocument = {
         error("This opener reads no playlists")
     },
@@ -37,9 +37,9 @@ internal class AndroidExternalAudioOpener(
 ) : ViewModel(), ExternalAudioOpener, ExternalPlaylistOpener {
     private val pendingRequest = MutableStateFlow(
         handle.get<ArrayList<String>>(PENDING_KEY)?.takeIf { it.size == 2 }?.let {
-            // The process owns the playback counter. A new process starts from its current
-            // counter; Activity recreation keeps this ViewModel and its original baseline.
-            ExternalAudioRequest(it[0], it[1], userPlaybackRevision())
+            // The process owns the counter of the listener's choices. A new process starts from its
+            // current counter; Activity recreation keeps this ViewModel and its original baseline.
+            ExternalAudioRequest(it[0], it[1], userChoiceRevision())
         },
     )
     override val pending: StateFlow<ExternalAudioRequest?> = pendingRequest
@@ -76,7 +76,7 @@ internal class AndroidExternalAudioOpener(
             }
             return
         }
-        val request = ExternalAudioRequest(UUID.randomUUID().toString(), uri, userPlaybackRevision())
+        val request = ExternalAudioRequest(UUID.randomUUID().toString(), uri, userChoiceRevision())
         handle[PENDING_KEY] = arrayListOf(request.id, request.uri)
         pendingRequest.value = request
     }
@@ -86,6 +86,11 @@ internal class AndroidExternalAudioOpener(
         visibleTracks: List<TrackDescriptor>,
         library: MusicLibrary,
     ): TrackDescriptor? = lookup(request.uri, visibleTracks, library)
+
+    /** The screen that asked is gone for good, with a file still on its way: nobody is left to play it. */
+    override fun onCleared() {
+        if (pendingRequest.value != null) temporaryOpenSuperseded(exceptUri = null)
+    }
 
     override fun consume(request: ExternalAudioRequest): Boolean {
         if (pendingRequest.value != request) return false
@@ -97,8 +102,25 @@ internal class AndroidExternalAudioOpener(
     private companion object { const val PENDING_KEY = "external-audio-request" }
 }
 
-/** Never creates a track from an arbitrary URI: hidden, unindexed and inaccessible files fail closed. */
+/**
+ * The track a file opened from another app plays as. Its library track first, found by every way the library can
+ * name it ([libraryTrackOfExternalAudio]); only when there is none, a temporary track made from a copy of the file
+ * itself ([openTemporaryTrack]), while the sender's grant still holds. Null when neither works: the file could not be
+ * read, or it is no audio.
+ */
 internal suspend fun resolveExternalAudio(
+    context: Context,
+    source: String,
+    visibleTracks: List<TrackDescriptor>,
+    library: MusicLibrary,
+): TrackDescriptor? = libraryTrackOfExternalAudio(context, source, visibleTracks, library)
+    ?: openTemporaryTrack(context, source)
+
+/**
+ * The visible library track the file is, or null. A hidden track, one in a folder that is switched off and a file the
+ * library has not indexed are not found here; the caller then plays the file as a temporary track.
+ */
+private suspend fun libraryTrackOfExternalAudio(
     context: Context,
     source: String,
     visibleTracks: List<TrackDescriptor>,

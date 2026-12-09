@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.playback.TEMPORARY_TRACK_ID_PREFIX
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
@@ -29,6 +30,20 @@ class QueueReconciliationTest {
 
         assertNull(queueRetentionIds(partial, hiddenTracks = emptyList()))
         assertEquals(emptySet(), queueRetentionIds(complete, hiddenTracks = emptyList()))
+    }
+
+    @Test
+    fun aFileOpenedFromAnotherAppStaysInTheQueueThroughAnAuthoritativeScan() {
+        val visible = track("visible")
+        val opened = track("${TEMPORARY_TRACK_ID_PREFIX}0123abcd")
+        val deleted = track("deleted")
+        val complete = AutomaticIndexingRequest(listOf(visible), librarySnapshotAuthoritative = true)
+
+        val retained = queueRetentionIds(
+            complete, hiddenTracks = emptyList(), queued = listOf(opened.id, deleted.id),
+        ).orEmpty()
+
+        assertEquals(listOf(visible, opened), listOf(visible, opened, deleted).filter { it.id in retained })
     }
 
     @Test

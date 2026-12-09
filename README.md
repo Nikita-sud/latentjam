@@ -162,7 +162,8 @@ a while at first.
   artists; also under Settings → Statistics).
 - 📱 **On Android** — three home-screen widgets that wear the playing track's colour, a Quick
   Settings tile, Android Auto, and headphone or system media buttons that pick the last queue back
-  up without opening the app.
+  up without opening the app. An audio file opened from a file manager or another app plays even
+  when it is not in your library, and **Add to library** in its menu saves a copy.
 - 🌍 **18 languages** — including Russian, Romanian, Arabic and Hebrew (right-to-left), Chinese,
   Japanese and Korean, with correct plural forms.
 

@@ -48,6 +48,15 @@ developer or with any third party.
 
 - **Tag editing** rewrites the tags inside your own audio files, on the device.
 - **Delete file** removes a file through the system's own confirmation dialog.
+- **Opening a file from another app** (Android): an audio file you open in LatentJam from a file
+  manager or another app plays even when it is not in your library. To go on playing it the app
+  keeps its own copy of the file in its cache. It removes that copy within a couple of minutes
+  after the track has left the queue, or when another such file starts playing; a copy left
+  behind because the app was closed first is removed when the app is opened again later, and
+  Android may clear the cache sooner. Playing such a file is left out of the listening history,
+  the statistics and the recommendations. *Add to library* in the track's menu saves a copy of
+  the file to `Music/LatentJam` on Android 10 and newer, and on older versions to the app's own
+  media folder (`Android/media/…/LatentJam`), which Android removes together with the app.
 - **Local backup** writes a backup file to the location you choose, and restores from it. The file
   carries your playlists, favourites, listening history, recent searches, hidden tracks, SMART
   exclusions, the duplicate finder's decisions and settings.

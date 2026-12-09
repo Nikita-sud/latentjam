@@ -154,7 +154,8 @@ internal suspend fun libraryWithoutScreens(
 private suspend fun buildMediaPlaybackResume(): MediaPlaybackResume? {
     val saved = AppGraph.settings.resumePlayback.value ?: return null
     val scan = AppGraph.library.scan()
-    val library = libraryWithoutScreens(scan = { scan.tracks })
+    // A session that ended on a file opened from another app resumes it from the app's copy, while that copy lasts.
+    val library = withSavedTemporaryTrack(libraryWithoutScreens(scan = { scan.tracks }), saved, ::savedTemporaryTrack)
     if (library.isEmpty()) return null
     // A session saved in SMART is resumed in plain order while SMART is switched off (headset, car, tile, widget).
     val mode = (ShuffleMode.entries.firstOrNull { it.name == saved.shuffleMode } ?: ShuffleMode.OFF)

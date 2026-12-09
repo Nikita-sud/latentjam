@@ -22,7 +22,9 @@ internal fun PlaybackRestoreEffect(
     playlistsState: PlaylistsState,
     externalAudioOpener: ExternalAudioOpener?,
     onOpenPlayer: () -> Unit,
-    onUnavailable: () -> Unit,
+    /** Shown while a file from another app is being opened, for as long as it runs; see [ExternalAudioOpenEffect]. */
+    onOpening: suspend () -> Unit,
+    onUnavailable: (ExternalOpenFailure) -> Unit,
 ) {
     PlaylistShortcutsSync(playlistsState)
     val tracks = request?.tracks
@@ -61,7 +63,9 @@ internal fun PlaybackRestoreEffect(
                 return@LaunchedEffect
             }
             restoreSavedQueue(
-                playback, saved, loaded, authoritative, playlistsState,
+                // A session that ended on a file opened from another app resumes it from the app's copy, while
+                // that copy lasts.
+                playback, saved, withSavedTemporaryTrack(loaded, saved, ::savedTemporaryTrack), authoritative, playlistsState,
                 // The list on screen leaves out more than deleted files: a file whose save is being repaired, a
                 // hidden track, a folder switched off. The library still knows those.
                 onDevice = { id -> library.allKnownTracks().any { it.id.value == id } },
@@ -92,21 +96,45 @@ internal fun PlaybackRestoreEffect(
         library = library,
         tracks = tracks,
         playbackReady = playlistsState.playlistsLoaded,
-        userPlaybackRevision = { playback.userPlaybackRevision },
+        userChoiceRevision = { playback.userChoiceRevision },
         onBegin = { restoreAttempt.spendOnExternalOpen() },
+        onOpening = onOpening,
         onPlay = { track ->
             AppGraph.queueSource.value = null
-            PersonalSignals.pick(PickSurface.EXTERNAL)
+            // A temporary track (a file not in the library) is no pick anything learns from.
+            if (!isTemporaryTrack(track)) PersonalSignals.pick(PickSurface.EXTERNAL)
             playback.play(listOf(track), 0)
+            // Only now may the copy of the file opened before this one go: until here it could still be playing. And
+            // only when the player took this track: a start that another request overtook has changed nothing.
+            if (isTemporaryTrack(track) && track.id.value in namedTemporaryTracks(null, playback.state.value)) {
+                temporaryTrackStarted(track)
+            }
             onOpenPlayer()
         },
-        onUnavailable = {
+        onUnavailable = { failure ->
             restoreAttempt.externalOpenFoundNothing()
-            onUnavailable()
+            onUnavailable(failure)
+        },
+        onNotPlayed = { track ->
+            // Unless it is the very file that is in the queue already, opened a second time.
+            if (isTemporaryTrack(track) && track.id.value !in namedTemporaryTracks(null, playback.state.value)) {
+                temporaryTrackNotPlayed(track)
+            }
         },
     )
 
+    // Copies of files opened in an earlier run that nothing names any more. After the library and the playlists have
+    // loaded, as the restore is: the saved session is read by then, and it is what says which copy is still wanted.
+    LaunchedEffect(tracks != null, playlistsState.playlistsLoaded) {
+        if (temporaryCopiesSwept || tracks == null || !playlistsState.playlistsLoaded) return@LaunchedEffect
+        temporaryCopiesSwept = true
+        temporaryCopiesAtLaunch(namedTemporaryTracks(AppGraph.settings.resumePlayback.value, playback.state.value))
+    }
+
 }
+
+/** Once per process, not per screen: a second screen of the app must not sweep what the first is waiting for. */
+private var temporaryCopiesSwept = false
 
 /**
  * The one restore of the saved session a launch gets, and who spent it. A file opened from another app takes the
@@ -295,7 +323,8 @@ private suspend fun settleHeldResumeQueue(
     }
     // The hold is left as it is: a player that takes the queue shows other rows, which ends the hold where the
     // session is written; one that declines (the listener pressed play meanwhile) still needs it.
-    restoreSavedQueue(playback, saved, current.tracks, authoritative = true, playlistsState) {
+    val library = withSavedTemporaryTrack(current.tracks, saved, ::savedTemporaryTrack)
+    restoreSavedQueue(playback, saved, library, authoritative = true, playlistsState) {
         playback.atRestSince(hold.madeAt)
     }
 }

@@ -96,13 +96,28 @@ class AppMediaFolderPlaceTest {
         write(first, byteArrayOf(1, 2, 3))
         folder.mkdirs()
         File(folder, "Other.m4a").writeBytes(byteArrayOf(9))
-        // The process ends here: neither publish nor discard.
+        // The process ends here: neither publish nor discard. The next import comes a good while later.
+        folder.listFiles()!!.single { it.name.endsWith(".partial") }.setLastModified(System.currentTimeMillis() - 3_600_000)
 
         val second = AppMediaFolderPlace(folder) { indexed += it }.begin("Walk.m4a")
         write(second, byteArrayOf(4))
         second.publish()
 
         assertEquals(listOf("Other.m4a", "Walk.m4a"), names())
+    }
+
+    @Test
+    fun `an unfinished track another writer is still on is left to it`() {
+        // A file being added to the library and a video's sound being imported may be written at the same time.
+        val first = place.begin("Talk.m4a")
+        write(first, byteArrayOf(1, 2, 3))
+
+        val second = AppMediaFolderPlace(folder) { indexed += it }.begin("Walk.m4a")
+        write(second, byteArrayOf(4))
+        second.publish()
+        first.publish()
+
+        assertEquals(listOf("Talk.m4a", "Walk.m4a"), names())
     }
 
     @Test

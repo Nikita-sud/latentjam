@@ -15,6 +15,7 @@ import io.github.nikitasud.latentjam.playback.PlaybackStart
 import io.github.nikitasud.latentjam.playback.RepeatMode
 import io.github.nikitasud.latentjam.playback.ShuffleMode
 import io.github.nikitasud.latentjam.playback.StartCause
+import io.github.nikitasud.latentjam.playback.TEMPORARY_TRACK_ID_PREFIX
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
@@ -241,6 +242,45 @@ internal class PlaybackHistoryRecorderTest {
         assertTrue(recorder.isActive)
         assertEquals(listOf(b.id), history.recorded.map(ListenEvent::trackId))
         assertEquals(1, recordedCallbacks, "only durable appends advance the history revision")
+        recorder.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a file opened from another app writes no listen and ends the one before it`() = runTest {
+        val playback = FakePlaybackController()
+        val history = FailFirstListeningHistory().apply { attempts = 1 }
+        val followed = mutableListOf<TrackId?>()
+        val recorder = launchPlaybackHistoryRecorder(
+            playback = playback,
+            history = history,
+            enabled = MutableStateFlow(true),
+            onSnapshot = { followed += it.track?.id },
+        )
+        val opened = track("${TEMPORARY_TRACK_ID_PREFIX}0123abcd")
+        advanceUntilIdle()
+        playback.emit(now(a, 0))
+        advanceUntilIdle()
+        playback.emit(now(a, 90_000))
+        advanceUntilIdle()
+
+        // The opened file replaces the queue: the listen of a is written as it stood.
+        playback.emit(now(opened, 0))
+        advanceUntilIdle()
+        assertEquals(listOf(a.id), history.recorded.map(ListenEvent::trackId))
+        playback.emit(now(opened, 95_000))
+        advanceUntilIdle()
+
+        // Played to the end and followed by a library track: nothing of the opened file is in the log.
+        playback.emit(now(b, 0))
+        advanceUntilIdle()
+        playback.emit(now(b, 60_000))
+        advanceUntilIdle()
+        playback.emit(now(c, 0))
+        advanceUntilIdle()
+        assertEquals(listOf(a.id, b.id), history.recorded.map(ListenEvent::trackId))
+        // SMART's impression log never saw it either.
+        assertFalse(opened.id in followed)
         recorder.cancel()
     }
 

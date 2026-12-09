@@ -1,3 +1,9 @@
 <resources>
     <string name="snack_audio_open_unavailable">Цей аудіофайл недоступний у бібліотеці LatentJam. Перевірте доступ до музики й оновіть бібліотеку.</string>
+    <string name="snack_audio_open_failed">Не вдалося відкрити цей файл. Можливо, він не читається, це не аудіо, він завеликий або бракує вільного місця.</string>
+    <string name="snack_audio_opening">Відкриття файлу…</string>
+    <string name="action_add_to_library">Додати до бібліотеки</string>
+    <string name="temporary_track_note">Відкрито з іншого застосунку: немає у вашій бібліотеці та в історії</string>
+    <string name="snack_added_to_library">Додано до вашої бібліотеки</string>
+    <string name="snack_add_to_library_failed">Не вдалося додати трек до бібліотеки</string>
 </resources>

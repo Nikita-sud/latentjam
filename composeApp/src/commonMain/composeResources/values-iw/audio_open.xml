@@ -1,3 +1,9 @@
 <resources>
     <string name="snack_audio_open_unavailable">קובץ השמע הזה אינו זמין בספריית LatentJam. יש לבדוק את הרשאת הגישה למוזיקה ולרענן את הספרייה.</string>
+    <string name="snack_audio_open_failed">לא ניתן לפתוח את הקובץ הזה. ייתכן שאינו קריא, שאינו קובץ שמע, שהוא גדול מדי או שאין מספיק מקום פנוי.</string>
+    <string name="snack_audio_opening">פותח את הקובץ…</string>
+    <string name="action_add_to_library">הוספה לספרייה</string>
+    <string name="temporary_track_note">נפתח מאפליקציה אחרת: לא בספרייה שלך ולא בהיסטוריה</string>
+    <string name="snack_added_to_library">נוסף לספרייה שלך</string>
+    <string name="snack_add_to_library_failed">לא ניתן היה להוסיף את השיר לספרייה שלך</string>
 </resources>

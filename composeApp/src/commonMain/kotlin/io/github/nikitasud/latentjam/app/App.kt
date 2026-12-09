@@ -73,6 +73,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -162,7 +163,9 @@ import io.github.nikitasud.latentjam.app.generated.resources.snack_track_deleted
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_excluded_from_smart
 import io.github.nikitasud.latentjam.app.generated.resources.snack_track_included_in_smart
 import io.github.nikitasud.latentjam.app.generated.resources.snack_removed_from_latentjam
-import io.github.nikitasud.latentjam.app.generated.resources.snack_audio_open_unavailable
+import io.github.nikitasud.latentjam.app.generated.resources.snack_add_to_library_failed
+import io.github.nikitasud.latentjam.app.generated.resources.snack_added_to_library
+import io.github.nikitasud.latentjam.app.generated.resources.snack_audio_opening
 import io.github.nikitasud.latentjam.app.generated.resources.tags_saved
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_artist
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_genre
@@ -192,6 +195,7 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldSemanticTitle
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorlds
 import io.github.nikitasud.latentjam.smart.cluster.WorldNamingGroups
 import kotlin.time.TimeSource
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -905,7 +909,8 @@ private fun AppShell(
                 println("Library: could not read hidden tracks: $failure")
                 return@LaunchedEffect
             }
-            queueRetentionIds(request, hidden)?.let { known -> playback.retainQueue(known) }
+            queueRetentionIds(request, hidden, playback.state.value.queue.map { it.id })
+                ?.let { known -> playback.retainQueue(known) }
             // An open collection screen is a snapshot from when it was opened; a track deleted
             // meanwhile must fall out of it (and its count) the same way it falls out of the
             // queue. Filtered against the VISIBLE library: this runs for albums and playlists
@@ -1243,9 +1248,10 @@ private fun AppShell(
         PlaybackRestoreEffect(
             playback, library, libraryIndexingRequest, playlistsState, externalAudioOpener,
             onOpenPlayer = { showNowPlaying = true },
-            onUnavailable = {
-                scope.launch { snackbar.showSnackbar(getString(Res.string.snack_audio_open_unavailable)) }
+            onOpening = {
+                snackbar.showSnackbar(getString(Res.string.snack_audio_opening), duration = SnackbarDuration.Indefinite)
             },
+            onUnavailable = { failure -> scope.launch { snackbar.showSnackbar(getString(externalOpenFailureText(failure))) } },
         )
 
         // Library clustering serves these pages only. Starting playback or browsing
@@ -3930,7 +3936,9 @@ private fun AppShell(
                             showSettings = true
                         },
                         onAddQueueToPlaylist = {
+                            // A temporary track (a file opened from another app) is in no library a playlist names.
                             playback.state.value.queue
+                                .filterNot(::isTemporaryTrack)
                                 .takeIf { it.isNotEmpty() }
                                 ?.let { sheets.addToPlaylistSelection = it }
                         },
@@ -3987,8 +3995,23 @@ private fun AppShell(
                 value = withContext(Dispatchers.Default) { artistsHiding(target, smartExclusionState) }
             }
             val artistExcluded = hidingArtists.isNotEmpty()
+            // A file opened from another app that is not in the library: it plays, and nothing of the library names it.
+            val temporary = isTemporaryTrack(target)
+            val addedToLibrary by TemporaryTracksAdded.ids.collectAsState()
             TrackActionsSheet(
                 track = target,
+                temporary = temporary,
+                onAddToLibrary = if (temporary && target.id !in addedToLibrary) {
+                    {
+                        scope.launch {
+                            // The copy goes on when the screen does; only its report needs the screen.
+                            val added = AppGraph.appScope.async { addTemporaryTrackToLibrary(target) }.await()
+                            snackbar.showSnackbar(
+                                getString(if (added) Res.string.snack_added_to_library else Res.string.snack_add_to_library_failed),
+                            )
+                        }
+                    }
+                } else null,
                 onPlay = {
                     // A one-track queue from the menu has no browsing source to point at.
                     AppGraph.queueSource.value = null
@@ -4006,12 +4029,13 @@ private fun AppShell(
                         playback.addToQueue(target)
                     }
                 },
-                onShare = if (target.audioUri != null) {
+                // A temporary track's file is the app's private copy, which no other app may be handed.
+                onShare = if (target.audioUri != null && !temporary) {
                     { shareTracks(listOf(target)) }
                 } else null,
                 isFavorite = target.id in favoriteIds,
                 onToggleFavorite = { toggleFavorite(target.id) },
-                onShowOnMap = if (StartPage.MAP in visiblePages) {
+                onShowOnMap = if (StartPage.MAP in visiblePages && !temporary) {
                     { showTrackOnMap(target) }
                 } else null,
                 onAddToPlaylist = { sheets.addToPlaylistSelection = listOf(target) },
@@ -4108,10 +4132,10 @@ private fun AppShell(
                         }
                     }
                 },
-                onGoToAlbum = target.album?.takeIf(String::isNotBlank)?.let {
+                onGoToAlbum = target.album?.takeIf { it.isNotBlank() && !temporary }?.let {
                     { showAlbumOf(target) }
                 },
-                onGoToArtist = target.artist?.takeIf(String::isNotBlank)?.let {
+                onGoToArtist = target.artist?.takeIf { it.isNotBlank() && !temporary }?.let {
                     { showArtistOf(target) }
                 },
                 onInfo = {
