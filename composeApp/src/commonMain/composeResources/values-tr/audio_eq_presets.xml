@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">Kaydet</string>
+    <string name="equalizer_preset_save_title">Ön ayarı kaydet</string>
+    <string name="equalizer_preset_name">Ön ayar adı</string>
+    <string name="equalizer_preset_default_name">Ön ayarım %1$d</string>
+    <string name="equalizer_preset_replace">Değiştir</string>
+    <string name="equalizer_preset_replace_note">Bu adlı ön ayarın yerine yenisi kaydedilecek.</string>
+    <string name="equalizer_preset_full">En fazla %1$d ön ayar saklayabilirsiniz. Yenisini kaydetmek için birini silin.</string>
+    <string name="equalizer_preset_rename_title">Ön ayarı yeniden adlandır</string>
+    <string name="equalizer_preset_name_taken">Bu ad başka bir ön ayarda zaten var.</string>
+    <string name="equalizer_preset_delete_title">“%1$s” ön ayarı silinsin mi?</string>
+    <string name="equalizer_preset_delete_body">Şu an çalan ses değişmez.</string>
+</resources>

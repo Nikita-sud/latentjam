@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">Salvează</string>
+    <string name="equalizer_preset_save_title">Salvează presetarea</string>
+    <string name="equalizer_preset_name">Numele presetării</string>
+    <string name="equalizer_preset_default_name">Presetarea mea %1$d</string>
+    <string name="equalizer_preset_replace">Înlocuiește</string>
+    <string name="equalizer_preset_replace_note">Presetarea cu acest nume va fi înlocuită.</string>
+    <string name="equalizer_preset_full">Poți păstra până la %1$d presetări. Șterge una ca să salvezi una nouă.</string>
+    <string name="equalizer_preset_rename_title">Redenumește presetarea</string>
+    <string name="equalizer_preset_name_taken">O altă presetare are deja acest nume.</string>
+    <string name="equalizer_preset_delete_title">Ștergi presetarea „%1$s”?</string>
+    <string name="equalizer_preset_delete_body">Sunetul care se aude acum nu se schimbă.</string>
+</resources>

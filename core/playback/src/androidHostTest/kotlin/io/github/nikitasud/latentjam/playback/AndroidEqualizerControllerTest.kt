@@ -315,6 +315,30 @@ internal class AndroidEqualizerControllerTest {
     }
 
     @Test
+    fun aSavedCurveIsAppliedWholeStoredAndKeepsTheOutputLevel() {
+        val rig = Rig(dac, tableOf(dac to -600))
+        val curve = listOf(300, 200, 100, 0, -100, -200, 0, 100, 2000, -2000)
+        runBlocking { rig.controller.applyCurve(curve, bassBoostStrength = 400) }
+        val state = rig.controller.state.value
+        assertTrue(state.enabled, "a saved preset is heard at once")
+        assertNull(state.activePreset, "a saved curve is no built-in preset")
+        assertEquals(listOf(300, 200, 100, 0, -100, -200, 0, 100, 1500, -1500), state.bands.map { it.levelMillibels })
+        assertEquals(400, state.bassBoostStrength)
+        assertEquals(-600, state.preampMillibels, "the output level is not part of a preset")
+        assertEquals(state.bands.map { it.levelMillibels }, rig.controller.rendered.levels, "the audio gets the whole curve in one edit")
+        val reread = AndroidEqualizerController(
+            preferences = rig.preferences.value,
+            detect = { dac },
+            connected = { listOf(dac) },
+            migrateNativeCurve = { null },
+            later = { _, _ -> },
+            editContext = EmptyCoroutineContext,
+        )
+        assertEquals(state.bands, reread.state.value.bands, "the curve is stored")
+        assertEquals(400, reread.state.value.bassBoostStrength)
+    }
+
+    @Test
     fun aRestoredBackupLowersTheOutputInUseAtOnceAndNeverRaisesIt() {
         val rig = Rig(dac, tableOf(dac to -600))
         rig.play()

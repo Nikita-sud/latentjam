@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">حفظ</string>
+    <string name="equalizer_preset_save_title">حفظ إعداد مسبق</string>
+    <string name="equalizer_preset_name">اسم الإعداد المسبق</string>
+    <string name="equalizer_preset_default_name">إعدادي المسبق %1$d</string>
+    <string name="equalizer_preset_replace">استبدال</string>
+    <string name="equalizer_preset_replace_note">سيُستبدل الإعداد المسبق الذي يحمل هذا الاسم.</string>
+    <string name="equalizer_preset_full">يمكنك الاحتفاظ بما يصل إلى %1$d من الإعدادات المسبقة. احذف واحدًا لحفظ إعداد جديد.</string>
+    <string name="equalizer_preset_rename_title">إعادة تسمية الإعداد المسبق</string>
+    <string name="equalizer_preset_name_taken">يوجد إعداد مسبق آخر بهذا الاسم.</string>
+    <string name="equalizer_preset_delete_title">هل تريد حذف الإعداد المسبق «%1$s»؟</string>
+    <string name="equalizer_preset_delete_body">لن يتغير الصوت الذي يُشغَّل الآن.</string>
+</resources>

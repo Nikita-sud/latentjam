@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">Simpan</string>
+    <string name="equalizer_preset_save_title">Simpan preset</string>
+    <string name="equalizer_preset_name">Nama preset</string>
+    <string name="equalizer_preset_default_name">Preset saya %1$d</string>
+    <string name="equalizer_preset_replace">Ganti</string>
+    <string name="equalizer_preset_replace_note">Preset dengan nama ini akan diganti.</string>
+    <string name="equalizer_preset_full">Anda dapat menyimpan hingga %1$d preset. Hapus satu untuk menyimpan yang baru.</string>
+    <string name="equalizer_preset_rename_title">Ganti nama preset</string>
+    <string name="equalizer_preset_name_taken">Preset lain sudah memakai nama ini.</string>
+    <string name="equalizer_preset_delete_title">Hapus preset “%1$s”?</string>
+    <string name="equalizer_preset_delete_body">Suara yang sedang diputar tidak berubah.</string>
+</resources>

@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">सहेजें</string>
+    <string name="equalizer_preset_save_title">प्रीसेट सहेजें</string>
+    <string name="equalizer_preset_name">प्रीसेट का नाम</string>
+    <string name="equalizer_preset_default_name">मेरा प्रीसेट %1$d</string>
+    <string name="equalizer_preset_replace">बदलें</string>
+    <string name="equalizer_preset_replace_note">इस नाम का प्रीसेट बदल दिया जाएगा।</string>
+    <string name="equalizer_preset_full">आप %1$d तक प्रीसेट रख सकते हैं। नया सहेजने के लिए एक हटाएं।</string>
+    <string name="equalizer_preset_rename_title">प्रीसेट का नाम बदलें</string>
+    <string name="equalizer_preset_name_taken">यह नाम किसी दूसरे प्रीसेट का पहले से है।</string>
+    <string name="equalizer_preset_delete_title">प्रीसेट “%1$s” हटाएं?</string>
+    <string name="equalizer_preset_delete_body">अभी चल रही आवाज़ नहीं बदलेगी।</string>
+</resources>

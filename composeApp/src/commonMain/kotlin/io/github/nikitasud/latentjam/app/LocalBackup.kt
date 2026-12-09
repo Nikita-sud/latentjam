@@ -107,6 +107,12 @@ internal data class LocalBackupSettings(
      * or before a DAC was turned down, must not make an output louder than it is set here.
      */
     val outputLevels: String? = null,
+    /**
+     * The equalizer curves saved under the listener's own names ([CustomEqualizerPresets]), from 0.9.8: one more key
+     * of the "K" record's list, as [albumFolders] is, which older versions ignore. Null when the file does not say,
+     * and a restore then leaves the device's presets as they are; an empty list says none was saved.
+     */
+    val customEqualizerPresets: List<CustomEqualizerPreset>? = null,
 )
 
 /**
@@ -372,7 +378,8 @@ internal object LocalBackupCodec {
                             encodeAppearance(appearance) +
                                 encodeBackupSwitches(smartEnabled, learnFromHabits, adaptiveCrossfade) +
                                 encodeAlbumFolders(albumFolders) +
-                                encodeOutputLevels(outputLevels)
+                                encodeOutputLevels(outputLevels) +
+                                encodeCustomEqualizerPresets(customEqualizerPresets)
                             ).encodeField(),
                         pageHeaderStyle.persistedValue,
                     )
@@ -469,6 +476,7 @@ internal object LocalBackupCodec {
         var adaptiveCrossfade: Boolean? = null
         var albumFolders: Set<String>? = null
         var outputLevels: String? = null
+        var customEqualizerPresets: List<CustomEqualizerPreset>? = null
         val tracks = mutableListOf<LocalBackupTrackReference>()
         val playlists = mutableListOf<LocalBackupPlaylist>()
         val history = mutableListOf<LocalBackupListenEvent>()
@@ -585,6 +593,14 @@ internal object LocalBackupCodec {
                     adaptiveCrossfade = encodedAppearance.backupSwitch(ADAPTIVE_CROSSFADE_SWITCH_KEY)
                     albumFolders = encodedAppearance.backupValue(ALBUM_FOLDERS_KEY)?.let(AlbumFolders::decode)
                     outputLevels = encodedAppearance.backupValue(OUTPUT_LEVELS_KEY)?.takeIf(::isOutputLevels)
+                    customEqualizerPresets = encodedAppearance.backupValue(EQUALIZER_PRESETS_KEY)?.let { value ->
+                        // An empty value says none was saved; any other must be the presets' own characters.
+                        when {
+                            value.isEmpty() -> emptyList()
+                            CustomEqualizerPresets.isEncoded(value) -> CustomEqualizerPresets.decode(value)
+                            else -> null
+                        }
+                    }
                     // Tolerant like the appearance: a header style from a later build falls back to
                     // the default instead of refusing the whole restore.
                     val style = pageHeaderStyleFromPersisted(record.nextField())
@@ -719,6 +735,7 @@ internal object LocalBackupCodec {
                     adaptiveCrossfade = adaptiveCrossfade,
                     albumFolders = albumFolders,
                     outputLevels = outputLevels,
+                    customEqualizerPresets = customEqualizerPresets,
                 ),
             tracks = tracks,
             playlists = playlists,
@@ -1101,6 +1118,15 @@ internal object LocalBackupCodec {
         if (folders == null) "" else ";$ALBUM_FOLDERS_KEY=" + AlbumFolders.encode(folders)
 
     private const val OUTPUT_LEVELS_KEY = "output_levels"
+    private const val EQUALIZER_PRESETS_KEY = "eq_presets"
+
+    /**
+     * The saved equalizer presets as one more `;key=value` pair of the "K" record's list. Their text is hex digits,
+     * digits, colons, commas, dots and minus signs ([CustomEqualizerPresets.encode]), so no name can end the pair or
+     * the list, and it is bounded by the preset count, so it cannot push the field past its size.
+     */
+    private fun encodeCustomEqualizerPresets(presets: List<CustomEqualizerPreset>?): String =
+        if (presets == null) "" else ";$EQUALIZER_PRESETS_KEY=" + CustomEqualizerPresets.encode(presets)
     private const val OUTPUT_LEVELS_CHARS = "0123456789abcdef:,-"
     private const val MAX_OUTPUT_LEVELS_CHARS = 64 * 1024
 
@@ -1220,6 +1246,7 @@ internal class LocalBackupService(
                 adaptiveCrossfade = settings.adaptiveCrossfade.value,
                 albumFolders = settings.albumFolders.value,
                 outputLevels = captureOutputLevels(),
+                customEqualizerPresets = settings.customEqualizerPresets.value,
             ),
             tracks = references,
             playlists = storedPlaylists.map { playlist ->
@@ -1456,6 +1483,17 @@ internal class LocalBackupService(
                 // In both modes the lower level wins per output: a restore never makes an output louder. A file
                 // from 0.9.7 or older says nothing of them.
                 snapshot.settings.outputLevels?.let { restoreOutputLevels(it) }
+                // Saved presets are a list the listener built, as the marked folders: a merge keeps the device's
+                // and adds the file's other names, a replace takes the file's. A file from 0.9.7 or older says nothing.
+                snapshot.settings.customEqualizerPresets?.let { restored ->
+                    settings.setCustomEqualizerPresets(
+                        if (mode == LocalBackupRestoreMode.MERGE) {
+                            CustomEqualizerPresets.merged(settings.customEqualizerPresets.value, restored)
+                        } else {
+                            restored
+                        },
+                    )
+                }
                 snapshot.settings.smartEnabled?.let { applySmartEnabled(it) }
                 settings.setPlaylistSortOrders(settings.playlistSortOrders.value.normalized())
                 completed += LocalBackupSection.SETTINGS

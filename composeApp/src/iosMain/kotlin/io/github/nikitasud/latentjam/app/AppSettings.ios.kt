@@ -121,6 +121,10 @@ internal class IosAppSettings : AppSettings {
         AlbumFolders.decode(defaults.objectForKey(KEY_ALBUM_FOLDERS) as? String),
     )
     override val albumFolders: StateFlow<Set<String>> = mutableAlbumFolders.asStateFlow()
+    private val mutableCustomEqualizerPresets = MutableStateFlow(
+        CustomEqualizerPresets.decode(defaults.objectForKey(KEY_CUSTOM_EQUALIZER_PRESETS) as? String),
+    )
+    override val customEqualizerPresets: StateFlow<List<CustomEqualizerPreset>> = mutableCustomEqualizerPresets.asStateFlow()
 
     private val mutablePlaylistSortOrders = MutableStateFlow(
         playlistSortOrdersFromPersisted(defaults.objectForKey(KEY_PLAYLIST_SORT_ORDERS) as? String),
@@ -262,6 +266,13 @@ internal class IosAppSettings : AppSettings {
         val stored = AlbumFolders.encode(folders)
         defaults.setObject(stored, KEY_ALBUM_FOLDERS)
         mutableAlbumFolders.value = AlbumFolders.decode(stored)
+    }
+
+    override fun setCustomEqualizerPresets(presets: List<CustomEqualizerPreset>) {
+        // What is shown is what is kept: the stored text read back, so both follow the same rules.
+        val stored = CustomEqualizerPresets.encode(presets)
+        defaults.setObject(stored, KEY_CUSTOM_EQUALIZER_PRESETS)
+        mutableCustomEqualizerPresets.value = CustomEqualizerPresets.decode(stored)
     }
 
     override fun setPlaylistSortOrders(orders: PlaylistSortOrders) {
@@ -482,6 +493,7 @@ internal class IosAppSettings : AppSettings {
         const val KEY_ARTIST_ALBUM_SORT = "artist_album_sort"
         const val KEY_FOLDER_VIEW = "folder_view"
         const val KEY_ALBUM_FOLDERS = "album_folders"
+        const val KEY_CUSTOM_EQUALIZER_PRESETS = "custom_equalizer_presets"
         const val KEY_PLAYLIST_SORT_ORDERS = "playlist_sort_orders"
         const val KEY_TRACK_LOUDNESS = "track_loudness_v1"
         const val KEY_TRACK_GENRES = "track_genres_v1"

@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">Сохранить</string>
+    <string name="equalizer_preset_save_title">Сохранить пресет</string>
+    <string name="equalizer_preset_name">Название пресета</string>
+    <string name="equalizer_preset_default_name">Мой пресет %1$d</string>
+    <string name="equalizer_preset_replace">Заменить</string>
+    <string name="equalizer_preset_replace_note">Пресет с этим названием будет заменён.</string>
+    <string name="equalizer_preset_full">Можно хранить до %1$d пресетов. Удалите один, чтобы сохранить новый.</string>
+    <string name="equalizer_preset_rename_title">Переименовать пресет</string>
+    <string name="equalizer_preset_name_taken">Это название уже есть у другого пресета.</string>
+    <string name="equalizer_preset_delete_title">Удалить пресет «%1$s»?</string>
+    <string name="equalizer_preset_delete_body">Звук, который играет сейчас, не изменится.</string>
+</resources>

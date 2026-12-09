@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">Enregistrer</string>
+    <string name="equalizer_preset_save_title">Enregistrer le préréglage</string>
+    <string name="equalizer_preset_name">Nom du préréglage</string>
+    <string name="equalizer_preset_default_name">Mon préréglage %1$d</string>
+    <string name="equalizer_preset_replace">Remplacer</string>
+    <string name="equalizer_preset_replace_note">Le préréglage portant ce nom sera remplacé.</string>
+    <string name="equalizer_preset_full">Vous pouvez garder jusqu’à %1$d préréglages. Supprimez-en un pour en enregistrer un nouveau.</string>
+    <string name="equalizer_preset_rename_title">Renommer le préréglage</string>
+    <string name="equalizer_preset_name_taken">Un autre préréglage porte déjà ce nom.</string>
+    <string name="equalizer_preset_delete_title">Supprimer le préréglage « %1$s » ?</string>
+    <string name="equalizer_preset_delete_body">Le son en cours ne change pas.</string>
+</resources>

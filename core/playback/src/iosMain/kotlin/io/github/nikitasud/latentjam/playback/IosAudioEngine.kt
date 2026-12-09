@@ -910,6 +910,9 @@ internal class IosAudioEngine(
     }
     override suspend fun applyPreset(presetIndex: Int) { edit { it.withPreset(presetIndex) } }
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
+    override suspend fun applyCurve(levelsMillibels: List<Int>, bassBoostStrength: Int) {
+        edit { it.withCurve(levelsMillibels, bassBoostStrength) }
+    }
     override suspend fun setPreamp(levelMillibels: Int, routeKey: String?) {
         withContext(Dispatchers.Main.immediate) {
             // The route may have changed while the app was suspended. The value was chosen against the level shown
