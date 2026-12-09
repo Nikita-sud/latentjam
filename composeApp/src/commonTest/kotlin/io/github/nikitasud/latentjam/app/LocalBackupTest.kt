@@ -439,6 +439,63 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun savedEqualizerPresetsSurviveBackupRestoreWithoutANewFormatVersion() = runTest {
+        val iem = CustomEqualizerPreset("IEM; \"Moondrop\" = 1", listOf(-300, -200, 0, 0, 100, 200, 300, 0, -100, -1500), 250)
+        val buds = CustomEqualizerPreset("Наушники", List(10) { 100 * it }, 0)
+        val source = fixture(emptyList())
+        source.settings.setCustomEqualizerPresets(listOf(iem, buds))
+        val encoded = source.service.exportEncoded()
+        assertTrue(encoded.startsWith("LATENTJAM-LOCAL-BACKUP\t12\n"))
+        val record = encoded.lineSequence().single { it.startsWith("K\t") }.split('\t')
+        val look = record[1].drop(1).chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+        assertContains(look, ";eq_presets=" + CustomEqualizerPresets.encode(listOf(iem, buds)))
+        assertEquals(source.settings.appearance.value, decodeAppearance(look))
+
+        val destination = fixture(emptyList())
+        val old = CustomEqualizerPreset("Old", List(10) { 0 }, 0)
+        destination.settings.setCustomEqualizerPresets(listOf(old))
+        destination.service.importEncoded(encoded, LocalBackupRestoreMode.REPLACE)
+        assertEquals(listOf(iem, buds), destination.settings.customEqualizerPresets.value)
+
+        // A merge keeps the device's presets, its own curve under a shared name included, and adds the others.
+        val merged = fixture(emptyList())
+        val ownBuds = CustomEqualizerPreset("НАУШНИКИ", List(10) { -100 }, 0)
+        merged.settings.setCustomEqualizerPresets(listOf(old, ownBuds))
+        merged.service.importEncoded(encoded, LocalBackupRestoreMode.MERGE)
+        assertEquals(listOf(old, ownBuds, iem), merged.settings.customEqualizerPresets.value)
+
+        // A file that says nothing of them (0.9.7 and older) leaves them as they are.
+        val older = encoded.lineSequence().joinToString("\n") { line ->
+            if (line.startsWith("K\t")) "K\ts${encodeAppearance(Appearance()).hex()}\tdots" else line
+        }
+        destination.service.importEncoded(older, LocalBackupRestoreMode.REPLACE)
+        assertEquals(listOf(iem, buds), destination.settings.customEqualizerPresets.value)
+
+        // A backup made with none saved says so, and a restore that replaces takes them away.
+        destination.service.importEncoded(fixture(emptyList()).service.exportEncoded(), LocalBackupRestoreMode.REPLACE)
+        assertEquals(emptyList(), destination.settings.customEqualizerPresets.value)
+    }
+
+    @Test
+    fun savedEqualizerPresetsRoundTripInTheCodecAndAForeignValueIsIgnored() {
+        val base = emptySnapshot()
+        val presets = listOf(CustomEqualizerPreset("A", List(10) { 0 }, 1000))
+        for (value in listOf(null, emptyList(), presets)) {
+            val snapshot = base.copy(settings = base.settings.copy(customEqualizerPresets = value))
+            assertEquals(snapshot, LocalBackupCodec.decode(LocalBackupCodec.encode(snapshot)))
+        }
+        val encoded = LocalBackupCodec.encode(base.copy(settings = base.settings.copy(customEqualizerPresets = presets)))
+        val foreign = encoded.lineSequence().joinToString("\n") { line ->
+            if (!line.startsWith("K\t")) line else {
+                val fields = line.split('\t')
+                val look = fields[1].drop(1).chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+                listOf("K", "s" + look.replace(";eq_presets=", ";eq_presets=ZZ;x=").hex(), fields[2]).joinToString("\t")
+            }
+        }
+        assertNull(LocalBackupCodec.decode(foreign).settings.customEqualizerPresets)
+    }
+
+    @Test
     fun theMarkedFoldersRoundTripInTheCodec() {
         val base = emptySnapshot()
         for (folders in listOf(null, emptySet(), setOf("external_primary:Music/Live", ":Imported/Live"))) {
@@ -2375,6 +2432,10 @@ internal class LocalBackupTest {
         override fun setAdaptiveCrossfade(enabled: Boolean) { adaptiveCrossfade.value = enabled }
         override val albumFolders: MutableStateFlow<Set<String>> = MutableStateFlow(emptySet())
         override fun setAlbumFolders(folders: Set<String>) { albumFolders.value = folders }
+        override val customEqualizerPresets: MutableStateFlow<List<CustomEqualizerPreset>> = MutableStateFlow(emptyList())
+        override fun setCustomEqualizerPresets(presets: List<CustomEqualizerPreset>) {
+            customEqualizerPresets.value = CustomEqualizerPresets.decode(CustomEqualizerPresets.encode(presets))
+        }
         override val relativePlaylistPaths: MutableStateFlow<Boolean> = MutableStateFlow(false)
         override fun setRelativePlaylistPaths(enabled: Boolean) { relativePlaylistPaths.value = enabled }
         override val songSort: MutableStateFlow<SortChoice<SongSort>> = MutableStateFlow(DEFAULT_SONG_SORT)

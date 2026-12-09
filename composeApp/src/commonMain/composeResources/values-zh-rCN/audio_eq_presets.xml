@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">保存</string>
+    <string name="equalizer_preset_save_title">保存预设</string>
+    <string name="equalizer_preset_name">预设名称</string>
+    <string name="equalizer_preset_default_name">我的预设 %1$d</string>
+    <string name="equalizer_preset_replace">替换</string>
+    <string name="equalizer_preset_replace_note">将替换使用此名称的预设。</string>
+    <string name="equalizer_preset_full">最多可保存 %1$d 个预设。删除一个后才能保存新的。</string>
+    <string name="equalizer_preset_rename_title">重命名预设</string>
+    <string name="equalizer_preset_name_taken">已有其他预设使用此名称。</string>
+    <string name="equalizer_preset_delete_title">删除预设“%1$s”？</string>
+    <string name="equalizer_preset_delete_body">当前播放的声音不会改变。</string>
+</resources>

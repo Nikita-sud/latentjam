@@ -101,6 +101,20 @@ public interface EqualizerController {
 
     public suspend fun applyPreset(presetIndex: Int)
 
+    /**
+     * Turns the equalizer on with a whole curve in one edit: a preset the listener saved. One edit, so the audio
+     * never plays a half-applied curve and the curve is stored at once.
+     *
+     * @param levelsMillibels one level per band of [EqualizerState.bands], each clamped to the band range; missing
+     *   bands are flat
+     * @param bassBoostStrength 0..1000, as [setBassBoost]
+     */
+    public suspend fun applyCurve(levelsMillibels: List<Int>, bassBoostStrength: Int) {
+        setEnabled(true)
+        state.value.bands.forEach { band -> setBandLevel(band.index, levelsMillibels.getOrElse(band.index) { 0 }) }
+        setBassBoost(bassBoostStrength)
+    }
+
     /** @param strength 0..1000, the platform's scale. */
     public suspend fun setBassBoost(strength: Int)
 

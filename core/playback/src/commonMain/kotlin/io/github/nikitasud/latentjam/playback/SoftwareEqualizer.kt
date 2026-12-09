@@ -27,6 +27,10 @@ internal data class SoftwareEqualizerSettings(
         copy(enabled = true, levels = it, bass = 0, preset = index)
     } ?: this
 
+    /** A saved curve, heard at once: on, with these bands and bass, as no built-in preset; the route level stays. */
+    fun withCurve(levels: List<Int>, bass: Int): SoftwareEqualizerSettings =
+        copy(enabled = true, levels = levels, bass = bass, preset = null).sanitized()
+
     /** What decides whether an edit needs new filters: the curve while it is on, nothing while it is off (as native). */
     fun tone(): SoftwareEqualizerSettings =
         if (enabled) copy(preset = null, preamp = 0) else SoftwareEqualizerSettings(enabled = false)

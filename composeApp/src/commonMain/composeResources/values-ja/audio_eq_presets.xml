@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">保存</string>
+    <string name="equalizer_preset_save_title">プリセットを保存</string>
+    <string name="equalizer_preset_name">プリセット名</string>
+    <string name="equalizer_preset_default_name">マイプリセット %1$d</string>
+    <string name="equalizer_preset_replace">置き換える</string>
+    <string name="equalizer_preset_replace_note">この名前のプリセットは置き換えられます。</string>
+    <string name="equalizer_preset_full">保存できるプリセットは %1$d 個までです。新しく保存するには、どれかを削除してください。</string>
+    <string name="equalizer_preset_rename_title">プリセット名を変更</string>
+    <string name="equalizer_preset_name_taken">この名前は別のプリセットで使われています。</string>
+    <string name="equalizer_preset_delete_title">プリセット「%1$s」を削除しますか？</string>
+    <string name="equalizer_preset_delete_body">いま再生中の音は変わりません。</string>
+</resources>

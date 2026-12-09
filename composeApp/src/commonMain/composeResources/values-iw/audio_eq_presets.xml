@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">שמירה</string>
+    <string name="equalizer_preset_save_title">שמירת הגדרה קבועה</string>
+    <string name="equalizer_preset_name">שם ההגדרה הקבועה</string>
+    <string name="equalizer_preset_default_name">ההגדרה שלי %1$d</string>
+    <string name="equalizer_preset_replace">החלפה</string>
+    <string name="equalizer_preset_replace_note">ההגדרה הקבועה בשם הזה תוחלף.</string>
+    <string name="equalizer_preset_full">אפשר לשמור עד %1$d הגדרות קבועות. מחקו אחת כדי לשמור חדשה.</string>
+    <string name="equalizer_preset_rename_title">שינוי שם ההגדרה הקבועה</string>
+    <string name="equalizer_preset_name_taken">להגדרה קבועה אחרת כבר יש את השם הזה.</string>
+    <string name="equalizer_preset_delete_title">למחוק את ההגדרה הקבועה „%1$s”?</string>
+    <string name="equalizer_preset_delete_body">הצליל שמתנגן עכשיו לא ישתנה.</string>
+</resources>

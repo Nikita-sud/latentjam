@@ -217,6 +217,7 @@ internal val DEFAULT_FOLDER_SORT: SortChoice<FolderSort> = SortChoice(FolderSort
 private val DEFAULT_FOLDER_SORT_FLOW: StateFlow<SortChoice<FolderSort>> = MutableStateFlow(DEFAULT_FOLDER_SORT)
 
 private val NO_ALBUM_FOLDERS: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+private val NO_CUSTOM_EQUALIZER_PRESETS: StateFlow<List<CustomEqualizerPreset>> = MutableStateFlow(emptyList())
 
 internal fun folderSortFromPersisted(value: String?): SortChoice<FolderSort> =
     decodeSortChoice(value, FolderSort.entries, DEFAULT_FOLDER_SORT) { it.defaultDirection }
@@ -590,6 +591,10 @@ interface AppSettings {
      */
     val albumFolders: StateFlow<Set<String>> get() = NO_ALBUM_FOLDERS
     fun setAlbumFolders(folders: Set<String>) {}
+
+    /** The equalizer curves the listener saved under names of their own ([CustomEqualizerPresets]); none by default. */
+    val customEqualizerPresets: StateFlow<List<CustomEqualizerPreset>> get() = NO_CUSTOM_EQUALIZER_PRESETS
+    fun setCustomEqualizerPresets(presets: List<CustomEqualizerPreset>) {}
 
     /** Accent, black floor, cloud, corners, mini player, hand and album columns; see [Appearance]. */
     val appearance: StateFlow<Appearance> get() = DEFAULT_APPEARANCE

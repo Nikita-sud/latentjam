@@ -63,6 +63,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
     val normalization by AppGraph.normalizationStatus.collectAsState()
     val crossfade by settings.crossfadeSeconds.collectAsState()
     val adaptiveCrossfade by settings.adaptiveCrossfade.collectAsState()
+    val savedPresets by settings.customEqualizerPresets.collectAsState()
 
     FadingLazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -86,6 +87,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                             Text(
                                 if (!state.enabled) stringResource(Res.string.state_off)
                                 else state.presets.find { it.index == state.activePreset }?.let { equalizerPresetLabel(it) }
+                                    ?: savedPresets.getOrNull(CustomEqualizerPresets.playing(savedPresets, state))?.name
                                     ?: stringResource(Res.string.equalizer_custom),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -118,21 +120,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
         if (state.available) {
             item {
                 ToneCard {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(Res.string.equalizer_presets), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { scope.launch { equalizer.reset() } }) {
-                            Text(stringResource(Res.string.equalizer_reset_short))
-                        }
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.presets.forEach { preset ->
-                            AppChoiceChip(
-                                selected = state.activePreset == preset.index,
-                                onClick = { scope.launch { equalizer.applyPreset(preset.index) } },
-                                label = equalizerPresetLabel(preset),
-                            )
-                        }
-                    }
+                    EqualizerPresetChooser(state, equalizer, settings) { equalizerPresetLabel(it) }
                     response?.let { curve ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.equalizer_response), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))

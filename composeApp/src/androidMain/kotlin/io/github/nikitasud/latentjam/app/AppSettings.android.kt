@@ -139,6 +139,9 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
     override val folderView: StateFlow<FolderView> = mutableFolderView.asStateFlow()
     private val mutableAlbumFolders = MutableStateFlow(AlbumFolders.decode(readString(KEY_ALBUM_FOLDERS)))
     override val albumFolders: StateFlow<Set<String>> = mutableAlbumFolders.asStateFlow()
+    private val mutableCustomEqualizerPresets =
+        MutableStateFlow(CustomEqualizerPresets.decode(readString(KEY_CUSTOM_EQUALIZER_PRESETS)))
+    override val customEqualizerPresets: StateFlow<List<CustomEqualizerPreset>> = mutableCustomEqualizerPresets.asStateFlow()
 
     private val mutablePlaylistSortOrders = MutableStateFlow(
         playlistSortOrdersFromPersisted(readString(KEY_PLAYLIST_SORT_ORDERS)),
@@ -322,6 +325,13 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         mutableAlbumFolders.value = AlbumFolders.decode(stored)
     }
 
+    override fun setCustomEqualizerPresets(presets: List<CustomEqualizerPreset>) {
+        // What is shown is what is kept: the stored text read back, so both follow the same rules.
+        val stored = CustomEqualizerPresets.encode(presets)
+        preferences.edit().putString(KEY_CUSTOM_EQUALIZER_PRESETS, stored).apply()
+        mutableCustomEqualizerPresets.value = CustomEqualizerPresets.decode(stored)
+    }
+
     override fun setPlaylistSortOrders(orders: PlaylistSortOrders) {
         preferences.edit().putString(KEY_PLAYLIST_SORT_ORDERS, encodePlaylistSortOrders(orders)).apply()
         mutablePlaylistSortOrders.value = orders
@@ -465,6 +475,7 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         const val KEY_ARTIST_ALBUM_SORT = "artist_album_sort"
         const val KEY_FOLDER_VIEW = "folder_view"
         const val KEY_ALBUM_FOLDERS = "album_folders"
+        const val KEY_CUSTOM_EQUALIZER_PRESETS = "custom_equalizer_presets"
         const val KEY_PLAYLIST_SORT_ORDERS = "playlist_sort_orders"
         const val KEY_TRACK_LOUDNESS = "track_loudness_v1"
         const val KEY_TRACK_GENRES = "track_genres_v1"

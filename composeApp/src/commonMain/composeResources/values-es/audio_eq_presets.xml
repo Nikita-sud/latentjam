@@ -1,0 +1,13 @@
+<resources>
+    <string name="equalizer_preset_save">Guardar</string>
+    <string name="equalizer_preset_save_title">Guardar preajuste</string>
+    <string name="equalizer_preset_name">Nombre del preajuste</string>
+    <string name="equalizer_preset_default_name">Mi preajuste %1$d</string>
+    <string name="equalizer_preset_replace">Reemplazar</string>
+    <string name="equalizer_preset_replace_note">Se reemplazará el preajuste con este nombre.</string>
+    <string name="equalizer_preset_full">Puedes guardar hasta %1$d preajustes. Elimina uno para guardar otro nuevo.</string>
+    <string name="equalizer_preset_rename_title">Cambiar nombre del preajuste</string>
+    <string name="equalizer_preset_name_taken">Otro preajuste ya tiene este nombre.</string>
+    <string name="equalizer_preset_delete_title">¿Eliminar el preajuste «%1$s»?</string>
+    <string name="equalizer_preset_delete_body">El sonido que suena ahora no cambia.</string>
+</resources>

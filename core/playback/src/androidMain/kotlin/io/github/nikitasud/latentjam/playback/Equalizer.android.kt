@@ -293,6 +293,9 @@ internal class AndroidEqualizerController internal constructor(
         if (presetIndex in SoftwareEqualizerSettings.PRESETS.indices) edit(replaceCurve = true) { it.withPreset(presetIndex) }
     }
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
+    override suspend fun applyCurve(levelsMillibels: List<Int>, bassBoostStrength: Int) {
+        edit(replaceCurve = true) { it.withCurve(levelsMillibels, bassBoostStrength) }
+    }
     override suspend fun setPreamp(levelMillibels: Int, routeKey: String?) {
         withContext(editContext) {
             synchronized(lock) {
