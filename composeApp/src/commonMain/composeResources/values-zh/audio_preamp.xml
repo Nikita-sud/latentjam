@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">输出电平</string>
-    <string name="equalizer_preamp_subtitle">降低 LatentJam 播放的音量，均衡器关闭时同样生效，适合高灵敏度入耳式耳机。按输出保存：每个接口、USB 解码器或 Bluetooth 设备各自保存，而不是按接在上面的每副耳机。没有自己电平的 USB 解码器或有线耳机，从这类输出已保存的最低电平开始；Bluetooth 和其他输出从 0 dB 开始。</string>
+    <string name="equalizer_preamp_subtitle">降低 LatentJam 在此输出上的音量，适合灵敏的耳机。耳机插孔、USB DAC 和每个蓝牙设备分别记住各自的设置。</string>
     <string name="equalizer_preamp_route">输出：%1$s</string>
     <string name="equalizer_preamp_quieter">将输出电平降低 0.5 dB</string>
     <string name="equalizer_preamp_louder">将输出电平提高 0.5 dB</string>

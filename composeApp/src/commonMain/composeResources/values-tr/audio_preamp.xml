@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Çıkış seviyesi</string>
-    <string name="equalizer_preamp_subtitle">LatentJam'in çaldığını, ekolayzır kapalıyken de kısar; hassas IEM'ler için. Her çıkış için kaydedilir: her jak, USB DAC veya Bluetooth cihazı için, ona takılan her kulaklık için değil. Kendi seviyesi olmayan bir USB DAC veya kablolu kulaklık, bu tür çıkışlar için kaydedilmiş en düşük seviyeyle başlar; Bluetooth ve diğer çıkışlar 0 dB ile.</string>
+    <string name="equalizer_preamp_subtitle">LatentJam'i bu çıkışta daha sessiz yapar; hassas kulaklıklar için. Kulaklık girişi, USB DAC ve her Bluetooth cihazı için ayrı ayrı hatırlanır.</string>
     <string name="equalizer_preamp_route">Çıkış: %1$s</string>
     <string name="equalizer_preamp_quieter">Çıkış seviyesini 0,5 dB azalt</string>
     <string name="equalizer_preamp_louder">Çıkış seviyesini 0,5 dB artır</string>

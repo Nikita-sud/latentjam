@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Nivel de salida</string>
-    <string name="equalizer_preamp_subtitle">Baja lo que reproduce LatentJam, también con el ecualizador apagado, para IEM sensibles. Se guarda para cada salida: cada conector, DAC USB o dispositivo Bluetooth, no para cada par de auriculares conectado. Un DAC USB o unos auriculares con cable sin nivel propio empiezan con el nivel más bajo guardado para esas salidas; el Bluetooth y otras salidas, con 0 dB.</string>
+    <string name="equalizer_preamp_subtitle">Baja el volumen de LatentJam en esta salida, para auriculares sensibles. Se guarda por separado para el conector, un DAC USB y cada dispositivo Bluetooth.</string>
     <string name="equalizer_preamp_route">Salida: %1$s</string>
     <string name="equalizer_preamp_quieter">Bajar el nivel de salida 0,5 dB</string>
     <string name="equalizer_preamp_louder">Subir el nivel de salida 0,5 dB</string>

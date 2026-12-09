@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Poziom wyjścia</string>
-    <string name="equalizer_preamp_subtitle">Ścisza to, co odtwarza LatentJam, także przy wyłączonym korektorze, dla czułych IEM. Zapisywany dla każdego wyjścia: gniazda, przetwornika USB lub urządzenia Bluetooth, a nie dla każdych podłączonych słuchawek. Przetwornik USB lub słuchawki przewodowe bez własnego poziomu zaczynają od najniższego poziomu zapisanego dla takich wyjść; Bluetooth i inne wyjścia od 0 dB.</string>
+    <string name="equalizer_preamp_subtitle">Ścisza LatentJam na tym wyjściu — dla czułych słuchawek. Zapamiętywane osobno dla gniazda, przetwornika USB DAC i każdego urządzenia Bluetooth.</string>
     <string name="equalizer_preamp_route">Wyjście: %1$s</string>
     <string name="equalizer_preamp_quieter">Zmniejsz poziom wyjścia o 0,5 dB</string>
     <string name="equalizer_preamp_louder">Zwiększ poziom wyjścia o 0,5 dB</string>

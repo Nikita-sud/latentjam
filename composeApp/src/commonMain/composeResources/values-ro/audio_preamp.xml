@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Nivel de ieșire</string>
-    <string name="equalizer_preamp_subtitle">Reduce volumul a ceea ce redă LatentJam, chiar și cu egalizatorul oprit, pentru IEM-uri sensibile. Salvat pentru fiecare ieșire: fiecare mufă, DAC USB sau dispozitiv Bluetooth, nu pentru fiecare pereche de căști conectată. Un DAC USB sau căști cu fir fără un nivel propriu pornesc de la cel mai mic nivel salvat pentru astfel de ieșiri; Bluetooth și alte ieșiri de la 0 dB.</string>
+    <string name="equalizer_preamp_subtitle">Face LatentJam mai încet pe această ieșire, pentru căști sensibile. Se reține separat pentru mufă, un DAC USB și fiecare dispozitiv Bluetooth.</string>
     <string name="equalizer_preamp_route">Ieșire: %1$s</string>
     <string name="equalizer_preamp_quieter">Scade nivelul de ieșire cu 0,5 dB</string>
     <string name="equalizer_preamp_louder">Mărește nivelul de ieșire cu 0,5 dB</string>

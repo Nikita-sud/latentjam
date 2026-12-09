@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">Уровень выхода</string>
-    <string name="equalizer_preamp_subtitle">Снижает громкость того, что играет LatentJam, даже при выключенном эквалайзере, — для чувствительных IEM. Сохраняется для каждого выхода: разъёма, USB-ЦАП или Bluetooth-устройства, а не для каждых подключённых к нему наушников. USB-ЦАП или проводные наушники без своего уровня начинают с самого низкого уровня, сохранённого для таких выходов; Bluetooth и другие выходы — с 0 дБ.</string>
+    <string name="equalizer_preamp_subtitle">Делает LatentJam тише на этом выходе — для чувствительных наушников. Запоминается отдельно для разъёма, USB-ЦАПа и каждого Bluetooth-устройства.</string>
     <string name="equalizer_preamp_route">Выход: %1$s</string>
     <string name="equalizer_preamp_quieter">Уменьшить уровень выхода на 0,5 дБ</string>
     <string name="equalizer_preamp_louder">Увеличить уровень выхода на 0,5 дБ</string>

@@ -1,6 +1,6 @@
 <resources>
     <string name="equalizer_preamp">출력 레벨</string>
-    <string name="equalizer_preamp_subtitle">LatentJam에서 재생하는 소리를 낮춥니다. 이퀄라이저가 꺼져 있어도 적용되며 민감한 IEM을 위한 기능입니다. 출력마다 저장됩니다. 즉 단자, USB DAC, Bluetooth 기기마다 저장되며 연결한 헤드폰마다 저장되지는 않습니다. 자체 레벨이 없는 USB DAC나 유선 헤드폰은 이런 출력에 저장된 가장 낮은 레벨로 시작하고, Bluetooth와 그 밖의 출력은 0 dB로 시작합니다.</string>
+    <string name="equalizer_preamp_subtitle">이 출력에서 LatentJam 소리를 줄입니다. 감도가 높은 헤드폰용입니다. 이어폰 단자, USB DAC, 각 블루투스 기기마다 따로 기억됩니다.</string>
     <string name="equalizer_preamp_route">출력: %1$s</string>
     <string name="equalizer_preamp_quieter">출력 레벨 0.5 dB 낮추기</string>
     <string name="equalizer_preamp_louder">출력 레벨 0.5 dB 높이기</string>
