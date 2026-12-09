@@ -146,6 +146,7 @@ internal fun EqualizerPresetChooser(
                 TextButton(onClick = {
                     val index = CustomEqualizerPresets.indexOfName(saved, shown.name)
                     settings.setCustomEqualizerPresets(CustomEqualizerPresets.removed(saved, index))
+                    if (lastName.equals(shown.name, ignoreCase = true)) onLastName(null)
                     dialog = null
                 }) { Text(stringResource(Res.string.action_delete)) }
             },
@@ -160,8 +161,10 @@ private data class NameVerdict(val confirm: String, val note: String?, val isErr
 @Composable
 private fun saveVerdict(saved: List<CustomEqualizerPreset>, builtIn: List<String>, name: String): NameVerdict {
     val clean = CustomEqualizerPresets.cleanName(name)
-    val builtInName = isBuiltInName(builtIn, clean)
     val replaces = clean.isNotEmpty() && CustomEqualizerPresets.indexOfName(saved, clean) >= 0
+    // Only a new name is held against the built-in labels: a preset that came with one (a backup, another language)
+    // can still be updated in place.
+    val builtInName = !replaces && isBuiltInName(builtIn, clean)
     val full = !replaces && saved.size >= CustomEqualizerPresets.MAX_PRESETS
     return NameVerdict(
         confirm = stringResource(if (replaces) Res.string.equalizer_preset_replace else Res.string.equalizer_preset_save),
