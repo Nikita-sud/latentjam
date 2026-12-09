@@ -695,7 +695,7 @@
     <string name="settings_crossfade">מעברים חלקים</string>
     <string name="settings_crossfade_subtitle">סוף השיר חופף לתחילת השיר הבא</string>
     <string name="settings_sound">צליל</string>
-    <string name="settings_sound_subtitle">אקולייזר ומעברים</string>
+    <string name="settings_sound_subtitle">אקולייזר, רמת יציאה ומעברים</string>
     <string name="settings_adaptive_crossfade">מעבר חכם</string>
     <string name="settings_adaptive_crossfade_subtitle">ארוך יותר בין שירים דומים וקצר יותר כשהצליל משתנה</string>
     <string name="settings_crossfade_value">%1$d שנ׳</string>

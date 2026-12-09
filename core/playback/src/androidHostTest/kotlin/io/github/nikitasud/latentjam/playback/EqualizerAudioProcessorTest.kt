@@ -76,6 +76,560 @@ internal class EqualizerAudioProcessorTest {
         assertTrue(read(processor.output).drop(4000).maxOf(::abs) < 2700)
     }
 
+    @Test fun theMeterKnowsTheLevelOfTheProcessedAudioUntilRelease() {
+        val meter = EqualizerMeter()
+        var preamp = -600
+        val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp())
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(100) { 1000 }))
+        assertEquals(-600, meter.bufferedPreamp())
+        preamp = -1800
+        processor.flush(StreamMetadata.DEFAULT)
+        assertEquals(-600, meter.bufferedPreamp(), "a flush between tracks keeps the output buffer, and its level")
+        processor.queueInput(buffer(List(100) { 1000 }))
+        assertEquals(-600, meter.bufferedPreamp(), "the louder audio of a moment ago may still be queued")
+        processor.reset()
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp())
+    }
+
+    @Test fun aRefusedFloatTrackSwitchesTheStageTo16BitOnceForGood() {
+        AndroidFloatOutput.resetForTest()
+        try {
+            val processor = EqualizerAudioProcessor(outputEncoding = C.ENCODING_PCM_FLOAT, floatAllowed = { AndroidFloatOutput.allowed }) {
+                SoftwareEqualizerSettings(preamp = -600)
+            }
+            val format = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)
+            assertEquals(C.ENCODING_PCM_FLOAT, processor.configure(format).encoding)
+            assertTrue(!AndroidFloatOutput.isRestarted(7L), "no fallback: the app's own recovery handles a failure")
+            assertTrue(AndroidFloatOutput.onTrackFailed())
+            assertTrue(!AndroidFloatOutput.onTrackFailed(), "only the first failure is the fallback")
+            assertTrue(AndroidFloatOutput.takeRestart(errorTimestampMs = 7L), "the service restarts the track once")
+            assertTrue(!AndroidFloatOutput.takeRestart(errorTimestampMs = 9L))
+            assertTrue(AndroidFloatOutput.isRestarted(7L), "the app lets exactly that error pass, whenever it arrives")
+            assertTrue(!AndroidFloatOutput.isRestarted(9L), "any other error is the app's to handle")
+            assertEquals(C.ENCODING_PCM_16BIT, processor.configure(format).encoding)
+            processor.flush(StreamMetadata.DEFAULT)
+            processor.queueInput(buffer(List(400) { 1000 }))
+            processor.queueEndOfStream()
+            assertEquals(400, read(processor.output).size, "16-bit samples out, frames intact")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun theSinkSwitchesToSixteenBitOnlyWhenAFloatTrackWouldNotStart() {
+        var fail = true
+        val inner = java.lang.reflect.Proxy.newProxyInstance(
+            androidx.media3.exoplayer.audio.AudioSink::class.java.classLoader,
+            arrayOf(androidx.media3.exoplayer.audio.AudioSink::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "handleBuffer" -> if (fail) {
+                    throw androidx.media3.exoplayer.audio.AudioSink.InitializationException(
+                        "refused", 0, androidx.media3.common.Format.Builder().build(), false, null,
+                    )
+                } else true
+                "getAudioTrackBufferSizeUs" -> 250_000L
+                else -> when (method.returnType) {
+                    java.lang.Boolean.TYPE -> false
+                    java.lang.Integer.TYPE -> 0
+                    java.lang.Long.TYPE -> 0L
+                    java.lang.Float.TYPE -> 0f
+                    else -> null
+                }
+            }
+        } as androidx.media3.exoplayer.audio.AudioSink
+        val meter = EqualizerMeter()
+        val sink = PcmOnlyAudioSink(inner, streams = PcmStreams(), meter = meter)
+        val pcm = { ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()) }
+        try {
+            AndroidFloatOutput.resetForTest()
+            AndroidFloatOutput.floatInUse = false
+            runCatching { sink.handleBuffer(pcm(), 0L, 1) }
+            assertTrue(AndroidFloatOutput.allowed, "a 16-bit track that fails is not float's fault")
+            AndroidFloatOutput.floatInUse = true
+            assertTrue(runCatching { sink.handleBuffer(pcm(), 0L, 1) }.isFailure, "the player still hears the failure")
+            assertTrue(!AndroidFloatOutput.allowed, "a float track that fails switches float off")
+            assertTrue(AndroidFloatOutput.takeRestart(errorTimestampMs = 1L), "and asks the service to restart in place")
+            AndroidFloatOutput.floatInUse = false
+            fail = false
+            assertTrue(sink.handleBuffer(pcm(), 0L, 1))
+            assertEquals(250_000L, meter.outputBufferUs, "the guard learns the real buffer")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun theStageCountsTheAudioTheOutputHasTakenAndTheSinkEachTimeItIsEmptied() {
+        val meter = EqualizerMeter()
+        var preamp = 0
+        var takenWhenTheLevelWasRead = -1L
+        val processor = EqualizerAudioProcessor(meter) {
+            takenWhenTheLevelWasRead = meter.stageTakenUs
+            SoftwareEqualizerSettings(preamp = preamp)
+        }
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        assertEquals(0L, meter.stageTakenUs)
+        assertEquals(0L, meter.stageWrittenUs)
+        // A tenth of a second, both channels. The limiter keeps the last 5 ms back until more comes.
+        val tenth = List(4800 * 2) { 1000 }
+        processor.queueInput(buffer(tenth))
+        assertEquals(100_000L, meter.stageTakenUs, "everything rendered so far lies before this")
+        assertEquals(0L, meter.stageWrittenUs, "put out, but the output is not known to have it")
+        read(processor.output)
+        // Asked for the next block, so the output has all of the one before: 95 ms came out of it.
+        processor.queueInput(buffer(tenth))
+        assertEquals(95_000L, meter.stageWrittenUs)
+        assertEquals(95_000L + 5_000L + 100_000L, meter.stageTakenUs, "what was held back and the new block, at the most")
+        // The end of the stream pushes the held 5 ms out; the next track's first block finds all of it taken.
+        processor.queueEndOfStream()
+        assertEquals(95_000L, meter.stageWrittenUs, "nothing is confirmed by an end")
+        read(processor.output)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(tenth))
+        assertEquals(95_000L, meter.stageWrittenUs, "what was put out before a flush may have been dropped with it")
+        read(processor.output)
+        processor.queueInput(buffer(tenth))
+        assertEquals(190_000L, meter.stageWrittenUs, "the continued stream's first block: the limiter holds 5 ms back again")
+        // A level lowered now: the audio rendered before lies before what was taken.
+        val taken = meter.stageTakenUs
+        preamp = -1800
+        assertTrue(meter.stageWrittenUs < taken, "the audio rendered before lies before what was taken")
+        read(processor.output)
+        processor.queueInput(buffer(tenth))
+        assertEquals(290_000L, meter.stageWrittenUs)
+        // And a block is counted before its level is read: whoever lowers the level after that read finds the block
+        // among the audio rendered before.
+        assertEquals(meter.stageTakenUs, takenWhenTheLevelWasRead, "the block was already counted when its level was read")
+        assertTrue(takenWhenTheLevelWasRead > taken)
+
+        val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
+            when (method.returnType) {
+                java.lang.Boolean.TYPE -> false
+                java.lang.Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                java.lang.Float.TYPE -> 0f
+                else -> null
+            }
+        } as AudioSink
+        val sink = PcmOnlyAudioSink(inner, meter = meter)
+        assertEquals(0, meter.outputFlushes)
+        sink.flush()
+        assertEquals(1, meter.outputFlushes, "emptied: nothing rendered before is left in it")
+    }
+
+    @Test fun theSinkAsksForALookAtTheRouteForEveryBufferPausedToo() {
+        val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
+            when (method.returnType) {
+                java.lang.Boolean.TYPE -> false
+                java.lang.Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                java.lang.Float.TYPE -> 0f
+                else -> null
+            }
+        } as AudioSink
+        var asked = 0
+        val sink = PcmOnlyAudioSink(inner, onSinkWrite = { asked++ })
+        val pcm = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
+        // Not yet playing, or paused: Media3 still offers the buffer that waits, about once a second. An output that
+        // changed without notice meanwhile must be known before Play, not in the call that starts the track.
+        repeat(3) { sink.handleBuffer(pcm, 0L, 1) }
+        assertEquals(3, asked)
+        sink.play()
+        repeat(2) { sink.handleBuffer(pcm, 0L, 1) }
+        assertEquals(5, asked)
+        sink.pause()
+        repeat(3) { sink.handleBuffer(pcm, 0L, 1) }
+        assertEquals(8, asked, "paused: the waiting buffer still asks")
+    }
+
+    @Test fun theFirstTrackOfAProcessIsKnownAsFloatBeforeAnyFlush() {
+        AndroidFloatOutput.resetForTest()
+        try {
+            val processor = EqualizerAudioProcessor(
+                outputEncoding = C.ENCODING_PCM_FLOAT,
+                floatAllowed = { AndroidFloatOutput.allowed },
+                onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
+            ) { SoftwareEqualizerSettings() }
+            // A sink builds its first AudioTrack from the configuration, before the pipeline is flushed.
+            processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+            assertTrue(AndroidFloatOutput.floatInUse, "a refused first track is float's")
+            assertTrue(AndroidFloatOutput.onTrackFailed())
+            processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+            assertTrue(!AndroidFloatOutput.floatInUse, "the restart configures 16-bit")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun theFailureCountsOnlyInARowAndOnlyWhen16BitPlays() {
+        val values = mutableMapOf<String, Any>()
+        val prefs = memoryPreferences(values)
+        try {
+            fun session(version: Long = 1L) { AndroidFloatOutput.resetForTest(); AndroidFloatOutput.loadFrom(prefs, version) }
+            session()
+            AndroidFloatOutput.floatInUse = true
+            AndroidFloatOutput.onTrackFailed()
+            AndroidFloatOutput.floatInUse = false
+            AndroidFloatOutput.onSixteenBitFailed()
+            AndroidFloatOutput.onTrackWorking()
+            assertEquals(0, values["float_output_failures"] ?: 0, "16-bit failed too: the output, not float")
+            session()
+            AndroidFloatOutput.floatInUse = true
+            AndroidFloatOutput.onTrackFailed()
+            AndroidFloatOutput.floatInUse = false
+            AndroidFloatOutput.onTrackWorking()
+            assertEquals(1, values["float_output_failures"], "16-bit played: float's failure")
+            session()
+            assertTrue(AndroidFloatOutput.allowed, "one failure does not cost float")
+            AndroidFloatOutput.floatInUse = true
+            AndroidFloatOutput.onTrackWorking()
+            assertEquals(0, values["float_output_failures"], "a float track that plays clears the count")
+            repeat(2) {
+                session()
+                AndroidFloatOutput.floatInUse = true
+                AndroidFloatOutput.onTrackFailed()
+                AndroidFloatOutput.floatInUse = false
+                AndroidFloatOutput.onTrackWorking()
+            }
+            session()
+            assertTrue(!AndroidFloatOutput.allowed, "two in a row: 16-bit until an update")
+            session(version = 2L)
+            assertTrue(AndroidFloatOutput.allowed, "an update tries float again")
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun aStaleLouderStartLevelNeverWinsOverALowerOne() {
+        val core = NativeEqualizer(48000, 1, SoftwareEqualizerSettings(preamp = -3000), startLevel = 1.0)
+        try {
+            assertTrue(abs(core.level - Math.pow(10.0, -1.5)) < 1e-12, "stopped at 0 dB, now on IEMs at -30 dB: -30 from the start")
+        } finally {
+            core.close()
+        }
+    }
+
+    @Test fun aRaiseMadeWhilePausedRisesInTheNextTrackButALouderOutputStartsAtItsLevel() {
+        for (listenerRaised in listOf(true, false)) {
+            var settings = SoftwareEqualizerSettings(preamp = -2400)
+            val processor = EqualizerAudioProcessor(carryPendingRaise = { listenerRaised }) { settings }
+            processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+            processor.flush(StreamMetadata.DEFAULT)
+            processor.queueInput(buffer(List(4800) { 10000 }))
+            read(processor.output)
+            // Paused: the level goes to 0 dB with nothing rendered, then Next (a new core for the new stream).
+            settings = settings.copy(preamp = 0)
+            processor.flush(StreamMetadata.DEFAULT)
+            processor.queueInput(buffer(List(4800) { 10000 }))
+            val after = read(processor.output)
+            if (listenerRaised) {
+                assertTrue(after.isNotEmpty() && after.last() < 2000, "the listener's raise still rises: ${after.lastOrNull()}")
+            } else {
+                assertEquals(10000, after.last(), "a louder output chosen while stopped starts at its own level")
+            }
+        }
+        // Also when playback already stopped/reset BEFORE the raise, and across a double onReset() or second flush.
+        var stoppedSettings = SoftwareEqualizerSettings(preamp = -2400)
+        var pendingStoppedRaise: Double? = null
+        var epoch = 1L
+        val format = AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT)
+        val stopped = EqualizerAudioProcessor(
+            carryPendingRaise = { pendingStoppedRaise != null },
+            takeStoppedRaiseLevel = { pendingStoppedRaise.also { pendingStoppedRaise = null } },
+            routeEpoch = { epoch },
+        ) { stoppedSettings }
+        stopped.configure(format)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.queueInput(buffer(List(4800) { 10000 }))
+        read(stopped.output)
+        // Queue ends / player resets while still at -24 dB, then reset is called twice.
+        stopped.reset()
+        stopped.reset()
+        // Listener raises to 0 dB while stopped, then starts a track (Media3 issues two flushes before PCM).
+        pendingStoppedRaise = Math.pow(10.0, -24.0 / 20.0)
+        stoppedSettings = SoftwareEqualizerSettings(preamp = 0)
+        stopped.configure(format)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.queueInput(buffer(List(4800) { 10000 }))
+        val afterStoppedRaise = read(stopped.output)
+        assertTrue(afterStoppedRaise.isNotEmpty() && afterStoppedRaise.last() < 2000, "stopped raise still rises: ${afterStoppedRaise.lastOrNull()}")
+
+        // Double onReset() mid-rise preserves reachedBeforeReset unless the route changes before the next flush.
+        stopped.reset()
+        stopped.reset()
+        epoch++ // route changed to 0 dB Speaker while reset
+        stopped.configure(format)
+        stopped.flush(StreamMetadata.DEFAULT)
+        stopped.queueInput(buffer(List(1000) { 10000 }))
+        assertEquals(10000, read(stopped.output).first(), "route switch discards pre-reset rise")
+    }
+
+    @Test fun aQuickLowerThenRaiseWhilePlayingNeverDipsBelowWhereTheLevelWas() {
+        var settings = SoftwareEqualizerSettings(preamp = 0)
+        var pending: Double? = null
+        val processor = EqualizerAudioProcessor(
+            carryPendingRaise = { pending != null },
+            takeStoppedRaiseLevel = { pending.also { pending = null } },
+        ) { settings }
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        repeat(3) { processor.queueInput(buffer(List(960) { 10000 })); read(processor.output) }
+        // Mid-playback the slider goes to -24 dB and back up to -6 dB before the next buffer: the raise starts from
+        // -24 dB, a level this playing core never reached; it must fall from where it is, not step down to -24 dB.
+        pending = Math.pow(10.0, -2400 / 2000.0)
+        settings = settings.copy(preamp = -600)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        val after = read(processor.output)
+        assertTrue(after.min() > 4800, "no step down to -24 dB while playing: ${after.min()}")
+        assertTrue(after.last() in 4900..5100, "settles at -6 dB: ${after.last()}")
+    }
+
+    @Test fun aRendererResetDuringARiseStartsTheNextCoreWhereTheRiseHadGot() {
+        var settings = SoftwareEqualizerSettings(preamp = -2400)
+        val processor = EqualizerAudioProcessor { settings }
+        val format = AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT)
+        processor.configure(format)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        settings = settings.copy(preamp = 0)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        processor.reset()
+        processor.configure(format)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        val after = read(processor.output)
+        assertTrue(after.isNotEmpty() && after.last() < 2000, "still well down after the reset: ${after.lastOrNull()}")
+    }
+
+    private fun memoryPreferences(values: MutableMap<String, Any>): android.content.SharedPreferences =
+        Proxy.newProxyInstance(
+            android.content.SharedPreferences::class.java.classLoader,
+            arrayOf(android.content.SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getInt", "getLong", "getString" -> values[args!![0] as String] ?: args[1]
+                "edit" -> {
+                    val pending = mutableMapOf<String, Any?>()
+                    val removed = mutableSetOf<String>()
+                    lateinit var editor: android.content.SharedPreferences.Editor
+                    editor = Proxy.newProxyInstance(
+                        android.content.SharedPreferences.Editor::class.java.classLoader,
+                        arrayOf(android.content.SharedPreferences.Editor::class.java),
+                    ) { _, m, a ->
+                        when (m.name) {
+                            "putInt", "putLong", "putString" -> {
+                                val k = a!![0] as String
+                                removed -= k
+                                pending[k] = a[1]
+                                editor
+                            }
+                            "remove" -> {
+                                val k = a!![0] as String
+                                pending.remove(k)
+                                removed += k
+                                editor
+                            }
+                            "apply" -> {
+                                removed.forEach(values::remove)
+                                pending.forEach { (k, v) -> if (v == null) values.remove(k) else values[k] = v }
+                                null
+                            }
+                            else -> error("Unexpected editor call ${m.name}")
+                        }
+                    } as android.content.SharedPreferences.Editor
+                    editor
+                }
+                else -> error("Unexpected preferences call ${method.name}")
+            }
+        } as android.content.SharedPreferences
+
+    @Test fun aSeekDuringARiseStartsTheNewStreamWhereTheRiseHadGot() {
+        var settings = SoftwareEqualizerSettings(preamp = -2400)
+        val processor = EqualizerAudioProcessor { settings }
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        settings = settings.copy(preamp = 0)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        // A seek inside the second of the rise: a new core for the new stream.
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        val after = read(processor.output)
+        assertTrue(after.isNotEmpty() && after.last() < 2000, "still well down after the seek: ${after.lastOrNull()}")
+        assertTrue(after.last() > 10000 * 0.063, "and above where it started")
+    }
+
+    @Test fun theMeterKnowsWhatARiseReachedNotWhereItIsHeading() {
+        val meter = EqualizerMeter()
+        var preamp = -3000
+        val processor = EqualizerAudioProcessor(meter) { SoftwareEqualizerSettings(preamp = preamp) }
+        processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        val tenth = List(4800) { 1000 }
+        processor.queueInput(buffer(tenth))
+        assertEquals(-3000, meter.bufferedPreamp())
+        // Raised to 0 dB by mistake. The rise takes a second: a tenth of a second in, the audio is 3 dB up, and a
+        // block that may be on its way while a lower level is set can add 3 more. Nothing is anywhere near 0 dB.
+        preamp = 0
+        processor.queueInput(buffer(tenth))
+        assertTrue(meter.bufferedPreamp() in -2401..-2399, "3 dB reached, 3 more for the block after: ${meter.bufferedPreamp()}")
+        // Taken straight back: what is buffered is what the rise reached, and the guard is measured from that.
+        preamp = -3000
+        processor.queueInput(buffer(tenth))
+        assertTrue(meter.bufferedPreamp() in -2701..-2699, "the loudest audio rendered: ${meter.bufferedPreamp()}")
+        // The end of a stream pushes out the frames the limiter held; mid-rise they are a little louder still.
+        preamp = 0
+        processor.queueInput(buffer(tenth))
+        processor.queueEndOfStream()
+        assertTrue(meter.bufferedPreamp() in -2401..-2399, "${meter.bufferedPreamp()}")
+        processor.reset()
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp(), "a released output holds nothing, expected or rendered")
+    }
+
+    @Test fun aGainInMillibelsIsNeverQuieterThanTheGain() {
+        for (level in -3000..0 step 50) {
+            assertEquals(level, EqualizerMeter.millibelsAtLeast(Math.pow(10.0, level / 2000.0)), "a steady level is itself")
+        }
+        assertEquals(-599, EqualizerMeter.millibelsAtLeast(Math.pow(10.0, -599.5 / 2000.0)), "between two: the louder")
+        assertEquals(0, EqualizerMeter.millibelsAtLeast(1.0))
+        assertEquals(0, EqualizerMeter.millibelsAtLeast(Double.NaN), "unknown is as loud as it gets")
+        assertEquals(SoftwareEqualizerSettings.MIN_PREAMP_MILLIBELS, EqualizerMeter.millibelsAtLeast(1e-9))
+        // A block being rendered counts before it is recorded, and nothing expected outlives a release.
+        val meter = EqualizerMeter()
+        meter.expectProcessed(-1200)
+        assertEquals(-1200, meter.bufferedPreamp(), "the first block, while it renders")
+        meter.recordProcessed(-1800, nowMs = 1_000L)
+        assertEquals(-1200, meter.bufferedPreamp())
+        meter.expectProcessed(-2400)
+        assertEquals(-1800, meter.bufferedPreamp(), "what was rendered stays for as long as it may be buffered")
+        meter.forgetProcessed()
+        assertEquals(EqualizerMeter.NOTHING_PROCESSED, meter.bufferedPreamp())
+    }
+
+    @Test fun theMeterKeepsTheLoudestLevelOfTheLastSecondAndAHalfOfAudio() {
+        val meter = EqualizerMeter()
+        meter.recordProcessed(0, nowMs = 10_000L)
+        // A slider drag: many levels in a row do not push the louder one out.
+        for (k in 1..200) meter.recordProcessed(-10 * k, nowMs = 10_000L + k * 2)
+        assertEquals(0, meter.bufferedPreamp())
+        meter.recordProcessed(-1800, nowMs = 10_400L + EqualizerMeter.BUFFERED_WINDOW_MS + 200)
+        assertEquals(-1800, meter.bufferedPreamp(), "the 0 dB audio has had time to play")
+        // Paused right after lowering: the window counts back from the newest audio, not from the clock.
+        val paused = EqualizerMeter()
+        paused.recordProcessed(0, nowMs = 50_000L)
+        paused.recordProcessed(-1800, nowMs = 50_300L)
+        assertEquals(0, paused.bufferedPreamp(), "however long the pause, that 0 dB audio is still queued")
+        // Negative JVM nanoTime origins must never underflow the slot index or lose bucket tags.
+        val negative = EqualizerMeter()
+        negative.recordProcessed(-600, nowMs = -25_350L)
+        negative.recordProcessed(-1800, nowMs = -25_050L)
+        assertEquals(-600, negative.bufferedPreamp())
+    }
+
+    @Test fun configureTimeFloatRefusalRetriesInSixteenBitWithoutRaisingAnErrorAndSticksPerRoute() {
+        val values = mutableMapOf<String, Any>()
+        val prefs = memoryPreferences(values)
+        try {
+            var activeRoute = "usb:quirky"
+            AndroidFloatOutput.resetForTest()
+            AndroidFloatOutput.loadFrom(prefs, 1L)
+            val processor = EqualizerAudioProcessor(
+                outputEncoding = C.ENCODING_PCM_FLOAT,
+                floatAllowed = { AndroidFloatOutput.isAllowed(activeRoute) },
+                onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
+            ) { SoftwareEqualizerSettings() }
+            var configureCalls = 0
+            val inner = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
+                when (method.name) {
+                    "configure" -> {
+                        configureCalls++
+                        val format = processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+                        if (format.encoding == C.ENCODING_PCM_FLOAT && activeRoute == "usb:quirky") {
+                            throw IllegalStateException("AudioTrack.getMinBufferSize returned ERROR_BAD_VALUE")
+                        }
+                        null
+                    }
+                    "handleBuffer" -> true
+                    "getAudioTrackBufferSizeUs" -> 250_000L
+                    else -> null
+                }
+            } as AudioSink
+            val sink = PcmOnlyAudioSink(inner, streams = PcmStreams(), currentRouteKey = { activeRoute })
+            val inputFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setPcmEncoding(C.ENCODING_PCM_16BIT)
+                .setSampleRate(48000).setChannelCount(2).build()
+            sink.configure(inputFormat, 0, null)
+            assertEquals(2, configureCalls, "retried synchronously in 16-bit")
+            assertTrue(!AndroidFloatOutput.floatInUse)
+            assertTrue(!AndroidFloatOutput.takeRestart(1L), "no player error raised, so no error restart armed")
+            assertTrue(sink.handleBuffer(ByteBuffer.allocateDirect(4), 0L, 1))
+
+            // A second session where Speaker plays float first must NOT wipe the quirky USB route's failure count.
+            AndroidFloatOutput.resetForTest()
+            AndroidFloatOutput.loadFrom(prefs, 1L)
+            activeRoute = "speaker"
+            sink.configure(inputFormat, 0, null)
+            assertTrue(AndroidFloatOutput.floatInUse, "speaker still gets 32-bit float")
+            assertTrue(sink.handleBuffer(ByteBuffer.allocateDirect(8), 0L, 1))
+            activeRoute = "usb:quirky"
+            sink.configure(inputFormat, 0, null)
+            assertTrue(!AndroidFloatOutput.floatInUse, "quirky USB falls back again")
+            assertTrue(sink.handleBuffer(ByteBuffer.allocateDirect(4), 0L, 1))
+
+            // Third session: quirky USB goes straight to 16-bit while Speaker still gets float.
+            AndroidFloatOutput.resetForTest()
+            AndroidFloatOutput.loadFrom(prefs, 1L)
+            assertTrue(AndroidFloatOutput.isAllowed("speaker"))
+            assertTrue(!AndroidFloatOutput.isAllowed("usb:quirky"))
+        } finally {
+            AndroidFloatOutput.resetForTest()
+        }
+    }
+
+    @Test fun steadyAttenuationDoesNotMuffleANewLouderStreamAndPreFirstFrameDropsSettleImmediately() {
+        var settings = SoftwareEqualizerSettings(preamp = -2400)
+        val processor = EqualizerAudioProcessor { settings }
+        val format = AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT)
+        processor.configure(format)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(4800) { 10000 }))
+        read(processor.output)
+        // Unplugged steady -24 dB IEMs -> reset -> playing on 0 dB Speaker: full 0 dB from the first frame.
+        processor.reset()
+        settings = SoftwareEqualizerSettings(preamp = 0)
+        processor.configure(format)
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.queueInput(buffer(List(1000) { 10000 }))
+        val speakerOut = read(processor.output)
+        assertTrue(speakerOut.isNotEmpty() && speakerOut.all { it == 10000 }, "steady old level never triggers a 1s fade: ${speakerOut.first()}")
+
+        // Route drops from 0 dB to -24 dB AFTER onFlush built the core, BEFORE the first PCM buffer arrives.
+        processor.flush(StreamMetadata.DEFAULT)
+        settings = SoftwareEqualizerSettings(preamp = -2400)
+        processor.queueInput(buffer(List(1000) { 10000 }))
+        val settledOut = read(processor.output)
+        val ceiling = (10000 * Math.pow(10.0, -24.0 / 20.0)).toInt() + 2
+        assertTrue(settledOut.isNotEmpty() && settledOut.all { abs(it) <= ceiling }, "settled from frame 0 without a 20 ms 0 dB blast")
+
+        // NativeEqualizer also enforces output ByteBuffer limit(), not only capacity().
+        val limitedOut = ByteBuffer.allocateDirect(400).order(ByteOrder.nativeOrder()).apply { limit(4) }
+        val eq = NativeEqualizer(48000, 1, SoftwareEqualizerSettings())
+        try {
+            assertFailsWith<IllegalArgumentException> { eq.processPcm16(buffer(List(10) { 100 }), limitedOut) }
+            assertFailsWith<IllegalArgumentException> { eq.processPcm16ToFloat(buffer(List(10) { 100 }), limitedOut) }
+        } finally {
+            eq.close()
+        }
+    }
+
     @Test fun formatChangeResetsChannelHistoriesAndHandlesMono() {
         val processor = EqualizerAudioProcessor { SoftwareEqualizerSettings().withPreset(1) }
         processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
@@ -440,5 +994,135 @@ internal class EqualizerAudioProcessorTest {
         // No end of stream: the delayed frames are thrown away, so what follows does not continue them.
         val next = samples.drop(cut)
         assertSamePcm(processor(48000, 2).play(listOf(next)), processor.play(listOf(next)), 2, "after a flush in mid-stream")
+    }
+
+    private fun readFloats(buffer: ByteBuffer): List<Float> = buildList {
+        while (buffer.hasRemaining()) add(buffer.float)
+    }
+
+    @Test fun floatOutputPreservesFullDynamicRangeUnderDeepPreampAttenuationThroughDefaultAudioSink() {
+        val meter = EqualizerMeter()
+        val settings = CrossfadeSettings()
+        val streams = PcmStreams()
+        val eqSettings = SoftwareEqualizerSettings(enabled = false, preamp = -2400) // -24 dB for sensitive IEMs
+        var observedEncoding = C.ENCODING_INVALID
+        val captured = ArrayList<Float>()
+
+        val provider = object : androidx.media3.exoplayer.audio.AudioOutputProvider {
+            override fun getFormatSupport(formatConfig: androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig) =
+                androidx.media3.exoplayer.audio.AudioOutputProvider.FormatSupport.Builder()
+                    .setFormatSupportLevel(androidx.media3.exoplayer.audio.AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY)
+                    .build()
+            override fun getOutputConfig(formatConfig: androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig) =
+                androidx.media3.exoplayer.audio.AudioOutputProvider.OutputConfig.Builder()
+                    .setEncoding(formatConfig.format.pcmEncoding)
+                    .setSampleRate(formatConfig.format.sampleRate)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO)
+                    .setBufferSize(formatConfig.format.sampleRate * 8)
+                    .build()
+            override fun getAudioOutput(config: androidx.media3.exoplayer.audio.AudioOutputProvider.OutputConfig): androidx.media3.exoplayer.audio.AudioOutput {
+                observedEncoding = config.encoding
+                return object : androidx.media3.exoplayer.audio.AudioOutput {
+                    private var frames = 0L
+                    override fun play() = Unit
+                    override fun pause() = Unit
+                    override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+                        val floats = buffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
+                        while (floats.hasRemaining()) captured += floats.get()
+                        frames += buffer.remaining() / 8
+                        buffer.position(buffer.limit())
+                        return true
+                    }
+                    override fun flush() { frames = 0L }
+                    override fun stop() = Unit
+                    override fun release() = Unit
+                    override fun setVolume(volume: Float) = Unit
+                    override fun isOffloadedPlayback() = false
+                    override fun getAudioSessionId() = config.audioSessionId
+                    override fun getSampleRate() = config.sampleRate
+                    override fun getBufferSizeInFrames() = (config.bufferSize / 8).toLong()
+                    override fun getPositionUs() = frames * 1_000_000L / config.sampleRate
+                    override fun getPlaybackParameters() = androidx.media3.common.PlaybackParameters.DEFAULT
+                    override fun isStalled() = false
+                    override fun addListener(listener: androidx.media3.exoplayer.audio.AudioOutput.Listener) = Unit
+                    override fun removeListener(listener: androidx.media3.exoplayer.audio.AudioOutput.Listener) = Unit
+                    override fun setPlaybackParameters(playbackParams: androidx.media3.common.PlaybackParameters) = Unit
+                    override fun setOffloadDelayPadding(delayInFrames: Int, paddingInFrames: Int) = Unit
+                    override fun setOffloadEndOfStream() = Unit
+                    override fun attachAuxEffect(effectId: Int) = Unit
+                    override fun setAuxEffectSendLevel(level: Float) = Unit
+                    override fun setPreferredDevice(preferredDevice: android.media.AudioDeviceInfo?) = Unit
+                }
+            }
+            override fun addListener(listener: androidx.media3.exoplayer.audio.AudioOutputProvider.Listener) = Unit
+            override fun removeListener(listener: androidx.media3.exoplayer.audio.AudioOutputProvider.Listener) = Unit
+            override fun release() = Unit
+        }
+
+        val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(android.content.ContextWrapper(null))
+            .setEnableFloatOutput(false)
+            .setAudioProcessorChain(
+                CrossfadeProcessorChain(
+                    CrossfadeAudioProcessor(settings, streams),
+                    EqualizerAudioProcessor(meter = meter, outputEncoding = C.ENCODING_PCM_FLOAT) { eqSettings },
+                ),
+            )
+            .setAudioOutputProvider(provider)
+            .build()
+
+        val format = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_RAW)
+            .setPcmEncoding(C.ENCODING_PCM_16BIT)
+            .setSampleRate(48000)
+            .setChannelCount(2)
+            .build()
+        sink.configure(format, 0, null)
+        sink.play()
+        // Feed 1-LSB stereo samples (1 and -1): in 16-bit output -24 dB would crush 1 LSB to 0,
+        // whereas 32-bit float output preserves the exact attenuated sample.
+        val frames = 2000
+        val pcm = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(frames) { pcm.putShort(1); pcm.putShort(-1) }
+        pcm.flip()
+        assertTrue(sink.handleBuffer(pcm, 0L, 1))
+        sink.playToEndOfStream()
+
+        assertEquals(C.ENCODING_PCM_FLOAT, observedEncoding)
+        assertEquals(frames * 2, captured.size)
+        val expected = ((1.0 / 32768.0) * Math.pow(10.0, -24.0 / 20.0)).toFloat()
+        // DefaultAudioSink's maybeRampUpVolume fades the first 20 ms (960 frames at 48 kHz) from 0;
+        // every steady-state frame after that preserves full 1-LSB precision in float32.
+        val rampFrames = 48000 * 20 / 1000
+        for (i in rampFrames until frames) {
+            assertTrue(abs(captured[2 * i] - expected) < 1e-9f, "Left sample $i: got=${captured[2 * i]}, expected=$expected")
+            assertTrue(abs(captured[2 * i + 1] + expected) < 1e-9f, "Right sample $i: got=${captured[2 * i + 1]}, expected=${-expected}")
+        }
+
+        // Also verify direct float streaming seam continuation (unclipped across all frames, and limited across cut).
+        for (amplitude in listOf(8000, 16384)) {
+            val whole = EqualizerAudioProcessor(outputEncoding = C.ENCODING_PCM_FLOAT) { bassCurve.copy(preamp = -1200) }
+                .also { it.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)) }
+            val split = EqualizerAudioProcessor(outputEncoding = C.ENCODING_PCM_FLOAT) { bassCurve.copy(preamp = -1200) }
+                .also { it.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)) }
+            val signal = tone(4000, 2, amplitude = amplitude)
+            whole.flush(StreamMetadata.DEFAULT)
+            whole.queueInput(buffer(signal))
+            val wholeOut = readFloats(whole.output).let { whole.queueEndOfStream(); it + readFloats(whole.output) }
+            split.flush(StreamMetadata.DEFAULT)
+            split.queueInput(buffer(signal.take(2100 * 2)))
+            val firstPart = readFloats(split.output).let { split.queueEndOfStream(); it + readFloats(split.output) }
+            split.flush(StreamMetadata.DEFAULT)
+            split.queueInput(buffer(signal.drop(2100 * 2)))
+            val secondPart = readFloats(split.output).let { split.queueEndOfStream(); it + readFloats(split.output) }
+            val combined = firstPart + secondPart
+            if (amplitude == 8000) {
+                assertEquals(wholeOut, combined)
+            } else {
+                // At amplitude 16384 (+8 dB 60 Hz exceeds -0.5 dBFS BEFORE the -12 dB output level), only the drained
+                // 5 ms lookahead differs because stream 1 ended before stream 2 arrived; stream 2 continues bit-exactly.
+                assertEquals(wholeOut.take((2100 - lookahead) * 2), combined.take((2100 - lookahead) * 2))
+                assertEquals(wholeOut.drop(2100 * 2), combined.drop(2100 * 2))
+            }
+        }
     }
 }

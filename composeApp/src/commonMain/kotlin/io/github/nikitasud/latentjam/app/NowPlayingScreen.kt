@@ -103,6 +103,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
@@ -181,6 +182,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.sleep_timer_off
 import io.github.nikitasud.latentjam.app.generated.resources.track_unknown_artist
 import io.github.nikitasud.latentjam.app.generated.resources.track_untitled
 import io.github.nikitasud.latentjam.playback.NowPlaying
+import io.github.nikitasud.latentjam.playback.EqualizerController
+import io.github.nikitasud.latentjam.playback.EqualizerState
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.playback.PREVIOUS_RESTART_THRESHOLD_MS
 import io.github.nikitasud.latentjam.playback.RepeatMode
@@ -340,6 +343,7 @@ fun NowPlayingScreen(
     surface: PlayerSurface = PlayerSurface.APP,
     /** Shown as a small LatentJam button at the top end; the lock screen's way into the app. */
     onBrand: (() -> Unit)? = null,
+    equalizer: EqualizerController? = AppGraph.equalizerOrNull,
     onClose: () -> Unit,
 ) {
     // Position is intentionally projected out. It changes twice per second, while artwork, queue,
@@ -508,8 +512,16 @@ fun NowPlayingScreen(
                                 )
                             }
                             // Where the sound is going, before the first note says so.
-                            val outputRoute = rememberAudioOutputRoute()
+                            val systemRoute = rememberAudioOutputRoute()
                             val outputChooser = rememberAudioOutputChooser()
+                            val equalizerState = if (equalizer != null) {
+                                equalizer.state.collectAsState().value
+                            } else {
+                                EqualizerState()
+                            }
+                            // The device the level belongs to names the label too, so name and level never come from
+                            // two different detections (Android before 13, an iOS app back from suspension).
+                            val outputRoute = reconcileOutputRoute(systemRoute, equalizerState)
                             // The route takes what the actions leave (they are measured first), so a long
                             // device name ellipsizes instead of squeezing the lock player's LatentJam button.
                             Box(modifier = Modifier.weight(1f)) {
@@ -517,6 +529,12 @@ fun NowPlayingScreen(
                                     AudioOutputStatus(
                                         route = outputRoute,
                                         onOpen = outputChooser.takeIf { surface.allows(PlayerEntry.OUTPUT_CHOOSER) },
+                                        // Not applied where the app's own audio graph is bypassed (iOS Music library items):
+                                        // then the bar says so instead of showing a level the track does not get.
+                                        preampMillibels = equalizerState.preampMillibels
+                                            .takeIf { equalizerState.available && equalizerState.preampSupported } ?: 0,
+                                        levelNotApplied = equalizerState.preampSupported && !equalizerState.available &&
+                                            equalizerState.preampMillibels < 0,
                                     )
                                 }
                             }

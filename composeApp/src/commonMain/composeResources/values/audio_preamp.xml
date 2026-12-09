@@ -1,0 +1,12 @@
+<resources>
+    <string name="equalizer_preamp">Output level</string>
+    <string name="equalizer_preamp_subtitle">Lowers what LatentJam plays, even with the equalizer off, for sensitive IEMs. Saved for each output: each jack, USB DAC or Bluetooth device, not each pair of headphones on it. A USB DAC or wired headphones without a level of their own start at the lowest level saved for any of them; Bluetooth and other outputs start at 0 dB.</string>
+    <string name="equalizer_preamp_route">Output: %1$s</string>
+    <string name="equalizer_preamp_quieter">Lower output level by 0.5 dB</string>
+    <string name="equalizer_preamp_louder">Raise output level by 0.5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
+    <string name="output_usb_audio">USB audio</string>
+    <string name="equalizer_preamp_not_applied">Music library songs that only the system can play, such as protected ones, play without this level.</string>
+    <string name="equalizer_preamp_off_short">level not applied</string>
+    <string name="equalizer_not_applied_library">The equalizer does not apply to this Music library song: the system plays it. It works again for other songs.</string>
+</resources>

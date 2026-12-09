@@ -5,35 +5,57 @@
 package io.github.nikitasud.latentjam.playback
 
 import android.content.Context
+import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.audio.BaseAudioProcessor
-import androidx.media3.common.audio.AudioProcessor.StreamMetadata
-import android.os.Handler
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.AudioOffloadSupport
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.pow
 
-/** Always stays in the PCM chain, so toggling EQ mid-track never needs a seek or player rebuild. */
+/**
+ * Always stays in the PCM chain, so toggling EQ or changing the output level mid-track never needs
+ * a seek or player rebuild. Its input is PCM16 (Media3 reduces 24-bit sources to 16 bits before the
+ * chain). Production writes 32-bit float ([C.ENCODING_PCM_FLOAT]) to the AudioTrack, so a deep
+ * attenuation (−24 dB for sensitive IEMs) keeps the 16-bit source's quiet detail instead of
+ * requantizing it; [C.ENCODING_PCM_16BIT] output remains, with TPDF dither.
+ */
 internal class EqualizerAudioProcessor(
     private val meter: EqualizerMeter? = null,
     /** Set by the sink when the renderer repositions; the next stream then starts with a fade. */
     private val restart: AtomicBoolean = AtomicBoolean(false),
+    private val outputEncoding: Int = C.ENCODING_PCM_16BIT,
+    /** Read at each configuration: false turns a float [outputEncoding] into 16-bit (see [AndroidFloatOutput]). */
+    private val floatAllowed: () -> Boolean = { true },
+    /** Told the encoding this stage writes from each flush on. */
+    private val onOutputEncoding: (Int) -> Unit = {},
+    /**
+     * Whether a louder level set but not yet rendered is the listener's own raise on the output in use (it then rises
+     * over its second in the next core, as when playing) rather than a louder output chosen while stopped (which
+     * starts at its own level at once).
+     */
+    private val carryPendingRaise: () -> Boolean = { true },
+    /** Takes the start level of a raise made while stopped (no core alive yet), or null. */
+    private val takeStoppedRaiseLevel: () -> Double? = { null },
+    /** Increments on each output route switch so a level saved across reset never bleeds onto another route. */
+    private val routeEpoch: () -> Long = { 0L },
     private val readSettings: () -> SoftwareEqualizerSettings,
 ) : BaseAudioProcessor() {
     private var equalizer: NativeEqualizer? = null
@@ -49,31 +71,88 @@ internal class EqualizerAudioProcessor(
      * reaches onFlush twice; the fade waits for the first PCM instead of riding on a single flush.
      */
     private var fadePending = false
+    /** The level the last core had reached when the stage was reset, and the route epoch it belonged to. */
+    private var reachedBeforeReset: Double? = null
+    private var reachedEpoch: Long = 0L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount <= 0 ||
-            inputAudioFormat.channelCount > 32 || inputAudioFormat.sampleRate <= 0 || inputAudioFormat.sampleRate > 768000) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
-        return inputAudioFormat
+        if ((outputEncoding != C.ENCODING_PCM_16BIT && outputEncoding != C.ENCODING_PCM_FLOAT) ||
+            inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount <= 0 ||
+            inputAudioFormat.channelCount > 32 || inputAudioFormat.sampleRate <= 0 || inputAudioFormat.sampleRate > 768000
+        ) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        val encoding = if (outputEncoding == C.ENCODING_PCM_FLOAT && !floatAllowed()) C.ENCODING_PCM_16BIT else outputEncoding
+        // Also here, not only at flush: a sink's first AudioTrack is built from this configuration before any flush,
+        // and a refused float track then must be known as float's.
+        onOutputEncoding(encoding)
+        return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, encoding)
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
+        // Whatever this stage had put out and the output had not taken is dropped by a flush.
+        meter?.onStageFlushed()
         if (restart.getAndSet(false)) fadePending = true
+        onOutputEncoding(outputAudioFormat.encoding)
         if (ended && !fadePending && equalizer != null && equalizerFormat == inputAudioFormat) return
+        // A rise under way, or the listener's own raise made while paused/stopped, carries on into the new core:
+        // a steady attenuated output never drags a louder new route through a one-second fade.
+        val settings = readSettings()
+        val resetLevel = reachedBeforeReset.takeIf { reachedEpoch == routeEpoch() }
+        reachedBeforeReset = null
+        val fromCore = equalizer?.carriedLevel(settings)
+        val stoppedRaise = takeStoppedRaiseLevel()
+        val reached = fromCore ?: resetLevel ?: stoppedRaise
         equalizer?.close()
-        equalizer = NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, readSettings())
+        equalizer = (reached?.let { NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings, it) }
+            ?: NativeEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, settings))
             .also { if (fadePending) it.fadeIn() }
         equalizerFormat = inputAudioFormat
         ended = false
     }
 
-    override fun onReset() { equalizer?.close(); equalizer = null; fadePending = false; ended = false }
+    override fun onReset() {
+        // An error restart or a stop then prepare: keep a rise under way across a second onReset() while equalizer is null.
+        equalizer?.let {
+            val carried = it.carriedLevel(readSettings())
+            reachedBeforeReset = carried
+            reachedEpoch = routeEpoch()
+            if (carried != null) takeStoppedRaiseLevel()
+        }
+        equalizer?.close(); equalizer = null; fadePending = false; ended = false
+        meter?.forgetProcessed()
+        meter?.onStageFlushed()
+    }
+
+    /**
+     * The level a new core starts from: a rise under way, or (paused, this core never received the new settings) a
+     * louder [next] level than the one reached, when [carryPendingRaise] says the listener raised it on this output.
+     */
+    private fun NativeEqualizer.carriedLevel(next: SoftwareEqualizerSettings): Double? {
+        risingLevel?.let { return it }
+        val reachedLevel = level
+        val target = if (next.preamp == 0) 1.0 else 10.0.pow(next.sanitized().preamp / 2000.0)
+        return reachedLevel.takeIf { target > it * 1.0000001 && carryPendingRaise() }
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val dsp = checkNotNull(equalizer)
-        dsp.update(readSettings())
-        val output = replaceOutputBuffer(inputBuffer.remaining())
-        dsp.processPcm16(inputBuffer, output)
+        val frames = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
+        // Before the level is read: a level lowered after this is one the block may not have, and whoever lowered
+        // it then finds the block counted among the audio rendered before.
+        meter?.onStageBlock(framesToUs(dsp.pendingFrames + frames))
+        val settings = readSettings()
+        val stoppedRaise = takeStoppedRaiseLevel()
+        if (stoppedRaise != null) dsp.seedPendingRaise(stoppedRaise, settings) else dsp.update(settings)
+        // What the block will carry, said before it is rendered: a level lowered while it renders must still find
+        // it. Two blocks' worth, for the one that may start before that lower level is published.
+        meter?.expectProcessed(EqualizerMeter.millibelsAtLeast(dsp.levelAhead(2 * frames)))
+        val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        val output = replaceOutputBuffer(if (isFloat) inputBuffer.remaining() * 2 else inputBuffer.remaining())
+        val rendered = if (isFloat) dsp.processPcm16ToFloat(inputBuffer, output) else dsp.processPcm16(inputBuffer, output)
+        meter?.onStageOutput(framesToUs(rendered))
+        recordProcessed(dsp)
         fadePending = false
         ended = false
         output.flip()
@@ -85,26 +164,42 @@ internal class EqualizerAudioProcessor(
         val pending = dsp.pendingFrames
         ended = true
         if (pending == 0) return
+        val isFloat = outputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        val sampleBytes = if (isFloat) 4 else 2
         val previous = output
         val prefix = ByteArray(previous.remaining()).also { previous.get(it) }
-        val output = replaceOutputBuffer(prefix.size + pending * inputAudioFormat.channelCount * 2)
+        val output = replaceOutputBuffer(prefix.size + pending * inputAudioFormat.channelCount * sampleBytes)
         output.put(prefix)
-        dsp.drainPcm16(output)
+        val drained = if (isFloat) dsp.drainFloat(output) else dsp.drainPcm16(output)
+        meter?.onStageOutput(framesToUs(drained))
+        recordProcessed(dsp)
         output.flip()
         meter?.report(inputAudioFormat.sampleRate, dsp.takeMeterGain())
     }
 
+    /**
+     * Tells the meter the level the frames just rendered really carried: the core's own loudest gain over them. Not
+     * the level in the settings, which a rise only reaches after its second: a guard for a level raised by mistake
+     * and taken straight back is measured from the little the rise had reached, not from where it was heading.
+     */
+    private fun recordProcessed(dsp: NativeEqualizer) {
+        val meter = meter ?: return
+        val peak = dsp.takePeakLevel()
+        if (peak > 0.0) meter.recordProcessed(EqualizerMeter.millibelsAtLeast(peak))
+    }
+
+    /** The time [frames] take at the stream's rate, which is the output's: nothing after this stage changes it. */
+    private fun framesToUs(frames: Int): Long = frames * 1_000_000L / inputAudioFormat.sampleRate
 }
 
 /**
  * Compressed passthrough/offload would skip ALL PCM processors. Decode locally for every route,
  * even when EQ is currently off, so speaker, Bluetooth and USB respond to live edits equally.
- * DefaultAudioSink converts high-resolution/float PCM to PCM16 before our custom processors.
  *
- * In front of the sink, [SeamResamplingAudioSink] keeps one rate across a seam. The chain is
- * [CrossfadeAudioProcessor] (loudness, transitions, overlaps) then the equalizer, so an overlap is
- * equalised and limited as one signal. The audio renderer names the track each
- * stream belongs to through the sink's [PcmStreams].
+ * In front of the sink, [SeamResamplingAudioSink] keeps one rate across a seam. Inside the sink,
+ * [CrossfadeAudioProcessor] (loudness, transitions, overlaps) and Media3's speed/silence stages run
+ * on PCM16, followed by [EqualizerAudioProcessor] writing 32-bit float ([C.ENCODING_PCM_FLOAT])
+ * to the AudioTrack, so the output level and EQ add no requantization of their own.
  */
 internal open class EqualizerRenderersFactory(
     context: Context,
@@ -122,16 +217,38 @@ internal open class EqualizerRenderersFactory(
             *buildAudioProcessors(context, restart),
         )
         val sink = DefaultAudioSink.Builder(context)
+            // Keep false on DefaultAudioSink itself: Media3 1.10 skips audioProcessorChain when its
+            // built-in high-res float branch activates; instead EqualizerAudioProcessor at the tail
+            // of CrossfadeProcessorChain emits ENCODING_PCM_FLOAT into DefaultAudioSink's AudioTrack.
             .setEnableFloatOutput(false)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessorChain(chain)
             .build()
-        return PcmOnlyAudioSink(SeamResamplingAudioSink(sink, crossfade, streams), restart, streams, crossfade)
+        val controller = AndroidEqualizerController.get(context)
+        return PcmOnlyAudioSink(
+            SeamResamplingAudioSink(sink, crossfade, streams), restart, streams, crossfade,
+            meter = controller.meter,
+            currentRouteKey = { controller.routeKey },
+            onSinkActivity = controller::refreshOutputRouteFromAudioThread,
+            onSinkWrite = { controller.recheckWhilePlaying() },
+        )
     }
 
     protected open fun buildAudioProcessors(context: Context, restart: AtomicBoolean): Array<AudioProcessor> {
+        AndroidFloatOutput.load(context)
         val controller = AndroidEqualizerController.get(context)
-        return arrayOf(EqualizerAudioProcessor(controller.meter, restart) { controller.settings })
+        return arrayOf(
+            EqualizerAudioProcessor(
+                meter = controller.meter,
+                restart = restart,
+                outputEncoding = C.ENCODING_PCM_FLOAT,
+                floatAllowed = { AndroidFloatOutput.isAllowed(controller.routeKey) },
+                onOutputEncoding = { AndroidFloatOutput.floatInUse = it == C.ENCODING_PCM_FLOAT },
+                carryPendingRaise = controller::raisedOnCurrentRoute,
+                takeStoppedRaiseLevel = controller::takePendingRaiseLevel,
+                routeEpoch = { controller.routeEpoch },
+            ) { controller.rendered },
+        )
     }
 
     override fun buildAudioRenderers(
@@ -271,19 +388,6 @@ internal class StreamTaggingAudioRenderer(
 
 /**
  * Tells when output from the audio decoder belongs to the next track before Media3 says so.
- *
- * Media3 moves its output stream once a decoded buffer reaches the last time queued from the stream
- * before. A decoder that does not reach it — an Opus file whose decoded audio runs on past what
- * its pages say (0.99 s on the phone, 2026-10-28) — moves it only partway into the next track, so
- * the sink and [CrossfadeAudioProcessor] took the next track's first second for the old one's.
- * The crossfade join landed that second late: the opening already heard played over again from
- * the start, and the sink logged an unexpected discontinuity.
- *
- * A decoder created while a newer stream is being read — the next track needs another codec, as
- * Opus into MP3 does — was created for that stream, and the old one's output was all drained
- * before it. Its first output buffer therefore starts the newer stream. The renderer marks the
- * change then, as Media3 would. Media3's own later mark still re-syncs the sink (a drain and flush of its
- * processors, as before this fix), but finds the position already right: no jump and no error.
  */
 internal class CodecStreamSwitch {
     private var codecStream: PcmStream? = null
@@ -308,15 +412,19 @@ internal class CodecStreamSwitch {
  * [DefaultAudioSink.DefaultAudioProcessorChain] plus the opening an overlap already played: the sink
  * checkpoints its position at every join and maps later playout through [getMediaDuration], so the
  * dropped frames count as heard and the next track's position reads where its sound is.
+ *
+ * [tailProcessors] sit AFTER Media3's PCM16-only silence/sonic stages so [EqualizerAudioProcessor]
+ * can emit [C.ENCODING_PCM_FLOAT] directly to the output track without upsetting Sonic or SilenceSkipping.
  */
 internal class CrossfadeProcessorChain(
     private val crossfade: CrossfadeAudioProcessor,
-    vararg processors: AudioProcessor,
+    vararg tailProcessors: AudioProcessor,
 ) : AudioProcessorChain {
-    private val inner = DefaultAudioSink.DefaultAudioProcessorChain(crossfade, *processors)
+    private val inner = DefaultAudioSink.DefaultAudioProcessorChain(crossfade)
+    private val allProcessors: Array<AudioProcessor> = inner.audioProcessors + tailProcessors
     private var skippedUs = 0L
 
-    override fun getAudioProcessors(): Array<AudioProcessor> = inner.audioProcessors
+    override fun getAudioProcessors(): Array<AudioProcessor> = allProcessors
     override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters =
         inner.applyPlaybackParameters(playbackParameters)
 
@@ -341,13 +449,60 @@ internal class PcmOnlyAudioSink(
     private val restart: AtomicBoolean = AtomicBoolean(false),
     internal val streams: PcmStreams? = null,
     private val crossfade: CrossfadeSettings = AndroidCrossfade.settings,
+    /** Told the AudioTrack's buffer size and each time it is emptied: what a volume guard for buffered audio goes by. */
+    private val meter: EqualizerMeter? = null,
+    private val currentRouteKey: () -> String? = { null },
+    private val onSinkActivity: () -> Unit = {},
+    /**
+     * For every buffer the output is offered. Cheap: it only asks for a look at the route now and then. Paused too,
+     * when Media3 still offers the waiting buffer about once a second: an output that changed without notice during
+     * a pause is then known, and the audio already buffered for the old one guarded, before Play. The look [play]
+     * takes itself comes too late for that guard: the track starts in the same call.
+     */
+    private val onSinkWrite: () -> Unit = {},
 ) : ForwardingAudioSink(sink) {
     private var outputStreamOffsetUs = 0L
+
+    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        onSinkActivity()
+        try {
+            super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        } catch (failure: AudioSink.ConfigurationException) {
+            val route = currentRouteKey()
+            if (streams == null || !AndroidFloatOutput.floatInUse || !AndroidFloatOutput.onConfigureFailed(route)) {
+                if (streams != null && !AndroidFloatOutput.floatInUse) AndroidFloatOutput.onSixteenBitFailed()
+                throw failure
+            }
+            retryConfigureSixteenBit(inputFormat, specifiedBufferSize, outputChannels)
+        } catch (failure: IllegalStateException) {
+            // AudioTrackAudioOutputProvider.getAudioTrackMinBufferSize throws IllegalStateException on ERROR_BAD_VALUE (-2).
+            val route = currentRouteKey()
+            if (streams == null || !AndroidFloatOutput.floatInUse || !AndroidFloatOutput.onConfigureFailed(route)) {
+                throw failure
+            }
+            retryConfigureSixteenBit(inputFormat, specifiedBufferSize, outputChannels)
+        }
+    }
+
+    private fun retryConfigureSixteenBit(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        try {
+            super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        } catch (failure: Exception) {
+            AndroidFloatOutput.onSixteenBitFailed()
+            throw failure
+        }
+    }
+
+    override fun play() {
+        onSinkActivity()
+        super.play()
+    }
 
     override fun flush() {
         restart.set(true)
         streams?.let { it.repositions++ }
         super.flush()
+        meter?.onOutputFlushed()
     }
 
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
@@ -358,14 +513,24 @@ internal class PcmOnlyAudioSink(
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         streams?.bufferMediaUs = (presentationTimeUs - outputStreamOffsetUs).coerceAtLeast(0L)
         streams?.let { it.repositionsAtData = it.repositions }
+        onSinkWrite()
         return try {
-            super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { accepted ->
+                meter?.outputBufferUs = audioTrackBufferSizeUs
+                // Accepted means a track plays: false also covers a track still failing to start (for up to 200 ms).
+                if (accepted && streams != null) AndroidFloatOutput.onTrackWorking(currentRouteKey())
+            }
         } catch (failure: AudioSink.WriteException) {
             // Media3 may recover from this by itself, restarting the track it reads at 0:00: see CrossfadeSettings.interruptedJoin.
             if (streams != null) crossfade.onSinkError()
             throw failure
         } catch (failure: AudioSink.InitializationException) {
             if (streams != null) crossfade.onSinkError()
+            // A float track that would not start: 16-bit from now on; the service restarts in place.
+            if (streams != null) {
+                val route = currentRouteKey()
+                if (AndroidFloatOutput.floatInUse) AndroidFloatOutput.onTrackFailed(route) else AndroidFloatOutput.onSixteenBitFailed()
+            }
             throw failure
         }
     }

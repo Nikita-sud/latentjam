@@ -26,11 +26,17 @@ struct LJRenderState {
     LJRenderState _render;
     std::mutex _control;
     std::array<int32_t, 10> _levels;
-    int _enabled, _bass;
+    int _enabled, _bass, _preamp;
+    bool _hasSettings;
+    /* The level the last core had reached (or was raised from while stopped) when its resources went: a load or a cue
+     * builds a new core, and a rise carries on in it instead of jumping to the target. 0 before any core. */
+    double _lastLevel;
 }
-- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass;
+- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp;
 - (void)setOutputGain:(float)gain;
 - (void)resetDSP;
+- (void)settlePreamp;
+- (void)snapPreamp;
 - (void)restartDSP;
 - (int)sampleRate;
 - (float)takeMeterGain;
@@ -86,13 +92,22 @@ struct LJRenderState {
     _render.input = _inputBuffer.mutableAudioBufferList;
     _render.channels = input.channelCount; _render.capacity = self.maximumFramesToRender;
     for (uint32_t c = 0; c < _render.channels; ++c) _render.storage[c] = _render.input->mBuffers[c].mData;
-    lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass);
+    lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass, _preamp);
+    if (_lastLevel > 0) {
+        lj_eq_start_level(_render.core, _lastLevel);
+        _lastLevel = 0;
+    }
     lj_eq_reset(_render.core);
     if (_render.fadePending.load()) lj_eq_fade_in(_render.core);
     return YES;
 }
 - (void)deallocateRenderResources {
     std::lock_guard<std::mutex> guard(_control);
+    // A rise under way, or a louder level published while stopped (an edit made while paused): the next core rises on.
+    if (_render.core) {
+        const double rising = lj_eq_rising_level(_render.core);
+        _lastLevel = rising > 0 ? rising : lj_eq_pending_raise_level(_render.core);
+    }
     lj_eq_destroy(_render.core); _render.core = nullptr; _render.input = nullptr;
     _inputBuffer = nil;
     [super deallocateRenderResources];
@@ -137,13 +152,29 @@ struct LJRenderState {
         return noErr;
     };
 }
-- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass {
+- (void)setEnabled:(int)enabled levels:(const int32_t *)levels bass:(int)bass preamp:(int)preamp {
     std::lock_guard<std::mutex> guard(_control);
-    _enabled = enabled; _bass = bass; std::memcpy(_levels.data(), levels, sizeof(int32_t) * 10);
-    if (_render.core) lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass);
+    if (!_render.core && _hasSettings && preamp > _preamp && _lastLevel <= 0) {
+        const int clamped = std::clamp(_preamp, -3000, 0);
+        _lastLevel = clamped == 0 ? 1.0 : std::pow(10.0, clamped / 2000.0);
+    }
+    if (_hasSettings && preamp < _preamp && _lastLevel > 0) {
+        const int clampedNew = std::clamp(preamp, -3000, 0);
+        const double newGain = clampedNew == 0 ? 1.0 : std::pow(10.0, clampedNew / 2000.0);
+        if (newGain <= _lastLevel * 1.0000001) _lastLevel = 0;
+    }
+    _enabled = enabled; _bass = bass; _preamp = preamp; _hasSettings = true;
+    std::memcpy(_levels.data(), levels, sizeof(int32_t) * 10);
+    if (_render.core) lj_eq_set_settings(_render.core, _enabled, _levels.data(), _bass, _preamp);
 }
 - (void)setOutputGain:(float)gain { _render.outputGain.store(gain, std::memory_order_relaxed); }
 - (void)resetDSP { std::lock_guard<std::mutex> guard(_control); _render.fadePending.store(false); if (_render.core) lj_eq_reset(_render.core); }
+- (void)settlePreamp { std::lock_guard<std::mutex> guard(_control); if (_render.core) lj_eq_settle_preamp(_render.core); }
+- (void)snapPreamp {
+    std::lock_guard<std::mutex> guard(_control);
+    _lastLevel = 0;
+    if (_render.core) lj_eq_snap_preamp(_render.core);
+}
 // The engine is stopped here, and stop() may have released the render resources: the fade then
 // waits for the next allocation instead of vanishing with the old core.
 - (void)restartDSP {
@@ -161,8 +192,8 @@ AVAudioUnit *lj_eq_ios_create(void) {
     dispatch_once(&once, ^{ [AUAudioUnit registerSubclass:LJEqualizerAudioUnit.class asComponentDescription:description name:@"LatentJam: Equalizer" version:1]; });
     return [[AVAudioUnitEffect alloc] initWithAudioComponentDescription:description];
 }
-void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass) {
-    [(LJEqualizerAudioUnit *)unit.AUAudioUnit setEnabled:enabled levels:levels bass:bass];
+void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass, int preamp) {
+    [(LJEqualizerAudioUnit *)unit.AUAudioUnit setEnabled:enabled levels:levels bass:bass preamp:preamp];
 }
 void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain) {
     // Anything but a sane positive gain is no gain: a wrong value here would be heard on every sample.
@@ -170,6 +201,8 @@ void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain) {
     [(LJEqualizerAudioUnit *)unit.AUAudioUnit setOutputGain:sane ? gain : 1.f];
 }
 void lj_eq_ios_reset(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit resetDSP]; }
+void lj_eq_ios_settle_preamp(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit settlePreamp]; }
+void lj_eq_ios_snap_preamp(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit snapPreamp]; }
 void lj_eq_ios_restart(AVAudioUnit *unit) { [(LJEqualizerAudioUnit *)unit.AUAudioUnit restartDSP]; }
 int lj_eq_ios_sample_rate(AVAudioUnit *unit) { return [(LJEqualizerAudioUnit *)unit.AUAudioUnit sampleRate]; }
 float lj_eq_ios_take_meter_gain(AVAudioUnit *unit) { return [(LJEqualizerAudioUnit *)unit.AUAudioUnit takeMeterGain]; }

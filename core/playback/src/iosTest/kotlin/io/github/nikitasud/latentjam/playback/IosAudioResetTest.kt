@@ -184,11 +184,64 @@ class IosAudioResetTest {
 
     private fun withSavedTonePreferences(block: (NSUserDefaults) -> Unit) {
         val preferences = NSUserDefaults.standardUserDefaults
-        val keys = List(10) { "ios_equalizer_band_$it" } + listOf("ios_equalizer_enabled", "ios_equalizer_preset", "ios_equalizer_software_bass", "ios_equalizer_software_version")
+        val keys = List(10) { "ios_equalizer_band_$it" } + listOf(
+            "ios_equalizer_enabled",
+            "ios_equalizer_preset",
+            "ios_equalizer_software_bass",
+            "ios_equalizer_software_version",
+            "ios_equalizer_preamp_routes",
+        )
         val saved = keys.associateWith { preferences.objectForKey(it) }
         try { block(preferences) } finally {
             saved.forEach { (key, value) -> if (value == null) preferences.removeObjectForKey(key) else preferences.setObject(value, key) }
         }
+    }
+
+    @Test fun preampFollowsOutputRouteAndSurvivesCurveReset() = withSavedTonePreferences { preferences ->
+        preferences.removeObjectForKey("ios_equalizer_preamp_routes")
+        val engine = IosAudioEngine()
+        try {
+            val usb = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "ddHiFi CX31993")
+            val otherDac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Another DAC")
+            val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+            var route = usb
+            engine.routeSource = { route }
+            engine.refreshOutputRoute()
+            runBlocking {
+                engine.setPreamp(-1800)
+                engine.applyPreset(1)
+                assertEquals(-1800, engine.state.value.preampMillibels)
+                engine.reset()
+                assertEquals(-1800, engine.state.value.preampMillibels)
+            }
+            route = speaker
+            engine.refreshOutputRoute()
+            assertEquals(0, engine.state.value.preampMillibels)
+            route = IosAudioEngine.DetectedRoute(null, null)
+            engine.refreshOutputRoute()
+            assertEquals(EqualizerOutputKind.SPEAKER, engine.state.value.outputRouteKind, "no output is no device: kept")
+            route = usb
+            engine.refreshOutputRoute()
+            assertEquals(-1800, engine.state.value.preampMillibels)
+            route = otherDac
+            engine.refreshOutputRoute()
+            assertEquals(-1800, engine.state.value.preampMillibels, "a new dongle starts as quiet as the last")
+            // Changed while suspended: an edit made against the stale output's level is dropped, never written to
+            // the output in use (the speaker's 0 dB edit must not land on a −18 dB DAC), and the real level shows.
+            route = speaker
+            engine.refreshOutputRoute()
+            route = usb
+            runBlocking { engine.setPreamp(-50) }
+            assertEquals(EqualizerOutputKind.USB, engine.state.value.outputRouteKind)
+            assertEquals(-1800, engine.state.value.preampMillibels)
+            runBlocking { engine.setPreamp(-1850) }
+            assertEquals(-1850, engine.state.value.preampMillibels, "an edit against the shown output applies")
+            // A drag still under way when the output changed names the old output: dropped, never written here.
+            runBlocking { engine.setPreamp(0, routeKey = "speaker") }
+            assertEquals(-1850, engine.state.value.preampMillibels)
+            runBlocking { engine.setPreamp(-1900, routeKey = engine.state.value.outputRouteKey) }
+            assertEquals(-1900, engine.state.value.preampMillibels)
+        } finally { engine.stop() }
     }
 
     @Test fun bassAndPresetsUseTheSameIndependentSettingsAsAndroid() = withSavedTonePreferences {

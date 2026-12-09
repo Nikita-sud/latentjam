@@ -93,15 +93,17 @@ internal class CrossfadeCoordinator(
      * overlap had played it to ([CrossfadeSettings.interruptedJoin]), rising as after a Next there. Only after a sink
      * error, only that track, playing, soon after: a seek of the listener's own is never moved.
      */
-    private fun resumeInterruptedJoin() {
+    internal fun resumeInterruptedJoin(allowPaused: Boolean = false) {
         val join = settings.interruptedJoin ?: return
         if (System.nanoTime() - join.atNanos > INTERRUPTED_JOIN_TTL_NS) {
             settings.interruptedJoin = null
+            settings.interruptedMix = null
             return
         }
         val current = player.currentMediaItem ?: return
-        if (current.mediaId != join.mediaId || !player.playWhenReady) return
+        if (current.mediaId != join.mediaId || (!allowPaused && !player.playWhenReady)) return
         settings.interruptedJoin = null
+        settings.interruptedMix = null
         val heardMs = join.positionUs / 1000L
         if (player.currentPosition >= heardMs - RESUME_SLACK_MS) {
             // Recovered where it was: its heard opening has nothing left to guard.

@@ -279,6 +279,8 @@ internal class AndroidPlaybackController(
 
         override fun onPlayerError(error: PlaybackException) {
             val player = controller ?: return
+            // The service restarts this track itself in 16-bit (AndroidFloatOutput): nothing to skip.
+            if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && AndroidFloatOutput.isRestarted(error.timestampMs)) return
             val failedId = player.currentMediaItem?.mediaId ?: return
             val reportedIndex = player.currentMediaItemIndex
             // A fatal source failure can leave Media3's index unset even though it still exposes the

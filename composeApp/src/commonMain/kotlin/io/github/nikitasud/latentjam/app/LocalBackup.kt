@@ -99,6 +99,14 @@ internal data class LocalBackupSettings(
      * the marks as they are; an empty set says none was marked.
      */
     val albumFolders: Set<String>? = null,
+    /**
+     * The output levels set by hand, per output, as the player gives them
+     * ([io.github.nikitasud.latentjam.playback.EqualizerController.exportOutputLevels]): one more key of the "K"
+     * record's list, as [albumFolders] is, which older versions ignore. Null when the file does not say or none
+     * was set. A restore, merging or replacing, only ever lowers a level with them: a file made on another phone,
+     * or before a DAC was turned down, must not make an output louder than it is set here.
+     */
+    val outputLevels: String? = null,
 )
 
 /**
@@ -363,7 +371,8 @@ internal object LocalBackupCodec {
                         (
                             encodeAppearance(appearance) +
                                 encodeBackupSwitches(smartEnabled, learnFromHabits, adaptiveCrossfade) +
-                                encodeAlbumFolders(albumFolders)
+                                encodeAlbumFolders(albumFolders) +
+                                encodeOutputLevels(outputLevels)
                             ).encodeField(),
                         pageHeaderStyle.persistedValue,
                     )
@@ -459,6 +468,7 @@ internal object LocalBackupCodec {
         var learnFromHabits: Boolean? = null
         var adaptiveCrossfade: Boolean? = null
         var albumFolders: Set<String>? = null
+        var outputLevels: String? = null
         val tracks = mutableListOf<LocalBackupTrackReference>()
         val playlists = mutableListOf<LocalBackupPlaylist>()
         val history = mutableListOf<LocalBackupListenEvent>()
@@ -574,6 +584,7 @@ internal object LocalBackupCodec {
                     learnFromHabits = encodedAppearance.backupSwitch(HABITS_SWITCH_KEY)
                     adaptiveCrossfade = encodedAppearance.backupSwitch(ADAPTIVE_CROSSFADE_SWITCH_KEY)
                     albumFolders = encodedAppearance.backupValue(ALBUM_FOLDERS_KEY)?.let(AlbumFolders::decode)
+                    outputLevels = encodedAppearance.backupValue(OUTPUT_LEVELS_KEY)?.takeIf(::isOutputLevels)
                     // Tolerant like the appearance: a header style from a later build falls back to
                     // the default instead of refusing the whole restore.
                     val style = pageHeaderStyleFromPersisted(record.nextField())
@@ -707,6 +718,7 @@ internal object LocalBackupCodec {
                     learnFromHabits = learnFromHabits,
                     adaptiveCrossfade = adaptiveCrossfade,
                     albumFolders = albumFolders,
+                    outputLevels = outputLevels,
                 ),
             tracks = tracks,
             playlists = playlists,
@@ -1088,6 +1100,21 @@ internal object LocalBackupCodec {
     private fun encodeAlbumFolders(folders: Set<String>?): String =
         if (folders == null) "" else ";$ALBUM_FOLDERS_KEY=" + AlbumFolders.encode(folders)
 
+    private const val OUTPUT_LEVELS_KEY = "output_levels"
+    private const val OUTPUT_LEVELS_CHARS = "0123456789abcdef:,-"
+    private const val MAX_OUTPUT_LEVELS_CHARS = 64 * 1024
+
+    /**
+     * The hand-set output levels as one more `;key=value` pair of the "K" record's list. The player's line is hex
+     * digits, colons, commas and minus signs; anything else, or a line beyond any real table's length, is left out
+     * instead of being trusted not to end the pair, the list or the field.
+     */
+    private fun encodeOutputLevels(levels: String?): String =
+        if (levels != null && isOutputLevels(levels)) ";$OUTPUT_LEVELS_KEY=$levels" else ""
+
+    private fun isOutputLevels(text: String): Boolean =
+        text.isNotEmpty() && text.length <= MAX_OUTPUT_LEVELS_CHARS && text.all { it in OUTPUT_LEVELS_CHARS }
+
     /** The text after [key] in a "K" record's key list; null when the key is absent. */
     private fun String.backupValue(key: String): String? = split(';').firstNotNullOfOrNull { pair ->
         pair.takeIf { it.startsWith("$key=") }?.substring(key.length + 1)
@@ -1111,6 +1138,10 @@ internal class LocalBackupService(
      * tells the player ([AppGraph.setSmartEnabled]); the default only stores it.
      */
     private val applySmartEnabled: suspend (Boolean) -> Unit = { settings.setSmartEnabled(it) },
+    /** The output levels set by hand, as the player keeps them; the default knows none. */
+    private val captureOutputLevels: () -> String? = { null },
+    /** Folds restored output levels into the player's own, which only ever lowers one; the default drops them. */
+    private val restoreOutputLevels: suspend (String) -> Unit = {},
 ) {
     /**
      * Builds the document for the picker. Encoding up to 64 Mi characters, and folding the library
@@ -1188,6 +1219,7 @@ internal class LocalBackupService(
                 learnFromHabits = settings.learnFromHabits.value,
                 adaptiveCrossfade = settings.adaptiveCrossfade.value,
                 albumFolders = settings.albumFolders.value,
+                outputLevels = captureOutputLevels(),
             ),
             tracks = references,
             playlists = storedPlaylists.map { playlist ->
@@ -1421,6 +1453,9 @@ internal class LocalBackupService(
                         if (mode == LocalBackupRestoreMode.MERGE) settings.albumFolders.value + restored else restored,
                     )
                 }
+                // In both modes the lower level wins per output: a restore never makes an output louder. A file
+                // from 0.9.7 or older says nothing of them.
+                snapshot.settings.outputLevels?.let { restoreOutputLevels(it) }
                 snapshot.settings.smartEnabled?.let { applySmartEnabled(it) }
                 settings.setPlaylistSortOrders(settings.playlistSortOrders.value.normalized())
                 completed += LocalBackupSection.SETTINGS

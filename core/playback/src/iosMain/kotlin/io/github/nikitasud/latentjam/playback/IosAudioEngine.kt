@@ -28,6 +28,17 @@ import platform.AVFAudio.AVAudioEngineManualRenderingStatusSuccess
 import platform.AVFAudio.AVAudioPlayerNodeCompletionCallbackType
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataRendered
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.AVAudioSessionPortBluetoothA2DP
+import platform.AVFAudio.AVAudioSessionPortBluetoothHFP
+import platform.AVFAudio.AVAudioSessionPortBluetoothLE
+import platform.AVFAudio.AVAudioSessionPortBuiltInReceiver
+import platform.AVFAudio.AVAudioSessionPortBuiltInSpeaker
+import platform.AVFAudio.AVAudioSessionPortDescription
+import platform.AVFAudio.AVAudioSessionPortHeadphones
+import platform.AVFAudio.AVAudioSessionPortUSBAudio
+import platform.AVFAudio.currentRoute
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
@@ -67,8 +78,41 @@ internal class IosAudioEngine(
     private var playerBus = 0
     private var standbyBus = 1
     private val preferences = NSUserDefaults.standardUserDefaults
+    private val preamps = PreampRouteTable(
+        load = { preferences.stringForKey(KEY_PREAMP_ROUTES) },
+        save = { preferences.setObject(it, KEY_PREAMP_ROUTES) },
+    )
+    /** Where the output route comes from: the audio session, or nothing for an offline engine. Tests replace it. */
+    internal var routeSource: () -> DetectedRoute =
+        if (offlineFormat == null) ::detectCurrentRoute else { -> DetectedRoute(null, null) }
+    init {
+        if (offlineFormat == null) {
+            // Set .playback category passively (without setActive) so pre-play route queries in Settings -> Sound see
+            // the playback output (Speaker / A2DP / USB) instead of SoloAmbient's receiver/default route.
+            runCatching { AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null) }
+        }
+    }
+    private var currentRoute: DetectedRoute = routeSource()
+    private var currentRouteKey: String = EqualizerPreampRoutes.keyFor(currentRoute.kind, currentRoute.name)
     private var settings = restoreSettings()
+    @kotlin.concurrent.Volatile
     private var equalizer = checkNotNull(lj_eq_ios_create()) { "Could not instantiate the shared EQ Audio Unit" }
+
+    /** What the unit was last given (main thread writes), for [applyQuieterRouteNow] off the main thread. */
+    @kotlin.concurrent.Volatile
+    private var applied: SoftwareEqualizerSettings = settings
+
+    /** The level the unit actually plays now, whichever thread set it last. */
+    @kotlin.concurrent.Volatile
+    private var unitLevel: Int = settings.preamp
+
+    /**
+     * A quieter output's level that [applyQuieterRouteNow] gave the unit before the main-queue refresh ran, or
+     * [NO_FLOOR]. Until that refresh, every main-thread publication (a track load, a band edit) is held at or below
+     * it, so it cannot put the old output's louder level back.
+     */
+    @kotlin.concurrent.Volatile
+    private var noticeFloor: Int = NO_FLOOR
 
     private val mutableState = MutableStateFlow(EqualizerState())
     override val state: StateFlow<EqualizerState> = mutableState.asStateFlow()
@@ -829,6 +873,9 @@ internal class IosAudioEngine(
     }
 
     private fun ensureEngineRunning(): Boolean {
+        // Before anything can sound, whether the engine has to start or only the node: an output that changed while
+        // nothing played may not have been told to anyone yet, and a quieter one gets its level before the first frame.
+        applyQuieterRouteNow()
         if (engine.running) return true
         // Before the first frame can sound, not only at the next change of the gain.
         if (silentOutput) engine.mainMixerNode.outputVolume = 0f
@@ -863,7 +910,78 @@ internal class IosAudioEngine(
     }
     override suspend fun applyPreset(presetIndex: Int) { edit { it.withPreset(presetIndex) } }
     override suspend fun setBassBoost(strength: Int) { edit { it.copy(bass = strength, preset = null) } }
-    override suspend fun reset() { edit { SoftwareEqualizerSettings(enabled = it.enabled, preset = 0) } }
+    override suspend fun setPreamp(levelMillibels: Int, routeKey: String?) {
+        withContext(Dispatchers.Main.immediate) {
+            // The route may have changed while the app was suspended. The value was chosen against the level shown
+            // for the old output: never write it to another device (it could be far louder); show the real level.
+            val key = currentRouteKey
+            refreshOutputRoute()
+            if (currentRouteKey != key || (routeKey != null && routeKey != currentRouteKey)) return@withContext
+            val clamped = preamps.set(currentRouteKey, levelMillibels)
+            val updated = settings.copy(preamp = clamped).sanitized()
+            if (updated != settings || mutableState.value.preampMillibels != clamped) {
+                val lowered = clamped < settings.preamp
+                settings = updated
+                applySettings()
+                if (lowered && (!engine.running || !playing)) lj_eq_ios_settle_preamp(equalizer)
+                // The output may have changed again since it was read above: the level just set belongs to the one
+                // shown, and a quieter output now in use keeps its own.
+                applyQuieterRouteNow()
+                publishEqualizerState()
+            }
+        }
+    }
+    override fun refreshRoute() = refreshOutputRoute()
+
+    override fun exportOutputLevels(): String? = preamps.exportHandSet()
+
+    override suspend fun restoreOutputLevels(encoded: String) {
+        withContext(Dispatchers.Main.immediate) {
+            preamps.mergeLowest(encoded)
+            // A restore only ever lowers: the output in use takes a lower level at once, as a drop by hand does.
+            val level = minOf(settings.preamp, preamps.enter(currentRoute.kind, currentRouteKey))
+            if (level < settings.preamp) {
+                settings = settings.copy(preamp = level).sanitized()
+                applySettings()
+                lj_eq_ios_settle_preamp(equalizer)
+                publishEqualizerState()
+            }
+            applyQuieterRouteNow()
+        }
+    }
+    override suspend fun reset() { edit { SoftwareEqualizerSettings(enabled = it.enabled, preset = 0, preamp = it.preamp) } }
+
+    internal fun refreshOutputRoute(detected: DetectedRoute = routeSource()) {
+        // No output (a moment during a route change, or a media-services reset) is not a device: keep the level in use.
+        val nextKey = EqualizerPreampRoutes.switchTo(currentRouteKey, detected.kind, detected.name)
+        if (nextKey == null) {
+            if (detected.kind == null) return
+            // The route is known again: a notice-thread floor for a device met only in passing ends here.
+            if (noticeFloor != NO_FLOOR) {
+                noticeFloor = NO_FLOOR
+                applySettings()
+                applyQuieterRouteNow()
+            }
+            if (detected != currentRoute) { currentRoute = detected; publishEqualizerState() }
+            return
+        }
+        currentRoute = detected
+        currentRouteKey = nextKey
+        val updated = settings.copy(preamp = preamps.enter(detected.kind, nextKey)).sanitized()
+        noticeFloor = NO_FLOOR
+        settings = updated
+        applySettings()
+        // A quieter output takes its level at once, not over a ramp from the old one: the next rendered block, now
+        // or on resume, frames already in the limiter included. Asked on every switch: the core settles only
+        // downward (a louder output ramps up as an edit does), so no bookkeeping race can make it miss a drop.
+        // Stopped or paused, the new device simply has its own level, up or down: nothing is carried into the next
+        // track as if the listener had raised it (only their own raise while paused rises over its second there).
+        if (engine.running) lj_eq_ios_settle_preamp(equalizer) else lj_eq_ios_snap_preamp(equalizer)
+        publishEqualizerState()
+        // A further change may have come in since the route was read (A → B read here, C already playing): its notice
+        // floor was just cleared, so look again; a quieter device now in use gets its level at once.
+        applyQuieterRouteNow()
+    }
 
     private suspend fun edit(change: (SoftwareEqualizerSettings) -> SoftwareEqualizerSettings): Unit =
         withContext(Dispatchers.Main.immediate) {
@@ -876,13 +994,65 @@ internal class IosAudioEngine(
             }
         }
 
+    /**
+     * Any thread, from the route-change notice as the system posts it: when the output now in use has a lower stored
+     * level than the unit applies, the unit takes it at its next rendered block. Touches no main-thread state; the
+     * main-queue [refreshOutputRoute] that follows records the route and publishes the same level.
+     */
+    internal fun applyQuieterRouteNow() {
+        val route = routeSource()
+        val kind = route.kind ?: return
+        val level = preamps.levelFor(kind, EqualizerPreampRoutes.keyFor(kind, route.name))
+        if (level >= unitLevel) return
+        // The floor first: a main-thread publication racing this one then also carries the quieter level.
+        noticeFloor = if (noticeFloor == NO_FLOOR) level else minOf(noticeFloor, level)
+        val current = applied
+        val unit = equalizer
+        unitLevel = level
+        current.levels.toIntArray().usePinned {
+            lj_eq_ios_set_settings(unit, if (current.enabled) 1 else 0, it.addressOf(0), current.bass, level)
+        }
+        lj_eq_ios_settle_preamp(unit)
+    }
+
     private fun applySettings() {
+        applied = settings
+        val floor = noticeFloor
+        val level = if (floor == NO_FLOOR) settings.preamp else minOf(settings.preamp, floor)
+        unitLevel = level
         settings.levels.toIntArray().usePinned {
-            lj_eq_ios_set_settings(equalizer, if (settings.enabled) 1 else 0, it.addressOf(0), settings.bass)
+            lj_eq_ios_set_settings(
+                equalizer,
+                if (settings.enabled) 1 else 0,
+                it.addressOf(0),
+                settings.bass,
+                level,
+            )
+        }
+        // The notice thread may have set a floor between the read above and this publication, which then put the
+        // louder level back: publish the floor again and hold it at once, a few times over if ever lower floors race in
+        // (the main-queue refresh that follows each notice settles whatever is left).
+        var published = level
+        repeat(FLOOR_RECHECKS) {
+            val after = noticeFloor
+            if (after == NO_FLOOR || after >= published) return
+            published = after
+            unitLevel = after
+            settings.levels.toIntArray().usePinned {
+                lj_eq_ios_set_settings(equalizer, if (settings.enabled) 1 else 0, it.addressOf(0), settings.bass, after)
+            }
+            lj_eq_ios_settle_preamp(equalizer)
         }
     }
 
-    private fun restoreCurve() { settings = restoreSettings(); applySettings() }
+    private fun restoreCurve() {
+        routeSource().takeIf { it.kind != null }?.let { route ->
+            currentRoute = route
+            currentRouteKey = EqualizerPreampRoutes.keyFor(route.kind, route.name)
+        }
+        settings = restoreSettings()
+        applySettings()
+    }
 
     private fun restoreSettings(): SoftwareEqualizerSettings {
         // Preserve the old native curve exactly as band settings. Its bass macro already changed
@@ -893,9 +1063,13 @@ internal class IosAudioEngine(
             preferences.objectForKey(KEY_PRESET) != null && it in SoftwareEqualizerSettings.PRESETS.indices &&
                 levels == SoftwareEqualizerSettings.PRESETS[it]
         }
+        preamps.reload()
         return SoftwareEqualizerSettings(
-            enabled = preferences.boolForKey(KEY_ENABLED), levels = levels,
-            bass = if (software) preferences.integerForKey(KEY_BASS).toInt() else 0, preset = preset,
+            enabled = preferences.boolForKey(KEY_ENABLED),
+            levels = levels,
+            bass = if (software) preferences.integerForKey(KEY_BASS).toInt() else 0,
+            preset = preset,
+            preamp = preamps.enter(currentRoute.kind, currentRouteKey),
         ).sanitized()
     }
 
@@ -908,8 +1082,13 @@ internal class IosAudioEngine(
     }
 
     private fun publishEqualizerState() {
-        mutableState.value = settings.asState().copy(available = outputSupportsEqualizer)
+        mutableState.value = settings.asState(currentRoute.kind, currentRoute.name, currentRouteKey).copy(
+            available = outputSupportsEqualizer,
+            preampBypassedForSomeTracks = true,
+        )
     }
+
+    internal data class DetectedRoute(val kind: EqualizerOutputKind?, val name: String?)
 
     /**
      * When a segment reports itself finished: once it has been heard. Offline nothing is heard and that notice never
@@ -955,6 +1134,34 @@ internal class IosAudioEngine(
         const val KEY_PRESET = "ios_equalizer_preset"
         const val KEY_BASS = "ios_equalizer_software_bass"
         const val KEY_VERSION = "ios_equalizer_software_version"
+        const val KEY_PREAMP_ROUTES = "ios_equalizer_preamp_routes"
+        /** No floor: levels are at most 0 mB. */
+        private const val NO_FLOOR = 1
+        private const val FLOOR_RECHECKS = 4
         fun bandKey(index: Int): String = "ios_equalizer_band_$index"
+
+        fun detectCurrentRoute(): DetectedRoute {
+            val port = AVAudioSession.sharedInstance().currentRoute.outputs
+                .firstOrNull() as? AVAudioSessionPortDescription
+                ?: return DetectedRoute(null, null)
+            val kind = when (port.portType) {
+                AVAudioSessionPortBluetoothA2DP,
+                AVAudioSessionPortBluetoothLE,
+                AVAudioSessionPortBluetoothHFP,
+                -> EqualizerOutputKind.BLUETOOTH
+                AVAudioSessionPortUSBAudio -> EqualizerOutputKind.USB
+                // A line output is no headphones: its own level, never inherited from a headphone DAC.
+                AVAudioSessionPortHeadphones -> EqualizerOutputKind.WIRED
+                AVAudioSessionPortBuiltInSpeaker,
+                AVAudioSessionPortBuiltInReceiver,
+                -> EqualizerOutputKind.SPEAKER
+                else -> EqualizerOutputKind.OTHER
+            }
+            // The headphone jack's name is the system's translated "Headphones", not a device's: keyed by kind alone.
+            val name = port.portName.takeIf {
+                kind != EqualizerOutputKind.SPEAKER && port.portType != AVAudioSessionPortHeadphones && it.isNotBlank()
+            }
+            return DetectedRoute(kind, name)
+        }
     }
 }

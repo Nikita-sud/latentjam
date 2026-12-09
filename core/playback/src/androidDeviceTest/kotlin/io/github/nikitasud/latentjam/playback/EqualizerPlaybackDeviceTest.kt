@@ -27,11 +27,15 @@ import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** Records PCM immediately AFTER the production EQ, before AudioTrack; output volume is zero. */
 class EqualizerPlaybackDeviceTest {
+    @get:Rule val unityOutputLevel = UnityOutputLevel()
+
     @Test fun presetsChangeDecodedAudioThroughTheProductionMedia3Chain() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -76,6 +80,7 @@ class EqualizerPlaybackDeviceTest {
                     assertTrue("Playback timed out: $mode", end.await(15, TimeUnit.SECONDS))
                     assertTrue("Playback failed: $failure", failure == null)
                     assertTrue("Lookahead must preserve every frame, including the tail", capture.count == 48000)
+                    assertEquals("The production chain writes float to the output", C.ENCODING_PCM_FLOAT, capture.encoding)
                     amplitudes[mode] = capture.amplitudes()
                     Log.i("LJEqualizerTest", "$mode: amplitudes=${capture.amplitudes()} frames=${capture.count}")
                 } finally {
@@ -171,18 +176,19 @@ class EqualizerPlaybackDeviceTest {
 
     private class Capture : BaseAudioProcessor() {
         var count = 0
+        var encoding = C.ENCODING_INVALID
         private val re = DoubleArray(3)
         private val im = DoubleArray(3)
         override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-            check(inputAudioFormat.encoding == C.ENCODING_PCM_16BIT)
+            check(isCapturableEncoding(inputAudioFormat.encoding))
+            encoding = inputAudioFormat.encoding
             return inputAudioFormat
         }
         override fun queueInput(inputBuffer: ByteBuffer) {
             val output = replaceOutputBuffer(inputBuffer.remaining())
             while (inputBuffer.hasRemaining()) {
-                val left = inputBuffer.short
-                output.putShort(left)
-                for (channel in 1 until inputAudioFormat.channelCount) output.putShort(inputBuffer.short)
+                val left = inputBuffer.passSample(inputAudioFormat.encoding, output)
+                for (channel in 1 until inputAudioFormat.channelCount) inputBuffer.passSample(inputAudioFormat.encoding, output)
                 if (count in 12000 until 48000) {
                     FREQUENCIES.forEachIndexed { i, frequency ->
                         val phase = 2 * PI * frequency * count / inputAudioFormat.sampleRate

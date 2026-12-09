@@ -16,10 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,27 +23,35 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nikitasud.latentjam.app.generated.resources.*
-import io.github.nikitasud.latentjam.playback.MAX_CROSSFADE_SECONDS
 import io.github.nikitasud.latentjam.playback.EqualizerController
+import io.github.nikitasud.latentjam.playback.EqualizerFrequencyResponse
+import io.github.nikitasud.latentjam.playback.EqualizerOutputKind
 import io.github.nikitasud.latentjam.playback.EqualizerPreset
 import io.github.nikitasud.latentjam.playback.EqualizerPresetKind
-import io.github.nikitasud.latentjam.playback.EqualizerState
-import io.github.nikitasud.latentjam.playback.EqualizerFrequencyResponse
 import io.github.nikitasud.latentjam.playback.EqualizerProcessingState
+import io.github.nikitasud.latentjam.playback.EqualizerState
+import io.github.nikitasud.latentjam.playback.MAX_CROSSFADE_SECONDS
 import io.github.nikitasud.latentjam.playback.frequencyResponse
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.ceil
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSettings) {
+    LaunchedEffect(equalizer) { equalizer.refreshRoute() }
+    PlatformForegroundEffect(onReturn = equalizer::refreshRoute)
     val state by equalizer.state.collectAsState()
     // The meter behind this flow is polled ten times a second while it is collected: not with the app off screen.
     val processing by remember(equalizer) { equalizer.processing }.collectAsStateWithLifecycle(EqualizerProcessingState())
@@ -89,9 +93,25 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                         AppSwitch(checked = state.enabled, onCheckedChange = null, enabled = state.available)
                     }
                     Text(
-                        stringResource(if (state.available) Res.string.equalizer_hint else Res.string.equalizer_unavailable_body),
+                        stringResource(
+                            when {
+                                state.available -> Res.string.equalizer_hint
+                                // iOS Music library songs: the track, not the output, bypasses the app's audio.
+                                state.preampBypassedForSomeTracks -> Res.string.equalizer_not_applied_library
+                                else -> Res.string.equalizer_unavailable_body
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+            }
+        }
+        // Shown even where this track bypasses the app's audio (iOS Music library): the level stays settable for
+        // the tracks it does apply to, and the card says it is not applied now.
+        if (state.preampSupported) {
+            item {
+                ToneCard {
+                    PreampControlSection(equalizer = equalizer)
                 }
             }
         }
@@ -246,6 +266,148 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
     }
 }
 
+/**
+ * The output level of the output in use, shared by the Sound page and the Android output chooser:
+ * a 0.5 dB-stepped slider and ±0.5 dB buttons. Attenuation only (−30…0 dB), for sensitive IEMs.
+ */
+@Composable
+internal fun PreampControlSection(
+    equalizer: EqualizerController,
+    modifier: Modifier = Modifier,
+    /** In the output chooser: the device list above already names the output, and the page explains the rest. */
+    compact: Boolean = false,
+) {
+    val state by equalizer.state.collectAsState()
+    if (!state.preampSupported) return
+    val scope = rememberCoroutineScope()
+    val preampLabel = stringResource(Res.string.equalizer_preamp)
+    val routeName = equalizerOutputLabel(state)
+    val minMb = state.minPreampMillibels
+    val maxMb = state.maxPreampMillibels
+    val currentMb = state.preampMillibels.coerceIn(minMb, maxMb)
+    // Every edit names the output it was made for: one that lands after the output changed is dropped.
+    val routeKey = state.outputRouteKey
+    var sliderMb by remember(routeKey) { mutableIntStateOf(currentMb) }
+    var dragging by remember(routeKey) { mutableStateOf(false) }
+    LaunchedEffect(currentMb, dragging) {
+        if (!dragging) sliderMb = currentMb
+    }
+    LaunchedEffect(routeKey, equalizer) {
+        snapshotFlow { sliderMb }.drop(1).collect { target ->
+            equalizer.setPreamp(target, routeKey)
+        }
+    }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val displayedMb = if (dragging) sliderMb else currentMb
+    val valueText = stringResource(
+        Res.string.equalizer_preamp_value,
+        bidiSignedNumber(formatEqualizerDb(displayedMb.toFloat()), rtl),
+    )
+    val quieterDescription = stringResource(Res.string.equalizer_preamp_quieter)
+    val louderDescription = stringResource(Res.string.equalizer_preamp_louder)
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // No one-tap reset: for sensitive ears, the way back to 0 dB is a deliberate drag.
+            Text(preampLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(valueText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+        }
+        if (routeName != null && !compact) {
+            Text(
+                text = stringResource(Res.string.equalizer_preamp_route, routeName),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        // Said up front where some tracks bypass the level, in red while one plays.
+        if (!state.available || state.preampBypassedForSomeTracks) {
+            Text(
+                text = stringResource(Res.string.equalizer_preamp_not_applied),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (!state.available) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!compact) {
+            Text(
+                text = stringResource(Res.string.equalizer_preamp_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // A new output recreates the controls: a drag under way for the old one ends instead of carrying on.
+        key(routeKey) { Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val next = (sliderMb - 50).coerceAtLeast(minMb)
+                    sliderMb = next
+                    scope.launch { equalizer.setPreamp(next, routeKey) }
+                },
+                enabled = displayedMb > minMb,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().height(32.dp)
+                    .semantics { contentDescription = quieterDescription },
+            ) {
+                Text(
+                    formatEqualizerDb(-50f),
+                    style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+            AppSlider(
+                value = sliderMb.toFloat(),
+                onValueChange = { raw ->
+                    // A tap far to the right is one event: it raises by at most 3 dB. A drag advances synchronously
+                    // per pointer step without waiting on StateFlow recomposition, and snapshotFlow coalesces writes.
+                    dragging = true
+                    sliderMb = ((raw / 50f).roundToInt() * 50).coerceIn(minMb, maxMb)
+                        .coerceAtMost(sliderMb + MAX_RAISE_PER_EDIT_MB)
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    scope.launch { equalizer.setPreamp(sliderMb, routeKey) }
+                },
+                valueRange = minMb.toFloat()..maxMb.toFloat(),
+                modifier = Modifier.weight(1f).named(preampLabel, valueText),
+            )
+            OutlinedButton(
+                onClick = {
+                    val next = (sliderMb + 50).coerceAtMost(maxMb)
+                    sliderMb = next
+                    scope.launch { equalizer.setPreamp(next, routeKey) }
+                },
+                enabled = displayedMb < maxMb,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().height(32.dp)
+                    .semantics { contentDescription = louderDescription },
+            ) {
+                Text(
+                    formatEqualizerDb(50f),
+                    style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+        } }
+    }
+}
+
+/** The most one slider event may raise the output level, in millibels. */
+private const val MAX_RAISE_PER_EDIT_MB = 300
+
+@Composable
+private fun equalizerOutputLabel(state: EqualizerState): String? {
+    state.outputRouteName?.takeIf { it.isNotBlank() }?.let { return it }
+    return when (state.outputRouteKind) {
+        EqualizerOutputKind.SPEAKER -> stringResource(Res.string.output_phone_speaker)
+        EqualizerOutputKind.WIRED -> stringResource(Res.string.output_headphones)
+        EqualizerOutputKind.USB -> stringResource(Res.string.output_usb_audio)
+        EqualizerOutputKind.BLUETOOTH -> stringResource(Res.string.output_bluetooth)
+        EqualizerOutputKind.OTHER, null -> null
+    }
+}
+
 @Composable
 private fun ToneCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp.corner()), color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -263,9 +425,10 @@ private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
     val description = stringResource(Res.string.equalizer_response)
     Row(Modifier.fillMaxWidth().height(112.dp)) {
         Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            Text("+${scale.roundToInt()}", style = MaterialTheme.typography.labelSmall, color = labelColor)
-            Text("0 dB", style = MaterialTheme.typography.labelSmall, color = labelColor)
-            Text("−${scale.roundToInt()}", style = MaterialTheme.typography.labelSmall, color = labelColor)
+            val scaleStyle = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr)
+            Text("+${scale.roundToInt()}", style = scaleStyle, color = labelColor)
+            Text("0 dB", style = scaleStyle, color = labelColor)
+            Text("−${scale.roundToInt()}", style = scaleStyle, color = labelColor)
         }
         Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp).semantics { contentDescription = description }) {
             for (fraction in listOf(0f, 0.5f, 1f)) {
@@ -325,7 +488,12 @@ private fun EqualizerBandSlider(label: String, description: String, value: Float
             if (!enabled) disabled() else setProgress { currentChange(it.coerceIn(range.start, range.endInclusive)); true }
         }, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(valueText, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(
+            valueText,
+            style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr),
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
         Canvas(
             Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp)
                 .pointerInput(enabled, range) {
@@ -363,6 +531,13 @@ internal fun formatEqualizerDb(value: Float, separator: Char = currentDecimalSep
     val text = if (half % 2 == 0) (half / 2).toString() else (half / 2f).toString()
     return (if (half > 0) "+" else "") + localNumber(text, separator)
 }
+
+/**
+ * Isolates a signed number as left-to-right (UAX #9 LRI…PDI) when interpolated into an RTL string such as
+ * `"%1$s ديسيبل"` or `"%1$s דציבל"`, so `"−18"` never reorders into `"18−"`.
+ */
+internal fun bidiSignedNumber(number: String, rtl: Boolean): String =
+    if (rtl && (number.startsWith('−') || number.startsWith('+') || number.startsWith('-'))) "\u2066$number\u2069" else number
 
 @Composable
 private fun equalizerPresetLabel(preset: EqualizerPreset): String = when (preset.kind) {

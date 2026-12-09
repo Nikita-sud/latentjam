@@ -6,7 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 AVAudioUnit * _Nullable lj_eq_ios_create(void);
-void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass);
+void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *levels, int bass, int preamp);
 /* A gain on the unit's output, after the equalizer and its limiter; 1 (the default) touches no sample. The app's graph
  * sets the square root of two for a mono file: the main mixer, which comes next, plays a mono input 3 dB down (its
  * pan law), and this gives the file the level it has as two equal channels. After the limiter on purpose: the
@@ -15,6 +15,12 @@ void lj_eq_ios_set_settings(AVAudioUnit *unit, int enabled, const int32_t *level
  * (not finite, not positive, above 4) is taken as 1. */
 void lj_eq_ios_set_output_gain(AVAudioUnit *unit, float gain);
 void lj_eq_ios_reset(AVAudioUnit *unit);
+/* Any thread: from the next rendered block the newest pre-amp holds at once (see lj_eq_settle_preamp), so a
+ * quieter output never hears the old output's level, whether the graph is playing or resumes later. */
+void lj_eq_ios_settle_preamp(AVAudioUnit *unit);
+/* Stopped or paused graph only: the newest level holds at once, up or down, and no rise carries into the next core:
+ * the output changed while nothing played, so the new device starts at its own level. */
+void lj_eq_ios_snap_preamp(AVAudioUnit *unit);
 /* Reset for a stream resumed mid-track: its first 5 ms rise from silence (see lj_eq_fade_in). */
 void lj_eq_ios_restart(AVAudioUnit *unit);
 /* Stopped graph only. Configure both buses while detached, then reconnect source -> unit -> main

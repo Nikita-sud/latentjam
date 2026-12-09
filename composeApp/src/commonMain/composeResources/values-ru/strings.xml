@@ -714,7 +714,7 @@
     <string name="settings_crossfade">Плавные переходы</string>
     <string name="settings_crossfade_subtitle">Конец трека накладывается на начало следующего</string>
     <string name="settings_sound">Звук</string>
-    <string name="settings_sound_subtitle">Эквалайзер и переходы</string>
+    <string name="settings_sound_subtitle">Эквалайзер, уровень выхода и переходы</string>
     <string name="settings_adaptive_crossfade">Умный кроссфейд</string>
     <string name="settings_adaptive_crossfade_subtitle">Дольше между похожими треками и короче при смене звучания</string>
     <string name="settings_crossfade_value">%1$d с</string>

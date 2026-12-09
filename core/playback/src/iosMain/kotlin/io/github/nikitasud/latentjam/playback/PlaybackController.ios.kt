@@ -52,6 +52,7 @@ import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
@@ -640,6 +641,18 @@ internal class IosPlaybackController(
     private val mediaPlayer = MPMusicPlayerController.applicationMusicPlayer
 
     private var activeBackend: PlaybackBackend = PlaybackBackend.FILE
+
+    /**
+     * The backend the listener heard last, or null before anything played. Not [activeBackend], which is also set
+     * for a load that then fails and for a row that is only cued. A start the app makes by itself counts for Apple's
+     * player once it says it plays ([wireMediaPlayer]), not when it is asked to: a song it cannot fetch never sounds.
+     * A Play of the row in place counts at once ([playActiveBackend]): it is the listener's word, or the return of
+     * what they were hearing.
+     */
+    private var lastSoundingBackend: PlaybackBackend? = null
+
+    /** The key of the output [lastSoundingBackend] was heard on, as the equalizer names outputs. */
+    private var lastSoundingOutputKey: String? = null
 
     /** True only after this controller asked the MediaPlayer backend to start. */
     private var mediaItemStarted: Boolean = false
@@ -1731,6 +1744,7 @@ internal class IosPlaybackController(
         }
         audioEngine.setOutputSupportsEqualizer(true)
         playing = autoPlay
+        if (autoPlay) noteSounding(PlaybackBackend.FILE)
         if (!autoPlay) deactivateAudioSession()
         updateTicker()
         invalidateNowPlayingInfo()
@@ -1740,7 +1754,20 @@ internal class IosPlaybackController(
     /** Resolves a persistent Music-library ID and cues it in Apple's local player. */
     private fun loadMediaLibraryItem(track: TrackDescriptor, autoPlay: Boolean): RowLoad {
         val item = resolveMediaItem(track.id.value) ?: return RowLoad.UNREADABLE
-        if (autoPlay && !activateAudioSession()) return RowLoad.NO_OUTPUT
+        // Switching from a deeply attenuated local file (<= -6 dB) to a system-played Music library item would jump up
+        // to +30 dB because MPMusicPlayerController bypasses the app's output level: cue paused so the listener decides.
+        // The level asked about is that of the output in use now, read here and not as it was last noticed. The jump
+        // is one for whoever last heard the app's own engine, or nothing yet; after a song Apple's player already
+        // played on this same output, the next one is no louder. On another output it is: the speaker had Apple's
+        // player at full level, the sensitive pair plugged in since never did.
+        audioEngine.refreshOutputRoute()
+        var safeAutoPlay = autoPlay && !libraryLoudJumpNow()
+        if (safeAutoPlay) {
+            if (!activateAudioSession()) return RowLoad.NO_OUTPUT
+            // Activating the session is when the system settles the output: asked again about the one it gave. A row
+            // that is a jump after all is cued paused below, where the session is given back.
+            if (libraryLoudJumpNow()) safeAutoPlay = false
+        }
 
         ++playbackItemGeneration
         audioEngine.stop()
@@ -1754,7 +1781,7 @@ internal class IosPlaybackController(
         mediaPlayer.setQueueWithItemCollection(MPMediaItemCollection(items = listOf(item)))
         activeBackend = PlaybackBackend.MEDIA_LIBRARY
         playing = false
-        if (autoPlay) {
+        if (safeAutoPlay) {
             // The Playing notification, not this request, proves the new native item started.
             // Keeping this false closes the window in which a delayed Stopped notification from
             // the queue we just replaced could be mistaken for completion of the new item.
@@ -1930,16 +1957,21 @@ internal class IosPlaybackController(
 
     /** Configures and activates only when samples are about to be requested. */
     private fun activateAudioSession(): Boolean {
-        if (audioSessionActive) return true
+        // Before every start, also with the session still active (a failed deactivation, a background remote Play):
+        // a device plugged in while suspended gets its level before the first sample.
+        if (audioSessionActive) { audioEngine.refreshOutputRoute(); return true }
         val session = AVAudioSession.sharedInstance()
         if (!audioSessionConfigured) {
             // .playback is what makes audio survive the lock screen and ignore the ring/silent
-            // switch. Delaying this category change also means opening the app to browse never
-            // takes audio focus from another player.
+            // switch. The engine already asked for it when it was built, so that the Sound page can
+            // name the output before the first play; a category alone takes nothing from another
+            // player. It is the activation below, left until samples are about to be requested,
+            // that keeps opening the app to browse from stopping someone else's music.
             audioSessionConfigured = session.setCategory(AVAudioSessionCategoryPlayback, null)
             if (!audioSessionConfigured) return false
         }
         audioSessionActive = session.setActive(true, null)
+        if (audioSessionActive) audioEngine.refreshOutputRoute()
         return audioSessionActive
     }
 
@@ -1975,11 +2007,21 @@ internal class IosPlaybackController(
             null,
             NSOperationQueue.mainQueue,
         ) { note -> onAudioInterruption(note) }
+        // On the thread that posts it, before any queue hop: a quieter new output gets its level at the next block.
+        center.addObserverForName(AVAudioSessionRouteChangeNotification, null, null) { _ ->
+            audioEngine.applyQuieterRouteNow()
+        }
         center.addObserverForName(
             AVAudioSessionRouteChangeNotification,
             null,
             NSOperationQueue.mainQueue,
         ) { note -> onAudioRouteChange(note) }
+        // Suspended, the app hears no route change: the Sound page must show the output in use when it comes back.
+        center.addObserverForName(
+            UIApplicationWillEnterForegroundNotification,
+            null,
+            NSOperationQueue.mainQueue,
+        ) { _ -> audioEngine.refreshOutputRoute() }
         center.addObserverForName(
             AVAudioSessionMediaServicesWereResetNotification,
             null,
@@ -2175,6 +2217,9 @@ internal class IosPlaybackController(
     }
 
     private fun onAudioRouteChange(note: NSNotification?) {
+        // The new output's level at once, in this main-queue delivery: the engine keeps rendering through a route
+        // change with an unchanged format, and every later hop would play the new device at the old level.
+        audioEngine.refreshOutputRoute()
         val reason = (note?.userInfo?.get(AVAudioSessionRouteChangeReasonKey) as? NSNumber)?.longValue
             ?: return
         // Only "the thing I was playing to just vanished" — unplugging headphones
@@ -2186,6 +2231,7 @@ internal class IosPlaybackController(
             // for a device that went away, so that [recoverFileOutput] still sees what was lost.
             mainScope.launch {
                 if (activeBackend == PlaybackBackend.FILE && playing) playingRoute = currentOutputPorts()
+                followLibraryOutput()
             }
             return
         }
@@ -2242,8 +2288,18 @@ internal class IosPlaybackController(
                             mediaStartRefusedIds.clear()
                             mediaPlayerStartRequestedAt = null
                             playing = true
-                            updateTicker()
-                            pushState()
+                            // Now it sounds, on the output in use at this moment. That may no longer be the
+                            // one the Play was for (the output changed before Apple's player answered), and
+                            // Apple's player also starts again by itself, after a call for one: where a song of
+                            // it would have been cued paused, it is paused (followLibraryOutput).
+                            audioEngine.refreshOutputRoute()
+                            if (libraryLoudJumpNow()) {
+                                pauseFromSystem()
+                            } else {
+                                noteSounding(PlaybackBackend.MEDIA_LIBRARY)
+                                updateTicker()
+                                pushState()
+                            }
                         }
                     }
                     MPMusicPlaybackState.MPMusicPlaybackStatePaused,
@@ -2335,7 +2391,47 @@ internal class IosPlaybackController(
         if (!holding) {
             if (started && fading) fadeInAfterStart() else resetTransportFade()
         }
+        // A Play of the row in place is the listener's word for this output, or the return of what they were hearing.
+        // For Apple's player too, although only its Playing state says when it sounds (wireMediaPlayer): a row cued
+        // paused for its full level is one the listener has now chosen to hear, and the rows after it follow.
+        if (started) {
+            if (activeBackend == PlaybackBackend.MEDIA_LIBRARY) audioEngine.refreshOutputRoute()
+            noteSounding(activeBackend)
+        }
         return started
+    }
+
+    /** [libraryLoudJump] for a Music-library song starting now, on the output the equalizer knows to be in use. */
+    private fun libraryLoudJumpNow(): Boolean {
+        val output = audioEngine.state.value
+        return libraryLoudJump(
+            outputLevelMillibels = output.preampMillibels,
+            outputKey = output.outputRouteKey,
+            libraryHeardLast = lastSoundingBackend == PlaybackBackend.MEDIA_LIBRARY,
+            heardOnOutputKey = lastSoundingOutputKey,
+        )
+    }
+
+    /**
+     * Apple's player keeps sounding through an output change, at full level as before. Onto an output whose level
+     * is no jump, it is from then on the one it was heard on. Onto one where a song of it would have been cued
+     * paused ([libraryLoudJump]: 6 dB down or more, and Apple's player not yet heard there), it is paused, as that
+     * song would have been: the Play that follows is the listener's word for this output ([playActiveBackend]).
+     * Without this the song went on at full level into the pair just plugged in, and so did every song after it.
+     *
+     * Goes by what Apple's player itself says it does, not by this controller's flag: an output that went away
+     * pauses it before the flag is told, and nothing of it sounded on the output the route fell back to.
+     */
+    private fun followLibraryOutput() {
+        if (activeBackend != PlaybackBackend.MEDIA_LIBRARY || !playing || !mediaItemStarted) return
+        if (mediaPlayer.playbackState != MPMusicPlaybackState.MPMusicPlaybackStatePlaying) return
+        if (libraryLoudJumpNow()) pauseFromSystem() else noteSounding(PlaybackBackend.MEDIA_LIBRARY)
+    }
+
+    /** [backend] is what the listener hears now, on the output the equalizer knows to be in use. */
+    private fun noteSounding(backend: PlaybackBackend) {
+        lastSoundingBackend = backend
+        lastSoundingOutputKey = audioEngine.state.value.outputRouteKey
     }
 
     private fun seekActiveBackend(positionMs: Long) {
@@ -2478,7 +2574,10 @@ internal class IosPlaybackController(
                 if (activeBackend == PlaybackBackend.FILE) playingRoute = currentOutputPorts()
                 tickerJob = mainScope.launch {
                     while (isActive) {
+                        // No notice is trusted to arrive: an output that changed without one is found here.
+                        audioEngine.refreshOutputRoute()
                         reconcilePlayingState()
+                        followLibraryOutput()
                         pushState()
                         delay(TICKER_INTERVAL_MS)
                     }

@@ -26,6 +26,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -34,6 +35,8 @@ import org.junit.Test
  * — every frame of it, none twice — and the player must report the incoming track's own position.
  */
 class CrossfadeOverlapDeviceTest {
+    @get:Rule val unityOutputLevel = UnityOutputLevel()
+
     @Test fun theNextTrackOverlapsTheEndAndContinuesWithoutRepeatingItsOpening() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -493,17 +496,15 @@ class CrossfadeOverlapDeviceTest {
     private class Capture : BaseAudioProcessor() {
         private val left = ArrayList<Int>()
         override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-            check(inputAudioFormat.encoding == C.ENCODING_PCM_16BIT)
+            check(isCapturableEncoding(inputAudioFormat.encoding))
             return inputAudioFormat
         }
         override fun queueInput(inputBuffer: ByteBuffer) {
             val output = replaceOutputBuffer(inputBuffer.remaining())
             synchronized(left) {
                 while (inputBuffer.hasRemaining()) {
-                    val sample = inputBuffer.short
-                    left += sample.toInt()
-                    output.putShort(sample)
-                    for (channel in 1 until inputAudioFormat.channelCount) output.putShort(inputBuffer.short)
+                    left += inputBuffer.passSample(inputAudioFormat.encoding, output)
+                    for (channel in 1 until inputAudioFormat.channelCount) inputBuffer.passSample(inputAudioFormat.encoding, output)
                 }
             }
             output.flip()

@@ -1,0 +1,12 @@
+<resources>
+    <string name="equalizer_preamp">Level output</string>
+    <string name="equalizer_preamp_subtitle">Menurunkan volume yang diputar LatentJam, juga saat ekualiser mati, untuk IEM yang sensitif. Disimpan untuk setiap output: setiap colokan, DAC USB, atau perangkat Bluetooth, bukan untuk setiap headphone yang dicolokkan. DAC USB atau headphone kabel tanpa level sendiri mulai dari level terendah yang disimpan untuk output semacam itu; Bluetooth dan output lain dari 0 dB.</string>
+    <string name="equalizer_preamp_route">Output: %1$s</string>
+    <string name="equalizer_preamp_quieter">Turunkan level output 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Naikkan level output 0,5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
+    <string name="output_usb_audio">Audio USB</string>
+    <string name="equalizer_preamp_not_applied">Lagu dari Pustaka musik yang hanya bisa diputar oleh sistem, seperti lagu yang dilindungi, diputar tanpa penurunan ini.</string>
+    <string name="equalizer_preamp_off_short">level tidak diterapkan</string>
+    <string name="equalizer_not_applied_library">Ekualiser tidak berlaku untuk lagu dari Pustaka musik ini: sistem yang memutarnya. Untuk lagu lain, ekualiser kembali berfungsi.</string>
+</resources>

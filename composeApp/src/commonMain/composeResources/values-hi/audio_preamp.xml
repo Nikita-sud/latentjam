@@ -1,0 +1,12 @@
+<resources>
+    <string name="equalizer_preamp">आउटपुट लेवल</string>
+    <string name="equalizer_preamp_subtitle">LatentJam जो बजाता है उसे धीमा करता है, इक्वलाइज़र बंद होने पर भी, संवेदनशील IEM के लिए। हर आउटपुट के लिए सहेजा जाता है: हर जैक, USB DAC या Bluetooth डिवाइस के लिए, उससे जुड़े हर हेडफ़ोन के लिए नहीं। जिस USB DAC या वायर्ड हेडफ़ोन का अपना लेवल नहीं है, वह ऐसे आउटपुट के लिए सहेजे गए सबसे कम लेवल से शुरू होता है; Bluetooth और दूसरे आउटपुट 0 dB से।</string>
+    <string name="equalizer_preamp_route">आउटपुट: %1$s</string>
+    <string name="equalizer_preamp_quieter">आउटपुट लेवल 0.5 dB घटाएँ</string>
+    <string name="equalizer_preamp_louder">आउटपुट लेवल 0.5 dB बढ़ाएँ</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
+    <string name="output_usb_audio">USB ऑडियो</string>
+    <string name="equalizer_preamp_not_applied">संगीत लाइब्रेरी के वे गाने जिन्हें केवल सिस्टम बजा सकता है, जैसे सुरक्षित गाने, इस कमी के बिना बजते हैं।</string>
+    <string name="equalizer_preamp_off_short">लेवल लागू नहीं</string>
+    <string name="equalizer_not_applied_library">इक्वलाइज़र संगीत लाइब्रेरी के इस गाने पर लागू नहीं होता: इसे सिस्टम बजाता है। दूसरे गानों के लिए यह फिर से काम करता है।</string>
+</resources>

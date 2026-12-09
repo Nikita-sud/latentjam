@@ -1,0 +1,12 @@
+<resources>
+    <string name="equalizer_preamp">مستوى الإخراج</string>
+    <string name="equalizer_preamp_subtitle">يخفض ما يشغّله LatentJam، حتى عند إيقاف المعادل، لسماعات IEM الحساسة. يُحفظ لكل مخرج: كل منفذ أو محوّل USB DAC أو جهاز Bluetooth، لا لكل سماعة تُوصَل به. ويبدأ محوّل USB DAC أو سماعة سلكية بلا مستوى خاص بها بأدنى مستوى محفوظ لهذه المخارج، وBluetooth والمخارج الأخرى بـ 0 ديسيبل.</string>
+    <string name="equalizer_preamp_route">الإخراج: %1$s</string>
+    <string name="equalizer_preamp_quieter">خفض مستوى الإخراج بمقدار 0.5 ديسيبل</string>
+    <string name="equalizer_preamp_louder">رفع مستوى الإخراج بمقدار 0.5 ديسيبل</string>
+    <string name="equalizer_preamp_value">%1$s ديسيبل</string>
+    <string name="output_usb_audio">صوت USB</string>
+    <string name="equalizer_preamp_not_applied">أغاني مكتبة الموسيقى التي لا يستطيع تشغيلها إلا النظام، مثل الأغاني المحمية، تُشغَّل دون هذا الخفض.</string>
+    <string name="equalizer_preamp_off_short">المستوى غير مطبّق</string>
+    <string name="equalizer_not_applied_library">لا يُطبَّق المعادل على هذه الأغنية من مكتبة الموسيقى: يشغّلها النظام. ويعمل من جديد مع الأغاني الأخرى.</string>
+</resources>

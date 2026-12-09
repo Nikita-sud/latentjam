@@ -250,23 +250,25 @@ class StringResourceParityTest {
          */
         val SAME_IN_LANGUAGE: Map<String, Set<String>> = run {
             val kbpsAndMegabytes = setOf("duplicates_kbps", "unit_megabytes")
+            // The output level's "%1$s dB": every locale but Arabic, Hebrew, Russian and Ukrainian keeps dB in Latin letters.
+            val latinDecibels = setOf("equalizer_preamp_value")
             val latinTimeUnits = setOf(
                 "settings_crossfade_value", "stats_hours_short", "stats_minutes_short", "stats_under_minute",
             )
-            val indonesian = kbpsAndMegabytes + setOf("stats_playlist_row",
+            val indonesian = kbpsAndMegabytes + setOf("stats_playlist_row", "equalizer_preamp_route",
                 "action_edit_album", "count_albums", "count_files", "count_folders", "count_genres", "details_file",
                 "details_format", "equalizer_preset_treble", "info_album", "info_genre",
                 "intelligence_section_status", "m3u_import_playlists", "settings_page_header_menu",
             )
             mapOf(
-                "values-de" to setOf("stats_playlist_row",
+                "values-de" to latinDecibels + setOf("stats_playlist_row",
                     "action_pause", "details_format", "equalizer_preset_bass", "info_album", "info_cover",
                     "info_genre", "intelligence_engine", "intelligence_section_status", "settings_equalizer",
                     "settings_section_navigation", "settings_version", "tab_genres", "tab_playlists",
                     "unit_megabytes", "settings_crossfade_value", "sort_name",
                 ),
-                "values-es" to kbpsAndMegabytes + latinTimeUnits + setOf("equalizer_preset_vocal", "stats_days_short"),
-                "values-fr" to latinTimeUnits + setOf("stats_playlist_row",
+                "values-es" to latinDecibels + kbpsAndMegabytes + latinTimeUnits + setOf("equalizer_preset_vocal", "stats_days_short"),
+                "values-fr" to latinDecibels + latinTimeUnits + setOf("stats_playlist_row",
                     "action_pause", "count_albums", "count_genres", "details_format", "info_album", "info_genre",
                     "settings_pages", "settings_section_navigation", "settings_version",
                     "sleep_timer_minutes", "stats_streak_longest", "tab_albums", "tab_genres", "tab_playlists",
@@ -274,35 +276,35 @@ class StringResourceParityTest {
                 ),
                 "values-he" to kbpsAndMegabytes,
                 "values-iw" to kbpsAndMegabytes,
-                "values-hi" to kbpsAndMegabytes,
-                "values-id" to indonesian,
-                "values-in" to indonesian,
-                "values-it" to kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
+                "values-hi" to latinDecibels + kbpsAndMegabytes,
+                "values-id" to latinDecibels + indonesian,
+                "values-in" to latinDecibels + indonesian,
+                "values-it" to latinDecibels + kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
                     "count_albums", "count_files", "details_file", "info_album", "stats_streak_longest",
                     "m3u_import_playlists", "settings_page_header_menu",
                 ),
-                "values-ja" to kbpsAndMegabytes,
-                "values-ko" to kbpsAndMegabytes,
-                "values-pl" to setOf(
+                "values-ja" to latinDecibels + kbpsAndMegabytes,
+                "values-ko" to latinDecibels + kbpsAndMegabytes,
+                "values-pl" to latinDecibels + setOf(
                     "count_albums", "count_folders", "details_format", "info_album", "unit_megabytes", "settings_crossfade_value",
                     "stats_minutes_short", "stats_under_minute", "m3u_import_playlists", "settings_page_header_menu",
                 ),
-                "values-pt-rBR" to kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
+                "values-pt-rBR" to latinDecibels + kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
                     "equalizer_preset_vocal", "intelligence_section_status", "tab_playlists", "stats_days_short",
                     "m3u_import_playlists", "settings_page_header_menu",
                 ),
-                "values-pt" to kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
+                "values-pt" to latinDecibels + kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
                     "equalizer_preset_vocal", "intelligence_section_status", "tab_playlists", "stats_days_short",
                     "m3u_import_playlists", "settings_page_header_menu",
                 ),
-                "values-ro" to kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
+                "values-ro" to latinDecibels + kbpsAndMegabytes + latinTimeUnits + setOf("stats_playlist_row",
                     "count_albums", "count_artists", "details_format", "equalizer_preset_electronic", "info_album",
                     "info_artist", "sleep_timer_minutes", "stats_streak_longest", "m3u_import_playlists",
                     "settings_mini_player_card",
                 ),
-                "values-tr" to setOf("unit_megabytes"),
-                "values-zh-rCN" to kbpsAndMegabytes,
-                "values-zh" to kbpsAndMegabytes,
+                "values-tr" to latinDecibels + setOf("unit_megabytes"),
+                "values-zh-rCN" to latinDecibels + kbpsAndMegabytes,
+                "values-zh" to latinDecibels + kbpsAndMegabytes,
             )
         }
 

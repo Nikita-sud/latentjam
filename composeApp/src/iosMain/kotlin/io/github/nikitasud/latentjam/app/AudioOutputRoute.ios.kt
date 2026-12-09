@@ -16,26 +16,38 @@ import platform.AVFAudio.AVAudioSessionPortBuiltInReceiver
 import platform.AVFAudio.AVAudioSessionPortBuiltInSpeaker
 import platform.AVFAudio.AVAudioSessionPortDescription
 import platform.AVFAudio.AVAudioSessionPortHeadphones
-import platform.AVFAudio.AVAudioSessionPortLineOut
 import platform.AVFAudio.AVAudioSessionPortUSBAudio
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.currentRoute
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 
 @Composable
 internal actual fun rememberAudioOutputRoute(): AudioOutputRoute? {
     val route = remember { mutableStateOf(currentOutputRoute()) }
     DisposableEffect(Unit) {
-        val observer = NSNotificationCenter.defaultCenter.addObserverForName(
+        val center = NSNotificationCenter.defaultCenter
+        val routeObserver = center.addObserverForName(
             name = AVAudioSessionRouteChangeNotification,
             `object` = null,
             queue = NSOperationQueue.mainQueue,
         ) {
             route.value = currentOutputRoute()
         }
+        val foregroundObserver = center.addObserverForName(
+            name = UIApplicationWillEnterForegroundNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) {
+            AppGraph.equalizerOrNull?.refreshRoute()
+            route.value = currentOutputRoute()
+        }
         route.value = currentOutputRoute()
-        onDispose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
+        onDispose {
+            center.removeObserver(routeObserver)
+            center.removeObserver(foregroundObserver)
+        }
     }
     return route.value
 }
@@ -49,16 +61,17 @@ private fun currentOutputRoute(): AudioOutputRoute? {
         AVAudioSessionPortBluetoothLE,
         AVAudioSessionPortBluetoothHFP,
         -> AudioOutputKind.BLUETOOTH
-        AVAudioSessionPortHeadphones,
-        AVAudioSessionPortUSBAudio,
-        AVAudioSessionPortLineOut,
-        -> AudioOutputKind.WIRED
+        AVAudioSessionPortUSBAudio -> AudioOutputKind.USB
+        // Line outputs are kept apart from headphones, matching IosAudioEngine.detectCurrentRoute.
+        AVAudioSessionPortHeadphones -> AudioOutputKind.WIRED
         AVAudioSessionPortBuiltInSpeaker,
         AVAudioSessionPortBuiltInReceiver,
         -> AudioOutputKind.SPEAKER
         else -> AudioOutputKind.OTHER
     }
-    val name = port.portName.takeIf { kind != AudioOutputKind.SPEAKER && it.isNotBlank() }
+    val name = port.portName.takeIf {
+        kind != AudioOutputKind.SPEAKER && port.portType != AVAudioSessionPortHeadphones && it.isNotBlank()
+    }
     return AudioOutputRoute(kind, name)
 }
 

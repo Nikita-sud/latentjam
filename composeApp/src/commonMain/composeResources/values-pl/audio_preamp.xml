@@ -1,0 +1,12 @@
+<resources>
+    <string name="equalizer_preamp">Poziom wyjścia</string>
+    <string name="equalizer_preamp_subtitle">Ścisza to, co odtwarza LatentJam, także przy wyłączonym korektorze, dla czułych IEM. Zapisywany dla każdego wyjścia: gniazda, przetwornika USB lub urządzenia Bluetooth, a nie dla każdych podłączonych słuchawek. Przetwornik USB lub słuchawki przewodowe bez własnego poziomu zaczynają od najniższego poziomu zapisanego dla takich wyjść; Bluetooth i inne wyjścia od 0 dB.</string>
+    <string name="equalizer_preamp_route">Wyjście: %1$s</string>
+    <string name="equalizer_preamp_quieter">Zmniejsz poziom wyjścia o 0,5 dB</string>
+    <string name="equalizer_preamp_louder">Zwiększ poziom wyjścia o 0,5 dB</string>
+    <string name="equalizer_preamp_value">%1$s dB</string>
+    <string name="output_usb_audio">Dźwięk USB</string>
+    <string name="equalizer_preamp_not_applied">Utwory z biblioteki muzycznej, które może odtworzyć tylko system, np. chronione, grają bez tego obniżenia.</string>
+    <string name="equalizer_preamp_off_short">poziom niezastosowany</string>
+    <string name="equalizer_not_applied_library">Korektor nie działa dla tego utworu z biblioteki muzycznej: odtwarza go system. Dla innych utworów działa znowu.</string>
+</resources>

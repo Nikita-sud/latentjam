@@ -9,6 +9,9 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,6 +63,392 @@ internal class IosOfflineEngineTest {
         pump()
         assertEquals(1, ended)
         assertEquals(500L, engine.positionMs())
+    }
+
+    @Test fun theOutputLevelLowersEverySampleWithTheEqualizerOff() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                engine.refreshOutputRoute(IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC"))
+                runBlocking { engine.setPreamp(-1800) }
+                assertEquals(-1800, engine.state.value.preampMillibels)
+                assertFalse(engine.state.value.enabled, "the equalizer is off")
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val samples = engine.renderOffline(n)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                // Past the unit's delay and any ramp: every sample is the file's, 18 dB down.
+                for (i in DELAY + 2000 until n) {
+                    val expected = (i - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(samples[i] - expected) < 2e-6, "frame $i: ${samples[i]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aQuieterOutputChosenWhilePausedHoldsFromTheFirstFrameAfterResume() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val before = engine.renderOffline(4410)
+                engine.pause()
+                route = dac
+                engine.refreshOutputRoute()
+                assertTrue(engine.play())
+                val after = engine.renderOffline(4410)
+                for (i in DELAY until before.size) {
+                    assertTrue(abs(before[i] - (i - DELAY - n) / 32768.0) < 2e-6, "speaker frame $i")
+                }
+                // Frames the limiter held over the pause included: none reaches the DAC at the speaker's level.
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (before.size + j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j after resume: ${after[j]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun anOutputThatChangedWithoutAnyNoticeGetsItsLevelBeforeTheFirstFrameOfAStart() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val before = engine.renderOffline(4410)
+                engine.pause()
+                // The DAC joins while paused, and neither the notice nor a refresh reaches the engine before Play.
+                route = dac
+                assertTrue(engine.play())
+                val after = engine.renderOffline(4410)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (before.size + j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j after the start: ${after[j]} vs $expected")
+                }
+                assertEquals(0, engine.state.value.preampMillibels, "main-thread state is the refresh's job")
+                engine.refreshOutputRoute()
+                assertEquals(-1800, engine.state.value.preampMillibels)
+
+                // A backup restored with a lower level for the output in use lowers it at once; a higher one does not raise it.
+                runBlocking { engine.restoreOutputLevels(EqualizerPreampRoutes.encodePortable(mapOf("usb:test dac" to -2400))) }
+                assertEquals(-2400, engine.state.value.preampMillibels)
+                runBlocking { engine.restoreOutputLevels(EqualizerPreampRoutes.encodePortable(mapOf("usb:test dac" to -300))) }
+                assertEquals(-2400, engine.state.value.preampMillibels)
+                assertEquals(
+                    mapOf("usb:test dac" to -2400),
+                    EqualizerPreampRoutes.decodePortable(engine.exportOutputLevels()).filterKeys { it.startsWith("usb:") },
+                )
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aQuieterOutputTakesItsLevelFromTheNoticeBeforeTheMainQueueRefresh() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val before = engine.renderOffline(4410)
+                route = dac
+                // Only the posting-thread path: the main-queue refresh has not run yet.
+                engine.applyQuieterRouteNow()
+                val after = engine.renderOffline(4410)
+                assertEquals(0, engine.state.value.preampMillibels, "main-thread state is the refresh's job")
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (before.size + j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j: ${after[j]} vs $expected")
+                }
+                // A track load on the main thread before the refresh must not put the speaker's 0 dB back.
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val reloaded = engine.renderOffline(4410)
+                for (j in DELAY until reloaded.size) {
+                    val expected = (j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(reloaded[j] - expected) < 2e-6, "reloaded frame $j: ${reloaded[j]} vs $expected")
+                }
+                engine.refreshOutputRoute()
+                assertEquals(-1800, engine.state.value.preampMillibels)
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aRaiseMadeWhilePausedRisesInTheNextTrack() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                runBlocking { engine.setPreamp(-2400) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                engine.pause()
+                // Paused: a stray tap toward 0 dB, then Next. Nothing rendered since, so no rise was under way yet.
+                runBlocking { engine.setPreamp(-600) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                val next = engine.renderOffline(4410)
+                val j = next.size - 1
+                val atTarget = (j - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(next[j]) < abs(atTarget) * 0.5, "still well below the target: ${next[j]} vs $atTarget")
+                assertTrue(abs(next[j]) > abs(atTarget) * 10.0.pow(-18.0 / 20.0), "and above where it was")
+
+                // Also when seeking while paused (same core, no deallocateRenderResources) after a stray raise.
+                runBlocking { engine.setPreamp(-2400) }
+                engine.renderOffline(rate)
+                engine.pause()
+                runBlocking { engine.setPreamp(-600) }
+                engine.seekTo(100L, resume = false)
+                assertTrue(engine.play())
+                val sought = engine.renderOffline(4410)
+                val k = sought.size - 1
+                val soughtTarget = (4410 + k - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(sought[k]) < abs(soughtTarget) * 0.5, "seek while paused still rises gently: ${sought[k]} vs $soughtTarget")
+
+                // And when raised while completely stopped (after stop() or before any core ever existed).
+                runBlocking { engine.setPreamp(-2400) }
+                engine.stop()
+                runBlocking { engine.setPreamp(-600) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                val fromStopped = engine.renderOffline(4410)
+                assertTrue(abs(fromStopped[j]) < abs(atTarget) * 0.5, "stopped raise still rises gently: ${fromStopped[j]} vs $atTarget")
+            }
+            engine { cold ->
+                runBlocking { cold.setPreamp(-2400) }
+                runBlocking { cold.setPreamp(-600) }
+                assertTrue(cold.load(long(), autoPlay = true) {})
+                val fromCold = cold.renderOffline(4410)
+                val j = fromCold.size - 1
+                val atTarget = (j - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(fromCold[j]) < abs(atTarget) * 0.5, "pre-load raise still rises gently: ${fromCold[j]} vs $atTarget")
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aLouderOutputChosenWhilePausedStartsTheNextTrackAtItsOwnLevel() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-2400) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                engine.pause()
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val next = engine.renderOffline(4410)
+                for (j in DELAY until next.size) {
+                    val expected = (j - DELAY - n) / 32768.0
+                    assertTrue(abs(next[j] - expected) < 2e-6, "frame $j on the speaker: ${next[j]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aRiseUnderWayCarriesOnIntoTheNextTrack() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                runBlocking { engine.setPreamp(-2400) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                runBlocking { engine.setPreamp(-600) }
+                engine.renderOffline(4410)
+                // Next inside the second of the rise: a new track, a new core, the same gentle climb.
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                val next = engine.renderOffline(4410)
+                val j = next.size - 1
+                val atTarget = (j - DELAY - LONG / 2) / 32768.0 * 10.0.pow(-6.0 / 20.0)
+                assertTrue(abs(next[j]) < abs(atTarget) * 0.5, "still well below the target: ${next[j]} vs $atTarget")
+                assertTrue(abs(next[j]) > abs(atTarget) * 10.0.pow(-24.0 / 20.0 + 6.0 / 20.0), "and above where it started")
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aSteadyAttenuatedRouteDoesNotMuffleTheFirstSecondOfALouderSpeakerTrack() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-2400) }
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                engine.pause()
+                // Unplug DAC -> Speaker (0 dB), then start a track: full level from the first frame past delay.
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val speakerSamples = engine.renderOffline(2000)
+                for (j in DELAY until speakerSamples.size) {
+                    val expected = (j - DELAY - n) / 32768.0
+                    assertTrue(abs(speakerSamples[j] - expected) < 2e-6, "speaker frame $j: ${speakerSamples[j]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aNewTrackOnAQuieterOutputStartsAtItsLevelWhateverTheOldCoreHadReached() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                engine.pause()
+                // Unplugged speaker → DAC while paused; the next track builds a new core from the old one's 0 dB.
+                route = dac
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(first(), autoPlay = true) {})
+                val next = engine.renderOffline(4410)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in DELAY until next.size) {
+                    val expected = (j - DELAY - n) / 32768.0 * gain
+                    assertTrue(abs(next[j] - expected) < 2e-6, "frame $j on the DAC: ${next[j]} vs $expected")
+                }
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aRefreshThatReadsAnOlderRouteStillGivesTheQuieterDeviceInUseItsLevel() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val buds = IosAudioEngine.DetectedRoute(EqualizerOutputKind.BLUETOOTH, "Buds")
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var reads = mutableListOf(buds)
+                var route = buds
+                engine.routeSource = { reads.removeFirstOrNull() ?: route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1000) }
+                route = dac
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(4410)
+                // speaker → buds → DAC: this refresh still reads the buds, the DAC is already playing.
+                reads = mutableListOf(buds)
+                route = dac
+                engine.refreshOutputRoute()
+                val after = engine.renderOffline(4410)
+                val gain = 10.0.pow(-18.0 / 20.0)
+                for (j in after.indices) {
+                    val expected = (4410 + j - DELAY - LONG / 2) / 32768.0 * gain
+                    assertTrue(abs(after[j] - expected) < 2e-6, "frame $j on the DAC: ${after[j]} vs $expected")
+                }
+                engine.refreshOutputRoute()
+                assertEquals(-1800, engine.state.value.preampMillibels, "the DAC's own refresh leaves its level, no floor")
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
+    }
+
+    @Test fun aDeviceMetOnlyInPassingLeavesNoFloorBehind() {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val saved = defaults.objectForKey(PREAMP_ROUTES)
+        defaults.removeObjectForKey(PREAMP_ROUTES)
+        try {
+            engine { engine ->
+                val dac = IosAudioEngine.DetectedRoute(EqualizerOutputKind.USB, "Test DAC")
+                val speaker = IosAudioEngine.DetectedRoute(EqualizerOutputKind.SPEAKER, null)
+                var route = dac
+                engine.routeSource = { route }
+                engine.refreshOutputRoute()
+                runBlocking { engine.setPreamp(-1800) }
+                route = speaker
+                engine.refreshOutputRoute()
+                assertTrue(engine.load(long(), autoPlay = true) {})
+                engine.renderOffline(2000)
+                route = dac
+                engine.applyQuieterRouteNow()
+                route = speaker
+                // The main-queue refresh sees the speaker it already had: the passing DAC's floor must not stay.
+                engine.refreshOutputRoute()
+                assertEquals(0, engine.state.value.preampMillibels)
+                val later = engine.renderOffline(rate + 4410)
+                val j = later.size - 1
+                val expected = (2000 + j - DELAY - LONG / 2) / 32768.0
+                assertTrue(abs(later[j] - expected) < 2e-6, "back at full level after the rise: ${later[j]} vs $expected")
+            }
+        } finally {
+            if (saved == null) defaults.removeObjectForKey(PREAMP_ROUTES) else defaults.setObject(saved, PREAMP_ROUTES)
+        }
     }
 
     @Test fun anOverlapsPositionAskedBeforeItsFirstRenderDoesNotRaise() = engine { engine ->
@@ -301,6 +690,7 @@ internal class IosOfflineEngineTest {
 
         /** The equalizer unit's delay at 44.1 kHz: a two-hundredth of a second. */
         const val DELAY = 220
+        const val PREAMP_ROUTES = "ios_equalizer_preamp_routes"
 
         /** 1.2 s at 44.1 kHz. */
         const val LONG = 52_920

@@ -1,0 +1,12 @@
+<resources>
+    <string name="equalizer_preamp">רמת יציאה</string>
+    <string name="equalizer_preamp_subtitle">מנמיך את מה ש־LatentJam מנגן, גם כשהאקולייזר כבוי, לאוזניות IEM רגישות. נשמר לכל יציאה: כל שקע, ממיר USB DAC או מכשיר Bluetooth, ולא לכל זוג אוזניות שמחובר אליהם. ממיר USB DAC או אוזניות חוטיות ללא רמה משלהם מתחילים ברמה הנמוכה ביותר שנשמרה ליציאות כאלה; Bluetooth ויציאות אחרות מתחילים ב־0 דציבל.</string>
+    <string name="equalizer_preamp_route">יציאה: %1$s</string>
+    <string name="equalizer_preamp_quieter">הנמכת רמת היציאה ב־0.5 דציבל</string>
+    <string name="equalizer_preamp_louder">הגברת רמת היציאה ב־0.5 דציבל</string>
+    <string name="equalizer_preamp_value">%1$s דציבל</string>
+    <string name="output_usb_audio">שמע USB</string>
+    <string name="equalizer_preamp_not_applied">שירים מספריית המוזיקה שרק המערכת יכולה לנגן, למשל שירים מוגנים, מתנגנים בלי ההנמכה הזו.</string>
+    <string name="equalizer_preamp_off_short">הרמה לא מוחלת</string>
+    <string name="equalizer_not_applied_library">האקולייזר לא חל על השיר הזה מספריית המוזיקה: המערכת מנגנת אותו. הוא פועל שוב בשירים אחרים.</string>
+</resources>

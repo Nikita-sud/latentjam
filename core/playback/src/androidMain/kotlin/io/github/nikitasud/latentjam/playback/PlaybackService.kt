@@ -24,6 +24,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaLibraryInfo
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -783,6 +784,15 @@ public class PlaybackService : MediaLibraryService() {
 
     /** Keeps stateful notification icons in step with changes from either the app or System UI. */
     private val playerListener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            // The output refused a float track and float is off now: the same track again, where it was, in 16-bit.
+            if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && AndroidFloatOutput.takeRestart(error.timestampMs)) {
+                recordExternalMediaEvent("player", "float output refused; 16-bit from now on")
+                crossfade?.resumeInterruptedJoin(allowPaused = true)
+                playbackPlayer?.prepare()
+            }
+        }
+
         // The black box records commands ARRIVING; these two record what playback DID and why.
         // Together they close the loop: a pause that executed and was then undone by focus or a
         // remote becomes two attributable lines instead of "the tap did nothing".
@@ -995,6 +1005,8 @@ public class PlaybackService : MediaLibraryService() {
             player = player,
             scope = serviceScope,
             nowMs = SystemClock::elapsedRealtime,
+            routeGuardHoldMs = { routeGuardHoldMs(AndroidEqualizerController.get(this).meter.outputBufferUs) },
+            output = AndroidEqualizerController.get(this).meter,
             // During an overlap the next row is already sounding: Next from any controller
             // carries on from there instead of replaying its opening.
             landNext = {
@@ -1003,6 +1015,12 @@ public class PlaybackService : MediaLibraryService() {
             },
         )
         transportFades = fades
+        // A new output with a lower level, or a level lowered by hand, playing or paused: what is buffered was
+        // processed louder, and the listener who pulls the level down must not wait out the buffer to hear it.
+        serviceScope.launch {
+            val drops = AndroidEqualizerController.get(this@PlaybackService).levelDrops
+            drops.signal.collect { drops.take()?.let { drop -> fades.guardLevelDrop(drop.fromMillibels, drop.toMillibels, drop.byHand) } }
+        }
         val sessionPlayer = object : TransportFadingPlayer(player, fades, ::commandMayWaitForFade) {
             override fun setPlaylistMetadata(playlistMetadata: MediaMetadata) {
                 val marker = playlistMetadata.extras?.getBundle(AndroidQueueCommand.KEY)

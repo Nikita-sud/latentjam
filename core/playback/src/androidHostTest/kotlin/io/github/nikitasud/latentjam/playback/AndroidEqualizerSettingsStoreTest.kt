@@ -74,6 +74,24 @@ internal class AndroidEqualizerSettingsStoreTest {
         assertEquals(1, preferences.writes)
     }
 
+    @Test fun preampPersistsPerOutputRouteWithoutDisturbingCurveMigrationOrSpeakerGain() {
+        val preferences = MemoryPreferences("band_0" to 900)
+        val store = AndroidEqualizerSettingsStore(preferences.value) { null }
+        val usbKey = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.USB, "ddHiFi CX31993")
+        val speakerKey = EqualizerPreampRoutes.keyFor(EqualizerOutputKind.SPEAKER, null)
+        assertEquals(0, store.restore(EqualizerOutputKind.USB, usbKey).preamp)
+        assertEquals(-1850, store.preamps.set(usbKey, -1850))
+        assertEquals(0, store.preamps.enter(EqualizerOutputKind.SPEAKER, speakerKey))
+        assertTrue(store.migrationPending)
+
+        val curve = List(10) { 900 }
+        val reopened = AndroidEqualizerSettingsStore(preferences.value) { curve }
+        val restoredUsb = reopened.restore(EqualizerOutputKind.USB, usbKey)
+        assertEquals(curve, restoredUsb.levels)
+        assertEquals(-1850, restoredUsb.preamp)
+        assertEquals(0, reopened.preamps.enter(EqualizerOutputKind.SPEAKER, speakerKey))
+    }
+
     /** Implements only the preferences operations the real store uses; no Android runtime needed. */
     private class MemoryPreferences(vararg initial: Pair<String, Any>) {
         val values = initial.toMap().toMutableMap()
@@ -82,19 +100,23 @@ internal class AndroidEqualizerSettingsStoreTest {
             arrayOf(SharedPreferences::class.java)) { _, method, args ->
             when (method.name) {
                 "contains" -> values.containsKey(args!![0])
-                "getInt", "getBoolean" -> values[args!![0]] ?: args[1]
+                "getInt", "getBoolean", "getString" -> values[args!![0]] ?: args[1]
                 "edit" -> editor()
                 else -> error("Unexpected preferences call: ${method.name}")
             }
         } as SharedPreferences
 
         private fun editor(): SharedPreferences.Editor {
-            val pending = mutableMapOf<String, Any>()
+            val pending = mutableMapOf<String, Any?>()
             return Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
                 arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
                 when (method.name) {
-                    "putInt", "putBoolean" -> { pending[args!![0] as String] = args[1]; proxy }
-                    "apply" -> { values.putAll(pending); writes++; null }
+                    "putInt", "putBoolean", "putString" -> { pending[args!![0] as String] = args[1]; proxy }
+                    "apply" -> {
+                        pending.forEach { (k, v) -> if (v == null) values.remove(k) else values[k] = v }
+                        writes++
+                        null
+                    }
                     else -> error("Unexpected editor call: ${method.name}")
                 }
             } as SharedPreferences.Editor

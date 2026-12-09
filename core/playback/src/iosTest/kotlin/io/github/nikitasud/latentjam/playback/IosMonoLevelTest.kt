@@ -158,7 +158,7 @@ internal class IosMonoLevelTest {
         check(engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, 512u, null))
         engine.attachNode(player); engine.attachNode(unit)
         engine.connect(player, unit, format); engine.connect(unit, engine.outputNode, format)
-        IntArray(10).usePinned { lj_eq_ios_set_settings(unit, 0, it.addressOf(0), 0) }
+        IntArray(10).usePinned { lj_eq_ios_set_settings(unit, 0, it.addressOf(0), 0, 0) }
         val out = FloatArray(frames)
         try {
             player.scheduleSegment(file, 0, file.length.toUInt(), null, null)

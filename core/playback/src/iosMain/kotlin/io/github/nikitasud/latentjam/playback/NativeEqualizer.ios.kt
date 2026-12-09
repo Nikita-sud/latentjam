@@ -18,7 +18,9 @@ internal actual class NativeEqualizer actual constructor(sampleRate: Int, privat
     }
     private fun apply(value: SoftwareEqualizerSettings) {
         check(!closed)
-        value.levels.toIntArray().usePinned { lj_eq_set_settings(handle, if (value.enabled) 1 else 0, it.addressOf(0), value.bass) }
+        value.levels.toIntArray().usePinned {
+            lj_eq_set_settings(handle, if (value.enabled) 1 else 0, it.addressOf(0), value.bass, value.preamp)
+        }
     }
     actual fun process(interleaved: FloatArray, frames: Int) {
         check(!closed); require(frames >= 0 && frames.toLong() * channels <= interleaved.size)

@@ -3,7 +3,11 @@
 """Verify vendored bytes/notices, then exercise native contracts on the host."""
 import hashlib
 import json
+import os
+import platform
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +77,30 @@ def main():
                     "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"], check=True)
     subprocess.run(["cmake", "--build", str(audio_build), "--parallel", "2"], check=True)
     subprocess.run(["ctest", "--test-dir", str(audio_build), "--output-on-failure"], check=True)
+    audio_tsan = ROOT / "build/audio-contracts-tsan"
+    if audio_tsan.exists():
+        shutil.rmtree(audio_tsan)
+    tsan_compilers = []
+    if sys.platform.startswith("linux"):
+        clang = shutil.which("clang")
+        clangxx = shutil.which("clang++")
+        if clang and clangxx:
+            tsan_compilers = [f"-DCMAKE_C_COMPILER={clang}", f"-DCMAKE_CXX_COMPILER={clangxx}"]
+    subprocess.run(["cmake", "-S", str(ROOT / "core/audio-dsp/src/main/cpp"), "-B", str(audio_tsan),
+                    "-DLJ_EQ_TESTS=ON", "-DCMAKE_BUILD_TYPE=Debug", *tsan_compilers,
+                    "-DCMAKE_C_FLAGS=-fsanitize=thread -fno-omit-frame-pointer",
+                    "-DCMAKE_CXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer",
+                    "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread"], check=True)
+    subprocess.run(["cmake", "--build", str(audio_tsan), "--parallel", "2"], check=True)
+    tsan_ctest = ["ctest", "--test-dir", str(audio_tsan), "--output-on-failure"]
+    # Linux kernels >= 6.6 default vm.mmap_rnd_bits=32, which aborts older TSan runtimes unless ASLR is disabled.
+    if sys.platform.startswith("linux") and shutil.which("setarch"):
+        arch = platform.machine()
+        if subprocess.run(["setarch", arch, "-R", "true"], capture_output=True).returncode == 0:
+            tsan_ctest = ["setarch", arch, "-R", *tsan_ctest]
+    tsan_env = {**os.environ, "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1"}
+    subprocess.run(tsan_ctest, env=tsan_env, check=True)
     build = ROOT / "build/native-contracts"
     subprocess.run(["cmake", "-S", str(ROOT / "core/map-native/src/main/cpp"),
                     "-B", str(build), "-DLJMAP_TESTS=ON", "-DCMAKE_BUILD_TYPE=Debug",

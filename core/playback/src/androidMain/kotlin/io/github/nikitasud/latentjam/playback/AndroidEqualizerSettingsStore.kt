@@ -3,25 +3,40 @@ package io.github.nikitasud.latentjam.playback
 
 import android.content.SharedPreferences
 
-/** Keeps an unsuccessful legacy curve migration retryable, without overwriting later user edits. */
+/**
+ * Keeps an unsuccessful legacy curve migration retryable, without overwriting later user edits,
+ * and stores independent pre-amp gains keyed by audio output route.
+ */
 internal class AndroidEqualizerSettingsStore(
     private val preferences: SharedPreferences,
     private val migrateNativeCurve: () -> List<Int>?,
 ) {
     var migrationPending: Boolean = false
         private set
+    /** Levels per output route; read lazily so the store can be built before preferences are needed. */
+    val preamps: PreampRouteTable by lazy {
+        PreampRouteTable(
+            load = { preferences.getString(KEY_PREAMP_ROUTES, null) },
+            save = { preferences.edit().putString(KEY_PREAMP_ROUTES, it).apply() },
+        )
+    }
 
-    fun restore(): SoftwareEqualizerSettings {
+    fun restore(
+        routeKind: EqualizerOutputKind? = null,
+        routeKey: String = EqualizerPreampRoutes.DEFAULT_KEY,
+    ): SoftwareEqualizerSettings {
         val software = preferences.getInt("software_version", 0) == 1
         val hasLegacyCurve = preferences.contains("preset") || preferences.contains("band_0")
         val migrated = if (!software && hasLegacyCurve) migrateNativeCurve() else null
         migrationPending = !software && hasLegacyCurve && migrated == null
+        preamps.reload()
         val restored = SoftwareEqualizerSettings(
             enabled = preferences.getBoolean("enabled", false),
             levels = if (software) List(10) { preferences.getInt("software_band_$it", 0) }
                 else migrated ?: List(10) { 0 },
             bass = preferences.getInt("bass_boost", 0),
             preset = if (software) preferences.getInt("software_preset", -1).takeIf { it >= 0 } else null,
+            preamp = preamps.enter(routeKind, routeKey),
         ).sanitized()
         // A failed probe must never publish a successful migration marker or a flat replacement.
         // Already migrated settings need no write on startup.
@@ -43,5 +58,9 @@ internal class AndroidEqualizerSettingsStore(
         // Enable/bass changes retain the legacy bands for a later retry. An explicit band edit,
         // preset or reset intentionally replaces that curve and must win over future migration.
         if (commitCurve) migrationPending = false
+    }
+
+    private companion object {
+        const val KEY_PREAMP_ROUTES = "preamp_routes"
     }
 }

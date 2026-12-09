@@ -3141,6 +3141,8 @@ private fun BackupSettings(
             favorites = AppGraph.favorites,
             // The restore runs off the main thread; the switch is applied where the Settings toggle applies it.
             applySmartEnabled = { enabled -> withContext(Dispatchers.Main) { AppGraph.setSmartEnabled(enabled) } },
+            captureOutputLevels = { AppGraph.equalizerOrNull?.exportOutputLevels() },
+            restoreOutputLevels = { levels -> AppGraph.equalizerOrNull?.restoreOutputLevels(levels) },
         )
     }
     // The export job is composition-scoped, and a recreated screen must never inherit a busy flag

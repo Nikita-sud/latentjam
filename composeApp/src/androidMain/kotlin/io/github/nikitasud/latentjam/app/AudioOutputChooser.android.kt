@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +60,10 @@ import io.github.nikitasud.latentjam.app.generated.resources.output_headphones
 import io.github.nikitasud.latentjam.app.generated.resources.output_phone_speaker
 import io.github.nikitasud.latentjam.app.generated.resources.output_selection_failed
 import io.github.nikitasud.latentjam.app.generated.resources.output_title
+import io.github.nikitasud.latentjam.app.generated.resources.output_usb_audio
 import org.jetbrains.compose.resources.stringResource
 
-/** Device selection only: media volume remains owned by Android's hardware/system controls. */
+/** Device selection plus per-output pre-amp trim; system media volume stays owned by Android. */
 @Composable
 internal actual fun rememberAudioOutputChooser(): (() -> Unit)? {
     var visible by remember { mutableStateOf(false) }
@@ -102,7 +105,9 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
     val router = remember(context) {
         context.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
     }
-    val currentOutput = rememberAudioOutputRoute()
+    val equalizer = AppGraph.equalizer
+    val equalizerState by equalizer.state.collectAsState()
+    val currentOutput = reconcileOutputRoute(rememberAudioOutputRoute(), equalizerState)
     var choices by remember(router) { mutableStateOf(router?.outputChoices().orEmpty()) }
     var failed by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -110,7 +115,11 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
     val reduceMotion = rememberReduceMotion()
     var dismissing by remember { mutableStateOf(false) }
 
-    fun refresh() { choices = router?.outputChoices().orEmpty() }
+    LaunchedEffect(equalizer) { equalizer.refreshRoute() }
+    fun refresh() {
+        equalizer.refreshRoute()
+        choices = router?.outputChoices().orEmpty()
+    }
     PlatformForegroundEffect(onReturn = ::refresh)
     DisposableEffect(router) {
         val callback = object : MediaRouter.SimpleCallback() {
@@ -160,7 +169,7 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
             choices.forEach { choice ->
                 val kind = if (choice.selected) currentOutput?.kind else null
                 val icon = when {
-                    kind == AudioOutputKind.WIRED -> Icons.Rounded.Headphones
+                    kind == AudioOutputKind.WIRED || kind == AudioOutputKind.USB -> Icons.Rounded.Headphones
                     kind == AudioOutputKind.BLUETOOTH || choice.bluetooth -> Icons.Rounded.Bluetooth
                     else -> Icons.AutoMirrored.Rounded.VolumeUp
                 }
@@ -168,6 +177,7 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                     currentOutput.name ?: stringResource(when (currentOutput.kind) {
                         AudioOutputKind.SPEAKER -> Res.string.output_phone_speaker
                         AudioOutputKind.WIRED -> Res.string.output_headphones
+                        AudioOutputKind.USB -> Res.string.output_usb_audio
                         AudioOutputKind.BLUETOOTH -> Res.string.output_bluetooth
                         AudioOutputKind.OTHER -> Res.string.output_current
                     })
@@ -185,13 +195,18 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                     modifier = Modifier.semantics { selected = choice.selected }
                         .clickable(enabled = choice.enabled && !dismissing, role = Role.RadioButton) {
                             // A device may disappear between the callback and this tap.
-                            val available = router?.outputChoices()?.any {
+                            val tapped = router?.outputChoices()?.firstOrNull {
                                 it.route === choice.route && it.enabled
-                            } == true
-                            if (!available) {
+                            }
+                            if (router == null || tapped == null) {
                                 failed = true
                                 refresh()
                             } else try {
+                                // Before the system is asked: the output level holds at the quietest connected
+                                // output until the new one is known, so the music never arrives there too loud.
+                                // Not for the output the router has selected now (as it says at this tap, not as
+                                // the row was drawn): picking it moves nothing, and the hold would only dip the music.
+                                if (!tapped.selected) equalizer.outputChangeRequested()
                                 router.selectRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, choice.route)
                                 failed = false
                                 refresh()
@@ -201,6 +216,12 @@ private fun AudioOutputChooserSheet(onDismiss: () -> Unit) {
                         },
                 )
             }
+            AppDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            PreampControlSection(
+                equalizer = equalizer,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                compact = true,
+            )
             AppDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             ListItem(
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),

@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <vector>
 
-static int check(int rate, int channels, bool boosted) { @autoreleasepool {
+static int check(int rate, int channels, bool boosted, int preamp) { @autoreleasepool {
     NSError *error = nil;
     AVAudioEngine *engine = [[AVAudioEngine alloc] init];
     AVAudioPlayerNode *player = [[AVAudioPlayerNode alloc] init];
@@ -16,7 +16,7 @@ static int check(int rate, int channels, bool boosted) { @autoreleasepool {
     [engine attachNode:player]; [engine attachNode:unit];
     [engine connect:player to:unit format:format]; [engine connect:unit to:engine.outputNode format:format];
     int32_t levels[10] = {700, 600, 450, 250, 0, 0, 0, 0, 0, 0};
-    lj_eq_ios_set_settings(unit, boosted, levels, boosted ? 1000 : 0);
+    lj_eq_ios_set_settings(unit, boosted, levels, boosted ? 1000 : 0, preamp);
     const int frames = rate / 5, latency = std::max(1, rate / 200), total = frames + latency;
     std::vector<float> expected(total * channels), actual(total * channels);
     AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
@@ -26,7 +26,7 @@ static int check(int rate, int channels, bool boosted) { @autoreleasepool {
         input.floatChannelData[c][i] = sample; expected[i * channels + c] = sample;
     }
     lj_equalizer *reference = lj_eq_create(rate, channels);
-    lj_eq_set_settings(reference, boosted, levels, boosted ? 1000 : 0); lj_eq_reset(reference);
+    lj_eq_set_settings(reference, boosted, levels, boosted ? 1000 : 0, preamp); lj_eq_reset(reference);
     for (int offset = 0; offset < total; offset += 512) lj_eq_process_f32(reference, expected.data() + offset * channels, std::min(512, total - offset));
     [player scheduleBuffer:input completionHandler:nil];
     if (![engine startAndReturnError:&error]) { NSLog(@"%@",error); return 2; }
@@ -41,13 +41,13 @@ static int check(int rate, int channels, bool boosted) { @autoreleasepool {
     }
     double maximum = 0;
     for (size_t i = 0; i < actual.size(); ++i) maximum = std::max(maximum, std::abs(double(actual[i] - expected[i])));
-    printf("AU vs core: %d Hz, %d channels, boost=%d, max error %.9g, last %.6f/%.6f\n",rate,channels,boosted,maximum,actual.back(),expected.back());
+    printf("AU vs core: %d Hz, %d channels, boost=%d, preamp=%d, max error %.9g, last %.6f/%.6f\n",rate,channels,boosted,preamp,maximum,actual.back(),expected.back());
     [player stop]; [engine stop]; lj_eq_destroy(reference);
     return maximum < 0.00002 ? 0 : 4;
 } }
 int main() {
-    for (int rate : {44100,48000}) for (int channels : {1,2,6}) for (bool boost : {false,true}) {
-        const int result = check(rate,channels,boost); if (result) return result;
+    for (int rate : {44100,48000}) for (int channels : {1,2,6}) for (bool boost : {false,true}) for (int preamp : {0, -1800, 600}) {
+        const int result = check(rate,channels,boost,preamp); if (result) return result;
     }
     return 0;
 }

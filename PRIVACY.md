@@ -28,6 +28,14 @@ assistant, can read them on their own terms.
   recommendations. It is recorded only while *Save listening history* is on in Settings, where
   it can also be cleared at any time.
 - **Your playlists, favourites, hidden tracks, duplicate decisions and settings.**
+- **Your audio outputs** — the kind (speaker, wired, USB, Bluetooth or other) and, when it has one,
+  the name of the output in use and, on Android, of the other connected outputs, such as the name
+  of a Bluetooth headset or a USB DAC — to apply the output level saved for each. A name is stored
+  only for an output that has such a level (one you set, one the app gave it so that it would not
+  start louder than your other outputs, or one that came with a restored backup) and, on Android,
+  for an output on which 32-bit float audio failed to start, so that the app can use 16-bit audio
+  there instead. That note is removed when float audio plays on the output again, and when the
+  app is updated. Device names often contain a person's name.
 
 All of this is stored in the app's private storage on the device. Nothing is shared with the
 developer or with any third party.
@@ -59,7 +67,9 @@ developer or with any third party.
   media folder (`Android/media/…/LatentJam`), which Android removes together with the app.
 - **Local backup** writes a backup file to the location you choose, and restores from it. The file
   carries your playlists, favourites, listening history, recent searches, hidden tracks, SMART
-  exclusions, the duplicate finder's decisions and settings.
+  exclusions, the duplicate finder's decisions and settings. The settings include your output
+  levels, each saved with the name of its output (for example the name of a Bluetooth headset or a
+  USB DAC).
 - **Listening history import** reads a file you choose (a ListenBrainz export or a Last.fm CSV),
   on the device, and adds the listens that match your library to the listening history.
 
