@@ -49,13 +49,16 @@ internal fun EqualizerPresetChooser(
     state: EqualizerState,
     equalizer: EqualizerController,
     settings: AppSettings,
+    /** The saved preset the listener chose or saved last: of two with the same curve, the one shown as playing. */
+    lastName: String?,
+    onLastName: (String?) -> Unit,
     builtInLabel: @Composable (EqualizerPreset) -> String,
 ) {
     val scope = rememberCoroutineScope()
     val saved by settings.customEqualizerPresets.collectAsState()
-    val playing = CustomEqualizerPresets.playing(saved, state)
-    // The saved preset last chosen or saved here: Save offers its name, so saving under it again updates it.
-    var lastName by rememberSaveable { mutableStateOf<String?>(null) }
+    val playing = CustomEqualizerPresets.playing(saved, state, lastName)
+    // A saved name must not read as a built-in preset's: two chips with one label could not be told apart.
+    val builtInNames = state.presets.map { builtInLabel(it) }
     var dialog by remember { mutableStateOf<PresetDialog?>(null) }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +83,7 @@ internal fun EqualizerPresetChooser(
             AppChoiceChip(
                 selected = index == playing,
                 onClick = {
-                    lastName = preset.name
+                    onLastName(preset.name)
                     scope.launch { equalizer.applyCurve(preset.levels, preset.bass) }
                 },
                 label = preset.name,
@@ -97,17 +100,22 @@ internal fun EqualizerPresetChooser(
     when (val shown = dialog) {
         null -> Unit
         PresetDialog.Save -> {
-            val suggested = lastName?.takeIf { CustomEqualizerPresets.indexOfName(saved, it) >= 0 }
-                ?: defaultPresetName(saved)
+            // Saving over a preset is offered only for the one playing now: a preset chosen earlier, before a
+            // built-in one or a band move, is not what the listener hears and must not be replaced in one tap.
+            val suggested = saved.getOrNull(playing)?.name ?: defaultPresetName(saved)
             PresetNameDialog(
                 title = stringResource(Res.string.equalizer_preset_save_title),
                 initialName = suggested,
-                verdict = { name -> saveVerdict(saved, name) },
+                verdict = { name -> saveVerdict(saved, builtInNames, name) },
                 onConfirm = { name ->
                     val levels = state.bands.sortedBy { it.index }.map { it.levelMillibels }
-                    CustomEqualizerPresets.saved(saved, name, levels, state.bassBoostStrength)?.let { updated ->
+                    val bass = state.bassBoostStrength
+                    CustomEqualizerPresets.saved(saved, name, levels, bass)?.let { updated ->
                         settings.setCustomEqualizerPresets(updated)
-                        lastName = CustomEqualizerPresets.cleanName(name)
+                        onLastName(CustomEqualizerPresets.cleanName(name))
+                        // The same sound, now as the saved preset: it shows as playing and can be renamed at once,
+                        // also when the curve was a built-in preset's.
+                        scope.launch { equalizer.applyCurve(levels, bass) }
                     }
                     dialog = null
                 },
@@ -119,11 +127,11 @@ internal fun EqualizerPresetChooser(
             PresetNameDialog(
                 title = stringResource(Res.string.equalizer_preset_rename_title),
                 initialName = shown.name,
-                verdict = { name -> renameVerdict(saved, index, name) },
+                verdict = { name -> renameVerdict(saved, builtInNames, index, name) },
                 onConfirm = { name ->
                     CustomEqualizerPresets.renamed(saved, index, name)?.let { updated ->
                         settings.setCustomEqualizerPresets(updated)
-                        if (lastName.equals(shown.name, ignoreCase = true)) lastName = CustomEqualizerPresets.cleanName(name)
+                        if (lastName.equals(shown.name, ignoreCase = true)) onLastName(CustomEqualizerPresets.cleanName(name))
                     }
                     dialog = null
                 },
@@ -150,27 +158,32 @@ internal fun EqualizerPresetChooser(
 private data class NameVerdict(val confirm: String, val note: String?, val isError: Boolean, val allowed: Boolean)
 
 @Composable
-private fun saveVerdict(saved: List<CustomEqualizerPreset>, name: String): NameVerdict {
+private fun saveVerdict(saved: List<CustomEqualizerPreset>, builtIn: List<String>, name: String): NameVerdict {
     val clean = CustomEqualizerPresets.cleanName(name)
+    val builtInName = isBuiltInName(builtIn, clean)
     val replaces = clean.isNotEmpty() && CustomEqualizerPresets.indexOfName(saved, clean) >= 0
     val full = !replaces && saved.size >= CustomEqualizerPresets.MAX_PRESETS
     return NameVerdict(
         confirm = stringResource(if (replaces) Res.string.equalizer_preset_replace else Res.string.equalizer_preset_save),
         note = when {
+            builtInName -> stringResource(Res.string.equalizer_preset_name_taken)
             full -> stringResource(Res.string.equalizer_preset_full, CustomEqualizerPresets.MAX_PRESETS)
             replaces -> stringResource(Res.string.equalizer_preset_replace_note)
             else -> null
         },
-        isError = full,
-        allowed = clean.isNotEmpty() && !full,
+        isError = full || builtInName,
+        allowed = clean.isNotEmpty() && !full && !builtInName,
     )
 }
 
+private fun isBuiltInName(builtIn: List<String>, clean: String): Boolean =
+    clean.isNotEmpty() && builtIn.any { it.equals(clean, ignoreCase = true) }
+
 @Composable
-private fun renameVerdict(saved: List<CustomEqualizerPreset>, index: Int, name: String): NameVerdict {
+private fun renameVerdict(saved: List<CustomEqualizerPreset>, builtIn: List<String>, index: Int, name: String): NameVerdict {
     val clean = CustomEqualizerPresets.cleanName(name)
     val other = CustomEqualizerPresets.indexOfName(saved, clean)
-    val taken = clean.isNotEmpty() && other >= 0 && other != index
+    val taken = clean.isNotEmpty() && (other >= 0 && other != index || isBuiltInName(builtIn, clean))
     return NameVerdict(
         confirm = stringResource(Res.string.action_rename),
         note = if (taken) stringResource(Res.string.equalizer_preset_name_taken) else null,

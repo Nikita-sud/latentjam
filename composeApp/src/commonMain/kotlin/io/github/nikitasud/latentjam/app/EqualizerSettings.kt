@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -64,6 +65,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
     val crossfade by settings.crossfadeSeconds.collectAsState()
     val adaptiveCrossfade by settings.adaptiveCrossfade.collectAsState()
     val savedPresets by settings.customEqualizerPresets.collectAsState()
+    var lastPresetName by rememberSaveable { mutableStateOf<String?>(null) }
 
     FadingLazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -87,7 +89,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
                             Text(
                                 if (!state.enabled) stringResource(Res.string.state_off)
                                 else state.presets.find { it.index == state.activePreset }?.let { equalizerPresetLabel(it) }
-                                    ?: savedPresets.getOrNull(CustomEqualizerPresets.playing(savedPresets, state))?.name
+                                    ?: savedPresets.getOrNull(CustomEqualizerPresets.playing(savedPresets, state, lastPresetName))?.name
                                     ?: stringResource(Res.string.equalizer_custom),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -120,7 +122,7 @@ internal fun EqualizerSettings(equalizer: EqualizerController, settings: AppSett
         if (state.available) {
             item {
                 ToneCard {
-                    EqualizerPresetChooser(state, equalizer, settings) { equalizerPresetLabel(it) }
+                    EqualizerPresetChooser(state, equalizer, settings, lastPresetName, { lastPresetName = it }) { equalizerPresetLabel(it) }
                     response?.let { curve ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.equalizer_response), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))

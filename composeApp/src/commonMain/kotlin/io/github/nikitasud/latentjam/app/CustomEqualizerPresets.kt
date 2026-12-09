@@ -92,12 +92,15 @@ internal object CustomEqualizerPresets {
 
     /**
      * The saved preset playing now: the equalizer is on, no built-in preset is selected, and the bands and the bass
-     * are the preset's. The first such preset when two hold the same curve; -1 when none.
+     * are the preset's. When two hold the same curve, the one named [preferred] (the one the listener chose last),
+     * else the first; -1 when none.
      */
-    fun playing(presets: List<CustomEqualizerPreset>, state: EqualizerState): Int {
+    fun playing(presets: List<CustomEqualizerPreset>, state: EqualizerState, preferred: String? = null): Int {
         if (!state.enabled || state.activePreset != null || state.bands.size != BANDS) return -1
         val levels = state.bands.sortedBy { it.index }.map { it.levelMillibels }
-        return presets.indexOfFirst { it.levels == levels && it.bass == state.bassBoostStrength }
+        val matches = presets.indices.filter { presets[it].levels == levels && presets[it].bass == state.bassBoostStrength }
+        return matches.firstOrNull { preferred != null && presets[it].name.equals(preferred, ignoreCase = true) }
+            ?: matches.firstOrNull() ?: -1
     }
 
     /**

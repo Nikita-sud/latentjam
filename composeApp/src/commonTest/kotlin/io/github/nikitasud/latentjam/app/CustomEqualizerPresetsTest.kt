@@ -80,6 +80,14 @@ class CustomEqualizerPresetsTest {
     }
 
     @Test
+    fun ofTwoPresetsWithOneCurveTheOneChosenLastIsShownAsPlaying() {
+        val list = listOf(CustomEqualizerPreset("Headphones", curve, 0), CustomEqualizerPreset("Car", curve, 0))
+        assertEquals(0, CustomEqualizerPresets.playing(list, state(curve)))
+        assertEquals(1, CustomEqualizerPresets.playing(list, state(curve), preferred = "car"))
+        assertEquals(0, CustomEqualizerPresets.playing(list, state(curve), preferred = "Gone"))
+    }
+
+    @Test
     fun theStoredTextRoundTripsAndADamagedEntryIsLeftOutAlone() {
         val list = listOf(
             CustomEqualizerPreset("IEM; \"x\" = 1, : .", curve, 250),
