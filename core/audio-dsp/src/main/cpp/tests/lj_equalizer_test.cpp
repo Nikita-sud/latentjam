@@ -12,7 +12,15 @@
 
 static std::atomic<bool> watch{false};
 static std::atomic<int> allocations{0};
-#if defined(__SANITIZE_THREAD__) || (defined(__has_feature) && __has_feature(thread_sanitizer))
+// GCC parses the whole condition, so __has_feature(...) may not share a line with its own defined() check.
+#if defined(__SANITIZE_THREAD__)
+#define LJ_THREAD_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define LJ_THREAD_SANITIZER 1
+#endif
+#endif
+#if defined(LJ_THREAD_SANITIZER)
 #define LJ_TRACK_ALLOCATIONS 0
 #else
 #define LJ_TRACK_ALLOCATIONS 1
