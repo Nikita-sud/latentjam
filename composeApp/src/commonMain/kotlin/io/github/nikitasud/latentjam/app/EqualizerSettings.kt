@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -405,20 +407,25 @@ private fun ToneCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+private const val SCALE_GLIDE_MS = 250
+
 /** The actual linear filter response on a logarithmic frequency axis. */
 @Composable
 private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
     val accent = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
     val grid = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val scale = maxOf(12f, ceil(response.points.maxOf { abs(it.gainDb) } / 6f) * 6f)
+    val scaleTarget = maxOf(12f, ceil(response.points.maxOf { abs(it.gainDb) } / 6f) * 6f)
+    // The scale steps (12, 18, 24 dB) as the curve grows. The labels name the new step at once, and the curve glides
+    // to it, so that a slider crossing a step does not make the whole graph jump (#48).
+    val scale by animateFloatAsState(scaleTarget, tween(SCALE_GLIDE_MS), label = "equalizer scale")
     val description = stringResource(Res.string.equalizer_response)
     Row(Modifier.fillMaxWidth().height(112.dp)) {
         Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
             val scaleStyle = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr)
-            Text("+${scale.roundToInt()}", style = scaleStyle, color = labelColor)
+            Text("+${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
             Text(stringResource(Res.string.equalizer_preamp_value, "0"), style = scaleStyle, color = labelColor)
-            Text("−${scale.roundToInt()}", style = scaleStyle, color = labelColor)
+            Text("−${scaleTarget.roundToInt()}", style = scaleStyle, color = labelColor)
         }
         Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp).semantics { contentDescription = description }) {
             for (fraction in listOf(0f, 0.5f, 1f)) {
@@ -427,7 +434,8 @@ private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
             val path = Path()
             response.points.forEachIndexed { index, point ->
                 val x = size.width * index / response.points.lastIndex
-                val y = size.height * (0.5f - point.gainDb / (2 * scale))
+                // While the scale is still gliding to a larger step, the peak stays on the graph's edge.
+                val y = (size.height * (0.5f - point.gainDb / (2 * scale))).coerceIn(0f, size.height)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             val fill = Path().apply {
