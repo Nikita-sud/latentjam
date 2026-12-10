@@ -112,7 +112,7 @@ jobs:
         run: |
           commit=$(git rev-parse "$GITHUB_SHA^{commit}")
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" \
-            registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:1ea8bef1820bff06c2974e31b4fc4c79c364cd24231b86e71fa4b926797e0dac \
+            registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie@sha256:dee12d536b891127ee984a699ce6542486f652b740f9f8ed56a9fa5b9c8a2bf2 \
             bash /src/tools/release/ci_fdroid_build.sh "${{ matrix.abi }}" "$commit"
 
   ios:
