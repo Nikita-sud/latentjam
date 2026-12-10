@@ -1,0 +1,4 @@
+Open any audio file from a file manager or a messenger: it plays without joining your library, and "Add to library" keeps it.
+Output level: make LatentJam quieter for sensitive headphones, remembered separately for the jack, a USB DAC and each Bluetooth device.
+Save your own equaliser presets, rename and delete them; they travel in the local backup.
+Android now sends 32-bit float sound to the output, so the equaliser and the level control lose no detail.
