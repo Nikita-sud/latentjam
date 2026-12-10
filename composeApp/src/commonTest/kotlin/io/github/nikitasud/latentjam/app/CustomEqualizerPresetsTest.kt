@@ -124,4 +124,11 @@ class CustomEqualizerPresetsTest {
 
     private fun assertNotNullList(value: List<CustomEqualizerPreset>?): List<CustomEqualizerPreset> =
         kotlin.test.assertNotNull(value)
+
+    @Test
+    fun aLongNameWhoseVisiblePartIsCutOffIsNoName() {
+        val name = "\u200B".repeat(CustomEqualizerPresets.MAX_NAME_CHARS) + "a"
+        assertEquals("", CustomEqualizerPresets.cleanName(name))
+        assertEquals(CustomEqualizerPresets.cleanName(name), CustomEqualizerPresets.cleanName(CustomEqualizerPresets.cleanName(name)))
+    }
 }

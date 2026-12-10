@@ -49,11 +49,16 @@ internal object CustomEqualizerPresets {
                 append(char)
             }
         }
-        // A name of zero-width or direction marks alone shows as an empty chip: no name.
-        if (!hasVisibleText(folded)) return ""
-        if (folded.length <= MAX_NAME_CHARS) return folded
-        val cut = if (folded[MAX_NAME_CHARS - 1].isHighSurrogate()) MAX_NAME_CHARS - 1 else MAX_NAME_CHARS
-        return folded.substring(0, cut).trimEnd()
+        val kept =
+            if (folded.length <= MAX_NAME_CHARS) {
+                folded
+            } else {
+                val cut = if (folded[MAX_NAME_CHARS - 1].isHighSurrogate()) MAX_NAME_CHARS - 1 else MAX_NAME_CHARS
+                folded.substring(0, cut).trimEnd()
+            }
+        // A name of zero-width or direction marks alone shows as an empty chip: no name. Asked of
+        // what is kept, because the visible part of a long name may be the part that was cut off.
+        return if (hasVisibleText(kept)) kept else ""
     }
 
     /** The index of the preset named [name], ignoring case, or -1. */
