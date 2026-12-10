@@ -69,7 +69,7 @@ developer or with any third party.
   carries your playlists, favourites, listening history, recent searches, hidden tracks, SMART
   exclusions, the duplicate finder's decisions and settings. The settings include your output
   levels, each saved with the name of its output (for example the name of a Bluetooth headset or a
-  USB DAC).
+  USB DAC), and the equaliser presets you saved, with the names you gave them.
 - **Listening history import** reads a file you choose (a ListenBrainz export or a Last.fm CSV),
   on the device, and adds the listens that match your library to the listening history.
 

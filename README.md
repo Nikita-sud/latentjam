@@ -104,8 +104,9 @@ backup), uninstall, install the other one, then restore. The backup carries your
 (including manual order, addition order and *Keep together in SMART*), your favourites in their order, listening history, recent
 searches, hidden tracks, the tracks and artists you told SMART not to recommend, the duplicate
 finder's decisions (the copies you marked *Not duplicates*), and your settings. Your current queue
-and the equaliser are not part of it, except your output levels, which travel with the names of
-their outputs; the song analysis isn't included either and runs again.
+and the equaliser's current setting are not part of it. Two things from the equaliser are: the
+presets you saved, with the names you gave them, and your output levels, with the names of their
+outputs. The song analysis isn't included either and runs again.
 Restore with the same version or a newer one: an older version refuses a newer backup whole rather
 than restore half of it, so if the install you switch to is behind (F-Droid builds a release some
 days after it appears here), wait for its update first.
