@@ -417,7 +417,7 @@ private fun BandCurve(response: EqualizerFrequencyResponse, enabled: Boolean) {
         Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
             val scaleStyle = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr)
             Text("+${scale.roundToInt()}", style = scaleStyle, color = labelColor)
-            Text("0 dB", style = scaleStyle, color = labelColor)
+            Text(stringResource(Res.string.equalizer_preamp_value, "0"), style = scaleStyle, color = labelColor)
             Text("−${scale.roundToInt()}", style = scaleStyle, color = labelColor)
         }
         Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp).semantics { contentDescription = description }) {
