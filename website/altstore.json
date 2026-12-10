@@ -18,13 +18,20 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.9.8",
+          "date": "2026-12-10T20:15:25Z",
+          "localizedDescription": "Any audio file can be opened and played without adding it to the library, each output gets its own level for sensitive headphones, and the equaliser keeps the presets you save. Still fully on-device: no account, no catalogue, no network.",
+          "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.8/LatentJam-v0.9.8-unsigned.ipa",
+          "size": 46345730,
+          "buildVersion": "49",
+          "minOSVersion": "15.1"
+        },
+        {
           "version": "0.9.7",
           "date": "2026-12-01T06:57:39Z",
           "localizedDescription": "Folders can be albums again, the sound of a video can become a track, moved files keep their history on Android 11+, and SMART builds its queues with a new engine. Plus a long list of fixes on Android and iOS. Still fully on-device: no account, no catalogue, no network.",
           "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.7/LatentJam-v0.9.7-unsigned.ipa",
-          "size": 46134642,
-          "buildVersion": "48",
-          "minOSVersion": "15.1"
+          "size": 46134642
         },
         {
           "version": "0.9.6",
@@ -152,11 +159,11 @@
           "NSAppleMusicUsageDescription": "LatentJam uses your on-device music library to organize tracks and make private recommendations locally."
         }
       },
-      "version": "0.9.7",
-      "versionDate": "2026-12-01T06:57:39Z",
-      "versionDescription": "Folders can be albums again, the sound of a video can become a track, moved files keep their history on Android 11+, and SMART builds its queues with a new engine. Plus a long list of fixes on Android and iOS. Still fully on-device: no account, no catalogue, no network.",
-      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.7/LatentJam-v0.9.7-unsigned.ipa",
-      "size": 46134642
+      "version": "0.9.8",
+      "versionDate": "2026-12-10T20:15:25Z",
+      "versionDescription": "Any audio file can be opened and played without adding it to the library, each output gets its own level for sensitive headphones, and the equaliser keeps the presets you save. Still fully on-device: no account, no catalogue, no network.",
+      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.8/LatentJam-v0.9.8-unsigned.ipa",
+      "size": 46345730
     }
   ],
   "news": []
