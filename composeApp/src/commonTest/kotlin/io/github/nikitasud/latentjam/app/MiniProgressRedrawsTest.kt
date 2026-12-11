@@ -38,4 +38,13 @@ class MiniProgressRedrawsTest {
     fun aSampleThatDidNotMoveIsOneRedraw() {
         assertEquals(1, miniProgressRedraws(deltaFraction = 0f, widthPx = 900))
     }
+
+    @Test
+    fun aSampleAfterALongSilenceMeansThePillWasAway() {
+        assertEquals(false, miniProgressWasAway(null))
+        assertEquals(false, miniProgressWasAway(1_000))
+        assertEquals(false, miniProgressWasAway(2_000))
+        assertEquals(true, miniProgressWasAway(2_001))
+        assertEquals(true, miniProgressWasAway(600_000))
+    }
 }

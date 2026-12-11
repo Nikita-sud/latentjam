@@ -297,6 +297,13 @@ internal const val FOR_YOU_QUEUED_EXCLUSION = 25
 // playback does not invalidate the browse shell every 500 ms.
 internal const val MINI_PLAYER_PROGRESS_STEP_MS = 1_000L
 
+/**
+ * Whether the mini player's playhead went unwatched before this sample: samples come once a step
+ * while it is on screen, so a longer silence means the pill was not collecting. Null is the first sample.
+ */
+internal fun miniProgressWasAway(sinceLastSampleMs: Long?): Boolean =
+    sinceLastSampleMs != null && sinceLastSampleMs > 2 * MINI_PLAYER_PROGRESS_STEP_MS
+
 /** The most redraws of the mini player's playhead in one step of ordinary playback. */
 internal const val MINI_PLAYER_MAX_REDRAWS = 20
 
@@ -1634,10 +1641,18 @@ internal fun MiniPlayerProgress(
     androidx.compose.runtime.key(progressSample.first) {
         val animatedProgress = remember { Animatable(progressSample.second) }
         var widthPx by remember { mutableIntStateOf(0) }
+        var lastSample by remember { mutableStateOf<kotlin.time.TimeMark?>(null) }
         LaunchedEffect(progressSample.second, reduceMotion) {
-            if (reduceMotion || progressSample.second < animatedProgress.value) {
+            val sinceLastMs = lastSample?.elapsedNow()?.inWholeMilliseconds
+            lastSample = kotlin.time.TimeSource.Monotonic.markNow()
+            if (reduceMotion || progressSample.second < animatedProgress.value ||
+                miniProgressWasAway(sinceLastMs)
+            ) {
                 // Track replacement, repeat-one and explicit restart all regress. Sweeping the
                 // bar backward for a second misrepresents playback, so regressions snap.
+                // So does the first sample after the pill was not watching (screen off, app in the
+                // background, the full player open): the line would race through minutes of music
+                // it never showed, as if catching up.
                 animatedProgress.snapTo(progressSample.second)
             } else {
                 val from = animatedProgress.value
