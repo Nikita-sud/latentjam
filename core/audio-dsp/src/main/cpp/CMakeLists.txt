@@ -43,6 +43,11 @@ if(LJ_EQ_TESTS)
     target_include_directories(lj_loudness_test PRIVATE .)
     target_link_libraries(lj_loudness_test PRIVATE lj_equalizer Threads::Threads)
     add_test(NAME loudness COMMAND lj_loudness_test)
+    add_executable(lj_aac_test tests/lj_aac_test.cpp ${LJ_AAC_SOURCES})
+    target_compile_options(lj_aac_test PRIVATE -ffp-contract=off -fno-fast-math)
+    add_test(NAME aac COMMAND lj_aac_test)
+    # Decodes an ADTS file to raw PCM, for tools/aac/compare.py.
+    add_executable(lj_aac_tool tests/lj_aac_tool.cpp ${LJ_AAC_SOURCES})
 endif()
 
 option(LJ_EQ_APPLE_TESTS "Run AVAudioEngine tests (requires available host CoreAudio services)" OFF)
