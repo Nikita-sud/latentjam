@@ -155,6 +155,9 @@ import io.github.nikitasud.latentjam.smart.TrackId
 import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.addOutline
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -1474,6 +1477,10 @@ internal fun MiniPlayerPill(
                 )
                 .clip(playerShape)
                 .then(if (bar) Modifier else Modifier.background(miniSurface, playerShape).border(1.dp, edge, playerShape))
+                // Android 7 does not apply the clip above here (seen on its emulator): the playhead ran the pill's
+                // whole width along its foot and stuck out past both rounded corners. Clipped while drawing, it
+                // stays inside on every version.
+                .then(if (bar) Modifier else Modifier.clipWhileDrawing(playerShape))
                 .clickable(onClick = onOpen),
         ) {
             // At compact widths or large text, give the song name the room it needs. Previous
@@ -1617,6 +1624,14 @@ internal fun miniPlayerSurfaceColor(accent: () -> TrackAccent): () -> Color {
     val share = if (scheme.surface.luminance() < 0.5f) 0.72f else 0.35f
     val floor = scheme.surfaceContainer
     return remember(accent, floor, share) { { lerp(floor, accent().container, share) } }
+}
+
+/** Clips what is drawn to [shape] on the canvas itself, for where the platform's outline clip is not applied. */
+private fun Modifier.clipWhileDrawing(shape: androidx.compose.ui.graphics.Shape): Modifier = drawWithContent {
+    val path = androidx.compose.ui.graphics.Path().apply {
+        addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent))
+    }
+    clipPath(path) { this@drawWithContent.drawContent() }
 }
 
 /** Isolates the playhead ticker from the rest of the browse hierarchy. */
