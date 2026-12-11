@@ -152,6 +152,9 @@ import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -293,6 +296,20 @@ internal const val FOR_YOU_QUEUED_EXCLUSION = 25
 // The full player owns precise seeking; the browse pill updates this glanceable hint less often so
 // playback does not invalidate the browse shell every 500 ms.
 internal const val MINI_PLAYER_PROGRESS_STEP_MS = 1_000L
+
+/** The most redraws of the mini player's playhead in one step of ordinary playback. */
+internal const val MINI_PLAYER_MAX_REDRAWS = 20
+
+/**
+ * How many times the mini player's playhead is redrawn while it crosses [deltaFraction] of a line [widthPx] wide
+ * in one step: once for each pixel it moves. Null for a move of more pixels than [MINI_PLAYER_MAX_REDRAWS], or
+ * before the width is known: that is a jump, and is animated as one sweep.
+ */
+internal fun miniProgressRedraws(deltaFraction: Float, widthPx: Int): Int? {
+    if (widthPx <= 0) return null
+    val pixels = kotlin.math.ceil(deltaFraction * widthPx).toInt()
+    return if (pixels > MINI_PLAYER_MAX_REDRAWS) null else pixels.coerceAtLeast(1)
+}
 
 /**
  * The pill's own height, above whatever navigation-bar inset it is sitting on.
@@ -1616,26 +1633,41 @@ internal fun MiniPlayerProgress(
     val reduceMotion = rememberReduceMotion()
     androidx.compose.runtime.key(progressSample.first) {
         val animatedProgress = remember { Animatable(progressSample.second) }
+        var widthPx by remember { mutableIntStateOf(0) }
         LaunchedEffect(progressSample.second, reduceMotion) {
             if (reduceMotion || progressSample.second < animatedProgress.value) {
                 // Track replacement, repeat-one and explicit restart all regress. Sweeping the
                 // bar backward for a second misrepresents playback, so regressions snap.
                 animatedProgress.snapTo(progressSample.second)
             } else {
-                animatedProgress.animateTo(
-                    targetValue = progressSample.second,
-                    animationSpec = tween(
-                        MINI_PLAYER_PROGRESS_STEP_MS.toInt(),
-                        easing = LinearEasing,
-                    ),
-                )
+                val from = animatedProgress.value
+                val to = progressSample.second
+                val redraws = miniProgressRedraws(to - from, widthPx)
+                if (redraws == null) {
+                    // A jump (a seek, a first sample): one smooth sweep, as before.
+                    animatedProgress.animateTo(
+                        targetValue = to,
+                        animationSpec = tween(
+                            MINI_PLAYER_PROGRESS_STEP_MS.toInt(),
+                            easing = LinearEasing,
+                        ),
+                    )
+                } else {
+                    // Ordinary playback moves the line a few pixels a second. Animating that asked for every
+                    // display frame, each redrawing the window for a fraction of a pixel (measured: 27-36
+                    // frames a second on every library page). One redraw per pixel is all that can be seen.
+                    for (step in 1..redraws) {
+                        delay(MINI_PLAYER_PROGRESS_STEP_MS / redraws)
+                        animatedProgress.snapTo(from + (to - from) * step / redraws)
+                    }
+                }
             }
         }
         // A timeline fills from the left in every language (TimeDirection).
         TimeDirection {
             LinearProgressIndicator(
                 progress = { animatedProgress.value },
-                modifier = modifier,
+                modifier = modifier.onSizeChanged { widthPx = it.width },
                 color = accent.onContainer.copy(alpha = 0.9f),
                 trackColor = Color.Transparent,
                 drawStopIndicator = {},
