@@ -985,6 +985,8 @@ public class PlaybackService : MediaLibraryService() {
                     DecodedPcmExtractorsFactory(),
                 ),
             )
+            // Less read-ahead where the heap is small: decoded tracks would fill it.
+            .setLoadControl(PlaybackBuffer.loadControl())
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setMaxSeekToPreviousPositionMs(PREVIOUS_RESTART_THRESHOLD_MS)
