@@ -57,6 +57,8 @@ constexpr int kMaxSfb = 64;
 constexpr int kZeroBook = 0, kEscapeBook = 11, kNoiseBook = 13, kIntensityOutBook = 14, kIntensityInBook = 15;
 constexpr int kOnlyLong = 0, kLongStart = 1, kEightShort = 2, kLongStop = 3;
 constexpr double kPi = 3.14159265358979323846;
+// Full scale is 1. Decoded sound overshoots it a little; nothing real is sixteen times as loud.
+constexpr float kSaneLevel = 16.0f;
 
 const int kSampleRates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
 const int16_t *const kSwbLong[12] = {SWB_OFFSET_1024_96, SWB_OFFSET_1024_96, SWB_OFFSET_1024_64, SWB_OFFSET_1024_48,
@@ -789,8 +791,17 @@ int Decoder::decode(const uint8_t *data, size_t bytes, float *out) {
         reset();
         return -1;
     }
+    bool sane = true;
     for (int ch = 0; ch < coreChannels; ++ch) {
         synthesise(s.channel[ch], s.longTransform, s.shortTransform, s.window, s.block);
+        // A frame of valid syntax can still ask for a gain no sound has (the largest scalefactors under a noise
+        // shaping filter that blows up): its samples overflow, and would stay in every filter that feeds back.
+        for (int n = 0; n < kFrame; ++n) if (!(std::fabs(s.channel[ch].time[n]) < kSaneLevel)) sane = false;
+    }
+    if (!sane) {
+        std::memset(out, 0, sizeof(float) * samples * channels);
+        reset();
+        return -1;
     }
     if (!s.doubled) {
         for (int n = 0; n < kFrame; ++n)
@@ -806,6 +817,14 @@ int Decoder::decode(const uint8_t *data, size_t bytes, float *out) {
             out[2 * n + 1] = produced == 2 ? wide[1][n] : wide[0][n];
         } else {
             out[n] = produced == 2 ? 0.5f * (wide[0][n] + wide[1][n]) : wide[0][n];
+        }
+    }
+    // The same for what SBR made of it: an envelope can ask for any gain.
+    for (int n = 0; n < 2 * kFrame * channels; ++n) {
+        if (!(std::fabs(out[n]) < kSaneLevel)) {
+            std::memset(out, 0, sizeof(float) * samples * channels);
+            reset();
+            return -1;
         }
     }
     return 2 * kFrame;

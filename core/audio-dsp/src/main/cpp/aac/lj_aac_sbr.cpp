@@ -913,6 +913,11 @@ public:
         for (ChannelState &c : state_) c.clear();
         if (stereo_) stereo_->reset();
         frameRead_ = false;
+        // What comes next is another place in the stream. Its envelopes may be coded as differences to ones never
+        // read, and built on those of the old place they come out many times too loud: as after a frame without
+        // data, the high band waits for the stream's next header, which starts it afresh.
+        headerSeen_ = false;
+        delta_[0] = delta_[1] = DeltaState();
     }
 
 private:

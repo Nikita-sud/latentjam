@@ -81,8 +81,9 @@ internal class AacPacketDecoder private constructor(private var handle: Long) : 
                 decoder.close()
                 return null
             }
-            decoder.reset()
-            return decoder
+            // A fresh one, not this one reset: a reset makes SBR wait for the stream's next header, as after a seek.
+            decoder.close()
+            return open(audioSpecificConfig)
         }
     }
 }

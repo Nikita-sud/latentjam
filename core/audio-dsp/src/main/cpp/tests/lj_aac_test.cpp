@@ -108,6 +108,47 @@ void intensityStereoCopiesTheLeftChannelScaled() {
     CHECK(ratio[1] > 0.45 && ratio[1] < 0.75, "ratio %g", ratio[1]);
 }
 
+void aFrameThatOverflowsIsSilenceAndLeavesNothingBehind() {
+    // Valid syntax, impossible sound: the largest scalefactor, the largest coefficients and a noise shaping filter
+    // of order 12 at its limit. The samples overflow; they must not reach the output or stay in any filter.
+    BitWriter w;
+    w.put(0, 3); w.put(0, 4);
+    w.put(255, 8);
+    w.put(0, 1); w.put(0, 2); w.put(0, 1); w.put(30, 6); w.put(0, 1);
+    w.put(11, 4); w.put(30, 5);
+    for (int i = 0; i < 30; ++i) w.put(0, 1);
+    w.put(0, 1);                                            // no pulses
+    w.put(1, 1);                                            // noise shaping:
+    w.put(1, 2); w.put(1, 1); w.put(30, 6); w.put(12, 5);   // one filter, 4-bit coefficients, 30 bands, order 12
+    w.put(0, 1); w.put(0, 1);
+    for (int i = 0; i < 12; ++i) w.put(8, 4);               // every coefficient -8
+    w.put(0, 1);                                            // no gain control
+    for (int pair = 0; pair < 352 / 2; ++pair) {            // bands 0..29 at 44.1 kHz hold 352 coefficients
+        w.put(4, 5);                                        // codebook 11: the pair (16, 16), both escapes
+        w.put(0, 2);                                        // both positive
+        for (int i = 0; i < 2; ++i) { w.put(0x1fe, 9); w.put(4095, 12); }  // escape: 2^12 + 4095 = 8191
+    }
+    w.put(7, 3);
+    // A quiet noise frame before and after.
+    BitWriter quiet;
+    quiet.put(0, 3); quiet.put(0, 4);
+    noiseChannel(quiet, 120, 256 + 30, 30, true);
+    quiet.put(7, 3);
+    for (const uint8_t *config : {kMono44}) {
+        ljaac::Decoder decoder;
+        CHECK(decoder.configure(config, 2), "configuration refused");
+        std::vector<float> pcm(2048 * 2);
+        for (int i = 0; i < 4; ++i) decoder.decode(quiet.bytes.data(), quiet.bytes.size(), pcm.data());
+        const double before = rms(pcm.data(), 1024);
+        const int hot = decoder.decode(w.bytes.data(), w.bytes.size(), pcm.data());
+        CHECK(hot < 0, "the overflowing frame was accepted: %d", hot);
+        for (int i = 0; i < 1024; ++i) if (pcm[i] != 0.0f) { CHECK(false, "the overflowing frame is not silence"); break; }
+        for (int i = 0; i < 4; ++i) decoder.decode(quiet.bytes.data(), quiet.bytes.size(), pcm.data());
+        const double after = rms(pcm.data(), 1024);
+        CHECK(std::isfinite(after) && std::fabs(after / before - 1.0) < 0.2, "level before %g, after %g", before, after);
+    }
+}
+
 void streamsOutsideTheDecoderAreRefused() {
     ljaac::Decoder decoder;
     const uint8_t surround[2] = {0x12, 0x30}, main[2] = {0x0a, 0x10}, short960[2] = {0x12, 0x14}, noRate[2] = {0x16, 0x90};
@@ -155,6 +196,7 @@ void damagedInputIsSilenceNotACrash() {
 int main() {
     noiseSubstitutionFollowsItsLevel();
     intensityStereoCopiesTheLeftChannelScaled();
+    aFrameThatOverflowsIsSilenceAndLeavesNothingBehind();
     streamsOutsideTheDecoderAreRefused();
     damagedInputIsSilenceNotACrash();
     if (failures) { std::printf("%d failed\n", failures); return 1; }
