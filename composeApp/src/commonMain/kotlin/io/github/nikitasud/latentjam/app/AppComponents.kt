@@ -1692,9 +1692,12 @@ internal fun MiniPlayerProgress(
                     // Ordinary playback moves the line a few pixels a second. Animating that asked for every
                     // display frame, each redrawing the window for a fraction of a pixel (measured: 27-36
                     // frames a second on every library page). One redraw per pixel is all that can be seen.
+                    // Drawn first, waited after: the last redraw lands before the next sample arrives and
+                    // cancels this run. Waiting first lost it every step, and on a track of half an hour or
+                    // more (one redraw a step) the line fell behind until it was swept as a jump.
                     for (step in 1..redraws) {
-                        delay(MINI_PLAYER_PROGRESS_STEP_MS / redraws)
                         animatedProgress.snapTo(from + (to - from) * step / redraws)
+                        if (step < redraws) delay(MINI_PLAYER_PROGRESS_STEP_MS / redraws)
                     }
                 }
             }
