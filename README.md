@@ -19,6 +19,7 @@
   <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-F9A825?style=flat-square">
   <a href="https://github.com/sponsors/Nikita-sud"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-%E2%9D%A4-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://paypal.me/NichitaBulgaru"><img alt="PayPal" src="https://img.shields.io/badge/PayPal-donate-003087?style=flat-square&logo=paypal&logoColor=white"></a>
+  <a href="https://ko-fi.com/latentjam"><img alt="Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?style=flat-square&logo=kofi&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -329,7 +330,8 @@ Gradle doesn't track these variables, so add `--rerun` to the test task, e.g.
 ## Support
 
 LatentJam is free and has no paid tier: no account, no ads, no analytics. You can support it through
-**[GitHub Sponsors](https://github.com/sponsors/Nikita-sud)** or **[PayPal](https://paypal.me/NichitaBulgaru)**.
+**[GitHub Sponsors](https://github.com/sponsors/Nikita-sud)**, **[Ko-fi](https://ko-fi.com/latentjam)** or
+**[PayPal](https://paypal.me/NichitaBulgaru)**.
 Donations go towards an App Store release and keep the project going. Stars, issues and pull
 requests help just as much — see [Contributing](#contributing).
 
