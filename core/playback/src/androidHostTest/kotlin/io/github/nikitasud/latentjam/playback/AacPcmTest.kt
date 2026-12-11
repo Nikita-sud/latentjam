@@ -1,0 +1,173 @@
+/* Copyright (c) 2026 LatentJam Project. SPDX-License-Identifier: Apache-2.0 */
+package io.github.nikitasud.latentjam.playback
+
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mp4.Mp4Extractor
+import kotlin.math.abs
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * AAC through the extractor wrapper and LatentJam's own decoder (issue #47). The expected PCM is ffmpeg's decode of
+ * the same packets: two independent decoders must agree to the last bit of 16, give or take its rounding.
+ */
+class AacPcmTest {
+    @Test
+    fun aacLcDecodesToTheSamePcmAsAnIndependentDecoder() {
+        val result = extract("lc.m4a")
+        assertEquals(MimeTypes.AUDIO_RAW, result.audioFormat.sampleMimeType)
+        assertEquals(C.ENCODING_PCM_16BIT, result.audioFormat.pcmEncoding)
+        assertEquals(2, result.audioFormat.channelCount)
+        assertEquals(44100, result.audioFormat.sampleRate)
+        assertClose(resource("lc.pcm"), result.pcm, tolerance = 1)
+    }
+
+    @Test
+    fun thePrimingTheEncoderWroteStaysNamedForThePlayerToCut() {
+        // The player cuts the encoder's priming off the decoded sound by these two numbers, as it does for the
+        // platform's decoder: they must survive the change to PCM.
+        val result = extract("lc_apple.m4a")
+        assertEquals(2112, result.audioFormat.encoderDelay)
+        assertEquals(result.bareFormat.encoderPadding, result.audioFormat.encoderPadding)
+        assertTrue(result.audioFormat.encoderPadding > 0)
+        assertClose(resource("lc_apple.pcm"), result.pcm, tolerance = 1)
+    }
+
+    @Test
+    fun aDamagedPacketIsAFrameOfSilenceAndTheNextOnesPlay() {
+        val result = extract("lc.m4a")
+        val decoder = assertNotNull(AacPacketDecoder.open(result.configuration))
+        decoder.use {
+            val frameBytes = 1024 * 2 * 2
+            val good = assertNotNull(decoder.decode(result.packets[0], 0, result.packets[0].size))
+            assertEquals(frameBytes, good.length)
+            val broken = ByteArray(result.packets[1].size) { 0xFF.toByte() }
+            val silence = assertNotNull(decoder.decode(broken, 0, broken.size))
+            assertEquals(frameBytes, silence.length)
+            assertTrue(silence.bytes.take(silence.length).all { it == 0.toByte() })
+            var loud = false
+            for (packet in result.packets.drop(2)) {
+                val pcm = assertNotNull(decoder.decode(packet, 0, packet.size))
+                assertEquals(frameBytes, pcm.length)
+                if (pcm.bytes.take(pcm.length).any { it != 0.toByte() }) loud = true
+            }
+            assertTrue(loud)
+        }
+    }
+
+    @Test
+    fun randomDamageNeverCrashesTheDecoder() {
+        val result = extract("lc.m4a")
+        val decoder = assertNotNull(AacPacketDecoder.open(result.configuration))
+        val random = Random(47)
+        decoder.use {
+            repeat(4_000) {
+                val packet = result.packets[random.nextInt(result.packets.size)].copyOf()
+                when (random.nextInt(4)) {
+                    0 -> repeat(1 + random.nextInt(8)) { packet[random.nextInt(packet.size)] = random.nextInt(256).toByte() }
+                    1 -> random.nextBytes(packet)
+                    2 -> packet[random.nextInt(packet.size)] = (packet[0].toInt() xor (1 shl random.nextInt(8))).toByte()
+                    else -> packet.fill(0xFF.toByte())
+                }
+                val length = 1 + random.nextInt(packet.size)
+                val pcm = assertNotNull(decoder.decode(packet, 0, length))
+                assertEquals(1024 * 2 * 2, pcm.length)
+                if (random.nextInt(50) == 0) decoder.reset()
+            }
+        }
+    }
+
+    @Test
+    fun streamsThisDecoderDoesNotTakeAreLeftToThePlatform() {
+        val stereo = extract("lc.m4a").configuration
+        assertNotNull(AacPacketDecoder.open(stereo)).close()
+        // AAC-LC, 44.1 kHz, channel configuration 6 (5.1).
+        val surround = byteArrayOf(0x12, 0x30)
+        // AAC Main (object type 1) and AAC-LC with 960-sample frames.
+        val main = byteArrayOf(0x0A, 0x10)
+        val short960 = byteArrayOf(0x12, 0x14)
+        for (refused in listOf(surround, main, short960, ByteArray(0), ByteArray(1), ByteArray(2))) {
+            assertNull(AacPacketDecoder.open(refused), refused.joinToString(" ") { "%02x".format(it) })
+        }
+        val inner = Track()
+        DecodedPcmTrackOutput(inner).format(
+            Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setChannelCount(6).setSampleRate(44100)
+                .setInitializationData(listOf(surround)).build(),
+        )
+        assertEquals(MimeTypes.AUDIO_AAC, inner.format?.sampleMimeType)
+    }
+
+    @Test
+    fun aSampleSizeNoAacFrameCanHaveIsRefusedBeforeItIsAllocated() {
+        val result = extract("lc.m4a")
+        val output = DecodedPcmTrackOutput(Track())
+        output.format(result.bareFormat)
+        val claimed = 512 * 1024 * 1024
+        val failure = runCatching { output.sampleData(ParsableByteArray(ByteArray(16)), claimed, TrackOutput.SAMPLE_DATA_PART_MAIN) }
+        assertTrue(failure.exceptionOrNull() is androidx.media3.common.ParserException, "${failure.exceptionOrNull()}")
+    }
+
+    @Test
+    fun theAnalysisPrefersTheAppsDecoderForAacOnly() {
+        assertTrue(AppAnalysisDecoders.preferred("audio/mp4a-latm"))
+        assertTrue(!AppAnalysisDecoders.preferred("audio/alac"))
+        assertTrue(!AppAnalysisDecoders.preferred("audio/mpeg"))
+        val result = extract("lc.m4a")
+        val decoder = assertNotNull(AppAnalysisDecoders.open("audio/mp4a-latm", result.configuration))
+        decoder.use {
+            assertEquals(2, it.channels)
+            assertEquals(44100, it.sampleRate)
+            assertEquals(2, it.bytesPerSample)
+            assertEquals(1024 * 2 * 2, assertNotNull(it.decode(result.packets[0], result.packets[0].size)).length)
+        }
+    }
+
+    private fun assertClose(expected: ByteArray, actual: ByteArray, tolerance: Int) {
+        assertEquals(expected.size, actual.size, "PCM length")
+        fun sample(bytes: ByteArray, at: Int) = (bytes[at].toInt() and 255) or (bytes[at + 1].toInt() shl 8)
+        var worst = 0
+        var energy = 0L
+        for (at in expected.indices step 2) {
+            worst = maxOf(worst, abs(sample(expected, at) - sample(actual, at)))
+            energy += abs(sample(expected, at))
+        }
+        assertTrue(energy > expected.size, "the reference is not silence")
+        assertTrue(worst <= tolerance, "largest difference $worst of 65536")
+    }
+
+    private class Extracted(
+        val audioFormat: Format,
+        val bareFormat: Format,
+        val pcm: ByteArray,
+        val configuration: ByteArray,
+        val packets: List<ByteArray>,
+    )
+
+    /** Runs [name] through Mp4Extractor twice: wrapped (the PCM) and bare (the AAC packets). */
+    private fun extract(name: String): Extracted {
+        val bytes = resource(name)
+        val wrapped = Capture().also { runExtractor(DecodedPcmExtractor(Mp4Extractor()), bytes, it) }
+        val bare = Capture().also { runExtractor(Mp4Extractor(), bytes, it) }
+        val audio = wrapped.tracks.values.single { it.format?.let { f -> MimeTypes.isAudio(f.sampleMimeType) } == true }
+        val bareAudio = bare.tracks.values.single { it.format?.sampleMimeType == MimeTypes.AUDIO_AAC }
+        val bareFormat = checkNotNull(bareAudio.format)
+        return Extracted(
+            audioFormat = checkNotNull(audio.format),
+            bareFormat = bareFormat,
+            pcm = audio.data.toByteArray(),
+            configuration = bareFormat.initializationData.first(),
+            packets = bareAudio.samples(),
+        )
+    }
+
+    private fun resource(name: String): ByteArray =
+        checkNotNull(javaClass.classLoader.getResourceAsStream("aac/$name")) { "missing aac/$name" }.use { it.readBytes() }
+}

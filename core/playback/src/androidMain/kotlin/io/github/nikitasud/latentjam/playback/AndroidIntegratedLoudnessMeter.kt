@@ -64,21 +64,33 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                             input.getLong(MediaFormat.KEY_DURATION).takeIf { it > 0 }?.div(1000) ?: durationMs else durationMs
                         if (expectedDuration != null && expectedDuration > LoudnessScanLimits.MAX_DURATION_MS) return@withLock null
                         // Android has no ALAC codec: Apple Lossless is measured through the app's own decoder (issue #34).
-                        if (input.getString(MediaFormat.KEY_MIME) == MimeTypes.AUDIO_ALAC) {
-                            val cookie = input.getByteBuffer("csd-0")?.let { csd -> ByteArray(csd.remaining()).also { csd.duplicate().get(it) } }
-                                ?: return@withLock null
-                            val alac = AlacPacketDecoder.open(cookie) ?: return@withLock null
+                        // So is AAC, which playback also decodes itself (issue #47); a stream its decoder does not take
+                        // goes on to the platform's below.
+                        val ownMime = input.getString(MediaFormat.KEY_MIME)
+                        val configuration = input.getByteBuffer("csd-0")?.let { csd -> ByteArray(csd.remaining()).also { csd.duplicate().get(it) } }
+                        val alac: PacketPcmDecoder? = when (ownMime) {
+                            MimeTypes.AUDIO_ALAC -> AlacPacketDecoder.open(configuration ?: return@withLock null) ?: return@withLock null
+                            MimeTypes.AUDIO_AAC -> configuration?.let(AacPacketDecoder::open)?.let { if (it.formatKnown) it else it.close().let { null } }
+                            else -> null
+                        }
+                        if (alac != null) {
                             alac.use {
                                 require(alac.channels in 1..2 && alac.sampleRate in 8000..192000) { "Unsupported loudness PCM layout" }
                                 meter = NativeLoudnessMeter(alac.sampleRate, alac.channels)
                                 sound = SoundSpanTracker(alac.sampleRate, alac.channels)
                                 if (measuresFadeEnds) fade = FadeEndTracker(alac.sampleRate, alac.channels)
-                                val bytesPerSample = alac.maxOutputBytes / (alac.frameLength * alac.channels)
+                                val bytesPerSample = if (alac is AlacPacketDecoder) alac.maxOutputBytes / (alac.frameLength * alac.channels) else 2
+                                // The encoder's priming, which playback cuts off: positions are counted without it.
+                                var skipFrames = if (alac is AacPacketDecoder && input.containsKey(ENCODER_DELAY)) {
+                                    val named = if (input.containsKey(MediaFormat.KEY_SAMPLE_RATE)) input.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0
+                                    val delay = input.getInteger(ENCODER_DELAY).coerceIn(0, MAX_ENCODER_DELAY).toLong()
+                                    if (named > 0) (delay * alac.sampleRate / named).toInt() else delay.toInt()
+                                } else 0
                                 val samples = FloatArray(LoudnessScanLimits.CHUNK_FRAMES * 2)
                                 // Room for the largest packet this stream can hold: a frame stored uncompressed, plus
                                 // its header. The file's own claims size nothing (and MediaExtractor.getSampleSize needs
-                                // API 28); a packet that does not fit is not ALAC of this configuration.
-                                val packet = java.nio.ByteBuffer.allocate(alac.maxOutputBytes + ALAC_PACKET_HEADROOM)
+                                // API 28); a packet that does not fit is not of this configuration.
+                                val packet = java.nio.ByteBuffer.allocate(alac.maxPacketBytes)
                                 val bytes = ByteArray(packet.capacity())
                                 var decodedFrames = 0L
                                 while (true) {
@@ -90,7 +102,9 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                                     packet.get(bytes, 0, read)
                                     val pcm = alac.decode(bytes, 0, read) ?: return@withLock null
                                     val frameBytes = alac.channels * bytesPerSample
-                                    var at = 0
+                                    val skipped = minOf(skipFrames, pcm.length / frameBytes)
+                                    skipFrames -= skipped
+                                    var at = skipped * frameBytes
                                     while (at < pcm.length) {
                                         val frames = minOf(LoudnessScanLimits.CHUNK_FRAMES, (pcm.length - at) / frameBytes)
                                         if (frames == 0) break
@@ -229,8 +243,11 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
     private companion object { val scanMutex = Mutex() }
 }
 
-/** Bytes an ALAC packet may take beyond its frame stored uncompressed: the element header and the end tag. */
-private const val ALAC_PACKET_HEADROOM = 1024
+/** MediaFormat.KEY_ENCODER_DELAY, which is named only from API 30. */
+private const val ENCODER_DELAY = "encoder-delay"
+
+/** More priming than any encoder writes: a larger claim is the file's mistake. */
+private const val MAX_ENCODER_DELAY = 1 shl 16
 
 /** One little-endian signed PCM sample of [bytesPerSample] bytes at [at], scaled to -1..1. */
 internal fun pcmSample(bytes: ByteArray, at: Int, bytesPerSample: Int): Float = when (bytesPerSample) {

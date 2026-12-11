@@ -160,7 +160,7 @@ internal class CrossfadeIntroCapture(
         }
         val built = ExoPlayer.Builder(context, renderers)
             // As the main player reads them, so an ALAC opening is decoded too.
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context), AlacPcmExtractorsFactory()))
+            .setMediaSourceFactory(ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context), DecodedPcmExtractorsFactory()))
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(LOAD_MIN_MS, LOAD_MAX_MS, LOAD_START_MS, LOAD_START_MS)

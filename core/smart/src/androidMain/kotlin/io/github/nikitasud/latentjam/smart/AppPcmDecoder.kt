@@ -5,9 +5,10 @@
 package io.github.nikitasud.latentjam.smart
 
 /**
- * A decoder the app brings for a codec the platform has none for (Apple Lossless on Android): one packet of the
- * container in, interleaved little-endian signed PCM out. The library analysis asks for one only after the platform
- * said it has no decoder for the stream, so a device that ships its own keeps using that.
+ * A decoder the app brings for a codec the platform has none for (Apple Lossless on Android) or decodes badly (AAC on
+ * older Android versions): one packet of the container in, interleaved little-endian signed PCM out. The library
+ * analysis asks for one after the platform said it has no decoder for the stream, so a device that ships its own keeps
+ * using that, or first where the factory says its own is [AppPcmDecoderFactory.preferred].
  */
 public interface AppPcmDecoder : AutoCloseable {
     public val channels: Int
@@ -29,6 +30,12 @@ public class AppPcm(public val bytes: ByteArray, public val length: Int)
 /** Opens an [AppPcmDecoder] for a stream by its MIME type and codec configuration, or null when it has none. */
 public fun interface AppPcmDecoderFactory {
     public fun open(mime: String, configuration: ByteArray): AppPcmDecoder?
+
+    /**
+     * Whether the app's decoder is to be tried before the platform's for [mime]: for a codec the platform decodes
+     * badly on some devices (AAC on older Android versions). Where [open] then has none, the platform's is used.
+     */
+    public fun preferred(mime: String): Boolean = false
 }
 
 /**

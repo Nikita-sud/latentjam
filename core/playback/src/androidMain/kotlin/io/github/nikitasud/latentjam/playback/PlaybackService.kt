@@ -982,7 +982,7 @@ public class PlaybackService : MediaLibraryService() {
             .setMediaSourceFactory(
                 ProgressiveMediaSource.Factory(
                     ReadAheadDataSource.Factory(DefaultDataSource.Factory(this)),
-                    AlacPcmExtractorsFactory(),
+                    DecodedPcmExtractorsFactory(),
                 ),
             )
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)

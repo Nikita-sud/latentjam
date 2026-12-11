@@ -411,8 +411,10 @@ internal class AndroidAudioDecoder(private val context: Context) {
                 // this device + stream format and may be remembered for unchanged bytes; failures
                 // while creating/starting the chosen codec remain retryable availability failures.
                 val decoderName = regularCodecs.findDecoderForFormat(inputFormat)
-                // The platform lists no decoder for this stream: one the app brings (Apple Lossless) reads it.
-                val own = if (decoderName == null) appDecoder(mime, inputFormat) else null
+                // The platform lists no decoder for this stream: one the app brings (Apple Lossless) reads it. So it does
+                // where the app prefers its own to the platform's (AAC).
+                val ownFirst = AppPcmDecoders.factory?.preferred(mime) == true
+                val own = if (decoderName == null || ownFirst) appDecoder(mime, inputFormat) else null
                 if (own != null) {
                     if (stages != null) lap { stages.lookup += it }
                     failureStage = AudioDecodeFailureStage.DECODE

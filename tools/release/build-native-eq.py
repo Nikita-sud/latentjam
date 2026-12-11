@@ -40,6 +40,7 @@ def main():
         run(compiler, *flags, '-I'+str(args.java_home/'include'), '-I'+str(args.java_home/'include'/include_os),
             '-shared', source/'lj_equalizer.cpp', source/'lj_equalizer_jni.cpp', source/'lj_loudness.cpp',
             source/'lj_loudness_jni.cpp', source/'lj_alac_jni.cpp', source/'vendor/alac/ALACDecoder.cpp',
+            source/'lj_aac_jni.cpp', *sorted((source/'aac').glob('*.cpp')),
             *alac_objects, output/'ebur128.o', '-o', output/f'liblj_equalizer.{suffix}')
     else:
         sdk = 'iphoneos' if args.platform == 'iosArm64' else 'iphonesimulator'

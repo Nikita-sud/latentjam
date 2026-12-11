@@ -22,15 +22,17 @@ import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.text.SubtitleParser
 
 /**
- * Apple Lossless (ALAC) for Android, which has no platform decoder for it (issue #34).
+ * The codecs LatentJam decodes itself on Android, in place of the platform:
+ * - Apple Lossless (ALAC), for which Android has no decoder (issue #34). Without one, Media3 selects no audio
+ *   renderer for an ALAC track and plays the file silently with its clock running.
+ * - AAC, whose system decoder on older Android versions replaces frames of ordinary files with silence (issue #47).
  *
- * Without one, Media3 selects no audio renderer for an ALAC track and plays the file silently with
- * its clock running. Rather than adding a second audio renderer beside the stock one, which carries
- * the crossfade and loudness bookkeeping, ALAC is decoded as it is read: each extractor's ALAC track
- * reaches the player as raw PCM, which the stock renderer plays like any other track.
+ * Rather than adding a second audio renderer beside the stock one, which carries the crossfade and loudness
+ * bookkeeping, such a track is decoded as it is read: it reaches the player as raw PCM, which the stock renderer
+ * plays like any other track.
  */
 @OptIn(UnstableApi::class)
-internal class AlacPcmExtractorsFactory(
+internal class DecodedPcmExtractorsFactory(
     private val inner: ExtractorsFactory = DefaultExtractorsFactory(),
 ) : ExtractorsFactory {
     override fun createExtractors(): Array<Extractor> = inner.createExtractors().wrap()
@@ -39,21 +41,21 @@ internal class AlacPcmExtractorsFactory(
         inner.createExtractors(uri, responseHeaders).wrap()
 
     override fun experimentalSetTextTrackTranscodingEnabled(enabled: Boolean): ExtractorsFactory =
-        AlacPcmExtractorsFactory(inner.experimentalSetTextTrackTranscodingEnabled(enabled))
+        DecodedPcmExtractorsFactory(inner.experimentalSetTextTrackTranscodingEnabled(enabled))
 
     override fun setSubtitleParserFactory(factory: SubtitleParser.Factory): ExtractorsFactory =
-        AlacPcmExtractorsFactory(inner.setSubtitleParserFactory(factory))
+        DecodedPcmExtractorsFactory(inner.setSubtitleParserFactory(factory))
 
     override fun experimentalSetCodecsToParseWithinGopSampleDependencies(codecs: Int): ExtractorsFactory =
-        AlacPcmExtractorsFactory(inner.experimentalSetCodecsToParseWithinGopSampleDependencies(codecs))
+        DecodedPcmExtractorsFactory(inner.experimentalSetCodecsToParseWithinGopSampleDependencies(codecs))
 
-    private fun Array<Extractor>.wrap(): Array<Extractor> = Array(size) { AlacPcmExtractor(this[it]) }
+    private fun Array<Extractor>.wrap(): Array<Extractor> = Array(size) { DecodedPcmExtractor(this[it]) }
 }
 
-/** [inner], with every ALAC track it outputs decoded to PCM. */
+/** [inner], with every ALAC and AAC track it outputs decoded to PCM. */
 @OptIn(UnstableApi::class)
-internal class AlacPcmExtractor(private val inner: Extractor) : Extractor {
-    private val tracks = ArrayList<AlacPcmTrackOutput>()
+internal class DecodedPcmExtractor(private val inner: Extractor) : Extractor {
+    private val tracks = ArrayList<DecodedPcmTrackOutput>()
 
     override fun sniff(input: ExtractorInput): Boolean = inner.sniff(input)
     override fun getSniffFailureDetails(): List<SniffFailure> = inner.sniffFailureDetails
@@ -63,7 +65,7 @@ internal class AlacPcmExtractor(private val inner: Extractor) : Extractor {
             override fun track(id: Int, type: Int): TrackOutput {
                 val track = output.track(id, type)
                 if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_UNKNOWN) return track
-                return AlacPcmTrackOutput(track).also(tracks::add)
+                return DecodedPcmTrackOutput(track).also(tracks::add)
             }
 
             override fun endTracks() = output.endTracks()
@@ -74,13 +76,14 @@ internal class AlacPcmExtractor(private val inner: Extractor) : Extractor {
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = inner.read(input, seekPosition)
 
     override fun seek(position: Long, timeUs: Long) {
-        // Bytes of a packet cut off by the seek never get their metadata; drop them.
-        tracks.forEach(AlacPcmTrackOutput::discardPending)
+        // Bytes of a packet cut off by the seek never get their metadata; drop them, and the decoder's history
+        // of the signal before the seek with them.
+        tracks.forEach(DecodedPcmTrackOutput::discardPending)
         inner.seek(position, timeUs)
     }
 
     override fun release() {
-        tracks.forEach(AlacPcmTrackOutput::release)
+        tracks.forEach(DecodedPcmTrackOutput::release)
         tracks.clear()
         inner.release()
     }
@@ -88,14 +91,44 @@ internal class AlacPcmExtractor(private val inner: Extractor) : Extractor {
     override fun getUnderlyingImplementation(): Extractor = inner.underlyingImplementation
 }
 
+/** One track's decoder: a packet of the container in, interleaved little-endian PCM out. */
+internal interface PacketPcmDecoder : AutoCloseable {
+    val channels: Int
+    val sampleRate: Int
+    val pcmEncoding: Int
+
+    /**
+     * False while [channels] and [sampleRate] may still change with the first packet: an AAC stream may carry its
+     * high band (SBR) and its second channel (parametric stereo) without its configuration saying so.
+     */
+    val formatKnown: Boolean get() = true
+
+    /** The most bytes one packet decodes to. */
+    val maxOutputBytes: Int
+
+    /** The most bytes one packet of the stream can have. */
+    val maxPacketBytes: Int
+
+    class Pcm(val bytes: ByteArray, val length: Int)
+
+    /** The PCM of the packet at [offset] in [source], or null when it cannot be decoded. */
+    fun decode(source: ByteArray, offset: Int, length: Int): Pcm?
+
+    /** Forgets the signal before a seek. */
+    fun reset() = Unit
+}
+
 /**
- * Passes everything through, except that an ALAC format becomes raw PCM and each ALAC packet is decoded
+ * Passes everything through, except that an ALAC or AAC format becomes raw PCM and each of its packets is decoded
  * when its metadata arrives. Packet bytes are held until then: the extractor names a packet's size only
  * in [sampleMetadata], after its data.
  */
 @OptIn(UnstableApi::class)
-internal class AlacPcmTrackOutput(private val inner: TrackOutput) : TrackOutput {
-    private var decoder: AlacPacketDecoder? = null
+internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutput {
+    private var decoder: PacketPcmDecoder? = null
+
+    /** The source's format while the decoder's output format waits for its first packet. */
+    private var undeclared: Format? = null
     private var pending = ByteArray(0)
     private var pendingLength = 0
     private val scratch = ParsableByteArray()
@@ -103,36 +136,50 @@ internal class AlacPcmTrackOutput(private val inner: TrackOutput) : TrackOutput 
     override fun format(format: Format) {
         decoder?.close()
         decoder = null
-        if (format.sampleMimeType != MimeTypes.AUDIO_ALAC) {
-            inner.format(format)
-            return
-        }
-        val cookie = format.initializationData.firstOrNull()
-        val opened = cookie?.let(AlacPacketDecoder::open)
+        undeclared = null
+        val opened = open(format)
         if (opened == null) {
-            // Unreadable configuration: pass it on unchanged, and the player reports no decoder for it.
-            inner.format(format)
-            return
-        }
-        if (opened.channels > 2) {
-            // Apple orders surround as C L R Ls Rs LFE, Android as FL FR FC LFE BL BR: decoded here every channel
-            // would play on the wrong speaker. Left to the platform's decoder, where the device has one.
-            opened.close()
+            // Not ours, or an unreadable configuration: passed on unchanged, to the platform's decoder if it has one.
             inner.format(format)
             return
         }
         decoder = opened
-        inner.format(
-            format.buildUpon()
-                .setSampleMimeType(MimeTypes.AUDIO_RAW)
-                .setCodecs(null)
-                .setInitializationData(null)
-                .setPcmEncoding(opened.pcmEncoding)
-                .setChannelCount(opened.channels)
-                .setSampleRate(opened.sampleRate)
-                .setMaxInputSize(opened.maxOutputBytes)
-                .build(),
-        )
+        if (opened.formatKnown) inner.format(pcmFormat(format, opened)) else undeclared = format
+    }
+
+    private fun open(format: Format): PacketPcmDecoder? {
+        val configuration = format.initializationData.firstOrNull() ?: return null
+        return when (format.sampleMimeType) {
+            MimeTypes.AUDIO_ALAC -> {
+                val opened = AlacPacketDecoder.open(configuration) ?: return null
+                // Apple orders surround as C L R Ls Rs LFE, Android as FL FR FC LFE BL BR: decoded here every channel
+                // would play on the wrong speaker. Left to the platform's decoder, where the device has one.
+                if (opened.channels > 2) opened.close().let { null } else opened
+            }
+            // Mono and stereo AAC-LC, with or without SBR and parametric stereo. Any other AAC opens no decoder.
+            MimeTypes.AUDIO_AAC -> AacPacketDecoder.open(configuration)
+            else -> null
+        }
+    }
+
+    private fun pcmFormat(source: Format, decoder: PacketPcmDecoder): Format {
+        val builder = source.buildUpon()
+            .setSampleMimeType(MimeTypes.AUDIO_RAW)
+            .setCodecs(null)
+            .setInitializationData(null)
+            .setPcmEncoding(decoder.pcmEncoding)
+            .setChannelCount(decoder.channels)
+            .setSampleRate(decoder.sampleRate)
+            .setMaxInputSize(decoder.maxOutputBytes)
+        // The samples to cut off both ends (the encoder's priming and padding) are counted at the rate the container
+        // names. With SBR the decoder gives twice that rate where the configuration did not say so.
+        val named = source.sampleRate
+        if (named > 0 && named != decoder.sampleRate) {
+            fun scaled(count: Int) = (count.toLong() * decoder.sampleRate / named).toInt()
+            if (source.encoderDelay > 0) builder.setEncoderDelay(scaled(source.encoderDelay))
+            if (source.encoderPadding > 0) builder.setEncoderPadding(scaled(source.encoderPadding))
+        }
+        return builder.build()
     }
 
     override fun durationUs(durationUs: Long) = inner.durationUs(durationUs)
@@ -161,9 +208,14 @@ internal class AlacPcmTrackOutput(private val inner: TrackOutput) : TrackOutput 
         // The packet is the [size] bytes that end [offset] bytes before the newest data.
         val end = pendingLength - offset
         val start = end - size
-        if (start < 0 || end < start || cryptoData != null) throw ParserException.createForMalformedContainer("ALAC packet", null)
+        if (start < 0 || end < start || cryptoData != null) throw ParserException.createForMalformedContainer("Audio packet", null)
         val pcm = decoder.decode(pending, start, size)
-            ?: throw ParserException.createForMalformedContainer("Undecodable ALAC packet", null)
+            ?: throw ParserException.createForMalformedContainer("Undecodable audio packet", null)
+        undeclared?.let {
+            // The first packet has settled the decoder's sample rate and channels.
+            undeclared = null
+            inner.format(pcmFormat(it, decoder))
+        }
         scratch.reset(pcm.bytes, pcm.length)
         inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
         inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
@@ -174,35 +226,32 @@ internal class AlacPcmTrackOutput(private val inner: TrackOutput) : TrackOutput 
 
     fun discardPending() {
         pendingLength = 0
+        decoder?.reset()
     }
 
     fun release() {
         decoder?.close()
         decoder = null
+        undeclared = null
         pendingLength = 0
     }
 
     private fun ensureRoom(extra: Int) {
         val needed = pendingLength + extra.toLong()
-        // The sample size is the file's claim. No packet is longer than its frame stored uncompressed plus a header,
-        // and at most one more is ever waiting behind it: a larger claim is refused before it is allocated.
-        val limit = decoder?.let { 2L * (it.maxOutputBytes + PACKET_HEADROOM) } ?: Long.MAX_VALUE
-        if (extra < 0 || needed > limit) throw ParserException.createForMalformedContainer("ALAC packet larger than its frame", null)
+        // The sample size is the file's claim. No packet is longer than its codec allows, and at most one more is
+        // ever waiting behind it: a larger claim is refused before it is allocated.
+        val limit = decoder?.let { 2L * it.maxPacketBytes } ?: Long.MAX_VALUE
+        if (extra < 0 || needed > limit) throw ParserException.createForMalformedContainer("Audio packet larger than its frame", null)
         if (needed > pending.size) pending = pending.copyOf(maxOf(needed.toInt(), pending.size * 2, 8192))
-    }
-
-    private companion object {
-        /** Bytes an ALAC packet may take beyond its frame stored uncompressed: the element header and the end tag. */
-        const val PACKET_HEADROOM = 1024
     }
 }
 
 /** One track's native ALAC decoder; [decode] returns interleaved little-endian PCM. */
-internal class AlacPacketDecoder private constructor(private var handle: Long) : AutoCloseable {
+internal class AlacPacketDecoder private constructor(private var handle: Long) : PacketPcmDecoder {
     val frameLength: Int
     val bitDepth: Int
-    val channels: Int
-    val sampleRate: Int
+    override val channels: Int
+    override val sampleRate: Int
 
     init {
         val config = checkNotNull(NativeAlacJni.config(handle))
@@ -213,7 +262,7 @@ internal class AlacPacketDecoder private constructor(private var handle: Long) :
     }
 
     /** 16-bit stays 16-bit; Apple's decoder packs 20- and 24-bit into three bytes, and 32-bit into four. */
-    val pcmEncoding: Int = when (bitDepth) {
+    override val pcmEncoding: Int = when (bitDepth) {
         16 -> C.ENCODING_PCM_16BIT
         20, 24 -> C.ENCODING_PCM_24BIT
         else -> C.ENCODING_PCM_32BIT
@@ -225,20 +274,20 @@ internal class AlacPacketDecoder private constructor(private var handle: Long) :
         else -> 4
     }
 
-    val maxOutputBytes: Int = frameLength * channels * bytesPerSample
+    override val maxOutputBytes: Int = frameLength * channels * bytesPerSample
+
+    /** A packet is at most its frame stored uncompressed, plus the element header and the end tag. */
+    override val maxPacketBytes: Int = maxOutputBytes + PACKET_HEADROOM
     private val output = ByteArray(maxOutputBytes)
     private var input = ByteArray(0)
 
-    class Pcm(val bytes: ByteArray, val length: Int)
-
-    /** The PCM of the packet at [offset] in [source], or null when it cannot be decoded. */
-    fun decode(source: ByteArray, offset: Int, length: Int): Pcm? {
+    override fun decode(source: ByteArray, offset: Int, length: Int): PacketPcmDecoder.Pcm? {
         check(handle != 0L) { "ALAC decoder closed" }
         if (length < 1) return null
         if (input.size < length) input = ByteArray(length)
         System.arraycopy(source, offset, input, 0, length)
         val written = NativeAlacJni.decode(handle, input, length, output)
-        return if (written < 0) null else Pcm(output, written)
+        return if (written < 0) null else PacketPcmDecoder.Pcm(output, written)
     }
 
     override fun close() {
@@ -247,6 +296,8 @@ internal class AlacPacketDecoder private constructor(private var handle: Long) :
     }
 
     companion object {
+        const val PACKET_HEADROOM = 1024
+
         /** A decoder for [cookie] (the track's ALAC configuration, as the container stores it), or null. */
         fun open(cookie: ByteArray): AlacPacketDecoder? {
             val handle = NativeAlacJni.create(cookie)

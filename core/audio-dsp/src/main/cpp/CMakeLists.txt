@@ -7,13 +7,19 @@ add_library(lj_equalizer SHARED lj_equalizer.cpp lj_loudness.cpp vendor/libebur1
 # Apple's ALAC decoder (Apache-2.0): Android has none, so Apple Lossless .m4a would play silently (issue #34).
 set(LJ_ALAC_SOURCES vendor/alac/ALACDecoder.cpp vendor/alac/ALACBitUtilities.c vendor/alac/EndianPortable.c
     vendor/alac/ag_dec.c vendor/alac/dp_dec.c vendor/alac/matrix_dec.c)
+# LatentJam's own AAC decoder: the system one of older Android versions drops frames of ordinary files (issue #47).
+set(LJ_AAC_SOURCES aac/lj_aac.cpp aac/lj_aac_sbr.cpp)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/aac/lj_aac_ps.cpp)
+    list(APPEND LJ_AAC_SOURCES aac/lj_aac_ps.cpp)
+endif()
 target_compile_options(lj_equalizer PRIVATE -O3 -ffp-contract=off -fno-fast-math)
 target_include_directories(lj_equalizer PRIVATE vendor/libebur128/queue)
 if(UNIX AND NOT APPLE)
     target_link_libraries(lj_equalizer PRIVATE m)
 endif()
 if(ANDROID)
-    target_sources(lj_equalizer PRIVATE lj_equalizer_jni.cpp lj_loudness_jni.cpp lj_alac_jni.cpp ${LJ_ALAC_SOURCES})
+    target_sources(lj_equalizer PRIVATE lj_equalizer_jni.cpp lj_loudness_jni.cpp lj_alac_jni.cpp ${LJ_ALAC_SOURCES}
+        lj_aac_jni.cpp ${LJ_AAC_SOURCES})
     # Keep stripped build IDs independent of the absolute checkout/build directories.
     target_compile_options(lj_equalizer PRIVATE
         "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=."
@@ -22,7 +28,8 @@ if(ANDROID)
 elseif(LJ_EQ_JNI)
     find_package(JNI REQUIRED)
     target_include_directories(lj_equalizer PRIVATE ${JNI_INCLUDE_DIRS})
-    target_sources(lj_equalizer PRIVATE lj_equalizer_jni.cpp lj_loudness_jni.cpp lj_alac_jni.cpp ${LJ_ALAC_SOURCES})
+    target_sources(lj_equalizer PRIVATE lj_equalizer_jni.cpp lj_loudness_jni.cpp lj_alac_jni.cpp ${LJ_ALAC_SOURCES}
+        lj_aac_jni.cpp ${LJ_AAC_SOURCES})
 endif()
 if(LJ_EQ_TESTS)
     enable_testing()
