@@ -211,14 +211,17 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
         if (start < 0 || end < start || cryptoData != null) throw ParserException.createForMalformedContainer("Audio packet", null)
         val pcm = decoder.decode(pending, start, size)
             ?: throw ParserException.createForMalformedContainer("Undecodable audio packet", null)
-        undeclared?.let {
-            // The first packet has settled the decoder's sample rate and channels.
-            undeclared = null
-            inner.format(pcmFormat(it, decoder))
+        // A damaged first packet settles nothing: it is passed over, and the next one names the format.
+        if (decoder.formatKnown) {
+            undeclared?.let {
+                // The first packet has settled the decoder's sample rate and channels.
+                undeclared = null
+                inner.format(pcmFormat(it, decoder))
+            }
+            scratch.reset(pcm.bytes, pcm.length)
+            inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
+            inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
         }
-        scratch.reset(pcm.bytes, pcm.length)
-        inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
-        inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
         // Keep only the bytes after the packet: they belong to the next one.
         System.arraycopy(pending, end, pending, 0, pendingLength - end)
         pendingLength -= end

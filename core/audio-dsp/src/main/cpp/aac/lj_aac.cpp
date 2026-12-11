@@ -619,9 +619,10 @@ bool Decoder::configure(const uint8_t *audioSpecificConfig, size_t bytes) {
     if (s.config.sbrSignalled && s.config.extensionSampleRate != 2 * s.config.sampleRate) return false;
     s.doubled = s.config.sbrSignalled;
     s.outputChannels = coreChannels == 1 && s.config.psSignalled ? 2 : coreChannels;
-    // Signalled either way, the format is known before any frame. Otherwise the first frame says whether SBR data
-    // rides in its fill elements (it may, for a core of 24 kHz or less).
-    s.formatKnown = s.config.sbrSignalled || s.config.sbrAbsent || s.config.sampleRate > 24000 || !s.sbr;
+    // Otherwise the first frame says whether SBR data rides in its fill elements (it may, for a core of 24 kHz or
+    // less), and for a mono stream whether parametric stereo does: many files with it name only SBR, or nothing.
+    const bool noSbr = s.config.sbrAbsent || !s.sbr || (!s.config.sbrSignalled && s.config.sampleRate > 24000);
+    s.formatKnown = noSbr || (s.config.sbrSignalled && (coreChannels == 2 || s.config.psSignalled));
     s.configured = true;
     reset();
     return true;
@@ -759,7 +760,7 @@ int Decoder::decode(const uint8_t *data, size_t bytes, float *out) {
                 const size_t end = bits.position() + static_cast<size_t>(count) * 8;
                 const int type = static_cast<int>(bits.read(4));
                 if ((type == 13 || type == 14) && haveElement && s.sbr && !sbrData) {
-                    const bool wanted = s.formatKnown ? s.doubled : true;
+                    const bool wanted = s.doubled || !s.formatKnown;
                     if (wanted) {
                         sbrData = true;
                         s.sbr->parse(bits, static_cast<size_t>(count) * 8 - 4, type == 14);
@@ -775,7 +776,7 @@ int Decoder::decode(const uint8_t *data, size_t bytes, float *out) {
     }
     if (!haveElement) failed = true;
     if (!s.formatKnown && !failed) {
-        s.doubled = sbrData;
+        s.doubled = s.doubled || sbrData;
         s.formatKnown = true;
         if (s.doubled && coreChannels == 1 && s.sbr->parametricStereo()) s.outputChannels = 2;
     }

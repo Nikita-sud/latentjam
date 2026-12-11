@@ -42,6 +42,54 @@ class AacPcmTest {
     }
 
     @Test
+    fun heAacPlaysAtItsFullRate() {
+        // The core is 22.05 kHz; SBR doubles it.
+        val result = extract("he.m4a")
+        assertEquals(44100, result.audioFormat.sampleRate)
+        assertEquals(2, result.audioFormat.channelCount)
+        assertClose(resource("he.pcm"), result.pcm, tolerance = 1)
+    }
+
+    @Test
+    fun heAacV2PlaysInStereo() {
+        // A mono core with parametric stereo.
+        val result = extract("hev2.m4a")
+        assertEquals(44100, result.audioFormat.sampleRate)
+        assertEquals(2, result.audioFormat.channelCount)
+        assertClose(resource("hev2.pcm"), result.pcm, tolerance = 1)
+    }
+
+    @Test
+    fun aStreamThatDoesNotNameItsHighBandIsRecognisedByItsFirstPacket() {
+        // The same packets under a configuration that says only "AAC-LC, 22.05 kHz, mono", as an ADTS file has it:
+        // the format waits for the first packet, a damaged one is passed over, and the priming is counted anew.
+        val result = extract("hev2.m4a")
+        val plain = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setChannelCount(1).setSampleRate(22050)
+            .setEncoderDelay(1000).setEncoderPadding(10).setInitializationData(listOf(byteArrayOf(0x13, 0x88.toByte()))).build()
+        val inner = Track()
+        val output = DecodedPcmTrackOutput(inner)
+        output.format(plain)
+        assertNull(inner.format, "nothing is known before the first packet")
+        fun feed(packet: ByteArray) {
+            output.sampleData(ParsableByteArray(packet), packet.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+            output.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, packet.size, 0, null)
+        }
+        feed(ByteArray(40) { 0xFF.toByte() })
+        assertNull(inner.format, "a damaged packet settles nothing")
+        assertEquals(0, inner.data.size())
+        result.packets.forEach(::feed)
+        val format = assertNotNull(inner.format)
+        assertEquals(MimeTypes.AUDIO_RAW, format.sampleMimeType)
+        assertEquals(44100, format.sampleRate)
+        assertEquals(2, format.channelCount)
+        assertEquals(2000, format.encoderDelay)
+        assertEquals(20, format.encoderPadding)
+        assertClose(resource("hev2.pcm"), inner.data.toByteArray(), tolerance = 1)
+        // The analysis asks for the rate before it reads, so such a stream stays with the platform there.
+        assertNull(AppAnalysisDecoders.open("audio/mp4a-latm", byteArrayOf(0x13, 0x88.toByte())))
+    }
+
+    @Test
     fun aDamagedPacketIsAFrameOfSilenceAndTheNextOnesPlay() {
         val result = extract("lc.m4a")
         val decoder = assertNotNull(AacPacketDecoder.open(result.configuration))

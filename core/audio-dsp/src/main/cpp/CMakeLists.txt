@@ -8,10 +8,7 @@ add_library(lj_equalizer SHARED lj_equalizer.cpp lj_loudness.cpp vendor/libebur1
 set(LJ_ALAC_SOURCES vendor/alac/ALACDecoder.cpp vendor/alac/ALACBitUtilities.c vendor/alac/EndianPortable.c
     vendor/alac/ag_dec.c vendor/alac/dp_dec.c vendor/alac/matrix_dec.c)
 # LatentJam's own AAC decoder: the system one of older Android versions drops frames of ordinary files (issue #47).
-set(LJ_AAC_SOURCES aac/lj_aac.cpp aac/lj_aac_sbr.cpp)
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/aac/lj_aac_ps.cpp)
-    list(APPEND LJ_AAC_SOURCES aac/lj_aac_ps.cpp)
-endif()
+set(LJ_AAC_SOURCES aac/lj_aac.cpp aac/lj_aac_sbr.cpp aac/lj_aac_ps.cpp)
 target_compile_options(lj_equalizer PRIVATE -O3 -ffp-contract=off -fno-fast-math)
 target_include_directories(lj_equalizer PRIVATE vendor/libebur128/queue)
 if(UNIX AND NOT APPLE)
