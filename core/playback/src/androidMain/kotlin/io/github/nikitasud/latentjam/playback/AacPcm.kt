@@ -10,8 +10,8 @@ import androidx.media3.common.C
  *
  * It takes mono and stereo AAC-LC, with or without SBR (HE-AAC) and parametric stereo (HE-AAC v2). [open] returns
  * null for anything else (surround, the other object types), which stays with the platform's decoder. The output is
- * 16-bit PCM, as the platform's decoder gives. A damaged packet becomes a frame of silence, so that a track keeps its
- * length and what follows stays in time.
+ * 16-bit PCM, as the platform's decoder gives. A damaged packet becomes a frame of silence, marked as such, so that a
+ * track keeps its length and what follows stays in time.
  */
 internal class AacPacketDecoder private constructor(private var handle: Long) : PacketPcmDecoder {
     override var channels: Int = 0
@@ -45,7 +45,7 @@ internal class AacPacketDecoder private constructor(private var handle: Long) : 
         val written = NativeAacJni.decode(handle, input, length, output)
         if (written < 0) return null
         if (!formatKnown) readFormat()
-        return PacketPcmDecoder.Pcm(output, written)
+        return PacketPcmDecoder.Pcm(output, written, damaged = NativeAacJni.damaged(handle))
     }
 
     override fun reset() {
@@ -68,6 +68,22 @@ internal class AacPacketDecoder private constructor(private var handle: Long) : 
             val handle = NativeAacJni.create(audioSpecificConfig)
             return if (handle == 0L) null else AacPacketDecoder(handle)
         }
+
+        /**
+         * [open], for a stream whose first packet is at hand: null also when this decoder cannot read that packet.
+         * A configuration can be one it takes and the stream still not: its elements do not match the channels it
+         * names, it carries a program configuration or coupling channels, or its packets are not bare access units.
+         */
+        fun openFor(audioSpecificConfig: ByteArray, firstPacket: ByteArray, length: Int): AacPacketDecoder? {
+            val decoder = open(audioSpecificConfig) ?: return null
+            val pcm = if (length in 1..MAX_PACKET_BYTES) decoder.decode(firstPacket, 0, length) else null
+            if (pcm == null || pcm.damaged) {
+                decoder.close()
+                return null
+            }
+            decoder.reset()
+            return decoder
+        }
     }
 }
 
@@ -79,6 +95,7 @@ internal object NativeAacJni {
     external fun create(config: ByteArray): Long
     external fun format(handle: Long): IntArray?
     external fun decode(handle: Long, input: ByteArray, length: Int, output: ByteArray): Int
+    external fun damaged(handle: Long): Boolean
     external fun reset(handle: Long)
     external fun destroy(handle: Long)
 }

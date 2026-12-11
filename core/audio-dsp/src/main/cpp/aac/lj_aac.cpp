@@ -618,11 +618,13 @@ bool Decoder::configure(const uint8_t *audioSpecificConfig, size_t bytes) {
     // SBR that keeps the core's rate (the "downsampled" mode) is not taken: only the usual doubling is.
     if (s.config.sbrSignalled && s.config.extensionSampleRate != 2 * s.config.sampleRate) return false;
     s.doubled = s.config.sbrSignalled;
-    s.outputChannels = coreChannels == 1 && s.config.psSignalled ? 2 : coreChannels;
-    // Otherwise the first frame says whether SBR data rides in its fill elements (it may, for a core of 24 kHz or
-    // less), and for a mono stream whether parametric stereo does: many files with it name only SBR, or nothing.
+    // A mono stream with SBR always comes out as two channels: parametric stereo may start with any frame, and many
+    // files with it name only SBR, or nothing. Without it the two channels are the same.
+    s.outputChannels = coreChannels == 1 && s.doubled ? 2 : coreChannels;
+    // Where the configuration says nothing either way, the first frame says whether SBR data rides in its fill
+    // elements (it may, for a core of 24 kHz or less).
     const bool noSbr = s.config.sbrAbsent || !s.sbr || (!s.config.sbrSignalled && s.config.sampleRate > 24000);
-    s.formatKnown = noSbr || (s.config.sbrSignalled && (coreChannels == 2 || s.config.psSignalled));
+    s.formatKnown = noSbr || s.config.sbrSignalled;
     s.configured = true;
     reset();
     return true;
@@ -778,7 +780,7 @@ int Decoder::decode(const uint8_t *data, size_t bytes, float *out) {
     if (!s.formatKnown && !failed) {
         s.doubled = s.doubled || sbrData;
         s.formatKnown = true;
-        if (s.doubled && coreChannels == 1 && s.sbr->parametricStereo()) s.outputChannels = 2;
+        if (s.doubled && coreChannels == 1) s.outputChannels = 2;
     }
     const int samples = frameSamples(), channels = s.outputChannels;
     if (failed) {

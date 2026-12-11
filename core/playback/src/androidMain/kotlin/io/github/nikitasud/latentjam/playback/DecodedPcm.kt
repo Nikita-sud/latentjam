@@ -109,7 +109,8 @@ internal interface PacketPcmDecoder : AutoCloseable {
     /** The most bytes one packet of the stream can have. */
     val maxPacketBytes: Int
 
-    class Pcm(val bytes: ByteArray, val length: Int)
+    /** [damaged]: the packet could not be read, and the bytes are a frame of silence in its place. */
+    class Pcm(val bytes: ByteArray, val length: Int, val damaged: Boolean = false)
 
     /** The PCM of the packet at [offset] in [source], or null when it cannot be decoded. */
     fun decode(source: ByteArray, offset: Int, length: Int): Pcm?
@@ -129,6 +130,14 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
 
     /** The source's format while the decoder's output format waits for its first packet. */
     private var undeclared: Format? = null
+
+    /** The source's format, until a packet has been decoded: proof that the stream is one the decoder reads. */
+    private var unproven: Format? = null
+
+    /** The packets that could not be decoded while [unproven], kept for the platform's decoder. */
+    private val held = ArrayList<HeldPacket>()
+
+    private class HeldPacket(val bytes: ByteArray, val timeUs: Long, val flags: Int)
     private var pending = ByteArray(0)
     private var pendingLength = 0
     private val scratch = ParsableByteArray()
@@ -137,6 +146,8 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
         decoder?.close()
         decoder = null
         undeclared = null
+        unproven = null
+        held.clear()
         val opened = open(format)
         if (opened == null) {
             // Not ours, or an unreadable configuration: passed on unchanged, to the platform's decoder if it has one.
@@ -144,6 +155,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
             return
         }
         decoder = opened
+        unproven = format
         if (opened.formatKnown) inner.format(pcmFormat(format, opened)) else undeclared = format
     }
 
@@ -209,10 +221,41 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
         val end = pendingLength - offset
         val start = end - size
         if (start < 0 || end < start || cryptoData != null) throw ParserException.createForMalformedContainer("Audio packet", null)
-        val pcm = decoder.decode(pending, start, size)
+        // An empty sample holds no audio, and is passed over as the platform's decoder passes it.
+        val pcm = if (size == 0) null else decoder.decode(pending, start, size)
             ?: throw ParserException.createForMalformedContainer("Undecodable audio packet", null)
-        // A damaged first packet settles nothing: it is passed over, and the next one names the format.
-        if (decoder.formatKnown) {
+        val source = unproven
+        if (pcm != null && source != null) {
+            if (pcm.damaged) {
+                // Nothing of this stream has been decoded yet. A few such packets in a row and it is not a stream this
+                // decoder reads, whatever its configuration said: it goes to the platform's, with these packets.
+                held += HeldPacket(pending.copyOfRange(start, end), timeUs, flags)
+                if (held.size >= TRIAL_PACKETS) {
+                    this.decoder = null
+                    decoder.close()
+                    unproven = null
+                    undeclared = null
+                    inner.format(source)
+                    for (packet in held) {
+                        scratch.reset(packet.bytes, packet.bytes.size)
+                        inner.sampleData(scratch, packet.bytes.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+                        inner.sampleMetadata(packet.timeUs, packet.flags, packet.bytes.size, 0, null)
+                    }
+                    held.clear()
+                    // Bytes already read past this packet are the start of the next one.
+                    val rest = pendingLength - end
+                    if (rest > 0) {
+                        scratch.reset(pending.copyOfRange(end, pendingLength), rest)
+                        inner.sampleData(scratch, rest, TrackOutput.SAMPLE_DATA_PART_MAIN)
+                    }
+                }
+            } else {
+                unproven = null
+                held.clear()
+            }
+        }
+        // A damaged packet before the first good one settles nothing and is passed over: the next names the format.
+        if (pcm != null && unproven == null && this.decoder != null && decoder.formatKnown) {
             undeclared?.let {
                 // The first packet has settled the decoder's sample rate and channels.
                 undeclared = null
@@ -229,6 +272,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
 
     fun discardPending() {
         pendingLength = 0
+        held.clear()
         decoder?.reset()
     }
 
@@ -236,6 +280,8 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
         decoder?.close()
         decoder = null
         undeclared = null
+        unproven = null
+        held.clear()
         pendingLength = 0
     }
 
@@ -246,6 +292,11 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
         val limit = decoder?.let { 2L * it.maxPacketBytes } ?: Long.MAX_VALUE
         if (extra < 0 || needed > limit) throw ParserException.createForMalformedContainer("Audio packet larger than its frame", null)
         if (needed > pending.size) pending = pending.copyOf(maxOf(needed.toInt(), pending.size * 2, 8192))
+    }
+
+    private companion object {
+        /** Undecodable packets at the start of a stream after which it is handed to the platform's decoder. */
+        const val TRIAL_PACKETS = 4
     }
 }
 

@@ -112,6 +112,71 @@ class AacPcmTest {
     }
 
     @Test
+    fun aStreamTheDecoderCannotReadGoesToThePlatformWithItsFirstPackets() {
+        // Stereo packets under a configuration that says mono: every packet is refused. After a few of them the
+        // track is the platform's again, as it came from the file, and no packet is lost.
+        val result = extract("lc.m4a")
+        val mislabelled = result.bareFormat.buildUpon().setChannelCount(1).setInitializationData(listOf(byteArrayOf(0x12, 0x08))).build()
+        val inner = Track()
+        val output = DecodedPcmTrackOutput(inner)
+        output.format(mislabelled)
+        assertEquals(MimeTypes.AUDIO_RAW, inner.format?.sampleMimeType)
+        val packets = result.packets.take(10)
+        for (packet in packets) {
+            output.sampleData(ParsableByteArray(packet), packet.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+            output.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, packet.size, 0, null)
+        }
+        assertEquals(MimeTypes.AUDIO_AAC, inner.format?.sampleMimeType)
+        assertEquals(packets.map { it.toList() }, inner.samples().map { it.toList() })
+        assertNull(AacPacketDecoder.openFor(byteArrayOf(0x12, 0x08), packets[0], packets[0].size))
+        assertNotNull(AacPacketDecoder.openFor(result.configuration, packets[0], packets[0].size)).close()
+    }
+
+    @Test
+    fun anEmptySampleIsPassedOver() {
+        val result = extract("lc.m4a")
+        val inner = Track()
+        val output = DecodedPcmTrackOutput(inner)
+        output.format(result.bareFormat)
+        output.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, 0, 0, null)
+        val packet = result.packets[0]
+        output.sampleData(ParsableByteArray(packet), packet.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+        output.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, packet.size, 0, null)
+        assertEquals(1024 * 2 * 2, inner.data.size())
+    }
+
+    @Test
+    fun aSeekDropsWhatWasHeldAndTheDecoderGoesOn() {
+        val result = extract("he.m4a")
+        val inner = Track()
+        val output = DecodedPcmTrackOutput(inner)
+        output.format(result.bareFormat)
+        fun feed(packet: ByteArray) {
+            output.sampleData(ParsableByteArray(packet), packet.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+            output.sampleMetadata(0, C.BUFFER_FLAG_KEY_FRAME, packet.size, 0, null)
+        }
+        result.packets.take(5).forEach(::feed)
+        output.sampleData(ParsableByteArray(ByteArray(7)), 7, TrackOutput.SAMPLE_DATA_PART_MAIN) // cut off by the seek
+        output.discardPending()
+        result.packets.drop(12).forEach(::feed)
+        assertEquals((5 + result.packets.size - 12) * 2048 * 2 * 2, inner.data.size())
+        // Some frames after the seek the sound is that of a straight decode again, to within its noise.
+        val straight = resource("he.pcm")
+        val tail = 6 * 2048 * 2 * 2
+        val got = inner.data.toByteArray()
+        fun energy(bytes: ByteArray, from: Int): Double {
+            var sum = 0.0
+            for (at in from until from + tail step 2) {
+                val v = ((bytes[at].toInt() and 255) or (bytes[at + 1].toInt() shl 8)).toDouble()
+                sum += v * v
+            }
+            return sum
+        }
+        val ratio = energy(got, got.size - tail) / energy(straight, straight.size - tail)
+        assertTrue(ratio in 0.8..1.25, "energy after the seek is $ratio of a straight decode")
+    }
+
+    @Test
     fun randomDamageNeverCrashesTheDecoder() {
         val result = extract("lc.m4a")
         val decoder = assertNotNull(AacPacketDecoder.open(result.configuration))

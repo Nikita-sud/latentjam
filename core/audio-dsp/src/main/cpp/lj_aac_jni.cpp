@@ -19,6 +19,7 @@ constexpr int kMaxFrameSamples = 2048, kMaxChannels = 2;
 struct AacHandle {
     ljaac::Decoder decoder;
     std::vector<uint8_t> input;
+    bool damaged = false;
     float pcm[kMaxFrameSamples * kMaxChannels];
     int16_t out[kMaxFrameSamples * kMaxChannels];
 };
@@ -63,7 +64,7 @@ extern "C" JNIEXPORT jint JNICALL JNI(decode)(JNIEnv *env, jobject, jlong handle
     aac->input.resize(static_cast<size_t>(length));
     env->GetByteArrayRegion(input, 0, length, reinterpret_cast<jbyte *>(aac->input.data()));
     if (env->ExceptionCheck()) return -1;
-    aac->decoder.decode(aac->input.data(), aac->input.size(), aac->pcm);
+    aac->damaged = aac->decoder.decode(aac->input.data(), aac->input.size(), aac->pcm) < 0;
     const int count = aac->decoder.frameSamples() * aac->decoder.channels();
     const jsize bytes = static_cast<jsize>(count * sizeof(int16_t));
     if (count > kMaxFrameSamples * kMaxChannels || env->GetArrayLength(output) < bytes) return -1;
@@ -75,6 +76,11 @@ extern "C" JNIEXPORT jint JNICALL JNI(decode)(JNIEnv *env, jobject, jlong handle
     }
     env->SetByteArrayRegion(output, 0, bytes, reinterpret_cast<const jbyte *>(aac->out));
     return env->ExceptionCheck() ? -1 : bytes;
+}
+
+/** Whether the last access unit was damaged, and its frame silence. */
+extern "C" JNIEXPORT jboolean JNICALL JNI(damaged)(JNIEnv *, jobject, jlong handle) {
+    return handle && reinterpret_cast<AacHandle *>(handle)->damaged ? JNI_TRUE : JNI_FALSE;
 }
 
 /** Forgets the signal history, after a seek. */

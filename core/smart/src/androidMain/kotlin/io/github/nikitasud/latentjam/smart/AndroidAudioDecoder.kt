@@ -419,9 +419,17 @@ internal class AndroidAudioDecoder(private val context: Context) {
                     if (stages != null) lap { stages.lookup += it }
                     failureStage = AudioDecodeFailureStage.DECODE
                     val decoded = own.use { decodePackets(it, extractor, targetSampleRate, targetSamples, downmixMode, isCancelled) }
-                        ?: return AudioDecodeResult.InvalidAudio("Decoder produced no valid PCM at ${startMs}ms ($mime)")
-                    mark = System.nanoTime()
-                    return AudioDecodeResult.Success(decoded.waveform, decoded.validSamples)
+                    if (decoded != null) {
+                        mark = System.nanoTime()
+                        return AudioDecodeResult.Success(decoded.waveform, decoded.validSamples)
+                    }
+                    // The app's decoder read nothing. Where the platform has one too, that one is tried from the same
+                    // place; where it has none, this is all there is.
+                    if (decoderName == null) {
+                        return AudioDecodeResult.InvalidAudio("Decoder produced no valid PCM at ${startMs}ms ($mime)")
+                    }
+                    extractor.seekTo(startMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    failureStage = AudioDecodeFailureStage.CODEC
                 }
                 // The lookup is strict: it refuses a stream outside the sample rates, bitrates or channel counts a
                 // decoder declares, which the decoder often reads all the same (AAC at 96 kHz, PCM above 96 kHz on
@@ -485,6 +493,9 @@ internal class AndroidAudioDecoder(private val context: Context) {
     /** The app's own decoder for [mime], configured from the container's codec data, or null. */
     private fun appDecoder(mime: String, format: MediaFormat): AppPcmDecoder? {
         val factory = AppPcmDecoders.factory ?: return null
+        // Packets with an ADTS header each (AAC from a transport stream) or encrypted ones are not what the app's
+        // decoders read; the platform's takes them as they are.
+        if (format.containsKey(MediaFormat.KEY_IS_ADTS) && format.getInteger(MediaFormat.KEY_IS_ADTS) == 1) return null
         val csd = format.getByteBuffer("csd-0") ?: return null
         val configuration = ByteArray(csd.remaining()).also { csd.duplicate().get(it) }
         // A failure to open is not "no decoder": it goes on as a failure of the codec stage, which is tried again.

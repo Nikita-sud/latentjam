@@ -115,7 +115,7 @@ public:
     bool doubledRate() const;
     /** Output sample rate, as [doubledRate] has it now. */
     int sampleRate() const;
-    /** Output channels: 2 for a mono stream with parametric stereo. Fixed like [doubledRate]. */
+    /** Output channels: 2 for a mono stream with SBR, which may carry parametric stereo. Fixed like [doubledRate]. */
     int channels() const;
     /** Samples per channel a frame decodes to: 1024, or 2048 with SBR. */
     int frameSamples() const;

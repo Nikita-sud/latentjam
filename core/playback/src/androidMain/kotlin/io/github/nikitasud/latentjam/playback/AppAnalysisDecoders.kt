@@ -38,8 +38,16 @@ public object AppAnalysisDecoders : AppPcmDecoderFactory {
             override val sampleRate: Int = decoder.sampleRate
             override val bytesPerSample: Int = sampleBytes
             override val maxPacketBytes: Int = decoder.maxPacketBytes
-            override fun decode(packet: ByteArray, length: Int): AppPcm? =
-                decoder.decode(packet, 0, length)?.let { AppPcm(it.bytes, it.length) }
+            private var proven = false
+
+            // A packet that cannot be read before any that could is no audio of this decoder's: null, and the
+            // analysis goes to the platform's decoder. After a good one it is a damaged frame, and silence.
+            override fun decode(packet: ByteArray, length: Int): AppPcm? {
+                val pcm = decoder.decode(packet, 0, length) ?: return null
+                if (pcm.damaged && !proven) return null
+                proven = true
+                return AppPcm(pcm.bytes, pcm.length)
+            }
             override fun close() = decoder.close()
         }
     }

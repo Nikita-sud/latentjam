@@ -70,7 +70,15 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                         val configuration = input.getByteBuffer("csd-0")?.let { csd -> ByteArray(csd.remaining()).also { csd.duplicate().get(it) } }
                         val alac: PacketPcmDecoder? = when (ownMime) {
                             MimeTypes.AUDIO_ALAC -> AlacPacketDecoder.open(configuration ?: return@withLock null) ?: return@withLock null
-                            MimeTypes.AUDIO_AAC -> configuration?.let(AacPacketDecoder::open)?.let { if (it.formatKnown) it else it.close().let { null } }
+                            MimeTypes.AUDIO_AAC -> {
+                                // Only bare access units, and only a stream whose first packet this decoder reads: the
+                                // read below does not move the reader, so the platform's path starts at the same place.
+                                val bare = !(input.containsKey(MediaFormat.KEY_IS_ADTS) && input.getInteger(MediaFormat.KEY_IS_ADTS) == 1)
+                                val first = java.nio.ByteBuffer.allocate(AacPacketDecoder.MAX_PACKET_BYTES)
+                                val size = if (bare && configuration != null) runCatching { reader.readSampleData(first, 0) }.getOrDefault(-1) else -1
+                                if (size < 1) null
+                                else AacPacketDecoder.openFor(configuration!!, first.array(), size)?.let { if (it.formatKnown) it else it.close().let { null } }
+                            }
                             else -> null
                         }
                         if (alac != null) {
@@ -98,6 +106,8 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                                     packet.clear()
                                     val read = reader.readSampleData(packet, 0)
                                     if (read < 0) break
+                                    // An empty sample holds no audio.
+                                    if (read == 0) { reader.advance(); continue }
                                     packet.limit(read); packet.position(0)
                                     packet.get(bytes, 0, read)
                                     val pcm = alac.decode(bytes, 0, read) ?: return@withLock null
