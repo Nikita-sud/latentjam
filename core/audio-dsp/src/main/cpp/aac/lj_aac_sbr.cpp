@@ -7,15 +7,11 @@
 #include <cstring>
 
 #include "lj_aac.h"
+#include "lj_aac_ps.h"
 #include "lj_aac_tables.h"
 
 namespace ljaac {
 namespace {
-
-/** One sample of one QMF band. */
-struct Cplx {
-    float re, im;
-};
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kSlots = 32;       // QMF slots of a frame: 16 time slots of 2 QMF samples
@@ -789,6 +785,7 @@ class SbrImpl final : public Sbr {
 public:
     SbrImpl(int coreSampleRate, int channels) : rate_(2 * coreSampleRate), channels_(channels) {
         for (ChannelState &c : state_) c.clear();
+        if (channels == 1) stereo_ = ParametricStereo::create();
     }
 
     bool parse(BitReader &bits, size_t payloadBits, bool crc) override {
@@ -899,15 +896,22 @@ public:
             } else {
                 c.tailEnd = 0;
             }
+            if (stereoSeen_) {
+                // The mono element becomes two channels before the synthesis bank; the second channel's state is
+                // free for the right one.
+                stereo_->process(mixed_, c.low + kSlots + kHfAdj, mixed_, right_);
+                for (int s = 0; s < kSlots; ++s) synthesiseSlot(state_[1].synthesis, right_[s], out[1] + 64 * s);
+            }
             for (int s = 0; s < kSlots; ++s) synthesiseSlot(c.synthesis, mixed_[s], out[ch] + 64 * s);
         }
-        return channels_;
+        return stereoSeen_ ? 2 : channels_;
     }
 
-    bool parametricStereo() const override { return false; }
+    bool parametricStereo() const override { return stereoSeen_; }
 
     void reset() override {
         for (ChannelState &c : state_) c.clear();
+        if (stereo_) stereo_->reset();
         frameRead_ = false;
     }
 
@@ -967,12 +971,18 @@ private:
         return !bits.overrun();
     }
 
-    /** The extended data after the envelopes. Parametric stereo travels here; it is skipped for now. */
+    /** The extended data after the envelopes: parametric stereo travels here. */
     bool readExtension(BitReader &bits) {
         if (!bits.read(1)) return true;
         int count = static_cast<int>(bits.read(4));
         if (count == 15) count += static_cast<int>(bits.read(8));
         const size_t end = bits.position() + static_cast<size_t>(count) * 8;
+        while (bits.position() + 7 < end && !bits.overrun()) {
+            // Parametric stereo is extension 2. After anything else, or damaged data, the rest is skipped.
+            if (bits.read(2) != 2 || !stereo_ || !stereo_->parse(bits, end - bits.position())) break;
+            stereoSeen_ = true;
+        }
+        if (bits.position() > end) return false;
         bits.skip(end - bits.position());
         return !bits.overrun();
     }
@@ -986,6 +996,9 @@ private:
     ChannelState state_[2];
     Cplx made_[kStored][64];   // the generated high band before adjustment
     Cplx mixed_[kSlots][64];   // low and high band together, as the synthesis bank takes them
+    Cplx right_[kSlots][64];   // the second channel parametric stereo makes of a mono element
+    std::unique_ptr<ParametricStereo> stereo_;
+    bool stereoSeen_ = false;
 };
 
 }  // namespace
