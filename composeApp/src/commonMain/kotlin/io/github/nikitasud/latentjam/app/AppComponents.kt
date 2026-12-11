@@ -304,19 +304,36 @@ internal const val MINI_PLAYER_PROGRESS_STEP_MS = 1_000L
 internal fun miniProgressWasAway(sinceLastSampleMs: Long?): Boolean =
     sinceLastSampleMs != null && sinceLastSampleMs > 2 * MINI_PLAYER_PROGRESS_STEP_MS
 
-/** The most redraws of the mini player's playhead in one step of ordinary playback. */
+/** The most redraws of the mini player's playhead in one step of ordinary playback: the cloud's own rate. */
 internal const val MINI_PLAYER_MAX_REDRAWS = 20
+
+/** What the mini player's playhead shows: whose it is, how far along, and how far one step of playback moves it. */
+internal data class MiniProgressSample(val trackId: TrackId?, val fraction: Float, val stepFraction: Float)
+
+internal fun miniProgressSample(trackId: TrackId?, positionMs: Long, durationMs: Long): MiniProgressSample {
+    if (durationMs <= 0) return MiniProgressSample(trackId, 0f, 0f)
+    val coarsePosition = positionMs / MINI_PLAYER_PROGRESS_STEP_MS * MINI_PLAYER_PROGRESS_STEP_MS
+    return MiniProgressSample(
+        trackId = trackId,
+        fraction = (coarsePosition.toFloat() / durationMs).coerceIn(0f, 1f),
+        stepFraction = (MINI_PLAYER_PROGRESS_STEP_MS.toFloat() / durationMs).coerceIn(0f, 1f),
+    )
+}
 
 /**
  * How many times the mini player's playhead is redrawn while it crosses [deltaFraction] of a line [widthPx] wide
- * in one step: once for each pixel it moves. Null for a move of more pixels than [MINI_PLAYER_MAX_REDRAWS], or
- * before the width is known: that is a jump, and is animated as one sweep.
+ * in one step: once for each pixel it moves, and no more than [MINI_PLAYER_MAX_REDRAWS] (a short track moves
+ * faster than that, and a redraw per pixel there was every display frame again). Null when the move is more than
+ * playback makes in a step ([stepFraction], with room for a late sample), or before the width is known: that is a
+ * jump, and is animated as one sweep.
  */
-internal fun miniProgressRedraws(deltaFraction: Float, widthPx: Int): Int? {
-    if (widthPx <= 0) return null
-    val pixels = kotlin.math.ceil(deltaFraction * widthPx).toInt()
-    return if (pixels > MINI_PLAYER_MAX_REDRAWS) null else pixels.coerceAtLeast(1)
+internal fun miniProgressRedraws(deltaFraction: Float, widthPx: Int, stepFraction: Float): Int? {
+    if (widthPx <= 0 || deltaFraction > stepFraction * MINI_PLAYER_JUMP_STEPS) return null
+    return kotlin.math.ceil(deltaFraction * widthPx).toInt().coerceIn(1, MINI_PLAYER_MAX_REDRAWS)
 }
+
+/** A sample may come a little late and carry more than one step; past this many it is a seek. */
+private const val MINI_PLAYER_JUMP_STEPS = 2.5f
 
 /**
  * The pill's own height, above whatever navigation-bar inset it is sitting on.
@@ -1613,39 +1630,27 @@ internal fun MiniPlayerProgress(
 ) {
     val liveProgressSample by remember(playback) {
         playback.state.map { now ->
-            now.track?.id to if (now.durationMs > 0) {
-                val coarsePosition =
-                    now.positionMs / MINI_PLAYER_PROGRESS_STEP_MS * MINI_PLAYER_PROGRESS_STEP_MS
-                (coarsePosition.toFloat() / now.durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
+            miniProgressSample(now.track?.id, now.positionMs, now.durationMs)
         }.distinctUntilChanged()
     }.collectPlayerState(
         playback.state.value.let { now ->
-            now.track?.id to if (now.durationMs > 0) {
-                val coarsePosition =
-                    now.positionMs / MINI_PLAYER_PROGRESS_STEP_MS * MINI_PLAYER_PROGRESS_STEP_MS
-                (coarsePosition.toFloat() / now.durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
+            miniProgressSample(now.track?.id, now.positionMs, now.durationMs)
         },
         active = live,
     )
     var progressSample by remember { mutableStateOf(liveProgressSample) }
     LaunchedEffect(liveProgressSample) {
-        if (liveProgressSample.first != null) progressSample = liveProgressSample
+        if (liveProgressSample.trackId != null) progressSample = liveProgressSample
     }
     val reduceMotion = rememberReduceMotion()
-    androidx.compose.runtime.key(progressSample.first) {
-        val animatedProgress = remember { Animatable(progressSample.second) }
+    androidx.compose.runtime.key(progressSample.trackId) {
+        val animatedProgress = remember { Animatable(progressSample.fraction) }
         var widthPx by remember { mutableIntStateOf(0) }
         var lastSample by remember { mutableStateOf<kotlin.time.TimeMark?>(null) }
-        LaunchedEffect(progressSample.second, reduceMotion) {
+        LaunchedEffect(progressSample.fraction, reduceMotion) {
             val sinceLastMs = lastSample?.elapsedNow()?.inWholeMilliseconds
             lastSample = kotlin.time.TimeSource.Monotonic.markNow()
-            if (reduceMotion || progressSample.second < animatedProgress.value ||
+            if (reduceMotion || progressSample.fraction < animatedProgress.value ||
                 miniProgressWasAway(sinceLastMs)
             ) {
                 // Track replacement, repeat-one and explicit restart all regress. Sweeping the
@@ -1653,11 +1658,11 @@ internal fun MiniPlayerProgress(
                 // So does the first sample after the pill was not watching (screen off, app in the
                 // background, the full player open): the line would race through minutes of music
                 // it never showed, as if catching up.
-                animatedProgress.snapTo(progressSample.second)
+                animatedProgress.snapTo(progressSample.fraction)
             } else {
                 val from = animatedProgress.value
-                val to = progressSample.second
-                val redraws = miniProgressRedraws(to - from, widthPx)
+                val to = progressSample.fraction
+                val redraws = miniProgressRedraws(to - from, widthPx, progressSample.stepFraction)
                 if (redraws == null) {
                     // A jump (a seek, a first sample): one smooth sweep, as before.
                     animatedProgress.animateTo(
