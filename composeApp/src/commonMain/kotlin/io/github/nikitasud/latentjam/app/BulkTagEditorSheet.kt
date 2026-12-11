@@ -356,7 +356,6 @@ private fun BulkTagEditorSheetContent(
                         },
                         confirmEnabled = fieldCount > 0 && numbersValid && editable.isNotEmpty() && !picking,
                         busy = starting,
-                        // Cancel says what it does: the changes go without a second question.
                         // As Back does: the button sits beside Save, and a slip must not cost the edits unasked.
                         onCancel = leave,
                         onConfirm = {
