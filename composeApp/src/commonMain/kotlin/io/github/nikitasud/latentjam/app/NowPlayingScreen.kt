@@ -466,6 +466,13 @@ fun NowPlayingScreen(
                     val offset = runCatching { sheetState.bottomSheetState.requireOffset() }.getOrNull()
                     if (offset == null || collapsed <= 0f) 0f else ((collapsed - offset) / collapsed).coerceIn(0f, 1f)
                 }
+                // Whether any of the queue's rows can be seen: beside the player always, in the sheet once it
+                // leaves its peek. Under the peek the current row is composed but off the screen's foot, and its
+                // playing bars asked for every display frame (measured: 30-45 frames a second for nothing).
+                val latestOpenFraction = rememberUpdatedState(queueOpenFraction)
+                val queueRowsSeen by remember(twoPane) {
+                    derivedStateOf { twoPane || latestOpenFraction.value() > QUEUE_SEEN_FRACTION }
+                }
                 val queueContent: @Composable (bottomInset: Dp) -> Unit = { bottomInset ->
                         QueueSheetContent(
                             bottomInset = bottomInset,
@@ -475,7 +482,7 @@ fun NowPlayingScreen(
                             onExpand = openQueue,
                             currentIndex = now.queueIndex,
                             // The playing bars are an endless animation; a hidden player keeps none.
-                            isPlaying = now.isPlaying && active,
+                            isPlaying = now.isPlaying && active && queueRowsSeen,
                             scrollToCurrentKey = parked,
                             showPauseButton = now.showPauseButton,
                             onTogglePlayback = { scope.launch { playback.togglePlayPause() } },
@@ -1453,6 +1460,9 @@ private fun SyncedLyricsBody(
 }
 
 private const val LYRICS_TICK_MS = 120L
+
+/** How far the queue sheet has left its peek before its rows count as seen. */
+private const val QUEUE_SEEN_FRACTION = 0.01f
 
 private const val LYRICS_HEADER_ITEMS = 1
 private const val LYRICS_ACTIVE_LINE_FRACTION = 0.35f
