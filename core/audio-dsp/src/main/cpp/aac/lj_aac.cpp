@@ -615,6 +615,8 @@ bool Decoder::configure(const uint8_t *audioSpecificConfig, size_t bytes) {
     const int coreChannels = s.config.channelConfiguration;
     s.sbr = Sbr::create(s.config.sampleRate, coreChannels);
     if (s.config.sbrSignalled && !s.sbr) return false;
+    // SBR that keeps the core's rate (the "downsampled" mode) is not taken: only the usual doubling is.
+    if (s.config.sbrSignalled && s.config.extensionSampleRate != 2 * s.config.sampleRate) return false;
     s.doubled = s.config.sbrSignalled;
     s.outputChannels = coreChannels == 1 && s.config.psSignalled ? 2 : coreChannels;
     // Signalled either way, the format is known before any frame. Otherwise the first frame says whether SBR data
