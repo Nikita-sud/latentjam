@@ -1477,9 +1477,10 @@ internal fun MiniPlayerPill(
                 )
                 .clip(playerShape)
                 .then(if (bar) Modifier else Modifier.background(miniSurface, playerShape).border(1.dp, edge, playerShape))
-                // Android 7 does not apply the clip above here (seen on its emulator): the playhead ran the pill's
-                // whole width along its foot and stuck out past both rounded corners. Clipped while drawing, it
-                // stays inside on every version.
+                // On Android 7 a rounded clip inside another replaces it instead of adding to it, and the playhead
+                // has one of its own: there it ran the pill's whole width along its foot and stuck out past both
+                // corners (the pill clipped it again as soon as the playhead's own clip was taken away). Clipped
+                // while drawing, it stays inside on every version.
                 .then(if (bar) Modifier else Modifier.clipWhileDrawing(playerShape))
                 .clickable(onClick = onOpen),
         ) {
