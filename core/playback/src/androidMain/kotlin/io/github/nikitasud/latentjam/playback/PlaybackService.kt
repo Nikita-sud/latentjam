@@ -983,7 +983,7 @@ public class PlaybackService : MediaLibraryService() {
                 ProgressiveMediaSource.Factory(
                     ReadAheadDataSource.Factory(DefaultDataSource.Factory(this)),
                     DecodedPcmExtractorsFactory(),
-                ),
+                ).setContinueLoadingCheckIntervalBytes(PlaybackBuffer.CHECK_INTERVAL_BYTES),
             )
             // Less read-ahead where the heap is small: decoded tracks would fill it.
             .setLoadControl(PlaybackBuffer.loadControl())

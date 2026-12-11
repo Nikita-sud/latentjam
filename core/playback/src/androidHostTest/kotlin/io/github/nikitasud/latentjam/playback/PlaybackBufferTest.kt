@@ -38,4 +38,12 @@ class PlaybackBufferTest {
             assertEquals(0, PlaybackBuffer.targetBytes(heap) % PlaybackBuffer.SEGMENT_BYTES, "heap $heap")
         }
     }
+
+    @Test
+    fun whatIsReadBetweenTwoChecksDecodesToLessThanTheSmallestTarget() {
+        // The thinnest AAC in use is about 64 kbit/s (HE-AAC); it reaches the queue as CD-rate PCM.
+        val seconds = PlaybackBuffer.CHECK_INTERVAL_BYTES * 8.0 / 64_000
+        val decodedBytes = seconds * 44_100 * 2 * 2
+        assertTrue(decodedBytes < PlaybackBuffer.LEAST_BYTES, "decoded $decodedBytes")
+    }
 }
