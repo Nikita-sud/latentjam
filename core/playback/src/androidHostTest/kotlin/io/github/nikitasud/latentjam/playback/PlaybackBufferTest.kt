@@ -41,9 +41,19 @@ class PlaybackBufferTest {
 
     @Test
     fun whatIsReadBetweenTwoChecksDecodesToLessThanTheSmallestTarget() {
-        // The thinnest AAC in use is about 64 kbit/s (HE-AAC); it reaches the queue as CD-rate PCM.
+        // 64 kbit/s HE-AAC, reaching the queue as CD-rate PCM. Thinner streams and silence go further over.
         val seconds = PlaybackBuffer.CHECK_INTERVAL_BYTES * 8.0 / 64_000
         val decodedBytes = seconds * 44_100 * 2 * 2
         assertTrue(decodedBytes < PlaybackBuffer.LEAST_BYTES, "decoded $decodedBytes")
+    }
+
+    @Test
+    fun readingGoesOnWithinTheTargetAndWhenTheAudioIsAboutToRunOut() {
+        assertTrue(PlaybackBuffer.readsOn(withinTarget = true, bufferedUs = 30_000_000, speed = 1f))
+        assertTrue(PlaybackBuffer.readsOn(withinTarget = false, bufferedUs = 900_000, speed = 1f))
+        assertTrue(!PlaybackBuffer.readsOn(withinTarget = false, bufferedUs = 1_000_000, speed = 1f))
+        // At double speed a second of audio lasts half a second.
+        assertTrue(PlaybackBuffer.readsOn(withinTarget = false, bufferedUs = 1_500_000, speed = 2f))
+        assertTrue(PlaybackBuffer.readsOn(withinTarget = false, bufferedUs = 900_000, speed = 0.5f))
     }
 }
