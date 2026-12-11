@@ -183,7 +183,8 @@ internal class OnnxEmbeddingBackend(
         upcoming: List<TrackDescriptor>,
         onResult: suspend (TrackDescriptor, Result<FloatArray>) -> Unit,
     ) {
-        if ((tracks.size < 2 && upcoming.isEmpty()) || session == null) {
+        // A heap without room for two decoded tracks takes them one window at a time (roomToDecodeAhead).
+        if ((tracks.size < 2 && upcoming.isEmpty()) || session == null || !roomToDecodeAhead(freeHeapBytes())) {
             decoding.dropCarried()
             for (track in tracks) {
                 val result = analyse(track)
