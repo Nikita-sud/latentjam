@@ -232,6 +232,23 @@ private fun TrackInfoSheetContent(
         Unit
     }
     if (askDiscard) DiscardChangesDialog(onDiscard = discard, onKeepEditing = keepEditing)
+    // Cancel sits beside Save, so with edits made it asks as Back does. From the info view it goes back
+    // there, not out of the sheet, which is why it has its own question.
+    var askCancel by remember(track.id) { mutableStateOf(false) }
+    val leaveEdit = {
+        askCancel = false
+        if (initiallyEditing) {
+            // Opened to edit: there is no info view to go back to.
+            discard()
+        } else {
+            forgetPickedCover()
+            form = fileForm
+            baseline = fileForm
+            failure = null
+            editing = false
+        }
+    }
+    if (askCancel) DiscardChangesDialog(onDiscard = leaveEdit, onKeepEditing = { askCancel = false })
 
     val fileLabel = remember(track.folderPath, track.fileName, track.audioUri) {
         track.fileName?.let { name ->
@@ -478,16 +495,7 @@ private fun TrackInfoSheetContent(
                     onCancel = {
                         focus.clearFocus()
                         keyboard?.hide()
-                        if (initiallyEditing) {
-                            // Opened to edit: there is no info view to go back to.
-                            discard()
-                        } else {
-                            forgetPickedCover()
-                            form = fileForm
-                            baseline = fileForm
-                            failure = null
-                            editing = false
-                        }
+                        if (unsaved()) askCancel = true else leaveEdit()
                     },
                     onConfirm = {
                         val current = form
