@@ -122,6 +122,30 @@ private fun Throwable.isSourceAccessFailure(): Boolean {
 }
 
 /**
+ * Whether the extractor's current sample, [sampleSize] bytes (`MediaExtractor.getSampleSize()`: -1 at end of stream or
+ * where the platform cannot say), fits a destination buffer of [capacity] bytes. `readSampleData` copies the whole
+ * sample without checking the destination on some devices, so a sample that does not fit overruns the buffer and
+ * crashes the process in native code; it must never be read into a buffer this returns false for.
+ */
+internal fun sampleFits(sampleSize: Long, capacity: Int): Boolean = sampleSize <= capacity.toLong()
+
+/**
+ * The capacity the app decoder's packet buffer needs for a sample of [sampleSize] bytes when it holds [capacity] now:
+ * [capacity] while the sample fits, else room for the sample with half the old capacity again as headroom, so a stream
+ * whose packets creep upwards does not reallocate for each one. Null for a sample larger than [MAX_APP_PACKET_BYTES],
+ * which no real packet is: the size is broken, and allocating it could exhaust the heap.
+ */
+internal fun grownPacketCapacity(sampleSize: Long, capacity: Int): Int? {
+    if (sampleFits(sampleSize, capacity)) return capacity
+    if (sampleSize > MAX_APP_PACKET_BYTES) return null
+    val headroom = capacity.toLong() + capacity / 2
+    return maxOf(sampleSize, headroom).coerceAtMost(MAX_APP_PACKET_BYTES.toLong()).toInt()
+}
+
+/** The largest packet the app's own decoder is handed; Apple Lossless packets are well under 1 MiB. */
+internal const val MAX_APP_PACKET_BYTES = 16 * 1024 * 1024
+
+/**
  * When a codec that could not be created or started is tried again (docs/analysis-094-plan.md 1c, D5): the delay
  * before the next attempt, or null to give up and return the window `Unavailable` as 0.9.3 did.
  *
@@ -511,8 +535,8 @@ internal class AndroidAudioDecoder(private val context: Context) {
         // +100 ms margin so interpolation never reads past the end.
         val sourceNeeded = (targetSamples.toLong() * sourceRate / targetSampleRate).toInt() + sourceRate / 10
         val started = System.nanoTime()
-        val packet = java.nio.ByteBuffer.allocate(decoder.maxPacketBytes)
-        val bytes = ByteArray(packet.capacity())
+        var packet = java.nio.ByteBuffer.allocate(decoder.maxPacketBytes)
+        var bytes = ByteArray(packet.capacity())
         val chunks = ArrayList<FloatArray>()
         var collected = 0
         while (collected < sourceNeeded) {
@@ -520,8 +544,24 @@ internal class AndroidAudioDecoder(private val context: Context) {
             if (System.nanoTime() - started > DECODE_WALL_BUDGET_NANOS) {
                 throw DecodeLoopTimeoutException("Decoder exceeded the 30 second wall budget")
             }
+            // A packet larger than the stream declared would be copied past the buffer's end in native code: the
+            // buffer grows to hold it instead, so the file still decodes.
+            val needed = try {
+                extractor.currentSampleSize()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                throw ReadableSourceParseException(error)
+            }
+            val capacity = grownPacketCapacity(needed, packet.capacity())
+                ?: throw ReadableSourceParseException(
+                    IllegalStateException("Packet of $needed bytes exceeds $MAX_APP_PACKET_BYTES"),
+                )
+            if (capacity != packet.capacity()) {
+                packet = java.nio.ByteBuffer.allocate(capacity)
+                bytes = ByteArray(capacity)
+            }
             packet.clear()
-            // A packet too large for its stream's configuration is refused by the extractor: these bytes are not that.
             val size = try {
                 extractor.readSampleData(packet, 0)
             } catch (cancellation: CancellationException) {
@@ -686,6 +726,17 @@ internal class AndroidAudioDecoder(private val context: Context) {
                 if (inputIndex < 0) break
                 val buffer = codec.getInputBuffer(inputIndex)
                     ?: error("Codec returned no input buffer for index $inputIndex")
+                // readSampleData copies the whole sample without checking the buffer on some devices: a sample larger
+                // than the codec's input buffer would overrun it and crash the process in native code. The codec was
+                // configured with the extractor's format, which carries the stream's declared maximum
+                // (KEY_MAX_INPUT_SIZE) where the container states one; a sample still larger than the buffer is a fact
+                // of this device and file, so the window fails as the file's own decode failure, never read.
+                val needed = readSource { extractor.currentSampleSize() }
+                if (!sampleFits(needed, buffer.capacity())) {
+                    throw SampleExceedsInputBufferException(
+                        "Sample of $needed bytes exceeds the codec's ${buffer.capacity()} byte input buffer",
+                    )
+                }
                 val size = readSource { extractor.readSampleData(buffer, 0) }
                 checkLiveness()
                 if (size < 0) {
@@ -832,6 +883,16 @@ internal class AndroidAudioDecoder(private val context: Context) {
 }
 
 private class DecodeLoopTimeoutException(message: String) : Exception(message)
+
+/**
+ * A sample would not fit the codec's input buffer ([sampleFits]). Thrown while decoding, so it is classified as the
+ * file's own failure (`Unavailable(trackLocal = true)`) and the engine counts it against the track instead of crashing.
+ */
+private class SampleExceedsInputBufferException(message: String) : Exception(message)
+
+/** The extractor's current sample size in bytes; -1 at end of stream, and before Android 9, which cannot say. */
+private fun MediaExtractor.currentSampleSize(): Long =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) sampleSize else -1L
 
 /** Wraps extractor rejection after a descriptor has already proven locally readable. */
 private class ReadableSourceParseException(cause: Throwable) : Exception(cause)
