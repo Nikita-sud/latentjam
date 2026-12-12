@@ -10,6 +10,8 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.MimeTypes
+import io.github.nikitasud.latentjam.smart.SampleStage
+import io.github.nikitasud.latentjam.smart.askForLongPacketRoom
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +141,7 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                         val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(input)
                             ?: return@withLock null
                         val decoder = MediaCodec.createByCodecName(name).also { codec = it }
+                        input.askForLongPacketRoom()
                         decoder.configure(input, null, null, 0)
                         decoder.start()
                         check(true)
@@ -151,6 +154,10 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                         val info = MediaCodec.BufferInfo()
                         var inputDone = false
                         var outputDone = false
+                        val stage = SampleStage()
+                        var staged = false
+                        var stagedSize = 0
+                        var stagedTime = 0L
                         fun readFormat() {
                             val output = decoder.outputFormat
                             val newRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -179,17 +186,26 @@ public class AndroidIntegratedLoudnessMeter(context: Context, private val measur
                             // Bound each input burst so decoding output and cancellation are serviced.
                             for (attempt in 0 until 16) {
                                 if (inputDone) break
+                                // The file is read into the app's own buffer, before the codec is asked for one of
+                                // its: see [SampleStage]. A sample read while the codec had none free waits here.
+                                if (!staged) {
+                                    stagedSize = stage.read(reader)
+                                    if (stagedSize >= 0) {
+                                        require(reader.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0)
+                                        stagedTime = reader.sampleTime
+                                    }
+                                    staged = true
+                                    check()
+                                }
                                 val index = decoder.dequeueInputBuffer(0)
                                 if (index < 0) break
-                                val buffer = checkNotNull(decoder.getInputBuffer(index))
-                                val size = reader.readSampleData(buffer, 0)
-                                check()
-                                if (size < 0) {
+                                if (stagedSize < 0) {
                                     decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                     inputDone = true
                                 } else {
-                                    require(reader.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0)
-                                    decoder.queueInputBuffer(index, 0, size, reader.sampleTime, 0)
+                                    stage.copyInto(checkNotNull(decoder.getInputBuffer(index)), stagedSize)
+                                    decoder.queueInputBuffer(index, 0, stagedSize, stagedTime, 0)
+                                    staged = false
                                     reader.advance()
                                 }
                             }

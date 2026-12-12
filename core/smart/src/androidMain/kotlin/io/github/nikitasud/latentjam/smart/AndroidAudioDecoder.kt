@@ -443,6 +443,8 @@ internal class AndroidAudioDecoder(private val context: Context) {
                     null
                 }
                 if (stages != null) lap { stages.lookup += it }
+                // After the lookup, which is strict about what a format names.
+                inputFormat.askForLongPacketRoom()
                 val codec = try {
                     startCodec(decoderName ?: byMime!!, inputFormat, backoff, isCancelled)
                 } catch (refused: Exception) {
@@ -596,6 +598,10 @@ internal class AndroidAudioDecoder(private val context: Context) {
         var inputDone = false
         var outputDone = false
         val info = MediaCodec.BufferInfo()
+        val stage = SampleStage()
+        var staged = false
+        var stagedSize = 0
+        var stagedTime = 0L
         val guard = DecodeLoopGuard(
             wallBudgetNanos = DECODE_WALL_BUDGET_NANOS,
             idleBudgetNanos = DECODE_IDLE_BUDGET_NANOS,
@@ -694,21 +700,29 @@ internal class AndroidAudioDecoder(private val context: Context) {
             var progressed = false
             while (!inputDone) {
                 lap { stages!!.convert += it }
+                // The file is read into the app's own buffer, before the codec is asked for one of its: see
+                // [SampleStage]. A sample read while the codec had no buffer free waits here for the next round.
+                if (!staged) {
+                    stagedSize = readSource { stage.read(extractor) }
+                    if (stagedSize >= 0) stagedTime = readSource { extractor.sampleTime }
+                    staged = true
+                    lap { stages!!.read += it }
+                    checkLiveness()
+                }
                 val inputIndex = codec.dequeueInputBuffer(0)
                 lap { stages!!.inputWait += it }
                 if (inputIndex < 0) break
-                val buffer = codec.getInputBuffer(inputIndex)
-                    ?: error("Codec returned no input buffer for index $inputIndex")
-                val size = readSource { extractor.readSampleData(buffer, 0) }
-                checkLiveness()
-                if (size < 0) {
+                if (stagedSize < 0) {
                     codec.queueInputBuffer(
                         inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                     )
                     inputDone = true
                 } else {
-                    val sampleTime = readSource { extractor.sampleTime }
-                    codec.queueInputBuffer(inputIndex, 0, size, sampleTime, 0)
+                    val buffer = codec.getInputBuffer(inputIndex)
+                        ?: error("Codec returned no input buffer for index $inputIndex")
+                    stage.copyInto(buffer, stagedSize)
+                    codec.queueInputBuffer(inputIndex, 0, stagedSize, stagedTime, 0)
+                    staged = false
                     readSource { extractor.advance() }
                 }
                 lap { stages!!.read += it }
