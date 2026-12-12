@@ -48,6 +48,12 @@ internal object PlaybackBuffer {
      */
     const val CHECK_INTERVAL_BYTES = SEGMENT_BYTES
 
+    /**
+     * How much decoded audio is queued between two such questions, for the tracks decoded as they are read:
+     * a second and a half of CD sound. The file's bytes do not bound it (see [DecodedPcmMediaExtractor]).
+     */
+    const val PCM_CHECK_BYTES = 4 * SEGMENT_BYTES
+
     /** With less than this queued, reading goes on whatever the bytes say. */
     const val STARVED_US = 1_000_000L
 

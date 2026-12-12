@@ -34,6 +34,7 @@ import androidx.media3.extractor.text.SubtitleParser
 @OptIn(UnstableApi::class)
 internal class DecodedPcmExtractorsFactory(
     private val inner: ExtractorsFactory = DefaultExtractorsFactory(),
+    private val meter: PcmMeter? = null,
 ) : ExtractorsFactory {
     override fun createExtractors(): Array<Extractor> = inner.createExtractors().wrap()
 
@@ -41,20 +42,25 @@ internal class DecodedPcmExtractorsFactory(
         inner.createExtractors(uri, responseHeaders).wrap()
 
     override fun experimentalSetTextTrackTranscodingEnabled(enabled: Boolean): ExtractorsFactory =
-        DecodedPcmExtractorsFactory(inner.experimentalSetTextTrackTranscodingEnabled(enabled))
+        DecodedPcmExtractorsFactory(inner.experimentalSetTextTrackTranscodingEnabled(enabled), meter)
 
     override fun setSubtitleParserFactory(factory: SubtitleParser.Factory): ExtractorsFactory =
-        DecodedPcmExtractorsFactory(inner.setSubtitleParserFactory(factory))
+        DecodedPcmExtractorsFactory(inner.setSubtitleParserFactory(factory), meter)
 
     override fun experimentalSetCodecsToParseWithinGopSampleDependencies(codecs: Int): ExtractorsFactory =
-        DecodedPcmExtractorsFactory(inner.experimentalSetCodecsToParseWithinGopSampleDependencies(codecs))
+        DecodedPcmExtractorsFactory(inner.experimentalSetCodecsToParseWithinGopSampleDependencies(codecs), meter)
 
-    private fun Array<Extractor>.wrap(): Array<Extractor> = Array(size) { DecodedPcmExtractor(this[it]) }
+    private fun Array<Extractor>.wrap(): Array<Extractor> = Array(size) { DecodedPcmExtractor(this[it], meter) }
+}
+
+/** How much PCM a file's tracks have put in the queue so far. Written and read on the loading thread only. */
+internal class PcmMeter {
+    var bytes = 0L
 }
 
 /** [inner], with every ALAC and AAC track it outputs decoded to PCM. */
 @OptIn(UnstableApi::class)
-internal class DecodedPcmExtractor(private val inner: Extractor) : Extractor {
+internal class DecodedPcmExtractor(private val inner: Extractor, private val meter: PcmMeter? = null) : Extractor {
     private val tracks = ArrayList<DecodedPcmTrackOutput>()
 
     override fun sniff(input: ExtractorInput): Boolean = inner.sniff(input)
@@ -65,7 +71,7 @@ internal class DecodedPcmExtractor(private val inner: Extractor) : Extractor {
             override fun track(id: Int, type: Int): TrackOutput {
                 val track = output.track(id, type)
                 if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_UNKNOWN) return track
-                return DecodedPcmTrackOutput(track).also(tracks::add)
+                return DecodedPcmTrackOutput(track, meter).also(tracks::add)
             }
 
             override fun endTracks() = output.endTracks()
@@ -125,7 +131,7 @@ internal interface PacketPcmDecoder : AutoCloseable {
  * in [sampleMetadata], after its data.
  */
 @OptIn(UnstableApi::class)
-internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutput {
+internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val meter: PcmMeter? = null) : TrackOutput {
     private var decoder: PacketPcmDecoder? = null
 
     /** The source's format while the decoder's output format waits for its first packet. */
@@ -264,6 +270,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput) : TrackOutp
             scratch.reset(pcm.bytes, pcm.length)
             inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
             inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
+            meter?.let { it.bytes += pcm.length }
         }
         // Keep only the bytes after the packet: they belong to the next one.
         System.arraycopy(pending, end, pending, 0, pendingLength - end)
