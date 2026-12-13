@@ -1,0 +1,1374 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The AAC-LC core and the access-unit decoder: a line-by-line port of the phone decoder's
+//! lj_aac.cpp (bitstream syntax, Huffman decoding, inverse quantisation, the stereo and noise
+//! tools, temporal noise shaping and the filterbank of ISO/IEC 14496-3 subpart 4).
+//!
+//! Every floating-point expression keeps the C++ operand order and type (f32 where the C++ uses
+//! `float`, f64 where it uses `double`), and Rust never fuses a multiply and an add, as the
+//! phone build does not (`-ffp-contract=off`): the output is the C++ output, bit for bit, on the
+//! same C library.
+
+use std::f64::consts::PI;
+use std::sync::OnceLock;
+
+use crate::bits::BitReader;
+use crate::config::{self, StreamConfig};
+use crate::huffman::HuffTable;
+use crate::sbr::Sbr;
+use crate::tables::*;
+
+pub const FRAME: usize = 1024;
+pub(crate) const SHORT: usize = 128;
+pub(crate) const MAX_SFB: usize = 64;
+const ZERO_BOOK: u8 = 0;
+const ESCAPE_BOOK: u8 = 11;
+const NOISE_BOOK: u8 = 13;
+const INTENSITY_OUT_BOOK: u8 = 14;
+const INTENSITY_IN_BOOK: u8 = 15;
+pub(crate) const ONLY_LONG: i32 = 0;
+pub(crate) const LONG_START: i32 = 1;
+pub(crate) const EIGHT_SHORT: i32 = 2;
+pub(crate) const LONG_STOP: i32 = 3;
+/// Full scale is 1. Decoded sound overshoots it a little; nothing real is sixteen times as loud.
+const SANE_LEVEL: f32 = 16.0;
+
+/// The noise generator's first state (the phone decoder's).
+const NOISE_SEED: u32 = 0x1f2e3d4c;
+
+/// Room `decode` needs in its output: 2048 samples of two channels.
+pub const MAX_OUTPUT: usize = 2 * FRAME * 2;
+
+pub(crate) fn swb_long(i: usize) -> &'static [i16] {
+    match i {
+        0 | 1 => &SWB_OFFSET_1024_96,
+        2 => &SWB_OFFSET_1024_64,
+        3 | 4 => &SWB_OFFSET_1024_48,
+        5 => &SWB_OFFSET_1024_32,
+        6 | 7 => &SWB_OFFSET_1024_24,
+        8..=10 => &SWB_OFFSET_1024_16,
+        _ => &SWB_OFFSET_1024_8,
+    }
+}
+
+pub(crate) fn swb_short(i: usize) -> &'static [i16] {
+    match i {
+        0 | 1 => &SWB_OFFSET_128_96,
+        2 => &SWB_OFFSET_128_64,
+        3..=5 => &SWB_OFFSET_128_48,
+        6 | 7 => &SWB_OFFSET_128_24,
+        8..=10 => &SWB_OFFSET_128_16,
+        _ => &SWB_OFFSET_128_8,
+    }
+}
+
+/// The highest scalefactor band temporal noise shaping may reach, by sample rate index (the
+/// standard's table for the Low Complexity object type).
+const TNS_MAX_BANDS_LONG: [i32; 12] = [31, 31, 34, 40, 42, 51, 46, 46, 42, 42, 42, 39];
+const TNS_MAX_BANDS_SHORT: [i32; 12] = [9, 9, 10, 14, 14, 14, 14, 14, 14, 14, 14, 14];
+const TNS_MAX_ORDER_LONG: usize = 12;
+const TNS_MAX_ORDER_SHORT: usize = 7;
+
+/// `std::min` / `std::max` of the C++ (NaN handling included): `(b < a) ? b : a`.
+#[inline]
+pub(crate) fn cmin(a: f32, b: f32) -> f32 {
+    if b < a {
+        b
+    } else {
+        a
+    }
+}
+
+#[inline]
+pub(crate) fn cmax(a: f32, b: f32) -> f32 {
+    if a < b {
+        b
+    } else {
+        a
+    }
+}
+
+pub(crate) struct Tables {
+    pub spectral: Vec<HuffTable>,
+    pub scalefactor: HuffTable,
+    pub pow43: Vec<f32>,
+    /// 2^((i - 256) / 4)
+    pub pow2quarter: Vec<f32>,
+    pub sine_long: Vec<f32>,
+    pub sine_short: Vec<f32>,
+    pub kbd_long: Vec<f32>,
+    pub kbd_short: Vec<f32>,
+}
+
+fn bessel0(x: f64) -> f64 {
+    let mut sum = 1.0f64;
+    let mut term = 1.0f64;
+    for k in 1..60 {
+        term *= (x / (2.0 * k as f64)) * (x / (2.0 * k as f64));
+        sum += term;
+    }
+    sum
+}
+
+/// The rising half of a Kaiser-Bessel derived window of 2 * `half` samples.
+fn kaiser_bessel(half: usize, alpha: f64) -> Vec<f32> {
+    let mut kernel = vec![0.0f64; half + 1];
+    let mut total = 0.0f64;
+    for (n, k) in kernel.iter_mut().enumerate() {
+        let r = 2.0 * n as f64 / half as f64 - 1.0;
+        *k = bessel0(PI * alpha * (1.0 - r * r).sqrt());
+        total += *k;
+    }
+    let mut running = 0.0f64;
+    let mut out = vec![0.0f32; half];
+    for n in 0..half {
+        running += kernel[n];
+        out[n] = (running / total).sqrt() as f32;
+    }
+    out
+}
+
+impl Tables {
+    fn new() -> Self {
+        let rows: [&'static [crate::tables::HuffRow]; 11] = [
+            &HCB1, &HCB2, &HCB3, &HCB4, &HCB5, &HCB6, &HCB7, &HCB8, &HCB9, &HCB10, &HCB11,
+        ];
+        Tables {
+            spectral: rows.iter().map(|r| HuffTable::new(r)).collect(),
+            scalefactor: HuffTable::new(&HCB_SF),
+            pow43: (0..8192)
+                .map(|i| (i as f64).powf(4.0 / 3.0) as f32)
+                .collect(),
+            pow2quarter: (0..512)
+                .map(|i| 2.0f64.powf((i - 256) as f64 / 4.0) as f32)
+                .collect(),
+            sine_long: (0..FRAME)
+                .map(|i| (PI / (2 * FRAME) as f64 * (i as f64 + 0.5)).sin() as f32)
+                .collect(),
+            sine_short: (0..SHORT)
+                .map(|i| (PI / (2 * SHORT) as f64 * (i as f64 + 0.5)).sin() as f32)
+                .collect(),
+            kbd_long: kaiser_bessel(FRAME, 4.0),
+            kbd_short: kaiser_bessel(SHORT, 6.0),
+        }
+    }
+}
+
+pub(crate) fn tables() -> &'static Tables {
+    static T: OnceLock<Tables> = OnceLock::new();
+    T.get_or_init(Tables::new)
+}
+
+// ------------------------------------------------------------------------------- transform
+
+/// An in-place complex FFT of a power-of-two size, forward (e^-i).
+struct Fft {
+    size: usize,
+    cos: Vec<f32>,
+    sin: Vec<f32>,
+    reverse: Vec<usize>,
+}
+
+impl Fft {
+    fn new(size: usize) -> Self {
+        let mut cos = vec![0.0f32; size / 2];
+        let mut sin = vec![0.0f32; size / 2];
+        for i in 0..size / 2 {
+            cos[i] = (2.0 * PI * i as f64 / size as f64).cos() as f32;
+            sin[i] = (2.0 * PI * i as f64 / size as f64).sin() as f32;
+        }
+        let mut bits = 0;
+        while (1usize << bits) < size {
+            bits += 1;
+        }
+        let reverse = (0..size)
+            .map(|i| {
+                let mut r = 0;
+                for b in 0..bits {
+                    if i & (1 << b) != 0 {
+                        r |= 1 << (bits - 1 - b);
+                    }
+                }
+                r
+            })
+            .collect();
+        Fft {
+            size,
+            cos,
+            sin,
+            reverse,
+        }
+    }
+
+    fn run(&self, re: &mut [f32], im: &mut [f32]) {
+        let n = self.size;
+        for i in 0..n {
+            let j = self.reverse[i];
+            if j > i {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut span = 1;
+        while span < n {
+            let step = n / (2 * span);
+            let mut start = 0;
+            while start < n {
+                for k in 0..span {
+                    let c = self.cos[k * step];
+                    let s = self.sin[k * step];
+                    let a = start + k;
+                    let b = a + span;
+                    let tr = re[b] * c + im[b] * s;
+                    let ti = im[b] * c - re[b] * s;
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
+                }
+                start += 2 * span;
+            }
+            span <<= 1;
+        }
+    }
+}
+
+/// The inverse MDCT of the standard for `half` coefficients: 2 * half samples,
+/// x[n] = scale * sum X[k] cos(pi / half * (n + 1/2 + half/2) * (k + 1/2)), through a type-IV
+/// DCT.
+pub(crate) struct Imdct {
+    half: usize,
+    fft: Fft,
+    cos: Vec<f32>,
+    sin: Vec<f32>,
+    post_cos: Vec<f32>,
+    post_sin: Vec<f32>,
+    re: Vec<f32>,
+    im: Vec<f32>,
+    dct: Vec<f32>,
+}
+
+impl Imdct {
+    pub(crate) fn new(half: usize) -> Self {
+        let q = half / 2;
+        let mut m = Imdct {
+            half,
+            fft: Fft::new(q),
+            cos: vec![0.0; q],
+            sin: vec![0.0; q],
+            post_cos: vec![0.0; q],
+            post_sin: vec![0.0; q],
+            re: vec![0.0; q],
+            im: vec![0.0; q],
+            dct: vec![0.0; half],
+        };
+        for k in 0..q {
+            let angle = PI * (4 * k + 1) as f64 / (4.0 * half as f64);
+            m.cos[k] = angle.cos() as f32;
+            m.sin[k] = angle.sin() as f32;
+            m.post_cos[k] = (PI * k as f64 / half as f64).cos() as f32;
+            m.post_sin[k] = (PI * k as f64 / half as f64).sin() as f32;
+        }
+        m
+    }
+
+    pub(crate) fn run(&mut self, input: &[f32], out: &mut [f32], scale: f32) {
+        let m = self.half;
+        let q = m / 2;
+        for k in 0..q {
+            let a = input[2 * k];
+            let b = input[m - 1 - 2 * k];
+            self.re[k] = a * self.cos[k] + b * self.sin[k];
+            self.im[k] = b * self.cos[k] - a * self.sin[k];
+        }
+        self.fft.run(&mut self.re, &mut self.im);
+        for k in 0..q {
+            let a = self.re[k];
+            let b = self.im[k];
+            self.dct[2 * k] = (a * self.post_cos[k] + b * self.post_sin[k]) * scale;
+            self.dct[m - 1 - 2 * k] = -(b * self.post_cos[k] - a * self.post_sin[k]) * scale;
+        }
+        for n in 0..q {
+            out[n] = self.dct[n + q];
+        }
+        for n in q..m + q {
+            out[n] = -self.dct[m + q - 1 - n];
+        }
+        for n in m + q..2 * m {
+            out[n] = -self.dct[n - m - q];
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------- syntax
+
+#[derive(Clone, Copy)]
+pub(crate) struct Tns {
+    pub filters: [i32; 8],
+    pub length: [[i32; 4]; 8],
+    pub order: [[i32; 4]; 8],
+    pub direction: [[i32; 4]; 8],
+    pub coefficient: [[[f32; TNS_MAX_ORDER_LONG]; 4]; 8],
+}
+
+impl Default for Tns {
+    fn default() -> Self {
+        Tns {
+            filters: [0; 8],
+            length: [[0; 4]; 8],
+            order: [[0; 4]; 8],
+            direction: [[0; 4]; 8],
+            coefficient: [[[0.0; TNS_MAX_ORDER_LONG]; 4]; 8],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Ics {
+    pub sequence: i32,
+    pub shape: i32,
+    pub max_sfb: i32,
+    pub windows: i32,
+    pub groups: i32,
+    pub group_length: [i32; 8],
+    pub swb_count: i32,
+    pub swb: &'static [i16],
+    pub global_gain: i32,
+    pub book: [[u8; MAX_SFB]; 8],
+    pub scalefactor: [[i16; MAX_SFB]; 8],
+    pub pulse_present: bool,
+    pub tns_present: bool,
+    pub pulse_count: i32,
+    pub pulse_start: i32,
+    pub pulse_offset: [i32; 4],
+    pub pulse_amp: [i32; 4],
+    pub tns: Tns,
+}
+
+impl Default for Ics {
+    fn default() -> Self {
+        Ics {
+            sequence: ONLY_LONG,
+            shape: 0,
+            max_sfb: 0,
+            windows: 1,
+            groups: 1,
+            group_length: [1, 0, 0, 0, 0, 0, 0, 0],
+            swb_count: 0,
+            swb: &SWB_OFFSET_1024_48,
+            global_gain: 0,
+            book: [[0; MAX_SFB]; 8],
+            scalefactor: [[0; MAX_SFB]; 8],
+            pulse_present: false,
+            tns_present: false,
+            pulse_count: 0,
+            pulse_start: 0,
+            pulse_offset: [0; 4],
+            pulse_amp: [0; 4],
+            tns: Tns::default(),
+        }
+    }
+}
+
+pub(crate) struct Channel {
+    pub ics: Ics,
+    pub coefficient: [f32; FRAME],
+    pub overlap: [f32; FRAME],
+    pub time: [f32; FRAME],
+    pub previous_shape: i32,
+    pub noise_seed: [[u32; MAX_SFB]; 8],
+}
+
+impl Channel {
+    pub(crate) fn new() -> Self {
+        Channel {
+            ics: Ics::default(),
+            coefficient: [0.0; FRAME],
+            overlap: [0.0; FRAME],
+            time: [0.0; FRAME],
+            previous_shape: 0,
+            noise_seed: [[0; MAX_SFB]; 8],
+        }
+    }
+}
+
+pub(crate) fn read_ics_info(bits: &mut BitReader, ics: &mut Ics, rate_index: i32) -> bool {
+    bits.read(1);
+    ics.sequence = bits.read_i(2);
+    ics.shape = bits.read_i(1);
+    let table_index = if rate_index > 11 { 11 } else { rate_index } as usize;
+    if ics.sequence == EIGHT_SHORT {
+        ics.max_sfb = bits.read_i(4);
+        let grouping = bits.read(7);
+        ics.windows = 8;
+        ics.groups = 1;
+        ics.group_length[0] = 1;
+        for i in 0..7 {
+            if grouping & (1u32 << (6 - i)) != 0 {
+                ics.group_length[(ics.groups - 1) as usize] += 1;
+            } else {
+                ics.group_length[ics.groups as usize] = 1;
+                ics.groups += 1;
+            }
+        }
+        ics.swb = swb_short(table_index);
+        ics.swb_count = SWB_SHORT_WINDOW_COUNT[table_index] as i32;
+    } else {
+        ics.max_sfb = bits.read_i(6);
+        if bits.read(1) != 0 {
+            return false; // prediction: not part of the Low Complexity object type
+        }
+        ics.windows = 1;
+        ics.groups = 1;
+        ics.group_length[0] = 1;
+        ics.swb = swb_long(table_index);
+        ics.swb_count = SWB_LONG_WINDOW_COUNT[table_index] as i32;
+    }
+    ics.max_sfb <= ics.swb_count && !bits.overrun()
+}
+
+pub(crate) fn read_sections(bits: &mut BitReader, ics: &mut Ics) -> bool {
+    let length_bits = if ics.sequence == EIGHT_SHORT { 3 } else { 5 };
+    let escape = (1 << length_bits) - 1;
+    for g in 0..ics.groups as usize {
+        let mut k = 0;
+        while k < ics.max_sfb {
+            let book = bits.read_i(4);
+            if book == 12 {
+                return false;
+            }
+            let mut length = 0;
+            loop {
+                let step = bits.read_i(length_bits);
+                length += step;
+                if bits.overrun() || length > ics.max_sfb {
+                    return false;
+                }
+                if step != escape {
+                    break;
+                }
+            }
+            if length == 0 || k + length > ics.max_sfb {
+                return false;
+            }
+            for _ in 0..length {
+                ics.book[g][k as usize] = book as u8;
+                k += 1;
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn read_scalefactors(bits: &mut BitReader, ics: &mut Ics) -> bool {
+    let t = tables();
+    let mut gain = ics.global_gain;
+    let mut position = 0;
+    let mut noise = ics.global_gain - 90;
+    let mut first_noise = true;
+    for g in 0..ics.groups as usize {
+        for sfb in 0..ics.max_sfb as usize {
+            let book = ics.book[g][sfb];
+            let value = if book == ZERO_BOOK {
+                0
+            } else if book == INTENSITY_IN_BOOK || book == INTENSITY_OUT_BOOK {
+                let Some(delta) = t.scalefactor.decode(bits) else {
+                    return false;
+                };
+                position += delta[0] as i32 - 60;
+                if !(-155..=100).contains(&position) {
+                    return false;
+                }
+                position
+            } else if book == NOISE_BOOK {
+                if first_noise {
+                    first_noise = false;
+                    noise += bits.read_i(9) - 256;
+                } else {
+                    let Some(delta) = t.scalefactor.decode(bits) else {
+                        return false;
+                    };
+                    noise += delta[0] as i32 - 60;
+                }
+                if !(-100..=155).contains(&noise) {
+                    return false;
+                }
+                noise
+            } else {
+                let Some(delta) = t.scalefactor.decode(bits) else {
+                    return false;
+                };
+                gain += delta[0] as i32 - 60;
+                if !(0..=255).contains(&gain) {
+                    return false;
+                }
+                gain
+            };
+            ics.scalefactor[g][sfb] = value as i16;
+        }
+    }
+    !bits.overrun()
+}
+
+pub(crate) fn read_pulse(bits: &mut BitReader, ics: &mut Ics) -> bool {
+    ics.pulse_count = bits.read_i(2) + 1;
+    ics.pulse_start = bits.read_i(6);
+    if ics.pulse_start >= ics.swb_count {
+        return false;
+    }
+    for i in 0..ics.pulse_count as usize {
+        ics.pulse_offset[i] = bits.read_i(5);
+        ics.pulse_amp[i] = bits.read_i(4);
+    }
+    !bits.overrun()
+}
+
+pub(crate) fn read_tns(bits: &mut BitReader, ics: &mut Ics) -> bool {
+    let is_short = ics.sequence == EIGHT_SHORT;
+    let windows = ics.windows as usize;
+    let tns = &mut ics.tns;
+    for w in 0..windows {
+        tns.filters[w] = bits.read_i(if is_short { 1 } else { 2 });
+        if tns.filters[w] == 0 {
+            continue;
+        }
+        let resolution = bits.read_i(1) + 3;
+        for f in 0..tns.filters[w] as usize {
+            tns.length[w][f] = bits.read_i(if is_short { 4 } else { 6 });
+            let order = bits.read_i(if is_short { 3 } else { 5 });
+            let max = if is_short {
+                TNS_MAX_ORDER_SHORT
+            } else {
+                TNS_MAX_ORDER_LONG
+            };
+            if order > max as i32 {
+                return false;
+            }
+            tns.order[w][f] = order;
+            if order == 0 {
+                continue;
+            }
+            tns.direction[w][f] = bits.read_i(1);
+            let compress = bits.read_i(1);
+            let width = resolution - compress;
+            let positive = ((1i32 << (resolution - 1)) as f64 - 0.5) / (PI / 2.0);
+            let negative = ((1i32 << (resolution - 1)) as f64 + 0.5) / (PI / 2.0);
+            for i in 0..order as usize {
+                let mut raw = bits.read_i(width as u32);
+                if raw & (1 << (width - 1)) != 0 {
+                    raw -= 1 << width;
+                }
+                let div = if raw >= 0 { positive } else { negative };
+                tns.coefficient[w][f][i] = (raw as f64 / div).sin() as f32;
+            }
+        }
+    }
+    !bits.overrun()
+}
+
+pub(crate) fn read_spectrum(bits: &mut BitReader, ics: &Ics, quantised: &mut [i32; FRAME]) -> bool {
+    let t = tables();
+    quantised.fill(0);
+    let mut window = 0;
+    for g in 0..ics.groups as usize {
+        for sfb in 0..ics.max_sfb as usize {
+            let book = ics.book[g][sfb];
+            if book == ZERO_BOOK || book > ESCAPE_BOOK {
+                continue;
+            }
+            let start = ics.swb[sfb] as usize;
+            let width = ics.swb[sfb + 1] as usize - start;
+            let step = if book < 5 { 4 } else { 2 };
+            let is_unsigned = book == 3 || book == 4 || book >= 7;
+            let table = &t.spectral[book as usize - 1];
+            for w in 0..ics.group_length[g] as usize {
+                let base = if ics.sequence == EIGHT_SHORT {
+                    (window + w) * SHORT
+                } else {
+                    0
+                } + start;
+                let mut k = 0;
+                while k < width {
+                    let Some(value) = table.decode(bits) else {
+                        return false;
+                    };
+                    let mut v = [0i32; 4];
+                    for i in 0..step {
+                        v[i] = value[i] as i32;
+                    }
+                    if is_unsigned {
+                        for x in v.iter_mut().take(step) {
+                            if *x != 0 && bits.bit() != 0 {
+                                *x = -*x;
+                            }
+                        }
+                    }
+                    if book == ESCAPE_BOOK {
+                        for x in v.iter_mut().take(2) {
+                            if *x != 16 && *x != -16 {
+                                continue;
+                            }
+                            let mut ones = 0;
+                            while bits.bit() != 0 {
+                                ones += 1;
+                                if ones > 8 {
+                                    return false;
+                                }
+                            }
+                            let magnitude = (1i32 << (ones + 4)) + bits.read_i(ones + 4);
+                            *x = if *x < 0 { -magnitude } else { magnitude };
+                        }
+                    }
+                    let mut i = 0;
+                    while i < step && k + i < width {
+                        quantised[base + k + i] = v[i];
+                        i += 1;
+                    }
+                    k += step;
+                }
+            }
+        }
+        window += ics.group_length[g] as usize;
+    }
+    !bits.overrun()
+}
+
+#[inline]
+pub(crate) fn next_noise(seed: &mut u32) -> u32 {
+    *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    *seed
+}
+
+/// The left channel's books and noise seeds, for the right channel of a common-window pair.
+pub(crate) type Correlated<'a> = (&'a [[u8; MAX_SFB]; 8], &'a [[u32; MAX_SFB]; 8]);
+
+/// Inverse quantisation, scalefactors, pulses and perceptual noise substitution for one
+/// channel. `correlated`: the left channel's book and noise seeds when this is the right
+/// channel of a common-window pair.
+pub(crate) fn reconstruct(
+    channel: &mut Channel,
+    quantised: &mut [i32; FRAME],
+    seed: &mut u32,
+    correlated: Option<Correlated>,
+    ms_used: Option<&[u8; 8 * MAX_SFB]>,
+) -> bool {
+    let t = tables();
+    let ics = &channel.ics;
+    if ics.pulse_present {
+        if ics.sequence == EIGHT_SHORT {
+            return false;
+        }
+        let mut k = ics.swb[ics.pulse_start as usize] as i32;
+        for i in 0..ics.pulse_count as usize {
+            k += ics.pulse_offset[i];
+            if k >= FRAME as i32 {
+                return false;
+            }
+            let q = &mut quantised[k as usize];
+            *q += if *q > 0 {
+                ics.pulse_amp[i]
+            } else {
+                -ics.pulse_amp[i]
+            };
+        }
+    }
+    channel.coefficient.fill(0.0);
+    let mut window = 0;
+    for g in 0..ics.groups as usize {
+        for sfb in 0..ics.max_sfb as usize {
+            let book = ics.book[g][sfb];
+            let start = ics.swb[sfb] as usize;
+            let width = ics.swb[sfb + 1] as usize - start;
+            if book == NOISE_BOOK {
+                // The same noise in both channels where mid/side is flagged for a band that is
+                // noise in both.
+                let same = match (correlated, ms_used) {
+                    (Some((books, _)), Some(ms)) => {
+                        ms[g * MAX_SFB + sfb] != 0 && books[g][sfb] == NOISE_BOOK
+                    }
+                    _ => false,
+                };
+                let mut local = if same {
+                    correlated.unwrap().1[g][sfb]
+                } else {
+                    *seed
+                };
+                channel.noise_seed[g][sfb] = local;
+                let level = t.pow2quarter[(ics.scalefactor[g][sfb] as i32 + 256) as usize];
+                for w in 0..ics.group_length[g] as usize {
+                    let base = if ics.sequence == EIGHT_SHORT {
+                        (window + w) * SHORT
+                    } else {
+                        0
+                    } + start;
+                    let out = &mut channel.coefficient[base..base + width];
+                    let mut energy = 0.0f32;
+                    for x in out.iter_mut() {
+                        *x = next_noise(&mut local) as i32 as f32;
+                        energy += *x * *x;
+                    }
+                    let scale = if energy > 0.0 {
+                        level / energy.sqrt()
+                    } else {
+                        0.0
+                    };
+                    for x in out.iter_mut() {
+                        *x *= scale;
+                    }
+                }
+                if !same {
+                    *seed = local;
+                }
+                continue;
+            }
+            if book == ZERO_BOOK || book > ESCAPE_BOOK {
+                continue;
+            }
+            let gain = t.pow2quarter[(ics.scalefactor[g][sfb] as i32 - 100 + 256) as usize];
+            for w in 0..ics.group_length[g] as usize {
+                let base = if ics.sequence == EIGHT_SHORT {
+                    (window + w) * SHORT
+                } else {
+                    0
+                } + start;
+                for k in 0..width {
+                    let q = quantised[base + k];
+                    let magnitude = q.unsigned_abs() as usize;
+                    if magnitude >= 8192 {
+                        return false;
+                    }
+                    let value = t.pow43[magnitude] * gain;
+                    channel.coefficient[base + k] = if q < 0 { -value } else { value };
+                }
+            }
+        }
+        window += ics.group_length[g] as usize;
+    }
+    true
+}
+
+pub(crate) fn apply_stereo(
+    left: &mut Channel,
+    right: &mut Channel,
+    ms_present: i32,
+    ms_used: &[u8],
+) {
+    let t = tables();
+    let ics = &right.ics;
+    let mut window = 0;
+    for g in 0..ics.groups as usize {
+        for sfb in 0..ics.max_sfb as usize {
+            let book_left = left.ics.book[g][sfb];
+            let book_right = ics.book[g][sfb];
+            let start = ics.swb[sfb] as usize;
+            let width = ics.swb[sfb + 1] as usize - start;
+            let used = ms_present != 0 && ms_used[g * MAX_SFB + sfb] != 0;
+            for w in 0..ics.group_length[g] as usize {
+                let base = if ics.sequence == EIGHT_SHORT {
+                    (window + w) * SHORT
+                } else {
+                    0
+                } + start;
+                let l = &mut left.coefficient[base..base + width];
+                let r = &mut right.coefficient[base..base + width];
+                if book_right == INTENSITY_IN_BOOK || book_right == INTENSITY_OUT_BOOK {
+                    let mut scale =
+                        t.pow2quarter[(-(ics.scalefactor[g][sfb] as i32) + 256) as usize];
+                    if book_right == INTENSITY_OUT_BOOK {
+                        scale = -scale;
+                    }
+                    if ms_present == 1 && ms_used[g * MAX_SFB + sfb] != 0 {
+                        scale = -scale;
+                    }
+                    for k in 0..width {
+                        r[k] = l[k] * scale;
+                    }
+                } else if used && book_left < NOISE_BOOK && book_right < NOISE_BOOK {
+                    for k in 0..width {
+                        let mid = l[k];
+                        let side = r[k];
+                        l[k] = mid + side;
+                        r[k] = mid - side;
+                    }
+                }
+            }
+        }
+        window += ics.group_length[g] as usize;
+    }
+}
+
+pub(crate) fn apply_tns(channel: &mut Channel, rate_index: i32) {
+    let ics = &channel.ics;
+    if !ics.tns_present {
+        return;
+    }
+    let is_short = ics.sequence == EIGHT_SHORT;
+    let table_index = if rate_index > 11 { 11 } else { rate_index } as usize;
+    let max_band = if is_short {
+        TNS_MAX_BANDS_SHORT[table_index]
+    } else {
+        TNS_MAX_BANDS_LONG[table_index]
+    };
+    let limit = if max_band < ics.max_sfb {
+        max_band
+    } else {
+        ics.max_sfb
+    };
+    for w in 0..ics.windows as usize {
+        let mut bottom = ics.swb_count;
+        for f in 0..ics.tns.filters[w] as usize {
+            let top = bottom;
+            bottom = top - ics.tns.length[w][f];
+            if bottom < 0 {
+                bottom = 0;
+            }
+            let order = ics.tns.order[w][f] as usize;
+            if order == 0 {
+                continue;
+            }
+            // Reflection coefficients to the predictor's coefficients.
+            let mut lpc = [0.0f32; TNS_MAX_ORDER_LONG + 1];
+            let mut work = [0.0f32; TNS_MAX_ORDER_LONG + 1];
+            lpc[0] = 1.0;
+            for m in 1..=order {
+                let reflection = ics.tns.coefficient[w][f][m - 1];
+                for i in 1..m {
+                    work[i] = lpc[i] + reflection * lpc[m - i];
+                }
+                lpc[1..m].copy_from_slice(&work[1..m]);
+                lpc[m] = reflection;
+            }
+            let first = ics.swb[(if bottom < limit { bottom } else { limit }) as usize] as i32;
+            let last = ics.swb[(if top < limit { top } else { limit }) as usize] as i32;
+            let size = last - first;
+            if size <= 0 {
+                continue;
+            }
+            let offset = if is_short { w * SHORT } else { 0 };
+            let spectrum = &mut channel.coefficient[offset..];
+            let (mut at, step) = if ics.tns.direction[w][f] != 0 {
+                (last - 1, -1i32)
+            } else {
+                (first, 1i32)
+            };
+            for m in 0..size as usize {
+                let taps = if m < order { m } else { order };
+                let mut value = spectrum[at as usize];
+                for (i, &c) in lpc.iter().enumerate().take(taps + 1).skip(1) {
+                    value -= c * spectrum[(at - i as i32 * step) as usize];
+                }
+                spectrum[at as usize] = value;
+                at += step;
+            }
+        }
+    }
+}
+
+pub(crate) fn read_channel(
+    bits: &mut BitReader,
+    channel: &mut Channel,
+    common_window: bool,
+    rate_index: i32,
+    quantised: &mut [i32; FRAME],
+) -> bool {
+    let ics = &mut channel.ics;
+    ics.global_gain = bits.read_i(8);
+    if !common_window && !read_ics_info(bits, ics, rate_index) {
+        return false;
+    }
+    if !read_sections(bits, ics) || !read_scalefactors(bits, ics) {
+        return false;
+    }
+    ics.pulse_present = bits.read(1) != 0;
+    if ics.pulse_present && !read_pulse(bits, ics) {
+        return false;
+    }
+    ics.tns_present = bits.read(1) != 0;
+    if ics.tns_present && !read_tns(bits, ics) {
+        return false;
+    }
+    if bits.read(1) != 0 {
+        return false; // gain control: not part of the Low Complexity object type
+    }
+    read_spectrum(bits, ics, quantised)
+}
+
+/// Windowing and overlap-add of one channel's coefficients into its 1024 time samples.
+pub(crate) fn synthesise(
+    c: &mut Channel,
+    long_transform: &mut Imdct,
+    short_transform: &mut Imdct,
+    work: &mut [f32; 2 * FRAME],
+    block: &mut [f32; 2 * SHORT],
+) {
+    let t = tables();
+    let ics = &c.ics;
+    let long_now: &[f32] = if ics.shape != 0 {
+        &t.kbd_long
+    } else {
+        &t.sine_long
+    };
+    let long_before: &[f32] = if c.previous_shape != 0 {
+        &t.kbd_long
+    } else {
+        &t.sine_long
+    };
+    let short_now: &[f32] = if ics.shape != 0 {
+        &t.kbd_short
+    } else {
+        &t.sine_short
+    };
+    let short_before: &[f32] = if c.previous_shape != 0 {
+        &t.kbd_short
+    } else {
+        &t.sine_short
+    };
+    let flat = (FRAME - SHORT) / 2; // 448
+    if ics.sequence == EIGHT_SHORT {
+        work.fill(0.0);
+        for w in 0..8 {
+            short_transform.run(
+                &c.coefficient[w * SHORT..(w + 1) * SHORT],
+                block,
+                2.0f32 / (2 * SHORT) as f32 / 32768.0,
+            );
+            let rising = if w == 0 { short_before } else { short_now };
+            let out = &mut work[flat + w * SHORT..flat + w * SHORT + 2 * SHORT];
+            for n in 0..SHORT {
+                out[n] += block[n] * rising[n];
+                out[SHORT + n] += block[SHORT + n] * short_now[SHORT - 1 - n];
+            }
+        }
+    } else {
+        long_transform.run(&c.coefficient, work, 2.0f32 / (2 * FRAME) as f32 / 32768.0);
+        if ics.sequence == LONG_STOP {
+            work[..flat].fill(0.0);
+            for n in 0..SHORT {
+                work[flat + n] *= short_before[n];
+            }
+        } else {
+            for n in 0..FRAME {
+                work[n] *= long_before[n];
+            }
+        }
+        if ics.sequence == LONG_START {
+            for n in 0..SHORT {
+                work[FRAME + flat + n] *= short_now[SHORT - 1 - n];
+            }
+            work[FRAME + flat + SHORT..FRAME + flat + SHORT + flat].fill(0.0);
+        } else {
+            for n in 0..FRAME {
+                work[FRAME + n] *= long_now[FRAME - 1 - n];
+            }
+        }
+    }
+    for n in 0..FRAME {
+        c.time[n] = c.overlap[n] + work[n];
+        c.overlap[n] = work[FRAME + n];
+    }
+    c.previous_shape = ics.shape;
+}
+
+// --------------------------------------------------------------------------------- decoder
+
+/// Why `decode` gave no sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameError {
+    /// `configure` has not taken a configuration.
+    NotConfigured,
+    /// The access unit is damaged (or would overflow); its frame is silence.
+    Damaged,
+}
+
+/// One AAC stream's decoder (`ljaac::Decoder`): mono and stereo AAC-LC with 1024-sample
+/// frames, with SBR (HE-AAC) and parametric stereo (HE-AAC v2).
+pub struct FrameDecoder {
+    config: StreamConfig,
+    configured: bool,
+    format_known: bool,
+    doubled: bool,
+    output_channels: usize,
+    channel: [Box<Channel>; 2],
+    long_transform: Imdct,
+    short_transform: Imdct,
+    sbr: Option<Box<Sbr>>,
+    pub(crate) noise_seed: u32,
+    ms_used: Box<[u8; 8 * MAX_SFB]>,
+    quantised: Box<[i32; FRAME]>,
+    window: Box<[f32; 2 * FRAME]>,
+    block: Box<[f32; 2 * SHORT]>,
+    sbr_out: Box<[[f32; 2 * FRAME]; 2]>,
+    /// Bits the last `decode` read, up to and including the END element.
+    consumed_bits: usize,
+}
+
+impl Default for FrameDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FrameDecoder {
+    pub fn new() -> Self {
+        let mut d = FrameDecoder {
+            config: StreamConfig::default(),
+            configured: false,
+            format_known: false,
+            doubled: false,
+            output_channels: 1,
+            channel: [Box::new(Channel::new()), Box::new(Channel::new())],
+            long_transform: Imdct::new(FRAME),
+            short_transform: Imdct::new(SHORT),
+            sbr: None,
+            noise_seed: NOISE_SEED,
+            ms_used: Box::new([0; 8 * MAX_SFB]),
+            quantised: Box::new([0; FRAME]),
+            window: Box::new([0.0; 2 * FRAME]),
+            block: Box::new([0.0; 2 * SHORT]),
+            sbr_out: Box::new([[0.0; 2 * FRAME]; 2]),
+            consumed_bits: 0,
+        };
+        d.reset();
+        d
+    }
+
+    /// Takes the stream of an AudioSpecificConfig. False when this decoder does not decode it.
+    pub fn configure(&mut self, audio_specific_config: &[u8]) -> bool {
+        self.configured = false;
+        let Some(c) = config::parse(audio_specific_config) else {
+            return false;
+        };
+        self.config = c;
+        let core_channels = c.channel_configuration as usize;
+        self.sbr = Sbr::create(c.sample_rate, core_channels).map(Box::new);
+        if c.sbr_signalled && self.sbr.is_none() {
+            return false;
+        }
+        // SBR that keeps the core's rate (the "downsampled" mode) is not taken: only the usual
+        // doubling is.
+        if c.sbr_signalled && c.extension_sample_rate != 2 * c.sample_rate {
+            return false;
+        }
+        self.doubled = c.sbr_signalled;
+        // A mono stream with SBR always comes out as two channels: parametric stereo may start
+        // with any frame, and many files with it name only SBR, or nothing.
+        self.output_channels = if core_channels == 1 && self.doubled {
+            2
+        } else {
+            core_channels
+        };
+        // Where the configuration says nothing either way, the first frame says whether SBR
+        // data rides in its fill elements (it may, for a core of 24 kHz or less).
+        let no_sbr =
+            c.sbr_absent || self.sbr.is_none() || (!c.sbr_signalled && c.sample_rate > 24000);
+        self.format_known = no_sbr || c.sbr_signalled;
+        self.configured = true;
+        self.reset();
+        true
+    }
+
+    /// The configuration [`configure`](Self::configure) took.
+    pub fn stream_config(&self) -> &StreamConfig {
+        &self.config
+    }
+
+    /// Whether output is at twice the core's rate (SBR).
+    pub fn doubled_rate(&self) -> bool {
+        self.doubled
+    }
+
+    /// Whether the high band is off until the stream's next SBR header (after a reset, or a
+    /// frame without usable SBR data). Only for SBR streams.
+    pub fn sbr_waiting_for_header(&self) -> bool {
+        self.doubled && self.sbr.as_ref().is_some_and(|s| s.waiting_for_header())
+    }
+
+    /// Output sample rate, as [`doubled_rate`](Self::doubled_rate) has it now.
+    pub fn sample_rate(&self) -> u32 {
+        (self.config.sample_rate * if self.doubled { 2 } else { 1 }) as u32
+    }
+
+    /// Output channels: 2 for a mono stream with SBR, which may carry parametric stereo.
+    pub fn channels(&self) -> usize {
+        self.output_channels
+    }
+
+    /// Samples per channel a frame decodes to: 1024, or 2048 with SBR.
+    pub fn frame_samples(&self) -> usize {
+        if self.doubled {
+            2 * FRAME
+        } else {
+            FRAME
+        }
+    }
+
+    /// Whether the first frame has been decoded, so that the three values above no longer
+    /// change.
+    pub fn format_known(&self) -> bool {
+        self.format_known
+    }
+
+    /// Whether the stream carried parametric stereo data so far.
+    pub fn parametric_stereo(&self) -> bool {
+        self.sbr.as_ref().is_some_and(|s| s.parametric_stereo())
+    }
+
+    /// Whether perceptual noise substitution has drawn from the stream's noise generator since
+    /// the decoder was made. That generator runs through the whole stream and is not reset by
+    /// [`reset`](Self::reset), so noise bands after a seek differ from a straight decode.
+    pub fn noise_substituted(&self) -> bool {
+        self.noise_seed != NOISE_SEED
+    }
+
+    /// Bits the last [`decode`](Self::decode) read: up to and including the END element of a
+    /// sound access unit (unspecified after a damaged one).
+    pub fn consumed_bits(&self) -> usize {
+        self.consumed_bits
+    }
+
+    /// Forgets the signal history, after a seek.
+    pub fn reset(&mut self) {
+        for c in self.channel.iter_mut() {
+            c.overlap.fill(0.0);
+            c.previous_shape = 0;
+        }
+        if let Some(s) = self.sbr.as_mut() {
+            s.reset();
+        }
+    }
+
+    /// Decodes one access unit (a raw_data_block) to interleaved samples. `out` must hold
+    /// [`MAX_OUTPUT`] values; `frame_samples() * channels()` of them are written. A damaged
+    /// access unit gives `Err(Damaged)` and a frame of silence.
+    pub fn decode(&mut self, data: &[u8], out: &mut [f32]) -> Result<usize, FrameError> {
+        if !self.configured {
+            return Err(FrameError::NotConfigured);
+        }
+        let core_channels = self.config.channel_configuration as usize;
+        let rate_index = self.config.sample_rate_index;
+        let mut bits = BitReader::new(data);
+        let mut have_element = false;
+        let mut sbr_data = false;
+        let mut failed = false;
+        while !failed {
+            let id = bits.read(3);
+            if bits.overrun() {
+                failed = true;
+                break;
+            }
+            if id == 7 {
+                break; // END
+            }
+            if id == 0 || id == 3 {
+                // single channel or low-frequency element
+                bits.read(4);
+                if have_element || core_channels != 1 || id == 3 {
+                    failed = true;
+                    break;
+                }
+                let c = &mut self.channel[0];
+                if !read_channel(&mut bits, c, false, rate_index, &mut self.quantised)
+                    || !reconstruct(c, &mut self.quantised, &mut self.noise_seed, None, None)
+                {
+                    failed = true;
+                    break;
+                }
+                apply_tns(c, rate_index);
+                have_element = true;
+            } else if id == 1 {
+                // channel pair
+                bits.read(4);
+                if have_element || core_channels != 2 {
+                    failed = true;
+                    break;
+                }
+                let [l, r] = &mut self.channel;
+                let common = bits.read(1) != 0;
+                let mut ms_present = 0;
+                self.ms_used.fill(0);
+                if common {
+                    if !read_ics_info(&mut bits, &mut l.ics, rate_index) {
+                        failed = true;
+                        break;
+                    }
+                    let keep = r.ics.tns;
+                    r.ics = l.ics;
+                    r.ics.tns = keep;
+                    ms_present = bits.read_i(2);
+                    if ms_present == 3 {
+                        failed = true;
+                        break;
+                    }
+                    for g in 0..l.ics.groups as usize {
+                        for sfb in 0..l.ics.max_sfb as usize {
+                            self.ms_used[g * MAX_SFB + sfb] = if ms_present == 2 {
+                                1
+                            } else if ms_present == 1 {
+                                bits.read(1) as u8
+                            } else {
+                                0
+                            };
+                        }
+                    }
+                }
+                if !read_channel(&mut bits, l, common, rate_index, &mut self.quantised)
+                    || !reconstruct(l, &mut self.quantised, &mut self.noise_seed, None, None)
+                {
+                    failed = true;
+                    break;
+                }
+                if !read_channel(&mut bits, r, common, rate_index, &mut self.quantised) {
+                    failed = true;
+                    break;
+                }
+                let correlated = if common {
+                    Some((&l.ics.book, &l.noise_seed))
+                } else {
+                    None
+                };
+                if !reconstruct(
+                    r,
+                    &mut self.quantised,
+                    &mut self.noise_seed,
+                    correlated,
+                    Some(&*self.ms_used),
+                ) {
+                    failed = true;
+                    break;
+                }
+                // The stereo tools need both channels on one grid of windows and bands.
+                if common {
+                    apply_stereo(l, r, ms_present, &self.ms_used[..]);
+                }
+                apply_tns(l, rate_index);
+                apply_tns(r, rate_index);
+                have_element = true;
+            } else if id == 4 {
+                // data stream element
+                bits.read(4);
+                let aligned = bits.read(1) != 0;
+                let mut count = bits.read_i(8);
+                if count == 255 {
+                    count += bits.read_i(8);
+                }
+                if aligned {
+                    bits.align();
+                }
+                bits.skip(count as usize * 8);
+            } else if id == 6 {
+                // fill element
+                let mut count = bits.read_i(4);
+                if count == 15 {
+                    count += bits.read_i(8) - 1;
+                }
+                if count > 0 {
+                    let end = bits.position() + count as usize * 8;
+                    let kind = bits.read(4);
+                    if (kind == 13 || kind == 14) && have_element && !sbr_data {
+                        if let Some(sbr) = self.sbr.as_mut() {
+                            let wanted = self.doubled || !self.format_known;
+                            if wanted {
+                                sbr_data = true;
+                                sbr.parse(&mut bits, count as usize * 8 - 4, kind == 14);
+                            }
+                        }
+                    }
+                    if bits.position() > end {
+                        failed = true;
+                        break;
+                    }
+                    let p = bits.position();
+                    bits.skip(end - p);
+                }
+            } else {
+                failed = true; // coupling channels and in-band program configurations
+            }
+            if bits.overrun() {
+                failed = true;
+            }
+        }
+        self.consumed_bits = bits.position();
+        if !have_element {
+            failed = true;
+        }
+        if !self.format_known && !failed {
+            self.doubled = self.doubled || sbr_data;
+            self.format_known = true;
+            if self.doubled && core_channels == 1 {
+                self.output_channels = 2;
+            }
+        }
+        let samples = self.frame_samples();
+        let channels = self.output_channels;
+        if failed {
+            out[..samples * channels].fill(0.0);
+            // What follows a damaged frame must not be overlapped with it.
+            self.reset();
+            return Err(FrameError::Damaged);
+        }
+        let mut sane = true;
+        for ch in 0..core_channels {
+            synthesise(
+                &mut self.channel[ch],
+                &mut self.long_transform,
+                &mut self.short_transform,
+                &mut self.window,
+                &mut self.block,
+            );
+            // A frame of valid syntax can still ask for a gain no sound has: its samples
+            // overflow, and would stay in every filter that feeds back.
+            for &x in self.channel[ch].time.iter() {
+                if !(x.abs() < SANE_LEVEL) {
+                    sane = false;
+                }
+            }
+        }
+        if !sane {
+            out[..samples * channels].fill(0.0);
+            self.reset();
+            return Err(FrameError::Damaged);
+        }
+        if !self.doubled {
+            for n in 0..FRAME {
+                for ch in 0..channels {
+                    let src = if ch < core_channels { ch } else { 0 };
+                    out[n * channels + ch] = self.channel[src].time[n];
+                }
+            }
+            return Ok(FRAME);
+        }
+        let second = if core_channels == 2 { 1 } else { 0 };
+        let produced = {
+            let core: [&[f32; FRAME]; 2] = [&self.channel[0].time, &self.channel[second].time];
+            let sbr = self.sbr.as_mut().expect("doubled rate has an SBR tool");
+            sbr.process(core, &mut self.sbr_out)
+        };
+        let wide = &self.sbr_out;
+        for n in 0..2 * FRAME {
+            if channels == 2 {
+                out[2 * n] = wide[0][n];
+                out[2 * n + 1] = if produced == 2 {
+                    wide[1][n]
+                } else {
+                    wide[0][n]
+                };
+            } else {
+                out[n] = if produced == 2 {
+                    0.5f32 * (wide[0][n] + wide[1][n])
+                } else {
+                    wide[0][n]
+                };
+            }
+        }
+        // The same for what SBR made of it: an envelope can ask for any gain.
+        for n in 0..2 * FRAME * channels {
+            if !(out[n].abs() < SANE_LEVEL) {
+                out[..samples * channels].fill(0.0);
+                self.reset();
+                return Err(FrameError::Damaged);
+            }
+        }
+        Ok(2 * FRAME)
+    }
+}

@@ -1,0 +1,1833 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Spectral band replication (ISO/IEC 14496-3 subpart 4, 4.6.18): a line-by-line port of the
+//! phone decoder's lj_aac_sbr.cpp. The bitstream of the SBR extension, the frequency band
+//! tables, the QMF bank, the generation of the high band from the low band and its adjustment
+//! to the transmitted envelope.
+
+use std::f64::consts::PI;
+use std::sync::OnceLock;
+
+use crate::bits::BitReader;
+use crate::core::{cmin, FRAME};
+use crate::huffman::HuffTable;
+use crate::ps::ParametricStereo;
+use crate::tables::*;
+
+/// One sample of one QMF band.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cplx {
+    pub re: f32,
+    pub im: f32,
+}
+
+const ZERO: Cplx = Cplx { re: 0.0, im: 0.0 };
+
+pub(crate) const SLOTS: usize = 32; // QMF slots of a frame: 16 time slots of 2 QMF samples
+const HF_GEN: usize = 8; // slots of low band the generator keeps from the frame before
+pub(crate) const HF_ADJ: usize = 2; // slots the adjusted high band lags the newest low band slot
+pub(crate) const STORED: usize = SLOTS + HF_GEN;
+const MAX_ENVELOPES: usize = 5;
+const MAX_NOISE_ENVELOPES: usize = 2;
+const MAX_BANDS: usize = 48; // envelope bands at high resolution
+const MAX_NOISE_BANDS: usize = 5;
+const MAX_PATCHES: usize = 5;
+const MAX_LIMITER_BANDS: usize = MAX_BANDS / 2 + MAX_PATCHES + 2;
+const SMOOTHING: usize = 4; // earlier slots the gain smoothing filter looks at
+const LEVEL_SCALE: f32 = 32768.0; // the envelope's energies are those of 16-bit samples
+
+fn nearest(v: f64) -> i32 {
+    (v + 0.5).floor() as i32
+}
+
+// ---------------------------------------------------------------------- header and bands
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Header {
+    amp_res: i32,
+    start_freq: i32,
+    stop_freq: i32,
+    xover_band: i32,
+    freq_scale: i32,
+    alter_scale: i32,
+    noise_bands: i32,
+    limiter_bands: i32,
+    limiter_gains: i32,
+    interpol_freq: i32,
+    smoothing_mode: i32,
+}
+
+impl Default for Header {
+    fn default() -> Self {
+        Header {
+            amp_res: 0,
+            start_freq: 0,
+            stop_freq: 0,
+            xover_band: 0,
+            freq_scale: 2,
+            alter_scale: 1,
+            noise_bands: 2,
+            limiter_bands: 2,
+            limiter_gains: 2,
+            interpol_freq: 1,
+            smoothing_mode: 1,
+        }
+    }
+}
+
+impl Header {
+    /// Whether going from `o` to this header changes the band tables, which restarts the tool.
+    fn resets(&self, o: &Header) -> bool {
+        self.start_freq != o.start_freq
+            || self.stop_freq != o.stop_freq
+            || self.xover_band != o.xover_band
+            || self.freq_scale != o.freq_scale
+            || self.alter_scale != o.alter_scale
+            || self.noise_bands != o.noise_bands
+    }
+}
+
+/// The band tables a header stands for. All borders are QMF band numbers.
+#[derive(Clone, Copy, Debug)]
+struct Bands {
+    k0: i32,
+    kx: i32,
+    m: i32,
+    master_count: i32,
+    master: [i32; 65],
+    high_count: i32,
+    high: [i32; MAX_BANDS + 1],
+    low_count: i32,
+    low: [i32; MAX_BANDS / 2 + 2],
+    noise_count: i32,
+    noise: [i32; MAX_NOISE_BANDS + 1],
+    limiter_count: i32,
+    limiter: [i32; MAX_LIMITER_BANDS + 1],
+    patch_count: i32,
+    patch_bands: [i32; MAX_PATCHES + 1],
+    patch_start: [i32; MAX_PATCHES + 1],
+}
+
+impl Default for Bands {
+    fn default() -> Self {
+        Bands {
+            k0: 0,
+            kx: 0,
+            m: 0,
+            master_count: 0,
+            master: [0; 65],
+            high_count: 0,
+            high: [0; MAX_BANDS + 1],
+            low_count: 0,
+            low: [0; MAX_BANDS / 2 + 2],
+            noise_count: 0,
+            noise: [0; MAX_NOISE_BANDS + 1],
+            limiter_count: 0,
+            limiter: [0; MAX_LIMITER_BANDS + 1],
+            patch_count: 0,
+            patch_bands: [0; MAX_PATCHES + 1],
+            patch_start: [0; MAX_PATCHES + 1],
+        }
+    }
+}
+
+/// The master table, 4.6.18.3.2. False when the header asks for a table the standard does not
+/// allow.
+fn master_table(h: &Header, rate: i32, b: &mut Bands) -> bool {
+    const OFFSETS: [[i8; 16]; 6] = [
+        [-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7],
+        [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13],
+        [-5, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16],
+        [-6, -4, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16],
+        [-4, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16, 20],
+        [-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16, 20, 24],
+    ];
+    let start_hz = if rate < 32000 {
+        3000.0
+    } else if rate < 64000 {
+        4000.0
+    } else {
+        5000.0
+    };
+    let start_min = nearest(start_hz * 128.0 / rate as f64);
+    let stop_min = nearest(2.0 * start_hz * 128.0 / rate as f64);
+    let row = if rate <= 16000 {
+        0
+    } else if rate <= 22050 {
+        1
+    } else if rate <= 24000 {
+        2
+    } else if rate <= 32000 {
+        3
+    } else if rate <= 64000 {
+        4
+    } else {
+        5
+    };
+    let k0 = start_min + OFFSETS[row][h.start_freq as usize] as i32;
+    let mut k2;
+    if h.stop_freq < 14 {
+        if !(1..=64).contains(&stop_min) {
+            return false;
+        }
+        let mut steps = [0i32; 13];
+        let sm = stop_min as f64;
+        for (p, s) in steps.iter_mut().enumerate() {
+            *s = nearest(sm * (64.0 / sm).powf((p + 1) as f64 / 13.0))
+                - nearest(sm * (64.0 / sm).powf(p as f64 / 13.0));
+        }
+        steps.sort_unstable();
+        k2 = stop_min;
+        for &s in steps.iter().take(h.stop_freq as usize) {
+            k2 += s;
+        }
+    } else {
+        k2 = if h.stop_freq == 14 { 2 * k0 } else { 3 * k0 };
+    }
+    k2 = k2.min(64);
+    let widest = if rate >= 48000 {
+        32
+    } else if rate >= 44100 {
+        35
+    } else {
+        48
+    };
+    if k0 < 1 || k2 <= k0 || k2 - k0 > widest {
+        return false;
+    }
+
+    let mut widths = [0i32; 64];
+    let count;
+    if h.freq_scale == 0 {
+        let dk = if h.alter_scale != 0 { 2 } else { 1 };
+        count = if h.alter_scale != 0 {
+            2 * nearest((k2 - k0) as f64 / 4.0)
+        } else {
+            2 * ((k2 - k0) / 2)
+        };
+        if !(1..=63).contains(&count) {
+            return false;
+        }
+        for w in widths.iter_mut().take(count as usize) {
+            *w = dk;
+        }
+        let mut diff = k2 - (k0 + count * dk);
+        // What the even band count leaves over is spread one band at a time, from the top down
+        // or the bottom up.
+        let mut k = if diff < 0 { 0 } else { count - 1 };
+        let step = if diff < 0 { 1 } else { -1 };
+        while diff != 0 && k >= 0 && k < count {
+            widths[k as usize] -= step;
+            k += step;
+            diff += step;
+        }
+        if diff != 0 {
+            return false;
+        }
+    } else {
+        let bands = if h.freq_scale == 1 {
+            12
+        } else if h.freq_scale == 2 {
+            10
+        } else {
+            8
+        };
+        let warp = if h.alter_scale != 0 { 1.3 } else { 1.0 };
+        let two_regions = k2 as f64 / k0 as f64 > 2.2449;
+        let k1 = if two_regions { 2 * k0 } else { k2 };
+        let count0 = 2 * nearest(bands as f64 * (k1 as f64 / k0 as f64).log2() / 2.0);
+        if !(1..=63).contains(&count0) {
+            return false;
+        }
+        let ratio0 = k1 as f64 / k0 as f64;
+        for k in 0..count0 {
+            widths[k as usize] = nearest(k0 as f64 * ratio0.powf((k + 1) as f64 / count0 as f64))
+                - nearest(k0 as f64 * ratio0.powf(k as f64 / count0 as f64));
+        }
+        widths[..count0 as usize].sort_unstable();
+        let mut c = count0;
+        if two_regions {
+            let count1 = 2 * nearest(bands as f64 * (k2 as f64 / k1 as f64).log2() / (2.0 * warp));
+            if count1 < 1 || count0 + count1 > 63 {
+                return false;
+            }
+            let ratio1 = k2 as f64 / k1 as f64;
+            let (lower, upper) = widths.split_at_mut(count0 as usize);
+            for k in 0..count1 {
+                upper[k as usize] =
+                    nearest(k1 as f64 * ratio1.powf((k + 1) as f64 / count1 as f64))
+                        - nearest(k1 as f64 * ratio1.powf(k as f64 / count1 as f64));
+            }
+            let upper = &mut upper[..count1 as usize];
+            upper.sort_unstable();
+            // The first band of the upper region must not be narrower than the last of the
+            // lower one.
+            let last_lower = lower[count0 as usize - 1];
+            if upper[0] < last_lower {
+                let mut change = last_lower - upper[0];
+                change = change.min((upper[count1 as usize - 1] - upper[0]) / 2);
+                upper[0] += change;
+                upper[count1 as usize - 1] -= change;
+                upper.sort_unstable();
+            }
+            c += count1;
+        }
+        count = c;
+    }
+    b.k0 = k0;
+    b.master_count = count;
+    b.master[0] = k0;
+    for k in 0..count as usize {
+        if widths[k] < 1 {
+            return false;
+        }
+        b.master[k + 1] = b.master[k] + widths[k];
+    }
+    b.master[count as usize] <= 64
+}
+
+/// The tables derived from the master table: 4.6.18.3.2, the patches of 4.6.18.6.3, the
+/// limiter of 4.6.18.7.
+fn derived_tables(h: &Header, rate: i32, b: &mut Bands) -> bool {
+    b.high_count = b.master_count - h.xover_band;
+    if b.high_count < 1 || b.high_count > MAX_BANDS as i32 {
+        return false;
+    }
+    for k in 0..=b.high_count as usize {
+        b.high[k] = b.master[k + h.xover_band as usize];
+    }
+    b.kx = b.high[0];
+    b.m = b.high[b.high_count as usize] - b.kx;
+    if b.kx > 32 || b.kx + b.m > 64 || b.m < 1 {
+        return false;
+    }
+    let odd = b.high_count & 1;
+    b.low_count = b.high_count / 2 + odd;
+    b.low[0] = b.high[0];
+    for k in 1..=b.low_count {
+        b.low[k as usize] = b.high[(2 * k - odd) as usize];
+    }
+
+    let k2 = b.master[b.master_count as usize];
+    b.noise_count = 1.max(nearest(
+        h.noise_bands as f64 * (k2 as f64 / b.kx as f64).log2(),
+    ));
+    if b.noise_count > MAX_NOISE_BANDS as i32 {
+        return false;
+    }
+    b.noise[0] = b.low[0];
+    let mut i = 0;
+    for k in 1..=b.noise_count {
+        i += (b.low_count - i) / (b.noise_count + 1 - k);
+        b.noise[k as usize] = b.low[i as usize];
+    }
+
+    // The patches: which stretch of the low band is copied to which stretch of the high band.
+    let mut msb = b.k0;
+    let mut usb = b.kx;
+    let mut target = b.master_count;
+    let goal = nearest(2.048e6 / rate as f64);
+    if goal < b.kx + b.m {
+        target = 0;
+        let mut i = 0;
+        while i <= b.master_count && b.master[i as usize] < goal {
+            target = i + 1;
+            i += 1;
+        }
+        target = target.min(b.master_count);
+    }
+    b.patch_count = 0;
+    let mut sb;
+    let mut round = 0;
+    loop {
+        if round > 64 {
+            return false;
+        }
+        let mut odd_start;
+        let mut j = target;
+        loop {
+            if j < 0 {
+                return false;
+            }
+            sb = b.master[j as usize];
+            odd_start = (sb - 2 + b.k0) & 1;
+            if sb <= b.k0 - 1 + msb - odd_start {
+                break;
+            }
+            j -= 1;
+        }
+        if b.patch_count >= MAX_PATCHES as i32 {
+            return false;
+        }
+        let pc = b.patch_count as usize;
+        b.patch_bands[pc] = (sb - usb).max(0);
+        b.patch_start[pc] = b.k0 - odd_start - b.patch_bands[pc];
+        if b.patch_bands[pc] > 0 {
+            if b.patch_start[pc] < 0 {
+                return false;
+            }
+            usb = sb;
+            msb = sb;
+            b.patch_count += 1;
+        } else {
+            msb = b.kx;
+        }
+        if b.master[target as usize] - sb < 3 {
+            target = b.master_count;
+        }
+        if sb == b.kx + b.m {
+            break;
+        }
+        round += 1;
+    }
+    if b.patch_count > 1 && b.patch_bands[b.patch_count as usize - 1] < 3 {
+        b.patch_count -= 1;
+    }
+    if b.patch_count < 1 {
+        return false;
+    }
+
+    // The limiter bands: the low resolution table, cut at the patch borders, with too narrow
+    // bands merged.
+    if h.limiter_bands == 0 {
+        b.limiter[0] = b.low[0];
+        b.limiter[1] = b.low[b.low_count as usize];
+        b.limiter_count = 1;
+        return true;
+    }
+    const PER_OCTAVE: [f64; 3] = [1.2, 2.0, 3.0];
+    let mut borders = [0i32; MAX_PATCHES + 1];
+    borders[0] = b.kx;
+    for k in 1..=b.patch_count as usize {
+        borders[k] = borders[k - 1] + b.patch_bands[k - 1];
+    }
+    let pc = b.patch_count as usize;
+    let is_border = |value: i32| borders[..=pc].contains(&value);
+    let mut table = [0i32; MAX_LIMITER_BANDS + 1];
+    let mut last = b.low_count + b.patch_count - 1;
+    for k in 0..=b.low_count as usize {
+        table[k] = b.low[k];
+    }
+    for k in 1..pc {
+        table[b.low_count as usize + k] = borders[k];
+    }
+    table[..=last as usize].sort_unstable();
+    let mut k = 1;
+    while k <= last {
+        let ku = k as usize;
+        let octaves = (table[ku] as f64 / table[ku - 1] as f64).log2();
+        if octaves * PER_OCTAVE[h.limiter_bands as usize - 1] >= 0.49 {
+            k += 1;
+            continue;
+        }
+        let remove_at = if table[ku] == table[ku - 1] || !is_border(table[ku]) {
+            Some(ku)
+        } else if !is_border(table[ku - 1]) {
+            Some(ku - 1)
+        } else {
+            None
+        };
+        match remove_at {
+            Some(at) => {
+                for i in at..last as usize {
+                    table[i] = table[i + 1];
+                }
+                last -= 1;
+            }
+            None => k += 1,
+        }
+    }
+    if last < 1 {
+        return false;
+    }
+    b.limiter_count = last;
+    b.limiter[..=last as usize].copy_from_slice(&table[..=last as usize]);
+    true
+}
+
+// ------------------------------------------------------------------------ one frame's data
+
+/// The time grid of a frame's envelopes, in time slots (two QMF slots each).
+#[derive(Clone, Copy, Debug)]
+struct Grid {
+    envelopes: i32,
+    noise_envelopes: i32,
+    border: [i32; MAX_ENVELOPES + 1],
+    noise_border: [i32; MAX_NOISE_ENVELOPES + 1],
+    high_resolution: [i32; MAX_ENVELOPES],
+    /// l_A: the envelope a transient starts, or -1.
+    transient: i32,
+    amp_res: i32,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Grid {
+            envelopes: 1,
+            noise_envelopes: 1,
+            border: [0, 16, 0, 0, 0, 0],
+            noise_border: [0, 16, 0],
+            high_resolution: [0; MAX_ENVELOPES],
+            transient: -1,
+            amp_res: 0,
+        }
+    }
+}
+
+/// What the bitstream says about one channel in one frame, dequantised.
+#[derive(Clone, Copy, Debug)]
+struct FrameData {
+    grid: Grid,
+    inverse_filtering: [i32; MAX_NOISE_BANDS],
+    harmonic: [bool; MAX_BANDS],
+    energy: [[f32; MAX_BANDS]; MAX_ENVELOPES],
+    noise: [[f32; MAX_NOISE_BANDS]; MAX_NOISE_ENVELOPES],
+}
+
+impl Default for FrameData {
+    fn default() -> Self {
+        FrameData {
+            grid: Grid::default(),
+            inverse_filtering: [0; MAX_NOISE_BANDS],
+            harmonic: [false; MAX_BANDS],
+            energy: [[0.0; MAX_BANDS]; MAX_ENVELOPES],
+            noise: [[0.0; MAX_NOISE_BANDS]; MAX_NOISE_ENVELOPES],
+        }
+    }
+}
+
+/// The quantised values of a channel's last envelope and noise floor, which the next frame's
+/// deltas build on.
+#[derive(Clone, Copy, Debug)]
+struct DeltaState {
+    envelope: [i32; MAX_BANDS],
+    noise: [i32; MAX_NOISE_BANDS],
+    high_resolution: i32,
+}
+
+impl Default for DeltaState {
+    fn default() -> Self {
+        DeltaState {
+            envelope: [0; MAX_BANDS],
+            noise: [0; MAX_NOISE_BANDS],
+            high_resolution: 0,
+        }
+    }
+}
+
+/// One channel's values while a frame is read: as integers, before the two channels are
+/// uncoupled.
+#[derive(Clone, Copy)]
+struct Raw {
+    delta_envelope: [i32; MAX_ENVELOPES],
+    delta_noise: [i32; MAX_NOISE_ENVELOPES],
+    envelope: [[i32; MAX_BANDS]; MAX_ENVELOPES],
+    noise: [[i32; MAX_NOISE_BANDS]; MAX_NOISE_ENVELOPES],
+}
+
+impl Default for Raw {
+    fn default() -> Self {
+        Raw {
+            delta_envelope: [0; MAX_ENVELOPES],
+            delta_noise: [0; MAX_NOISE_ENVELOPES],
+            envelope: [[0; MAX_BANDS]; MAX_ENVELOPES],
+            noise: [[0; MAX_NOISE_BANDS]; MAX_NOISE_ENVELOPES],
+        }
+    }
+}
+
+struct Codes {
+    time_env15: HuffTable,
+    freq_env15: HuffTable,
+    time_bal15: HuffTable,
+    freq_bal15: HuffTable,
+    time_env30: HuffTable,
+    freq_env30: HuffTable,
+    time_bal30: HuffTable,
+    freq_bal30: HuffTable,
+    time_noise30: HuffTable,
+    time_noise_bal30: HuffTable,
+}
+
+fn codes() -> &'static Codes {
+    static C: OnceLock<Codes> = OnceLock::new();
+    C.get_or_init(|| Codes {
+        time_env15: HuffTable::new(&SBR_T_HUFFMAN_ENV_1_5DB),
+        freq_env15: HuffTable::new(&SBR_F_HUFFMAN_ENV_1_5DB),
+        time_bal15: HuffTable::new(&SBR_T_HUFFMAN_ENV_BAL_1_5DB),
+        freq_bal15: HuffTable::new(&SBR_F_HUFFMAN_ENV_BAL_1_5DB),
+        time_env30: HuffTable::new(&SBR_T_HUFFMAN_ENV_3_0DB),
+        freq_env30: HuffTable::new(&SBR_F_HUFFMAN_ENV_3_0DB),
+        time_bal30: HuffTable::new(&SBR_T_HUFFMAN_ENV_BAL_3_0DB),
+        freq_bal30: HuffTable::new(&SBR_F_HUFFMAN_ENV_BAL_3_0DB),
+        time_noise30: HuffTable::new(&SBR_T_HUFFMAN_NOISE_3_0DB),
+        time_noise_bal30: HuffTable::new(&SBR_T_HUFFMAN_NOISE_BAL_3_0DB),
+    })
+}
+
+/// sbr_grid() and the borders it stands for, 4.6.18.3.3.
+fn read_grid(bits: &mut BitReader, header_amp_res: i32, g: &mut Grid) -> bool {
+    let frame_class = bits.read_i(2);
+    let mut lead = 0;
+    let mut trail = 16;
+    let mut lead_count = 0;
+    let mut trail_count = 0;
+    let mut pointer = 0;
+    let mut lead_step = [0i32; 4];
+    let mut trail_step = [0i32; 4];
+    g.amp_res = header_amp_res;
+    if frame_class == 0 {
+        // FIXFIX
+        g.envelopes = 1 << bits.read(2);
+        if g.envelopes > 4 {
+            return false;
+        }
+        if g.envelopes == 1 {
+            g.amp_res = 0;
+        }
+        let resolution = bits.read_i(1);
+        for e in 0..g.envelopes as usize {
+            g.high_resolution[e] = resolution;
+        }
+        lead_count = g.envelopes - 1;
+        for e in 0..lead_count as usize {
+            lead_step[e] = 16 / g.envelopes;
+        }
+    } else {
+        if frame_class != 1 {
+            lead = bits.read_i(2); // VARFIX, VARVAR
+        }
+        if frame_class != 2 {
+            trail = 16 + bits.read_i(2); // FIXVAR, VARVAR
+        }
+        if frame_class != 1 {
+            lead_count = bits.read_i(2);
+        }
+        if frame_class != 2 {
+            trail_count = bits.read_i(2);
+        }
+        g.envelopes = lead_count + trail_count + 1;
+        if g.envelopes > if frame_class == 3 { 5 } else { 4 } {
+            return false;
+        }
+        for s in lead_step.iter_mut().take(lead_count as usize) {
+            *s = 2 * bits.read_i(2) + 2;
+        }
+        for s in trail_step.iter_mut().take(trail_count as usize) {
+            *s = 2 * bits.read_i(2) + 2;
+        }
+        let mut pointer_bits = 0;
+        while (1 << pointer_bits) < g.envelopes + 1 {
+            pointer_bits += 1;
+        }
+        pointer = bits.read_i(pointer_bits);
+        if pointer > g.envelopes + 1 {
+            return false;
+        }
+        for e in 0..g.envelopes {
+            let at = if frame_class == 1 {
+                g.envelopes - 1 - e
+            } else {
+                e
+            };
+            g.high_resolution[at as usize] = bits.read_i(1);
+        }
+    }
+    let ne = g.envelopes as usize;
+    g.border[0] = lead;
+    g.border[ne] = trail;
+    for e in 1..=lead_count as usize {
+        g.border[e] = g.border[e - 1] + lead_step[e - 1];
+    }
+    let mut e = ne as i32 - 1;
+    while e > lead_count {
+        let eu = e as usize;
+        g.border[eu] = g.border[eu + 1] - trail_step[ne - 1 - eu];
+        e -= 1;
+    }
+    for e in 0..ne {
+        if g.border[e + 1] <= g.border[e] {
+            return false;
+        }
+    }
+
+    g.noise_envelopes = if g.envelopes > 1 { 2 } else { 1 };
+    g.noise_border[0] = g.border[0];
+    g.noise_border[g.noise_envelopes as usize] = g.border[ne];
+    if g.noise_envelopes == 2 {
+        let middle = if frame_class == 0 {
+            g.envelopes / 2
+        } else if frame_class == 2 {
+            if pointer == 0 {
+                1
+            } else if pointer == 1 {
+                g.envelopes - 1
+            } else {
+                pointer - 1
+            }
+        } else if pointer > 1 {
+            g.envelopes + 1 - pointer
+        } else {
+            g.envelopes - 1
+        };
+        if middle < 1 || middle >= g.envelopes {
+            return false;
+        }
+        g.noise_border[1] = g.border[middle as usize];
+    }
+    g.transient = if frame_class == 0 {
+        -1
+    } else if frame_class == 2 {
+        if pointer > 1 {
+            pointer - 1
+        } else {
+            -1
+        }
+    } else if pointer == 0 {
+        -1
+    } else {
+        g.envelopes + 1 - pointer
+    };
+    !bits.overrun()
+}
+
+/// Reads the envelopes of one channel as quantiser steps; `balance` for the second channel of
+/// a coupled pair.
+fn read_envelopes(
+    bits: &mut BitReader,
+    b: &Bands,
+    g: &Grid,
+    balance: bool,
+    before: &DeltaState,
+    raw: &mut Raw,
+) -> bool {
+    let c = codes();
+    let time_code = if balance {
+        if g.amp_res != 0 {
+            &c.time_bal30
+        } else {
+            &c.time_bal15
+        }
+    } else if g.amp_res != 0 {
+        &c.time_env30
+    } else {
+        &c.time_env15
+    };
+    let freq_code = if balance {
+        if g.amp_res != 0 {
+            &c.freq_bal30
+        } else {
+            &c.freq_bal15
+        }
+    } else if g.amp_res != 0 {
+        &c.freq_env30
+    } else {
+        &c.freq_env15
+    };
+    let start_bits = (if balance { 5 } else { 6 }) + (if g.amp_res != 0 { 0 } else { 1 });
+    let scale = if balance { 2 } else { 1 };
+    let limit = if balance {
+        if g.amp_res != 0 {
+            24
+        } else {
+            48
+        }
+    } else if g.amp_res != 0 {
+        63
+    } else {
+        127
+    };
+    for e in 0..g.envelopes as usize {
+        let high = g.high_resolution[e];
+        let count = if high != 0 { b.high_count } else { b.low_count } as usize;
+        if raw.delta_envelope[e] == 0 {
+            raw.envelope[e][0] = scale * bits.read_i(start_bits);
+            for k in 1..count {
+                let Some(delta) = freq_code.decode(bits) else {
+                    return false;
+                };
+                raw.envelope[e][k] = raw.envelope[e][k - 1] + scale * delta[0] as i32;
+            }
+        } else {
+            let old: [i32; MAX_BANDS] = if e > 0 {
+                raw.envelope[e - 1]
+            } else {
+                before.envelope
+            };
+            let old_high = if e > 0 {
+                g.high_resolution[e - 1]
+            } else {
+                before.high_resolution
+            };
+            for k in 0..count {
+                let Some(delta) = time_code.decode(bits) else {
+                    return false;
+                };
+                // The envelope before may be on the other band table: take its band that lies
+                // over this one.
+                let mut from = k;
+                if high != 0 && old_high == 0 {
+                    from = 0;
+                    while from + 1 < b.low_count as usize && b.low[from + 1] <= b.high[k] {
+                        from += 1;
+                    }
+                } else if high == 0 && old_high != 0 {
+                    from = 0;
+                    while from + 1 < b.high_count as usize && b.high[from] < b.low[k] {
+                        from += 1;
+                    }
+                }
+                raw.envelope[e][k] = old[from] + scale * delta[0] as i32;
+            }
+        }
+        for k in 0..count {
+            let v = raw.envelope[e][k];
+            if v < 0 || v > limit {
+                return false;
+            }
+        }
+    }
+    !bits.overrun()
+}
+
+fn read_noise(
+    bits: &mut BitReader,
+    b: &Bands,
+    g: &Grid,
+    balance: bool,
+    before: &DeltaState,
+    raw: &mut Raw,
+) -> bool {
+    let c = codes();
+    let time_code = if balance {
+        &c.time_noise_bal30
+    } else {
+        &c.time_noise30
+    };
+    let freq_code = if balance {
+        &c.freq_bal30
+    } else {
+        &c.freq_env30
+    };
+    let scale = if balance { 2 } else { 1 };
+    let limit = if balance { 24 } else { 30 };
+    for e in 0..g.noise_envelopes as usize {
+        let old: [i32; MAX_NOISE_BANDS] = if e > 0 {
+            raw.noise[e - 1]
+        } else {
+            before.noise
+        };
+        for k in 0..b.noise_count as usize {
+            if raw.delta_noise[e] == 0 && k == 0 {
+                raw.noise[e][0] = scale * bits.read_i(5);
+                continue;
+            }
+            let code = if raw.delta_noise[e] != 0 {
+                time_code
+            } else {
+                freq_code
+            };
+            let Some(delta) = code.decode(bits) else {
+                return false;
+            };
+            let base = if raw.delta_noise[e] != 0 {
+                old[k]
+            } else {
+                raw.noise[e][k - 1]
+            };
+            raw.noise[e][k] = base + scale * delta[0] as i32;
+        }
+        for k in 0..b.noise_count as usize {
+            let v = raw.noise[e][k];
+            if v < 0 || v > limit {
+                return false;
+            }
+        }
+    }
+    !bits.overrun()
+}
+
+fn read_directions(bits: &mut BitReader, g: &Grid, raw: &mut Raw) {
+    for e in 0..g.envelopes as usize {
+        raw.delta_envelope[e] = bits.read_i(1);
+    }
+    for e in 0..g.noise_envelopes as usize {
+        raw.delta_noise[e] = bits.read_i(1);
+    }
+}
+
+fn read_harmonics(bits: &mut BitReader, b: &Bands, f: &mut FrameData) {
+    f.harmonic = [false; MAX_BANDS];
+    if bits.read(1) == 0 {
+        return;
+    }
+    for k in 0..b.high_count as usize {
+        f.harmonic[k] = bits.read(1) != 0;
+    }
+}
+
+fn remember(b: &Bands, g: &Grid, raw: &Raw, state: &mut DeltaState) {
+    let last = g.envelopes as usize - 1;
+    state.high_resolution = g.high_resolution[last];
+    let count = if state.high_resolution != 0 {
+        b.high_count
+    } else {
+        b.low_count
+    } as usize;
+    state.envelope[..count].copy_from_slice(&raw.envelope[last][..count]);
+    let nc = b.noise_count as usize;
+    state.noise[..nc].copy_from_slice(&raw.noise[g.noise_envelopes as usize - 1][..nc]);
+}
+
+/// Quantiser steps to energies, 4.6.18.3.5, for a channel that is coded by itself.
+fn dequantise(b: &Bands, raw: &Raw, f: &mut FrameData) {
+    let g = f.grid;
+    let per_step: f32 = if g.amp_res != 0 { 1.0 } else { 0.5 };
+    for e in 0..g.envelopes as usize {
+        let count = if g.high_resolution[e] != 0 {
+            b.high_count
+        } else {
+            b.low_count
+        } as usize;
+        for k in 0..count {
+            f.energy[e][k] = 64.0f32 * (raw.envelope[e][k] as f32 * per_step).exp2();
+        }
+    }
+    for e in 0..g.noise_envelopes as usize {
+        for k in 0..b.noise_count as usize {
+            f.noise[e][k] = (6.0f32 - raw.noise[e][k] as f32).exp2();
+        }
+    }
+}
+
+/// The same for a coupled pair: the first channel carries the level of both, the second their
+/// balance.
+fn dequantise_coupled(
+    b: &Bands,
+    level: &Raw,
+    balance: &Raw,
+    left: &mut FrameData,
+    right: &mut FrameData,
+) {
+    let g = left.grid;
+    let per_step: f32 = if g.amp_res != 0 { 1.0 } else { 0.5 };
+    for e in 0..g.envelopes as usize {
+        let count = if g.high_resolution[e] != 0 {
+            b.high_count
+        } else {
+            b.low_count
+        } as usize;
+        for k in 0..count {
+            let sum = 64.0f32 * (level.envelope[e][k] as f32 * per_step + 1.0f32).exp2();
+            let ratio = (12.0f32 - balance.envelope[e][k] as f32 * per_step).exp2();
+            left.energy[e][k] = sum / (1.0f32 + ratio);
+            right.energy[e][k] = left.energy[e][k] * ratio;
+        }
+    }
+    for e in 0..g.noise_envelopes as usize {
+        for k in 0..b.noise_count as usize {
+            let sum = (6.0f32 - level.noise[e][k] as f32 + 1.0f32).exp2();
+            let ratio = (12.0f32 - balance.noise[e][k] as f32).exp2();
+            left.noise[e][k] = sum / (1.0f32 + ratio);
+            right.noise[e][k] = left.noise[e][k] * ratio;
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------- QMF bank
+
+struct QmfTables {
+    /// 2 exp(i pi/64 (k + 1/2)(2n - 1/2)), [k][n] as (re, im).
+    analysis: Vec<[[f32; 2]; 64]>,
+    /// 1/64 exp(i pi/128 (k + 1/2)(2n - 255)), [n][k] as (re, im).
+    synthesis: Vec<[[f32; 2]; 64]>,
+}
+
+fn qmf_tables() -> &'static QmfTables {
+    static T: OnceLock<QmfTables> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut analysis = vec![[[0.0f32; 2]; 64]; 32];
+        for (k, row) in analysis.iter_mut().enumerate() {
+            for (n, v) in row.iter_mut().enumerate() {
+                let angle = PI / 64.0 * (k as f64 + 0.5) * ((2 * n) as f64 - 0.5);
+                v[0] = (2.0 * angle.cos()) as f32;
+                v[1] = (2.0 * angle.sin()) as f32;
+            }
+        }
+        let mut synthesis = vec![[[0.0f32; 2]; 64]; 128];
+        for (n, row) in synthesis.iter_mut().enumerate() {
+            for (k, v) in row.iter_mut().enumerate() {
+                let angle = PI / 128.0 * (k as f64 + 0.5) * (2 * n as i32 - 255) as f64;
+                v[0] = (angle.cos() / 64.0) as f32;
+                v[1] = (angle.sin() / 64.0) as f32;
+            }
+        }
+        QmfTables {
+            analysis,
+            synthesis,
+        }
+    })
+}
+
+/// 32 new samples to one slot of 32 complex bands, 4.6.18.4.1.
+pub(crate) fn analyse_slot(history: &mut [f32; 320], input: &[f32], out: &mut [Cplx; 32]) {
+    let t = qmf_tables();
+    history.copy_within(0..288, 32);
+    for n in 0..32 {
+        history[31 - n] = input[n] * LEVEL_SCALE;
+    }
+    let mut folded = [0.0f32; 64];
+    for (n, f) in folded.iter_mut().enumerate() {
+        let mut sum = 0.0f32;
+        for j in 0..5 {
+            sum += history[n + 64 * j] * SBR_QMF_C[2 * (n + 64 * j)];
+        }
+        *f = sum;
+    }
+    for (k, o) in out.iter_mut().enumerate() {
+        let mut re = 0.0f32;
+        let mut im = 0.0f32;
+        let row = &t.analysis[k];
+        for n in 0..64 {
+            re += folded[n] * row[n][0];
+            im += folded[n] * row[n][1];
+        }
+        *o = Cplx { re, im };
+    }
+}
+
+/// One slot of 64 complex bands to 64 samples, 4.6.18.4.2.
+pub(crate) fn synthesise_slot(history: &mut [f32; 1280], input: &[Cplx; 64], out: &mut [f32]) {
+    let t = qmf_tables();
+    history.copy_within(0..1152, 128);
+    for n in 0..128 {
+        let row = &t.synthesis[n];
+        let mut sum = 0.0f32;
+        for k in 0..64 {
+            sum += input[k].re * row[k][0] - input[k].im * row[k][1];
+        }
+        history[n] = sum;
+    }
+    for k in 0..64 {
+        let mut sum = 0.0f32;
+        for n in 0..5 {
+            sum += history[256 * n + k] * SBR_QMF_C[128 * n + k];
+            sum += history[256 * n + 192 + k] * SBR_QMF_C[128 * n + 64 + k];
+        }
+        out[k] = sum * (1.0f32 / LEVEL_SCALE);
+    }
+}
+
+// --------------------------------------------------------------------------- signal state
+
+/// One channel's signal history.
+struct ChannelState {
+    analysis: [f32; 320],
+    synthesis: [f32; 1280],
+    /// The low band; slot s of the frame is at s + HF_GEN.
+    low: [[Cplx; 32]; STORED],
+    /// The adjusted high band by frame slot; what runs past the frame waits at 32..
+    high: [[Cplx; 64]; STORED],
+    /// The slots at the start of the next frame the envelope of this frame still covers.
+    tail_end: i32,
+    tail_kx: i32,
+    tail_m: i32,
+    /// How many bands of the last frame's low band count.
+    low_bands: i32,
+    gain: [[f32; 64]; SMOOTHING],
+    noise_level: [[f32; 64]; SMOOTHING],
+    smoothing_primed: bool,
+    chirp: [f32; MAX_NOISE_BANDS],
+    inverse_filtering: [i32; MAX_NOISE_BANDS],
+    /// Bands with a sinusoid in the last envelope.
+    sine: [bool; 64],
+    /// The last frame's transient pointed at its end border.
+    transient_at_end: bool,
+    noise_index: usize,
+    sine_index: usize,
+}
+
+impl ChannelState {
+    fn new() -> Box<Self> {
+        let mut c = Box::new(ChannelState {
+            analysis: [0.0; 320],
+            synthesis: [0.0; 1280],
+            low: [[ZERO; 32]; STORED],
+            high: [[ZERO; 64]; STORED],
+            tail_end: 0,
+            tail_kx: 0,
+            tail_m: 0,
+            low_bands: 32,
+            gain: [[0.0; 64]; SMOOTHING],
+            noise_level: [[0.0; 64]; SMOOTHING],
+            smoothing_primed: false,
+            chirp: [0.0; MAX_NOISE_BANDS],
+            inverse_filtering: [0; MAX_NOISE_BANDS],
+            sine: [false; 64],
+            transient_at_end: false,
+            noise_index: 0,
+            sine_index: 0,
+        });
+        c.clear();
+        c
+    }
+
+    fn clear(&mut self) {
+        self.analysis = [0.0; 320];
+        self.synthesis = [0.0; 1280];
+        self.low = [[ZERO; 32]; STORED];
+        self.high = [[ZERO; 64]; STORED];
+        self.tail_end = 0;
+        self.tail_kx = 0;
+        self.tail_m = 0;
+        self.low_bands = 32;
+        self.chirp = [0.0; MAX_NOISE_BANDS];
+        self.inverse_filtering = [0; MAX_NOISE_BANDS];
+        self.restart();
+    }
+
+    /// What a change of band tables invalidates.
+    fn restart(&mut self) {
+        self.gain = [[0.0; 64]; SMOOTHING];
+        self.noise_level = [[0.0; 64]; SMOOTHING];
+        self.smoothing_primed = false;
+        self.sine = [false; 64];
+        self.transient_at_end = false;
+        self.noise_index = 0;
+        self.sine_index = 0;
+    }
+}
+
+/// High band generation, 4.6.18.6: each high band is a low band, flattened by a second order
+/// predictor.
+fn generate(b: &Bands, f: &FrameData, c: &mut ChannelState, made: &mut [[Cplx; 64]; STORED]) {
+    // The chirp factors: how much of the prediction is taken back, per noise band.
+    const NEW_CHIRP: [[f32; 4]; 4] = [
+        [0.0, 0.6, 0.0, 0.0],
+        [0.6, 0.75, 0.75, 0.75],
+        [0.9, 0.9, 0.9, 0.9],
+        [0.98, 0.98, 0.98, 0.98],
+    ];
+    for q in 0..b.noise_count as usize {
+        let fresh = NEW_CHIRP[f.inverse_filtering[q] as usize][c.inverse_filtering[q] as usize];
+        let mut value = if fresh < c.chirp[q] {
+            0.75f32 * fresh + 0.25f32 * c.chirp[q]
+        } else {
+            0.90625f32 * fresh + 0.09375f32 * c.chirp[q]
+        };
+        if value < 0.015625f32 {
+            value = 0.0;
+        }
+        if value > 0.99609375f32 {
+            value = 0.99609375f32;
+        }
+        c.chirp[q] = value;
+        c.inverse_filtering[q] = f.inverse_filtering[q];
+    }
+
+    let first = 2 * f.grid.border[0] as usize;
+    let end = 2 * f.grid.border[f.grid.envelopes as usize] as usize;
+    for row in made.iter_mut() {
+        *row = [ZERO; 64];
+    }
+    let mut target = b.kx;
+    for p in 0..b.patch_count as usize {
+        for x in 0..b.patch_bands[p] {
+            let source = b.patch_start[p] + x;
+            let tgt = target;
+            target += 1;
+            if !(0..32).contains(&source) || tgt >= 64 {
+                continue;
+            }
+            let src = source as usize;
+            let tg = tgt as usize;
+            // The covariances of the low band with itself one and two slots back, over the
+            // frame and six slots.
+            let (mut r01re, mut r01im, mut r02re, mut r02im) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            let (mut r11, mut r12re, mut r12im, mut r22) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for n in 0..SLOTS + 6 {
+                let x0 = c.low[n + 2][src];
+                let x1 = c.low[n + 1][src];
+                let x2 = c.low[n][src];
+                r01re += (x0.re * x1.re + x0.im * x1.im) as f64;
+                r01im += (x0.im * x1.re - x0.re * x1.im) as f64;
+                r02re += (x0.re * x2.re + x0.im * x2.im) as f64;
+                r02im += (x0.im * x2.re - x0.re * x2.im) as f64;
+                r11 += (x1.re * x1.re + x1.im * x1.im) as f64;
+                r12re += (x1.re * x2.re + x1.im * x2.im) as f64;
+                r12im += (x1.im * x2.re - x1.re * x2.im) as f64;
+                r22 += (x2.re * x2.re + x2.im * x2.im) as f64;
+            }
+            let d = r22 * r11 - (r12re * r12re + r12im * r12im) / (1.0 + 1e-6);
+            let (mut a0re, mut a0im, mut a1re, mut a1im) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            if d != 0.0 {
+                a1re = (r01re * r12re - r01im * r12im - r02re * r11) / d;
+                a1im = (r01re * r12im + r01im * r12re - r02im * r11) / d;
+            }
+            if r11 != 0.0 {
+                a0re = -(r01re + a1re * r12re + a1im * r12im) / r11;
+                a0im = -(r01im + a1im * r12re - a1re * r12im) / r11;
+            }
+            if a0re * a0re + a0im * a0im >= 16.0 || a1re * a1re + a1im * a1im >= 16.0 {
+                a0re = 0.0;
+                a0im = 0.0;
+                a1re = 0.0;
+                a1im = 0.0;
+            }
+
+            let mut q = 0usize;
+            while q + 1 < b.noise_count as usize && b.noise[q + 1] <= tgt {
+                q += 1;
+            }
+            let bw = c.chirp[q];
+            let bw2 = bw * bw;
+            let c0re = a0re as f32 * bw;
+            let c0im = a0im as f32 * bw;
+            let c1re = a1re as f32 * bw2;
+            let c1im = a1im as f32 * bw2;
+            for s in first..end {
+                let x0 = c.low[s + 2][src];
+                let x1 = c.low[s + 1][src];
+                let x2 = c.low[s][src];
+                made[s][tg].re = x0.re + c0re * x1.re - c0im * x1.im + c1re * x2.re - c1im * x2.im;
+                made[s][tg].im = x0.im + c0re * x1.im + c0im * x1.re + c1re * x2.im + c1im * x2.re;
+            }
+        }
+    }
+}
+
+/// High band adjustment, 4.6.18.7: gains towards the transmitted envelope, plus the noise floor
+/// and sinusoids.
+fn adjust(h: &Header, b: &Bands, f: &FrameData, c: &mut ChannelState, made: &[[Cplx; 64]; STORED]) {
+    const LIMITER_GAIN: [f32; 4] = [0.70795, 1.0, 1.41254, 1.0e10];
+    const SMOOTH: [f32; SMOOTHING + 1] = [
+        0.33333333333333,
+        0.30150283239582,
+        0.21816949906249,
+        0.11516383427084,
+        0.03183050093751,
+    ];
+    const SINE_RE: [f32; 4] = [1.0, 0.0, -1.0, 0.0];
+    const SINE_IM: [f32; 4] = [0.0, 1.0, 0.0, -1.0];
+    let g = &f.grid;
+    let kx = b.kx as usize;
+    let m = b.m as usize;
+    let transient_before = if c.transient_at_end { 0 } else { -1 };
+    let mut sine_now = [false; 64];
+
+    for e in 0..g.envelopes as usize {
+        let table: &[i32] = if g.high_resolution[e] != 0 {
+            &b.high
+        } else {
+            &b.low
+        };
+        let table_count = if g.high_resolution[e] != 0 {
+            b.high_count
+        } else {
+            b.low_count
+        } as usize;
+        let first = 2 * g.border[e] as usize;
+        let end = 2 * g.border[e + 1] as usize;
+        let at_transient = e as i32 == g.transient || e as i32 == transient_before;
+        let mut wanted = [0.0f32; 64];
+        let mut floor_ratio = [0.0f32; 64];
+        let mut present = [0.0f32; 64];
+        let mut sine_level = [0.0f32; 64];
+        let mut noise_level = [0.0f32; 64];
+        let mut gain = [0.0f32; 64];
+        let mut sine_band = [false; 64];
+        let mut sine_here = [false; 64];
+
+        for i in 0..table_count {
+            for k in table[i]..table[i + 1] {
+                wanted[k as usize - kx] = f.energy[e][i];
+            }
+        }
+        let noise_envelope = if g.noise_envelopes > 1 && g.border[e] >= g.noise_border[1] {
+            1
+        } else {
+            0
+        };
+        for i in 0..b.noise_count as usize {
+            for k in b.noise[i]..b.noise[i + 1] {
+                floor_ratio[k as usize - kx] = f.noise[noise_envelope][i];
+            }
+        }
+        // A sinusoid sits in the middle of its high resolution band; one that is new this frame
+        // starts at the transient, an older one goes on from the frame's start.
+        for i in 0..b.high_count as usize {
+            if !f.harmonic[i] {
+                continue;
+            }
+            let centre = ((b.high[i] + b.high[i + 1]) >> 1) as usize;
+            sine_here[centre - kx] = e as i32 >= g.transient || c.sine[centre];
+        }
+        for i in 0..table_count {
+            let mut any = false;
+            for k in table[i]..table[i + 1] {
+                any = any || sine_here[k as usize - kx];
+            }
+            for k in table[i]..table[i + 1] {
+                sine_band[k as usize - kx] = any;
+            }
+        }
+        if e == g.envelopes as usize - 1 {
+            for k in 0..m {
+                sine_now[k + kx] = sine_here[k];
+            }
+        }
+
+        // The energy the generated high band has now.
+        if h.interpol_freq != 0 {
+            for k in 0..m {
+                let mut sum = 0.0f32;
+                for row in made.iter().take(end).skip(first) {
+                    let v = row[k + kx];
+                    sum += v.re * v.re + v.im * v.im;
+                }
+                present[k] = sum / (end - first) as f32;
+            }
+        } else {
+            for i in 0..table_count {
+                let mut sum = 0.0f32;
+                for k in table[i]..table[i + 1] {
+                    for row in made.iter().take(end).skip(first) {
+                        let v = row[k as usize];
+                        sum += v.re * v.re + v.im * v.im;
+                    }
+                }
+                sum /= ((end - first) as i32 * (table[i + 1] - table[i])) as f32;
+                for k in table[i]..table[i + 1] {
+                    present[k as usize - kx] = sum;
+                }
+            }
+        }
+
+        for k in 0..m {
+            let q = floor_ratio[k];
+            noise_level[k] = (wanted[k] * q / (1.0f32 + q)).sqrt();
+            sine_level[k] = if sine_here[k] {
+                (wanted[k] / (1.0f32 + q)).sqrt()
+            } else {
+                0.0
+            };
+            if sine_band[k] {
+                gain[k] = (wanted[k] / (1.0f32 + present[k]) * q / (1.0f32 + q)).sqrt();
+            } else {
+                gain[k] = (wanted[k]
+                    / ((1.0f32 + present[k]) * (1.0f32 + if at_transient { 0.0f32 } else { q })))
+                .sqrt();
+            }
+        }
+        // The limiter keeps a gain from running far above the average of its band; what that
+        // takes away from the band's energy is then given back to all of the band alike, up to
+        // a bound.
+        for i in 0..b.limiter_count as usize {
+            let from = (b.limiter[i] - b.kx) as usize;
+            let to = (b.limiter[i + 1] - b.kx) as usize;
+            let mut sum_wanted = 1.0e-12f32;
+            let mut sum_present = 1.0e-12f32;
+            for k in from..to {
+                sum_wanted += wanted[k];
+                sum_present += present[k];
+            }
+            let ceiling = cmin(
+                (sum_wanted / sum_present).sqrt() * LIMITER_GAIN[h.limiter_gains as usize],
+                1.0e5f32,
+            );
+            let mut sum_made = 1.0e-12f32;
+            for k in from..to {
+                if gain[k] > ceiling {
+                    noise_level[k] = noise_level[k] * ceiling / gain[k];
+                    gain[k] = ceiling;
+                }
+                sum_made += present[k] * gain[k] * gain[k] + sine_level[k] * sine_level[k];
+                if sine_level[k] == 0.0 && !at_transient {
+                    sum_made += noise_level[k] * noise_level[k];
+                }
+            }
+            let boost = cmin((sum_wanted / sum_made).sqrt(), 1.584893192f32);
+            for k in from..to {
+                gain[k] *= boost;
+                noise_level[k] *= boost;
+                sine_level[k] *= boost;
+            }
+        }
+
+        if !c.smoothing_primed {
+            for n in 0..SMOOTHING {
+                c.gain[n][..m].copy_from_slice(&gain[..m]);
+                c.noise_level[n][..m].copy_from_slice(&noise_level[..m]);
+            }
+            c.smoothing_primed = true;
+        }
+        let smooth = h.smoothing_mode == 0 && !at_transient;
+        for s in first..end {
+            for k in 0..m {
+                let mut gain_now = gain[k];
+                let mut noise_now = noise_level[k];
+                if smooth {
+                    gain_now *= SMOOTH[0];
+                    noise_now *= SMOOTH[0];
+                    for n in 1..=SMOOTHING {
+                        gain_now += SMOOTH[n] * c.gain[SMOOTHING - n][k];
+                        noise_now += SMOOTH[n] * c.noise_level[SMOOTHING - n][k];
+                    }
+                }
+                c.noise_index = (c.noise_index + 1) & 511;
+                let src = made[s][k + kx];
+                let mut value = Cplx {
+                    re: gain_now * src.re,
+                    im: gain_now * src.im,
+                };
+                if sine_level[k] != 0.0 {
+                    value.re += sine_level[k] * SINE_RE[c.sine_index];
+                    value.im += sine_level[k]
+                        * SINE_IM[c.sine_index]
+                        * (if (k + kx) & 1 != 0 { -1.0f32 } else { 1.0f32 });
+                } else if !at_transient {
+                    value.re += noise_now * SBR_NOISE[2 * c.noise_index];
+                    value.im += noise_now * SBR_NOISE[2 * c.noise_index + 1];
+                }
+                // The first slots may still belong to the last frame's final envelope.
+                if s as i32 >= c.tail_end {
+                    c.high[s][k + kx] = value;
+                }
+            }
+            c.sine_index = (c.sine_index + 1) & 3;
+            for n in 0..SMOOTHING - 1 {
+                let (lo, hi) = c.gain.split_at_mut(n + 1);
+                lo[n][..m].copy_from_slice(&hi[0][..m]);
+                let (lo, hi) = c.noise_level.split_at_mut(n + 1);
+                lo[n][..m].copy_from_slice(&hi[0][..m]);
+            }
+            c.gain[SMOOTHING - 1][..m].copy_from_slice(&gain[..m]);
+            c.noise_level[SMOOTHING - 1][..m].copy_from_slice(&noise_level[..m]);
+        }
+    }
+    c.sine = sine_now;
+    c.transient_at_end = g.transient == g.envelopes;
+}
+
+// -------------------------------------------------------------------------------- the tool
+
+/// Spectral band replication with parametric stereo, for one channel element (`ljaac::Sbr`).
+/// The core's time signal goes in at the core's sample rate, twice as many samples come out at
+/// twice the rate.
+pub struct Sbr {
+    rate: i32,
+    channels: usize,
+    header: Header,
+    bands: Bands,
+    header_seen: bool,
+    bands_valid: bool,
+    restart: bool,
+    frame_read: bool,
+    frame: [FrameData; 2],
+    delta: [DeltaState; 2],
+    state: [Box<ChannelState>; 2],
+    /// The generated high band before adjustment.
+    made: Box<[[Cplx; 64]; STORED]>,
+    /// Low and high band together, as the synthesis bank takes them.
+    mixed: Box<[[Cplx; 64]; SLOTS]>,
+    /// The second channel parametric stereo makes of a mono element.
+    right: Box<[[Cplx; 64]; SLOTS]>,
+    stereo: Option<Box<ParametricStereo>>,
+    stereo_seen: bool,
+}
+
+impl Sbr {
+    /// `core_sample_rate` of the AAC-LC core; `channels` of the element, 1 or 2.
+    pub fn create(core_sample_rate: i32, channels: usize) -> Option<Self> {
+        if !(8000..=48000).contains(&core_sample_rate) || !(1..=2).contains(&channels) {
+            return None;
+        }
+        Some(Sbr {
+            rate: 2 * core_sample_rate,
+            channels,
+            header: Header::default(),
+            bands: Bands::default(),
+            header_seen: false,
+            bands_valid: false,
+            restart: false,
+            frame_read: false,
+            frame: [FrameData::default(); 2],
+            delta: [DeltaState::default(); 2],
+            state: [ChannelState::new(), ChannelState::new()],
+            made: Box::new([[ZERO; 64]; STORED]),
+            mixed: Box::new([[ZERO; 64]; SLOTS]),
+            right: Box::new([[ZERO; 64]; SLOTS]),
+            stereo: if channels == 1 {
+                Some(Box::new(ParametricStereo::new()))
+            } else {
+                None
+            },
+            stereo_seen: false,
+        })
+    }
+
+    /// Reads one sbr_extension_data() from a fill element, after its 4-bit extension type;
+    /// `payload_bits` is what is left of the fill element. `crc` when the type was
+    /// EXT_SBR_DATA_CRC. False when the data is damaged: the frame is then rendered without
+    /// high band, as with no data at all.
+    pub fn parse(&mut self, bits: &mut BitReader, payload_bits: usize, crc: bool) -> bool {
+        self.frame_read = false;
+        let start = bits.position();
+        if crc {
+            bits.skip(10);
+        }
+        if bits.read(1) != 0 {
+            let mut h = Header {
+                amp_res: bits.read_i(1),
+                start_freq: bits.read_i(4),
+                stop_freq: bits.read_i(4),
+                xover_band: bits.read_i(3),
+                ..Header::default()
+            };
+            bits.read(2);
+            let extra1 = bits.read(1) != 0;
+            let extra2 = bits.read(1) != 0;
+            if extra1 {
+                h.freq_scale = bits.read_i(2);
+                h.alter_scale = bits.read_i(1);
+                h.noise_bands = bits.read_i(2);
+            }
+            if extra2 {
+                h.limiter_bands = bits.read_i(2);
+                h.limiter_gains = bits.read_i(2);
+                h.interpol_freq = bits.read_i(1);
+                h.smoothing_mode = bits.read_i(1);
+            }
+            if bits.overrun() {
+                return false;
+            }
+            let tables_change = !self.header_seen
+                || h.resets(&self.header)
+                || h.limiter_bands != self.header.limiter_bands;
+            if !self.header_seen || h.resets(&self.header) {
+                self.restart = true;
+            }
+            self.header = h;
+            self.header_seen = true;
+            if tables_change {
+                let mut fresh = Bands::default();
+                self.bands_valid = master_table(&h, self.rate, &mut fresh)
+                    && derived_tables(&h, self.rate, &mut fresh);
+                if self.bands_valid {
+                    self.bands = fresh;
+                }
+            }
+        }
+        if !self.header_seen || !self.bands_valid {
+            return false;
+        }
+
+        // Read into copies, so that a frame that turns out damaged leaves no half-read state
+        // behind.
+        let mut frame = [FrameData::default(); 2];
+        let mut delta = self.delta;
+        let ok = if self.channels == 1 {
+            self.read_single(bits, &mut frame, &mut delta)
+        } else {
+            self.read_pair(bits, &mut frame, &mut delta)
+        };
+        if !ok {
+            return false;
+        }
+        if !self.read_extension(bits) {
+            return false;
+        }
+        if bits.overrun() || bits.position() - start > payload_bits {
+            return false;
+        }
+        for ch in 0..self.channels {
+            self.frame[ch] = frame[ch];
+            self.delta[ch] = delta[ch];
+        }
+        self.frame_read = true;
+        true
+    }
+
+    /// `core`: 1024 samples per channel of the element. `out`: two arrays of 2048 samples.
+    /// Returns the channels written: 2 for a stereo element, and for a mono element 2 when
+    /// parametric stereo is in use, else 1.
+    pub fn process(&mut self, core: [&[f32; FRAME]; 2], out: &mut [[f32; 2 * FRAME]; 2]) -> usize {
+        let active = self.frame_read;
+        self.frame_read = false;
+        if active && self.restart {
+            for c in self.state.iter_mut() {
+                c.restart();
+            }
+            self.restart = false;
+        }
+        // After a frame without usable data the deltas of the following frames have nothing to
+        // build on: the high band stays off until the stream's next header.
+        if !active {
+            self.header_seen = false;
+            self.delta = [DeltaState::default(); 2];
+        }
+        let bands = self.bands;
+        let header = self.header;
+        for ch in 0..self.channels {
+            let [s0, s1] = &mut self.state;
+            let (c, other) = if ch == 0 {
+                (&mut **s0, &mut **s1)
+            } else {
+                (&mut **s1, &mut **s0)
+            };
+            c.low.copy_within(SLOTS..STORED, 0);
+            for s in 0..SLOTS {
+                analyse_slot(
+                    &mut c.analysis,
+                    &core[ch][32 * s..32 * s + 32],
+                    &mut c.low[HF_GEN + s],
+                );
+            }
+            // The low band of a frame ends where its high band began: what the core has above
+            // that is not to be heard, also not when this frame, which still reads the last
+            // one's final slots, has its border higher.
+            if active {
+                for s in 0..HF_GEN {
+                    for k in c.low_bands as usize..32 {
+                        c.low[s][k] = ZERO;
+                    }
+                }
+            }
+            c.low_bands = if active { bands.kx } else { 32 };
+            // What the last frame's final envelope made beyond the frame's end opens this
+            // frame.
+            c.high.copy_within(SLOTS..STORED, 0);
+            let mut first = c.tail_end;
+            let mut end = SLOTS as i32;
+            if active {
+                let f = &self.frame[ch];
+                generate(&bands, f, c, &mut self.made);
+                adjust(&header, &bands, f, c, &self.made);
+                first = first.max(2 * f.grid.border[0]);
+                end = 2 * f.grid.border[f.grid.envelopes as usize];
+            } else {
+                // The gains of the next frame with data have nothing to be smoothed with.
+                c.smoothing_primed = false;
+            }
+            for s in 0..SLOTS {
+                let x = &mut self.mixed[s];
+                let low = &c.low[s + HF_ADJ];
+                *x = [ZERO; 64];
+                let si = s as i32;
+                if si < c.tail_end {
+                    let tk = c.tail_kx as usize;
+                    let tm = c.tail_m as usize;
+                    x[..tk].copy_from_slice(&low[..tk]);
+                    x[tk..tk + tm].copy_from_slice(&c.high[s][tk..tk + tm]);
+                } else if active && si >= first && si < end {
+                    let kx = bands.kx as usize;
+                    let m = bands.m as usize;
+                    x[..kx].copy_from_slice(&low[..kx]);
+                    x[kx..kx + m].copy_from_slice(&c.high[s][kx..kx + m]);
+                } else {
+                    x[..32].copy_from_slice(&low[..32]);
+                }
+            }
+            if active {
+                c.tail_end = (end - SLOTS as i32).max(0);
+                c.tail_kx = bands.kx;
+                c.tail_m = bands.m;
+            } else {
+                c.tail_end = 0;
+            }
+            if self.stereo_seen {
+                // The mono element becomes two channels before the synthesis bank; the second
+                // channel's state is free for the right one.
+                let stereo = self
+                    .stereo
+                    .as_mut()
+                    .expect("parametric stereo of a mono element");
+                let ahead: &[[Cplx; 32]] = &c.low[SLOTS + HF_ADJ..];
+                stereo.process(&mut self.mixed, ahead, &mut self.right);
+                let [o0, o1] = &mut *out;
+                for s in 0..SLOTS {
+                    synthesise_slot(
+                        &mut other.synthesis,
+                        &self.right[s],
+                        &mut o1[64 * s..64 * s + 64],
+                    );
+                }
+                for s in 0..SLOTS {
+                    synthesise_slot(
+                        &mut c.synthesis,
+                        &self.mixed[s],
+                        &mut o0[64 * s..64 * s + 64],
+                    );
+                }
+            } else {
+                for s in 0..SLOTS {
+                    synthesise_slot(
+                        &mut c.synthesis,
+                        &self.mixed[s],
+                        &mut out[ch][64 * s..64 * s + 64],
+                    );
+                }
+            }
+        }
+        if self.stereo_seen {
+            2
+        } else {
+            self.channels
+        }
+    }
+
+    /// Whether this stream carried parametric stereo data so far.
+    pub fn parametric_stereo(&self) -> bool {
+        self.stereo_seen
+    }
+
+    /// Whether no header has been read since the last reset (the high band is then off).
+    pub fn waiting_for_header(&self) -> bool {
+        !self.header_seen
+    }
+
+    /// Forgets the signal history, after a seek. The last header's values stay, but the high
+    /// band waits for the next header.
+    pub fn reset(&mut self) {
+        for c in self.state.iter_mut() {
+            c.clear();
+        }
+        if let Some(s) = self.stereo.as_mut() {
+            s.reset();
+        }
+        self.frame_read = false;
+        // What comes next is another place in the stream. Its envelopes may be coded as
+        // differences to ones never read: as after a frame without data, the high band waits
+        // for the stream's next header, which starts it afresh.
+        self.header_seen = false;
+        self.delta = [DeltaState::default(); 2];
+    }
+
+    fn read_single(
+        &self,
+        bits: &mut BitReader,
+        frame: &mut [FrameData; 2],
+        delta: &mut [DeltaState; 2],
+    ) -> bool {
+        let b = &self.bands;
+        let mut raw = Raw::default();
+        if bits.read(1) != 0 {
+            bits.read(4);
+        }
+        if !read_grid(bits, self.header.amp_res, &mut frame[0].grid) {
+            return false;
+        }
+        read_directions(bits, &frame[0].grid, &mut raw);
+        for q in 0..b.noise_count as usize {
+            frame[0].inverse_filtering[q] = bits.read_i(2);
+        }
+        let grid = frame[0].grid;
+        if !read_envelopes(bits, b, &grid, false, &delta[0], &mut raw) {
+            return false;
+        }
+        if !read_noise(bits, b, &grid, false, &delta[0], &mut raw) {
+            return false;
+        }
+        read_harmonics(bits, b, &mut frame[0]);
+        dequantise(b, &raw, &mut frame[0]);
+        remember(b, &grid, &raw, &mut delta[0]);
+        !bits.overrun()
+    }
+
+    fn read_pair(
+        &self,
+        bits: &mut BitReader,
+        frame: &mut [FrameData; 2],
+        delta: &mut [DeltaState; 2],
+    ) -> bool {
+        let b = &self.bands;
+        let mut raw = [Raw::default(); 2];
+        if bits.read(1) != 0 {
+            bits.read(8);
+        }
+        let coupled = bits.read(1) != 0;
+        if !read_grid(bits, self.header.amp_res, &mut frame[0].grid) {
+            return false;
+        }
+        if coupled {
+            frame[1].grid = frame[0].grid;
+        } else if !read_grid(bits, self.header.amp_res, &mut frame[1].grid) {
+            return false;
+        }
+        let g0 = frame[0].grid;
+        let g1 = frame[1].grid;
+        read_directions(bits, &g0, &mut raw[0]);
+        read_directions(bits, &g1, &mut raw[1]);
+        for ch in 0..2 {
+            for q in 0..b.noise_count as usize {
+                frame[ch].inverse_filtering[q] = if coupled && ch == 1 {
+                    frame[0].inverse_filtering[q]
+                } else {
+                    bits.read_i(2)
+                };
+            }
+        }
+        let [r0, r1] = &mut raw;
+        if coupled {
+            if !read_envelopes(bits, b, &g0, false, &delta[0], r0)
+                || !read_noise(bits, b, &g0, false, &delta[0], r0)
+                || !read_envelopes(bits, b, &g1, true, &delta[1], r1)
+                || !read_noise(bits, b, &g1, true, &delta[1], r1)
+            {
+                return false;
+            }
+        } else if !read_envelopes(bits, b, &g0, false, &delta[0], r0)
+            || !read_envelopes(bits, b, &g1, false, &delta[1], r1)
+            || !read_noise(bits, b, &g0, false, &delta[0], r0)
+            || !read_noise(bits, b, &g1, false, &delta[1], r1)
+        {
+            return false;
+        }
+        let [f0, f1] = frame;
+        read_harmonics(bits, b, f0);
+        read_harmonics(bits, b, f1);
+        if coupled {
+            dequantise_coupled(b, r0, r1, f0, f1);
+        } else {
+            dequantise(b, r0, f0);
+            dequantise(b, r1, f1);
+        }
+        remember(b, &g0, r0, &mut delta[0]);
+        remember(b, &g1, r1, &mut delta[1]);
+        !bits.overrun()
+    }
+
+    /// The extended data after the envelopes: parametric stereo travels here.
+    fn read_extension(&mut self, bits: &mut BitReader) -> bool {
+        if bits.read(1) == 0 {
+            return true;
+        }
+        let mut count = bits.read_i(4);
+        if count == 15 {
+            count += bits.read_i(8);
+        }
+        let end = bits.position() + count as usize * 8;
+        while bits.position() + 7 < end && !bits.overrun() {
+            // Parametric stereo is extension 2. After anything else, or damaged data, the rest
+            // is skipped.
+            if bits.read(2) != 2 {
+                break;
+            }
+            let Some(stereo) = self.stereo.as_mut() else {
+                break;
+            };
+            let left = end - bits.position();
+            if !stereo.parse(bits, left) {
+                break;
+            }
+            self.stereo_seen = true;
+        }
+        if bits.position() > end {
+            return false;
+        }
+        let p = bits.position();
+        bits.skip(end - p);
+        !bits.overrun()
+    }
+}

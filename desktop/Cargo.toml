@@ -16,6 +16,7 @@ lj-core = { path = "crates/lj-core" }
 lj-audio = { path = "crates/lj-audio" }
 lj-tags = { path = "crates/lj-tags" }
 lj-codecs = { path = "crates/lj-codecs" }
+lj-codec-aac = { path = "crates/lj-codec-aac" }
 lj-codec-alac = { path = "crates/lj-codec-alac" }
 lj-codec-mp3 = { path = "crates/lj-codec-mp3" }
 lj-codec-vorbis = { path = "crates/lj-codec-vorbis" }
@@ -28,3 +29,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The models are the heaviest work the app does: speed over size for this crate.
+[profile.release.package.lj-infer]
+opt-level = 3

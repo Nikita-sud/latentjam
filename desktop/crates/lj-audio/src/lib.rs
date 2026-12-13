@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Default implementations of the core's audio seams that work on every desktop OS: the app's own
-//! decoders (and symphonia for the formats they do not cover yet), the app's own tag code, cpal
+//! decoders, the app's own tag code, cpal
 //! for the sound device, and a device-less output for tests.
 
 mod convert;
@@ -13,7 +13,7 @@ mod null_output;
 mod tags;
 
 pub use cpal_output::{CpalOutput, RatePolicy};
-pub use decoder::{AppDecoders, SymphoniaDecoder, SymphoniaFactory};
+pub use decoder::AppDecoders;
 pub use null_output::NullOutput;
 pub use tags::OwnTagReader;
 
