@@ -1,0 +1,46 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! CPU feature detection, done once.
+//!
+//! Every kernel that has a SIMD variant also has a plain twin with the same arithmetic; the tests
+//! compare the two bit for bit. `LJ_INFER_NO_SIMD=1` forces the plain twins at run time.
+
+use std::sync::OnceLock;
+
+/// What the running CPU offers that the kernels use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Features {
+    /// Arm Advanced SIMD (always there on 64-bit Arm; off only when SIMD is turned off).
+    pub neon: bool,
+    /// Arm `SDOT`/`UDOT` (FEAT_DotProd).
+    pub dotprod: bool,
+    /// x86-64 AVX2 together with FMA3.
+    pub avx2_fma: bool,
+}
+
+static FEATURES: OnceLock<Features> = OnceLock::new();
+
+fn detect() -> Features {
+    if std::env::var_os("LJ_INFER_NO_SIMD").is_some_and(|v| v != "0") {
+        return Features::default();
+    }
+    #[allow(unused_mut)]
+    let mut f = Features::default();
+    #[cfg(target_arch = "aarch64")]
+    {
+        f.neon = std::arch::is_aarch64_feature_detected!("neon");
+        f.dotprod = std::arch::is_aarch64_feature_detected!("dotprod");
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        f.avx2_fma = std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma");
+    }
+    f
+}
+
+/// The features the kernels will use in this process.
+pub fn features() -> Features {
+    *FEATURES.get_or_init(detect)
+}
