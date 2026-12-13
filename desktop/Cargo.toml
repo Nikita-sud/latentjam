@@ -33,3 +33,7 @@ strip = true
 # The models are the heaviest work the app does: speed over size for this crate.
 [profile.release.package.lj-infer]
 opt-level = 3
+
+# The layout of the map is minutes of arithmetic on a large library.
+[profile.release.package.lj-map]
+opt-level = 3
