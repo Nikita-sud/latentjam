@@ -5,6 +5,11 @@
 
 use lj_core::AppDirs;
 
+#[path = "macos_media.rs"]
+mod media;
+
+pub use media::SystemMediaControls;
+
 pub fn app_dirs() -> AppDirs {
     let lib = super::home_dir("HOME").join("Library");
     AppDirs {

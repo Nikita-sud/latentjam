@@ -19,6 +19,10 @@ mod os;
 #[path = "windows.rs"]
 mod os;
 
+/// "Now Playing" and the media keys. Only macOS has them so far.
+#[cfg(target_os = "macos")]
+pub use os::SystemMediaControls;
+
 /// Overrides both data and cache folders with one folder (`<it>/data`, `<it>/cache`), for tests
 /// and portable installs.
 pub const HOME_ENV: &str = "LATENTJAM_HOME";
