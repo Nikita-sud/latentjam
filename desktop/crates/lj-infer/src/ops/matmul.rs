@@ -18,6 +18,7 @@ use super::simd::features;
 use super::Ctx;
 use crate::error::{rt, Error, Result};
 use crate::tensor::{numel, Data, Tensor};
+use crate::workers::Workers;
 
 /// K block length MLAS uses for an SGEMM call.
 pub(crate) fn sgemm_block_k(
@@ -278,6 +279,80 @@ unsafe fn tile_neon(
     }
 }
 
+/// NEON, one row of A against every panel of B: the tile's arithmetic for a single row (the
+/// same `fma` chain per output and the same epilogue), without computing seven padding rows.
+/// Three panels at a time keep nine independent chains in flight.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "neon")]
+unsafe fn row_neon(
+    arow: &[f32],
+    bp: &[f32],
+    n: usize,
+    k: usize,
+    bk: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+) {
+    use std::arch::aarch64::*;
+    let panels = n.div_ceil(NR);
+    assert!(arow.len() >= k && bp.len() >= panels * k * NR && out.len() >= n && k > 0);
+    assert!(bias.is_none_or(|b| b.len() >= n));
+    let valpha = vdupq_n_f32(alpha);
+    let mut p0 = 0;
+    while p0 < panels {
+        let g = 3.min(panels - p0);
+        let mut res = [[0.0f32; NR]; 3];
+        let mut kb = 0;
+        while kb < k {
+            let ke = k.min(kb + bk);
+            let z = vdupq_n_f32(0.0);
+            let mut acc = [[z; 3]; 3];
+            for kk in kb..ke {
+                let av = vdupq_n_f32(*arow.get_unchecked(kk));
+                for (q, accq) in acc.iter_mut().enumerate().take(g) {
+                    let b = bp.as_ptr().add((p0 + q) * k * NR + kk * NR);
+                    accq[0] = vfmaq_f32(accq[0], vld1q_f32(b), av);
+                    accq[1] = vfmaq_f32(accq[1], vld1q_f32(b.add(4)), av);
+                    accq[2] = vfmaq_f32(accq[2], vld1q_f32(b.add(8)), av);
+                }
+            }
+            for q in 0..g {
+                let j0 = (p0 + q) * NR;
+                let nr = NR.min(n - j0);
+                for c in 0..3 {
+                    let dst = res[q].as_mut_ptr().add(4 * c);
+                    let v = if kb == 0 {
+                        match bias {
+                            Some(b) => {
+                                let mut t = [0.0f32; 4];
+                                for (l, tl) in t.iter_mut().enumerate() {
+                                    if 4 * c + l < nr {
+                                        *tl = b[j0 + 4 * c + l];
+                                    }
+                                }
+                                vfmaq_f32(vld1q_f32(t.as_ptr()), acc[q][c], valpha)
+                            }
+                            None => vmulq_f32(acc[q][c], valpha),
+                        }
+                    } else {
+                        vfmaq_f32(vld1q_f32(dst), acc[q][c], valpha)
+                    };
+                    vst1q_f32(dst, v);
+                }
+            }
+            kb = ke;
+        }
+        for (q, r) in res.iter().enumerate().take(g) {
+            let j0 = (p0 + q) * NR;
+            let nr = NR.min(n - j0);
+            out[j0..j0 + nr].copy_from_slice(&r[..nr]);
+        }
+        p0 += g;
+    }
+}
+
 /// Rows `[0, m)` of `C = alpha * A * B (+ bias)` from B packed by `pack_b`; `apanel` is scratch.
 #[allow(clippy::too_many_arguments)]
 fn sgemm_rows(
@@ -299,8 +374,25 @@ fn sgemm_rows(
     let panels = n.div_ceil(NR);
     let f = features();
     let _ = (simd, f);
+    let mut row: Vec<f32> = Vec::new();
     for i0 in (0..m).step_by(MR) {
         let mr = MR.min(m - i0);
+        // one or two rows left: row by row instead of a mostly padded tile
+        #[cfg(target_arch = "aarch64")]
+        if simd && mr <= 2 && k > 0 {
+            for r in i0..i0 + mr {
+                row.clear();
+                if trans_a {
+                    row.extend((0..k).map(|kk| a[kk * lda + r]));
+                } else {
+                    row.extend_from_slice(&a[r * lda..r * lda + k]);
+                }
+                // SAFETY: NEON was detected at run time; bounds are asserted inside.
+                unsafe { row_neon(&row, bp, n, k, bk, alpha, bias, &mut out[r * n..]) };
+            }
+            continue;
+        }
+        let _ = &mut row;
         pack_a(a, lda, trans_a, i0, mr, k, apanel);
         for p in 0..panels {
             let j0 = p * NR;
@@ -344,11 +436,11 @@ fn sgemm_packed_mt(
     bk: usize,
     alpha: f32,
     bias: Option<&[f32]>,
-    threads: usize,
+    workers: &mut Workers,
     simd: bool,
 ) {
     let t = super::threads_for(
-        threads,
+        workers.threads(),
         m.div_ceil(MR),
         m * n * k,
         super::FLOAT_WORK_PER_THREAD,
@@ -372,29 +464,24 @@ fn sgemm_packed_mt(
         return;
     }
     let rows = m.div_ceil(t).div_ceil(MR) * MR;
-    std::thread::scope(|s| {
-        for (ci, chunk) in out.chunks_mut(rows * n).enumerate() {
-            let r0 = ci * rows;
-            let mr = chunk.len() / n;
-            let a = &a[r0 * lda..];
-            s.spawn(move || {
-                sgemm_rows(
-                    a,
-                    lda,
-                    false,
-                    bp,
-                    chunk,
-                    mr,
-                    n,
-                    k,
-                    bk,
-                    alpha,
-                    bias,
-                    simd,
-                    &mut Vec::new(),
-                )
-            });
-        }
+    workers.for_chunks(out, rows * n, &|ci, chunk| {
+        let r0 = ci * rows;
+        let mr = chunk.len() / n;
+        sgemm_rows(
+            &a[r0 * lda..],
+            lda,
+            false,
+            bp,
+            chunk,
+            mr,
+            n,
+            k,
+            bk,
+            alpha,
+            bias,
+            simd,
+            &mut Vec::new(),
+        )
     });
 }
 
@@ -459,7 +546,7 @@ fn sgemm_mt(
         bk,
         alpha,
         bias,
-        threads,
+        &mut Workers::new(threads),
         simd_on(),
     )
 }
@@ -490,6 +577,7 @@ fn mat_dims(shape: &[usize], is_b: bool) -> (Vec<usize>, usize, usize) {
 }
 
 /// Float MatMul / FusedMatMul. `packed_b`: B is a constant 2-D initializer (ORT pre-packs it).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn matmul(
     a: &Tensor,
     b: &Tensor,
@@ -497,14 +585,151 @@ pub(crate) fn matmul(
     trans_a: bool,
     trans_b: bool,
     packed_b: bool,
+    pre: Option<&FloatB>,
     ctx: &mut Ctx,
 ) -> Result<Tensor> {
-    gemm_like(a, b, None, alpha, trans_a, trans_b, packed_b, ctx)
+    gemm_like(a, b, None, alpha, trans_a, trans_b, packed_b, pre, ctx)
+}
+
+/// A constant 2-D float B prepared at load time: packed once, and when it is mostly zeros and has
+/// no negative or non-finite values, its non-zeros per column for an exact sparse product.
+#[derive(Debug)]
+pub(crate) struct FloatB {
+    k: usize,
+    n: usize,
+    packed: Vec<f32>,
+    sparse: Option<SparseB>,
+}
+
+/// Non-zeros of B by column and K block (`MLAS_SGEMM_PACKED_STRIDEK` = 256): for column `j`,
+/// block `t`, entries `idx[span[j * blocks + t]] ..`.
+#[derive(Debug)]
+struct SparseB {
+    blocks: usize,
+    span: Vec<(u32, u32)>,
+    kk: Vec<u32>,
+    val: Vec<f32>,
+}
+
+/// K block of a packed B.
+const PACKED_BK: usize = 256;
+
+impl FloatB {
+    pub(crate) fn prepare(b: &Tensor, trans_b: bool) -> Option<FloatB> {
+        let Data::F32(bv) = &b.data else { return None };
+        let (r, c) = (b.shape[0], b.shape[1]);
+        let mut tb = Vec::new();
+        let (bm, k, n): (&[f32], usize, usize) = if trans_b {
+            transpose2(bv, r, c, &mut tb);
+            (&tb, c, r)
+        } else {
+            (bv, r, c)
+        };
+        let mut packed = Vec::new();
+        pack_b(bm, k, n, &mut packed);
+        let nonzero = bm.iter().filter(|&&v| v != 0.0).count();
+        let clean = bm.iter().all(|&v| v.is_finite() && v >= 0.0);
+        let sparse = (clean && nonzero * 4 <= bm.len() && k > 0).then(|| {
+            let blocks = k.div_ceil(PACKED_BK);
+            let (mut span, mut kk, mut val) = (Vec::new(), Vec::new(), Vec::new());
+            for j in 0..n {
+                for t in 0..blocks {
+                    let s = kk.len() as u32;
+                    for x in t * PACKED_BK..((t + 1) * PACKED_BK).min(k) {
+                        let v = bm[x * n + j];
+                        if v != 0.0 {
+                            kk.push(x as u32);
+                            val.push(v);
+                        }
+                    }
+                    span.push((s, kk.len() as u32));
+                }
+            }
+            SparseB {
+                blocks,
+                span,
+                kk,
+                val,
+            }
+        });
+        Some(FloatB {
+            k,
+            n,
+            packed,
+            sparse,
+        })
+    }
+}
+
+/// `C = alpha * A * B (+ bias)` from the non-zeros of B, with the dense kernel's exact chain:
+/// per K block an fma chain from +0 over increasing K, then the same block combination. Skipping
+/// a zero `b` changes nothing because every product is `+0` or positive: A has no negative or
+/// non-finite values (checked by the caller) and neither has B, so the chain never holds `-0`
+/// and `acc + (+-0) = acc`. Only used with `alpha == 1`.
+fn sgemm_sparse(
+    a: &[f32],
+    sp: &SparseB,
+    n: usize,
+    k: usize,
+    rows: usize,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+) {
+    // R rows at a time, interleaved (K-major) so the R independent chains run side by side; each
+    // chain is unchanged.
+    const R: usize = 8;
+    let mut at = vec![0.0f32; k * R];
+    let mut i0 = 0;
+    while i0 < rows {
+        let rr = R.min(rows - i0);
+        for r in 0..rr {
+            for (x, &v) in a[(i0 + r) * k..(i0 + r + 1) * k].iter().enumerate() {
+                at[x * R + r] = v;
+            }
+        }
+        for j in 0..n {
+            let mut res = [0.0f32; R];
+            for t in 0..sp.blocks {
+                let (s, e) = sp.span[j * sp.blocks + t];
+                let mut acc = [0.0f32; R];
+                for x in s as usize..e as usize {
+                    let (kk, v) = (sp.kk[x] as usize, sp.val[x]);
+                    let col: &[f32; R] = at[kk * R..kk * R + R].try_into().expect("R");
+                    for r in 0..R {
+                        acc[r] = col[r].mul_add(v, acc[r]);
+                    }
+                }
+                for r in 0..R {
+                    combine(&mut res[r], acc[r], 1.0, t == 0, bias.map(|b| b[j]));
+                }
+            }
+            for r in 0..rr {
+                out[(i0 + r) * n + j] = res[r];
+            }
+        }
+        i0 += rr;
+    }
+}
+
+/// No negative or non-finite value (`-0` allowed): the condition of [`sgemm_sparse`].
+fn all_non_negative(a: &[f32]) -> bool {
+    a.chunks(1024).all(|c| {
+        c.iter().fold(true, |ok, &x| {
+            let b = x.to_bits();
+            ok & (b < 0x7f80_0000 || b == 0x8000_0000)
+        })
+    })
 }
 
 /// MatMul + bias Add fused the way ORT's `Gemm` computes it (bias first, beta = 1).
-pub(crate) fn matmul_bias(a: &Tensor, b: &Tensor, bias: &Tensor, ctx: &mut Ctx) -> Result<Tensor> {
-    gemm_like(a, b, Some(bias), 1.0, false, false, true, ctx)
+pub(crate) fn matmul_bias(
+    a: &Tensor,
+    b: &Tensor,
+    bias: &Tensor,
+    pre: Option<&FloatB>,
+    ctx: &mut Ctx,
+) -> Result<Tensor> {
+    gemm_like(a, b, Some(bias), 1.0, false, false, true, pre, ctx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -516,6 +741,7 @@ fn gemm_like(
     trans_a: bool,
     trans_b: bool,
     packed_b: bool,
+    pre: Option<&FloatB>,
     ctx: &mut Ctx,
 ) -> Result<Tensor> {
     let (Data::F32(av), Data::F32(bv)) = (&a.data, &b.data) else {
@@ -560,7 +786,12 @@ fn gemm_like(
     };
     let nb = numel(&batch)?;
     let total = numel(&shape)?;
-    let mut out = ctx.pool.f32(total);
+    // every element is written when K > 0 (the first K block stores)
+    let mut out = if k > 0 {
+        ctx.pool.f32_dirty(total)
+    } else {
+        ctx.pool.f32(total)
+    };
     let bk = sgemm_block_k(m, n, k, packed_b, trans_a, alpha);
     let a_mat = ar * ac;
     let b_mat = br * bc;
@@ -570,7 +801,26 @@ fn gemm_like(
     let b_shared = bbatch.iter().product::<usize>() == 1;
     let mut tb = Vec::new();
     let mut bp = Vec::new();
-    if b_shared {
+    let pre = pre.filter(|p| p.k == k && p.n == n && b_shared && b.shape.len() == 2);
+    if let Some(p) = pre {
+        if let Some(sp) = &p.sparse {
+            if alpha == 1.0
+                && !trans_a
+                && a.shape.len() >= 2
+                && bk == PACKED_BK
+                && all_non_negative(av)
+            {
+                sgemm_sparse(av, sp, n, k, nb * m, bias_v, &mut out);
+                return Ok(Tensor {
+                    shape,
+                    data: Data::F32(out),
+                });
+            }
+        }
+    }
+    if pre.is_some() {
+        // packed at load
+    } else if b_shared {
         let bm: &[f32] = if trans_b {
             transpose2(&bv[..b_mat], br, bc, &mut tb);
             &tb
@@ -580,11 +830,15 @@ fn gemm_like(
         pack_b(bm, k, n, &mut bp);
     }
     // B shared by every batch and A not transposed: the batch folds into M (what ORT does).
+    let bp: &[f32] = match pre {
+        Some(p) => &p.packed,
+        None => &bp,
+    };
     if b_shared && !trans_a && a.shape.len() >= 2 {
         sgemm_packed_mt(
             av,
             k,
-            &bp,
+            bp,
             &mut out,
             nb * m,
             n,
@@ -592,7 +846,7 @@ fn gemm_like(
             bk,
             alpha,
             bias_v,
-            ctx.threads,
+            ctx.workers,
             simd,
         );
         return Ok(Tensor {
@@ -627,7 +881,7 @@ fn gemm_like(
             let (ao, bo) = offs[bi];
             let am = &av[ao * a_mat..(ao + 1) * a_mat];
             let bpp: &[f32] = if b_shared {
-                &bp
+                bp
             } else {
                 let bm = &bv[bo * b_mat..(bo + 1) * b_mat];
                 let bm: &[f32] = if trans_b {
@@ -666,13 +920,10 @@ fn gemm_like(
         run(0..nb, &mut out);
     } else {
         let per = nb.div_ceil(t);
-        std::thread::scope(|s| {
-            for (ci, chunk) in out.chunks_mut(per * m * n).enumerate() {
-                let start = ci * per;
-                let cnt = chunk.len() / (m * n);
-                let run = &run;
-                s.spawn(move || run(start..start + cnt, chunk));
-            }
+        ctx.workers.for_chunks(&mut out, per * m * n, &|ci, chunk| {
+            let start = ci * per;
+            let cnt = chunk.len() / (m * n);
+            run(start..start + cnt, chunk)
         });
     }
     Ok(Tensor {
@@ -767,33 +1018,16 @@ fn int_gemm_packed(
     }
     let za = za[0];
     let kp = ib.pb.kp;
+    let lay = ib.pb.layout;
     let mut packed = vec![0i8; igemm::a_len(m, kp)];
     // a - za = a' + off, with a' the int8 operand below
     let off = match &a.data {
         Data::U8(v) => {
-            let full = k / 4;
-            for r in 0..m {
-                let base = (r / igemm::P) * igemm::P * kp + (r % igemm::P) * 4;
-                let src = &v[r * k..(r + 1) * k];
-                for k4 in 0..full {
-                    let o = base + k4 * igemm::P * 4;
-                    let x = u32::from_ne_bytes([
-                        src[4 * k4],
-                        src[4 * k4 + 1],
-                        src[4 * k4 + 2],
-                        src[4 * k4 + 3],
-                    ]) ^ 0x8080_8080;
-                    let d: &mut [i8; 4] = (&mut packed[o..o + 4]).try_into().expect("4 bytes");
-                    *d = x.to_ne_bytes().map(|b| b as i8);
-                }
-                for kk in full * 4..k {
-                    packed[base + full * igemm::P * 4 + kk % 4] = (src[kk] ^ 0x80) as i8;
-                }
-            }
+            igemm::pack_u8(v, k, m, k, lay, kp, &mut packed);
             128 - za
         }
         Data::I8(v) => {
-            igemm::pack_a(v, k, m, k, kp, &mut packed);
+            igemm::pack_a(v, k, m, k, lay, kp, &mut packed);
             -za
         }
         _ => {
@@ -816,12 +1050,9 @@ fn int_gemm_packed(
         let panels = m.div_ceil(igemm::P).div_ceil(t);
         let rows = panels * igemm::P;
         let packed = &packed;
-        std::thread::scope(|s| {
-            for (ci, chunk) in out.chunks_mut(rows * n).enumerate() {
-                let r = chunk.len() / n;
-                let pa = &packed[ci * rows * kp..];
-                s.spawn(move || igemm::gemm(pa, r, &ib.pb, chunk, n));
-            }
+        ctx.workers.for_chunks(&mut out, rows * n, &|ci, chunk| {
+            let r = chunk.len() / n;
+            igemm::gemm(&packed[ci * rows * kp..], r, &ib.pb, chunk, n)
         });
     }
     if off != 0 && n > 0 {
@@ -1064,6 +1295,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sparse_b_matches_dense_kernel() {
+        let (m, k, n) = (37usize, 544usize, 128usize);
+        let mut s = 7u64;
+        let mut rnd = || {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (s >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let mut b = vec![0.0f32; k * n];
+        for j in 0..n {
+            // a triangular band per column, like a mel filter bank
+            let c = j * k / n;
+            for x in c.saturating_sub(9)..(c + 9).min(k) {
+                b[x * n + j] = rnd() * 0.01;
+            }
+        }
+        let mut a: Vec<f32> = (0..m * k).map(|_| rnd() * 1e3).collect();
+        a[5] = -0.0;
+        a[17] = 0.0;
+        a[100] = 1e-42;
+        let bt = Tensor {
+            shape: vec![k, n],
+            data: Data::F32(b.clone()),
+        };
+        let fb = FloatB::prepare(&bt, false).unwrap();
+        let sp = fb.sparse.as_ref().expect("sparse");
+        for bias in [
+            None,
+            Some((0..n).map(|j| j as f32 * 0.1 - 3.0).collect::<Vec<f32>>()),
+        ] {
+            let mut want = vec![0.0f32; m * n];
+            sgemm_mt(
+                &a,
+                k,
+                &b,
+                &mut want,
+                m,
+                n,
+                k,
+                PACKED_BK,
+                1.0,
+                bias.as_deref(),
+                1,
+            );
+            let mut got = vec![0.0f32; m * n];
+            sgemm_sparse(&a, sp, n, k, m, bias.as_deref(), &mut got);
+            assert_eq!(
+                want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                got.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn epilogue_simd_twins_match_plain() {
         let acc: Vec<i32> = (0..37)
             .map(|i| (i * 2_654_435_761u32 as i64 % 100_000_007) as i32 - 50_000_000)
@@ -1145,6 +1431,8 @@ mod tests {
             (4, 16, 64, 256, 0.125),
             (1, 27, 960, 256, 1.0),
             (9, 5, 300, 128, 0.5),
+            (2, 30, 700, 256, 0.5),
+            (10, 64, 40, 256, 1.0),
             (3, 3, 0, 256, 1.0),
         ] {
             let a = rnd(m * k, 1);

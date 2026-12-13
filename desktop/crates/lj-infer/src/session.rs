@@ -11,6 +11,7 @@ use crate::model::{Dim, Model};
 use crate::ops::pool::Pool;
 use crate::ops::{shape, Ctx, Op};
 use crate::tensor::{numel, Tensor, TensorView};
+use crate::workers::Workers;
 
 /// Session settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,8 @@ pub struct Session<'m> {
     pool: Pool,
     slots: Vec<Slot>,
     cache: Vec<ShapeCacheEntry>,
+    /// Started on the first parallel operator, parked between runs, joined on drop.
+    workers: Workers,
 }
 
 impl<'m> Session<'m> {
@@ -73,6 +76,7 @@ impl<'m> Session<'m> {
             pool: Pool::default(),
             slots: Vec::new(),
             cache: Vec::new(),
+            workers: Workers::new(opts.threads),
         }
     }
 
@@ -158,6 +162,23 @@ impl<'m> Session<'m> {
                             )));
                         }
                     }
+                }
+            }
+        }
+        for &(v, dim, limit) in &m.limits {
+            let Some(pos) = m.inputs.iter().position(|(id, _)| *id == v) else {
+                continue;
+            };
+            if order[pos] == usize::MAX {
+                continue;
+            }
+            let (name, view) = &inputs[order[pos]];
+            if let Some(&s) = view.shape.get(dim) {
+                if s > limit {
+                    return Err(Error::Input(format!(
+                        "input {name:?}: dimension {dim} is {s}, longer than the model's {limit} \
+                         positions"
+                    )));
                 }
             }
         }
@@ -266,6 +287,7 @@ impl<'m> Session<'m> {
                     let mut ctx = Ctx {
                         pool: &mut self.pool,
                         threads,
+                        workers: &mut self.workers,
                     };
                     node.op
                         .exec(&args, node.outputs.len(), &mut ctx)

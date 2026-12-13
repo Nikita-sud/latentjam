@@ -385,7 +385,7 @@ pub(crate) fn qlinear_conv(
     let oh = (h + pt + pb - ekh) / sh + 1;
     let ow = (w + pl + pr - ekw) / sw + 1;
     let m = p.m;
-    let mut out = ctx.pool.u8(n * oh * ow * m);
+    let mut out = ctx.pool.u8_dirty(n * oh * ow * m);
     let taps = p.kh * p.kw;
     // Input position of a tap, or None in the padding.
     let at = |oy: usize, ox: usize, ky: usize, kx: usize| -> Option<(usize, usize)> {
@@ -400,12 +400,18 @@ pub(crate) fn qlinear_conv(
     match &p.layout {
         Layout::Gemm { w: wr, sums } => {
             let kp = wr.kp;
+            let lay = wr.layout;
             let k = taps * c;
             let pix = oh * ow;
             const CHUNK: usize = 64;
-            let mut rows = vec![0i8; igemm::a_len(CHUNK, kp)];
-            let mut acc = vec![0i32; CHUNK * m];
-            let pad = xzp as u8 ^ 0x80;
+            // 1x1, stride 1, no padding: the image rows are the matrix rows
+            let direct = p.kh == 1
+                && p.kw == 1
+                && oh == h
+                && ow == w
+                && pix > 0
+                && at(0, 0, 0, 0) == Some((0, 0))
+                && at(oh - 1, ow - 1, 0, 0) == Some((h - 1, w - 1));
             let off = 128 - xzp;
             let need_rowsum = p.wzp.iter().any(|&z| z != 0);
             // exact per-column constant: (128 - x_zp) * sum(w) + bias
@@ -414,7 +420,6 @@ pub(crate) fn qlinear_conv(
                 .zip(&p.bias)
                 .map(|(&s, &b)| off.wrapping_mul(s).wrapping_add(b))
                 .collect();
-            let c4 = c % 4 == 0;
             let zero_bias = vec![0.0f32; m];
             let rq = super::requant::Requant {
                 add: &add,
@@ -424,78 +429,104 @@ pub(crate) fn qlinear_conv(
                 inverse: 1.0,
                 zp: yzp,
             };
-            for b in 0..n {
-                let img = &xv[b * h * w * c..(b + 1) * h * w * c];
-                for p0 in (0..pix).step_by(CHUNK) {
-                    let cnt = CHUNK.min(pix - p0);
+            // Output rows [g0, g0 + outs.len() / m) over all images, in pieces of at most CHUNK
+            // pixels inside one image. Every row is computed on its own, so how the rows are cut
+            // between threads never changes a value.
+            let work = |g0: usize, outs: &mut [u8]| {
+                let mut rows = vec![0i8; igemm::a_len(CHUNK, kp)];
+                let mut acc = vec![0i32; CHUNK * m];
+                let mut col = vec![0u8; if direct { 0 } else { CHUNK * k }];
+                let mut adj = vec![0i32; m];
+                let g1 = g0 + outs.len() / m;
+                let mut gi = g0;
+                while gi < g1 {
+                    let (b, p0) = (gi / pix, gi % pix);
+                    let cnt = CHUNK.min(pix - p0).min(g1 - gi);
+                    let img = &xv[b * h * w * c..(b + 1) * h * w * c];
                     let mut rowsum = [0i32; CHUNK];
-                    for (r, row_sum) in rowsum.iter_mut().enumerate().take(cnt) {
-                        let (oy, ox) = ((p0 + r) / ow, (p0 + r) % ow);
-                        let base = (r / igemm::P) * igemm::P * kp + (r % igemm::P) * 4;
-                        let mut s = 0i32;
-                        for ky in 0..p.kh {
-                            for kx in 0..p.kw {
-                                let kk0 = (ky * p.kw + kx) * c;
-                                let src = at(oy, ox, ky, kx)
-                                    .map(|(iy, ix)| &img[(iy * w + ix) * c..(iy * w + ix + 1) * c]);
-                                if need_rowsum {
-                                    s += match src {
-                                        Some(v) => v.iter().map(|&x| i32::from(x)).sum::<i32>(),
-                                        None => xzp * c as i32,
-                                    };
+                    let (src, lda): (&[u8], usize) = if direct {
+                        (&img[p0 * c..], c)
+                    } else {
+                        // im2col: each row is the taps' channel vectors, padding as x_zp
+                        for r in 0..cnt {
+                            let (oy, ox) = ((p0 + r) / ow, (p0 + r) % ow);
+                            let row = &mut col[r * k..(r + 1) * k];
+                            let ixs = (ox * sw) as isize - pl as isize;
+                            let row_inside = dw == 1 && ixs >= 0 && ixs as usize + p.kw <= w;
+                            let len = p.kw * c;
+                            for ky in 0..p.kh {
+                                let kr = ky * len;
+                                let iy = (oy * sh + ky * dh) as isize - pt as isize;
+                                if iy < 0 || iy as usize >= h {
+                                    row[kr..kr + len].fill(xzp as u8);
+                                    continue;
                                 }
-                                if c4 {
-                                    for q in 0..c / 4 {
-                                        let v = match src {
-                                            Some(v) => {
-                                                u32::from_ne_bytes([
-                                                    v[4 * q],
-                                                    v[4 * q + 1],
-                                                    v[4 * q + 2],
-                                                    v[4 * q + 3],
-                                                ]) ^ 0x8080_8080
-                                            }
-                                            None => u32::from_ne_bytes([pad; 4]),
-                                        };
-                                        let o = base + (kk0 / 4 + q) * igemm::P * 4;
-                                        let d: &mut [i8; 4] =
-                                            (&mut rows[o..o + 4]).try_into().expect("4 bytes");
-                                        *d = v.to_ne_bytes().map(|x| x as i8);
-                                    }
-                                } else {
-                                    for ci in 0..c {
-                                        let kk = kk0 + ci;
-                                        let v = src.map_or(pad, |v| v[ci] ^ 0x80);
-                                        rows[base + (kk / 4) * igemm::P * 4 + kk % 4] = v as i8;
+                                if row_inside {
+                                    // the whole kernel row inside the image and contiguous
+                                    let s0 = (iy as usize * w + ixs as usize) * c;
+                                    let (d, sr) = (&mut row[kr..kr + len], &img[s0..s0 + len]);
+                                    d.copy_from_slice(sr);
+                                    continue;
+                                }
+                                for kx in 0..p.kw {
+                                    let kk0 = kr + kx * c;
+                                    let dst = &mut row[kk0..kk0 + c];
+                                    match at(oy, ox, ky, kx) {
+                                        Some((iy, ix)) => dst.copy_from_slice(
+                                            &img[(iy * w + ix) * c..(iy * w + ix + 1) * c],
+                                        ),
+                                        None => dst.fill(xzp as u8),
                                     }
                                 }
                             }
                         }
-                        *row_sum = s - xzp * k as i32;
+                        (&col[..], k)
+                    };
+                    if need_rowsum {
+                        for (r, row_sum) in rowsum.iter_mut().enumerate().take(cnt) {
+                            let s: i32 = src[r * lda..r * lda + k]
+                                .iter()
+                                .map(|&x| i32::from(x))
+                                .sum();
+                            *row_sum = s - xzp * k as i32;
+                        }
                     }
+                    igemm::pack_u8(src, lda, cnt, k, lay, kp, &mut rows);
                     // rows past `cnt` in the last panel hold stale values; their results are not read
                     igemm::gemm(&rows, cnt, wr, &mut acc, m);
                     for r in 0..cnt {
-                        let o = (b * pix + p0 + r) * m;
-                        let dst = &mut out[o..o + m];
+                        let o = (gi - g0 + r) * m;
+                        let dst = &mut outs[o..o + m];
                         let ar = &acc[r * m..(r + 1) * m];
                         if need_rowsum {
+                            // (acc - wzp * rowsum) + add: wrapping sums, same value in any order
                             for j in 0..m {
-                                let a = ar[j]
-                                    .wrapping_add(add[j])
-                                    .wrapping_sub(p.wzp[j].wrapping_mul(rowsum[r]));
-                                dst[j] = requant(a, scales[j], yzp);
+                                adj[j] = ar[j].wrapping_sub(p.wzp[j].wrapping_mul(rowsum[r]));
                             }
+                            super::requant::row(&adj, &rq, dst);
                         } else {
                             super::requant::row(ar, &rq, dst);
                         }
                     }
+                    gi += cnt;
                 }
+            };
+            let total = n * pix;
+            let t = super::threads_for(
+                ctx.threads,
+                total.div_ceil(CHUNK),
+                total * m * k,
+                super::INT_WORK_PER_THREAD,
+            );
+            if t <= 1 || m == 0 {
+                work(0, &mut out);
+            } else {
+                let per = total.div_ceil(t).div_ceil(CHUNK) * CHUNK;
+                ctx.workers
+                    .for_chunks(&mut out, per * m, &|ci, ch| work(ci * per, ch));
             }
         }
         Layout::Depthwise { w: wd } => {
-            let mut accv = vec![0i32; m];
-            let mut tl: Vec<(usize, usize)> = Vec::with_capacity(taps);
             let zeros = vec![0i32; m];
             let zero_bias = vec![0.0f32; m];
             let rq = super::requant::Requant {
@@ -506,23 +537,41 @@ pub(crate) fn qlinear_conv(
                 inverse: 1.0,
                 zp: yzp,
             };
-            for b in 0..n {
-                let img = &xv[b * h * w * c..(b + 1) * h * w * c];
-                for oy in 0..oh {
-                    for ox in 0..ow {
-                        tl.clear();
-                        for ky in 0..p.kh {
-                            for kx in 0..p.kw {
-                                if let Some((iy, ix)) = at(oy, ox, ky, kx) {
-                                    tl.push(((iy * w + ix) * c, ky * p.kw + kx));
-                                }
+            let pix = oh * ow;
+            // Output pixels [g0, ...) over all images; each pixel on its own.
+            let work = |g0: usize, outs: &mut [u8]| {
+                let mut accv = vec![0i32; m];
+                let mut tl: Vec<(usize, usize)> = Vec::with_capacity(taps);
+                for (r, dst) in outs.chunks_mut(m).enumerate() {
+                    let g = g0 + r;
+                    let (b, oy, ox) = (g / pix, g % pix / ow, g % ow);
+                    let img = &xv[b * h * w * c..(b + 1) * h * w * c];
+                    tl.clear();
+                    for ky in 0..p.kh {
+                        for kx in 0..p.kw {
+                            if let Some((iy, ix)) = at(oy, ox, ky, kx) {
+                                tl.push(((iy * w + ix) * c, ky * p.kw + kx));
                             }
                         }
-                        dw_pixel(&mut accv, img, &tl, wd, &p.bias, xzp);
-                        let o = ((b * oh + oy) * ow + ox) * m;
-                        super::requant::row(&accv, &rq, &mut out[o..o + m]);
                     }
+                    dw_pixel(&mut accv, img, &tl, wd, &p.bias, xzp);
+                    super::requant::row(&accv, &rq, dst);
                 }
+            };
+            let total = n * pix;
+            const DW_CHUNK: usize = 16;
+            let t = super::threads_for(
+                ctx.threads,
+                total.div_ceil(DW_CHUNK),
+                total * m * taps,
+                super::FLOAT_WORK_PER_THREAD,
+            );
+            if t <= 1 || m == 0 {
+                work(0, &mut out);
+            } else {
+                let per = total.div_ceil(t);
+                ctx.workers
+                    .for_chunks(&mut out, per * m, &|ci, ch| work(ci * per, ch));
             }
         }
         Layout::General { w: wg } => {
@@ -564,7 +613,7 @@ pub(crate) fn qlinear_conv(
             data: Data::U8(out),
         })
     } else {
-        let mut t = ctx.pool.u8(out.len());
+        let mut t = ctx.pool.u8_dirty(out.len());
         for b in 0..n {
             for i in 0..oh * ow {
                 for j in 0..m {

@@ -24,6 +24,7 @@ pub mod ops;
 mod proto;
 mod session;
 mod tensor;
+mod workers;
 
 pub use error::{Error, Result};
 pub use model::{Dim, Model, ValueInfo};

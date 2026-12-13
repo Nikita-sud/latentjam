@@ -52,6 +52,9 @@ pub struct Model {
     pub(crate) last_use: Vec<usize>,
     /// Number of graph nodes before folding and fusion, for reports.
     pub(crate) original_nodes: usize,
+    /// Input dimensions the graph cannot go beyond: (input value, dimension, largest size). Found
+    /// where a dimension of an input slices a constant table (e.g. the text model's position ids).
+    pub(crate) limits: Vec<(usize, usize, usize)>,
 }
 
 fn info(v: &crate::proto::ValueInfoProto) -> ValueInfo {
@@ -233,9 +236,12 @@ impl Model {
             outputs,
             last_use: Vec::new(),
             original_nodes,
+            limits: Vec::new(),
         };
         m.fold_constants()?;
+        m.find_limits();
         m.fuse();
+        m.fuse_regions();
         m.remove_dead();
         m.prepare()?;
         m.plan();
@@ -263,6 +269,7 @@ impl Model {
                 let mut ctx = Ctx {
                     pool: &mut pool,
                     threads: 1,
+                    workers: &mut crate::workers::Workers::new(1),
                 };
                 let res = node.op.exec(&args, node.outputs.len(), &mut ctx);
                 match res {
@@ -291,6 +298,93 @@ impl Model {
     }
 
     /// How many node inputs read each value; graph outputs count as one more reader each.
+    /// Finds `Slice(constant, start, f(input shape))` whose result indexes a `Gather`: the sliced
+    /// constant is as long as that input dimension may get (e.g. 64 position ids).
+    fn find_limits(&mut self) {
+        let producer = |v: usize| self.nodes.iter().find(|n| n.outputs.contains(&Some(v)));
+        let int_const = |v: Option<usize>| -> Option<Vec<i64>> {
+            v.and_then(|v| self.consts[v].as_ref())
+                .and_then(|t| t.to_i64_vec().ok())
+        };
+        // the (input, dimension) a scalar shape value comes from
+        let trace = |mut v: usize| -> Option<(usize, usize)> {
+            for _ in 0..8 {
+                let n = producer(v)?;
+                match &n.op {
+                    Op::Unsqueeze { .. } | Op::Cast { .. } | Op::Identity => v = n.inputs[0]?,
+                    Op::Gather { .. } => {
+                        let idx = int_const(n.inputs.get(1).copied().flatten())?;
+                        let s = producer(n.inputs[0]?)?;
+                        let Op::Shape { start, .. } = s.op else {
+                            return None;
+                        };
+                        let x = s.inputs[0]?;
+                        let (_, info) = self.inputs.iter().find(|(id, _)| *id == x)?;
+                        let rank = info.shape.as_ref()?.len() as i64;
+                        let start = if start < 0 { start + rank } else { start };
+                        let d = start + *idx.first()?;
+                        let d = if d < 0 { d + rank } else { d };
+                        return (idx.len() == 1 && (0..rank).contains(&d))
+                            .then_some((x, d as usize));
+                    }
+                    _ => return None,
+                }
+            }
+            None
+        };
+        let mut found = Vec::new();
+        for n in &self.nodes {
+            if !matches!(n.op, Op::Slice) {
+                continue;
+            }
+            let Some(data) = n.inputs.first().copied().flatten() else {
+                continue;
+            };
+            let Some(table) = self.consts[data].as_ref() else {
+                continue;
+            };
+            let (Some(starts), Some(ends)) = (
+                int_const(n.inputs.get(1).copied().flatten()),
+                n.inputs.get(2).copied().flatten(),
+            ) else {
+                continue;
+            };
+            let axes = match n.inputs.get(3).copied().flatten() {
+                Some(a) => match int_const(Some(a)) {
+                    Some(a) => a,
+                    None => continue,
+                },
+                None => vec![0],
+            };
+            let steps_ok = match n.inputs.get(4).copied().flatten() {
+                Some(st) => int_const(Some(st)).is_some_and(|v| v.iter().all(|&x| x == 1)),
+                None => true,
+            };
+            if !steps_ok || starts.len() != 1 || axes.len() != 1 {
+                continue;
+            }
+            let rank = table.shape.len() as i64;
+            let ax = if axes[0] < 0 { axes[0] + rank } else { axes[0] };
+            if !(0..rank).contains(&ax) || starts[0] < 0 {
+                continue;
+            }
+            let len = table.shape[ax as usize] as i64 - starts[0];
+            let Some(out) = n.outputs.first().copied().flatten() else {
+                continue;
+            };
+            let feeds_gather = self.nodes.iter().any(|g| {
+                matches!(g.op, Op::Gather { .. }) && g.inputs.get(1).copied().flatten() == Some(out)
+            });
+            if len <= 0 || !feeds_gather {
+                continue;
+            }
+            if let Some((x, d)) = trace(ends) {
+                found.push((x, d, len as usize));
+            }
+        }
+        self.limits = found;
+    }
+
     fn readers(&self) -> Vec<usize> {
         let mut r = vec![0usize; self.names.len()];
         for n in &self.nodes {
@@ -525,7 +619,7 @@ impl Model {
                     let outs = self.nodes[ai].outputs.clone();
                     let name = self.nodes[i].name.clone();
                     self.nodes[i] = Node {
-                        op: Op::MatMulBias,
+                        op: Op::MatMulBias { prepared: None },
                         name,
                         inputs: ins,
                         outputs: outs,
@@ -534,6 +628,233 @@ impl Model {
                     alive[ai] = false;
                 }
                 _ => {}
+            }
+        }
+        let nodes = std::mem::take(&mut self.nodes);
+        self.nodes = nodes
+            .into_iter()
+            .zip(alive)
+            .filter(|(_, a)| *a)
+            .map(|(n, _)| n)
+            .collect();
+    }
+
+    /// A `Split` followed by float element-wise operators on its parts (and constants), ending in
+    /// one value or one `Concat`: one fused pass with the same arithmetic (see `ops::region`).
+    fn fuse_regions(&mut self) {
+        use crate::ops::region::{Region, Src, SubNode};
+        let readers = self.readers();
+        let mut alive = vec![true; self.nodes.len()];
+        for i in 0..self.nodes.len() {
+            if !alive[i] {
+                continue;
+            }
+            let Op::Split { axis, .. } = self.nodes[i].op else {
+                continue;
+            };
+            let Some(x) = self.nodes[i].inputs.first().copied().flatten() else {
+                continue;
+            };
+            let sizes = self.nodes[i].inputs.get(1).copied().flatten();
+            let Some(parts) = self.nodes[i]
+                .outputs
+                .iter()
+                .copied()
+                .collect::<Option<Vec<usize>>>()
+            else {
+                continue;
+            };
+            if parts.is_empty() {
+                continue;
+            }
+            let f32_const = |v: usize| {
+                self.consts[v]
+                    .as_ref()
+                    .is_some_and(|t| t.dtype() == DType::F32)
+            };
+            // grow over the following nodes (they are in topological order)
+            let mut region_vals: Vec<usize> = parts.clone();
+            let mut members: Vec<usize> = Vec::new();
+            for j in i + 1..self.nodes.len() {
+                if !alive[j] {
+                    continue;
+                }
+                let n = &self.nodes[j];
+                if !matches!(
+                    n.op,
+                    Op::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
+                ) || n.inputs.len() != 2
+                    || n.outputs.len() != 1
+                {
+                    continue;
+                }
+                let (Some(a), Some(b), Some(o)) = (n.inputs[0], n.inputs[1], n.outputs[0]) else {
+                    continue;
+                };
+                let inside = |v: usize| region_vals.contains(&v);
+                let ok = |v: usize| inside(v) || f32_const(v);
+                if ok(a) && ok(b) && (inside(a) || inside(b)) {
+                    members.push(j);
+                    region_vals.push(o);
+                }
+            }
+            if members.is_empty() {
+                continue;
+            }
+            let mut inner_reads: HashMap<usize, usize> = HashMap::new();
+            for &j in &members {
+                for v in self.nodes[j].inputs.iter().flatten() {
+                    if region_vals.contains(v) {
+                        *inner_reads.entry(*v).or_default() += 1;
+                    }
+                }
+            }
+            let reads_in = |v: usize| inner_reads.get(&v).copied().unwrap_or(0);
+            if parts.iter().any(|&p| readers[p] != reads_in(p)) {
+                continue;
+            }
+            let member_outs: Vec<usize> = members
+                .iter()
+                .filter_map(|&j| self.nodes[j].outputs[0])
+                .collect();
+            let leaving: Vec<usize> = member_outs
+                .iter()
+                .copied()
+                .filter(|&v| readers[v] > reads_in(v))
+                .collect();
+            let (results, concat) = match leaving.len() {
+                0 => continue,
+                1 => (leaving, None),
+                _ => {
+                    // all leaving values read once more, by one Concat that reads nothing else
+                    let Some(c) = (i + 1..self.nodes.len()).find(|&c| {
+                        alive[c]
+                            && matches!(self.nodes[c].op, Op::Concat { .. })
+                            && self.nodes[c].inputs.contains(&Some(leaving[0]))
+                    }) else {
+                        continue;
+                    };
+                    let cins: Option<Vec<usize>> = self.nodes[c].inputs.iter().copied().collect();
+                    let Some(cins) = cins else { continue };
+                    let mut sorted = cins.clone();
+                    sorted.sort_unstable();
+                    sorted.dedup();
+                    let mut want = leaving.clone();
+                    want.sort_unstable();
+                    if sorted != want
+                        || cins.len() != want.len()
+                        || cins.iter().any(|&v| readers[v] != reads_in(v) + 1)
+                    {
+                        continue;
+                    }
+                    (cins, Some(c))
+                }
+            };
+            // the fused node's inputs: x, the split sizes, then the constants used
+            let mut consts: Vec<usize> = Vec::new();
+            for &j in &members {
+                for v in self.nodes[j].inputs.iter().flatten() {
+                    if !region_vals.contains(v) && !consts.contains(v) {
+                        consts.push(*v);
+                    }
+                }
+            }
+            let n_in = 2 + consts.len();
+            let src = |v: usize| -> Src {
+                if let Some(p) = parts.iter().position(|&q| q == v) {
+                    Src::Part(p)
+                } else if let Some(s) = member_outs.iter().position(|&q| q == v) {
+                    Src::Step(s)
+                } else {
+                    Src::Input(2 + consts.iter().position(|&q| q == v).unwrap_or(0))
+                }
+            };
+            let steps: Vec<(BinOp, Src, Src)> = members
+                .iter()
+                .map(|&j| {
+                    let n = &self.nodes[j];
+                    let op = match n.op {
+                        Op::Binary(b) => b,
+                        _ => BinOp::Add,
+                    };
+                    (
+                        op,
+                        src(n.inputs[0].unwrap_or(0)),
+                        src(n.inputs[1].unwrap_or(0)),
+                    )
+                })
+                .collect();
+            let res_steps: Vec<usize> = results
+                .iter()
+                .filter_map(|v| member_outs.iter().position(|q| q == v))
+                .collect();
+            // the original nodes for the fallback, on local value ids
+            let local = |v: usize| -> usize {
+                if v == x {
+                    0
+                } else if Some(v) == sizes {
+                    1
+                } else if let Some(c) = consts.iter().position(|&q| q == v) {
+                    2 + c
+                } else if let Some(p) = parts.iter().position(|&q| q == v) {
+                    n_in + p
+                } else if let Some(s) = member_outs.iter().position(|&q| q == v) {
+                    n_in + parts.len() + s
+                } else {
+                    n_in + parts.len() + member_outs.len()
+                }
+            };
+            let mut sub = vec![SubNode {
+                op: self.nodes[i].op.clone(),
+                ins: vec![Some(0), sizes.map(|_| 1)],
+                outs: parts.iter().map(|&p| Some(local(p))).collect(),
+            }];
+            for &j in &members {
+                let n = &self.nodes[j];
+                sub.push(SubNode {
+                    op: n.op.clone(),
+                    ins: n.inputs.iter().map(|v| v.map(local)).collect(),
+                    outs: n.outputs.iter().map(|v| v.map(local)).collect(),
+                });
+            }
+            let (outputs, concat_axis, out_ids) = match concat {
+                Some(c) => {
+                    let Op::Concat { axis: ca } = self.nodes[c].op else {
+                        continue;
+                    };
+                    let id = n_in + parts.len() + member_outs.len();
+                    sub.push(SubNode {
+                        op: self.nodes[c].op.clone(),
+                        ins: self.nodes[c].inputs.iter().map(|v| v.map(local)).collect(),
+                        outs: vec![Some(id)],
+                    });
+                    (self.nodes[c].outputs.clone(), Some(ca), vec![id])
+                }
+                None => (vec![Some(results[0])], None, vec![local(results[0])]),
+            };
+            let mut inputs = vec![Some(x), sizes];
+            inputs.extend(consts.iter().map(|&c| Some(c)));
+            let name = format!("{}+fused", self.nodes[i].name);
+            self.nodes[i] = Node {
+                op: Op::Region(Box::new(Region {
+                    split_axis: axis,
+                    parts: parts.len(),
+                    steps,
+                    results: res_steps,
+                    concat_axis,
+                    sub,
+                    out_ids,
+                })),
+                name,
+                inputs,
+                outputs,
+                shape_only: false,
+            };
+            for &j in &members {
+                alive[j] = false;
+            }
+            if let Some(c) = concat {
+                alive[c] = false;
             }
         }
         let nodes = std::mem::take(&mut self.nodes);
@@ -627,6 +948,42 @@ impl Model {
     /// The graph's outputs.
     pub fn outputs(&self) -> Vec<ValueInfo> {
         self.outputs.iter().map(|(_, i)| i.clone()).collect()
+    }
+
+    /// Input dimensions the graph cannot exceed, as (input name, dimension, largest size), found
+    /// from the graph (for the text model: `input_ids` dimension 1, 64 positions). A larger input
+    /// is rejected by [`crate::Session::run`] with [`crate::Error::Input`].
+    pub fn input_limits(&self) -> Vec<(String, usize, usize)> {
+        self.limits
+            .iter()
+            .map(|&(v, d, l)| (self.names[v].clone(), d, l))
+            .collect()
+    }
+
+    /// One line per node after folding and fusion: operator, name, inputs (constants with their
+    /// shape), outputs. For debugging and reports.
+    pub fn describe_nodes(&self) -> Vec<String> {
+        let val = |v: &Option<usize>| match v {
+            None => "-".to_string(),
+            Some(i) => match &self.consts[*i] {
+                Some(t) => format!("{}=const{:?}", self.names[*i], t.shape),
+                None => self.names[*i].clone(),
+            },
+        };
+        self.nodes
+            .iter()
+            .map(|n| {
+                let ins: Vec<String> = n.inputs.iter().map(val).collect();
+                let outs: Vec<String> = n.outputs.iter().map(val).collect();
+                format!(
+                    "{} {:?} ({}) -> ({})",
+                    n.op.name(),
+                    n.name,
+                    ins.join(", "),
+                    outs.join(", ")
+                )
+            })
+            .collect()
     }
 
     /// Nodes left to run after folding and fusion, and the graph's node count before.

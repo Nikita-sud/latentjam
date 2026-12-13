@@ -44,6 +44,35 @@ fn take<T: Copy + Default>(list: &mut Vec<Vec<T>>, n: usize) -> Vec<T> {
     }
 }
 
+/// Like [`take`], but the contents are whatever the buffer held: only for outputs the caller
+/// overwrites completely (stale values are still initialised memory, never read).
+fn take_dirty<T: Copy + Default>(list: &mut Vec<Vec<T>>, n: usize) -> Vec<T> {
+    // The smallest capacity that holds `n`; only the part past the buffer's initialised length is
+    // filled (with zeros).
+    let mut best: Option<usize> = None;
+    for (i, v) in list.iter().enumerate() {
+        if v.capacity() >= n && best.is_none_or(|b| list[b].capacity() > v.capacity()) {
+            best = Some(i);
+        }
+    }
+    match best {
+        Some(i) => {
+            let mut v = list.swap_remove(i);
+            if v.len() >= n {
+                v.truncate(n);
+            } else {
+                let zeros = [T::default(); 1024];
+                while v.len() < n {
+                    let c = (n - v.len()).min(zeros.len());
+                    v.extend_from_slice(&zeros[..c]);
+                }
+            }
+            v
+        }
+        None => vec![T::default(); n],
+    }
+}
+
 fn give<T>(list: &mut Vec<Vec<T>>, v: Vec<T>) {
     if v.capacity() == 0 {
         return;
@@ -63,6 +92,25 @@ fn give<T>(list: &mut Vec<Vec<T>>, v: Vec<T>) {
 impl Pool {
     pub(crate) fn f32(&mut self, n: usize) -> Vec<f32> {
         take(&mut self.f32, n)
+    }
+    /// A float buffer of length `n` with unspecified contents; the caller writes every element.
+    pub(crate) fn f32_dirty(&mut self, n: usize) -> Vec<f32> {
+        take_dirty(&mut self.f32, n)
+    }
+    pub(crate) fn u8_dirty(&mut self, n: usize) -> Vec<u8> {
+        take_dirty(&mut self.u8, n)
+    }
+    pub(crate) fn i32_dirty(&mut self, n: usize) -> Vec<i32> {
+        take_dirty(&mut self.i32, n)
+    }
+    pub(crate) fn i64_dirty(&mut self, n: usize) -> Vec<i64> {
+        take_dirty(&mut self.i64, n)
+    }
+    pub(crate) fn i8_dirty(&mut self, n: usize) -> Vec<i8> {
+        take_dirty(&mut self.i8, n)
+    }
+    pub(crate) fn bool_dirty(&mut self, n: usize) -> Vec<bool> {
+        take_dirty(&mut self.bool, n)
     }
     pub(crate) fn i64(&mut self, n: usize) -> Vec<i64> {
         take(&mut self.i64, n)

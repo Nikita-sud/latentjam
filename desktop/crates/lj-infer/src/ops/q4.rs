@@ -361,6 +361,7 @@ fn channels(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]
     let k = u.k;
     let pb = u.packed.as_ref().expect("per-channel weights are packed");
     let kp = pb.kp;
+    let lay = pb.layout;
     let offset = 128 - p.xz;
     let mut rows = vec![0i8; igemm::a_len(CHUNK, kp)];
     let mut acc = vec![0i32; CHUNK * n];
@@ -376,26 +377,7 @@ fn channels(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]
     };
     for m0 in (0..m).step_by(CHUNK) {
         let cnt = CHUNK.min(m - m0);
-        rows.fill(0);
-        for r in 0..cnt {
-            let src = &x[(m0 + r) * k..(m0 + r + 1) * k];
-            let base = (r / igemm::P) * igemm::P * kp + (r % igemm::P) * 4;
-            let full = k / 4;
-            for k4 in 0..full {
-                let o = base + k4 * igemm::P * 4;
-                let v = u32::from_ne_bytes([
-                    src[4 * k4],
-                    src[4 * k4 + 1],
-                    src[4 * k4 + 2],
-                    src[4 * k4 + 3],
-                ]) ^ 0x8080_8080;
-                let d: &mut [i8; 4] = (&mut rows[o..o + 4]).try_into().expect("4 bytes");
-                *d = v.to_ne_bytes().map(|x| x as i8);
-            }
-            for kk in full * 4..k {
-                rows[base + full * igemm::P * 4 + kk % 4] = (src[kk] ^ 0x80) as i8;
-            }
-        }
+        igemm::pack_u8(&x[m0 * k..], k, cnt, k, lay, kp, &mut rows);
         igemm::gemm(&rows, cnt, pb, &mut acc, n);
         for r in 0..cnt {
             super::requant::row(
@@ -487,7 +469,7 @@ pub(crate) fn run(
     if let Some(last) = shape.last_mut() {
         *last = n;
     }
-    let mut y = ctx.pool.u8(m * n);
+    let mut y = ctx.pool.u8_dirty(m * n);
     if m == 0 {
         return Ok(Tensor {
             shape,
@@ -512,14 +494,11 @@ pub(crate) fn run(
         f(&u, xv, m, n, &par, &mut y);
     } else {
         let rows = m.div_ceil(t).div_ceil(CHUNK) * CHUNK;
-        std::thread::scope(|s| {
-            for (ci, chunk) in y.chunks_mut(rows * n).enumerate() {
-                let r0 = ci * rows;
-                let cnt = chunk.len() / n;
-                let xs = &xv[r0 * k..(r0 + cnt) * k];
-                let (u, par) = (&u, &par);
-                s.spawn(move || f(u, xs, cnt, n, par, chunk));
-            }
+        let (u, par) = (&u, &par);
+        ctx.workers.for_chunks(&mut y, rows * n, &|ci, chunk| {
+            let r0 = ci * rows;
+            let cnt = chunk.len() / n;
+            f(u, &xv[r0 * k..(r0 + cnt) * k], cnt, n, par, chunk)
         });
     }
     Ok(Tensor {
@@ -651,6 +630,7 @@ mod tests {
         let mut ctx = Ctx {
             pool: &mut pool,
             threads: 1,
+            workers: &mut crate::workers::Workers::new(1),
         };
         let x = Tensor::new(vec![l.m, l.k], Data::U8(l.x.clone())).unwrap();
         let f = |v: f32| Tensor::from_f32(vec![], vec![v]).unwrap();
@@ -788,6 +768,7 @@ mod tests {
         let mut ctx = Ctx {
             pool: &mut pool,
             threads: 1,
+            workers: &mut crate::workers::Workers::new(1),
         };
         let f = |v: f32| Tensor::from_f32(vec![], vec![v]).unwrap();
         let b = |v: u8| Tensor::new(vec![], Data::U8(vec![v])).unwrap();

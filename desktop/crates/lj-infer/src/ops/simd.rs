@@ -15,6 +15,8 @@ pub struct Features {
     pub neon: bool,
     /// Arm `SDOT`/`UDOT` (FEAT_DotProd).
     pub dotprod: bool,
+    /// Arm `SMMLA` (FEAT_I8MM), used through `asm!` (its intrinsics are not stable yet).
+    pub i8mm: bool,
     /// x86-64 AVX2 together with FMA3.
     pub avx2_fma: bool,
 }
@@ -31,6 +33,7 @@ fn detect() -> Features {
     {
         f.neon = std::arch::is_aarch64_feature_detected!("neon");
         f.dotprod = std::arch::is_aarch64_feature_detected!("dotprod");
+        f.i8mm = f.neon && std::arch::is_aarch64_feature_detected!("i8mm");
     }
     #[cfg(target_arch = "x86_64")]
     {
