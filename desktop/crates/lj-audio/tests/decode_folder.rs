@@ -5,8 +5,9 @@
 // finds. Ignored by default because it needs real files:
 //   LJ_TEST_MUSIC=~/Music cargo test -p lj-audio --test decode_folder -- --ignored --nocapture
 
-use lj_audio::{LoftyTagReader, SymphoniaDecoder};
-use lj_core::{Decoder, TagReader};
+use lj_audio::{AppDecoders, OwnTagReader};
+use lj_core::DecoderFactory;
+use lj_core::TagReader;
 
 #[test]
 #[ignore]
@@ -22,12 +23,12 @@ fn decode_every_file() {
     paths.sort();
     for p in paths {
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        let tags = LoftyTagReader.read(&p);
+        let tags = OwnTagReader.read(&p);
         let tag_line = match &tags {
             Ok(t) => format!("{:?} / {:?} / {} ms", t.title, t.artists, t.duration_ms),
             Err(e) => format!("tags failed: {e}"),
         };
-        match SymphoniaDecoder::open(&p) {
+        match AppDecoders.open(&p) {
             Ok(mut d) => {
                 let fmt = d.format();
                 let mut buf = Vec::new();

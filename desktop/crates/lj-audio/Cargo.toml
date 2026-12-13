@@ -14,8 +14,9 @@ lj-core.workspace = true
 # MPL-2.0. Only the codecs and containers we play. Its SIMD features are left off until a
 # measurement shows they matter for playback.
 symphonia = { version = "0.6.1", default-features = false, features = [
-    "mp3", "flac", "vorbis", "ogg", "aac", "isomp4", "alac", "wav", "pcm",
+    "mp3", "vorbis", "ogg", "aac", "isomp4", "alac",
 ] }
-lofty = { version = "0.26", default-features = false }
+lj-tags.workspace = true
+lj-codecs.workspace = true
 cpal = "0.18"
 rubato = { version = "5.1", default-features = false, features = ["fft_resampler"] }

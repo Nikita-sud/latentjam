@@ -14,13 +14,10 @@ fn main() -> std::process::ExitCode {
         dirs.data.display(),
         dirs.cache.display()
     );
-    let player = Player::new(
-        Box::new(lj_audio::SymphoniaFactory),
-        lj_audio::default_output(),
-    );
+    let player = Player::new(Box::new(lj_audio::AppDecoders), lj_audio::default_output());
     let deps = lj_ui::Deps {
         dirs,
-        tag_reader: Arc::new(lj_audio::LoftyTagReader),
+        tag_reader: Arc::new(lj_audio::OwnTagReader),
         player: Arc::new(player),
     };
     match lj_ui::run(deps) {

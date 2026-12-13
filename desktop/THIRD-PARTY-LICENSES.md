@@ -33,7 +33,6 @@ libEGL/libGL. None of them is shipped with the app.
 | block2 | 0.5.1 | MIT | macOS |  |
 | block2 | 0.6.2 | MIT | macOS |  |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Linux, Windows, macOS |  |
-| byteorder | 1.5.1 | Unlicense OR MIT | Linux, Windows, macOS |  |
 | bytes | 1.12.2 | MIT | Linux, Windows, macOS |  |
 | calloop | 0.13.0 | MIT | Linux |  |
 | calloop | 0.14.5 | MIT | Linux |  |
@@ -59,7 +58,6 @@ libEGL/libGL. None of them is shipped with the app.
 | ctor | 0.10.1 | Apache-2.0 OR MIT | Linux |  |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | Linux, Windows, macOS |  |
 | dasp_sample | 0.11.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
-| data-encoding | 2.11.1 | MIT | Linux, Windows, macOS |  |
 | dispatch | 0.2.0 | MIT | macOS |  |
 | dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | macOS |  |
 | dlib | 0.5.3 | MIT | Linux |  |
@@ -71,7 +69,6 @@ libEGL/libGL. None of them is shipped with the app.
 | error-code | 3.4.0 | BSL-1.0 | Windows |  |
 | etagere | 0.2.15 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | euclid | 0.22.14 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
-| extended | 0.1.0 | MIT | Linux, Windows, macOS |  |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Linux |  |
 | foldhash | 0.1.5 | Zlib | Linux, Windows, macOS |  |
 | foldhash | 0.2.0 | Zlib | Linux, Windows, macOS |  |
@@ -131,7 +128,6 @@ libEGL/libGL. None of them is shipped with the app.
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux |  |
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux |  |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
-| lofty | 0.26.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | log | 0.4.35 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | lru | 0.16.4 | MIT | Linux, Windows, macOS |  |
 | mach2 | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | macOS |  |
@@ -164,7 +160,6 @@ libEGL/libGL. None of them is shipped with the app.
 | objc2-quartz-core | 0.2.2 | MIT | macOS |  |
 | objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS |  |
 | objc2-uniform-type-identifiers | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS |  |
-| ogg_pager | 0.8.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | ordered-float | 5.5.1 | MIT | Linux, Windows, macOS |  |
 | owned_ttf_parser | 0.25.3 | Apache-2.0 | Linux |  |
@@ -217,17 +212,14 @@ libEGL/libGL. None of them is shipped with the app.
 | svg_fmt | 0.4.5 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | swash | 0.2.10 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
 | symphonia | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-bundle-flac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-bundle-mp3 | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-codec-aac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-codec-alac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-codec-pcm | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-codec-vorbis | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-common | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-core | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-format-isomp4 | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-format-ogg | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-format-riff | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-metadata | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | termcolor | 1.4.1 | Unlicense OR MIT | Linux, Windows, macOS |  |
@@ -312,8 +304,7 @@ libEGL/libGL. None of them is shipped with the app.
 | jobserver | 0.1.35 | MIT OR Apache-2.0 | Linux |  |
 | khronos_api | 3.1.0 | Apache-2.0 | Windows |  |
 | litrs | 1.1.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
-| lofty_attr | 0.14.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
-| paste | 1.0.15 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
+| paste | 1.0.15 | MIT OR Apache-2.0 | macOS |  |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | quick-xml | 0.41.0 | MIT | Linux |  |
@@ -338,15 +329,12 @@ libEGL/libGL. None of them is shipped with the app.
 ## Flagged
 
 - symphonia 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-bundle-flac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-bundle-mp3 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-codec-aac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-codec-alac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-codec-pcm 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-codec-vorbis 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-common 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-core 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-format-isomp4 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-format-ogg 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-format-riff 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-metadata 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)

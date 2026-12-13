@@ -1,19 +1,21 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Default implementations of the core's audio seams that work on every desktop OS: symphonia for
-//! decoding, lofty for tags, cpal for the sound device, and a device-less output for tests.
+//! Default implementations of the core's audio seams that work on every desktop OS: the app's own
+//! decoders (and symphonia for the formats they do not cover yet), the app's own tag code, cpal
+//! for the sound device, and a device-less output for tests.
 
 mod convert;
 mod cpal_output;
 mod decoder;
+mod durations;
 mod null_output;
 mod tags;
 
-pub use cpal_output::CpalOutput;
-pub use decoder::{SymphoniaDecoder, SymphoniaFactory};
+pub use cpal_output::{CpalOutput, RatePolicy};
+pub use decoder::{AppDecoders, SymphoniaDecoder, SymphoniaFactory};
 pub use null_output::NullOutput;
-pub use tags::LoftyTagReader;
+pub use tags::OwnTagReader;
 
 use lj_core::AudioOutput;
 

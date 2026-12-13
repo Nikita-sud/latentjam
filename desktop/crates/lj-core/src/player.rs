@@ -353,7 +353,12 @@ impl Engine {
             return;
         };
         match d.read(&mut self.buf) {
-            Ok(0) => self.draining_since = Some(Instant::now()),
+            Ok(0) => {
+                if let Err(e) = self.output.end_of_track() {
+                    self.last_error = Some(e.to_string());
+                }
+                self.draining_since = Some(Instant::now());
+            }
             Ok(_) => {
                 if let Err(e) = self.output.write(&self.buf) {
                     self.last_error = Some(e.to_string());

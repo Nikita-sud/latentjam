@@ -1,0 +1,12 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-tags"
+description = "LatentJam desktop: reads the tags of audio files, ported from the phone apps' own Kotlin tag code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

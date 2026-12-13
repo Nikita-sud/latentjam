@@ -34,6 +34,13 @@ pub struct Resampler {
     channels: usize,
     pending: Vec<f32>,
     out_buf: Vec<f32>,
+    from_rate: u64,
+    to_rate: u64,
+    /// Output frames still to drop: the filter's own delay, so the sound starts on time.
+    skip: usize,
+    /// Input frames taken and output frames given since the last reset.
+    frames_in: u64,
+    frames_out: u64,
 }
 
 const CHUNK_FRAMES: usize = 1024;
@@ -49,17 +56,51 @@ impl Resampler {
         )
         .ok()?;
         let out_buf = vec![0.0; inner.output_frames_max() * channels];
+        let skip = inner.output_delay();
         Some(Resampler {
             inner,
             channels,
             pending: Vec::new(),
             out_buf,
+            from_rate: u64::from(from_rate.max(1)),
+            to_rate: u64::from(to_rate),
+            skip,
+            frames_in: 0,
+            frames_out: 0,
         })
     }
 
     /// Resamples `input` and appends whatever whole chunks are ready to `out`.
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        self.frames_in += (input.len() / self.channels.max(1)) as u64;
         self.pending.extend_from_slice(input);
+        self.run(out);
+    }
+
+    /// Ends the track: appends everything still inside (the last partial chunk and the filter's
+    /// tail), so the output is as long as the input. `reset` must follow before more input.
+    pub fn finish(&mut self, out: &mut Vec<f32>) {
+        let ch = self.channels.max(1);
+        let want = (self.frames_in * self.to_rate).div_ceil(self.from_rate);
+        // Silence pushes the remaining sound through; the surplus is cut off below.
+        let mut rounds = 0;
+        while self.frames_out < want && rounds < 64 {
+            let need = self.inner.input_frames_next() * ch;
+            let fill = need.saturating_sub(self.pending.len()).max(ch);
+            self.pending.extend(std::iter::repeat_n(0.0, fill));
+            let before = out.len();
+            self.run(out);
+            let over = self.frames_out.saturating_sub(want) as usize;
+            if over > 0 {
+                out.truncate(out.len().saturating_sub(over * ch).max(before));
+                self.frames_out = want;
+            }
+            rounds += 1;
+        }
+        self.pending.clear();
+    }
+
+    fn run(&mut self, out: &mut Vec<f32>) {
         let ch = self.channels;
         let mut used = 0;
         loop {
@@ -79,7 +120,10 @@ impl Resampler {
             match self.inner.process_into_buffer(&inp, &mut outp, None) {
                 Ok((n_in, n_out)) => {
                     used += n_in * ch;
-                    out.extend_from_slice(&self.out_buf[..n_out * ch]);
+                    let drop = self.skip.min(n_out);
+                    self.skip -= drop;
+                    out.extend_from_slice(&self.out_buf[drop * ch..n_out * ch]);
+                    self.frames_out += (n_out - drop) as u64;
                 }
                 Err(_) => break,
             }
@@ -91,6 +135,9 @@ impl Resampler {
     pub fn reset(&mut self) {
         self.pending.clear();
         self.inner.reset();
+        self.skip = self.inner.output_delay();
+        self.frames_in = 0;
+        self.frames_out = 0;
     }
 }
 
@@ -121,11 +168,14 @@ mod tests {
         let mut out = Vec::new();
         r.process(&input[..10_000], &mut out);
         r.process(&input[10_000..], &mut out);
-        assert!(
-            (46_000..=48_000).contains(&out.len()),
-            "got {} frames",
-            out.len()
+        r.finish(&mut out);
+        assert_eq!(
+            out.len(),
+            48_000,
+            "the output is exactly as long as the input"
         );
+        // No delay at the start: the sine begins at zero and rises at once.
+        assert!(out[0].abs() < 0.05 && out[6] > 0.5, "start {:?}", &out[..8]);
         // Count rising zero crossings in the steady middle part.
         let mid = &out[4_800..43_200];
         let crossings = mid.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();

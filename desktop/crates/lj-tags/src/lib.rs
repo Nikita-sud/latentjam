@@ -1,0 +1,81 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Kotlin: core/library/.../library/tags (read path), TrackNumbers.kt, ArtistCredits.kt
+
+//! Embedded tag reading for ID3v1/ID3v2, FLAC, Ogg (Vorbis, Opus) and MP4, ported from the app's
+//! Kotlin `library.tags` package. Only the read path is here; the writers are not.
+
+#![forbid(unsafe_code)]
+// The code keeps the Kotlin shape (when-branches, if-chains) so it can be compared line by line.
+#![allow(
+    clippy::collapsible_match,
+    clippy::if_same_then_else,
+    clippy::chunks_exact_to_as_chunks
+)]
+
+pub mod artist_credits;
+pub mod checksums;
+pub mod embedded_lyrics;
+pub mod flac_tag_codec;
+pub mod genre_tags;
+pub mod id3_codec;
+pub mod id3_facts_prefix;
+pub mod id3_model;
+pub mod id3_tag_codec;
+pub mod id3_tags;
+pub mod id3_text;
+pub mod id3v1;
+pub mod id3v22_album_probe;
+pub mod kt;
+pub mod mp4_album_probe;
+pub mod mp4_boxes;
+pub mod mp4_tag_codec;
+pub mod ogg_pages;
+pub mod ogg_tag_codec;
+pub mod pictures;
+pub mod sidecar_lyrics;
+pub mod tag_codec;
+pub mod tag_facts;
+pub mod tag_io;
+pub mod tag_model;
+pub mod tag_values;
+pub mod text_repair;
+pub mod track_identity_tags;
+pub mod track_numbers;
+pub mod vorbis_comments;
+
+pub use embedded_lyrics::{LyricLine, Lyrics};
+pub use tag_codec::{Codec, MAX_COVER_BYTES};
+pub use tag_facts::EmbeddedTagFacts;
+pub use tag_io::{ByteArraySource, FileSource, RandomAccessSource};
+pub use tag_model::{CoverInfo, CoverPicture, OriginalDate, TagFormat, TagRefusal, TagSnapshot};
+pub use track_identity_tags::TrackRecordingIds;
+
+/// The tag facts of a file in one pass over its metadata: Kotlin's
+/// `TagFacts.embedded(RandomAccessSource)`. `None` only when the source fails to read (an I/O
+/// error); a file that was read always gets an answer, with `album_known` false when its album
+/// cannot be judged.
+pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
+    let reader = tag_io::Reader::new(source);
+    let facts = tag_facts::embedded(&reader);
+    reader.finish(facts).ok()
+}
+
+/// The file's tags as the editor shows them, or `None` when no codec recognises it.
+pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
+    tag_codec::read(source)
+}
+
+/// The file's cover, at most `max_bytes` long (Kotlin's default is [`MAX_COVER_BYTES`]).
+pub fn read_cover(
+    source: &dyn RandomAccessSource,
+    max_bytes: i32,
+) -> std::io::Result<Option<CoverPicture>> {
+    tag_codec::read_cover(source, max_bytes)
+}
+
+/// The file's embedded lyrics.
+pub fn read_lyrics(source: &dyn RandomAccessSource) -> std::io::Result<Option<Lyrics>> {
+    embedded_lyrics::read(source)
+}

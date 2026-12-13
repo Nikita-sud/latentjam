@@ -45,6 +45,11 @@ pub trait AudioOutput: Send {
     fn configure(&mut self, format: PcmFormat) -> Result<()>;
     /// Queues samples, blocking while the device's buffer is full. Must not be called while paused.
     fn write(&mut self, samples: &[f32]) -> Result<()>;
+    /// The track's last samples have been written: anything the output still holds back (a
+    /// resampler's tail) must now be queued. `written_frames` covers it afterwards.
+    fn end_of_track(&mut self) -> Result<()> {
+        Ok(())
+    }
     fn set_paused(&mut self, paused: bool);
     /// Frames the device has taken since the last `configure` or `flush`.
     fn played_frames(&self) -> u64;

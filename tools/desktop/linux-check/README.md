@@ -108,6 +108,10 @@ app's start delay with the `aplay` reference tone in the same recording, not wit
 - `LATENTJAM_HOME=<dir>`: data in `<dir>/data`, cache in `<dir>/cache` instead of the XDG folders.
 - `LATENTJAM_AUDIO_OUTPUT=null` or `wav:<path>`: no sound device; play in real time into nothing,
   or into a 16-bit WAV file (written as samples are queued, one format per file).
+- `LATENTJAM_OUTPUT_RATE=device` or `source`: keep the sound device at its own rate and resample
+  in the app, or open it at the file's rate. Default: `source` on Linux (ALSA's default device is a
+  sound server that converts by itself), `device` on macOS and Windows (asking for another rate
+  there can switch the device for the whole system).
 - `ICED_BACKEND=tiny-skia` (or `wgpu`): force the software renderer (or only the GPU one). By
   default iced tries wgpu first and falls back to tiny-skia.
 

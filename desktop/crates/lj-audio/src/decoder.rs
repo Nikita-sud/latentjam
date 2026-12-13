@@ -24,6 +24,19 @@ impl DecoderFactory for SymphoniaFactory {
     }
 }
 
+/// The app's decoders: its own (WAV, AIFF, FLAC, Ogg FLAC) by the file's content, and symphonia
+/// for the formats that do not have an own decoder yet (MP3, Vorbis, AAC, ALAC).
+pub struct AppDecoders;
+
+impl DecoderFactory for AppDecoders {
+    fn open(&self, path: &Path) -> Result<Box<dyn Decoder>> {
+        match lj_codecs::open(path) {
+            Err(e) if lj_codecs::is_not_our_format(&e) => SymphoniaFactory.open(path),
+            other => other,
+        }
+    }
+}
+
 /// Decodes one file with symphonia.
 pub struct SymphoniaDecoder {
     reader: Box<dyn FormatReader>,

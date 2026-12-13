@@ -1,0 +1,13 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-codecs"
+description = "LatentJam desktop: WAV, AIFF, FLAC and Ogg FLAC decoders written from the format specifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core = { path = "../lj-core" }

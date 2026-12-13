@@ -20,6 +20,40 @@ const QUEUE_MS: u64 = 200;
 /// A device that takes nothing for this long while unpaused counts as gone.
 const STALL: Duration = Duration::from_secs(3);
 
+/// Which sample rate the device runs at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RatePolicy {
+    /// The device keeps the rate it already has and we resample. Nothing changes for other apps.
+    KeepDevice,
+    /// The device is opened at the file's rate when it offers it. On macOS (and with exclusive
+    /// access elsewhere) this switches the device for the whole system, so it must be asked for.
+    MatchSource,
+}
+
+/// Environment variable that picks the [`RatePolicy`]: `device` or `source`.
+pub const RATE_ENV: &str = "LATENTJAM_OUTPUT_RATE";
+
+impl RatePolicy {
+    /// macOS and Windows: never touch the device. Linux: ALSA's default device is a sound server
+    /// that converts by itself, so asking for the file's rate changes no hardware and avoids
+    /// resampling twice.
+    pub fn platform_default() -> RatePolicy {
+        if cfg!(target_os = "linux") {
+            RatePolicy::MatchSource
+        } else {
+            RatePolicy::KeepDevice
+        }
+    }
+
+    pub fn from_env() -> RatePolicy {
+        match std::env::var_os(RATE_ENV) {
+            Some(v) if v == "device" => RatePolicy::KeepDevice,
+            Some(v) if v == "source" => RatePolicy::MatchSource,
+            _ => RatePolicy::platform_default(),
+        }
+    }
+}
+
 /// Plays through the system's default sound device with cpal.
 ///
 /// The cpal stream lives on its own thread because it is not `Send` on every OS; this struct only
@@ -31,6 +65,7 @@ pub struct CpalOutput {
     remixed: Vec<f32>,
     resampled: Vec<f32>,
     paused: bool,
+    policy: RatePolicy,
 }
 
 struct Shared {
@@ -70,7 +105,12 @@ impl Default for CpalOutput {
 
 impl CpalOutput {
     pub fn new() -> CpalOutput {
+        CpalOutput::with_rate_policy(RatePolicy::from_env())
+    }
+
+    pub fn with_rate_policy(policy: RatePolicy) -> CpalOutput {
         CpalOutput {
+            policy,
             device: None,
             source: None,
             resampler: None,
@@ -102,10 +142,16 @@ impl CpalOutput {
 
 /// Picks the device configuration closest to the source: same rate and channels if offered, else
 /// the device's default (and we convert).
-fn choose_config(device: &cpal::Device, want: PcmFormat) -> Result<(StreamConfig, SampleFormat)> {
+fn choose_config(
+    device: &cpal::Device,
+    want: PcmFormat,
+    policy: RatePolicy,
+) -> Result<(StreamConfig, SampleFormat)> {
     let dev_err = |e: &dyn std::fmt::Display| Error::Device(e.to_string());
     let mut best: Option<(u32, cpal::SupportedStreamConfig)> = None;
-    if let Ok(ranges) = device.supported_output_configs() {
+    if policy == RatePolicy::KeepDevice {
+        // Whatever the device runs at now; asking for anything else could switch it.
+    } else if let Ok(ranges) = device.supported_output_configs() {
         for r in ranges {
             if r.min_sample_rate() > want.sample_rate || r.max_sample_rate() < want.sample_rate {
                 continue;
@@ -170,7 +216,7 @@ where
     )
 }
 
-fn open_device(want: PcmFormat) -> Result<DeviceThread> {
+fn open_device(want: PcmFormat, policy: RatePolicy) -> Result<DeviceThread> {
     let shared = Arc::new(Shared {
         queue: Mutex::new(Queue::default()),
         paused: AtomicBool::new(false),
@@ -187,7 +233,7 @@ fn open_device(want: PcmFormat) -> Result<DeviceThread> {
                 let device = host
                     .default_output_device()
                     .ok_or_else(|| Error::Device("no output device".into()))?;
-                let (config, fmt) = choose_config(&device, want)?;
+                let (config, fmt) = choose_config(&device, want, policy)?;
                 let (rate, ch) = (config.sample_rate, config.channels);
                 let stream = match fmt {
                     SampleFormat::I16 => build_stream::<i16>(&device, config, thread_shared),
@@ -244,14 +290,58 @@ fn open_device(want: PcmFormat) -> Result<DeviceThread> {
     })
 }
 
+/// Hands device-format samples to the callback's queue, waiting while it is full.
+fn push(dev: &DeviceThread, data: &[f32]) -> Result<()> {
+    let dst_ch = usize::from(dev.channels.max(1));
+    let cap = (QUEUE_MS * u64::from(dev.rate) / 1000) as usize * dst_ch;
+    let mut rest = data;
+    let mut last_progress = Instant::now();
+    let mut last_played = u64::MAX;
+    while !rest.is_empty() {
+        if let Some(e) = dev.shared.error.lock().unwrap().take() {
+            return Err(Error::Device(e));
+        }
+        {
+            let mut q = dev.shared.queue.lock().unwrap();
+            let room = cap.saturating_sub(q.samples.len());
+            // Whole frames only, so the callback never splits one.
+            let take = (room / dst_ch * dst_ch).min(rest.len());
+            if take > 0 {
+                q.samples.extend(&rest[..take]);
+                q.written += (take / dst_ch) as u64;
+                rest = &rest[take..];
+            }
+            if q.played != last_played {
+                last_played = q.played;
+                last_progress = Instant::now();
+            }
+        }
+        if rest.is_empty() {
+            break;
+        }
+        if last_progress.elapsed() > STALL {
+            return Err(Error::Device("sound device stopped taking audio".into()));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
 impl AudioOutput for CpalOutput {
     fn configure(&mut self, format: PcmFormat) -> Result<()> {
         if self.source == Some(format) && self.device.is_some() {
             self.flush();
             return Ok(());
         }
-        self.close_device();
-        let dev = open_device(format)?;
+        // A device that keeps its own rate serves every file; only the conversion changes.
+        let keep = self.policy == RatePolicy::KeepDevice && self.device.is_some();
+        if !keep {
+            self.close_device();
+            self.device = Some(open_device(format, self.policy)?);
+        }
+        let Some(dev) = self.device.as_ref() else {
+            return Err(Error::Device("no output device".into()));
+        };
         self.resampler = if dev.rate != format.sample_rate {
             Some(
                 Resampler::new(format.sample_rate, dev.rate, usize::from(dev.channels))
@@ -261,8 +351,8 @@ impl AudioOutput for CpalOutput {
             None
         };
         dev.shared.paused.store(self.paused, Ordering::Relaxed);
-        self.device = Some(dev);
         self.source = Some(format);
+        self.flush();
         Ok(())
     }
 
@@ -286,38 +376,17 @@ impl AudioOutput for CpalOutput {
             }
             None => &self.remixed,
         };
-        let cap = (QUEUE_MS * u64::from(dev.rate) / 1000) as usize * dst_ch;
-        let mut rest = &data[..];
-        let mut last_progress = Instant::now();
-        let mut last_played = u64::MAX;
-        while !rest.is_empty() {
-            if let Some(e) = dev.shared.error.lock().unwrap().take() {
-                return Err(Error::Device(e));
-            }
-            {
-                let mut q = dev.shared.queue.lock().unwrap();
-                let room = cap.saturating_sub(q.samples.len());
-                // Whole frames only, so the callback never splits one.
-                let take = (room / dst_ch * dst_ch).min(rest.len());
-                if take > 0 {
-                    q.samples.extend(&rest[..take]);
-                    q.written += (take / dst_ch) as u64;
-                    rest = &rest[take..];
-                }
-                if q.played != last_played {
-                    last_played = q.played;
-                    last_progress = Instant::now();
-                }
-            }
-            if rest.is_empty() {
-                break;
-            }
-            if last_progress.elapsed() > STALL {
-                return Err(Error::Device("sound device stopped taking audio".into()));
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
+        push(dev, data)
+    }
+
+    fn end_of_track(&mut self) -> Result<()> {
+        let (Some(dev), Some(r)) = (&self.device, self.resampler.as_mut()) else {
+            return Ok(());
+        };
+        // What the resampler still holds belongs to this track; without it the end is clipped.
+        self.resampled.clear();
+        r.finish(&mut self.resampled);
+        push(dev, &self.resampled)
     }
 
     fn set_paused(&mut self, paused: bool) {
