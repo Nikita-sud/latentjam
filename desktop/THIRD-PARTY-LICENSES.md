@@ -212,14 +212,11 @@ libEGL/libGL. None of them is shipped with the app.
 | svg_fmt | 0.4.5 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | swash | 0.2.10 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
 | symphonia | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-bundle-mp3 | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-codec-aac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-codec-alac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-codec-vorbis | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-common | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-core | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-format-isomp4 | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-format-ogg | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | symphonia-metadata | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | termcolor | 1.4.1 | Unlicense OR MIT | Linux, Windows, macOS |  |
@@ -329,12 +326,9 @@ libEGL/libGL. None of them is shipped with the app.
 ## Flagged
 
 - symphonia 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-bundle-mp3 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-codec-aac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-codec-alac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-codec-vorbis 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-common 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-core 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-format-isomp4 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-format-ogg 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
 - symphonia-metadata 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)

@@ -24,17 +24,42 @@ impl DecoderFactory for SymphoniaFactory {
     }
 }
 
-/// The app's decoders: its own (WAV, AIFF, FLAC, Ogg FLAC) by the file's content, and symphonia
-/// for the formats that do not have an own decoder yet (MP3, Vorbis, AAC, ALAC).
+/// The app's decoders: its own (WAV, AIFF, FLAC, Ogg FLAC, Vorbis, MPEG audio) by the file's
+/// content, and symphonia for the formats that do not have an own decoder yet (AAC and ALAC in
+/// MP4).
 pub struct AppDecoders;
 
 impl DecoderFactory for AppDecoders {
     fn open(&self, path: &Path) -> Result<Box<dyn Decoder>> {
+        if is_mp4(path) {
+            return SymphoniaFactory.open(path);
+        }
         match lj_codecs::open(path) {
-            Err(e) if lj_codecs::is_not_our_format(&e) => SymphoniaFactory.open(path),
+            Err(e) if lj_codecs::is_not_our_format(&e) => {}
+            other => return other,
+        }
+        match lj_codec_vorbis::open(path) {
+            Err(e) if lj_codec_vorbis::is_not_our_format(&e) => {}
+            other => return other,
+        }
+        // MPEG audio has no signature, so it is asked last.
+        match lj_codec_mp3::open(path) {
+            Err(e) if lj_codec_mp3::is_not_our_format(&e) => {
+                Err(Error::Unsupported("format not supported yet".into()))
+            }
             other => other,
         }
     }
+}
+
+/// True for an ISO base media file (`ftyp` box first).
+fn is_mp4(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 8];
+    File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && &head[4..8] == b"ftyp"
 }
 
 /// Decodes one file with symphonia.

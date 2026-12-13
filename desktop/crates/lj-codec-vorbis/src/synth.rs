@@ -1,0 +1,453 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Audio packet decode and synthesis (spec 4.3): mode and window, floors, residues, inverse
+//! coupling, floor times residue, inverse MDCT, window and overlap-add.
+//!
+//! Everything is `f32`, like the reference decoder; only the setup-time tables (window, MDCT
+//! twiddles, floor 0 curve) are computed in `f64` and rounded once.
+
+use crate::bits::BitReader;
+use crate::floor::FloorState;
+use crate::header::{Ident, Setup};
+use crate::mdct::Imdct;
+use crate::residue::ResidueScratch;
+
+/// What one packet turned out to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Audio; this many finished frames are in [`BlockDecoder::pcm`] (0 for the first packet
+    /// after a reset, which only primes the overlap).
+    Audio(usize),
+    /// A header packet where audio was expected: ignored (spec 4.3).
+    NotAudio,
+    /// Undecodable before the window was known (end of packet or a bad mode number): dropped
+    /// as if it was never there (spec 4.3.1).
+    Discarded,
+}
+
+/// Block size of an audio packet, from its first bits only; `None` for packets that decode
+/// would ignore or discard.
+pub(crate) fn packet_blocksize(setup: &Setup, id: &Ident, data: &[u8]) -> Option<usize> {
+    let mut br = BitReader::new(data);
+    if br.read(1).ok()? != 0 {
+        return None;
+    }
+    let mode = setup.modes.get(br.read(setup.mode_bits).ok()? as usize)?;
+    if mode.long {
+        // The window flags must be readable too, or decode discards the packet.
+        br.read(2).ok()?;
+    }
+    Some(id.blocksize[mode.long as usize])
+}
+
+/// The rising half of the Vorbis window for a block of `n` (spec 4.3.1), `n / 2` values.
+pub(crate) fn slope(n: usize) -> Vec<f32> {
+    let half = n / 2;
+    let pi = std::f64::consts::PI;
+    (0..half)
+        .map(|i| {
+            let s = ((i as f64 + 0.5) / half as f64 * pi / 2.0).sin();
+            (pi / 2.0 * s * s).sin() as f32
+        })
+        .collect()
+}
+
+/// Decoding state of one logical stream: per-channel buffers and the overlap carried from the
+/// previous packet.
+pub(crate) struct BlockDecoder {
+    channels: usize,
+    bs: [usize; 2],
+    imdct: [Imdct; 2],
+    slopes: [Vec<f32>; 2],
+    floors: Vec<FloorState>,
+    used: Vec<bool>,
+    no_residue: Vec<bool>,
+    spectra: Vec<Vec<f32>>,
+    time: Vec<f32>,
+    /// Windowed right half of the previous block, per channel.
+    overlap: Vec<Vec<f32>>,
+    prev_n: usize,
+    have_prev: bool,
+    scratch: ResidueScratch,
+    /// Finished samples of the last packet, per channel, `pcm_len` long.
+    pub(crate) pcm: Vec<Vec<f32>>,
+    pub(crate) pcm_len: usize,
+}
+
+impl BlockDecoder {
+    pub(crate) fn new(id: &Ident) -> BlockDecoder {
+        let ch = id.channels as usize;
+        let [b0, b1] = id.blocksize;
+        BlockDecoder {
+            channels: ch,
+            bs: id.blocksize,
+            imdct: [Imdct::new(b0), Imdct::new(b1)],
+            slopes: [slope(b0), slope(b1)],
+            floors: (0..ch).map(|_| FloorState::default()).collect(),
+            used: vec![false; ch],
+            no_residue: vec![false; ch],
+            spectra: vec![vec![0.0; b1 / 2]; ch],
+            time: vec![0.0; b1],
+            overlap: vec![vec![0.0; b1 / 2]; ch],
+            prev_n: 0,
+            have_prev: false,
+            scratch: ResidueScratch::default(),
+            pcm: vec![vec![0.0; b1 / 2]; ch],
+            pcm_len: 0,
+        }
+    }
+
+    /// Forgets the overlap: the next audio packet only primes (after a gap or a seek).
+    pub(crate) fn reset(&mut self) {
+        self.have_prev = false;
+        self.pcm_len = 0;
+    }
+
+    pub(crate) fn decode(&mut self, setup: &Setup, data: &[u8]) -> Outcome {
+        self.pcm_len = 0;
+        let mut br = BitReader::new(data);
+        match br.read(1) {
+            Ok(0) => {}
+            Ok(_) => return Outcome::NotAudio,
+            Err(_) => return Outcome::Discarded,
+        }
+        let Some(&mode) = br
+            .read(setup.mode_bits)
+            .ok()
+            .and_then(|m| setup.modes.get(m as usize))
+        else {
+            return Outcome::Discarded;
+        };
+        let long = mode.long;
+        let n = self.bs[long as usize];
+        let (prev_flag, next_flag) = if long {
+            match (br.read_bool(), br.read_bool()) {
+                (Ok(p), Ok(q)) => (p, q),
+                _ => return Outcome::Discarded,
+            }
+        } else {
+            (false, false)
+        };
+        let Some(map) = setup.mappings.get(mode.mapping as usize) else {
+            return Outcome::Discarded;
+        };
+        let half = n / 2;
+
+        // Floors, in channel order. An end of packet here silences the whole packet (4.3.2).
+        let mut floor_eop = false;
+        for ch in 0..self.channels {
+            let sub = map.mux.get(ch).copied().unwrap_or(0) as usize;
+            let fl = map
+                .submap_floor
+                .get(sub)
+                .and_then(|&f| setup.floors.get(f as usize));
+            self.used[ch] = match fl {
+                Some(f) => f.decode(&mut br, &setup.books, &mut self.floors[ch]),
+                None => false,
+            };
+            if br.eop() {
+                floor_eop = true;
+                break;
+            }
+        }
+        if floor_eop {
+            self.used.fill(false);
+        }
+        for ch in 0..self.channels {
+            self.no_residue[ch] = !self.used[ch];
+            self.spectra[ch][..half].fill(0.0);
+        }
+        // A coupled pair is decoded if either side is (4.3.3).
+        for &(m, a) in &map.coupling {
+            let (m, a) = (m as usize, a as usize);
+            if !self.no_residue[m] || !self.no_residue[a] {
+                self.no_residue[m] = false;
+                self.no_residue[a] = false;
+            }
+        }
+
+        // Residues, by submap (4.3.4).
+        if !floor_eop {
+            let mut skip = Vec::with_capacity(self.channels);
+            for (s, &r) in map.submap_residue.iter().enumerate() {
+                let Some(res) = setup.residues.get(r as usize) else {
+                    continue;
+                };
+                skip.clear();
+                let mut vecs: Vec<&mut [f32]> = Vec::with_capacity(self.channels);
+                for (ch, v) in self.spectra.iter_mut().enumerate() {
+                    if map.mux.get(ch).copied().unwrap_or(0) as usize == s {
+                        vecs.push(&mut v[..half]);
+                        skip.push(self.no_residue[ch]);
+                    }
+                }
+                if vecs.is_empty() {
+                    continue;
+                }
+                res.decode(
+                    &mut br,
+                    &setup.books,
+                    &mut vecs,
+                    &skip,
+                    half,
+                    &mut self.scratch,
+                );
+            }
+        }
+
+        // Inverse coupling, last step first (4.3.5).
+        for &(m, a) in map.coupling.iter().rev() {
+            let (m, a) = (m as usize, a as usize);
+            let (mv, av) = if m < a {
+                let (lo, hi) = self.spectra.split_at_mut(a);
+                (&mut lo[m], &mut hi[0])
+            } else {
+                let (lo, hi) = self.spectra.split_at_mut(m);
+                (&mut hi[0], &mut lo[a])
+            };
+            for (mm, aa) in mv[..half].iter_mut().zip(av[..half].iter_mut()) {
+                let (x, y) = (*mm, *aa);
+                if x > 0.0 {
+                    if y > 0.0 {
+                        *aa = x - y;
+                    } else {
+                        *aa = x;
+                        *mm = x + y;
+                    }
+                } else if y > 0.0 {
+                    *aa = x + y;
+                } else {
+                    *aa = x;
+                    *mm = x - y;
+                }
+            }
+        }
+
+        // Floor times residue; an unused floor means silence even if coupling decoded a
+        // residue for the channel (4.3.6).
+        for ch in 0..self.channels {
+            let spec = &mut self.spectra[ch][..half];
+            if !self.used[ch] {
+                spec.fill(0.0);
+                continue;
+            }
+            let sub = map.mux.get(ch).copied().unwrap_or(0) as usize;
+            if let Some(f) = map
+                .submap_floor
+                .get(sub)
+                .and_then(|&f| setup.floors.get(f as usize))
+            {
+                f.apply(&self.floors[ch], long, spec);
+            }
+            // Damaged data can give huge or non-finite values; past this bound the inverse
+            // MDCT could overflow, so they become silence. Real spectra stay far below it.
+            for v in spec.iter_mut() {
+                if v.is_nan() || v.abs() > 1e30 {
+                    *v = 0.0;
+                }
+            }
+        }
+
+        Outcome::Audio(self.synthesize(long, prev_flag, next_flag))
+    }
+
+    /// Inverse MDCT of `spectra`, window, overlap-add with the previous block into `pcm`, and
+    /// keep this block's right half. Returns the number of finished frames.
+    fn synthesize(&mut self, long: bool, prev_flag: bool, next_flag: bool) -> usize {
+        let n = self.bs[long as usize];
+        let half = n / 2;
+        // Window shape (4.3.1): long blocks next to short ones use the short slope.
+        let b0 = self.bs[0];
+        let (lws, lwe, lslope) = if long && !prev_flag {
+            (n / 4 - b0 / 4, n / 4 + b0 / 4, 0)
+        } else {
+            (0, half, long as usize)
+        };
+        let (rws, rwe, rslope) = if long && !next_flag {
+            (n * 3 / 4 - b0 / 4, n * 3 / 4 + b0 / 4, 0)
+        } else {
+            (half, n, long as usize)
+        };
+
+        let out_len = if self.have_prev {
+            self.prev_n / 4 + n / 4
+        } else {
+            0
+        };
+        let imdct = &mut self.imdct[long as usize];
+        for ch in 0..self.channels {
+            let t = &mut self.time[..n];
+            imdct.inverse(&self.spectra[ch][..half], t);
+            // Window the left half in place.
+            t[..lws].fill(0.0);
+            for (v, w) in t[lws..lwe].iter_mut().zip(&self.slopes[lslope]) {
+                *v *= w;
+            }
+            // Overlap-add: output j is the previous block's sample prev_n/2 + j plus this
+            // block's sample j + n/4 - prev_n/4 (spec 4.3.8).
+            if self.have_prev {
+                let ov = &self.overlap[ch];
+                let pcm = &mut self.pcm[ch];
+                let shift = n as isize / 4 - self.prev_n as isize / 4;
+                let pv = self.prev_n / 2;
+                for (j, out) in pcm[..out_len].iter_mut().enumerate() {
+                    let a = if j < pv { ov[j] } else { 0.0 };
+                    let c = j as isize + shift;
+                    let b = if c >= 0 && (c as usize) < half {
+                        t[c as usize]
+                    } else {
+                        0.0
+                    };
+                    *out = a + b;
+                }
+            }
+            // Window the right half into the overlap for the next packet.
+            let ov = &mut self.overlap[ch];
+            for (i, o) in ov[..half].iter_mut().enumerate() {
+                let c = half + i;
+                let w = if c < rws {
+                    1.0
+                } else if c < rwe {
+                    let s = &self.slopes[rslope];
+                    s.get(s.len() - 1 - (c - rws)).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                *o = t[c] * w;
+            }
+        }
+        self.prev_n = n;
+        self.have_prev = true;
+        self.pcm_len = out_len;
+        out_len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The full window of a block, written straight from the spec's formulas (4.3.1).
+    fn window(n: usize, b0: usize, long: bool, prev: bool, next: bool) -> Vec<f64> {
+        let pi = std::f64::consts::PI;
+        let (ls, le, ln) = if long && !prev {
+            (n / 4 - b0 / 4, n / 4 + b0 / 4, b0 / 2)
+        } else {
+            (0, n / 2, n / 2)
+        };
+        let (rs, re, rn) = if long && !next {
+            (n * 3 / 4 - b0 / 4, n * 3 / 4 + b0 / 4, b0 / 2)
+        } else {
+            (n / 2, n, n / 2)
+        };
+        (0..n)
+            .map(|i| {
+                if i < ls {
+                    0.0
+                } else if i < le {
+                    let s = ((i - ls) as f64 + 0.5) / ln as f64 * pi / 2.0;
+                    (pi / 2.0 * s.sin().powi(2)).sin()
+                } else if i < rs {
+                    1.0
+                } else if i < re {
+                    let s = ((i - rs) as f64 + 0.5) / rn as f64 * pi / 2.0 + pi / 2.0;
+                    (pi / 2.0 * s.sin().powi(2)).sin()
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// Forward MDCT by its definition, scaled by 4/N so that our inverse (no scale) plus
+    /// windowed overlap-add gives the signal back.
+    fn forward(z: &[f64]) -> Vec<f64> {
+        let n = z.len();
+        let m = n / 2;
+        let pi = std::f64::consts::PI;
+        (0..m)
+            .map(|k| {
+                4.0 / n as f64
+                    * (0..n)
+                        .map(|i| {
+                            z[i] * (pi / m as f64
+                                * (i as f64 + 0.5 + m as f64 / 2.0)
+                                * (k as f64 + 0.5))
+                                .cos()
+                        })
+                        .sum::<f64>()
+            })
+            .collect()
+    }
+
+    /// Perfect reconstruction across every pair of block sizes, so every window shape and
+    /// overlap-add range is exercised.
+    #[test]
+    fn overlap_add_reconstructs_all_transitions() {
+        let id = Ident {
+            channels: 1,
+            sample_rate: 8000,
+            bitrate_maximum: 0,
+            bitrate_nominal: 0,
+            bitrate_minimum: 0,
+            blocksize: [64, 512],
+        };
+        let b = id.blocksize;
+        // long-long, long-short, short-short, short-long, and repeats.
+        let seq = [
+            true, true, false, false, true, false, true, true, false, true, true,
+        ];
+        let mut centers = vec![b[seq[0] as usize] / 2];
+        for k in 1..seq.len() {
+            let c = centers[k - 1] + b[seq[k - 1] as usize] / 4 + b[seq[k] as usize] / 4;
+            centers.push(c);
+        }
+        let len = centers.last().unwrap() + b[1];
+        let x: Vec<f64> = (0..len)
+            .map(|i| (i as f64 * 0.37).sin() * 0.6 + ((i * 7919) % 101) as f64 / 300.0)
+            .collect();
+        let mut dec = BlockDecoder::new(&id);
+        let mut got = Vec::new();
+        for (k, &long) in seq.iter().enumerate() {
+            let n = b[long as usize];
+            let prev = k > 0 && seq[k - 1];
+            let next = k + 1 < seq.len() && seq[k + 1];
+            let w = window(n, b[0], long, prev, next);
+            let start = centers[k] - n / 2;
+            let z: Vec<f64> = (0..n).map(|i| w[i] * x[start + i]).collect();
+            let spec = forward(&z);
+            for (d, s) in dec.spectra[0].iter_mut().zip(&spec) {
+                *d = *s as f32;
+            }
+            let frames = dec.synthesize(long, prev, next);
+            if k == 0 {
+                assert_eq!(frames, 0);
+                continue;
+            }
+            assert_eq!(frames, centers[k] - centers[k - 1], "block {k}");
+            got.extend_from_slice(&dec.pcm[0][..frames]);
+        }
+        let want = &x[centers[0]..*centers.last().unwrap()];
+        assert_eq!(got.len(), want.len());
+        let worst = got
+            .iter()
+            .zip(want)
+            .map(|(&a, &b)| (a as f64 - b).abs())
+            .fold(0.0, f64::max);
+        assert!(worst < 1e-5, "worst {worst}");
+    }
+
+    #[test]
+    fn slope_is_power_complementary() {
+        for n in [64usize, 256, 2048, 8192] {
+            let s = slope(n);
+            let h = s.len();
+            for i in 0..h {
+                let a = s[i] as f64;
+                let b = s[h - 1 - i] as f64;
+                assert!((a * a + b * b - 1.0).abs() < 1e-6, "n {n} i {i}");
+            }
+        }
+    }
+}

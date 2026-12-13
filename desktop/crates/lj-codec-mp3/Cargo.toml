@@ -1,0 +1,13 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-codec-mp3"
+description = "LatentJam desktop: MPEG-1/2/2.5 audio Layer I, II and III decoder written from the ISO standards"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core = { path = "../lj-core" }
