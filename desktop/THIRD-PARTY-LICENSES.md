@@ -119,7 +119,6 @@ libEGL/libGL. None of them is shipped with the app.
 | itoa | 1.0.19 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | khronos-egl | 6.0.0 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | kurbo | 0.10.4 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
-| lazy_static | 1.5.1 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | libc | 0.2.191 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | libloading | 0.8.9 | ISC | Linux, Windows, macOS |  |
 | libm | 0.2.16 | MIT | Linux, Windows, macOS |  |
@@ -178,7 +177,6 @@ libEGL/libGL. None of them is shipped with the app.
 | read-fonts | 0.35.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | realfft | 3.5.1 | MIT | Linux, Windows, macOS |  |
-| regex-lite | 0.1.9 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | renderdoc-sys | 1.1.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | rfd | 0.18.0 | MIT | Linux, Windows, macOS |  |
 | roxmltree | 0.21.3 | MIT OR Apache-2.0 | Linux |  |
@@ -211,13 +209,6 @@ libEGL/libGL. None of them is shipped with the app.
 | strict-num | 0.1.1 | MIT | Linux, Windows, macOS |  |
 | svg_fmt | 0.4.5 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | swash | 0.2.10 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
-| symphonia | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-codec-aac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-codec-alac | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-common | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-core | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-format-isomp4 | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
-| symphonia-metadata | 0.6.1 | MPL-2.0 | Linux, Windows, macOS | **yes** |
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | termcolor | 1.4.1 | Unlicense OR MIT | Linux, Windows, macOS |  |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | Linux, Windows |  |
@@ -325,10 +316,4 @@ libEGL/libGL. None of them is shipped with the app.
 
 ## Flagged
 
-- symphonia 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-codec-aac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-codec-alac 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-common 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-core 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-format-isomp4 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
-- symphonia-metadata 0.6.1: MPL-2.0 (linked into the binary) - allowed (symphonia family)
+- none
