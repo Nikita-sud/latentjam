@@ -96,6 +96,7 @@ fn main() {
     let mut threads = 1usize;
     let mut iters = 20usize;
     let mut profile = false;
+    let mut nodes = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -103,11 +104,13 @@ fn main() {
             "--threads" => threads = it.next().and_then(|s| s.parse().ok()).expect("--threads N"),
             "--iters" => iters = it.next().and_then(|s| s.parse().ok()).expect("--iters N"),
             "--profile" => profile = true,
+            "--nodes" => nodes = true,
             p => model_path = Some(PathBuf::from(p)),
         }
     }
-    let model_path = model_path
-        .expect("usage: run MODEL.onnx [--case DIR] [--threads N] [--iters N] [--profile]");
+    let model_path = model_path.expect(
+        "usage: run MODEL.onnx [--case DIR] [--threads N] [--iters N] [--profile] [--nodes]",
+    );
     let t0 = Instant::now();
     let model =
         Model::load(&model_path).unwrap_or_else(|e| panic!("{}: {e}", model_path.display()));
@@ -115,6 +118,11 @@ fn main() {
     let (left, before) = model.node_counts();
     println!("model {}: load {load_ms:.1} ms, {before} nodes -> {left} after folding and fusion, constants {:.2} MB", model_path.display(), model.constant_bytes() as f64 / 1e6);
     println!("cpu features: {:?}", lj_infer::features());
+    if nodes {
+        for l in model.describe_nodes() {
+            println!("  {l}");
+        }
+    }
     let inputs: Vec<(String, Tensor)> = match &case {
         Some(dir) => {
             let idx = std::fs::read_to_string(dir.join("index.tsv")).expect("index.tsv");

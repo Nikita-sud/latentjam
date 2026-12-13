@@ -295,6 +295,15 @@ fn wrong_inputs_are_errors() {
         let long = inputs_for(&text, seq);
         let e = s.run(&views(&long)).unwrap_err();
         eprintln!("seq {seq}: {e}");
+        match &e {
+            lj_infer::Error::Input(m) => assert!(
+                m.contains("input_ids")
+                    && m.contains("64 positions")
+                    && m.contains(&seq.to_string()),
+                "{m}"
+            ),
+            other => panic!("seq {seq}: expected an input error, got {other:?}"),
+        }
     }
     // the session still works after errors
     s.run(&views(&ok)).expect("valid text input after errors");
@@ -366,4 +375,12 @@ fn file_errors() {
     ));
     assert!(Model::from_bytes(&[]).is_err());
     assert!(Model::from_bytes(b"not a model at all").is_err());
+}
+
+#[test]
+fn text_model_position_limit_comes_from_the_graph() {
+    let text = Model::from_bytes(&shipped("text_encoder")).expect("text model");
+    assert_eq!(text.input_limits(), vec![("input_ids".to_string(), 1, 64)]);
+    let head = Model::from_bytes(&shipped("universal_semantic_head")).expect("head");
+    assert!(head.input_limits().is_empty());
 }

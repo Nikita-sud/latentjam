@@ -250,6 +250,30 @@ pub fn sum_exp(x: f32, neg_max: f32) -> f32 {
 }
 
 /// One softmax row in place, as `MlasComputeSoftmax` (non-log) does it.
+/// The row maximum as the sequential `vmax` scan gives it. Without NaN the maximum does not depend
+/// on the order (only the sign of a zero maximum can, and `x - max` is then the same for every
+/// `x`), so eight independent lanes are scanned; with a NaN the sequential scan runs.
+fn row_max(row: &[f32]) -> f32 {
+    if row.iter().fold(false, |acc, v| acc | v.is_nan()) {
+        let mut mx = f32::MIN;
+        for &v in row {
+            mx = vmax(mx, v);
+        }
+        return mx;
+    }
+    let mut m = [f32::MIN; 8];
+    let (chunks, rest) = row.as_chunks::<8>();
+    for ch in chunks {
+        for l in 0..8 {
+            m[l] = vmax(m[l], ch[l]);
+        }
+    }
+    for (l, &v) in rest.iter().enumerate() {
+        m[l] = vmax(m[l], v);
+    }
+    m.iter().fold(f32::MIN, |a, &v| vmax(a, v))
+}
+
 pub fn softmax_row(row: &mut [f32]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
@@ -290,11 +314,7 @@ unsafe fn sum_exp_neon(
 #[target_feature(enable = "neon")]
 unsafe fn softmax_row_neon(row: &mut [f32]) {
     use std::arch::aarch64::*;
-    let mut mx = f32::MIN;
-    for &v in row.iter() {
-        mx = vmax(mx, v);
-    }
-    let nm = -mx;
+    let nm = -row_max(row);
     let vnm = vdupq_n_f32(nm);
     let n = row.len();
     let p = row.as_mut_ptr();
@@ -345,12 +365,7 @@ unsafe fn softmax_row_neon(row: &mut [f32]) {
 
 /// The portable twin of [`softmax_row`].
 pub fn softmax_row_plain(row: &mut [f32]) {
-    let mut mx = f32::MIN;
-    // Max is order-independent for non-NaN values.
-    for &v in row.iter() {
-        mx = vmax(mx, v);
-    }
-    let nm = -mx;
+    let nm = -row_max(row);
     let n = row.len();
     let mut i = 0;
     let mut acc = 0.0f32;
@@ -421,6 +436,24 @@ const LOG_Q2: f32 = f32::from_bits(0x3f19_674d); // 0.599232495
 const LOG_Q3: f32 = f32::from_bits(0x3d4b_3a68); // 0.0496162474
 const LOG_SQRT_HALF: f32 = std::f32::consts::FRAC_1_SQRT_2; // `cephes_SQRTHF` in sse_mathfun.h
 
+/// [`log`] over a slice: `out[i] = log(x[i])`.
+pub fn log_slice(x: &[f32], out: &mut [f32]) {
+    #[cfg(target_arch = "aarch64")]
+    if super::simd::features().neon {
+        // SAFETY: NEON was detected at run time; every access stays inside both slices.
+        unsafe { log_slice_neon(x, out) };
+        return;
+    }
+    log_slice_plain(x, out)
+}
+
+/// The portable twin of [`log_slice`].
+pub fn log_slice_plain(x: &[f32], out: &mut [f32]) {
+    for (o, &v) in out.iter_mut().zip(x) {
+        *o = log(v);
+    }
+}
+
 /// Natural logarithm.
 pub fn log(v: f32) -> f32 {
     if v.is_nan() || v <= 0.0 {
@@ -449,6 +482,69 @@ pub fn log(v: f32) -> f32 {
     let p = fma(fma(LOG_P2, t, 1.0), t, 1.0);
     let q = fma(fma(fma(LOG_Q3, t, LOG_Q2), t, 1.5), t, 1.0);
     fma(e as f32, std::f32::consts::LN_2, (t * p) / q)
+}
+
+/// Four lanes of [`log`] for positive normal finite inputs, bit-identical to it: the same steps
+/// as single vector operations (`vfmaq_f32` for every fused step, `vdivq_f32` for the division).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn log_neon(v: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float32x4_t {
+    use std::arch::aarch64::*;
+    let bits = vreinterpretq_u32_f32(v);
+    let m = vreinterpretq_f32_u32(vorrq_u32(
+        vandq_u32(bits, vdupq_n_u32(0x007f_ffff)),
+        vdupq_n_u32(0x3f00_0000),
+    ));
+    let low = vcltq_f32(m, vdupq_n_f32(LOG_SQRT_HALF));
+    // The exponent - 126, and one less where the mantissa is doubled (`low` is -1 there).
+    let e = vaddq_s32(
+        vsubq_s32(
+            vreinterpretq_s32_u32(vshrq_n_u32::<23>(bits)),
+            vdupq_n_s32(126),
+        ),
+        vreinterpretq_s32_u32(low),
+    );
+    let one = vdupq_n_f32(1.0);
+    let t = vbslq_f32(low, vsubq_f32(vaddq_f32(m, m), one), vsubq_f32(m, one));
+    // vfmaq_f32(c, a, b) = a * b + c
+    let p = vfmaq_f32(one, vfmaq_f32(one, vdupq_n_f32(LOG_P2), t), t);
+    let q = vfmaq_f32(
+        vdupq_n_f32(1.5),
+        vfmaq_f32(vdupq_n_f32(LOG_Q2), vdupq_n_f32(LOG_Q3), t),
+        t,
+    );
+    let q = vfmaq_f32(one, q, t);
+    let r = vdivq_f32(vmulq_f32(t, p), q);
+    vfmaq_f32(r, vcvtq_f32_s32(e), vdupq_n_f32(std::f32::consts::LN_2))
+}
+
+/// NEON twin of [`log_slice_plain`]: four lanes at a time when all four are positive normal
+/// finite numbers, [`log`] for the other groups and the tail.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn log_slice_neon(x: &[f32], out: &mut [f32]) {
+    use std::arch::aarch64::*;
+    let n = x.len().min(out.len());
+    let mut i = 0;
+    while i + 4 <= n {
+        // SAFETY: i + 4 <= n, the length of both slices.
+        let v = unsafe { vld1q_f32(x.as_ptr().add(i)) };
+        // Positive normal finite: bits in [0x0080_0000, 0x7f80_0000).
+        let off = vsubq_u32(vreinterpretq_u32_f32(v), vdupq_n_u32(0x0080_0000));
+        if vmaxvq_u32(off) < 0x7f00_0000 {
+            // SAFETY: as above.
+            unsafe { vst1q_f32(out.as_mut_ptr().add(i), log_neon(v)) };
+        } else {
+            for k in i..i + 4 {
+                out[k] = log(x[k]);
+            }
+        }
+        i += 4;
+    }
+    for k in i..n {
+        out[k] = log(x[k]);
+    }
 }
 
 #[cfg(test)]
@@ -547,5 +643,118 @@ mod tests {
                 * (1.0 - 0.5 / (t * t) + 0.75 / (t * t * t * t))
         };
         r.copysign(x)
+    }
+}
+
+#[cfg(test)]
+mod row_max_tests {
+    use super::*;
+
+    /// The softmax with the plain sequential maximum it had before.
+    fn softmax_sequential(row: &mut [f32]) {
+        let mut mx = f32::MIN;
+        for &v in row.iter() {
+            mx = vmax(mx, v);
+        }
+        let nm = -mx;
+        let n = row.len();
+        let (mut i, mut acc) = (0, 0.0f32);
+        if n >= 4 {
+            let mut lanes = [0.0f32; 4];
+            while n - i >= 4 {
+                for l in 0..4 {
+                    let e = sum_exp(row[i + l], nm);
+                    lanes[l] += e;
+                    row[i + l] = e;
+                }
+                i += 4;
+            }
+            acc = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+        }
+        while i < n {
+            let e = sum_exp(row[i], nm);
+            acc += e;
+            row[i] = e;
+            i += 1;
+        }
+        let scale = 1.0f32 / acc;
+        for v in row.iter_mut() {
+            *v *= scale;
+        }
+    }
+
+    #[test]
+    fn lane_maximum_gives_the_same_softmax() {
+        let mut s = 3u32;
+        for n in [1usize, 3, 4, 7, 8, 13, 48, 64] {
+            for case in 0..6 {
+                let mut row: Vec<f32> = (0..n)
+                    .map(|_| {
+                        s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                        ((s >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 20.0
+                    })
+                    .collect();
+                match case {
+                    1 => row
+                        .iter_mut()
+                        .for_each(|v| *v = if *v > 0.0 { 0.0 } else { -0.0 }),
+                    2 => row[n / 2] = f32::NAN,
+                    3 => row[0] = f32::NEG_INFINITY,
+                    4 => row[n - 1] = f32::INFINITY,
+                    5 => row.iter_mut().for_each(|v| *v = -v.abs()),
+                    _ => {}
+                }
+                let mut a = row.clone();
+                let mut b = row.clone();
+                let mut c = row.clone();
+                softmax_sequential(&mut a);
+                softmax_row_plain(&mut b);
+                softmax_row(&mut c);
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&a), bits(&b), "n {n} case {case}");
+                assert_eq!(bits(&b), bits(&c), "n {n} case {case}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn log_slice_twin_matches_scalar() {
+        let mut v: Vec<f32> = vec![
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f32::MIN_POSITIVE,
+            f32::MIN_POSITIVE * 0.5,
+            1e-45,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            std::f32::consts::FRAC_1_SQRT_2,
+            f32::from_bits(std::f32::consts::FRAC_1_SQRT_2.to_bits() - 1),
+            f32::from_bits(std::f32::consts::FRAC_1_SQRT_2.to_bits() + 1),
+            2.0,
+            1e-10,
+        ];
+        let mut s = 9u32;
+        for _ in 0..200_000 {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            v.push(f32::from_bits(s & 0x7fff_ffff));
+        }
+        let mut got = vec![0.0f32; v.len()];
+        log_slice(&v, &mut got);
+        for (i, (&x, &g)) in v.iter().zip(&got).enumerate() {
+            let want = log(x);
+            assert!(
+                want.to_bits() == g.to_bits() || (want.is_nan() && g.is_nan()),
+                "at {i}: log({x:e}) = {want:e}, twin {g:e}"
+            );
+        }
     }
 }

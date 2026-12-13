@@ -129,6 +129,24 @@ fn binary_f32(
     if a.len() == 1 && b.len() == dst.len() {
         return f32_run(op, a, true, b, false, dst);
     }
+    // One side is the full tensor and the other repeats as a trailing block (e.g. [N, 32, 32] by
+    // [32, 32]): whole blocks at a time.
+    let trailing = |small: &[usize]| {
+        let s: Vec<usize> = small.iter().copied().skip_while(|&d| d == 1).collect();
+        !s.is_empty() && shape.len() >= s.len() && shape[shape.len() - s.len()..] == s[..]
+    };
+    if a.len() == dst.len() && !b.is_empty() && trailing(bsh) {
+        for (d, x) in dst.chunks_mut(b.len()).zip(a.chunks(b.len())) {
+            f32_run(op, x, false, b, false, d);
+        }
+        return;
+    }
+    if b.len() == dst.len() && !a.is_empty() && trailing(ash) {
+        for (d, y) in dst.chunks_mut(a.len()).zip(b.chunks(a.len())) {
+            f32_run(op, a, false, y, false, d);
+        }
+        return;
+    }
     let sa = bstrides(ash, shape);
     let sb = bstrides(bsh, shape);
     for_each_run(shape, [&sa, &sb], |o, [oa, ob], [ia, ib], n| {
@@ -182,7 +200,7 @@ pub(crate) fn binary(op: BinOp, a: &Tensor, b: &Tensor, ctx: &mut Ctx) -> Result
     }
     let data = match (op, &a.data, &b.data) {
         (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, Data::F32(x), Data::F32(y)) => {
-            let mut d = ctx.pool.f32(n);
+            let mut d = ctx.pool.f32_dirty(n);
             binary_f32(op, x, ash, y, bsh, &shape, &mut d);
             Data::F32(d)
         }
@@ -246,11 +264,11 @@ pub(crate) fn unary(op: UnOp, x: &Tensor, ctx: &mut Ctx) -> Result<Tensor> {
     let Data::F32(v) = &x.data else {
         return rt(format!("{op:?} needs float input, got {:?}", x.dtype()));
     };
-    let mut d = ctx.pool.f32(v.len());
+    let mut d = ctx.pool.f32_dirty(v.len());
     match op {
         UnOp::Relu => d.iter_mut().zip(v).for_each(|(o, &a)| *o = relu(a)),
         UnOp::Erf => d.iter_mut().zip(v).for_each(|(o, &a)| *o = mathfn::erf(a)),
-        UnOp::Log => d.iter_mut().zip(v).for_each(|(o, &a)| *o = mathfn::log(a)),
+        UnOp::Log => mathfn::log_slice(v, &mut d),
         UnOp::Sigmoid => d
             .iter_mut()
             .zip(v)

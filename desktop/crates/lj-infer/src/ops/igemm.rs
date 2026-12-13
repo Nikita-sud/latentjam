@@ -3,20 +3,69 @@
 
 //! Exact int8 matrix products: `out[i][j] = sum_k a[i][k] * b[j][k]` in 32-bit integers.
 //!
-//! Both operands are packed in panels of 8 rows (A) or 8 columns (B), K in groups of 4 bytes, the
-//! layout the Arm `SDOT` by-element instruction wants: one 16-byte load holds 4 K values of 4
-//! columns, and one `SDOT` adds 4 products into each of 4 column accumulators of a row. Integer sums
-//! are exact in any order, so the plain loop, the `SDOT` kernel and the AVX2 build of the plain loop
-//! give identical results; a test checks it.
+//! Both operands are packed in panels of 8 rows (A) or 8 columns (B), in one of two layouts:
+//! - `dot4`: K in groups of 4 bytes, the layout the Arm `SDOT` by-element instruction wants (one
+//!   16-byte load holds 4 K values of 4 columns);
+//! - `mmla`: K in groups of 8 bytes for row (column) pairs, the layout of Arm `SMMLA`, which
+//!   multiplies a 2x8 by an 8x2 block into a 2x2 block of sums (twice the work of `SDOT`).
+//!
+//! Integer sums are exact in any order, so the plain loop, the `SDOT` and `SMMLA` kernels and the
+//! AVX2 build of the plain loop give identical results; tests check it.
 
 use super::simd::features;
 
 /// Rows per A panel and columns per B panel.
 pub(crate) const P: usize = 8;
 
-/// K rounded up to the packing granule.
-pub(crate) fn padded_k(k: usize) -> usize {
-    k.div_ceil(4) * 4
+/// The packing of both operands; A must be packed with the layout of the B it meets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Layout {
+    pub mmla: bool,
+}
+
+impl Layout {
+    /// The layout the fastest kernel on this CPU wants.
+    pub(crate) fn current() -> Layout {
+        Layout {
+            mmla: features().i8mm,
+        }
+    }
+
+    /// K rounded up to the packing granule.
+    pub(crate) fn kp(self, k: usize) -> usize {
+        if self.mmla {
+            k.div_ceil(8) * 8
+        } else {
+            k.div_ceil(4) * 4
+        }
+    }
+
+    /// Where row `r`'s values start (its K group 0).
+    #[inline(always)]
+    pub(crate) fn row_base(self, r: usize, kp: usize) -> usize {
+        let p = (r / P) * P * kp;
+        if self.mmla {
+            p + ((r % P) / 2) * 16 + (r % 2) * 8
+        } else {
+            p + (r % P) * 4
+        }
+    }
+
+    /// Offset of K group `k4` (values `4 k4 .. 4 k4 + 3`, contiguous) from a row base.
+    #[inline(always)]
+    pub(crate) fn k4_off(self, k4: usize) -> usize {
+        if self.mmla {
+            (k4 / 2) * P * 8 + (k4 % 2) * 4
+        } else {
+            k4 * P * 4
+        }
+    }
+
+    /// Position of `a[r][kk]` in a packed buffer.
+    #[inline(always)]
+    pub(crate) fn index(self, r: usize, kk: usize, kp: usize) -> usize {
+        self.row_base(r, kp) + self.k4_off(kk / 4) + kk % 4
+    }
 }
 
 /// Length of a packed A buffer for `m` rows.
@@ -24,23 +73,129 @@ pub(crate) fn a_len(m: usize, kp: usize) -> usize {
     m.div_ceil(P) * P * kp
 }
 
-/// Position of `a[r][kk]` in a packed A buffer.
-#[inline(always)]
-pub(crate) fn a_index(r: usize, kk: usize, kp: usize) -> usize {
-    (r / P) * P * kp + ((kk / 4) * P + r % P) * 4 + kk % 4
-}
-
 /// Packs a row-major `m x k` int8 matrix (row stride `lda`) into `dst` (length `a_len(m, kp)`).
-pub(crate) fn pack_a(a: &[i8], lda: usize, m: usize, k: usize, kp: usize, dst: &mut [i8]) {
+pub(crate) fn pack_a(
+    a: &[i8],
+    lda: usize,
+    m: usize,
+    k: usize,
+    lay: Layout,
+    kp: usize,
+    dst: &mut [i8],
+) {
     dst.fill(0);
     for r in 0..m {
         let row = &a[r * lda..r * lda + k];
-        let base = (r / P) * P * kp + (r % P) * 4;
+        let base = lay.row_base(r, kp);
         for (k4, chunk) in row.chunks(4).enumerate() {
-            let o = base + k4 * P * 4;
+            let o = base + lay.k4_off(k4);
             dst[o..o + chunk.len()].copy_from_slice(chunk);
         }
     }
+}
+
+/// Packs rows `0..cnt` of a row-major uint8 matrix (row stride `lda`) as int8 `x ^ 0x80` into
+/// `dst` (at least `a_len(cnt, kp)` long). The K padding and the rows past `cnt` in the last panel
+/// are left as they are: B's padding is zero and rows past `cnt` are never read, so they cannot
+/// change a result. The portable twin.
+pub(crate) fn pack_u8_plain(
+    src: &[u8],
+    lda: usize,
+    cnt: usize,
+    k: usize,
+    lay: Layout,
+    kp: usize,
+    dst: &mut [i8],
+) {
+    for r in 0..cnt {
+        let row = &src[r * lda..r * lda + k];
+        let base = lay.row_base(r, kp);
+        let full = k / 4;
+        for k4 in 0..full {
+            let o = base + lay.k4_off(k4);
+            let v = u32::from_ne_bytes([
+                row[4 * k4],
+                row[4 * k4 + 1],
+                row[4 * k4 + 2],
+                row[4 * k4 + 3],
+            ]) ^ 0x8080_8080;
+            let d: &mut [i8; 4] = (&mut dst[o..o + 4]).try_into().expect("4 bytes");
+            *d = v.to_ne_bytes().map(|x| x as i8);
+        }
+        for kk in full * 4..k {
+            dst[lay.index(r, kk, kp)] = (row[kk] ^ 0x80) as i8;
+        }
+    }
+}
+
+/// NEON twin for the `mmla` layout: two rows at a time, 16 K values per step (one zip of the two
+/// rows' halves is one `SMMLA` operand).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn pack_u8_mmla_neon(
+    src: &[u8],
+    lda: usize,
+    cnt: usize,
+    k: usize,
+    kp: usize,
+    dst: &mut [i8],
+) {
+    use std::arch::aarch64::*;
+    let lay = Layout { mmla: true };
+    assert!(cnt == 0 || src.len() >= (cnt - 1) * lda + k);
+    assert!(dst.len() >= a_len(cnt, kp) && kp >= k);
+    let flip = vdupq_n_u8(0x80);
+    let k16 = k / 16;
+    let mut r = 0;
+    while r < cnt {
+        let r1 = if r + 1 < cnt { r + 1 } else { r };
+        let p0 = src.as_ptr().add(r * lda);
+        let p1 = src.as_ptr().add(r1 * lda);
+        let base = lay.row_base(r, kp);
+        for g in 0..k16 {
+            let x0 = vreinterpretq_u64_u8(veorq_u8(vld1q_u8(p0.add(16 * g)), flip));
+            let x1 = vreinterpretq_u64_u8(veorq_u8(vld1q_u8(p1.add(16 * g)), flip));
+            let d = dst.as_mut_ptr().add(base + g * 2 * P * 8) as *mut u8;
+            vst1q_u8(d, vreinterpretq_u8_u64(vzip1q_u64(x0, x1)));
+            vst1q_u8(d.add(P * 8), vreinterpretq_u8_u64(vzip2q_u64(x0, x1)));
+        }
+        let rem = k - k16 * 16;
+        if rem > 0 {
+            // the last partial group through a zero-padded copy; only whole 8-byte groups that
+            // exist inside `kp` are stored
+            let mut t0 = [0x80u8; 16];
+            let mut t1 = [0x80u8; 16];
+            t0[..rem].copy_from_slice(&src[r * lda + k16 * 16..r * lda + k]);
+            t1[..rem].copy_from_slice(&src[r1 * lda + k16 * 16..r1 * lda + k]);
+            let x0 = vreinterpretq_u64_u8(veorq_u8(vld1q_u8(t0.as_ptr()), flip));
+            let x1 = vreinterpretq_u64_u8(veorq_u8(vld1q_u8(t1.as_ptr()), flip));
+            let d = dst.as_mut_ptr().add(base + k16 * 2 * P * 8) as *mut u8;
+            vst1q_u8(d, vreinterpretq_u8_u64(vzip1q_u64(x0, x1)));
+            if kp - k16 * 16 > 8 {
+                vst1q_u8(d.add(P * 8), vreinterpretq_u8_u64(vzip2q_u64(x0, x1)));
+            }
+        }
+        r += 2;
+    }
+}
+
+/// [`pack_u8_plain`] with the fastest kernel for the layout.
+pub(crate) fn pack_u8(
+    src: &[u8],
+    lda: usize,
+    cnt: usize,
+    k: usize,
+    lay: Layout,
+    kp: usize,
+    dst: &mut [i8],
+) {
+    #[cfg(target_arch = "aarch64")]
+    if lay.mmla && features().neon {
+        // SAFETY: NEON was detected at run time; the read and write ranges are asserted inside.
+        unsafe { pack_u8_mmla_neon(src, lda, cnt, k, kp, dst) };
+        return;
+    }
+    pack_u8_plain(src, lda, cnt, k, lay, kp, dst)
 }
 
 /// B packed in panels of 8 columns.
@@ -49,32 +204,59 @@ pub(crate) struct PackedB {
     pub n: usize,
     pub k: usize,
     pub kp: usize,
+    pub layout: Layout,
     data: Vec<i8>,
 }
 
 impl PackedB {
-    /// `get(j, kk)` is column `j`'s value at `kk` (that is, `B^T[j][kk]`).
+    /// `get(j, kk)` is column `j`'s value at `kk` (that is, `B^T[j][kk]`), in the current layout.
     pub(crate) fn new(n: usize, k: usize, get: impl Fn(usize, usize) -> i8) -> PackedB {
-        let kp = padded_k(k);
+        PackedB::with_layout(Layout::current(), n, k, get)
+    }
+
+    pub(crate) fn with_layout(
+        layout: Layout,
+        n: usize,
+        k: usize,
+        get: impl Fn(usize, usize) -> i8,
+    ) -> PackedB {
+        let kp = layout.kp(k);
         let mut data = vec![0i8; n.div_ceil(P) * P * kp];
         for j in 0..n {
             for kk in 0..k {
-                data[a_index(j, kk, kp)] = get(j, kk);
+                data[layout.index(j, kk, kp)] = get(j, kk);
             }
         }
-        PackedB { n, k, kp, data }
+        PackedB {
+            n,
+            k,
+            kp,
+            layout,
+            data,
+        }
     }
 
     /// Column `j`'s value at `kk`.
     #[cfg(test)]
     pub(crate) fn get(&self, j: usize, kk: usize) -> i8 {
-        self.data[a_index(j, kk, self.kp)]
+        self.data[self.layout.index(j, kk, self.kp)]
     }
 }
 
 #[inline(always)]
-fn panel_plain(a: &[i8], b: &[i8], kp: usize, acc: &mut [[i32; P]; P]) {
+fn panel_plain(lay: Layout, a: &[i8], b: &[i8], kp: usize, acc: &mut [[i32; P]; P]) {
     *acc = [[0; P]; P];
+    if lay.mmla {
+        for kk in 0..kp {
+            for r in 0..P {
+                let x = i32::from(a[lay.index(r, kk, kp)]);
+                for c in 0..P {
+                    acc[r][c] += x * i32::from(b[lay.index(c, kk, kp)]);
+                }
+            }
+        }
+        return;
+    }
     for k4 in 0..kp / 4 {
         let av = &a[k4 * P * 4..(k4 + 1) * P * 4];
         let bv = &b[k4 * P * 4..(k4 + 1) * P * 4];
@@ -100,7 +282,7 @@ fn gemm_body(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize) {
         for jp in 0..b.n.div_ceil(P) {
             let bp = &b.data[jp * P * kp..(jp + 1) * P * kp];
             let nr = P.min(b.n - jp * P);
-            panel_plain(ap, bp, kp, &mut acc);
+            panel_plain(b.layout, ap, bp, kp, &mut acc);
             for (r, row) in acc.iter().enumerate().take(mr) {
                 let o = (ip * P + r) * ldo + jp * P;
                 out[o..o + nr].copy_from_slice(&row[..nr]);
@@ -175,7 +357,96 @@ unsafe fn gemm_sdot(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize
     }
 }
 
-/// `out[i * ldo + j] = a[i] . b[j]` for `i < m`, `j < b.n`; `a` packed by `pack_a` / `a_index`.
+/// One `SMMLA`: `acc += [a.lo; a.hi] x [b.lo; b.hi]^T` as a 2x2 block `[r0c0, r0c1, r1c0, r1c1]`.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon,i8mm")]
+#[inline]
+unsafe fn smmla(
+    acc: std::arch::aarch64::int32x4_t,
+    a: std::arch::aarch64::int8x16_t,
+    b: std::arch::aarch64::int8x16_t,
+) -> std::arch::aarch64::int32x4_t {
+    let mut r = acc;
+    std::arch::asm!(
+        "smmla {r:v}.4s, {a:v}.16b, {b:v}.16b",
+        r = inout(vreg) r,
+        a = in(vreg) a,
+        b = in(vreg) b,
+        options(pure, nomem, nostack, preserves_flags)
+    );
+    r
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon,i8mm")]
+unsafe fn gemm_mmla(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize) {
+    use std::arch::aarch64::*;
+    let kp = b.kp;
+    let n = b.n;
+    for ip in 0..m.div_ceil(P) {
+        let pa = a.as_ptr().add(ip * P * kp);
+        let mr = P.min(m - ip * P);
+        for jp in 0..n.div_ceil(P) {
+            let pb = b.data.as_ptr().add(jp * P * kp);
+            let nr = P.min(n - jp * P);
+            let z = vdupq_n_s32(0);
+            // acc[row pair][column pair]
+            let mut acc = [[z; 4]; 4];
+            let mut o = 0;
+            while o < kp * P {
+                let av = [
+                    vld1q_s8(pa.add(o)),
+                    vld1q_s8(pa.add(o + 16)),
+                    vld1q_s8(pa.add(o + 32)),
+                    vld1q_s8(pa.add(o + 48)),
+                ];
+                let bv = [
+                    vld1q_s8(pb.add(o)),
+                    vld1q_s8(pb.add(o + 16)),
+                    vld1q_s8(pb.add(o + 32)),
+                    vld1q_s8(pb.add(o + 48)),
+                ];
+                for (accr, &ar) in acc.iter_mut().zip(&av) {
+                    for (accc, &bc) in accr.iter_mut().zip(&bv) {
+                        *accc = smmla(*accc, ar, bc);
+                    }
+                }
+                o += 64;
+            }
+            for (rp, accr) in acc.iter().enumerate() {
+                for half in 0..2 {
+                    let r = rp * 2 + half;
+                    if r >= mr {
+                        break;
+                    }
+                    let pick = |x: int32x4_t, y: int32x4_t| {
+                        let (x, y) = (vreinterpretq_s64_s32(x), vreinterpretq_s64_s32(y));
+                        vreinterpretq_s32_s64(if half == 0 {
+                            vzip1q_s64(x, y)
+                        } else {
+                            vzip2q_s64(x, y)
+                        })
+                    };
+                    let lo = pick(accr[0], accr[1]);
+                    let hi = pick(accr[2], accr[3]);
+                    if nr == P {
+                        let dst = out.as_mut_ptr().add((ip * P + r) * ldo + jp * P);
+                        vst1q_s32(dst, lo);
+                        vst1q_s32(dst.add(4), hi);
+                    } else {
+                        let mut tmp = [0i32; P];
+                        vst1q_s32(tmp.as_mut_ptr(), lo);
+                        vst1q_s32(tmp.as_mut_ptr().add(4), hi);
+                        let o = (ip * P + r) * ldo + jp * P;
+                        out[o..o + nr].copy_from_slice(&tmp[..nr]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `out[i * ldo + j] = a[i] . b[j]` for `i < m`, `j < b.n`; `a` packed with `b.layout`.
 pub(crate) fn gemm(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize) {
     assert!(a.len() >= a_len(m, b.kp), "packed A too short");
     assert!(
@@ -184,6 +455,16 @@ pub(crate) fn gemm(a: &[i8], m: usize, b: &PackedB, out: &mut [i32], ldo: usize)
     );
     assert!(ldo >= b.n);
     let f = features();
+    if b.layout.mmla {
+        #[cfg(target_arch = "aarch64")]
+        if f.i8mm {
+            // SAFETY: the CPU has FEAT_I8MM (checked at run time); reads stay inside whole packed
+            // panels and stores inside the output as asserted above.
+            unsafe { gemm_mmla(a, m, b, out, ldo) };
+            return;
+        }
+        return gemm_plain(a, m, b, out, ldo);
+    }
     #[cfg(target_arch = "aarch64")]
     if f.dotprod {
         // SAFETY: the CPU has FEAT_DotProd (checked at run time); all reads stay inside the packed
@@ -232,20 +513,49 @@ mod tests {
                         .sum();
                 }
             }
-            let pb = PackedB::new(n, k, |j, kk| bt[j * k + kk]);
-            let mut ap = vec![0i8; a_len(m, pb.kp)];
-            pack_a(&a, k, m, k, pb.kp, &mut ap);
-            for r in 0..m {
-                for kk in 0..k {
-                    assert_eq!(ap[a_index(r, kk, pb.kp)], a[r * k + kk]);
+            for lay in [Layout { mmla: false }, Layout { mmla: true }] {
+                let pb = PackedB::with_layout(lay, n, k, |j, kk| bt[j * k + kk]);
+                let mut ap = vec![0i8; a_len(m, pb.kp)];
+                pack_a(&a, k, m, k, lay, pb.kp, &mut ap);
+                for r in 0..m {
+                    for kk in 0..k {
+                        assert_eq!(ap[lay.index(r, kk, pb.kp)], a[r * k + kk]);
+                    }
+                }
+                let mut p = vec![0i32; m * n];
+                gemm_plain(&ap, m, &pb, &mut p, n);
+                assert_eq!(p, want, "plain {lay:?} {m}x{n}x{k}");
+                let mut q = vec![0i32; m * n];
+                gemm(&ap, m, &pb, &mut q, n);
+                assert_eq!(q, want, "dispatch {lay:?} {m}x{n}x{k}");
+            }
+        }
+    }
+
+    #[test]
+    fn u8_packing_twins_match() {
+        for &(cnt, k, lda) in &[
+            (1usize, 16usize, 16usize),
+            (7, 48, 50),
+            (16, 37, 40),
+            (9, 128, 128),
+            (3, 5, 5),
+        ] {
+            let src: Vec<u8> = (0..cnt * lda).map(|i| (i * 37 % 251) as u8).collect();
+            for lay in [Layout { mmla: false }, Layout { mmla: true }] {
+                let kp = lay.kp(k);
+                let mut a = vec![0i8; a_len(cnt, kp)];
+                let mut b = vec![0i8; a_len(cnt, kp)];
+                pack_u8_plain(&src, lda, cnt, k, lay, kp, &mut a);
+                pack_u8(&src, lda, cnt, k, lay, kp, &mut b);
+                for r in 0..cnt {
+                    for kk in 0..k {
+                        let i = lay.index(r, kk, kp);
+                        assert_eq!(a[i], (src[r * lda + kk] ^ 0x80) as i8);
+                        assert_eq!(b[i], a[i], "{lay:?} {cnt}x{k} r {r} kk {kk}");
+                    }
                 }
             }
-            let mut p = vec![0i32; m * n];
-            gemm_plain(&ap, m, &pb, &mut p, n);
-            assert_eq!(p, want, "plain {m}x{n}x{k}");
-            let mut q = vec![0i32; m * n];
-            gemm(&ap, m, &pb, &mut q, n);
-            assert_eq!(q, want, "dispatch {m}x{n}x{k}");
         }
     }
 
@@ -254,11 +564,13 @@ mod tests {
         // 2048 products of -128 * -128 = 33.5M: well inside i32.
         let k = 2048;
         let a = vec![-128i8; 8 * k];
-        let pb = PackedB::new(8, k, |_, _| -128);
-        let mut ap = vec![0i8; a_len(8, pb.kp)];
-        pack_a(&a, k, 8, k, pb.kp, &mut ap);
-        let mut out = vec![0i32; 64];
-        gemm(&ap, 8, &pb, &mut out, 8);
-        assert!(out.iter().all(|&v| v == 128 * 128 * k as i32));
+        for lay in [Layout { mmla: false }, Layout { mmla: true }] {
+            let pb = PackedB::with_layout(lay, 8, k, |_, _| -128);
+            let mut ap = vec![0i8; a_len(8, pb.kp)];
+            pack_a(&a, k, 8, k, lay, pb.kp, &mut ap);
+            let mut out = vec![0i32; 64];
+            gemm(&ap, 8, &pb, &mut out, 8);
+            assert!(out.iter().all(|&v| v == 128 * 128 * k as i32));
+        }
     }
 }

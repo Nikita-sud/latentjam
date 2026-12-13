@@ -13,6 +13,7 @@ pub(crate) mod pool;
 pub mod q4;
 pub(crate) mod qconv;
 pub(crate) mod quant;
+pub(crate) mod region;
 pub(crate) mod requant;
 pub(crate) mod shape;
 pub mod simd;
@@ -24,10 +25,11 @@ use crate::proto::{AttrValue, AttributeProto, NodeProto};
 use crate::tensor::{DType, Tensor};
 use pool::Pool;
 
-/// Multiply-adds one extra float thread must get before it pays for its start (about 40 us).
-pub(crate) const FLOAT_WORK_PER_THREAD: usize = 1 << 21;
+/// Multiply-adds (or element operations) one extra float thread must get before waking it pays
+/// off (measured on the session's parked worker threads).
+pub(crate) const FLOAT_WORK_PER_THREAD: usize = 1 << 19;
 /// The same for int8 dot-product work, which runs about four times faster.
-pub(crate) const INT_WORK_PER_THREAD: usize = 1 << 23;
+pub(crate) const INT_WORK_PER_THREAD: usize = 1 << 22;
 
 /// How many threads to use for `work` multiply-adds split into `units` independent parts.
 pub(crate) fn threads_for(threads: usize, units: usize, work: usize, per_thread: usize) -> usize {
@@ -37,7 +39,10 @@ pub(crate) fn threads_for(threads: usize, units: usize, work: usize, per_thread:
 /// Per-run state handed to kernels.
 pub(crate) struct Ctx<'a> {
     pub pool: &'a mut Pool,
+    /// The most threads an operator may use (the caller's setting).
     pub threads: usize,
+    /// The session's persistent threads.
+    pub workers: &'a mut crate::workers::Workers,
 }
 
 /// Attribute access with load-time checking of names and kinds.
@@ -215,10 +220,16 @@ pub(crate) enum Op {
         trans_a: bool,
         trans_b: bool,
         packed_b: bool,
+        /// A constant 2-D B packed at load time.
+        prepared: Option<Arc<matmul::FloatB>>,
     },
     /// `MatMul` with a constant 2-D B followed by `Add` of a 1-D bias, which ORT turns into `Gemm`:
     /// the bias is accumulated first, then every K block.
-    MatMulBias,
+    MatMulBias {
+        prepared: Option<Arc<matmul::FloatB>>,
+    },
+    /// A split followed by float element-wise operators, fused into one pass (same arithmetic).
+    Region(Box<region::Region>),
     Softmax {
         axis: i64,
     },
@@ -416,6 +427,7 @@ impl Op {
                         trans_a: false,
                         trans_b: false,
                         packed_b: false,
+                        prepared: None,
                     }
                 }
                 "Softmax" => {
@@ -516,6 +528,7 @@ impl Op {
                         trans_a: a.int("transA", 0)? != 0,
                         trans_b: a.int("transB", 0)? != 0,
                         packed_b: false,
+                        prepared: None,
                     }
                 }
                 "QLinearAdd" => {
@@ -629,7 +642,8 @@ impl Op {
             Op::Split { .. } => "Split",
             Op::Identity => "Identity",
             Op::MatMul { .. } => "MatMul",
-            Op::MatMulBias => "MatMul+Add(Gemm)",
+            Op::MatMulBias { .. } => "MatMul+Add(Gemm)",
+            Op::Region(_) => "Split+Elementwise(fused)",
             Op::Softmax { .. } => "Softmax",
             Op::LayerNorm { .. } => "LayerNormalization",
             Op::ReduceL2 { .. } => "ReduceL2",
@@ -685,12 +699,31 @@ impl Op {
                 )
                 .map(Arc::new);
             }
-            Op::MatMul { packed_b, .. } => {
-                *packed_b = consts
+            Op::MatMul {
+                packed_b,
+                prepared,
+                trans_b,
+                ..
+            } => {
+                let b = consts
                     .get(1)
                     .copied()
                     .flatten()
-                    .is_some_and(|b| b.shape.len() == 2);
+                    .filter(|b| b.shape.len() == 2);
+                *packed_b = b.is_some();
+                *prepared = b
+                    .and_then(|b| matmul::FloatB::prepare(b, *trans_b))
+                    .map(Arc::new);
+            }
+            Op::MatMulBias { prepared } => {
+                let b = consts
+                    .get(1)
+                    .copied()
+                    .flatten()
+                    .filter(|b| b.shape.len() == 2);
+                *prepared = b
+                    .and_then(|b| matmul::FloatB::prepare(b, false))
+                    .map(Arc::new);
             }
             Op::QLinearConv(attrs, prepared) => {
                 *prepared = Some(Arc::new(qconv::Prepared::new(attrs, consts, node_name)?));
@@ -751,6 +784,7 @@ impl Op {
                 trans_a,
                 trans_b,
                 packed_b,
+                prepared,
             } => one(matmul::matmul(
                 get(0)?,
                 get(1)?,
@@ -758,9 +792,17 @@ impl Op {
                 *trans_a,
                 *trans_b,
                 *packed_b,
+                prepared.as_deref(),
                 ctx,
             )?),
-            Op::MatMulBias => one(matmul::matmul_bias(get(0)?, get(1)?, get(2)?, ctx)?),
+            Op::MatMulBias { prepared } => one(matmul::matmul_bias(
+                get(0)?,
+                get(1)?,
+                get(2)?,
+                prepared.as_deref(),
+                ctx,
+            )?),
+            Op::Region(r) => r.exec(inputs, nout, ctx),
             Op::Softmax { axis } => one(nn::softmax(get(0)?, *axis, ctx)?),
             Op::LayerNorm { axis, epsilon } => one(nn::layer_norm(
                 get(0)?,

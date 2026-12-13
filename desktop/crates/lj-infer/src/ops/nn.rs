@@ -73,15 +73,47 @@ pub(crate) fn layer_norm_row(
     bias: Option<&[f32]>,
     eps: f32,
 ) {
-    let n = x.len();
     let mut mean = 0.0f32;
     let mut ms = 0.0f32;
     for &v in x {
         mean += v;
         ms = v.mul_add(v, ms);
     }
-    let nf = n as f32;
-    mean /= nf;
+    layer_norm_finish(x, out, scale, bias, eps, mean, ms);
+}
+
+/// Eight rows of [`layer_norm_row`] at once: the same sequential sums per row, interleaved so the
+/// eight dependency chains overlap.
+#[allow(clippy::needless_range_loop)]
+fn layer_norm_rows8(x: &[f32], out: &mut [f32], scale: &[f32], bias: Option<&[f32]>, eps: f32) {
+    const R: usize = 8;
+    let n = x.len() / R;
+    let rows: [&[f32]; R] = std::array::from_fn(|r| &x[r * n..(r + 1) * n]);
+    let mut mean = [0.0f32; R];
+    let mut ms = [0.0f32; R];
+    for i in 0..n {
+        for r in 0..R {
+            let v = rows[r][i];
+            mean[r] += v;
+            ms[r] = v.mul_add(v, ms[r]);
+        }
+    }
+    for (r, o) in out.chunks_exact_mut(n).enumerate() {
+        layer_norm_finish(rows[r], o, scale, bias, eps, mean[r], ms[r]);
+    }
+}
+
+fn layer_norm_finish(
+    x: &[f32],
+    out: &mut [f32],
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    eps: f32,
+    sum: f32,
+    ms: f32,
+) {
+    let nf = x.len() as f32;
+    let mean = sum / nf;
     let var = (-mean).mul_add(mean, ms / nf);
     let denom = (var + eps).sqrt();
     #[cfg(target_arch = "aarch64")]
@@ -173,9 +205,18 @@ pub(crate) fn layer_norm(
     if sv.len() != n || bv.as_ref().is_some_and(|b| b.len() != n) {
         return rt("LayerNormalization scale/bias broadcasting other than over the normalised axes is not supported");
     }
-    let mut out = ctx.pool.f32(v.len());
+    let mut out = ctx.pool.f32_dirty(v.len());
     if n > 0 {
-        for (xr, or) in v.chunks(n).zip(out.chunks_mut(n)) {
+        let mut xc = v.chunks_exact(8 * n);
+        let mut oc = out.chunks_exact_mut(8 * n);
+        for (xr, or) in (&mut xc).zip(&mut oc) {
+            layer_norm_rows8(xr, or, &sv, bv.as_deref(), eps);
+        }
+        for (xr, or) in xc
+            .remainder()
+            .chunks(n)
+            .zip(oc.into_remainder().chunks_mut(n))
+        {
             layer_norm_row(xr, or, &sv, bv.as_deref(), eps);
         }
     }
@@ -185,6 +226,7 @@ pub(crate) fn layer_norm(
     })
 }
 
+#[allow(clippy::needless_range_loop)]
 pub(crate) fn reduce_l2(
     x: &Tensor,
     axes_attr: Option<&[i64]>,
@@ -228,7 +270,24 @@ pub(crate) fn reduce_l2(
     let mut out = ctx.pool.f32(kept);
     if trailing {
         let n: usize = (0..rank).filter(|&d| red[d]).map(|d| x.shape[d]).product();
-        for (o, r) in out.iter_mut().enumerate() {
+        // one sequential fma chain per row; eight rows side by side so the chains overlap
+        const R: usize = 8;
+        let mut o0 = 0;
+        while o0 + R <= kept {
+            let rows: [&[f32]; R] = std::array::from_fn(|r| &v[(o0 + r) * n..(o0 + r + 1) * n]);
+            let mut acc = [0.0f32; R];
+            for i in 0..n {
+                for r in 0..R {
+                    let e = rows[r][i];
+                    acc[r] = e.mul_add(e, acc[r]);
+                }
+            }
+            for r in 0..R {
+                out[o0 + r] = acc[r].sqrt();
+            }
+            o0 += R;
+        }
+        for (o, r) in out.iter_mut().enumerate().skip(o0) {
             let mut acc = 0.0f32;
             for &e in &v[o * n..(o + 1) * n] {
                 acc = e.mul_add(e, acc);
@@ -333,6 +392,27 @@ unsafe fn gelu_neon(v: &[f32], out: &mut [f32]) {
     use std::arch::aarch64::*;
     let n = v.len().min(out.len());
     let mut i = 0;
+    let one = |a: float32x4_t| {
+        let e = mathfn::erf_neon(vmulq_f32(a, vdupq_n_f32(std::f32::consts::FRAC_1_SQRT_2)));
+        vmulq_f32(
+            vmulq_f32(vdupq_n_f32(0.5), a),
+            vaddq_f32(e, vdupq_n_f32(1.0)),
+        )
+    };
+    // four independent vectors per step: the long polynomial chains overlap
+    while i + 16 <= n {
+        let p = v.as_ptr().add(i);
+        let r0 = one(vld1q_f32(p));
+        let r1 = one(vld1q_f32(p.add(4)));
+        let r2 = one(vld1q_f32(p.add(8)));
+        let r3 = one(vld1q_f32(p.add(12)));
+        let o = out.as_mut_ptr().add(i);
+        vst1q_f32(o, r0);
+        vst1q_f32(o.add(4), r1);
+        vst1q_f32(o.add(8), r2);
+        vst1q_f32(o.add(12), r3);
+        i += 16;
+    }
     while i + 4 <= n {
         let a = vld1q_f32(v.as_ptr().add(i));
         let e = mathfn::erf_neon(vmulq_f32(a, vdupq_n_f32(std::f32::consts::FRAC_1_SQRT_2)));

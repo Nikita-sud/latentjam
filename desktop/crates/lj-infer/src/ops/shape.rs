@@ -12,15 +12,20 @@ use crate::tensor::{numel, Data, Tensor};
 /// Element types, so data-movement kernels can be written once.
 pub(crate) trait Elem: Copy + Default + 'static {
     fn alloc(pool: &mut Pool, n: usize) -> Vec<Self>;
+    /// Unspecified contents: only for outputs written completely.
+    fn alloc_dirty(pool: &mut Pool, n: usize) -> Vec<Self>;
     fn wrap(v: Vec<Self>) -> Data;
     fn view(d: &Data) -> &[Self];
 }
 
 macro_rules! elem {
-    ($t:ty, $variant:ident, $alloc:ident) => {
+    ($t:ty, $variant:ident, $alloc:ident, $dirty:ident) => {
         impl Elem for $t {
             fn alloc(pool: &mut Pool, n: usize) -> Vec<Self> {
                 pool.$alloc(n)
+            }
+            fn alloc_dirty(pool: &mut Pool, n: usize) -> Vec<Self> {
+                pool.$dirty(n)
             }
             fn wrap(v: Vec<Self>) -> Data {
                 Data::$variant(v)
@@ -34,14 +39,17 @@ macro_rules! elem {
         }
     };
 }
-elem!(f32, F32, f32);
-elem!(i64, I64, i64);
-elem!(i32, I32, i32);
-elem!(u8, U8, u8);
-elem!(i8, I8, i8);
-elem!(bool, Bool, bool);
+elem!(f32, F32, f32, f32_dirty);
+elem!(i64, I64, i64, i64_dirty);
+elem!(i32, I32, i32, i32_dirty);
+elem!(u8, U8, u8, u8_dirty);
+elem!(i8, I8, i8, i8_dirty);
+elem!(bool, Bool, bool, bool_dirty);
 impl Elem for u16 {
     fn alloc(_: &mut Pool, n: usize) -> Vec<Self> {
+        vec![0; n]
+    }
+    fn alloc_dirty(_: &mut Pool, n: usize) -> Vec<Self> {
         vec![0; n]
     }
     fn wrap(v: Vec<Self>) -> Data {
@@ -104,7 +112,7 @@ pub(crate) fn norm_axis(axis: i64, rank: usize) -> Result<usize> {
 pub(crate) fn copy(x: &Tensor, ctx: &mut Ctx) -> Tensor {
     dispatch!(&x.data, T => {
         let src = T::view(&x.data);
-        let mut d = T::alloc(ctx.pool, src.len());
+        let mut d = T::alloc_dirty(ctx.pool, src.len());
         d.copy_from_slice(src);
         Tensor { shape: x.shape.clone(), data: T::wrap(d) }
     })
@@ -239,7 +247,7 @@ pub(crate) fn concat(xs: &[&Tensor], axis: i64, ctx: &mut Ctx) -> Result<Tensor>
     let inner: usize = shape[axis + 1..].iter().product();
     let n = numel(&shape)?;
     let data = dispatch!(&first.data, T => {
-        let mut d = T::alloc(ctx.pool, n);
+        let mut d = T::alloc_dirty(ctx.pool, n);
         let mut o = 0;
         for b in 0..outer {
             for x in xs {
@@ -336,7 +344,7 @@ pub(crate) fn slice(
     }
     let data = dispatch!(&x.data, T => {
         let src = T::view(&x.data);
-        let mut d = T::alloc(ctx.pool, n);
+        let mut d = T::alloc_dirty(ctx.pool, n);
         if n > 0 {
             if rank == 0 {
                 d[0] = src[0];
@@ -439,6 +447,34 @@ pub(crate) fn flatten(x: &Tensor, axis: i64, ctx: &mut Ctx) -> Result<Tensor> {
     Ok(with_shape(x, s, ctx))
 }
 
+/// `dst[j * r + i] = src[i * c + j]` (an `r` x `c` matrix transposed).
+fn transpose_tiles<T: Copy>(src: &[T], r: usize, c: usize, dst: &mut [T]) {
+    // four source rows at a time: each column gives four neighbouring destination elements
+    let mut i = 0;
+    while i + 4 <= r {
+        let (r0, r1, r2, r3) = (
+            &src[i * c..(i + 1) * c],
+            &src[(i + 1) * c..(i + 2) * c],
+            &src[(i + 2) * c..(i + 3) * c],
+            &src[(i + 3) * c..(i + 4) * c],
+        );
+        for j in 0..c {
+            let d = &mut dst[j * r + i..j * r + i + 4];
+            d[0] = r0[j];
+            d[1] = r1[j];
+            d[2] = r2[j];
+            d[3] = r3[j];
+        }
+        i += 4;
+    }
+    while i < r {
+        for j in 0..c {
+            dst[j * r + i] = src[i * c + j];
+        }
+        i += 1;
+    }
+}
+
 pub(crate) fn transpose(x: &Tensor, perm: Option<&[i64]>, ctx: &mut Ctx) -> Result<Tensor> {
     let rank = x.shape.len();
     let perm: Vec<usize> = match perm {
@@ -461,16 +497,56 @@ pub(crate) fn transpose(x: &Tensor, perm: Option<&[i64]>, ctx: &mut Ctx) -> Resu
         None => (0..rank).rev().collect(),
     };
     let shape: Vec<usize> = perm.iter().map(|&p| x.shape[p]).collect();
-    let mut ist = vec![1usize; rank];
-    for i in (0..rank.saturating_sub(1)).rev() {
-        ist[i] = ist[i + 1] * x.shape[i + 1];
+    // Axes of size 1 do not move data: drop them, then merge input axes that stay neighbours.
+    let keep: Vec<usize> = (0..rank).filter(|&a| x.shape[a] != 1).collect();
+    let mut rshape: Vec<usize> = keep.iter().map(|&a| x.shape[a]).collect();
+    let mut rperm: Vec<usize> = perm
+        .iter()
+        .filter(|&&p| x.shape[p] != 1)
+        .map(|&p| keep.iter().position(|&k| k == p).unwrap_or(0))
+        .collect();
+    let mut i = 0;
+    while i + 1 < rperm.len() {
+        if rperm[i + 1] == rperm[i] + 1 {
+            let a = rperm[i];
+            rshape[a] *= rshape[a + 1];
+            rshape.remove(a + 1);
+            rperm.remove(i + 1);
+            for p in rperm.iter_mut() {
+                if *p > a {
+                    *p -= 1;
+                }
+            }
+        } else {
+            i += 1;
+        }
     }
-    let st: Vec<usize> = perm.iter().map(|&p| ist[p]).collect();
+    let rr = rperm.len();
+    let mut ist = vec![1usize; rr];
+    for i in (0..rr.saturating_sub(1)).rev() {
+        ist[i] = ist[i + 1] * rshape[i + 1];
+    }
+    let st: Vec<usize> = rperm.iter().map(|&p| ist[p]).collect();
+    let oshape: Vec<usize> = rperm.iter().map(|&p| rshape[p]).collect();
     let n = numel(&shape)?;
+    // the last two (merged) axes swapped, the rest in place: batched 2-D transposes in tiles
+    let swap2 = rr >= 2
+        && rperm[rr - 1] == rr - 2
+        && rperm[rr - 2] == rr - 1
+        && (0..rr - 2).all(|i| rperm[i] == i);
     let data = dispatch!(&x.data, T => {
         let src = T::view(&x.data);
-        let mut d = T::alloc(ctx.pool, n);
-        for_each_run(&shape, [&st], |o, [off], [inner], len| {
+        let mut d = T::alloc_dirty(ctx.pool, n);
+        if swap2 {
+            let (r, c) = (rshape[rr - 2], rshape[rr - 1]);
+            if r * c > 0 {
+                for (sb, db) in src[..n].chunks_exact(r * c).zip(d.chunks_exact_mut(r * c)) {
+                    transpose_tiles(sb, r, c, db);
+                }
+            }
+            return Ok(Tensor { shape, data: T::wrap(d) });
+        }
+        for_each_run(&oshape, [&st], |o, [off], [inner], len| {
             if inner == 1 {
                 d[o..o + len].copy_from_slice(&src[off..off + len]);
             } else {
@@ -648,7 +724,7 @@ pub(crate) fn pad(
             Some(c) if !c.is_empty() => T::view(&c.data).first().copied().unwrap_or_default(),
             _ => T::default(),
         };
-        let mut d = T::alloc(ctx.pool, n);
+        let mut d = T::alloc_dirty(ctx.pool, n);
         if rank == 0 {
             if let Some(v) = src.first() {
                 d[0] = *v;
@@ -737,7 +813,7 @@ pub(crate) fn split(
         shape[axis] = p;
         let data = dispatch!(&x.data, T => {
             let src = T::view(&x.data);
-            let mut d = T::alloc(ctx.pool, outer * p * inner);
+            let mut d = T::alloc_dirty(ctx.pool, outer * p * inner);
             for b in 0..outer {
                 let s = (b * dim + start) * inner;
                 d[b * p * inner..(b + 1) * p * inner].copy_from_slice(&src[s..s + p * inner]);
@@ -759,6 +835,7 @@ mod tests {
         let mut ctx = Ctx {
             pool: &mut pool,
             threads: 1,
+            workers: &mut crate::workers::Workers::new(1),
         };
         f(&mut ctx)
     }
@@ -860,5 +937,44 @@ mod tests {
             assert!(reshape_shape(&[2, 3], &t64(vec![1], vec![5]), false).is_err());
             assert_eq!(unsqueeze_shape(&[3], &[0, -1]).unwrap(), vec![1, 3, 1]);
         });
+    }
+
+    #[test]
+    fn transpose_matches_index_reference() {
+        let cases: &[(&[usize], &[i64])] = &[
+            (&[1, 1001, 128, 1], &[0, 2, 1, 3]),
+            (&[1, 1, 7, 5], &[0, 3, 2, 1]),
+            (&[2, 3, 4], &[0, 2, 1]),
+            (&[2, 3, 4], &[2, 0, 1]),
+            (&[3, 1, 4, 5], &[3, 1, 0, 2]),
+            (&[5, 6], &[1, 0]),
+            (&[2, 3, 4, 5], &[0, 1, 3, 2]),
+            (&[1, 1, 1], &[2, 1, 0]),
+            (&[4, 0, 3], &[2, 1, 0]),
+            (&[], &[]),
+        ];
+        for &(shape, perm) in cases {
+            let n: usize = shape.iter().product();
+            let x = Tensor::from_f32(shape.to_vec(), (0..n).map(|i| i as f32).collect()).unwrap();
+            let y = ctx_run(|c| transpose(&x, Some(perm), c)).unwrap();
+            let oshape: Vec<usize> = perm.iter().map(|&p| shape[p as usize]).collect();
+            assert_eq!(y.shape, oshape);
+            let Data::F32(yv) = &y.data else { panic!() };
+            let rank = shape.len();
+            let mut ist = vec![1usize; rank];
+            for i in (0..rank.saturating_sub(1)).rev() {
+                ist[i] = ist[i + 1] * shape[i + 1];
+            }
+            for (o, &got) in yv.iter().enumerate() {
+                let mut rem = o;
+                let mut src = 0;
+                for d in (0..rank).rev() {
+                    let idx = rem % oshape[d];
+                    rem /= oshape[d];
+                    src += idx * ist[perm[d] as usize];
+                }
+                assert_eq!(got, src as f32, "{shape:?} {perm:?} at {o}");
+            }
+        }
     }
 }

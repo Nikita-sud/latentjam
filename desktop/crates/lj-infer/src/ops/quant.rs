@@ -64,7 +64,7 @@ pub(crate) fn quantize_linear(
     let (outer, np, inner) = axis_layout(x, sv.len(), axis)?;
     let (lo, hi) = if signed { (-128, 127) } else { (0, 255) };
     if signed {
-        let mut out = ctx.pool.i8(xv.len());
+        let mut out = ctx.pool.i8_dirty(xv.len());
         for o in 0..outer {
             for p in 0..np {
                 let base = (o * np + p) * inner;
@@ -78,7 +78,7 @@ pub(crate) fn quantize_linear(
             data: Data::I8(out),
         })
     } else {
-        let mut out = ctx.pool.u8(xv.len());
+        let mut out = ctx.pool.u8_dirty(xv.len());
         for o in 0..outer {
             for p in 0..np {
                 let base = (o * np + p) * inner;
@@ -252,7 +252,7 @@ pub(crate) fn dynamic_quantize_linear(x: &Tensor, ctx: &mut Ctx) -> Result<Vec<T
         return rt("DynamicQuantizeLinear needs float input");
     };
     let (scale, zp) = dynamic_params(v);
-    let mut out = ctx.pool.u8(v.len());
+    let mut out = ctx.pool.u8_dirty(v.len());
     quantize_u8(v, scale, zp, &mut out);
     Ok(vec![
         Tensor {
@@ -420,7 +420,7 @@ pub(crate) fn qlinear_add(
     let (za, zb, zc) = (zp1(Some(a[2]))?, zp1(Some(b[2]))?, zp1(c_zp)?);
     let shape = broadcast_shapes(&[&a[0].shape, &b[0].shape])?;
     let n = numel(&shape)?;
-    let mut out = ctx.pool.u8(n);
+    let mut out = ctx.pool.u8_dirty(n);
     match qladd_params(sa / sc, sb / sc) {
         Some((shift, ma, mb)) => {
             let round = 1i64 << (shift - 1);
