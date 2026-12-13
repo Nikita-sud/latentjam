@@ -1,0 +1,12 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-dsp"
+description = "LatentJam desktop: the app's equalizer and EBU R128 loudness meter, ported from its C++ audio cores"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
