@@ -329,8 +329,24 @@ fn read_tags_parallel(
     out.into_inner().unwrap()
 }
 
-fn is_hidden(name: &std::ffi::OsStr) -> bool {
-    name.as_encoded_bytes().first() == Some(&b'.')
+/// A leading dot hides an entry on every OS: folders copied from a Mac or from Linux keep such
+/// names. Windows also marks its own folders (`$RECYCLE.BIN` with deleted files in it,
+/// `System Volume Information`) with the system attribute; they matter once a whole drive is added.
+/// The hidden attribute alone does not skip: it is easy to set on one's own music by accident.
+fn is_hidden(entry: &fs::DirEntry) -> bool {
+    if entry.file_name().as_encoded_bytes().first() == Some(&b'.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+        // On Windows the entry already carries its attributes; this reads nothing from disk.
+        if let Ok(md) = entry.metadata() {
+            return md.file_attributes() & FILE_ATTRIBUTE_SYSTEM != 0;
+        }
+    }
+    false
 }
 
 fn has_audio_extension(path: &Path) -> bool {
@@ -349,7 +365,7 @@ fn walk(dir: &Path, sink: &mut dyn FnMut(Found)) {
     let mut entries: Vec<_> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
-        if is_hidden(&entry.file_name()) {
+        if is_hidden(&entry) {
             continue;
         }
         let Ok(ft) = entry.file_type() else { continue };
