@@ -1,0 +1,14 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-codec-alac"
+description = "LatentJam desktop: Apple Lossless (ALAC) decoder for MP4/M4A and CAF, derived from Apple's Apache-2.0 reference decoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core = { path = "../lj-core" }
+lj-mp4 = { path = "../lj-mp4" }

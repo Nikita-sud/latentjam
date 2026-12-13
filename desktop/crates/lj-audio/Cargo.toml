@@ -14,10 +14,11 @@ lj-core.workspace = true
 # MPL-2.0. Only the codecs and containers we play. Its SIMD features are left off until a
 # measurement shows they matter for playback.
 symphonia = { version = "0.6.1", default-features = false, features = [
-    "aac", "isomp4", "alac",
+    "aac", "isomp4",
 ] }
 lj-tags.workspace = true
 lj-codecs.workspace = true
+lj-codec-alac.workspace = true
 lj-codec-mp3.workspace = true
 lj-codec-vorbis.workspace = true
 cpal = "0.18"

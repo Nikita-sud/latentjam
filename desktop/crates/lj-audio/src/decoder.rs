@@ -24,15 +24,23 @@ impl DecoderFactory for SymphoniaFactory {
     }
 }
 
-/// The app's decoders: its own (WAV, AIFF, FLAC, Ogg FLAC, Vorbis, MPEG audio) by the file's
-/// content, and symphonia for the formats that do not have an own decoder yet (AAC and ALAC in
-/// MP4).
+/// The app's decoders: its own (WAV, AIFF, FLAC, Ogg FLAC, Vorbis, MPEG audio, ALAC) by the
+/// file's content, and symphonia for the one format that has no own decoder yet (AAC in MP4).
 pub struct AppDecoders;
 
 impl DecoderFactory for AppDecoders {
     fn open(&self, path: &Path) -> Result<Box<dyn Decoder>> {
         if is_mp4(path) {
-            return SymphoniaFactory.open(path);
+            // ALAC is decoded by own code; AAC still goes to symphonia.
+            return match lj_codec_alac::open(path) {
+                Err(e) if lj_codec_alac::is_not_our_format(&e) => SymphoniaFactory.open(path),
+                other => other,
+            };
+        }
+        match lj_codec_alac::open(path) {
+            // ALAC in a CAF file.
+            Err(e) if lj_codec_alac::is_not_our_format(&e) => {}
+            other => return other,
         }
         match lj_codecs::open(path) {
             Err(e) if lj_codecs::is_not_our_format(&e) => {}
