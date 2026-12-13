@@ -1,0 +1,21 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-audio"
+description = "LatentJam desktop: decoding, tag reading and sound output that work on every OS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core.workspace = true
+# MPL-2.0. Only the codecs and containers we play. Its SIMD features are left off until a
+# measurement shows they matter for playback.
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "mp3", "flac", "vorbis", "ogg", "aac", "isomp4", "alac", "wav", "pcm",
+] }
+lofty = { version = "0.26", default-features = false }
+cpal = "0.18"
+rubato = { version = "5.1", default-features = false, features = ["fft_resampler"] }

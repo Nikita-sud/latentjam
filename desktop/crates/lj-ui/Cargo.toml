@@ -1,0 +1,19 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-ui"
+description = "LatentJam desktop: the shared window, the same on every OS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core.workspace = true
+lj-platform.workspace = true
+# GPU renderer first, software renderer (tiny-skia) when no GPU works; ICED_BACKEND=tiny-skia
+# forces the software one. Theme detection is left out: it pulls a D-Bus stack for one colour.
+iced = { version = "0.14", default-features = false, features = [
+    "wgpu", "tiny-skia", "x11", "wayland", "thread-pool", "crisp",
+] }

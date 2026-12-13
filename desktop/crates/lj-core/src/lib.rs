@@ -1,0 +1,20 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The part of the desktop app that knows nothing about the operating system, the screen, the sound
+//! device or any decoder. Other crates plug into it through the traits in [`traits`].
+
+pub mod atomic_file;
+pub mod error;
+pub mod library;
+pub mod model;
+pub mod pathcodec;
+pub mod player;
+pub mod traits;
+
+pub use error::{Error, Result};
+pub use model::{track_key, TagInfo, Track, TrackId};
+pub use traits::{
+    AppDirs, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaControls, NowPlaying,
+    PcmFormat, TagReader,
+};

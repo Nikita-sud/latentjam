@@ -1,0 +1,20 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "latentjam"
+description = "LatentJam desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "latentjam"
+path = "src/main.rs"
+
+[dependencies]
+lj-core.workspace = true
+lj-audio.workspace = true
+lj-platform.workspace = true
+lj-ui.workspace = true

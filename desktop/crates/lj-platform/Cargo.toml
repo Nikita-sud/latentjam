@@ -1,0 +1,16 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-platform"
+description = "LatentJam desktop: the few things that differ per OS, behind one small API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core.workspace = true
+# On Linux the default features talk to the xdg-desktop-portal over D-Bus (libdbus loaded at run
+# time, no GTK linked) and fall back to the `zenity` program.
+rfd = "0.18"

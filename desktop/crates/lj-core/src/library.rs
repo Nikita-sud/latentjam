@@ -1,0 +1,471 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The music library: which folders the user added, and the tracks found in them.
+//!
+//! A scan walks the folders (cheap: names and file sizes only) and reads tags only for files that
+//! are new or changed since the last scan. What was read is kept in a cache file keyed by path,
+//! size and modification time, so a second start reads no tags at all.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{track_key, TagInfo, Track};
+use crate::traits::{AppDirs, TagReader};
+use crate::{atomic_file, pathcodec, Error, Result};
+
+/// File extensions the scan picks up (lower case). `m4a` also covers ALAC.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav",
+];
+
+const FOLDERS_FILE: &str = "folders.json";
+const CACHE_FILE: &str = "scan-cache-v1.json";
+
+/// The user's folders and where library files live.
+pub struct Library {
+    data_dir: PathBuf,
+    cache_dir: PathBuf,
+    folders: Vec<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FoldersFile {
+    version: u32,
+    /// Paths in [`pathcodec`] form so non-UTF-8 names survive.
+    folders: Vec<String>,
+}
+
+impl Library {
+    /// Loads the folder list. A missing or broken file means "no folders yet"; the broken file is
+    /// left on disk untouched until the next successful save replaces it.
+    pub fn open(dirs: &AppDirs) -> Library {
+        let path = dirs.data.join(FOLDERS_FILE);
+        let folders = match fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<FoldersFile>(&bytes) {
+                Ok(f) => f
+                    .folders
+                    .iter()
+                    .filter_map(|s| pathcodec::decode(s))
+                    .collect(),
+                Err(e) => {
+                    eprintln!("[library] cannot parse {}: {e}", path.display());
+                    Vec::new()
+                }
+            },
+            Err(_) => Vec::new(),
+        };
+        Library {
+            data_dir: dirs.data.clone(),
+            cache_dir: dirs.cache.clone(),
+            folders,
+        }
+    }
+
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
+    /// Adds a folder and saves the list. Returns `false` if it was already there.
+    pub fn add_folder(&mut self, folder: PathBuf) -> Result<bool> {
+        if self.folders.contains(&folder) {
+            return Ok(false);
+        }
+        self.folders.push(folder);
+        let file = FoldersFile {
+            version: 1,
+            folders: self.folders.iter().map(|p| pathcodec::encode(p)).collect(),
+        };
+        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| Error::Format(e.to_string()))?;
+        atomic_file::write(&self.data_dir.join(FOLDERS_FILE), &bytes)?;
+        Ok(true)
+    }
+
+    /// Scans all folders on a new thread. `on_event` is called from that thread.
+    pub fn start_scan(
+        &self,
+        reader: Arc<dyn TagReader>,
+        mut on_event: impl FnMut(ScanEvent) + Send + 'static,
+    ) -> JoinHandle<()> {
+        let folders = self.folders.clone();
+        let cache_dir = self.cache_dir.clone();
+        std::thread::Builder::new()
+            .name("library-scan".into())
+            .spawn(move || {
+                let result = scan(&folders, &cache_dir, reader.as_ref(), &mut |p| {
+                    on_event(ScanEvent::Progress(p))
+                });
+                on_event(ScanEvent::Finished(result));
+            })
+            .expect("spawn scan thread")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanProgress {
+    /// Audio files found so far by the walk.
+    pub found: usize,
+    /// Files whose tags are known (from cache or read).
+    pub done: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScanStats {
+    pub files: usize,
+    pub from_cache: usize,
+    pub tags_read: usize,
+    pub failed: usize,
+    pub walk_ms: u64,
+    pub total_ms: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ScanResult {
+    pub tracks: Vec<Track>,
+    pub stats: ScanStats,
+}
+
+#[derive(Clone, Debug)]
+pub enum ScanEvent {
+    Progress(ScanProgress),
+    Finished(ScanResult),
+}
+
+#[derive(Serialize, Deserialize)]
+struct CacheFile {
+    version: u32,
+    entries: Vec<CacheEntry>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct CacheEntry {
+    key: String,
+    size: u64,
+    mtime_ms: i64,
+    tags: TagInfo,
+    #[serde(default)]
+    failed: bool,
+}
+
+struct Found {
+    path: PathBuf,
+    size: u64,
+    mtime_ms: i64,
+}
+
+/// Scans `folders`, reusing and then rewriting the cache in `cache_dir`.
+pub fn scan(
+    folders: &[PathBuf],
+    cache_dir: &Path,
+    reader: &dyn TagReader,
+    progress: &mut dyn FnMut(ScanProgress),
+) -> ScanResult {
+    let start = Instant::now();
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    let mut last_report = Instant::now();
+    for folder in folders {
+        walk(folder, &mut |f: Found| {
+            // Nested folders must not list a file twice.
+            if seen.insert(track_key(&f.path)) {
+                found.push(f);
+                if last_report.elapsed().as_millis() >= 100 {
+                    last_report = Instant::now();
+                    progress(ScanProgress {
+                        found: found.len(),
+                        done: 0,
+                    });
+                }
+            }
+        });
+    }
+    let walk_ms = start.elapsed().as_millis() as u64;
+
+    let cache_path = cache_dir.join(CACHE_FILE);
+    let cache = load_cache(&cache_path);
+
+    let mut entries: Vec<Option<CacheEntry>> = Vec::with_capacity(found.len());
+    let mut misses = Vec::new();
+    for (i, f) in found.iter().enumerate() {
+        let key = pathcodec::encode(&f.path);
+        match cache.get(&key) {
+            Some(e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
+                entries.push(Some(e.clone()))
+            }
+            _ => {
+                entries.push(None);
+                misses.push(i);
+            }
+        }
+    }
+    let from_cache = found.len() - misses.len();
+    progress(ScanProgress {
+        found: found.len(),
+        done: from_cache,
+    });
+
+    let read = read_tags_parallel(&found, &misses, reader, from_cache, progress);
+    let mut failed = 0;
+    for (i, entry) in read {
+        failed += usize::from(entry.failed);
+        entries[i] = Some(entry);
+    }
+
+    let mut tracks = Vec::with_capacity(found.len());
+    let mut new_cache = Vec::with_capacity(found.len());
+    for (f, e) in found.into_iter().zip(entries) {
+        let Some(e) = e else { continue };
+        tracks.push(Track::from_tags(f.path, e.tags.clone(), f.size, f.mtime_ms));
+        new_cache.push(e);
+    }
+    tracks.sort_by(|a, b| a.path.cmp(&b.path));
+
+    // Rewrite the cache only when something changed: a pure cache start writes nothing.
+    if !misses.is_empty() || new_cache.len() != cache.len() {
+        let file = CacheFile {
+            version: 1,
+            entries: new_cache,
+        };
+        match serde_json::to_vec(&file) {
+            Ok(bytes) => {
+                if let Err(e) = atomic_file::write(&cache_path, &bytes) {
+                    eprintln!("[library] cannot write scan cache: {e}");
+                }
+            }
+            Err(e) => eprintln!("[library] cannot encode scan cache: {e}"),
+        }
+    }
+
+    let stats = ScanStats {
+        files: tracks.len(),
+        from_cache,
+        tags_read: misses.len(),
+        failed,
+        walk_ms,
+        total_ms: start.elapsed().as_millis() as u64,
+    };
+    ScanResult { tracks, stats }
+}
+
+fn load_cache(path: &Path) -> HashMap<String, CacheEntry> {
+    let Ok(bytes) = fs::read(path) else {
+        return HashMap::new();
+    };
+    match serde_json::from_slice::<CacheFile>(&bytes) {
+        Ok(f) if f.version == 1 => f.entries.into_iter().map(|e| (e.key.clone(), e)).collect(),
+        Ok(_) => HashMap::new(),
+        Err(e) => {
+            eprintln!("[library] ignoring broken scan cache: {e}");
+            HashMap::new()
+        }
+    }
+}
+
+/// Reads tags of the files at `indices` on a few threads; tag reading is mostly file I/O and
+/// parsing, so it scales with cores on a large first scan.
+fn read_tags_parallel(
+    found: &[Found],
+    indices: &[usize],
+    reader: &dyn TagReader,
+    done_before: usize,
+    progress: &mut dyn FnMut(ScanProgress),
+) -> Vec<(usize, CacheEntry)> {
+    if indices.is_empty() {
+        return Vec::new();
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(1, 8)
+        .min(indices.len());
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let out = Mutex::new(Vec::with_capacity(indices.len()));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let n = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&i) = indices.get(n) else { break };
+                let f = &found[i];
+                let (tags, failed) = match reader.read(&f.path) {
+                    Ok(t) => (t, false),
+                    Err(e) => {
+                        eprintln!("[library] tags of {}: {e}", f.path.display());
+                        (TagInfo::default(), true)
+                    }
+                };
+                let entry = CacheEntry {
+                    key: pathcodec::encode(&f.path),
+                    size: f.size,
+                    mtime_ms: f.mtime_ms,
+                    tags,
+                    failed,
+                };
+                out.lock().unwrap().push((i, entry));
+                done.fetch_add(1, Ordering::Relaxed);
+            });
+        }
+        // The calling thread reports progress while the workers run.
+        let total = found.len();
+        loop {
+            let d = done.load(Ordering::Relaxed);
+            progress(ScanProgress {
+                found: total,
+                done: done_before + d,
+            });
+            if d >= indices.len() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+    out.into_inner().unwrap()
+}
+
+fn is_hidden(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().first() == Some(&b'.')
+}
+
+fn has_audio_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| AUDIO_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+        .unwrap_or(false)
+}
+
+/// Depth-first walk. Symlinked folders are not entered (they can loop); symlinked files are kept.
+fn walk(dir: &Path, sink: &mut dyn FnMut(Found)) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        eprintln!("[library] cannot read folder {}", dir.display());
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if is_hidden(&entry.file_name()) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        let path = entry.path();
+        if ft.is_dir() {
+            walk(&path, sink);
+        } else if (ft.is_file() || ft.is_symlink()) && has_audio_extension(&path) {
+            let Ok(md) = fs::metadata(&path) else {
+                continue;
+            };
+            if !md.is_file() {
+                continue;
+            }
+            sink(Found {
+                size: md.len(),
+                mtime_ms: mtime_ms(md.modified().ok()),
+                path,
+            });
+        }
+    }
+}
+
+fn mtime_ms(t: Option<SystemTime>) -> i64 {
+    match t.map(|t| t.duration_since(UNIX_EPOCH)) {
+        Some(Ok(d)) => d.as_millis() as i64,
+        Some(Err(e)) => -(e.duration().as_millis() as i64),
+        None => 0,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    pub(crate) fn temp_dir(tag: &str) -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "lj-core-test-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    struct CountingReader(AtomicUsize);
+    impl TagReader for CountingReader {
+        fn read(&self, path: &Path) -> Result<TagInfo> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if path.to_string_lossy().contains("broken") {
+                return Err(Error::Decode("bad".into()));
+            }
+            Ok(TagInfo {
+                title: Some(format!("T {}", path.file_name().unwrap().to_string_lossy())),
+                duration_ms: 1000,
+                ..Default::default()
+            })
+        }
+    }
+
+    #[test]
+    fn scan_finds_audio_skips_hidden_and_uses_cache() {
+        let root = temp_dir("scan");
+        let music = root.join("music");
+        fs::create_dir_all(music.join("sub")).unwrap();
+        fs::create_dir_all(music.join(".hidden")).unwrap();
+        for name in [
+            "a.mp3",
+            "sub/b.FLAC",
+            "c.txt",
+            ".d.mp3",
+            ".hidden/e.ogg",
+            "broken.ogg",
+        ] {
+            fs::write(music.join(name), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        let r1 = scan(std::slice::from_ref(&music), &cache, &reader, &mut |_| {});
+        let names: Vec<_> = r1.tracks.iter().map(|t| t.title.clone()).collect();
+        assert_eq!(names, vec!["T a.mp3", "broken", "T b.FLAC"]);
+        assert_eq!(r1.stats.tags_read, 3);
+        assert_eq!(r1.stats.failed, 1);
+
+        let r2 = scan(
+            &[music.clone(), music.join("sub")],
+            &cache,
+            &reader,
+            &mut |_| {},
+        );
+        assert_eq!(r2.stats.files, 3, "nested folder must not duplicate");
+        assert_eq!(r2.stats.tags_read, 0);
+        assert_eq!(r2.stats.from_cache, 3);
+        assert_eq!(reader.0.load(Ordering::Relaxed), 3);
+
+        // A changed file is read again.
+        fs::write(music.join("a.mp3"), b"longer").unwrap();
+        let r3 = scan(&[music], &cache, &reader, &mut |_| {});
+        assert_eq!(r3.stats.tags_read, 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn folders_persist() {
+        let root = temp_dir("folders");
+        let dirs = AppDirs {
+            data: root.join("d"),
+            cache: root.join("c"),
+        };
+        let mut lib = Library::open(&dirs);
+        assert!(lib.add_folder(PathBuf::from("/m/Кино")).unwrap());
+        assert!(!lib.add_folder(PathBuf::from("/m/Кино")).unwrap());
+        let lib2 = Library::open(&dirs);
+        assert_eq!(lib2.folders(), &[PathBuf::from("/m/Кино")]);
+        let _ = fs::remove_dir_all(root);
+    }
+}
