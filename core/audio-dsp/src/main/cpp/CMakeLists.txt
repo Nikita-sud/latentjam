@@ -45,6 +45,8 @@ if(LJ_EQ_TESTS)
     add_test(NAME aac COMMAND lj_aac_test)
     # Decodes an ADTS file to raw PCM, for tools/aac/compare.py.
     add_executable(lj_aac_tool tests/lj_aac_tool.cpp ${LJ_AAC_SOURCES})
+    # The library's arithmetic: without these the tool's samples differ from the app's in their last bits.
+    target_compile_options(lj_aac_tool PRIVATE -O3 -ffp-contract=off -fno-fast-math)
 endif()
 
 option(LJ_EQ_APPLE_TESTS "Run AVAudioEngine tests (requires available host CoreAudio services)" OFF)
