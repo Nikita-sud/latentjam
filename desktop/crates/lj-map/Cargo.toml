@@ -1,0 +1,18 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-map"
+description = "LatentJam desktop: the library map's 2-D layout (VP-tree neighbours + Barnes-Hut t-SNE), a Rust port of the app's ljmap core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[features]
+# Experiments only (see src/math.rs): compute expf / logf through f64, to measure how far a
+# different C library's last bit moves the layout. Never enable them in the app.
+experiment-f64-expf = []
+experiment-f64-logf = []
