@@ -16,6 +16,7 @@ lj-codecs.workspace = true
 lj-codec-aac.workspace = true
 lj-codec-alac.workspace = true
 lj-codec-mp3.workspace = true
+lj-codec-opus.workspace = true
 lj-codec-vorbis.workspace = true
 cpal = "0.18"
 rubato = { version = "5.1", default-features = false, features = ["fft_resampler"] }

@@ -18,6 +18,7 @@ lj-tags = { path = "crates/lj-tags" }
 lj-codecs = { path = "crates/lj-codecs" }
 lj-codec-aac = { path = "crates/lj-codec-aac" }
 lj-codec-alac = { path = "crates/lj-codec-alac" }
+lj-codec-opus = { path = "crates/lj-codec-opus" }
 lj-codec-mp3 = { path = "crates/lj-codec-mp3" }
 lj-codec-vorbis = { path = "crates/lj-codec-vorbis" }
 lj-platform = { path = "crates/lj-platform" }
