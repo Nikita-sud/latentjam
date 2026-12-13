@@ -20,6 +20,20 @@ internal class AacPacketDecoder private constructor(private var handle: Long) : 
         private set
     override var formatKnown: Boolean = false
         private set
+
+    /** Samples a packet decodes to: 1024, or 2048 with SBR. */
+    private var frameSamples: Int = CORE_FRAME_SAMPLES
+
+    // The SBR filterbanks (analysis and synthesis) delay the sound by 481 samples of the core, twice that at the
+    // output rate: measured on Apple's HE-AAC, whose output lines up with the encoder's input only with this cut too.
+    override val ownDelay: Int get() = if (frameSamples > CORE_FRAME_SAMPLES) SBR_DELAY_SAMPLES else 0
+
+    // Counted in packets of the core, so the same whether or not the first packet has shown SBR yet.
+    override val seekWarmUpUs: Long
+        get() = minOf(
+            SEEK_WARM_UP_PACKETS * frameSamples * C.MICROS_PER_SECOND / maxOf(sampleRate, 1),
+            SEEK_WARM_UP_LIMIT_US,
+        )
     override val pcmEncoding: Int = C.ENCODING_PCM_16BIT
     override val maxOutputBytes: Int = MAX_FRAME_SAMPLES * MAX_CHANNELS * 2
     override val maxPacketBytes: Int = MAX_PACKET_BYTES
@@ -34,6 +48,7 @@ internal class AacPacketDecoder private constructor(private var handle: Long) : 
         val format = checkNotNull(NativeAacJni.format(handle))
         sampleRate = format[0]
         channels = format[1]
+        frameSamples = format[2]
         formatKnown = format[3] != 0
     }
 
@@ -61,6 +76,15 @@ internal class AacPacketDecoder private constructor(private var handle: Long) : 
         /** No access unit is larger: 6,144 bits a channel by the standard, 8,191 bytes by the ADTS length field. */
         const val MAX_PACKET_BYTES = 16384
         private const val MAX_FRAME_SAMPLES = 2048
+        private const val CORE_FRAME_SAMPLES = 1024
+        private const val SBR_DELAY_SAMPLES = 962
+
+        /**
+         * AAC-LC is settled after one packet. The high band of HE-AAC waits for the stream's next SBR header: Apple's
+         * encoder sends one every 1 to about 40 packets, and the envelope smoothing wants a few more.
+         */
+        private const val SEEK_WARM_UP_PACKETS = 48L
+        private const val SEEK_WARM_UP_LIMIT_US = 2_500_000L
         private const val MAX_CHANNELS = 2
 
         /** A decoder for an AudioSpecificConfig, or null when this decoder does not take the stream. */

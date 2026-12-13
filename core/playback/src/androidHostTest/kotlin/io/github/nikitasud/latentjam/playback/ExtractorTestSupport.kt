@@ -20,7 +20,13 @@ import kotlin.test.assertEquals
 /** Runs [extractor] over [bytes] to the end of input. */
 internal fun runExtractor(extractor: Extractor, bytes: ByteArray, output: Capture) {
     extractor.init(output)
-    var position = 0L
+    readToEnd(extractor, bytes, 0L)
+    extractor.release()
+}
+
+/** Reads [bytes] from [start] to the end of input, following the seeks the extractor asks for. */
+internal fun readToEnd(extractor: Extractor, bytes: ByteArray, start: Long) {
+    var position = start
     val holder = PositionHolder()
     while (true) {
         val input = DefaultExtractorInput(ArrayReader(bytes, position.toInt()), position, bytes.size.toLong())
@@ -31,7 +37,6 @@ internal fun runExtractor(extractor: Extractor, bytes: ByteArray, output: Captur
         if (result == Extractor.RESULT_END_OF_INPUT) break
         position = holder.position
     }
-    extractor.release()
 }
 
 internal class ArrayReader(private val bytes: ByteArray, private var position: Int) : DataReader {
@@ -48,13 +53,19 @@ internal class Capture : ExtractorOutput {
     val tracks = LinkedHashMap<Int, Track>()
     override fun track(id: Int, type: Int): TrackOutput = tracks.getOrPut(id) { Track() }
     override fun endTracks() = Unit
-    override fun seekMap(seekMap: SeekMap) = Unit
+    var seekMap: SeekMap? = null
+    override fun seekMap(seekMap: SeekMap) {
+        this.seekMap = seekMap
+    }
 }
 
 internal class Track : TrackOutput {
     var format: Format? = null
     val data = ByteArrayOutputStream()
     private val sizes = ArrayList<Int>()
+
+    /** The time of each sample, in the order written. */
+    val times = ArrayList<Long>()
 
     override fun format(format: Format) {
         this.format = format
@@ -77,6 +88,14 @@ internal class Track : TrackOutput {
     override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
         assertEquals(0, offset)
         sizes += size
+        times += timeUs
+    }
+
+    /** Forgets what was written, as a seek empties the player's queue. */
+    fun clear() {
+        data.reset()
+        sizes.clear()
+        times.clear()
     }
 
     /** The samples, cut from the written bytes by their sizes. */

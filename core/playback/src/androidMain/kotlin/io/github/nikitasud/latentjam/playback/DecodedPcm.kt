@@ -10,6 +10,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
@@ -20,6 +21,7 @@ import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.SniffFailure
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.text.SubtitleParser
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The codecs LatentJam decodes itself on Android, in place of the platform:
@@ -61,7 +63,11 @@ internal class PcmMeter {
 /** [inner], with every ALAC and AAC track it outputs decoded to PCM. */
 @OptIn(UnstableApi::class)
 internal class DecodedPcmExtractor(private val inner: Extractor, private val meter: PcmMeter? = null) : Extractor {
-    private val tracks = ArrayList<DecodedPcmTrackOutput>()
+    // Read by the seek map on the playback thread while the loading thread adds tracks.
+    private val tracks = CopyOnWriteArrayList<DecodedPcmTrackOutput>()
+
+    /** How far before a seek's target reading starts, for the decoder to be settled when it gets there. */
+    private fun seekWarmUpUs(): Long = tracks.maxOfOrNull { it.seekWarmUpUs } ?: 0L
 
     override fun sniff(input: ExtractorInput): Boolean = inner.sniff(input)
     override fun getSniffFailureDetails(): List<SniffFailure> = inner.sniffFailureDetails
@@ -75,7 +81,7 @@ internal class DecodedPcmExtractor(private val inner: Extractor, private val met
             }
 
             override fun endTracks() = output.endTracks()
-            override fun seekMap(seekMap: SeekMap) = output.seekMap(seekMap)
+            override fun seekMap(seekMap: SeekMap) = output.seekMap(WarmUpSeekMap(seekMap))
         })
     }
 
@@ -85,7 +91,23 @@ internal class DecodedPcmExtractor(private val inner: Extractor, private val met
         // Bytes of a packet cut off by the seek never get their metadata; drop them, and the decoder's history
         // of the signal before the seek with them.
         tracks.forEach(DecodedPcmTrackOutput::discardPending)
-        inner.seek(position, timeUs)
+        val warmUpUs = seekWarmUpUs()
+        if (warmUpUs <= 0 || timeUs <= 0) return inner.seek(position, timeUs)
+        // A decoder that starts in the middle of a stream is not settled at once: the first AAC frame lacks the
+        // half it shares with the one before, and the high band of HE-AAC stays silent until the stream's next
+        // header. Reading starts earlier by the warm-up, and what is decoded before the target is not passed on.
+        tracks.forEach { it.dropBefore(timeUs) }
+        inner.seek(position, maxOf(0L, timeUs - warmUpUs))
+    }
+
+    /** [inner], with every position moved back by the warm-up, as [seek] moves its time. */
+    private inner class WarmUpSeekMap(private val inner: SeekMap) : SeekMap {
+        override fun isSeekable(): Boolean = inner.isSeekable
+        override fun getDurationUs(): Long = inner.durationUs
+        override fun getSeekPoints(timeUs: Long): SeekMap.SeekPoints {
+            val warmUpUs = seekWarmUpUs()
+            return inner.getSeekPoints(if (warmUpUs <= 0 || timeUs <= 0) timeUs else maxOf(0L, timeUs - warmUpUs))
+        }
     }
 
     override fun release() {
@@ -123,6 +145,18 @@ internal interface PacketPcmDecoder : AutoCloseable {
 
     /** Forgets the signal before a seek. */
     fun reset() = Unit
+
+    /**
+     * Samples, at the output rate, by which the decoder's own filters delay the sound. The priming a container
+     * names is the encoder's and does not count it.
+     */
+    val ownDelay: Int get() = 0
+
+    /**
+     * How much of the stream before a seek's target has to be decoded for the sound at the target to be that of a
+     * straight decode. The same from the moment the decoder is opened.
+     */
+    val seekWarmUpUs: Long get() = 0
 }
 
 /**
@@ -144,6 +178,18 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
     private val held = ArrayList<HeldPacket>()
 
     private class HeldPacket(val bytes: ByteArray, val timeUs: Long, val flags: Int)
+
+    /** The warm-up of this track's decoder, 0 without one. Read on the playback thread too. */
+    @Volatile
+    var seekWarmUpUs: Long = 0L
+        private set
+
+    /** After a seek: PCM that ends at or before this time is warm-up and is not passed on. */
+    private var dropBeforeUs = C.TIME_UNSET
+
+    fun dropBefore(timeUs: Long) {
+        if (seekWarmUpUs > 0) dropBeforeUs = timeUs
+    }
     private var pending = ByteArray(0)
     private var pendingLength = 0
     private val scratch = ParsableByteArray()
@@ -151,6 +197,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
     override fun format(format: Format) {
         decoder?.close()
         decoder = null
+        seekWarmUpUs = 0
         undeclared = null
         unproven = null
         held.clear()
@@ -161,6 +208,7 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
             return
         }
         decoder = opened
+        seekWarmUpUs = opened.seekWarmUpUs
         unproven = format
         if (opened.formatKnown) inner.format(pcmFormat(format, opened)) else undeclared = format
     }
@@ -192,11 +240,18 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
         // The samples to cut off both ends (the encoder's priming and padding) are counted at the rate the container
         // names. With SBR the decoder gives twice that rate where the configuration did not say so.
         val named = source.sampleRate
-        if (named > 0 && named != decoder.sampleRate) {
-            fun scaled(count: Int) = (count.toLong() * decoder.sampleRate / named).toInt()
-            if (source.encoderDelay > 0) builder.setEncoderDelay(scaled(source.encoderDelay))
-            if (source.encoderPadding > 0) builder.setEncoderPadding(scaled(source.encoderPadding))
+        val scale = named > 0 && named != decoder.sampleRate
+        fun scaled(count: Int) = if (scale) (count.toLong() * decoder.sampleRate / named).toInt() else count
+        var delay = scaled(maxOf(source.encoderDelay, 0))
+        var padding = scaled(maxOf(source.encoderPadding, 0))
+        // The decoder's own delay moves the sound later by as much: more to cut at the start, less at the end. Only
+        // where the container names what to cut; without that every decoded sample plays, as before.
+        if (decoder.ownDelay > 0 && (delay > 0 || padding > 0)) {
+            delay += decoder.ownDelay
+            padding = maxOf(0, padding - decoder.ownDelay)
         }
+        if (delay != source.encoderDelay) builder.setEncoderDelay(delay)
+        if (padding != source.encoderPadding) builder.setEncoderPadding(padding)
         return builder.build()
     }
 
@@ -238,6 +293,8 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
                 held += HeldPacket(pending.copyOfRange(start, end), timeUs, flags)
                 if (held.size >= TRIAL_PACKETS) {
                     this.decoder = null
+                    seekWarmUpUs = 0
+                    dropBeforeUs = C.TIME_UNSET
                     decoder.close()
                     unproven = null
                     undeclared = null
@@ -267,25 +324,39 @@ internal class DecodedPcmTrackOutput(private val inner: TrackOutput, private val
                 undeclared = null
                 inner.format(pcmFormat(it, decoder))
             }
-            scratch.reset(pcm.bytes, pcm.length)
-            inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
-            inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
-            meter?.let { it.bytes += pcm.length }
+            if (!isWarmUp(timeUs, pcm.length, decoder)) {
+                scratch.reset(pcm.bytes, pcm.length)
+                inner.sampleData(scratch, pcm.length, TrackOutput.SAMPLE_DATA_PART_MAIN)
+                inner.sampleMetadata(timeUs, flags or C.BUFFER_FLAG_KEY_FRAME, pcm.length, 0, null)
+                meter?.let { it.bytes += pcm.length }
+            }
         }
         // Keep only the bytes after the packet: they belong to the next one.
         System.arraycopy(pending, end, pending, 0, pendingLength - end)
         pendingLength -= end
     }
 
+    /** Whether a packet's PCM ends at or before the target of the last seek. The first that does not ends the warm-up. */
+    private fun isWarmUp(timeUs: Long, pcmBytes: Int, decoder: PacketPcmDecoder): Boolean {
+        if (dropBeforeUs == C.TIME_UNSET) return false
+        val frames = pcmBytes / Util.getPcmFrameSize(decoder.pcmEncoding, decoder.channels)
+        val endUs = timeUs + frames * C.MICROS_PER_SECOND / decoder.sampleRate
+        if (endUs <= dropBeforeUs) return true
+        dropBeforeUs = C.TIME_UNSET
+        return false
+    }
+
     fun discardPending() {
         pendingLength = 0
         held.clear()
+        dropBeforeUs = C.TIME_UNSET
         decoder?.reset()
     }
 
     fun release() {
         decoder?.close()
         decoder = null
+        seekWarmUpUs = 0
         undeclared = null
         unproven = null
         held.clear()

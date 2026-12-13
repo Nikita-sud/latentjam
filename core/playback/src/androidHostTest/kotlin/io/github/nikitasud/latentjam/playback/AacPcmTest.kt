@@ -51,6 +51,60 @@ class AacPcmTest {
     }
 
     @Test
+    fun heAacIsCutByItsPrimingAndByTheDecodersOwnDelay() {
+        // Apple's encoder names 2112 samples of priming at the core's rate, 4224 at the doubled one. The SBR
+        // filterbanks delay the sound by 962 more, which is cut at the start and no longer at the end.
+        for (name in listOf("he.m4a", "hev2.m4a")) {
+            val result = extract(name)
+            assertEquals(2112, result.bareFormat.encoderDelay, name)
+            assertEquals(2 * 2112 + 962, result.audioFormat.encoderDelay, name)
+            assertEquals(2 * result.bareFormat.encoderPadding - 962, result.audioFormat.encoderPadding, name)
+        }
+    }
+
+    @Test
+    fun aSeekStartsWithTheSoundOfAStraightDecode() {
+        // Reading starts before the target, and what is decoded on the way there is not passed on: the first
+        // samples after the seek are those a decode from the start of the file gives at that place.
+        for ((name, frame) in listOf("lc.m4a" to 1024, "lc_apple.m4a" to 1024, "he.m4a" to 2048, "hev2.m4a" to 2048)) {
+            val bytes = resource(name)
+            val straight = extract(name).pcm
+            val capture = Capture()
+            val extractor = DecodedPcmExtractor(Mp4Extractor())
+            extractor.init(capture)
+            readToEnd(extractor, bytes, 0L)
+            val track = capture.tracks.values.single { it.format?.let { f -> MimeTypes.isAudio(f.sampleMimeType) } == true }
+            val frameBytes = frame * 2 * 2
+            val packets = straight.size / frameBytes
+            val all = track.times.toList()
+            assertEquals(packets, all.size, name)
+            for (target in listOf(packets / 3, packets / 2, packets - 2)) {
+                // In the middle of a packet: the one that holds the time is the first to come out.
+                val timeUs = (all[target] + all[target + 1]) / 2
+                track.clear()
+                val seekMap = checkNotNull(capture.seekMap)
+                extractor.seek(seekMap.getSeekPoints(timeUs).first.position, timeUs)
+                readToEnd(extractor, bytes, seekMap.getSeekPoints(timeUs).first.position)
+                assertEquals(all.subList(target, packets), track.times, "$name: packets after a seek to $target")
+                val got = track.data.toByteArray()
+                assertEquals(straight.size - target * frameBytes, got.size, name)
+                val ratio = energy(got, 0, frameBytes) / energy(straight, target * frameBytes, frameBytes)
+                assertTrue(ratio in 0.8..1.25, "$name: the first frame after a seek to $target has $ratio of its energy")
+            }
+            extractor.release()
+        }
+    }
+
+    private fun energy(bytes: ByteArray, from: Int, length: Int): Double {
+        var sum = 1.0
+        for (at in from until from + length step 2) {
+            val v = ((bytes[at].toInt() and 255) or (bytes[at + 1].toInt() shl 8)).toShort().toDouble()
+            sum += v * v
+        }
+        return sum
+    }
+
+    @Test
     fun heAacV2PlaysInStereo() {
         // A mono core with parametric stereo.
         val result = extract("hev2.m4a")
@@ -82,8 +136,10 @@ class AacPcmTest {
         assertEquals(MimeTypes.AUDIO_RAW, format.sampleMimeType)
         assertEquals(44100, format.sampleRate)
         assertEquals(2, format.channelCount)
-        assertEquals(2000, format.encoderDelay)
-        assertEquals(20, format.encoderPadding)
+        // Twice the priming at the doubled rate, and the 962 samples of the SBR filterbanks moved from the end to
+        // the start.
+        assertEquals(2000 + 962, format.encoderDelay)
+        assertEquals(0, format.encoderPadding)
         assertClose(resource("hev2.pcm"), inner.data.toByteArray(), tolerance = 1)
         // The analysis asks for the rate before it reads, so such a stream stays with the platform there.
         assertNull(AppAnalysisDecoders.open("audio/mp4a-latm", byteArrayOf(0x13, 0x88.toByte())))
