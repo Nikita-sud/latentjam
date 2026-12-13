@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Stable identity of a track. Built only by [`track_key`], so a later OS that compares paths
-/// without case (Windows) changes one function and nothing else.
+/// Stable identity of a track. Built only by [`track_key`]; what counts as the same path on each
+/// OS (Windows compares without case) is decided in [`crate::pathcodec::key`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TrackId(pub String);
 
 /// The id of the track stored at `path`.
 pub fn track_key(path: &Path) -> TrackId {
-    TrackId(crate::pathcodec::encode(path))
+    TrackId(crate::pathcodec::key(path))
 }
 
 /// What a tag reader finds in a file. Every field is optional because real files lack any of them.
