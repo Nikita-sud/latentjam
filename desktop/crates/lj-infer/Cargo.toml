@@ -1,0 +1,12 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-infer"
+description = "LatentJam desktop: a small ONNX interpreter for the app's own models, std only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

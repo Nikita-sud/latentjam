@@ -1,0 +1,802 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! `latentjam:Q4Conv1x1`: a 1x1 convolution (a GEMM over the channel axis) with 4-bit weights in
+//! KleidiAI's packed layout, uint8 activations and outputs.
+//!
+//! This follows the portable path of the app's own C++ operator (`core/ort-ops/.../ljq4.cc`),
+//! whose float steps repeat KleidiAI's, so the result is the same on every path it has:
+//!
+//! * per channel (`block = 0`): `total = sum (x - 128) q + (128 - x_zp) sum q` (exact);
+//!   `value = float(16 total) * (scale_x16 * 0.0625 * x_scale) + bias` (two roundings);
+//! * per block of 32 (`block = 32`): `sum = fma(float(acc_g), scale_g, sum)` over the blocks, then
+//!   `value = fma(zp_sum, 128 - x_zp, sum) * x_scale + bias`;
+//! * then `y = clamp(round_half_even(value * (1 / y_scale)) + y_zp, 0, 255)`.
+
+use std::sync::{Arc, Mutex};
+
+use super::igemm::{self, PackedB};
+use super::Ctx;
+use crate::error::{rt, Error, Result};
+use crate::tensor::{Data, Tensor};
+
+const NR: usize = 8;
+const GROUP: usize = 32;
+const CHUNK: usize = 64;
+
+fn round_up(a: usize, b: usize) -> usize {
+    a.div_ceil(b) * b
+}
+
+/// Packed weight bytes for `n` outputs over `k` inputs.
+pub fn weight_bytes(n: usize, k: usize, block: usize) -> usize {
+    if block == 0 {
+        round_up(n, NR) * (round_up(k, GROUP) / 2 + 12)
+    } else {
+        round_up(n, NR) / NR * (round_up(k, GROUP) / GROUP * NR * 18 + NR * 8)
+    }
+}
+
+/// bf16 bits to float.
+pub fn bf16_to_f32(b: u16) -> f32 {
+    f32::from_bits(u32::from(b) << 16)
+}
+
+/// Float to bf16, round to nearest, ties to even.
+pub fn f32_to_bf16(v: f32) -> u16 {
+    let bits = v.to_bits();
+    ((bits.wrapping_add(0x7FFF).wrapping_add((bits >> 16) & 1)) >> 16) as u16
+}
+
+/// Weights decoded for one K.
+#[derive(Debug)]
+struct Unpacked {
+    k: usize,
+    /// Padded row length of `values` (16 for the dot kernels).
+    kp: usize,
+    values: Vec<i8>,
+    /// block 0: per-channel sum of values; unused for blocks.
+    sums: Vec<i32>,
+    /// block 0: per channel (x16, as the C++ keeps it); blocks: per channel and group.
+    scales: Vec<f32>,
+    bias: Vec<f32>,
+    /// blocks: the stored zero-point sums.
+    block_sums: Vec<f32>,
+    /// block 0: the values packed for the int8 GEMM (then `values` is empty).
+    packed: Option<PackedB>,
+}
+
+/// The node's weights: the packed blob, decoded on first use for the K that arrives.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    n: usize,
+    block: usize,
+    blob: Vec<u8>,
+    cache: Mutex<Option<Arc<Unpacked>>>,
+}
+
+impl Prepared {
+    pub(crate) fn new(w: &Tensor, n: usize, block: usize) -> Result<Prepared> {
+        let Data::U8(b) = &w.data else {
+            return Err(Error::Invalid("Q4Conv1x1 weights must be uint8".into()));
+        };
+        Ok(Prepared {
+            n,
+            block,
+            blob: b.clone(),
+            cache: Mutex::new(None),
+        })
+    }
+
+    fn unpacked(&self, k: usize) -> Result<Arc<Unpacked>> {
+        let mut c = self
+            .cache
+            .lock()
+            .map_err(|_| Error::Runtime("Q4Conv1x1 weight cache poisoned".into()))?;
+        if let Some(u) = c.as_ref() {
+            if u.k == k {
+                return Ok(u.clone());
+            }
+        }
+        let u = Arc::new(if self.block == 0 {
+            unpack_channels(&self.blob, self.n, k)
+        } else {
+            unpack_blocks(&self.blob, self.n, k)
+        });
+        *c = Some(u.clone());
+        Ok(u)
+    }
+}
+
+fn f32_at(b: &[u8], i: usize) -> f32 {
+    f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+fn unpack_channels(w: &[u8], n: usize, k: usize) -> Unpacked {
+    let internal = round_up(k, GROUP);
+    let bytes = NR * internal / 2;
+    let stride = bytes + NR * 12;
+    let kp = round_up(k, 16);
+    let mut values = vec![0i8; n * kp];
+    let mut scales = vec![0f32; n];
+    let mut bias = vec![0f32; n];
+    for first in (0..n).step_by(NR) {
+        let src = &w[first / NR * stride..];
+        for (i, &packed) in src.iter().enumerate().take(bytes) {
+            let blk = i / 8;
+            let sup = blk / NR;
+            let lane = blk % NR;
+            let base = i % 8 + sup * 8;
+            let k0 = base + base / 16 * 16;
+            let k1 = k0 + 16;
+            let o = first + lane;
+            if o >= n {
+                continue;
+            }
+            let byte = packed ^ 0x88;
+            if k0 < k {
+                values[o * kp + k0] = (byte & 0x0F) as i8 - 8;
+            }
+            if k1 < k {
+                values[o * kp + k1] = (byte >> 4) as i8 - 8;
+            }
+        }
+        for lane in 0..NR {
+            if first + lane >= n {
+                break;
+            }
+            scales[first + lane] = f32_at(src, bytes + NR * 4 + lane * 4) * 16.0;
+            bias[first + lane] = f32_at(src, bytes + NR * 8 + lane * 4);
+        }
+    }
+    let sums = (0..n)
+        .map(|o| {
+            values[o * kp..o * kp + k]
+                .iter()
+                .map(|&v| i32::from(v))
+                .sum()
+        })
+        .collect();
+    let packed = PackedB::new(n, k, |j, kk| values[j * kp + kk]);
+    Unpacked {
+        k,
+        kp,
+        values: Vec::new(),
+        sums,
+        scales,
+        bias,
+        block_sums: Vec::new(),
+        packed: Some(packed),
+    }
+}
+
+fn unpack_blocks(w: &[u8], n: usize, k: usize) -> Unpacked {
+    let groups = round_up(k, GROUP) / GROUP;
+    let kp = groups * GROUP;
+    let mut values = vec![0i8; n * kp];
+    let mut scales = vec![0f32; n * groups];
+    let mut bias = vec![0f32; n];
+    let mut sums = vec![0f32; n];
+    let mut s = 0usize;
+    for first in (0..n).step_by(NR) {
+        for g in 0..groups {
+            for seg in 0..2 {
+                for lane in 0..NR {
+                    for j in 0..4 {
+                        let word = u16::from_le_bytes([w[s], w[s + 1]]) ^ 0x8888;
+                        s += 2;
+                        let o = first + lane;
+                        if o >= n {
+                            continue;
+                        }
+                        let k0 = g * GROUP + seg * 8 + 2 * j;
+                        let ks = [k0, k0 + 16, k0 + 1, k0 + 17];
+                        for (v, &kk) in ks.iter().enumerate() {
+                            if kk < k {
+                                values[o * kp + kk] = ((word >> (4 * v)) & 0x0F) as i8 - 8;
+                            }
+                        }
+                    }
+                }
+            }
+            for lane in 0..NR {
+                if first + lane < n {
+                    scales[(first + lane) * groups + g] =
+                        bf16_to_f32(u16::from_le_bytes([w[s], w[s + 1]]));
+                }
+                s += 2;
+            }
+        }
+        for lane in 0..NR {
+            if first + lane < n {
+                sums[first + lane] = f32_at(w, s);
+            }
+            s += 4;
+        }
+        for lane in 0..NR {
+            if first + lane < n {
+                bias[first + lane] = f32_at(w, s);
+            }
+            s += 4;
+        }
+    }
+    Unpacked {
+        k,
+        kp,
+        values,
+        sums: Vec::new(),
+        scales,
+        bias,
+        block_sums: sums,
+        packed: None,
+    }
+}
+
+/// Packs weights into the model's layout (the inverse of the unpacking above). Used by tests and
+/// tools; `scale` is per channel for block 0 and per channel and group (rounded to bf16) for 32.
+pub fn pack_weights(
+    n: usize,
+    k: usize,
+    block: usize,
+    q: &[i8],
+    scale: &[f32],
+    bias: &[f32],
+) -> Vec<u8> {
+    let mut out = vec![0u8; weight_bytes(n, k, block)];
+    let val = |o: usize, c: usize| -> u8 {
+        if o < n && c < k {
+            (q[o * k + c] + 8) as u8
+        } else {
+            8
+        }
+    };
+    if block == 0 {
+        let internal = round_up(k, GROUP);
+        let bytes = NR * internal / 2;
+        let stride = bytes + NR * 12;
+        for first in (0..n).step_by(NR) {
+            let dst = &mut out[first / NR * stride..(first / NR + 1) * stride];
+            for (i, d) in dst.iter_mut().enumerate().take(bytes) {
+                let blk = i / 8;
+                let sup = blk / NR;
+                let lane = blk % NR;
+                let base = i % 8 + sup * 8;
+                let k0 = base + base / 16 * 16;
+                let o = first + lane;
+                *d = (val(o, k0) | (val(o, k0 + 16) << 4)) ^ 0x88;
+            }
+            for lane in 0..NR {
+                let o = first + lane;
+                let (sum, sc, bi) = if o < n {
+                    let s: i32 = (0..k).map(|c| i32::from(q[o * k + c])).sum();
+                    (s * 16, scale[o] / 16.0, bias[o])
+                } else {
+                    (0, 0.0, 0.0)
+                };
+                dst[bytes + lane * 4..bytes + lane * 4 + 4].copy_from_slice(&sum.to_le_bytes());
+                dst[bytes + NR * 4 + lane * 4..bytes + NR * 4 + lane * 4 + 4]
+                    .copy_from_slice(&sc.to_le_bytes());
+                dst[bytes + NR * 8 + lane * 4..bytes + NR * 8 + lane * 4 + 4]
+                    .copy_from_slice(&bi.to_le_bytes());
+            }
+        }
+    } else {
+        let groups = round_up(k, GROUP) / GROUP;
+        let mut s = 0usize;
+        for first in (0..n).step_by(NR) {
+            for g in 0..groups {
+                for seg in 0..2 {
+                    for lane in 0..NR {
+                        for j in 0..4 {
+                            let o = first + lane;
+                            let k0 = g * GROUP + seg * 8 + 2 * j;
+                            let ks = [k0, k0 + 16, k0 + 1, k0 + 17];
+                            let mut word = 0u16;
+                            for (v, &kk) in ks.iter().enumerate() {
+                                word |= u16::from(val(o, kk)) << (4 * v);
+                            }
+                            out[s..s + 2].copy_from_slice(&(word ^ 0x8888).to_le_bytes());
+                            s += 2;
+                        }
+                    }
+                }
+                for lane in 0..NR {
+                    let o = first + lane;
+                    let b = if o < n {
+                        f32_to_bf16(scale[o * groups + g])
+                    } else {
+                        0
+                    };
+                    out[s..s + 2].copy_from_slice(&b.to_le_bytes());
+                    s += 2;
+                }
+            }
+            for lane in 0..NR {
+                let o = first + lane;
+                let mut zs = 0.0f32;
+                if o < n {
+                    for g in 0..groups {
+                        let sum: i32 = (g * GROUP..k.min((g + 1) * GROUP))
+                            .map(|c| i32::from(q[o * k + c]))
+                            .sum();
+                        zs += bf16_to_f32(f32_to_bf16(scale[o * groups + g])) * sum as f32;
+                    }
+                }
+                out[s..s + 4].copy_from_slice(&zs.to_le_bytes());
+                s += 4;
+            }
+            for lane in 0..NR {
+                let o = first + lane;
+                let b = if o < n { bias[o] } else { 0.0 };
+                out[s..s + 4].copy_from_slice(&b.to_le_bytes());
+                s += 4;
+            }
+        }
+    }
+    out
+}
+
+#[inline(always)]
+fn requant(v: f32, inverse: f32, yz: i32) -> u8 {
+    let r = (v * inverse).round_ties_even();
+    let r = if r >= 2_147_483_647.0 {
+        i32::MAX
+    } else if r <= -2_147_483_648.0 {
+        i32::MIN
+    } else {
+        r as i32
+    };
+    r.saturating_add(yz).clamp(0, 255) as u8
+}
+
+struct Params {
+    xs: f32,
+    xz: i32,
+    inverse: f32,
+    yz: i32,
+}
+
+/// Rows `[0, m)` of one per-channel product.
+fn channels(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]) {
+    let k = u.k;
+    let pb = u.packed.as_ref().expect("per-channel weights are packed");
+    let kp = pb.kp;
+    let offset = 128 - p.xz;
+    let mut rows = vec![0i8; igemm::a_len(CHUNK, kp)];
+    let mut acc = vec![0i32; CHUNK * n];
+    let mul: Vec<f32> = u.scales.iter().map(|&s| s * 0.0625 * p.xs).collect();
+    let add: Vec<i32> = u.sums.iter().map(|&s| offset.wrapping_mul(s)).collect();
+    let rq = super::requant::Requant {
+        add: &add,
+        mul: 16,
+        scale: &mul,
+        bias: &u.bias,
+        inverse: p.inverse,
+        zp: p.yz,
+    };
+    for m0 in (0..m).step_by(CHUNK) {
+        let cnt = CHUNK.min(m - m0);
+        rows.fill(0);
+        for r in 0..cnt {
+            let src = &x[(m0 + r) * k..(m0 + r + 1) * k];
+            let base = (r / igemm::P) * igemm::P * kp + (r % igemm::P) * 4;
+            let full = k / 4;
+            for k4 in 0..full {
+                let o = base + k4 * igemm::P * 4;
+                let v = u32::from_ne_bytes([
+                    src[4 * k4],
+                    src[4 * k4 + 1],
+                    src[4 * k4 + 2],
+                    src[4 * k4 + 3],
+                ]) ^ 0x8080_8080;
+                let d: &mut [i8; 4] = (&mut rows[o..o + 4]).try_into().expect("4 bytes");
+                *d = v.to_ne_bytes().map(|x| x as i8);
+            }
+            for kk in full * 4..k {
+                rows[base + full * igemm::P * 4 + kk % 4] = (src[kk] ^ 0x80) as i8;
+            }
+        }
+        igemm::gemm(&rows, cnt, pb, &mut acc, n);
+        for r in 0..cnt {
+            super::requant::row(
+                &acc[r * n..(r + 1) * n],
+                &rq,
+                &mut y[(m0 + r) * n..(m0 + r + 1) * n],
+            );
+        }
+    }
+}
+
+fn blocks(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]) {
+    let (k, kp) = (u.k, u.kp);
+    let groups = kp / GROUP;
+    let offset = (128 - p.xz) as f32;
+    let mut row = vec![0i32; k];
+    for r in 0..m {
+        for (d, &v) in row.iter_mut().zip(&x[r * k..(r + 1) * k]) {
+            *d = i32::from(v) - 128;
+        }
+        for o in 0..n {
+            let wo = &u.values[o * kp..o * kp + k];
+            let mut sum = 0.0f32;
+            for g in 0..groups {
+                let end = k.min((g + 1) * GROUP);
+                let mut acc = 0i32;
+                for c in g * GROUP..end {
+                    acc += row[c] * i32::from(wo[c]);
+                }
+                sum = (acc as f32).mul_add(u.scales[o * groups + g], sum);
+            }
+            let scaled = u.block_sums[o].mul_add(offset, sum) * p.xs;
+            y[r * n + o] = requant(scaled + u.bias[o], p.inverse, p.yz);
+        }
+    }
+}
+
+fn single<'a>(t: &'a Tensor, what: &str) -> Result<&'a Data> {
+    if t.len() != 1 {
+        return Err(Error::Runtime(format!(
+            "Q4Conv1x1: a quantization parameter must hold exactly one element ({what})"
+        )));
+    }
+    Ok(&t.data)
+}
+
+pub(crate) fn run(
+    p: &Prepared,
+    x: &Tensor,
+    xs: &Tensor,
+    xz: &Tensor,
+    ys: &Tensor,
+    yz: &Tensor,
+    ctx: &mut Ctx,
+) -> Result<Tensor> {
+    let Data::U8(xv) = &x.data else {
+        return rt("Q4Conv1x1: X must be uint8");
+    };
+    let k = match x.shape.last() {
+        Some(&k) if k > 0 => k,
+        _ => return rt("Q4Conv1x1: X needs a channel axis"),
+    };
+    if p.blob.len() != weight_bytes(p.n, k, p.block) {
+        return rt("Q4Conv1x1: W does not match n, block and the channels of X");
+    }
+    let xs = match single(xs, "x_scale")? {
+        Data::F32(v) => v[0],
+        _ => return rt("Q4Conv1x1: x_scale must be float"),
+    };
+    let ys = match single(ys, "y_scale")? {
+        Data::F32(v) => v[0],
+        _ => return rt("Q4Conv1x1: y_scale must be float"),
+    };
+    let xz = match single(xz, "x_zero_point")? {
+        Data::U8(v) => i32::from(v[0]),
+        _ => return rt("Q4Conv1x1: x_zero_point must be uint8"),
+    };
+    let yz = match single(yz, "y_zero_point")? {
+        Data::U8(v) => i32::from(v[0]),
+        _ => return rt("Q4Conv1x1: y_zero_point must be uint8"),
+    };
+    // a NaN scale fails too
+    if ys.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || !xs.is_finite() {
+        return rt("Q4Conv1x1: bad quantization scales");
+    }
+    let m = xv.len() / k;
+    let n = p.n;
+    let mut shape = x.shape.clone();
+    if let Some(last) = shape.last_mut() {
+        *last = n;
+    }
+    let mut y = ctx.pool.u8(m * n);
+    if m == 0 {
+        return Ok(Tensor {
+            shape,
+            data: Data::U8(y),
+        });
+    }
+    let u = p.unpacked(k)?;
+    let par = Params {
+        xs,
+        xz,
+        inverse: 1.0f32 / ys,
+        yz,
+    };
+    let f = if p.block == 0 { channels } else { blocks };
+    let t = super::threads_for(
+        ctx.threads,
+        m.div_ceil(CHUNK),
+        m * n * k,
+        super::INT_WORK_PER_THREAD,
+    );
+    if t <= 1 {
+        f(&u, xv, m, n, &par, &mut y);
+    } else {
+        let rows = m.div_ceil(t).div_ceil(CHUNK) * CHUNK;
+        std::thread::scope(|s| {
+            for (ci, chunk) in y.chunks_mut(rows * n).enumerate() {
+                let r0 = ci * rows;
+                let cnt = chunk.len() / n;
+                let xs = &xv[r0 * k..(r0 + cnt) * k];
+                let (u, par) = (&u, &par);
+                s.spawn(move || f(u, xs, cnt, n, par, chunk));
+            }
+        });
+    }
+    Ok(Tensor {
+        shape,
+        data: Data::U8(y),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Ports of `core/ort-ops/src/test/cpp/ljq4_test.cc` (the portable path's cases).
+    use super::*;
+    use crate::ops::pool::Pool;
+
+    /// std::mt19937 (32-bit Mersenne Twister), to draw the same kind of cases as the C++ test.
+    struct Mt {
+        s: [u32; 624],
+        i: usize,
+    }
+    impl Mt {
+        fn new(seed: u32) -> Mt {
+            let mut s = [0u32; 624];
+            s[0] = seed;
+            for i in 1..624 {
+                s[i] = 1_812_433_253u32
+                    .wrapping_mul(s[i - 1] ^ (s[i - 1] >> 30))
+                    .wrapping_add(i as u32);
+            }
+            Mt { s, i: 624 }
+        }
+        fn next(&mut self) -> u32 {
+            if self.i >= 624 {
+                for i in 0..624 {
+                    let y = (self.s[i] & 0x8000_0000) | (self.s[(i + 1) % 624] & 0x7fff_ffff);
+                    let mut v = self.s[(i + 397) % 624] ^ (y >> 1);
+                    if y & 1 != 0 {
+                        v ^= 0x9908_b0df;
+                    }
+                    self.s[i] = v;
+                }
+                self.i = 0;
+            }
+            let mut y = self.s[self.i];
+            self.i += 1;
+            y ^= y >> 11;
+            y ^= (y << 7) & 0x9d2c_5680;
+            y ^= (y << 15) & 0xefc6_0000;
+            y ^ (y >> 18)
+        }
+        fn uniform(&mut self, lo: f32, hi: f32) -> f32 {
+            lo + (hi - lo) * (self.next() as f32 / 4_294_967_296.0)
+        }
+        fn normal(&mut self, sd: f32) -> f32 {
+            let u1 = (self.next() as f64 + 1.0) / 4_294_967_297.0;
+            let u2 = self.next() as f64 / 4_294_967_296.0;
+            ((-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()) as f32 * sd
+        }
+    }
+
+    struct Layer {
+        block: usize,
+        m: usize,
+        k: usize,
+        n: usize,
+        w: Vec<u8>,
+        x: Vec<u8>,
+        xs: f32,
+        ys: f32,
+        xz: u8,
+        yz: u8,
+        exact: Vec<f64>,
+    }
+
+    fn random_layer(block: usize, m: usize, k: usize, n: usize, rng: &mut Mt) -> Layer {
+        let groups = if block == 0 {
+            1
+        } else {
+            round_up(k, GROUP) / GROUP
+        };
+        let span = if block == 0 { k } else { GROUP };
+        let q: Vec<i8> = (0..n * k).map(|_| (rng.next() % 16) as i8 - 8).collect();
+        let scale: Vec<f32> = (0..n * groups)
+            .map(|_| {
+                let s = rng.uniform(0.001, 0.021);
+                if block != 0 {
+                    bf16_to_f32(f32_to_bf16(s))
+                } else {
+                    s
+                }
+            })
+            .collect();
+        let bias: Vec<f32> = (0..n).map(|_| rng.normal(0.5)).collect();
+        let w = pack_weights(n, k, block, &q, &scale, &bias);
+        let x: Vec<u8> = (0..m * k).map(|_| (rng.next() & 0xFF) as u8).collect();
+        let (xs, xz, yz) = (0.02f32, 37u8, 120u8);
+        let mut exact = vec![0f64; m * n];
+        let mut peak = 0f64;
+        for r in 0..m {
+            for o in 0..n {
+                let mut sum = 0f64;
+                for g in 0..groups {
+                    let mut acc = 0i64;
+                    for c in g * span..k.min((g + 1) * span) {
+                        acc += (i64::from(x[r * k + c]) - i64::from(xz)) * i64::from(q[o * k + c]);
+                    }
+                    sum += f64::from(scale[o * groups + g]) * acc as f64;
+                }
+                exact[r * n + o] = f64::from(xs) * sum + f64::from(bias[o]);
+                peak = peak.max(exact[r * n + o].abs());
+            }
+        }
+        Layer {
+            block,
+            m,
+            k,
+            n,
+            w,
+            x,
+            xs,
+            ys: (peak / 100.0) as f32,
+            xz,
+            yz,
+            exact,
+        }
+    }
+
+    fn call(p: &Prepared, l: &Layer) -> Vec<u8> {
+        let mut pool = Pool::default();
+        let mut ctx = Ctx {
+            pool: &mut pool,
+            threads: 1,
+        };
+        let x = Tensor::new(vec![l.m, l.k], Data::U8(l.x.clone())).unwrap();
+        let f = |v: f32| Tensor::from_f32(vec![], vec![v]).unwrap();
+        let b = |v: u8| Tensor::new(vec![], Data::U8(vec![v])).unwrap();
+        let y = run(p, &x, &f(l.xs), &b(l.xz), &f(l.ys), &b(l.yz), &mut ctx).unwrap();
+        y.as_u8().unwrap().to_vec()
+    }
+
+    fn check(p: &Prepared, l: &Layer, what: &str) {
+        let y = call(p, l);
+        let mut wrong = 0;
+        for i in 0..l.m * l.n {
+            let unrounded = l.exact[i] / f64::from(l.ys) + f64::from(l.yz);
+            let expected = unrounded.round_ties_even().clamp(0.0, 255.0) as i32;
+            let diff = (i32::from(y[i]) - expected).abs();
+            if diff == 0 {
+                continue;
+            }
+            let half = (unrounded - unrounded.floor() - 0.5).abs() < 2e-3;
+            if !(diff == 1 && half) {
+                wrong += 1;
+            }
+        }
+        assert_eq!(wrong, 0, "{what}: {wrong} wrong");
+    }
+
+    fn prepared(l: &Layer) -> Prepared {
+        let w = Tensor::new(vec![l.w.len()], Data::U8(l.w.clone())).unwrap();
+        Prepared::new(&w, l.n, l.block).unwrap()
+    }
+
+    #[test]
+    fn layers_against_exact_sums() {
+        let mut rng = Mt::new(7);
+        let shapes = [
+            (197, 48, 192),
+            (63, 128, 48),
+            (128, 960, 256),
+            (1, 960, 1280),
+            (15, 80, 50),
+            (1, 1280, 960),
+            (130, 1024, 256),
+            (3, 33, 9),
+            (64, 16, 8),
+            (5, 7, 3),
+        ];
+        for block in [0, 32] {
+            for &(m, k, n) in &shapes {
+                let l = random_layer(block, m, k, n, &mut rng);
+                let p = prepared(&l);
+                for c in 0..2 {
+                    check(&p, &l, &format!("block {block} M={m} K={k} N={n} call {c}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cache_is_keyed_on_k() {
+        let mut rng = Mt::new(7);
+        for block in [0, 32] {
+            let narrow = random_layer(block, 64, 48, 64, &mut rng);
+            let wide = random_layer(block, 64, 64, 64, &mut rng);
+            assert_eq!(narrow.w.len(), wide.w.len());
+            // One node, two Ks of the same packed size: the decode must follow K.
+            let p = prepared(&narrow);
+            check(&p, &narrow, "K 48 first");
+            let p2 = Prepared {
+                n: 64,
+                block,
+                blob: wide.w.clone(),
+                cache: Mutex::new(p.cache.lock().unwrap().clone()),
+            };
+            check(&p2, &wide, "K 64 after 48");
+            let p3 = Prepared {
+                n: 64,
+                block,
+                blob: narrow.w.clone(),
+                cache: Mutex::new(p2.cache.lock().unwrap().clone()),
+            };
+            check(&p3, &narrow, "K 48 again");
+        }
+    }
+
+    #[test]
+    fn pack_unpack_roundtrip() {
+        let mut rng = Mt::new(3);
+        for block in [0, 32] {
+            for &(n, k) in &[(9, 33), (8, 64), (3, 7), (16, 96)] {
+                let groups = if block == 0 {
+                    1
+                } else {
+                    round_up(k, GROUP) / GROUP
+                };
+                let q: Vec<i8> = (0..n * k).map(|_| (rng.next() % 16) as i8 - 8).collect();
+                let scale: Vec<f32> = (0..n * groups)
+                    .map(|_| bf16_to_f32(f32_to_bf16(rng.uniform(0.001, 0.02))))
+                    .collect();
+                let bias: Vec<f32> = (0..n).map(|_| rng.normal(1.0)).collect();
+                let w = pack_weights(n, k, block, &q, &scale, &bias);
+                assert_eq!(w.len(), weight_bytes(n, k, block));
+                let u = if block == 0 {
+                    unpack_channels(&w, n, k)
+                } else {
+                    unpack_blocks(&w, n, k)
+                };
+                for o in 0..n {
+                    match &u.packed {
+                        Some(pb) => assert!((0..k).all(|c| pb.get(o, c) == q[o * k + c])),
+                        None => {
+                            assert_eq!(&u.values[o * u.kp..o * u.kp + k], &q[o * k..(o + 1) * k])
+                        }
+                    }
+                    assert_eq!(u.bias[o], bias[o]);
+                }
+                assert_eq!(u.scales, scale);
+            }
+        }
+    }
+
+    #[test]
+    fn bf16_rounding() {
+        assert_eq!(f32_to_bf16(1.0), 0x3f80);
+        // ties to even: 1 + 2^-8 sits halfway between 1 and 1 + 2^-7
+        assert_eq!(f32_to_bf16(f32::from_bits(0x3f80_8000)), 0x3f80);
+        assert_eq!(f32_to_bf16(f32::from_bits(0x3f81_8000)), 0x3f82);
+        assert_eq!(bf16_to_f32(0x4000), 2.0);
+    }
+
+    #[test]
+    fn errors() {
+        let l = random_layer(0, 4, 32, 8, &mut Mt::new(1));
+        let p = prepared(&l);
+        let mut pool = Pool::default();
+        let mut ctx = Ctx {
+            pool: &mut pool,
+            threads: 1,
+        };
+        let f = |v: f32| Tensor::from_f32(vec![], vec![v]).unwrap();
+        let b = |v: u8| Tensor::new(vec![], Data::U8(vec![v])).unwrap();
+        let x = Tensor::new(vec![4, 32], Data::U8(l.x.clone())).unwrap();
+        assert!(run(&p, &x, &f(0.02), &b(1), &f(0.0), &b(1), &mut ctx).is_err());
+        assert!(run(&p, &x, &f(f32::NAN), &b(1), &f(1.0), &b(1), &mut ctx).is_err());
+        let two = Tensor::from_f32(vec![2], vec![1.0, 1.0]).unwrap();
+        assert!(run(&p, &x, &two, &b(1), &f(1.0), &b(1), &mut ctx).is_err());
+        let x96 = Tensor::new(vec![1, 96], Data::U8(vec![0; 96])).unwrap();
+        assert!(run(&p, &x96, &f(0.02), &b(1), &f(1.0), &b(1), &mut ctx).is_err());
+    }
+}
