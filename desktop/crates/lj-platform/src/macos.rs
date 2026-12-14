@@ -8,7 +8,11 @@ use lj_core::AppDirs;
 #[path = "macos_media.rs"]
 mod media;
 
+#[path = "macos_menu.rs"]
+mod menu;
+
 pub use media::SystemMediaControls;
+pub use menu::{install_app_menu, MenuCommand};
 
 pub fn app_dirs() -> AppDirs {
     let lib = super::home_dir("HOME").join("Library");
