@@ -19,8 +19,9 @@ mod os;
 #[path = "windows.rs"]
 mod os;
 
-/// "Now Playing" and the media keys. Only macOS has them so far.
-#[cfg(target_os = "macos")]
+/// The system's media panel and the media keys: "Now Playing" on macOS, the media controls in the
+/// volume flyout on Windows. Linux has none yet.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::SystemMediaControls;
 /// The menu bar at the top of the screen, which only macOS has.
 #[cfg(target_os = "macos")]
