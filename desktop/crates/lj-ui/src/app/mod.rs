@@ -1,0 +1,647 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The window's state, its messages, start-up and subscriptions. `update.rs` changes the state,
+//! `crate::views` draws it.
+
+pub mod keys;
+pub mod library;
+mod menus;
+mod update;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use iced::futures::channel::mpsc;
+use iced::futures::StreamExt as _;
+use iced::widget::scrollable;
+use iced::{keyboard, window, Point, Rectangle, Size, Subscription, Task};
+use lj_core::library::{Library, ScanEvent, ScanProgress, ScanResult};
+use lj_library::{AlbumSort, SongSort, SongSortDirection};
+use lj_player::{Command, PlayerState, SleepRequest, TrackDescriptor};
+
+use crate::covers::{self, Covers, FileKey, Memory, Thumb};
+use crate::settings::{Settings, ThemePref};
+use crate::theme::accent::{identity_seed, Accent, Fade};
+use crate::theme::{rgb, Look, Pal, Shape};
+use crate::ui::layout::Frame;
+use crate::ui::menu::Entry;
+use crate::ui::selection::{Mods, Selection};
+use crate::Deps;
+use library::{Lib, Sections};
+
+/// Every page. The first nine are the sidebar's, in its order (Ctrl+1…9).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    ForYou,
+    Map,
+    Playlists,
+    Tracks,
+    Albums,
+    Artists,
+    Genres,
+    Folders,
+    Statistics,
+    Settings,
+    Search,
+    Album(String),
+    Artist(usize),
+    Genre(usize),
+}
+
+impl Page {
+    pub const SIDEBAR: [Page; 9] = [
+        Page::ForYou,
+        Page::Map,
+        Page::Playlists,
+        Page::Tracks,
+        Page::Albums,
+        Page::Artists,
+        Page::Genres,
+        Page::Folders,
+        Page::Statistics,
+    ];
+
+    /// Pages that show a list of tracks the selection and the keyboard work on.
+    pub fn is_track_list(&self) -> bool {
+        matches!(
+            self,
+            Page::Tracks | Page::Search | Page::Album(_) | Page::Artist(_) | Page::Genre(_)
+        )
+    }
+
+    /// The sidebar entry a page belongs to.
+    pub fn section(&self) -> Option<Page> {
+        match self {
+            Page::Album(_) => Some(Page::Albums),
+            Page::Artist(_) => Some(Page::Artists),
+            Page::Genre(_) => Some(Page::Genres),
+            Page::Search => None,
+            p => Some(p.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Queue,
+    Lyrics,
+}
+
+/// What a click on a track row did.
+#[derive(Clone, Copy, Debug)]
+pub enum RowEvent {
+    Press(usize, Mods),
+    Double(usize),
+    Context(usize, Point),
+    More(usize, Rectangle),
+    /// The play glyph over the cover.
+    Play(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum QueueEvent {
+    Press(usize),
+    Double(usize),
+    Context(usize, Point),
+    More(usize, Rectangle),
+    DragStart(usize),
+    Drop(usize, usize),
+    DragCancel,
+    AutoScroll(f32),
+}
+
+/// What a menu item does. Lists are song indices into [`Lib::songs`].
+#[derive(Clone, Debug)]
+pub enum Act {
+    Play(Arc<[usize]>, usize),
+    Shuffle(Arc<[usize]>),
+    PlayNext(Arc<[usize]>),
+    AddToQueue(Arc<[usize]>),
+    Album(String),
+    Artist(usize),
+    QueuePlay(usize),
+    QueueRemove(usize),
+    QueueMove(usize, usize),
+    Sleep(SleepRequest),
+    SortTracks(SongSort),
+    SortAlbums(AlbumSort),
+    SelectAll,
+}
+
+/// Menus that open under a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKind {
+    Sort,
+    Player,
+    Album,
+    Selection,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Player(Box<PlayerState>),
+    ScanProgress(u64, ScanProgress),
+    ScanFinished(u64, Arc<ScanResult>),
+    LibraryReady(u64, Arc<Lib>),
+    AddFolder,
+    FolderPicked(Option<PathBuf>),
+    Refresh,
+    Go(Page),
+    Back,
+    Scrolled(scrollable::Viewport),
+    QueueScrolled(scrollable::Viewport),
+    Row(RowEvent),
+    Queue(QueueEvent),
+    /// Scroll the list so this item is at the top.
+    Jump(usize),
+    ToggleSortDir,
+    ShuffleAll,
+    ClearSelection,
+    Menu(MenuKind, Rectangle),
+    CloseMenu,
+    Submenu(usize),
+    Act(Act),
+    Toggle,
+    Next,
+    Previous,
+    CycleRepeat,
+    CycleMode,
+    SeekPreview(f32),
+    SeekCommit,
+    SeekWheel(f32),
+    ToggleTime,
+    Volume(f32),
+    Mute,
+    TogglePanel(Panel),
+    ClosePanel,
+    BigPlayer(bool),
+    Covers(Vec<covers::Done>),
+    Lyrics(String, Option<lj_tags::Lyrics>),
+    /// A frame while the accent changes.
+    Frame,
+    Resized(Size),
+    Scale(f32),
+    Window(window::Id),
+    SystemTheme(iced::theme::Mode),
+    SetTheme(ThemePref),
+    SetShape(Shape),
+    ToggleRemaining,
+    SearchInput(String),
+    SearchSubmit,
+    Key(keyboard::Key, keyboard::Modifiers),
+    /// A press the anchor widget took before the button under it.
+    Nothing,
+}
+
+/// An open menu: where it is and what it holds.
+pub struct OpenMenu {
+    pub entries: Vec<Entry<Act>>,
+    pub at: Point,
+    pub width: f32,
+    /// The submenu that is open: the entry's index, where its box goes.
+    pub sub: Option<(usize, Point)>,
+}
+
+/// The rows of the page shown, when it is a list.
+#[derive(Default)]
+pub struct ListState {
+    /// Song indices in display order (track pages), or group indices (Artists, Genres).
+    pub sections: Sections<usize>,
+    pub sel: Selection,
+    pub scroll: f32,
+    pub height: f32,
+}
+
+pub const MAIN_LIST: &str = "main-list";
+pub const QUEUE_LIST: &str = "queue-list";
+pub const LYRICS_LIST: &str = "lyrics-list";
+pub const SEARCH_FIELD: &str = "search-field";
+
+pub struct App {
+    pub deps: Deps,
+    pub library: Library,
+    pub lib: Arc<Lib>,
+    pub scanning: Option<ScanProgress>,
+    pub scan_generation: u64,
+    pub settings: Settings,
+    pub system_dark: Option<bool>,
+    pub look: Look,
+    pub window: Option<window::Id>,
+    pub size: Size,
+    pub scale: f32,
+    pub fullscreen: bool,
+    pub page: Page,
+    pub back: Vec<(Page, f32)>,
+    pub list: ListState,
+    pub track_sort: (SongSort, SongSortDirection),
+    pub album_sort: (AlbumSort, SongSortDirection),
+    pub search: String,
+    pub ps: PlayerState,
+    /// Where the seek line is held while it is dragged (ms).
+    pub seeking: Option<f32>,
+    pub playing_from: String,
+    pub panel: Option<Panel>,
+    pub big: bool,
+    pub menu: Option<OpenMenu>,
+    pub queue_scroll: f32,
+    pub queue_height: f32,
+    pub queue_sel: Option<usize>,
+    pub drag: Option<usize>,
+    pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
+    pub covers: Covers,
+    pub memory: Memory,
+    pub no_picture: HashSet<FileKey>,
+    pub seeds: HashMap<FileKey, Option<[u8; 3]>>,
+    pub fade: Fade,
+    /// The track the accent is for, and whether its colour is known yet.
+    pub accent_for: Option<(String, bool)>,
+}
+
+/// Thumbnail sizes (logical px) and their designed radius.
+pub const ROW_COVER: (f32, f32) = (40.0, 10.0);
+pub const BAR_COVER: (f32, f32) = (56.0, 12.0);
+pub const TILE_COVER: (f32, f32) = (44.0, 10.0);
+pub const HERO_COVER: (f32, f32) = (200.0, 24.0);
+pub const BIG_COVER: (f32, f32) = (380.0, 24.0);
+
+impl App {
+    pub fn boot(deps: Deps) -> (App, Task<Message>) {
+        let library = Library::open(&deps.dirs);
+        let settings = Settings::load(&deps.dirs.data);
+        let (player_tx, player_rx) = mpsc::unbounded();
+        deps.player.subscribe(Box::new(move |s: &PlayerState| {
+            let _ = player_tx.unbounded_send(s.clone());
+        }));
+        let (covers, done_rx) = Covers::start(&deps.dirs.cache);
+        let shape = Shape::from_name(&settings.shape).unwrap_or_default();
+        let dark = settings.theme != ThemePref::Light;
+        let p = Pal::of(dark);
+        let track_sort = (
+            match settings.track_sort.as_str() {
+                "artist" => SongSort::Artist,
+                "recent" => SongSort::Recent,
+                "modified" => SongSort::Modified,
+                _ => SongSort::Title,
+            },
+            if settings.track_desc {
+                SongSortDirection::Descending
+            } else {
+                SongSortDirection::Ascending
+            },
+        );
+        let album_sort = (
+            match settings.album_sort.as_str() {
+                "artist" => AlbumSort::Artist,
+                "year" => AlbumSort::Year,
+                "recent" => AlbumSort::Recent,
+                _ => AlbumSort::Title,
+            },
+            if settings.album_desc {
+                SongSortDirection::Descending
+            } else {
+                SongSortDirection::Ascending
+            },
+        );
+        let mut app = App {
+            ps: deps.player.state(),
+            deps,
+            library,
+            lib: Arc::new(Lib::default()),
+            scanning: None,
+            scan_generation: 0,
+            settings,
+            system_dark: None,
+            look: Look { p, shape },
+            window: None,
+            size: Size::new(
+                crate::ui::layout::DEFAULT_WINDOW.0,
+                crate::ui::layout::DEFAULT_WINDOW.1,
+            ),
+            scale: 1.0,
+            fullscreen: false,
+            page: Page::Tracks,
+            back: Vec::new(),
+            list: ListState::default(),
+            track_sort,
+            album_sort,
+            search: String::new(),
+            seeking: None,
+            playing_from: String::new(),
+            panel: None,
+            big: false,
+            menu: None,
+            queue_scroll: 0.0,
+            queue_height: 600.0,
+            queue_sel: None,
+            drag: None,
+            lyrics: None,
+            covers,
+            memory: Memory::new(48 << 20),
+            no_picture: HashSet::new(),
+            seeds: HashMap::new(),
+            fade: Fade::settled(Accent::target(None, &p)),
+            accent_for: None,
+        };
+        app.list.height = app.size.height;
+        let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
+        let cover_results = Task::run(done_rx.ready_chunks(64), Message::Covers);
+        #[cfg(target_os = "macos")]
+        let menu = {
+            let (tx, rx) = mpsc::unbounded();
+            lj_platform::install_app_menu(move |c| {
+                let _ = tx.unbounded_send(match c {
+                    lj_platform::MenuCommand::AddFolder => Message::AddFolder,
+                    lj_platform::MenuCommand::TogglePlay => Message::Toggle,
+                    lj_platform::MenuCommand::Next => Message::Next,
+                    lj_platform::MenuCommand::Previous => Message::Previous,
+                });
+            });
+            Task::run(rx, |m| m)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let menu = Task::none();
+        let scan = if app.library.folders().is_empty() {
+            Task::none()
+        } else {
+            app.start_scan()
+        };
+        let window = window::latest().and_then(|id| Task::done(Message::Window(id)));
+        let theme = iced::system::theme().map(Message::SystemTheme);
+        app.on_player_change();
+        (
+            app,
+            Task::batch([player_updates, cover_results, scan, menu, window, theme]),
+        )
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            keyboard::listen().filter_map(|e| match e {
+                keyboard::Event::KeyPressed { key, modifiers, .. } => {
+                    Some(Message::Key(key, modifiers))
+                }
+                _ => None,
+            }),
+            window::resize_events().map(|(_, s)| Message::Resized(s)),
+            iced::event::listen_with(|e, _, _| match e {
+                iced::Event::Window(window::Event::Rescaled(s)) => Some(Message::Scale(s)),
+                _ => None,
+            }),
+            iced::system::theme_changes().map(Message::SystemTheme),
+        ];
+        // Ticks only while the accent changes: an idle window draws nothing.
+        if self.fade.running(Instant::now()) {
+            subs.push(Subscription::run(ticks));
+        }
+        Subscription::batch(subs)
+    }
+
+    pub fn title(&self) -> String {
+        match &self.ps.track {
+            Some(t) if self.ps.playing => format!(
+                "{} \u{2014} {}",
+                t.title.as_deref().unwrap_or_default(),
+                crate::strings::APP
+            ),
+            _ => crate::strings::APP.to_string(),
+        }
+    }
+
+    pub fn theme(&self) -> iced::Theme {
+        let p = self.look.p;
+        iced::Theme::custom(
+            "LatentJam".to_string(),
+            iced::theme::Palette {
+                background: p.bg,
+                text: p.on,
+                primary: p.primary,
+                success: p.smart,
+                warning: p.smart,
+                danger: p.err,
+            },
+        )
+    }
+
+    pub fn send(&self, c: Command) {
+        self.deps.player.send(c);
+    }
+
+    pub fn frame(&self) -> Frame {
+        Frame::new(
+            self.size.width,
+            self.size.height,
+            self.panel.is_some() && !self.big,
+        )
+    }
+
+    pub fn start_scan(&mut self) -> Task<Message> {
+        let (tx, rx) = mpsc::unbounded();
+        self.scanning = Some(ScanProgress::default());
+        self.scan_generation += 1;
+        let generation = self.scan_generation;
+        self.library
+            .start_scan(self.deps.tag_reader.clone(), move |ev| {
+                let msg = match ev {
+                    ScanEvent::Progress(p) => Message::ScanProgress(generation, p),
+                    ScanEvent::Finished(r) => Message::ScanFinished(generation, Arc::new(r)),
+                };
+                let _ = tx.unbounded_send(msg);
+            });
+        Task::run(rx, |m| m)
+    }
+
+    /// The accent's colours for this frame.
+    pub fn paints(&self) -> crate::theme::accent::Paints {
+        self.fade.at(Instant::now()).paints(&self.look.p)
+    }
+
+    /// The thumbnail of song `i` at a size, asking for it when it is not ready.
+    pub fn thumb(
+        &self,
+        song: usize,
+        (side, radius): (f32, f32),
+    ) -> Option<iced::widget::image::Handle> {
+        let s = self.lib.songs.get(song)?;
+        self.thumb_of(s.key, &self.lib.core[song].path, side, radius, false)
+    }
+
+    pub fn thumb_of(
+        &self,
+        key: FileKey,
+        path: &std::path::Path,
+        side: f32,
+        radius: f32,
+        accent: bool,
+    ) -> Option<iced::widget::image::Handle> {
+        if self.no_picture.contains(&key) {
+            return None;
+        }
+        let t = self.thumb_key(key, side, radius);
+        if let Some(h) = self.memory.peek(&t) {
+            return Some(h.clone());
+        }
+        self.covers.request(t, path, accent);
+        None
+    }
+
+    pub fn thumb_key(&self, key: FileKey, side: f32, radius: f32) -> Thumb {
+        let px = (side * self.scale).round().clamp(1.0, 2048.0) as u16;
+        let r = (self.look.r(radius) * self.scale).round() as u16;
+        Thumb { key, px, radius: r }
+    }
+
+    /// Re-aims the accent and the lyrics at the playing track.
+    pub fn on_player_change(&mut self) {
+        let id = self.ps.track.as_ref().map(|t| t.id.0.clone());
+        let known = match &id {
+            None => true,
+            Some(id) => match self.lib.by_id.get(id) {
+                None => true,
+                Some(&i) => {
+                    let key = self.lib.songs[i].key;
+                    self.no_picture.contains(&key) || self.seeds.contains_key(&key)
+                }
+            },
+        };
+        let same = self.accent_for.as_ref().map(|(a, k)| (Some(a), *k))
+            == Some((id.as_ref(), known))
+            || (self.accent_for.is_none() && id.is_none());
+        if same {
+            return;
+        }
+        self.accent_for = id.clone().map(|i| (i, known));
+        let seed = self.seed_for_playing();
+        match seed {
+            Some(s) => self
+                .fade
+                .go(Accent::target(s, &self.look.p), Instant::now()),
+            // Not known yet: keep the old colour until the cover answers.
+            None => {
+                if let Some(t) = &self.ps.track {
+                    if let Some(&i) = self.lib.by_id.get(&t.id.0) {
+                        let key = self.lib.songs[i].key;
+                        let path = self.lib.core[i].path.clone();
+                        let thumb = self.thumb_key(key, BAR_COVER.0, BAR_COVER.1);
+                        self.covers.request(thumb, &path, true);
+                    } else {
+                        // A file opened from outside the library: its own path names it.
+                        let path = PathBuf::from(t.audio_uri.clone().unwrap_or_default());
+                        if let Ok(meta) = std::fs::metadata(&path) {
+                            let mtime = meta
+                                .modified()
+                                .ok()
+                                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map_or(0, |d| d.as_millis() as i64);
+                            let key = FileKey::of(&path, meta.len(), mtime);
+                            let thumb = self.thumb_key(key, BAR_COVER.0, BAR_COVER.1);
+                            self.covers.request(thumb, &path, true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `Some(seed)` when the accent of the playing track is decided (`Some(None)`: neutral);
+    /// `None` while its cover is still being read.
+    pub(super) fn seed_for_playing(&self) -> Option<Option<iced::Color>> {
+        let Some(t) = &self.ps.track else {
+            return Some(None);
+        };
+        let key = self.playing_key()?;
+        if self.no_picture.contains(&key) {
+            return Some(Some(identity_seed(&t.id.0)));
+        }
+        let seed = self.seeds.get(&key)?;
+        Some(seed.map(|[r, g, b]| rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32)))
+    }
+
+    /// The playing track's file key.
+    pub fn playing_key(&self) -> Option<FileKey> {
+        let t = self.ps.track.as_ref()?;
+        if let Some(&i) = self.lib.by_id.get(&t.id.0) {
+            return Some(self.lib.songs[i].key);
+        }
+        let path = PathBuf::from(t.audio_uri.as_deref()?);
+        let meta = std::fs::metadata(&path).ok()?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as i64);
+        Some(FileKey::of(&path, meta.len(), mtime))
+    }
+
+    /// The playing track's length: the player's word, else the tags'.
+    pub fn duration_ms(&self) -> i64 {
+        let tags = self
+            .ps
+            .track
+            .as_ref()
+            .and_then(|t| t.duration_ms)
+            .unwrap_or(0);
+        if self.ps.duration_ms > 0 {
+            self.ps.duration_ms
+        } else {
+            tags
+        }
+    }
+
+    /// The playing track's cover at a size, when it is ready.
+    pub fn playing_thumb(&self, (side, radius): (f32, f32)) -> Option<iced::widget::image::Handle> {
+        let t = self.ps.track.as_ref()?;
+        if let Some(i) = self.playing_song() {
+            return self.thumb(i, (side, radius));
+        }
+        let key = self.playing_key()?;
+        let path = PathBuf::from(t.audio_uri.as_deref()?);
+        self.thumb_of(key, &path, side, radius, false)
+    }
+
+    pub fn descriptors(&self, songs: &[usize]) -> Vec<TrackDescriptor> {
+        songs
+            .iter()
+            .filter_map(|&i| self.lib.core.get(i))
+            .map(TrackDescriptor::from)
+            .collect()
+    }
+
+    /// Song index of the playing track, when it is in the library.
+    pub fn playing_song(&self) -> Option<usize> {
+        let t = self.ps.track.as_ref()?;
+        self.lib.by_id.get(&t.id.0).copied()
+    }
+
+    pub fn is_dark(&self) -> bool {
+        match self.settings.theme {
+            ThemePref::Dark => true,
+            ThemePref::Light => false,
+            ThemePref::System => self.system_dark.unwrap_or(true),
+        }
+    }
+}
+
+/// About 60 ticks a second while subscribed. Not `window::frames()`: a renderer without vsync
+/// (tiny-skia, Xvfb) answers every redraw at once, and the 220 ms fade became a busy loop of
+/// hundreds of redraws. The thread ends at the first tick after the subscription is dropped.
+fn ticks() -> impl iced::futures::Stream<Item = Message> {
+    let (tx, rx) = mpsc::channel(1);
+    std::thread::Builder::new()
+        .name("lj-ui-ticks".into())
+        .spawn(move || {
+            let mut tx = tx;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                match tx.try_send(Message::Frame) {
+                    Ok(()) => {}
+                    Err(e) if e.is_full() => {}
+                    Err(_) => break,
+                }
+            }
+        })
+        .ok();
+    rx
+}

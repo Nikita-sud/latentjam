@@ -1,0 +1,560 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The player bar (88 px; 72 in a narrow window) and the pieces the big player shares with it.
+
+use iced::widget::{button, column, container, mouse_area, row, slider, tooltip, Space};
+use iced::{mouse, Alignment, Background, Color, Length, Padding};
+use lj_player::RepeatMode;
+
+use super::El;
+use crate::app::{App, MenuKind, Message, Page, Panel, BAR_COVER};
+use crate::strings as s;
+use crate::theme::accent::Paints;
+use crate::theme::styles::{self, mix};
+use crate::theme::{Type, BODY, CAPTION, SECONDARY};
+use crate::ui::components::{cover, icon_button, label, placeholder, tip};
+use crate::ui::icons::{icon, Icon};
+use crate::ui::layout::{Frame, Mode};
+use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::row::anchor;
+
+/// Colours the bar's controls use.
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub on: Color,
+    pub dim: Color,
+    pub on22: Color,
+    /// The play button's surface and glyph.
+    pub play_bg: Color,
+    pub play_fg: Color,
+    /// Nothing playing: everything drawn at 38 % over the bar.
+    pub off: bool,
+}
+
+impl Ink {
+    pub fn of(app: &App, paints: &Paints) -> Ink {
+        Ink {
+            on: paints.on,
+            dim: paints.on65,
+            on22: paints.on22,
+            play_bg: app.look.p.primary,
+            play_fg: app.look.p.on_primary,
+            off: false,
+        }
+    }
+
+    /// The empty bar: the transport at 38 % over the container colour.
+    pub fn off(app: &App) -> Ink {
+        let p = app.look.p;
+        // Disabled icon buttons draw their glyphs at 38 % themselves; only the play button's
+        // surface needs mixing by hand (iced has no group opacity).
+        let play_bg = mix(p.cont, p.primary, 0.38);
+        Ink {
+            on: p.on,
+            dim: p.dim,
+            on22: p.on22,
+            play_bg,
+            play_fg: mix(play_bg, p.on_primary, 0.38),
+            off: true,
+        }
+    }
+}
+
+pub fn play_button<'a>(app: &'a App, side: f32, ink: Ink) -> El<'a> {
+    let playing = app.ps.playing && !ink.off;
+    let radius = if playing {
+        (side / 3.0).floor()
+    } else {
+        side / 2.0
+    };
+    let b = button(
+        container(icon(
+            if playing {
+                Icon::Pause
+            } else {
+                Icon::PlayArrow
+            },
+            (side / 2.0).floor(),
+            ink.play_fg,
+            true,
+        ))
+        .center_x(Length::Fixed(side))
+        .center_y(Length::Fixed(side)),
+    )
+    .padding(0)
+    .width(Length::Fixed(side))
+    .height(Length::Fixed(side))
+    .style(styles::icon_button(ink.play_fg, Some(ink.play_bg), radius))
+    .on_press_maybe((!ink.off).then_some(Message::Toggle));
+    tip(
+        b,
+        if playing { s::PAUSE } else { s::PLAY },
+        app.look.p,
+        tooltip::Position::Top,
+    )
+}
+
+/// Repeat, previous, play, next, mode.
+pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
+    let p = app.look.p;
+    let live = !ink.off;
+    let (rep_icon, rep_words, rep_on) = match app.ps.repeat {
+        RepeatMode::Off => (Icon::Repeat, s::REPEAT_OFF, false),
+        RepeatMode::All => (Icon::Repeat, s::REPEAT_ALL, true),
+        RepeatMode::One => (Icon::RepeatOne, s::REPEAT_ONE, true),
+    };
+    let shuffle = app.ps.shuffle && live;
+    let mode_words = format!(
+        "{} {}",
+        s::mode_tooltip(if shuffle {
+            s::MODE_SHUFFLE
+        } else {
+            s::MODE_IN_ORDER
+        }),
+        s::MODE_SMART_LATER
+    );
+    let big = play > 50.0;
+    let (skip, skip_icon) = if big { (48.0, 32.0) } else { (40.0, 28.0) };
+    let (small, small_icon) = if big { (44.0, 24.0) } else { (36.0, 20.0) };
+    let off = |m: Message| live.then_some(m);
+    row![
+        icon_button(
+            rep_icon,
+            small,
+            small_icon,
+            if rep_on { ink.on } else { ink.dim },
+            None,
+            true,
+            off(Message::CycleRepeat),
+            rep_words,
+            p
+        ),
+        icon_button(
+            Icon::SkipPrevious,
+            skip,
+            skip_icon,
+            ink.on,
+            None,
+            true,
+            off(Message::Previous),
+            s::PREVIOUS,
+            p
+        ),
+        play_button(app, play, ink),
+        icon_button(
+            Icon::SkipNext,
+            skip,
+            skip_icon,
+            ink.on,
+            None,
+            true,
+            off(Message::Next),
+            s::NEXT,
+            p
+        ),
+        icon_button(
+            if shuffle {
+                Icon::Shuffle
+            } else {
+                Icon::Straight
+            },
+            small,
+            small_icon,
+            if shuffle { ink.on } else { ink.dim },
+            None,
+            true,
+            off(Message::CycleMode),
+            &mode_words,
+            p
+        ),
+    ]
+    .spacing(gap)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The seek line: 4 px rail, 4 × `handle` bar; seeks when let go, the wheel moves 5 s.
+pub fn seek<'a>(app: &'a App, ink: Ink, handle: f32) -> El<'a> {
+    let dur = app.duration_ms().max(1) as f32;
+    let pos = app
+        .seeking
+        .unwrap_or(app.ps.position_ms as f32)
+        .clamp(0.0, dur);
+    let s = slider(0.0..=dur, pos, Message::SeekPreview)
+        .on_release(Message::SeekCommit)
+        .step(250.0_f32)
+        .height(handle)
+        .width(Length::Fill)
+        .style(styles::line_slider(ink.on, ink.on22, 4.0, 4));
+    mouse_area(s)
+        .on_scroll(|d| {
+            let y = match d {
+                mouse::ScrollDelta::Lines { y, .. } => y,
+                mouse::ScrollDelta::Pixels { y, .. } => y,
+            };
+            Message::SeekWheel(y)
+        })
+        .into()
+}
+
+/// Position, seek line, length (or time left: click to switch).
+fn time_row<'a>(app: &'a App, ink: Ink) -> El<'a> {
+    let dur = app.duration_ms();
+    let pos = app.seeking.map(|v| v as i64).unwrap_or(app.ps.position_ms);
+    let right = if app.settings.time_remaining && dur > 0 {
+        format!("\u{2212}{}", s::time(dur - pos))
+    } else {
+        s::time(dur)
+    };
+    let p = app.look.p;
+    let toggle = button(label(right, CAPTION, ink.dim))
+        .padding(0)
+        .style(styles::bare(ink.dim))
+        .on_press_maybe((!ink.off).then_some(Message::ToggleTime));
+    row![
+        container(label(s::time(pos), CAPTION, ink.dim))
+            .width(Length::Fixed(44.0))
+            .align_x(Alignment::End),
+        seek(app, ink, 18.0),
+        container(tip(toggle, s::TIME_TOGGLE, p, tooltip::Position::Top))
+            .width(Length::Fixed(44.0)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
+    let p = app.look.p;
+    let muted = app.ps.volume <= 0.0;
+    row![
+        icon_button(
+            if muted {
+                Icon::VolumeOff
+            } else {
+                Icon::VolumeUp
+            },
+            32.0,
+            20.0,
+            ink.on,
+            None,
+            true,
+            Some(Message::Mute),
+            if muted { s::UNMUTE } else { s::MUTE },
+            p
+        ),
+        container(
+            slider(0.0..=1.0, app.ps.volume, Message::Volume)
+                .step(0.01_f32)
+                .height(14.0)
+                .style(styles::line_slider(ink.on, ink.on22, 4.0, 4))
+        )
+        .width(Length::Fixed(width)),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Title, and "Artist — Album" with each a link.
+pub fn titles<'a>(
+    app: &'a App,
+    title_ty: Type,
+    sub_ty: Type,
+    on: Color,
+    dim: Color,
+    centered: bool,
+) -> El<'a> {
+    let Some(t) = &app.ps.track else {
+        return Space::new().into();
+    };
+    let title = t.title.clone().unwrap_or_default();
+    let song = app.playing_song();
+    let artist_name = t
+        .artist
+        .clone()
+        .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+    let artist_page = song.and_then(|i| app.lib.artist_of(i));
+    let album_page = song.and_then(|i| app.lib.songs[i].album_key.clone());
+    let link = |words: String, to: Option<Page>| -> El<'a> {
+        let c = clip(words, sub_ty).color(dim).width(Length::Shrink);
+        match to {
+            Some(page) => button(c)
+                .padding(0)
+                .style(styles::bare(dim))
+                .on_press(Message::Go(page))
+                .into(),
+            None => c.into(),
+        }
+    };
+    let mut sub = row![link(artist_name, artist_page.map(Page::Artist))].align_y(Alignment::Center);
+    if let Some(album) = t.album.clone().filter(|a| !a.is_empty()) {
+        sub = sub.push(label(" \u{2014} ", sub_ty, dim));
+        sub = sub.push(link(album, album_page.map(Page::Album)));
+    }
+    if centered {
+        return column![clip(title, title_ty).color(on).width(Length::Shrink), sub]
+            .align_x(Alignment::Center)
+            .into();
+    }
+    column![clip(title, title_ty).color(on), sub].into()
+}
+
+pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let p = app.look.p;
+    if app.ps.track.is_none() {
+        return empty(app, f);
+    }
+    let paints = app.paints();
+    let ink = Ink::of(app, &paints);
+    let picture = app.playing_thumb(BAR_COVER);
+    let cover_button = button(cover(p, picture, BAR_COVER.0, app.look.r(BAR_COVER.1), 1.0))
+        .padding(0)
+        .style(styles::bare(p.on))
+        .on_press(Message::BigPlayer(true));
+    let cover_button = tip(cover_button, s::OPEN_PLAYER, p, tooltip::Position::Top);
+    let queue_on = app.panel == Some(Panel::Queue);
+    let lyrics_on = app.panel == Some(Panel::Lyrics);
+    let queue_b = icon_button(
+        Icon::QueueMusic,
+        36.0,
+        20.0,
+        ink.on,
+        queue_on.then_some(ink.on22),
+        true,
+        Some(Message::TogglePanel(Panel::Queue)),
+        s::QUEUE,
+        p,
+    );
+    if f.mode == Mode::Narrow {
+        let left = row![
+            cover_button,
+            titles(app, BODY, SECONDARY, ink.on, ink.dim, false)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+        let pp = icon_button(
+            if app.ps.playing {
+                Icon::Pause
+            } else {
+                Icon::PlayArrow
+            },
+            40.0,
+            26.0,
+            ink.on,
+            None,
+            true,
+            Some(Message::Toggle),
+            if app.ps.playing { s::PAUSE } else { s::PLAY },
+            p,
+        );
+        let controls = row![
+            icon_button(
+                Icon::SkipPrevious,
+                40.0,
+                26.0,
+                ink.on,
+                None,
+                true,
+                Some(Message::Previous),
+                s::PREVIOUS,
+                p
+            ),
+            pp,
+            icon_button(
+                Icon::SkipNext,
+                40.0,
+                26.0,
+                ink.on,
+                None,
+                true,
+                Some(Message::Next),
+                s::NEXT,
+                p
+            ),
+            queue_b,
+        ]
+        .spacing(2)
+        .align_y(Alignment::Center);
+        let dur = app.duration_ms().max(1) as f32;
+        let done = (app.ps.position_ms as f32 / dur).clamp(0.0, 1.0);
+        let a = (done * 1000.0).round() as u16;
+        let progress = row![
+            container(Space::new())
+                .width(Length::FillPortion(a.max(1)))
+                .height(3.0)
+                .style(styles::line(ink.on)),
+            container(Space::new())
+                .width(Length::FillPortion((1000 - a).max(1)))
+                .height(3.0)
+                .style(styles::line(ink.on22)),
+        ];
+        let body = container(row![left, controls].spacing(8).align_y(Alignment::Center))
+            .padding(Padding {
+                top: 0.0,
+                right: 10.0,
+                bottom: 0.0,
+                left: 12.0,
+            })
+            .height(Length::Fill)
+            .center_y(Length::Fill);
+        return surface(
+            column![progress, body].into(),
+            f.bar,
+            paints.fill,
+            paints.border,
+        );
+    }
+    let wide = f.mode == Mode::Wide;
+    let inner = f.width - 28.0 - 32.0;
+    let right_need = 32.0 + 6.0 + if wide { 84.0 } else { 64.0 } + 36.0 * 4.0 + 2.0 * 4.0;
+    let cap = if wide { 520.0 } else { 400.0 };
+    let center_w = (inner - 2.0 * right_need).clamp(240.0, cap);
+    let side_w = ((inner - center_w) / 2.0).max(0.0);
+    let left = row![
+        cover_button,
+        titles(app, BODY, SECONDARY, ink.on, ink.dim, false)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .width(Length::Fixed(side_w));
+    let center = column![transport(app, ink, 44.0, 6.0), time_row(app, ink)]
+        .spacing(2)
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(center_w));
+    let more = anchor(
+        icon_button(
+            Icon::MoreVert,
+            36.0,
+            20.0,
+            ink.on,
+            None,
+            true,
+            Some(Message::Nothing),
+            s::MORE,
+            p,
+        ),
+        |r| Message::Menu(MenuKind::Player, r),
+    );
+    let right = row![
+        Space::new().width(Length::Fill),
+        volume(app, ink, if wide { 84.0 } else { 64.0 }),
+        icon_button(
+            Icon::Lyrics,
+            36.0,
+            20.0,
+            ink.on,
+            lyrics_on.then_some(ink.on22),
+            true,
+            Some(Message::TogglePanel(Panel::Lyrics)),
+            s::LYRICS,
+            p
+        ),
+        icon_button(
+            Icon::Favorite,
+            36.0,
+            20.0,
+            ink.on,
+            None,
+            false,
+            None::<Message>,
+            s::FAVORITE_SOON,
+            p
+        ),
+        queue_b,
+        more,
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center)
+    .width(Length::Fixed(side_w));
+    let body = container(
+        row![left, center, right]
+            .spacing(16)
+            .align_y(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 0.0,
+        right: 12.0,
+        bottom: 0.0,
+        left: 16.0,
+    })
+    .height(Length::Fill)
+    .center_y(Length::Fill);
+    surface(body.into(), f.bar, paints.fill, paints.border)
+}
+
+fn surface<'a>(content: El<'a>, height: f32, fill: Color, line: Color) -> El<'a> {
+    column![
+        container(Space::new())
+            .width(Length::Fill)
+            .height(1.0)
+            .style(styles::line(line)),
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fixed(height - 1.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(fill)),
+                ..Default::default()
+            }),
+    ]
+    .into()
+}
+
+/// Nothing playing: a placeholder, the words, and the transport at 38 %.
+fn empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let p = app.look.p;
+    let ink = Ink::off(app);
+    let left = row![
+        placeholder(p, 56.0, app.look.r(12.0)),
+        label(s::NOTHING_PLAYING, BODY, p.dim)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    let live = Ink {
+        on: p.on,
+        dim: p.dim,
+        on22: p.on22,
+        play_bg: p.primary,
+        play_fg: p.on_primary,
+        off: false,
+    };
+    let body: El<'a> = if f.mode == Mode::Narrow {
+        container(
+            row![left, transport(app, ink, 40.0, 2.0)]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        )
+        .padding(Padding {
+            top: 0.0,
+            right: 10.0,
+            bottom: 0.0,
+            left: 12.0,
+        })
+        .height(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
+    } else {
+        container(
+            row![
+                left,
+                transport(app, ink, 44.0, 6.0),
+                row![Space::new().width(Length::Fill), volume(app, live, 84.0)].width(Length::Fill),
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding {
+            top: 0.0,
+            right: 12.0,
+            bottom: 0.0,
+            left: 16.0,
+        })
+        .height(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
+    };
+    surface(body, f.bar, p.cont, p.line)
+}

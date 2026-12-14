@@ -1,0 +1,547 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Cover pictures, away from the window's thread. A request names a file and a size in device
+//! pixels; a few low-priority workers read the embedded picture (lj-tags), decode it (JPEG or
+//! PNG), scale it, round its corners in the pixels (tiny-skia does not clip images to a radius)
+//! and keep the result on disk, keyed by the file's path, size and modification time, so a
+//! changed file gets new thumbnails and an unchanged one never decodes again. The window keeps a
+//! bounded set of ready images in memory.
+
+pub mod sampler;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs;
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+
+use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+/// What identifies a file's picture: its path, size and modification time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FileKey(pub u64);
+
+/// FNV-1a, 64 bit: stable across runs and builds (std's hasher is not), so it can name files.
+fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+impl FileKey {
+    pub fn of(path: &Path, size: u64, mtime_ms: i64) -> FileKey {
+        let mut h = fnv(path.as_os_str().as_encoded_bytes(), 0xCBF2_9CE4_8422_2325);
+        h = fnv(&[0], h);
+        h = fnv(&size.to_le_bytes(), h);
+        h = fnv(&mtime_ms.to_le_bytes(), h);
+        FileKey(h)
+    }
+}
+
+/// A thumbnail: square, `px` device pixels a side, corners rounded at `radius` device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Thumb {
+    pub key: FileKey,
+    pub px: u16,
+    pub radius: u16,
+}
+
+impl Thumb {
+    fn file_name(&self) -> String {
+        format!("{:016x}-{}-{}.rgba", self.key.0, self.px, self.radius)
+    }
+}
+
+/// What the workers send back.
+#[derive(Clone, Debug)]
+pub enum Done {
+    /// The picture at that size, RGBA, `px` × `px`.
+    Image { thumb: Thumb, rgba: Arc<Vec<u8>> },
+    /// The file has no picture (or none that decodes).
+    None { key: FileKey },
+    /// The accent picked from the picture (`None`: a picture without a usable colour).
+    Accent { key: FileKey, seed: Option<[u8; 3]> },
+}
+
+struct Job {
+    thumb: Thumb,
+    path: PathBuf,
+    /// Also work out the accent.
+    accent: bool,
+}
+
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct Queue {
+    /// Newest last; workers take from the end (what was asked for last is what is on screen).
+    jobs: VecDeque<Job>,
+    queued: HashSet<Thumb>,
+    stop: bool,
+}
+
+/// Jobs past this are dropped from the old end: they scrolled out of view long ago.
+const QUEUE_LIMIT: usize = 512;
+
+/// The service. Dropping it stops the workers once their current job is done.
+pub struct Covers {
+    shared: Arc<Shared>,
+}
+
+impl Covers {
+    /// Starts the workers; results arrive on the returned receiver.
+    pub fn start(cache_dir: &Path) -> (Covers, UnboundedReceiver<Done>) {
+        let dir = cache_dir.join("covers-v1");
+        let _ = fs::create_dir_all(&dir);
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(Queue::default()),
+            wake: Condvar::new(),
+        });
+        let (tx, rx) = mpsc::unbounded();
+        for i in 0..worker_count() {
+            let shared = shared.clone();
+            let tx = tx.clone();
+            let dir = dir.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("lj-covers-{i}"))
+                .spawn(move || {
+                    crate::prio::lower_this_thread();
+                    worker(&shared, &dir, &tx);
+                });
+        }
+        (Covers { shared }, rx)
+    }
+
+    /// Asks for a thumbnail. Repeated requests for one that is waiting move it to the front.
+    pub fn request(&self, thumb: Thumb, path: &Path, accent: bool) {
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if q.queued.contains(&thumb) {
+            if let Some(i) = q.jobs.iter().position(|j| j.thumb == thumb) {
+                if let Some(mut job) = q.jobs.remove(i) {
+                    job.accent |= accent;
+                    q.jobs.push_back(job);
+                }
+            }
+            return;
+        }
+        q.queued.insert(thumb);
+        q.jobs.push_back(Job {
+            thumb,
+            path: path.to_path_buf(),
+            accent,
+        });
+        while q.jobs.len() > QUEUE_LIMIT {
+            if let Some(old) = q.jobs.pop_front() {
+                q.queued.remove(&old.thumb);
+            }
+        }
+        drop(q);
+        self.shared.wake.notify_one();
+    }
+}
+
+impl Drop for Covers {
+    fn drop(&mut self) {
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+/// Half the cores, one to three: covers must never compete with the sound or the window.
+fn worker_count() -> usize {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    (cores / 2).clamp(1, 3)
+}
+
+fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
+    loop {
+        let job = {
+            let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if q.stop {
+                    return;
+                }
+                if let Some(job) = q.jobs.pop_back() {
+                    break job;
+                }
+                q = shared.wake.wait(q).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        let thumb = job.thumb;
+        for done in run(&job, dir) {
+            if tx.unbounded_send(done).is_err() {
+                return;
+            }
+        }
+        shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .queued
+            .remove(&thumb);
+    }
+}
+
+/// The per-file facts kept beside the thumbnails: has a picture or not, and its accent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meta {
+    NoPicture,
+    Picture(Option<[u8; 3]>),
+}
+
+fn meta_path(dir: &Path, key: FileKey) -> PathBuf {
+    dir.join(format!("{:016x}.meta", key.0))
+}
+
+fn read_meta(dir: &Path, key: FileKey) -> Option<Meta> {
+    let s = fs::read_to_string(meta_path(dir, key)).ok()?;
+    let s = s.trim();
+    if s == "none" {
+        return Some(Meta::NoPicture);
+    }
+    let rest = s.strip_prefix("picture ")?;
+    if rest == "-" {
+        return Some(Meta::Picture(None));
+    }
+    let v = u32::from_str_radix(rest, 16).ok()?;
+    Some(Meta::Picture(Some([
+        (v >> 16) as u8,
+        (v >> 8) as u8,
+        v as u8,
+    ])))
+}
+
+fn write_meta(dir: &Path, key: FileKey, meta: Meta) {
+    let s = match meta {
+        Meta::NoPicture => "none".to_string(),
+        Meta::Picture(None) => "picture -".to_string(),
+        Meta::Picture(Some([r, g, b])) => format!("picture {r:02x}{g:02x}{b:02x}"),
+    };
+    let _ = write_atomic(&meta_path(dir, key), s.as_bytes());
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+    }
+    fs::rename(tmp, path)
+}
+
+const MAGIC: &[u8; 4] = b"LJC1";
+
+fn read_thumb(path: &Path, px: u16) -> Option<Vec<u8>> {
+    let mut f = fs::File::open(path).ok()?;
+    let mut head = [0u8; 8];
+    f.read_exact(&mut head).ok()?;
+    if &head[..4] != MAGIC || u32::from_le_bytes(head[4..8].try_into().ok()?) != px as u32 {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(px as usize * px as usize * 4);
+    f.read_to_end(&mut rgba).ok()?;
+    (rgba.len() == px as usize * px as usize * 4).then_some(rgba)
+}
+
+fn write_thumb(path: &Path, px: u16, rgba: &[u8]) {
+    let mut bytes = Vec::with_capacity(8 + rgba.len());
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&(px as u32).to_le_bytes());
+    bytes.extend_from_slice(rgba);
+    let _ = write_atomic(path, &bytes);
+}
+
+fn run(job: &Job, dir: &Path) -> Vec<Done> {
+    let key = job.thumb.key;
+    let meta = read_meta(dir, key);
+    if meta == Some(Meta::NoPicture) {
+        return vec![Done::None { key }];
+    }
+    let mut out = Vec::new();
+    let file = dir.join(job.thumb.file_name());
+    if let (Some(Meta::Picture(seed)), Some(rgba)) = (meta, read_thumb(&file, job.thumb.px)) {
+        if job.accent {
+            out.push(Done::Accent { key, seed });
+        }
+        out.push(Done::Image {
+            thumb: job.thumb,
+            rgba: Arc::new(rgba),
+        });
+        return out;
+    }
+    let Some(img) = decode(&job.path) else {
+        write_meta(dir, key, Meta::NoPicture);
+        return vec![Done::None { key }];
+    };
+    let seed = match meta {
+        Some(Meta::Picture(seed)) => seed,
+        _ => {
+            let small = fit(&img, sampler::SAMPLE_SIDE);
+            let seed = sampler::accent(small.as_raw());
+            write_meta(dir, key, Meta::Picture(seed));
+            seed
+        }
+    };
+    if job.accent {
+        out.push(Done::Accent { key, seed });
+    }
+    let rgba = square(&img, job.thumb.px as u32, job.thumb.radius as f32);
+    write_thumb(&file, job.thumb.px, &rgba);
+    out.push(Done::Image {
+        thumb: job.thumb,
+        rgba: Arc::new(rgba),
+    });
+    out
+}
+
+fn decode(path: &Path) -> Option<image::RgbaImage> {
+    let source = lj_tags::FileSource::open(path).ok()?;
+    let picture = lj_tags::read_cover(&source, lj_tags::MAX_COVER_BYTES).ok()??;
+    let format = image::guess_format(&picture.bytes).ok()?;
+    if !matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png) {
+        return None;
+    }
+    let img = image::load_from_memory_with_format(&picture.bytes, format).ok()?;
+    Some(img.to_rgba8())
+}
+
+/// Scaled so its longer side is at most `side`.
+fn fit(img: &image::RgbaImage, side: u32) -> image::RgbaImage {
+    let (w, h) = img.dimensions();
+    if w.max(h) <= side {
+        return img.clone();
+    }
+    let s = side as f32 / w.max(h) as f32;
+    let (nw, nh) = (
+        ((w as f32 * s).round() as u32).max(1),
+        ((h as f32 * s).round() as u32).max(1),
+    );
+    image::imageops::resize(img, nw, nh, image::imageops::FilterType::Triangle)
+}
+
+/// The picture cropped to its centre square, scaled to `px`, its corners rounded at `radius`.
+pub fn square(img: &image::RgbaImage, px: u32, radius: f32) -> Vec<u8> {
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
+    let crop =
+        image::imageops::crop_imm(img, (w - side) / 2, (h - side) / 2, side, side).to_image();
+    let mut out = if side == px {
+        crop
+    } else {
+        image::imageops::resize(&crop, px, px, image::imageops::FilterType::Triangle)
+    };
+    round_corners(out.as_mut(), px, radius);
+    out.into_raw()
+}
+
+/// Multiplies alpha by the coverage of a rounded square of side `px`, one sample per pixel
+/// centre with a 1 px soft edge (the same edge a vector renderer gives).
+pub fn round_corners(rgba: &mut [u8], px: u32, radius: f32) {
+    let r = radius.min(px as f32 / 2.0);
+    if r <= 0.0 {
+        return;
+    }
+    let n = px as f32;
+    let corner = r.ceil() as u32 + 1;
+    for y in 0..px {
+        for x in 0..px {
+            let in_x = x < corner || x >= px.saturating_sub(corner);
+            let in_y = y < corner || y >= px.saturating_sub(corner);
+            if !(in_x && in_y) {
+                continue;
+            }
+            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            // Distance outside the rounded rectangle's edge (negative inside).
+            let qx = (cx - n / 2.0).abs() - (n / 2.0 - r);
+            let qy = (cy - n / 2.0).abs() - (n / 2.0 - r);
+            let outside =
+                (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
+            let cover = (0.5 - outside).clamp(0.0, 1.0);
+            if cover < 1.0 {
+                let i = ((y * px + x) * 4 + 3) as usize;
+                rgba[i] = (rgba[i] as f32 * cover).round() as u8;
+            }
+        }
+    }
+}
+
+/// Ready images in the window, bounded by their bytes; the least recently drawn go first.
+pub struct Memory {
+    map: HashMap<Thumb, (iced::widget::image::Handle, usize, std::cell::Cell<u64>)>,
+    bytes: usize,
+    limit: usize,
+    tick: std::cell::Cell<u64>,
+}
+
+impl Memory {
+    pub fn new(limit: usize) -> Memory {
+        Memory {
+            map: HashMap::new(),
+            bytes: 0,
+            limit,
+            tick: std::cell::Cell::new(0),
+        }
+    }
+
+    /// The image, marked as used now.
+    pub fn peek(&self, t: &Thumb) -> Option<&iced::widget::image::Handle> {
+        self.map.get(t).map(|e| {
+            self.tick.set(self.tick.get() + 1);
+            e.2.set(self.tick.get());
+            &e.0
+        })
+    }
+
+    pub fn insert(&mut self, t: Thumb, rgba: Vec<u8>) {
+        let size = rgba.len();
+        let handle = iced::widget::image::Handle::from_rgba(t.px as u32, t.px as u32, rgba);
+        self.tick.set(self.tick.get() + 1);
+        let entry = (handle, size, std::cell::Cell::new(self.tick.get()));
+        if let Some(old) = self.map.insert(t, entry) {
+            self.bytes -= old.1;
+        }
+        self.bytes += size;
+        if self.bytes > self.limit {
+            let mut by_age: Vec<(u64, Thumb)> =
+                self.map.iter().map(|(k, v)| (v.2.get(), *k)).collect();
+            by_age.sort_unstable_by_key(|e| e.0);
+            for (_, k) in by_age {
+                if self.bytes <= self.limit * 3 / 4 {
+                    break;
+                }
+                if let Some(v) = self.map.remove(&k) {
+                    self.bytes -= v.1;
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_changes_with_size_and_time() {
+        let p = Path::new("/music/a.flac");
+        let k = FileKey::of(p, 1000, 5);
+        assert_eq!(k, FileKey::of(p, 1000, 5));
+        assert_ne!(k, FileKey::of(p, 1001, 5));
+        assert_ne!(k, FileKey::of(p, 1000, 6));
+        assert_ne!(k, FileKey::of(Path::new("/music/b.flac"), 1000, 5));
+    }
+
+    #[test]
+    fn fnv_is_the_published_function() {
+        // FNV-1a 64 of "a" is 0xaf63dc4c8601ec8c.
+        assert_eq!(fnv(b"a", 0xCBF2_9CE4_8422_2325), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    #[test]
+    fn thumb_names_carry_size_and_radius() {
+        let t = Thumb {
+            key: FileKey(0xabc),
+            px: 80,
+            radius: 20,
+        };
+        assert_eq!(t.file_name(), "0000000000000abc-80-20.rgba");
+        let other = Thumb { px: 112, ..t };
+        assert_ne!(t.file_name(), other.file_name());
+    }
+
+    #[test]
+    fn meta_round_trips() {
+        let dir = std::env::temp_dir().join(format!("lj-covers-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (i, m) in [
+            Meta::NoPicture,
+            Meta::Picture(None),
+            Meta::Picture(Some([216, 52, 63])),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let k = FileKey(i as u64);
+            write_meta(&dir, k, m);
+            assert_eq!(read_meta(&dir, k), Some(m));
+        }
+        let t = dir.join("t.rgba");
+        write_thumb(&t, 2, &[1; 16]);
+        assert_eq!(read_thumb(&t, 2), Some(vec![1; 16]));
+        // A thumbnail of another size is not taken.
+        assert_eq!(read_thumb(&t, 3), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn corners_are_cut_and_the_middle_kept() {
+        let px = 40;
+        let mut rgba = vec![255u8; (px * px * 4) as usize];
+        round_corners(&mut rgba, px, 10.0);
+        let a = |x: u32, y: u32| rgba[((y * px + x) * 4 + 3) as usize];
+        assert_eq!(a(0, 0), 0);
+        assert_eq!(a(39, 39), 0);
+        assert_eq!(a(20, 20), 255);
+        assert_eq!(a(20, 0), 255);
+        assert_eq!(a(0, 20), 255);
+        // The arc is soft: a pixel on it is partly covered (the top row meets it near x = 6).
+        let edge = (0..10).map(|x| a(x, 0)).find(|&v| v > 0 && v < 255);
+        assert!(edge.is_some());
+    }
+
+    #[test]
+    fn square_crops_the_centre() {
+        let mut img = image::RgbaImage::new(30, 20);
+        for (x, _, p) in img.enumerate_pixels_mut() {
+            *p = if (5..25).contains(&x) {
+                image::Rgba([200, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 200, 255])
+            };
+        }
+        let out = square(&img, 20, 0.0);
+        assert_eq!(out.len(), 20 * 20 * 4);
+        assert!(out
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == 200 && p[2] == 0));
+    }
+
+    #[test]
+    fn memory_stays_bounded() {
+        let mut m = Memory::new(10_000);
+        for i in 0..20 {
+            let t = Thumb {
+                key: FileKey(i),
+                px: 20,
+                radius: 0,
+            };
+            m.insert(t, vec![0u8; 1600]);
+            assert!(m.bytes() <= 10_000);
+        }
+        // The newest stays.
+        assert!(m
+            .peek(&Thumb {
+                key: FileKey(19),
+                px: 20,
+                radius: 0
+            })
+            .is_some());
+    }
+}

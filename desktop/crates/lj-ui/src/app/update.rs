@@ -1,0 +1,1049 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Everything that changes the window's state.
+
+use std::sync::Arc;
+
+use iced::futures::channel::oneshot;
+use iced::widget::operation::{self, AbsoluteOffset};
+use iced::{window, Point, Rectangle, Size, Task};
+use lj_library::SongSortDirection;
+use lj_player::Command;
+
+use super::keys::{self, Action};
+use super::library::{self, Item, Lib, Sections};
+use super::{
+    Act, App, MenuKind, Message, OpenMenu, Page, Panel, QueueEvent, RowEvent, MAIN_LIST,
+    QUEUE_LIST, SEARCH_FIELD,
+};
+use crate::covers::Done;
+use crate::theme::accent::Accent;
+use crate::theme::{size, Look, Pal, Shape};
+use crate::ui::menu::{self, Entry};
+use crate::ui::selection;
+use crate::ui::vlist::Offsets;
+
+/// Runs `f` on a thread of its own and delivers its result as a message.
+fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+    to: impl Fn(T) -> Message + Send + 'static,
+) -> Task<Message> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    Task::perform(rx, move |r| match r {
+        Ok(v) => to(v),
+        Err(_) => Message::Nothing,
+    })
+}
+
+/// A number that changes from call to call, for picking where a shuffle starts.
+fn random_below(n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    // splitmix64
+    let mut z = t.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) % n as u64) as usize
+}
+
+impl App {
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Nothing | Message::Frame => Task::none(),
+            Message::Player(s) => {
+                let old = self.ps.track.as_ref().map(|t| t.id.clone());
+                self.ps = *s;
+                if let Some(q) = self.queue_sel {
+                    if q >= self.ps.queue.len() {
+                        self.queue_sel = self.ps.queue.len().checked_sub(1);
+                    }
+                }
+                let new = self.ps.track.as_ref().map(|t| t.id.clone());
+                if self.ps.track.is_none() {
+                    self.big = false;
+                }
+                self.on_player_change();
+                if old != new {
+                    return self.load_lyrics();
+                }
+                Task::none()
+            }
+            Message::ScanProgress(g, p) => {
+                if g == self.scan_generation {
+                    self.scanning = Some(p);
+                }
+                Task::none()
+            }
+            Message::ScanFinished(g, result) => {
+                if g != self.scan_generation {
+                    return Task::none();
+                }
+                let s = &result.stats;
+                eprintln!(
+                    "[library] scan done: {} files, {} from cache, {} tags read, {} failed; walk {} ms, scan {} ms",
+                    s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
+                );
+                let tracks: Arc<[lj_core::Track]> = result.tracks.clone().into();
+                self.send(Command::SetLibrary(tracks.clone()));
+                blocking(
+                    move || Arc::new(Lib::build(tracks)),
+                    move |lib| Message::LibraryReady(g, lib),
+                )
+            }
+            Message::LibraryReady(g, lib) => {
+                if g == self.scan_generation {
+                    self.scanning = None;
+                }
+                self.lib = lib;
+                self.accent_for = None;
+                self.on_player_change();
+                self.rebuild();
+                Task::none()
+            }
+            Message::AddFolder => Task::perform(
+                lj_platform::pick_folder(crate::strings::ADD_FOLDER),
+                Message::FolderPicked,
+            ),
+            Message::FolderPicked(None) => Task::none(),
+            Message::FolderPicked(Some(folder)) => match self.library.add_folder(folder) {
+                Ok(true) => self.start_scan(),
+                Ok(false) => Task::none(),
+                Err(e) => {
+                    eprintln!("[ui] cannot save the folder list: {e}");
+                    Task::none()
+                }
+            },
+            Message::Refresh => {
+                if self.library.folders().is_empty() || self.scanning.is_some() {
+                    Task::none()
+                } else {
+                    self.start_scan()
+                }
+            }
+            Message::Go(page) => self.go(page),
+            Message::Back => self.go_back(),
+            Message::Scrolled(v) => {
+                self.list.scroll = v.absolute_offset().y;
+                self.list.height = v.bounds().height;
+                Task::none()
+            }
+            Message::QueueScrolled(v) => {
+                self.queue_scroll = v.absolute_offset().y;
+                self.queue_height = v.bounds().height;
+                Task::none()
+            }
+            Message::Row(e) => self.row_event(e),
+            Message::Queue(e) => self.queue_event(e),
+            Message::Jump(item) => {
+                let y = self.item_offsets().start(item);
+                operation::scroll_to(
+                    MAIN_LIST,
+                    AbsoluteOffset {
+                        x: None,
+                        y: Some(y),
+                    },
+                )
+            }
+            Message::ToggleSortDir => {
+                match self.page {
+                    Page::Albums => {
+                        self.album_sort.1 = self.album_sort.1.toggled();
+                        self.settings.album_desc =
+                            self.album_sort.1 == SongSortDirection::Descending;
+                    }
+                    _ => {
+                        self.track_sort.1 = self.track_sort.1.toggled();
+                        self.settings.track_desc =
+                            self.track_sort.1 == SongSortDirection::Descending;
+                    }
+                }
+                self.settings.save(&self.deps.dirs.data);
+                self.rebuild();
+                self.scroll_top()
+            }
+            Message::ShuffleAll => {
+                let songs = self.page_songs();
+                self.shuffle(songs);
+                Task::none()
+            }
+            Message::ClearSelection => {
+                self.list.sel.clear();
+                Task::none()
+            }
+            Message::Menu(kind, anchor) => {
+                self.open_anchored(kind, anchor);
+                Task::none()
+            }
+            Message::CloseMenu => {
+                self.menu = None;
+                Task::none()
+            }
+            Message::Submenu(i) => {
+                self.open_submenu(i);
+                Task::none()
+            }
+            Message::Act(a) => {
+                self.menu = None;
+                self.act(a)
+            }
+            Message::Toggle => {
+                self.toggle();
+                Task::none()
+            }
+            Message::Next => {
+                self.send(Command::Next);
+                Task::none()
+            }
+            Message::Previous => {
+                self.send(Command::Previous);
+                Task::none()
+            }
+            Message::CycleRepeat => {
+                self.send(Command::CycleRepeat);
+                Task::none()
+            }
+            Message::CycleMode => {
+                self.send(Command::ToggleShuffle);
+                Task::none()
+            }
+            Message::SeekPreview(ms) => {
+                self.seeking = Some(ms);
+                Task::none()
+            }
+            Message::SeekCommit => {
+                if let Some(ms) = self.seeking.take() {
+                    self.send(Command::SeekTo(ms as i64));
+                    // Shown at once; the player's own word follows.
+                    self.ps.position_ms = ms as i64;
+                }
+                Task::none()
+            }
+            Message::SeekWheel(dy) => {
+                if self.ps.track.is_some() && dy != 0.0 {
+                    self.seek_by(if dy > 0.0 { 5 } else { -5 });
+                }
+                Task::none()
+            }
+            Message::ToggleTime => {
+                self.settings.time_remaining = !self.settings.time_remaining;
+                self.settings.save(&self.deps.dirs.data);
+                Task::none()
+            }
+            Message::Volume(v) => {
+                self.set_volume(v);
+                Task::none()
+            }
+            Message::Mute => {
+                self.mute();
+                Task::none()
+            }
+            Message::TogglePanel(p) => {
+                self.panel = if self.panel == Some(p) { None } else { Some(p) };
+                if self.big {
+                    // In the big player, Lyrics swaps the right card; the queue is always there.
+                    if p == Panel::Queue {
+                        self.panel = None;
+                    }
+                }
+                if self.panel == Some(Panel::Lyrics) && self.lyrics.is_none() {
+                    return self.load_lyrics();
+                }
+                Task::none()
+            }
+            Message::ClosePanel => {
+                self.panel = None;
+                Task::none()
+            }
+            Message::BigPlayer(open) => {
+                self.big = open && self.ps.track.is_some();
+                self.menu = None;
+                if self.big && self.panel == Some(Panel::Queue) {
+                    self.panel = None;
+                }
+                Task::none()
+            }
+            Message::Covers(batch) => {
+                let playing = self.playing_key();
+                let mut touched = false;
+                for d in batch {
+                    match d {
+                        Done::Image { thumb, rgba } => {
+                            let rgba = Arc::try_unwrap(rgba).unwrap_or_else(|a| (*a).clone());
+                            self.memory.insert(thumb, rgba);
+                        }
+                        Done::None { key } => {
+                            touched |= Some(key) == playing;
+                            self.no_picture.insert(key);
+                        }
+                        Done::Accent { key, seed } => {
+                            touched |= Some(key) == playing;
+                            self.seeds.insert(key, seed);
+                        }
+                    }
+                }
+                if touched {
+                    self.accent_for = None;
+                    self.on_player_change();
+                }
+                Task::none()
+            }
+            Message::Lyrics(id, l) => {
+                if self.ps.track.as_ref().map(|t| &t.id.0) == Some(&id) {
+                    self.lyrics = Some((id, l));
+                }
+                Task::none()
+            }
+            Message::Resized(s) => {
+                self.size = s;
+                Task::none()
+            }
+            Message::Scale(s) => {
+                self.scale = s;
+                crate::ui::icons::set_scale(s);
+                Task::none()
+            }
+            Message::Window(id) => {
+                self.window = Some(id);
+                Task::batch([
+                    window::scale_factor(id).map(Message::Scale),
+                    window::size(id).map(Message::Resized),
+                ])
+            }
+            Message::SystemTheme(mode) => {
+                self.system_dark = match mode {
+                    iced::theme::Mode::Dark => Some(true),
+                    iced::theme::Mode::Light => Some(false),
+                    iced::theme::Mode::None => None,
+                };
+                self.apply_look();
+                Task::none()
+            }
+            Message::SetTheme(t) => {
+                self.settings.theme = t;
+                self.settings.save(&self.deps.dirs.data);
+                self.apply_look();
+                Task::none()
+            }
+            Message::SetShape(s) => {
+                self.settings.shape = s.name().to_string();
+                self.settings.save(&self.deps.dirs.data);
+                self.apply_look();
+                Task::none()
+            }
+            Message::ToggleRemaining => self.update(Message::ToggleTime),
+            Message::SearchInput(q) => {
+                self.search = q;
+                if self.page != Page::Search {
+                    self.back.push((self.page.clone(), self.list.scroll));
+                    self.page = Page::Search;
+                    self.big = false;
+                }
+                self.rebuild();
+                self.scroll_top()
+            }
+            Message::SearchSubmit => {
+                if self.page == Page::Search && self.list.sections.count() > 0 {
+                    self.list.sel.move_to(0, false);
+                }
+                Task::none()
+            }
+            Message::Key(key, mods) => match keys::action(&key, mods, cfg!(target_os = "macos")) {
+                Some(a) => self.key(a),
+                None => Task::none(),
+            },
+        }
+    }
+
+    fn apply_look(&mut self) {
+        let shape = Shape::from_name(&self.settings.shape).unwrap_or_default();
+        let p = Pal::of(self.is_dark());
+        let look = Look { p, shape };
+        if look == self.look {
+            return;
+        }
+        let theme_changed = look.p != self.look.p;
+        self.look = look;
+        if theme_changed {
+            // Nothing to fade from: the old colour belongs to the other theme.
+            let seed = self.seed_for_playing().flatten();
+            self.fade.snap(Accent::target(seed, &p));
+        }
+    }
+
+    fn load_lyrics(&mut self) -> Task<Message> {
+        self.lyrics = None;
+        let Some(t) = &self.ps.track else {
+            return Task::none();
+        };
+        let id = t.id.0.clone();
+        let Some(path) = t.audio_uri.clone() else {
+            return Task::none();
+        };
+        blocking(
+            move || {
+                let path = std::path::PathBuf::from(path);
+                let embedded = lj_tags::FileSource::open(&path)
+                    .ok()
+                    .and_then(|s| lj_tags::read_lyrics(&s).ok().flatten());
+                let sidecar = path.file_name().and_then(|name| {
+                    let dir = path.parent()?;
+                    lj_tags::sidecar_lyrics::candidate_names(&name.to_string_lossy())
+                        .into_iter()
+                        .find_map(|n| std::fs::read(dir.join(n)).ok())
+                        .and_then(|b| lj_tags::sidecar_lyrics::decode(&b))
+                });
+                (id, lj_tags::sidecar_lyrics::choose(embedded, sidecar))
+            },
+            |(id, l)| Message::Lyrics(id, l),
+        )
+    }
+
+    // ----- pages and lists -----
+
+    fn go(&mut self, page: Page) -> Task<Message> {
+        self.menu = None;
+        self.big = false;
+        if self.frame().mode == crate::ui::layout::Mode::Narrow {
+            // The panel covers the page in a narrow window: going somewhere closes it.
+            self.panel = None;
+        }
+        if page == self.page {
+            return self.scroll_top();
+        }
+        if page != Page::Search {
+            self.search.clear();
+        }
+        // Sidebar pages start a new trail; pages inside a section add to it.
+        if Page::SIDEBAR.contains(&page) || page == Page::Settings {
+            self.back.clear();
+        } else {
+            self.back.push((self.page.clone(), self.list.scroll));
+        }
+        self.page = page;
+        self.list.sel.clear();
+        self.rebuild();
+        self.scroll_top()
+    }
+
+    fn go_back(&mut self) -> Task<Message> {
+        self.menu = None;
+        let Some((page, scroll)) = self.back.pop() else {
+            return Task::none();
+        };
+        if self.page == Page::Search {
+            self.search.clear();
+        }
+        self.page = page;
+        self.list.sel.clear();
+        self.rebuild();
+        operation::scroll_to(
+            MAIN_LIST,
+            AbsoluteOffset {
+                x: None,
+                y: Some(scroll),
+            },
+        )
+    }
+
+    fn scroll_top(&mut self) -> Task<Message> {
+        self.list.scroll = 0.0;
+        operation::scroll_to(
+            MAIN_LIST,
+            AbsoluteOffset {
+                x: None,
+                y: Some(0.0),
+            },
+        )
+    }
+
+    /// Lays out the page's list again (new page, new sort, new library).
+    pub(super) fn rebuild(&mut self) {
+        let lib = self.lib.clone();
+        let one = |songs: Vec<usize>| Sections::from_groups(vec![(String::new(), songs)]);
+        self.list.sections = match &self.page {
+            Page::Tracks => library::track_sections(&lib, self.track_sort.0, self.track_sort.1),
+            Page::Search => one(library::search(&lib, &self.search)),
+            Page::Album(key) => match lib.album_index.get(key) {
+                Some(&i) => one(lib.indices(&lj_library::catalog::in_album_order(
+                    &lib.catalog.albums[i].tracks,
+                ))),
+                None => Sections::default(),
+            },
+            Page::Artist(i) => match lib.catalog.artists.get(*i) {
+                Some(a) => one(lib.indices(&a.tracks)),
+                None => Sections::default(),
+            },
+            Page::Genre(i) => match lib.catalog.genres.get(*i) {
+                Some(g) => one(lib.indices(&g.tracks)),
+                None => Sections::default(),
+            },
+            Page::Artists => {
+                library::name_sections(lib.catalog.artists.iter().map(|a| a.name.clone()))
+            }
+            Page::Genres => {
+                library::name_sections(lib.catalog.genres.iter().map(|g| g.name.clone()))
+            }
+            Page::Albums => {
+                let groups = library::album_sections(&lib, self.album_sort.0, self.album_sort.1);
+                Sections::from_groups(groups)
+            }
+            _ => Sections::default(),
+        };
+        let count = self.list.sections.count();
+        self.list.sel.clamp(count);
+        if count == 0 {
+            self.list.sel.clear();
+        }
+    }
+
+    /// The songs of the page, in its order.
+    pub fn page_songs(&self) -> Arc<[usize]> {
+        if !self.page.is_track_list() {
+            if self.page == Page::Albums {
+                // Every album's tracks, album after album.
+                return self
+                    .list
+                    .sections
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        Item::Row(_, a) => Some(*a),
+                        _ => None,
+                    })
+                    .flat_map(|a| self.lib.indices(&self.lib.catalog.albums[a].tracks))
+                    .collect();
+            }
+            return self.lib.songs.iter().map(|s| s.core).collect();
+        }
+        self.list
+            .sections
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Row(_, s) => Some(*s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Heights of the page's list items.
+    pub fn item_offsets(&self) -> Offsets {
+        if self.page == Page::Albums {
+            return crate::views::album_grid(self).offsets;
+        }
+        let row = match self.page {
+            Page::Artists | Page::Genres => size::GROUP_ROW,
+            _ => size::ROW,
+        };
+        Offsets::new(self.list.sections.items.iter().map(|it| match it {
+            Item::Header(_) => size::LETTER,
+            Item::Row(..) => row,
+        }))
+    }
+
+    fn reveal(&mut self, n: usize) -> Task<Message> {
+        let Some(&item) = self.list.sections.rows.get(n) else {
+            return Task::none();
+        };
+        let offsets = self.item_offsets();
+        // The album page has the hero above its rows.
+        let top = if matches!(self.page, Page::Album(_)) {
+            self.hero_height()
+        } else {
+            0.0
+        };
+        let shifted = offsets.reveal(item, self.list.scroll - top, self.list_height());
+        match shifted {
+            Some(y) => operation::scroll_to(
+                MAIN_LIST,
+                AbsoluteOffset {
+                    x: None,
+                    y: Some(y + top),
+                },
+            ),
+            None => Task::none(),
+        }
+    }
+
+    /// The height the page's list has on screen.
+    pub fn list_height(&self) -> f32 {
+        (self.frame().body_height() - size::HEADER).max(0.0)
+    }
+
+    pub fn hero_height(&self) -> f32 {
+        let narrow = self.frame().mode == crate::ui::layout::Mode::Narrow;
+        (if narrow { 132.0 } else { 200.0 }) + 24.0
+    }
+
+    // ----- playing -----
+
+    pub(super) fn play(&mut self, songs: Arc<[usize]>, index: usize) {
+        if songs.is_empty() {
+            return;
+        }
+        self.playing_from = self.source_name();
+        self.send(Command::PlayTracks {
+            tracks: self.descriptors(&songs),
+            index: index.min(songs.len() - 1),
+        });
+    }
+
+    fn shuffle(&mut self, songs: Arc<[usize]>) {
+        if songs.is_empty() {
+            return;
+        }
+        self.send(Command::SetShuffle(true));
+        let start = random_below(songs.len());
+        self.play(songs, start);
+    }
+
+    fn source_name(&self) -> String {
+        use crate::strings as s;
+        match &self.page {
+            Page::Tracks => s::TAB_TRACKS.to_string(),
+            Page::Albums => s::TAB_ALBUMS.to_string(),
+            Page::Search => s::SEARCH.to_string(),
+            Page::Album(k) => self
+                .lib
+                .album_index
+                .get(k)
+                .and_then(|&i| self.lib.catalog.albums[i].title.clone())
+                .unwrap_or_else(|| s::UNKNOWN_ALBUM.to_string()),
+            Page::Artist(i) => self
+                .lib
+                .catalog
+                .artists
+                .get(*i)
+                .and_then(|a| a.name.clone())
+                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+            Page::Genre(i) => self
+                .lib
+                .catalog
+                .genres
+                .get(*i)
+                .and_then(|g| g.name.clone())
+                .unwrap_or_else(|| s::UNKNOWN_GENRE.to_string()),
+            _ => s::TAB_TRACKS.to_string(),
+        }
+    }
+
+    fn toggle(&mut self) {
+        if self.ps.track.is_none() && self.ps.queue.is_empty() {
+            let songs = self.page_songs();
+            let start = self.list.sel.cursor().unwrap_or(0);
+            self.play(songs, start);
+        } else {
+            self.send(Command::Toggle);
+        }
+    }
+
+    fn seek_by(&mut self, secs: i64) {
+        let Some(t) = &self.ps.track else {
+            return;
+        };
+        let dur = self.ps.duration_ms.max(t.duration_ms.unwrap_or(0));
+        let to = (self.ps.position_ms + secs * 1000).clamp(0, dur.max(0));
+        self.send(Command::SeekTo(to));
+        self.ps.position_ms = to;
+    }
+
+    fn set_volume(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        self.ps.volume = v;
+        self.send(Command::SetVolume(v));
+    }
+
+    fn mute(&mut self) {
+        if self.ps.volume > 0.0 {
+            self.settings.unmuted_volume = self.ps.volume;
+            self.settings.save(&self.deps.dirs.data);
+            self.set_volume(0.0);
+        } else {
+            let v = if self.settings.unmuted_volume > 0.0 {
+                self.settings.unmuted_volume
+            } else {
+                1.0
+            };
+            self.set_volume(v);
+        }
+    }
+
+    // ----- rows -----
+
+    fn selected_songs(&self) -> Vec<usize> {
+        let songs = self.page_songs();
+        self.list
+            .sel
+            .rows()
+            .filter_map(|n| songs.get(n).copied())
+            .collect()
+    }
+
+    fn row_event(&mut self, e: RowEvent) -> Task<Message> {
+        self.menu = None;
+        match e {
+            RowEvent::Press(n, mods) => {
+                self.list.sel.click(n, mods);
+                Task::none()
+            }
+            RowEvent::Double(n) | RowEvent::Play(n) => {
+                let songs = self.page_songs();
+                self.play(songs, n);
+                Task::none()
+            }
+            RowEvent::Context(n, at) => {
+                self.list.sel.context(n);
+                let entries = self.track_menu(self.page_songs(), n, self.selected_songs());
+                self.open_at(entries, 260.0, at);
+                Task::none()
+            }
+            RowEvent::More(n, anchor) => {
+                self.list.sel.context(n);
+                let entries = self.track_menu(self.page_songs(), n, self.selected_songs());
+                self.open_under(entries, 260.0, anchor, true);
+                Task::none()
+            }
+        }
+    }
+
+    fn queue_event(&mut self, e: QueueEvent) -> Task<Message> {
+        match e {
+            QueueEvent::Press(i) => {
+                self.menu = None;
+                self.queue_sel = Some(i);
+                Task::none()
+            }
+            QueueEvent::Double(i) => {
+                self.queue_sel = Some(i);
+                self.send(Command::PlayAt(i));
+                Task::none()
+            }
+            QueueEvent::Context(i, at) => {
+                self.queue_sel = Some(i);
+                let entries = self.queue_menu(i);
+                self.open_at(entries, 240.0, at);
+                Task::none()
+            }
+            QueueEvent::More(i, anchor) => {
+                self.queue_sel = Some(i);
+                let entries = self.queue_menu(i);
+                self.open_under(entries, 240.0, anchor, true);
+                Task::none()
+            }
+            QueueEvent::DragStart(i) => {
+                self.menu = None;
+                self.drag = Some(i);
+                self.queue_sel = Some(i);
+                Task::none()
+            }
+            QueueEvent::Drop(from, to) => {
+                self.drag = None;
+                self.send(Command::MoveQueueItem { from, to });
+                self.queue_sel = Some(to);
+                Task::none()
+            }
+            QueueEvent::DragCancel => {
+                self.drag = None;
+                Task::none()
+            }
+            QueueEvent::AutoScroll(dy) => {
+                operation::scroll_by(QUEUE_LIST, AbsoluteOffset { x: 0.0, y: dy })
+            }
+        }
+    }
+
+    // ----- menus -----
+
+    fn window_size(&self) -> Size {
+        self.size
+    }
+
+    fn open_at(&mut self, entries: Vec<Entry<Act>>, width: f32, at: Point) {
+        if entries.is_empty() {
+            return;
+        }
+        let size = Size::new(width, menu::height(&entries));
+        let at = menu::place_at(at, size, self.window_size());
+        self.menu = Some(OpenMenu {
+            entries,
+            at,
+            width,
+            sub: None,
+        });
+    }
+
+    fn open_under(&mut self, entries: Vec<Entry<Act>>, width: f32, anchor: Rectangle, end: bool) {
+        if entries.is_empty() {
+            return;
+        }
+        let size = Size::new(width, menu::height(&entries));
+        let at = menu::place_under(anchor, size, self.window_size(), end);
+        self.menu = Some(OpenMenu {
+            entries,
+            at,
+            width,
+            sub: None,
+        });
+    }
+
+    fn open_anchored(&mut self, kind: MenuKind, anchor: Rectangle) {
+        match kind {
+            MenuKind::Sort => {
+                let entries = if self.page == Page::Albums {
+                    self.album_sort_menu()
+                } else {
+                    self.track_sort_menu()
+                };
+                self.open_under(entries, 190.0, anchor, false);
+            }
+            MenuKind::Player => {
+                let entries = self.player_menu();
+                self.open_under(entries, 260.0, anchor, true);
+            }
+            MenuKind::Album => {
+                let songs = self.page_songs();
+                let entries = self.album_menu(songs);
+                self.open_under(entries, 220.0, anchor, true);
+            }
+            MenuKind::Selection => {
+                let songs = self.page_songs();
+                let first = self.list.sel.rows().next().unwrap_or(0);
+                let entries = self.track_menu(songs, first, self.selected_songs());
+                self.open_under(entries, 260.0, anchor, true);
+            }
+        }
+    }
+
+    fn open_submenu(&mut self, i: usize) {
+        let window = self.window_size();
+        let Some(m) = self.menu.as_mut() else {
+            return;
+        };
+        if m.sub.map(|s| s.0) == Some(i) {
+            m.sub = None;
+            return;
+        }
+        let Some(Entry::Item(item)) = m.entries.get(i) else {
+            return;
+        };
+        let Some(sub) = &item.submenu else {
+            return;
+        };
+        let y = m.at.y
+            + 1.0
+            + size::MENU_PAD
+            + m.entries[..i]
+                .iter()
+                .map(|e| match e {
+                    Entry::Item(_) => size::MENU_ITEM,
+                    Entry::Divider => size::MENU_DIVIDER,
+                })
+                .sum::<f32>();
+        let parent = Rectangle::new(m.at, Size::new(m.width, menu::height(&m.entries)));
+        let sub_size = Size::new(220.0, menu::height(sub));
+        m.sub = Some((i, menu::place_submenu(parent, y, sub_size, window)));
+    }
+
+    fn act(&mut self, a: Act) -> Task<Message> {
+        match a {
+            Act::Play(songs, i) => self.play(songs, i),
+            Act::Shuffle(songs) => self.shuffle(songs),
+            Act::PlayNext(songs) => {
+                // Inserted one by one after the playing track: the last first keeps their order.
+                for d in self.descriptors(&songs).into_iter().rev() {
+                    self.send(Command::PlayNext(d));
+                }
+            }
+            Act::AddToQueue(songs) => {
+                for d in self.descriptors(&songs) {
+                    self.send(Command::AddToQueue(d));
+                }
+            }
+            Act::Album(key) => return self.go(Page::Album(key)),
+            Act::Artist(i) => return self.go(Page::Artist(i)),
+            Act::QueuePlay(i) => self.send(Command::PlayAt(i)),
+            Act::QueueRemove(i) => self.send(Command::RemoveQueueItem(i)),
+            Act::QueueMove(from, to) => {
+                self.send(Command::MoveQueueItem { from, to });
+                self.queue_sel = Some(to);
+            }
+            Act::Sleep(r) => self.send(Command::SleepTimer(r)),
+            Act::SortTracks(by) => {
+                self.track_sort = if self.track_sort.0 == by {
+                    (by, self.track_sort.1.toggled())
+                } else {
+                    (by, by.default_direction())
+                };
+                self.settings.track_sort = match by {
+                    lj_library::SongSort::Title => "title",
+                    lj_library::SongSort::Artist => "artist",
+                    lj_library::SongSort::Recent => "recent",
+                    lj_library::SongSort::Modified => "modified",
+                }
+                .to_string();
+                self.settings.track_desc = self.track_sort.1 == SongSortDirection::Descending;
+                self.settings.save(&self.deps.dirs.data);
+                self.rebuild();
+                return self.scroll_top();
+            }
+            Act::SortAlbums(by) => {
+                self.album_sort = if self.album_sort.0 == by {
+                    (by, self.album_sort.1.toggled())
+                } else {
+                    (by, by.default_direction())
+                };
+                self.settings.album_sort = match by {
+                    lj_library::AlbumSort::Title => "title",
+                    lj_library::AlbumSort::Artist => "artist",
+                    lj_library::AlbumSort::Year => "year",
+                    lj_library::AlbumSort::Recent => "recent",
+                }
+                .to_string();
+                self.settings.album_desc = self.album_sort.1 == SongSortDirection::Descending;
+                self.settings.save(&self.deps.dirs.data);
+                self.rebuild();
+                return self.scroll_top();
+            }
+            Act::SelectAll => {
+                let n = self.list.sections.count();
+                self.list.sel.select_all(n);
+            }
+        }
+        Task::none()
+    }
+
+    // ----- keys -----
+
+    fn key(&mut self, a: Action) -> Task<Message> {
+        match a {
+            Action::Toggle => self.toggle(),
+            Action::Next => self.send(Command::Next),
+            Action::Previous => self.send(Command::Previous),
+            Action::Seek(s) => self.seek_by(s),
+            Action::Volume(d) => self.set_volume(self.ps.volume + d),
+            Action::Mute => self.mute(),
+            Action::Mode => self.send(Command::ToggleShuffle),
+            Action::Repeat => self.send(Command::CycleRepeat),
+            Action::Queue => return self.update(Message::TogglePanel(Panel::Queue)),
+            Action::Lyrics => return self.update(Message::TogglePanel(Panel::Lyrics)),
+            Action::BigPlayer => return self.update(Message::BigPlayer(!self.big)),
+            Action::Search => {
+                if self.frame().mode == crate::ui::layout::Mode::Narrow && self.page != Page::Search
+                {
+                    let go = self.go(Page::Search);
+                    return Task::batch([go, operation::focus(SEARCH_FIELD)]);
+                }
+                self.big = false;
+                return operation::focus(SEARCH_FIELD);
+            }
+            Action::Tab(i) => return self.go(Page::SIDEBAR[i].clone()),
+            Action::Settings => return self.go(Page::Settings),
+            Action::AddFolder => return self.update(Message::AddFolder),
+            Action::Refresh => return self.update(Message::Refresh),
+            Action::Move(step, extend) => {
+                if !self.page.is_track_list() || self.big {
+                    return Task::none();
+                }
+                let count = self.list.sections.count();
+                let page = ((self.list_height() / size::ROW) as usize)
+                    .saturating_sub(1)
+                    .max(1);
+                if let Some(n) = selection::step(self.list.sel.cursor(), step, count, page) {
+                    self.list.sel.move_to(n, extend);
+                    return self.reveal(n);
+                }
+            }
+            Action::Enter => {
+                if self.panel == Some(Panel::Queue)
+                    && self.queue_sel.is_some()
+                    && self.list.sel.is_empty()
+                {
+                    if let Some(i) = self.queue_sel {
+                        self.send(Command::PlayAt(i));
+                    }
+                } else if self.page.is_track_list() {
+                    if let Some(n) = self.list.sel.cursor() {
+                        let selected = self.selected_songs();
+                        if selected.len() > 1 {
+                            self.play(selected.into(), 0);
+                        } else {
+                            let songs = self.page_songs();
+                            self.play(songs, n);
+                        }
+                    }
+                }
+            }
+            Action::SelectAll => {
+                if self.page.is_track_list() {
+                    let n = self.list.sections.count();
+                    self.list.sel.select_all(n);
+                }
+            }
+            Action::Delete => {
+                if self.panel == Some(Panel::Queue) {
+                    if let Some(i) = self.queue_sel {
+                        self.send(Command::RemoveQueueItem(i));
+                    }
+                }
+            }
+            Action::MoveItem(d) => {
+                if self.panel == Some(Panel::Queue) || self.big {
+                    if let Some(i) = self.queue_sel {
+                        let to = i as i64 + d as i64;
+                        if to >= 0 && (to as usize) < self.ps.queue.len() {
+                            self.send(Command::MoveQueueItem {
+                                from: i,
+                                to: to as usize,
+                            });
+                            self.queue_sel = Some(to as usize);
+                        }
+                    }
+                }
+            }
+            Action::Back => {
+                if self.big {
+                    self.big = false;
+                } else {
+                    return self.go_back();
+                }
+            }
+            Action::Escape => {
+                // The memo's chain: menu, selection, search, big player, panel.
+                if self.menu.is_some() {
+                    self.menu = None;
+                } else if !self.list.sel.is_empty() {
+                    self.list.sel.clear();
+                } else if self.page == Page::Search && !self.search.is_empty() {
+                    self.search.clear();
+                    return self.go_back();
+                } else if self.big {
+                    self.big = false;
+                } else if self.panel.is_some() {
+                    self.panel = None;
+                }
+            }
+            Action::Fullscreen => {
+                if let Some(id) = self.window {
+                    self.fullscreen = !self.fullscreen;
+                    return window::set_mode(
+                        id,
+                        if self.fullscreen {
+                            window::Mode::Fullscreen
+                        } else {
+                            window::Mode::Windowed
+                        },
+                    );
+                }
+            }
+        }
+        Task::none()
+    }
+}
