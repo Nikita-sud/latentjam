@@ -22,6 +22,9 @@ mod os;
 /// "Now Playing" and the media keys. Only macOS has them so far.
 #[cfg(target_os = "macos")]
 pub use os::SystemMediaControls;
+/// The menu bar at the top of the screen, which only macOS has.
+#[cfg(target_os = "macos")]
+pub use os::{install_app_menu, MenuCommand};
 
 /// Overrides both data and cache folders with one folder (`<it>/data`, `<it>/cache`), for tests
 /// and portable installs.
