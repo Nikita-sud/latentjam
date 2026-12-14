@@ -1,0 +1,495 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The background analysis: a queue of tracks worked by a few threads, each with its own model
+//! session, and one coordinator that stores the results, encodes the text vectors, scores the
+//! energies and saves the files.
+//!
+//! - Worker count: [`default_workers`] — the machine's cores minus room for playback and the UI.
+//! - Pause / resume / cancel: checked before every 10-s window (one window is the unit of work,
+//!   ~0.1–0.3 s of one core); a paused worker keeps its track and its place.
+//! - Playback: while [`Analyzer::set_playback_active`] says so, only
+//!   [`Options::playback_workers`] workers take new tracks, each resting
+//!   [`Options::playback_rest`] before a window (a worker mid-track finishes its track so). std has no portable thread priority (no `nice`, no `SetThreadPriority` without
+//!   `unsafe` FFI, which this crate forbids), so throttling is by fewer threads and a duty cycle.
+//! - Memory per track: only the three windows are decoded, each after a seek (see
+//!   [`crate::audio::decode`]); a worker holds one window (1.25 MB) plus ~10 s of source PCM.
+//! - A corrupt file is a recorded failure and the queue goes on; a decoder panic is caught where
+//!   the build unwinds (with `panic = "abort"`, as the release profile has it, it ends the process).
+//! - Progress: [`Analyzer::progress`].
+
+use std::collections::VecDeque;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crate::assets;
+use crate::audio::{AudioError, AudioModel, Stopped, AUDIO_MODEL_VERSION};
+use crate::library::{Library, Track, TrackOutcome};
+use crate::semantic::{trained_encoder, SemanticHead};
+use crate::text::{ArtistKnowledge, EntityIndex, KnowledgePack, TextEncoder, TEXT_INDEX_VERSION};
+use crate::Error;
+
+/// The models a pass uses. The text side and the head are optional: without them only sound
+/// vectors are made.
+#[derive(Clone)]
+pub struct Models {
+    /// The audio encoder.
+    pub audio: Arc<AudioModel>,
+    /// The text encoder.
+    pub text: Option<Arc<TextEncoder>>,
+    /// The semantic head, only when trained on this audio encoder.
+    pub head: Option<Arc<SemanticHead>>,
+    /// The artist knowledge the text strings use.
+    pub knowledge: Option<Arc<ArtistKnowledge>>,
+}
+
+impl Models {
+    /// Loads the shipped assets from `dir`, checking each version file against the version this
+    /// crate stores under (a mismatch would file vectors under the wrong version).
+    pub fn load(dir: &Path) -> Result<Models, Error> {
+        let read = |name: &str| {
+            std::fs::read(dir.join(name)).map_err(|e| Error::Model(format!("{name}: {e}")))
+        };
+        let read_text = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .map_err(|e| Error::Model(format!("{name}: {e}")))
+        };
+        let audio_version = read_text(assets::EMBEDDING_VERSION)?;
+        if audio_version.trim() != AUDIO_MODEL_VERSION {
+            return Err(Error::Model(format!(
+                "the audio model is {}, this build stores {AUDIO_MODEL_VERSION}",
+                audio_version.trim()
+            )));
+        }
+        let audio = Arc::new(AudioModel::new(&read(assets::AUDIO_MODEL)?)?);
+        let text = match (
+            read_text(assets::TEXT_ENCODER_VERSION),
+            read(assets::TEXT_MODEL),
+            read_text(assets::TEXT_VOCAB),
+        ) {
+            (Ok(v), Ok(model), Ok(vocab)) if v.trim() == TEXT_INDEX_VERSION => {
+                Some(Arc::new(TextEncoder::new(&model, &vocab)?))
+            }
+            _ => None,
+        };
+        let head = match (
+            read_text(assets::SEMANTIC_VERSION),
+            read(assets::SEMANTIC_HEAD),
+        ) {
+            (Ok(v), Ok(bytes)) if trained_encoder(&v) == Some(AUDIO_MODEL_VERSION) => {
+                Some(Arc::new(SemanticHead::new(&bytes)?))
+            }
+            _ => None,
+        };
+        let entities = read(assets::MUSIC_ENTITIES)
+            .ok()
+            .and_then(EntityIndex::parse);
+        let pack = read(assets::ARTIST_KNOWLEDGE)
+            .ok()
+            .and_then(KnowledgePack::parse);
+        let knowledge = (entities.is_some() || pack.is_some())
+            .then(|| Arc::new(ArtistKnowledge::new(entities, pack)));
+        Ok(Models {
+            audio,
+            text,
+            head,
+            knowledge,
+        })
+    }
+}
+
+/// How a pass runs.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Worker threads (each with its own audio session).
+    pub workers: usize,
+    /// Workers allowed while playback is active.
+    pub playback_workers: usize,
+    /// Rest after each window while playback is active.
+    pub playback_rest: Duration,
+    /// Save at least this often while results come in.
+    pub save_every: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            workers: default_workers(),
+            playback_workers: 1,
+            playback_rest: Duration::from_millis(250),
+            save_every: Duration::from_secs(30),
+        }
+    }
+}
+
+/// Workers for this machine: its hardware threads minus two (playback with its decoder, and the
+/// UI), at least one, at most eight (beyond that, memory bandwidth is the limit and each session
+/// holds its own buffers).
+pub fn default_workers() -> usize {
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+    workers_for(n)
+}
+
+/// [`default_workers`] for `n` hardware threads.
+pub fn workers_for(n: usize) -> usize {
+    n.saturating_sub(2).clamp(1, 8)
+}
+
+/// Where a pass is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Phase {
+    /// Not started.
+    #[default]
+    Idle,
+    /// Sound vectors are being made.
+    Audio,
+    /// Text vectors and energies.
+    Finishing,
+    /// Done (or cancelled).
+    Done,
+}
+
+/// A pass's progress.
+#[derive(Debug, Clone, Default)]
+pub struct Progress {
+    /// Where the pass is.
+    pub phase: Phase,
+    /// Tracks in the pass.
+    pub total: usize,
+    /// Tracks settled so far (indexed, skipped or failed).
+    pub done: usize,
+    /// Sound vectors made.
+    pub indexed: usize,
+    /// Already had one.
+    pub skipped: usize,
+    /// Failed (each with its reason in [`Progress::errors`]).
+    pub failed: usize,
+    /// Text vectors added.
+    pub text_added: usize,
+    /// Energies added.
+    pub energies_added: usize,
+    /// The tracks being worked on now.
+    pub current: Vec<String>,
+    /// The failures of this pass (track id, reason).
+    pub errors: Vec<(String, String)>,
+    /// Whether the pass is paused.
+    pub paused: bool,
+    /// Whether it was cancelled.
+    pub cancelled: bool,
+    /// A save that failed (the vectors stay in memory and are saved by the next one).
+    pub save_error: Option<String>,
+}
+
+struct Control {
+    paused: bool,
+    playback: bool,
+}
+
+struct Shared {
+    control: Mutex<Control>,
+    wake: Condvar,
+    cancelled: AtomicBool,
+    queue: Mutex<VecDeque<Track>>,
+    progress: Mutex<Progress>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl Shared {
+    /// Called before each window. Blocks while the pass is paused; between tracks, also while
+    /// this worker is beyond the playback allowance. While music plays, rests once before going
+    /// on. False when the pass is cancelled, or between tracks when nothing is left to take.
+    fn checkpoint(&self, worker: usize, opts: &Options, between_tracks: bool) -> bool {
+        let mut rested = false;
+        loop {
+            if self.cancelled.load(Ordering::Acquire) {
+                return false;
+            }
+            let c = lock(&self.control);
+            let held =
+                c.paused || (between_tracks && c.playback && worker >= opts.playback_workers);
+            if held {
+                // A worker held between tracks leaves when the others have taken everything, so
+                // the pass ends while music still plays.
+                if between_tracks && lock(&self.queue).is_empty() {
+                    return false;
+                }
+                let _ = self
+                    .wake
+                    .wait_timeout(c, Duration::from_millis(500))
+                    .unwrap_or_else(|p| p.into_inner());
+                continue;
+            }
+            if c.playback && !rested && !opts.playback_rest.is_zero() {
+                // A duty cycle while music plays: rest, then look again (a pause or a cancel may
+                // have come meanwhile). A worker mid-track when playback starts finishes its track
+                // this way, at most two more windows.
+                rested = true;
+                let _ = self
+                    .wake
+                    .wait_timeout(c, opts.playback_rest)
+                    .unwrap_or_else(|p| p.into_inner());
+                continue;
+            }
+            return true;
+        }
+    }
+}
+
+/// A running pass. Dropping it cancels the pass and waits for its threads.
+pub struct Analyzer {
+    shared: Arc<Shared>,
+    coordinator: Option<JoinHandle<()>>,
+}
+
+enum Message {
+    Started(String),
+    Finished(Box<(Track, Result<Vec<f32>, AudioError>)>),
+}
+
+impl Analyzer {
+    /// Starts analysing `tracks` into `library` in the background.
+    pub fn start(
+        library: Arc<Mutex<Library>>,
+        models: Models,
+        tracks: Vec<Track>,
+        opts: Options,
+    ) -> Analyzer {
+        let shared = Arc::new(Shared {
+            control: Mutex::new(Control {
+                paused: false,
+                playback: false,
+            }),
+            wake: Condvar::new(),
+            cancelled: AtomicBool::new(false),
+            queue: Mutex::new(VecDeque::new()),
+            progress: Mutex::new(Progress {
+                total: tracks.len(),
+                ..Progress::default()
+            }),
+        });
+        let s = Arc::clone(&shared);
+        let coordinator = std::thread::Builder::new()
+            .name("lj-analysis".into())
+            .spawn(move || coordinate(&s, &library, &models, tracks, &opts))
+            .expect("spawn the analysis thread");
+        Analyzer {
+            shared,
+            coordinator: Some(coordinator),
+        }
+    }
+
+    /// Holds every worker before its next window.
+    pub fn pause(&self) {
+        lock(&self.shared.control).paused = true;
+        lock(&self.shared.progress).paused = true;
+        self.shared.wake.notify_all();
+    }
+
+    /// Lets the workers go on.
+    pub fn resume(&self) {
+        lock(&self.shared.control).paused = false;
+        lock(&self.shared.progress).paused = false;
+        self.shared.wake.notify_all();
+    }
+
+    /// Music is playing (or stopped): the pass narrows to [`Options::playback_workers`] workers
+    /// with a rest after each window, or widens again.
+    pub fn set_playback_active(&self, active: bool) {
+        lock(&self.shared.control).playback = active;
+        self.shared.wake.notify_all();
+    }
+
+    /// Stops the pass: tracks in progress are dropped (neither vector nor failure), what was
+    /// stored stays, and the files are saved.
+    pub fn cancel(&self) {
+        self.shared.cancelled.store(true, Ordering::Release);
+        lock(&self.shared.progress).cancelled = true;
+        self.shared.wake.notify_all();
+    }
+
+    /// A copy of the progress.
+    pub fn progress(&self) -> Progress {
+        lock(&self.shared.progress).clone()
+    }
+
+    /// Whether the pass has ended.
+    pub fn is_finished(&self) -> bool {
+        self.coordinator
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Waits for the end of the pass and returns its final progress.
+    pub fn wait(mut self) -> Progress {
+        if let Some(h) = self.coordinator.take() {
+            let _ = h.join();
+        }
+        self.progress()
+    }
+}
+
+impl Drop for Analyzer {
+    fn drop(&mut self) {
+        if let Some(h) = self.coordinator.take() {
+            self.cancel();
+            let _ = h.join();
+        }
+    }
+}
+
+fn record(progress: &mut Progress, id: &str, outcome: &TrackOutcome) {
+    progress.done += 1;
+    match outcome {
+        TrackOutcome::Indexed => progress.indexed += 1,
+        TrackOutcome::Skipped => progress.skipped += 1,
+        TrackOutcome::Failed { error, .. } => {
+            progress.failed += 1;
+            progress.errors.push((id.to_string(), error.to_string()));
+        }
+    }
+}
+
+fn save(shared: &Shared, library: &Mutex<Library>) {
+    let result = lock(library).persist();
+    lock(&shared.progress).save_error = result.err().map(|e| e.to_string());
+}
+
+fn coordinate(
+    shared: &Arc<Shared>,
+    library: &Arc<Mutex<Library>>,
+    models: &Models,
+    tracks: Vec<Track>,
+    opts: &Options,
+) {
+    lock(&shared.progress).phase = Phase::Audio;
+    let plan = lock(library).plan(&tracks);
+    {
+        let mut p = lock(&shared.progress);
+        for (id, outcome) in &plan.settled {
+            record(&mut p, id, outcome);
+        }
+    }
+    lock(&shared.queue).extend(plan.to_embed);
+
+    let (tx, rx) = mpsc::channel::<Message>();
+    let workers: Vec<JoinHandle<()>> = (0..opts.workers.max(1))
+        .map(|w| {
+            let shared = Arc::clone(shared);
+            let model = Arc::clone(&models.audio);
+            let tx = tx.clone();
+            let opts = opts.clone();
+            std::thread::Builder::new()
+                .name(format!("lj-analysis-{w}"))
+                .spawn(move || work(w, &shared, &model, &tx, &opts))
+                .expect("spawn an analysis worker")
+        })
+        .collect();
+    drop(tx);
+
+    // Text first: milliseconds per track, and SMART's text side is useful long before the sound
+    // side is done. The workers decode meanwhile; their results wait in the channel.
+    if let Some(text) = &models.text {
+        let mut session = text.session();
+        let knowledge = models.knowledge.as_deref();
+        for chunk in tracks.chunks(64) {
+            if shared.cancelled.load(Ordering::Acquire) {
+                break;
+            }
+            let added = lock(library).index_text(chunk, &mut session, knowledge);
+            lock(&shared.progress).text_added += added;
+        }
+    }
+
+    let mut last_save = Instant::now();
+    for message in rx {
+        match message {
+            Message::Started(id) => lock(&shared.progress).current.push(id),
+            Message::Finished(finished) => {
+                let (track, result) = *finished;
+                let outcome = lock(library).install(&track, result);
+                let mut p = lock(&shared.progress);
+                p.current.retain(|c| c != &track.id);
+                if let Some(outcome) = outcome {
+                    record(&mut p, &track.id, &outcome);
+                }
+            }
+        }
+        if last_save.elapsed() >= opts.save_every {
+            save(shared, library);
+            last_save = Instant::now();
+        }
+    }
+    for w in workers {
+        let _ = w.join();
+    }
+    lock(&shared.progress).phase = Phase::Finishing;
+    save(shared, library);
+    if !shared.cancelled.load(Ordering::Acquire) {
+        if let Some(head) = &models.head {
+            let mut session = head.session();
+            let added = lock(library).ensure_energies(&mut session);
+            lock(&shared.progress).energies_added += added;
+        }
+    }
+    save(shared, library);
+    let mut p = lock(&shared.progress);
+    p.phase = Phase::Done;
+    p.current.clear();
+}
+
+fn work(
+    worker: usize,
+    shared: &Shared,
+    model: &AudioModel,
+    tx: &mpsc::Sender<Message>,
+    opts: &Options,
+) {
+    let mut session = model.session();
+    loop {
+        if !shared.checkpoint(worker, opts, true) {
+            return;
+        }
+        let Some(track) = lock(&shared.queue).pop_front() else {
+            return;
+        };
+        let Some(path) = track.path.clone() else {
+            continue;
+        };
+        let _ = tx.send(Message::Started(track.id.clone()));
+        // The first window follows the check above; the others check again.
+        let mut first = true;
+        let mut checkpoint =
+            || std::mem::take(&mut first) || shared.checkpoint(worker, opts, false);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            session.embed(&path, track.duration_ms, &mut checkpoint)
+        }));
+        let result = match result {
+            Ok(Ok(r)) => r,
+            Ok(Err(Stopped)) => return,
+            Err(_) => {
+                // The session may be mid-run: start a fresh one.
+                session = model.session();
+                Err(AudioError::Invalid(
+                    "the decoder failed on this file".into(),
+                ))
+            }
+        };
+        if tx
+            .send(Message::Finished(Box::new((track, result))))
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
