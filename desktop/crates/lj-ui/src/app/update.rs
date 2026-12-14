@@ -422,28 +422,36 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Key(key, mods) => match keys::action(&key, mods, cfg!(target_os = "macos")) {
-                // A dialog takes only its own keys; the page under it waits.
-                Some(a) if self.x.dialog.is_some() => match a {
-                    Action::Escape if self.menu.is_none() => {
-                        self.dialog_escape().unwrap_or_else(Task::none)
+            Message::MenuAction(a) => self.routed(Some(a)),
+            Message::Key(key, mods) => {
+                self.routed(keys::action(&key, mods, cfg!(target_os = "macos")))
+            }
+        }
+    }
+
+    /// What a key or a menu bar command asks for, sent where it belongs.
+    fn routed(&mut self, action: Option<Action>) -> Task<Message> {
+        match action {
+            // A dialog takes only its own keys; the page under it waits.
+            Some(a) if self.x.dialog.is_some() => match a {
+                Action::Escape if self.menu.is_none() => {
+                    self.dialog_escape().unwrap_or_else(Task::none)
+                }
+                Action::Escape => {
+                    self.menu = None;
+                    Task::none()
+                }
+                Action::Focus(back) => {
+                    if back {
+                        operation::focus_previous()
+                    } else {
+                        operation::focus_next()
                     }
-                    Action::Escape => {
-                        self.menu = None;
-                        Task::none()
-                    }
-                    Action::Focus(back) => {
-                        if back {
-                            operation::focus_previous()
-                        } else {
-                            operation::focus_next()
-                        }
-                    }
-                    _ => Task::none(),
-                },
-                Some(a) => self.key(a),
-                None => Task::none(),
+                }
+                _ => Task::none(),
             },
+            Some(a) => self.key(a),
+            None => Task::none(),
         }
     }
 
