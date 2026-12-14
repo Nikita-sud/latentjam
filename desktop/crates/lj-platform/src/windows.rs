@@ -17,6 +17,11 @@ use windows_sys::Win32::UI::Shell::{
     FOLDERID_LocalAppData, FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
 };
 
+#[path = "windows_media.rs"]
+mod media;
+
+pub use media::SystemMediaControls;
+
 const APP_FOLDER: &str = "LatentJam";
 
 pub fn app_dirs() -> AppDirs {
