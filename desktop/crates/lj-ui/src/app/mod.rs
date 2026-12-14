@@ -399,6 +399,7 @@ impl App {
         };
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
+        let analysis_updates = analysis_updates(&app);
         let cover_results = Task::run(done_rx.ready_chunks(64), Message::Covers);
         #[cfg(target_os = "macos")]
         let menu = {
@@ -444,12 +445,17 @@ impl App {
         #[cfg(target_os = "macos")]
         let window = Task::batch([
             window,
-            window::latest()
-                .and_then(window::raw_id::<Message>)
-                .then(|raw| {
-                    lj_platform::on_reopen(move || lj_platform::show_window(raw));
+            window::latest().and_then(window::raw_id::<Message>).then({
+                let shown = app.x.window_shown.clone();
+                move |raw| {
+                    let shown = shown.clone();
+                    lj_platform::on_reopen(move || {
+                        shown.store(true, std::sync::atomic::Ordering::Relaxed);
+                        lj_platform::show_window(raw)
+                    });
                     Task::none()
-                }),
+                }
+            }),
         ]);
         // On Windows the title bar and the taskbar show the program's icon only when the window is
         // given it; elsewhere the package carries it.
@@ -479,6 +485,7 @@ impl App {
             app,
             Task::batch([
                 player_updates,
+                analysis_updates,
                 cover_results,
                 scan,
                 menu,
@@ -759,6 +766,33 @@ impl App {
 /// About 60 ticks a second while subscribed. Not `window::frames()`: a renderer without vsync
 /// (tiny-skia, Xvfb) answers every redraw at once, and the 220 ms fade became a busy loop of
 /// hundreds of redraws. The thread ends at the first tick after the subscription is dropped.
+/// The analysis' status, read twice a second on a thread of its own and passed on only when it
+/// changed and the window is on screen: at most two updates a second, none while idle or hidden.
+fn analysis_updates(app: &App) -> Task<Message> {
+    let (tx, rx) = mpsc::unbounded();
+    let analysis = app.deps.analysis.clone();
+    let shown = app.x.window_shown.clone();
+    let _ = tx.unbounded_send(Box::new(analysis.status()));
+    let mut seen = analysis.revision();
+    std::thread::Builder::new()
+        .name("lj-ui-analysis".into())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if !shown.load(std::sync::atomic::Ordering::Relaxed) {
+                continue;
+            }
+            let now = analysis.revision();
+            if now != seen {
+                seen = now;
+                if tx.unbounded_send(Box::new(analysis.status())).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok();
+    Task::run(rx, |s| Message::X(extra::X::Analysis(s)))
+}
+
 fn ticks() -> impl iced::futures::Stream<Item = Message> {
     let (tx, rx) = mpsc::channel(1);
     std::thread::Builder::new()

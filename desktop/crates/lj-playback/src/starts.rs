@@ -49,6 +49,27 @@ impl PlaybackStartLedger {
         PlaybackStartLedger::default()
     }
 
+    /// The track `from` is known as `to` from now on (desktop: a file opened from outside the
+    /// library that a scan has since found in it): the start under way, the announcements and
+    /// the hand-queued mark carry over, so the play is not taken for a new one.
+    pub fn rename(&mut self, from: &TrackId, to: &TrackId) {
+        if let Some(c) = self.current.as_mut().filter(|c| &c.track_id == from) {
+            c.track_id = to.clone();
+        }
+        if let Some(a) = self.announced.as_mut().filter(|a| &a.target == from) {
+            a.target = to.clone();
+        }
+        if let Some(r) = self.returning.as_mut().filter(|r| &r.target == from) {
+            r.target = to.clone();
+        }
+        if self.unchosen.as_ref() == Some(from) {
+            self.unchosen = Some(to.clone());
+        }
+        if self.queued_by_hand.remove(from) {
+            self.queued_by_hand.insert(to.clone());
+        }
+    }
+
     /// The start of the instance at the playhead; `None` until the first one begins.
     pub fn current(&self) -> Option<&PlaybackStart> {
         self.current.as_ref()

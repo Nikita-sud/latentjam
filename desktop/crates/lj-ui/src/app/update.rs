@@ -94,6 +94,7 @@ impl App {
                 );
                 let _ = g;
                 self.x.scanned = result.tracks.clone().into();
+                self.x.scanned_once = true;
                 self.rebuild_library()
             }
             Message::LibraryReady(g, lib) => {
@@ -366,6 +367,9 @@ impl App {
             Message::CloseRequested => {
                 #[cfg(target_os = "macos")]
                 if let Some(id) = self.window {
+                    self.x
+                        .window_shown
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
                     return window::raw_id::<Message>(id).then(|raw| {
                         lj_platform::hide_window(raw);
                         Task::none()

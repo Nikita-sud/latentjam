@@ -24,6 +24,14 @@ fn files_on_command_line() -> Vec<PathBuf> {
 }
 
 fn main() -> std::process::ExitCode {
+    // The library analysis runs in a process of its own: this program, started by itself with
+    // this switch (lj-app-analysis). It opens no window and plays nothing.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == lj_app_analysis::WORKER_ARG)
+    {
+        return lj_app_analysis::worker_main();
+    }
     // Files opened from Finder or the Dock arrive through the application delegate, which must be
     // in place before the window toolkit starts the run loop. They wait here for the player.
     let player_slot: Arc<Mutex<Option<Sender<Command>>>> = Arc::new(Mutex::new(None));
@@ -85,29 +93,49 @@ fn main() -> std::process::ExitCode {
             player.send(Command::OpenFiles(opened));
         }
     }
+    // The library analysis: it starts after the first scan (the window passes the library on);
+    // without models it says so in Settings and does nothing.
+    let analysis = Arc::new(lj_app_analysis::Analysis::start(
+        lj_app_analysis::Config::for_app(dirs.data.clone()),
+    ));
+    {
+        let analysis = analysis.clone();
+        player.subscribe(Box::new(move |s| analysis.set_playing(s.playing)));
+    }
     // Quit on macOS (the menu, ⌘Q, the Dock, logging out) ends the program without coming back
     // from the window's loop, so the lines after it never run: the save is done here. A second
     // call of `shutdown` does nothing.
     #[cfg(target_os = "macos")]
     {
         let player = player.clone();
-        lj_platform::on_will_terminate(move || player.shutdown());
+        let analysis = analysis.clone();
+        lj_platform::on_will_terminate(move || {
+            player.shutdown();
+            analysis.shutdown();
+        });
     }
     // Signing out of Windows, restarting or shutting down stops the program without closing its
     // window, so `run` below never returns: the save is done here as well.
     #[cfg(target_os = "windows")]
     {
         let player = player.clone();
-        lj_platform::on_session_end(move || player.shutdown());
+        let analysis = analysis.clone();
+        lj_platform::on_session_end(move || {
+            player.shutdown();
+            analysis.shutdown();
+        });
     }
     let deps = lj_ui::Deps {
         dirs,
         tag_reader,
         player: player.clone(),
+        analysis: analysis.clone(),
     };
     let result = lj_ui::run(deps);
     // Saves the queue and writes the listen in progress.
     player.shutdown();
+    // Tells the analysis process to stop; what it did is saved.
+    analysis.shutdown();
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

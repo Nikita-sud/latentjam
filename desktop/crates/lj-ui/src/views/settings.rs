@@ -671,17 +671,120 @@ fn about<'a>(app: &'a App) -> El<'a> {
 
 fn smart<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
-    card(
-        app,
-        s::SET_SMART,
-        row![
-            icon(Icon::Mark, 24.0, alpha(p.smart, 0.6), true),
-            para(s::SET_SMART_BODY, BODY, p.dim)
-        ]
-        .spacing(14)
-        .align_y(Alignment::Center)
-        .into(),
-    )
+    column![
+        card(
+            app,
+            s::SET_SMART,
+            row![
+                icon(Icon::Mark, 24.0, alpha(p.smart, 0.6), true),
+                para(s::SET_SMART_BODY, BODY, p.dim)
+            ]
+            .spacing(14)
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+        analysis(app),
+    ]
+    .spacing(12)
+    .into()
+}
+
+/// What the analysis is doing: a line (and a bar), a second line when there is more to say,
+/// Pause or Continue, and the tracks it could not analyse.
+fn analysis<'a>(app: &'a App) -> El<'a> {
+    use lj_app_analysis::State as A;
+    let p = app.look.p;
+    let look = app.look;
+    let st = &app.x.analysis;
+    let (done, total) = (st.done, st.total);
+    let (line, sub): (String, Option<String>) = match &st.state {
+        A::NoModels => (s::ANALYSIS_NO_MODELS.to_string(), None),
+        A::WaitingForLibrary => (s::ANALYSIS_WAITING_LIBRARY.to_string(), None),
+        A::Syncing => (s::ANALYSIS_SYNCING.to_string(), None),
+        A::Loading => (
+            s::analysis_progress(done, total, None),
+            Some(s::ANALYSIS_STARTING.to_string()),
+        ),
+        A::Running => (s::analysis_progress(done, total, st.eta_minutes), None),
+        A::Finishing => (s::analysis_progress(done, total, None), None),
+        A::Paused => (s::analysis_paused(done, total), None),
+        A::WaitingBattery => (
+            s::analysis_progress(done, total, None),
+            Some(s::ANALYSIS_WAITING_BATTERY.to_string()),
+        ),
+        A::Done if total == 0 => (s::ANALYSIS_NO_TRACKS.to_string(), None),
+        A::Done => (s::analysis_done(done, total), None),
+        A::Stopped(why) => (s::ANALYSIS_STOPPED.to_string(), Some(why.clone())),
+    };
+    let sub = sub.or_else(|| st.throttled.then(|| s::ANALYSIS_SLOWER.to_string()));
+    let control = match st.state {
+        A::Syncing | A::Loading | A::Running | A::Finishing | A::WaitingBattery => Some((
+            s::ANALYSIS_PAUSE,
+            Icon::Pause,
+            Message::X(X::AnalysisPause(true)),
+        )),
+        A::Paused => Some((
+            s::ANALYSIS_CONTINUE,
+            Icon::PlayArrow,
+            Message::X(X::AnalysisPause(false)),
+        )),
+        _ => None,
+    };
+    let mut words = column![label(line, BODY, p.on)].spacing(4);
+    if let Some(sub) = sub {
+        words = words.push(para(sub, SECONDARY, p.dim));
+    }
+    let mut head = row![words.width(Length::Fill)]
+        .spacing(16)
+        .align_y(Alignment::Center);
+    if let Some((t, ic, m)) = control {
+        head = head.push(kind_button(look, Kind::Tonal, t, Some(ic), 36.0, Some(m)));
+    }
+    let mut col = column![head].spacing(12);
+    let shows_bar =
+        total > 0 && !matches!(st.state, A::NoModels | A::WaitingForLibrary | A::Stopped(_));
+    if shows_bar {
+        col = col.push(bar(app, done as f32 / total as f32));
+    }
+    if !st.failures.is_empty() {
+        col = col.push(setting_row(
+            app,
+            &s::analysis_failed(st.failures.len()),
+            "",
+            kind_button(
+                look,
+                Kind::Text,
+                s::ANALYSIS_SHOW,
+                None,
+                36.0,
+                Some(Message::X(X::AnalysisFailures)),
+            ),
+        ));
+    }
+    card(app, s::ANALYSIS, col.into())
+}
+
+/// A bar 6 high, `share` 0..1 filled (as the Statistics page's).
+pub(super) fn bar<'a>(app: &'a App, share: f32) -> El<'a> {
+    let p = app.look.p;
+    let fill = (share.clamp(0.0, 1.0) * 1000.0).round() as u16;
+    let rest = 1000 - fill;
+    let mut r = row![].height(Length::Fixed(6.0));
+    if fill > 0 {
+        r = r.push(
+            container(Space::new())
+                .width(Length::FillPortion(fill))
+                .height(Length::Fill)
+                .style(styles::rounded(p.primary, 3.0)),
+        );
+    }
+    if rest > 0 {
+        r = r.push(Space::new().width(Length::FillPortion(rest)));
+    }
+    container(r)
+        .width(Length::Fill)
+        .style(styles::rounded(alpha(p.on, 0.08), 3.0))
+        .into()
 }
 
 fn section<'a>(app: &'a App, width: f32) -> El<'a> {

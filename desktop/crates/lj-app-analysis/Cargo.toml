@@ -1,0 +1,17 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-app-analysis"
+description = "LatentJam desktop: the library analysis in the app: a process of its own that analyses what the library lacks, and the scheduler in the app that starts, paces and stops it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core.workspace = true
+lj-platform.workspace = true
+lj-analysis = { path = "../lj-analysis" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

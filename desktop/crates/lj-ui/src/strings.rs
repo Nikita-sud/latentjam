@@ -343,8 +343,24 @@ pub const SET_SOUND: &str = "Sound";
 pub const SET_SOUND_SUB: &str = "Equalizer, output level and transitions";
 pub const SET_LIBRARY_SUB: &str = "Folders, refresh and hidden tracks";
 pub const SET_SMART: &str = "SMART engine";
-pub const SET_SMART_SUB: &str = "Coming with SMART";
-pub const SET_SMART_BODY: &str = "SMART, the Map and the sound analysis are not in the desktop app yet. Their settings come with SMART.";
+pub const SET_SMART_SUB: &str = "Library analysis";
+pub const SET_SMART_BODY: &str = "SMART and the Map are not in the desktop app yet. The analysis they use runs now: each track is listened to once, on this computer.";
+pub const ANALYSIS: &str = "Library analysis";
+pub const ANALYSIS_NO_MODELS: &str = "This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.";
+pub const ANALYSIS_WAITING_LIBRARY: &str = "Starts when the library has been read";
+pub const ANALYSIS_NO_TRACKS: &str = "Add a music folder to analyse its tracks";
+pub const ANALYSIS_SYNCING: &str = "Syncing library\u{2026}";
+pub const ANALYSIS_STARTING: &str = "Starting\u{2026}";
+pub const ANALYSIS_WAITING_BATTERY: &str = "Waiting: continues when charging";
+pub const ANALYSIS_SLOWER: &str = "Slower while music plays or on battery";
+pub const ANALYSIS_STOPPED: &str = "Analysis stopped";
+pub const ANALYSIS_PAUSE: &str = "Pause";
+pub const ANALYSIS_CONTINUE: &str = "Continue";
+pub const ANALYSIS_SHOW: &str = "Show";
+pub const ANALYSIS_PROBLEMS: &str = "Analysis problems";
+pub const ANALYSIS_PROBLEMS_BODY: &str =
+    "Tracks SMART could not analyse. Your music stays playable.";
+pub const ANALYSIS_SIDEBAR_PAUSED: &str = "Analysis paused";
 pub const SET_PRIVACY: &str = "Privacy and data";
 pub const SET_PRIVACY_SUB: &str = "Listening history and recent searches";
 pub const SET_ABOUT: &str = "About LatentJam";
@@ -483,6 +499,35 @@ pub fn bulk_refused(n: usize) -> String {
 pub fn bulk_result(saved: usize, of: usize) -> String {
     format!("Saved {saved} of {of}.")
 }
+/// "N of M · about X min left" (the phone's notification line), or "N of M" before there is a
+/// pace.
+pub fn analysis_progress(done: usize, total: usize, minutes: Option<u32>) -> String {
+    match minutes {
+        Some(m) => format!("{done} of {total} \u{b7} about {m} min left"),
+        None => format!("{done} of {total}"),
+    }
+}
+
+/// "N of M tracks analysed".
+pub fn analysis_done(done: usize, total: usize) -> String {
+    format!("{done} of {total} tracks analysed")
+}
+
+/// "Paused by you · N of M analysed".
+pub fn analysis_paused(done: usize, total: usize) -> String {
+    format!("Paused by you \u{b7} {done} of {total} analysed")
+}
+
+/// "Could not analyse: N".
+pub fn analysis_failed(n: usize) -> String {
+    format!("Could not analyse: {n}")
+}
+
+/// The sidebar's line while the analysis runs: "Analysing · N of M".
+pub fn analysis_sidebar(done: usize, total: usize) -> String {
+    format!("Analysing \u{b7} {done} of {total}")
+}
+
 pub fn hidden_count(n: usize) -> String {
     if n == 1 {
         "1 hidden track".to_string()

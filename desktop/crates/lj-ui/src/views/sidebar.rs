@@ -9,7 +9,7 @@ use iced::{Alignment, Length, Padding};
 use super::El;
 use crate::app::{App, Message, Page, SEARCH_FIELD};
 use crate::strings as s;
-use crate::theme::{size, styles, Type, BODY, BRAND, REGULAR, SEMIBOLD};
+use crate::theme::{size, styles, Type, BODY, BRAND, CAPTION, REGULAR, SEMIBOLD};
 use crate::ui::components::{icon_button, kbd, label, primary_key, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -75,31 +75,64 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         ));
     }
     let settings = item(app, &Page::Settings, app.page == Page::Settings);
-    container(
-        column![
-            head,
-            Space::new().height(10),
-            search_field(app),
-            Space::new().height(10),
-            // Short windows scroll the pages; the search field and Settings stay.
-            scrollable(items)
-                .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::new().width(0).scroller_width(0),
-                ))
-                .height(Length::Fill),
-            settings,
-        ]
-        .width(Length::Fill),
+    let mut col = column![
+        head,
+        Space::new().height(10),
+        search_field(app),
+        Space::new().height(10),
+        // Short windows scroll the pages; the search field and Settings stay.
+        scrollable(items)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(0).scroller_width(0),
+            ))
+            .height(Length::Fill),
+    ]
+    .width(Length::Fill);
+    if let Some(a) = analysis(app) {
+        col = col.push(a);
+    }
+    container(col.push(settings))
+        .padding(Padding {
+            top: 14.0,
+            right: 12.0,
+            bottom: 12.0,
+            left: 12.0,
+        })
+        .width(Length::Fixed(size::SIDEBAR))
+        .height(Length::Fill)
+        .into()
+}
+
+/// While the library is analysed (or the analysis waits): a quiet line with a bar above
+/// Settings; a click opens the analysis' settings.
+fn analysis(app: &App) -> Option<El<'_>> {
+    use lj_app_analysis::State as A;
+    let p = app.look.p;
+    let st = &app.x.analysis;
+    if st.total == 0 {
+        return None;
+    }
+    let words = match st.state {
+        A::Syncing | A::Loading | A::Running | A::Finishing => {
+            s::analysis_sidebar(st.done, st.total)
+        }
+        A::Paused => s::ANALYSIS_SIDEBAR_PAUSED.to_string(),
+        A::WaitingBattery => s::ANALYSIS_WAITING_BATTERY.to_string(),
+        _ => return None,
+    };
+    let inner = column![
+        label(words, CAPTION, p.dim),
+        super::settings::bar(app, st.done as f32 / st.total as f32),
+    ]
+    .spacing(6);
+    Some(
+        button(inner)
+            .padding(Padding::from([8.0, 10.0]))
+            .width(Length::Fill)
+            .style(styles::row_button(app.look, p.dim, false, app.look.r(10.0)))
+            .on_press(Message::X(crate::app::extra::X::OpenAnalysis))
+            .into(),
     )
-    .padding(Padding {
-        top: 14.0,
-        right: 12.0,
-        bottom: 12.0,
-        left: 12.0,
-    })
-    .width(Length::Fixed(size::SIDEBAR))
-    .height(Length::Fill)
-    .into()
 }
 
 fn item<'a>(app: &'a App, page: &Page, on: bool) -> El<'a> {

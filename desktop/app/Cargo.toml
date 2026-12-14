@@ -17,6 +17,7 @@ path = "src/main.rs"
 lj-core.workspace = true
 lj-audio.workspace = true
 lj-platform.workspace = true
+lj-app-analysis.workspace = true
 lj-player.workspace = true
 lj-ui.workspace = true
 

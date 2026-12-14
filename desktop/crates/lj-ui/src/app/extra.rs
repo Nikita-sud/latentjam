@@ -103,6 +103,8 @@ pub enum Dialog {
     /// Turning the history off: keep or delete what is there.
     HistoryOff,
     ClearHistory,
+    /// The tracks the analysis could not analyse.
+    AnalysisFailures,
 }
 
 impl Dialog {
@@ -194,6 +196,12 @@ pub enum X {
     Saved(u64, Vec<Saved>),
     SnackAction,
     SnackGone(u64),
+    /// The analysis' status changed.
+    Analysis(Box<lj_app_analysis::Status>),
+    AnalysisPause(bool),
+    AnalysisFailures,
+    /// Settings, at the analysis.
+    OpenAnalysis,
 }
 
 pub struct State {
@@ -222,6 +230,13 @@ pub struct State {
     pub folder_tree: Option<(FolderSort, SongSortDirection, Arc<FolderTree>)>,
     /// The folder the Folders page shows (the tree's root, or the open folder).
     pub folder: Option<Arc<FolderNode>>,
+    /// A scan finished in this session: the library is known, the analysis may start.
+    pub scanned_once: bool,
+    /// The analysis as last read.
+    pub analysis: lj_app_analysis::Status,
+    /// The window is on screen (macOS hides it on close): the analysis line is refreshed only
+    /// then.
+    pub window_shown: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl State {
@@ -247,6 +262,16 @@ impl State {
             dialog_for: 0,
             folder_tree: None,
             folder: None,
+            scanned_once: false,
+            analysis: lj_app_analysis::Status {
+                state: lj_app_analysis::State::WaitingForLibrary,
+                done: 0,
+                total: 0,
+                eta_minutes: None,
+                throttled: false,
+                failures: Vec::new(),
+            },
+            window_shown: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 
@@ -470,6 +495,18 @@ impl App {
                 .collect()
         };
         self.send(Command::SetLibrary(tracks.clone()));
+        // The analysis gets every scanned file (hidden ones keep their analysis but are not
+        // analysed), once a scan of this session has finished. Rows of files no longer there are
+        // dropped only when every library folder could be read: an unplugged drive is not a
+        // deletion.
+        if self.x.scanned_once {
+            let complete = self.library.folders().iter().all(|f| f.is_dir());
+            self.deps.analysis.set_library(
+                self.x.scanned.clone(),
+                self.x.stores.hidden_set.iter().cloned(),
+                complete,
+            );
+        }
         let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
         let g = self.scan_generation;
         blocking(
@@ -1179,6 +1216,30 @@ impl App {
             X::TopMore => {
                 self.x.top_more = !self.x.top_more;
                 Task::none()
+            }
+            X::Analysis(status) => {
+                self.x.analysis = *status;
+                // The list empties itself when nothing failed any more.
+                if matches!(self.x.dialog, Some(Dialog::AnalysisFailures))
+                    && self.x.analysis.failures.is_empty()
+                {
+                    self.x.dialog = None;
+                }
+                Task::none()
+            }
+            X::AnalysisPause(on) => {
+                self.deps.analysis.set_paused(on);
+                Task::none()
+            }
+            X::AnalysisFailures => {
+                self.menu = None;
+                self.x.dialog = Some(Dialog::AnalysisFailures);
+                Task::none()
+            }
+            X::OpenAnalysis => {
+                self.x.section = Section::Smart;
+                self.x.section_open = true;
+                self.update(Message::Go(Page::Settings))
             }
             X::Section(sec) => {
                 self.x.section = sec;

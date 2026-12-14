@@ -29,6 +29,8 @@ pub struct Deps {
     pub dirs: AppDirs,
     pub tag_reader: Arc<dyn TagReader>,
     pub player: Arc<Player>,
+    /// The library analysis (its process starts after the first scan).
+    pub analysis: Arc<lj_app_analysis::Analysis>,
 }
 
 /// Roboto 3.015 (variable: weights 100–900, widths 75–100), Open Font License 1.1.

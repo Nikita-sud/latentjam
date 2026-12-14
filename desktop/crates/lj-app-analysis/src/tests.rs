@@ -1,0 +1,823 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The scheduler and the analysis process's job logic with a fake engine (no models, no child
+//! process): the process runs on a thread, and "crashing" is the backend reporting it gone.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use lj_analysis::audio::{AudioError, EMBEDDING_DIM};
+use lj_analysis::library::{Library, Track};
+use lj_analysis::scheduler::{Options, Phase, Progress, TrackEvent};
+use lj_analysis::text::ArtistKnowledge;
+use lj_platform::power::Power;
+
+use crate::backend::{Backend, Sink, WorkerEvent, WorkerHandle};
+use crate::engine::{Engine, Pass};
+use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
+use crate::service::{Analysis, Config, State, Status, GAVE_UP_REASON};
+use crate::worker::{run_job, serve, Emit, JobEnd};
+
+// ----- a scratch folder -----
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "lj-app-analysis-{}-{name}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Scratch(p)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// ----- the fake engine -----
+
+/// What the fake saw, across every process the backend started.
+#[derive(Default)]
+struct Seen {
+    prepared: AtomicUsize,
+    started: Mutex<Vec<String>>,
+    /// Worker counts of the passes started.
+    pass_workers: Mutex<Vec<usize>>,
+    /// The most tracks under way at once while playback was said active.
+    max_busy_throttled: AtomicUsize,
+    throttle_seen: AtomicBool,
+    cancels: AtomicUsize,
+}
+
+struct FakeEngine {
+    seen: Arc<Seen>,
+    /// Per track.
+    delay: Duration,
+    /// Ends "the process" (the backend reports it gone).
+    crash: Arc<dyn Fn() + Send + Sync>,
+}
+
+struct Ctl {
+    paused: bool,
+    playback: bool,
+}
+
+struct FakePassShared {
+    ctl: Mutex<Ctl>,
+    wake: Condvar,
+    cancelled: AtomicBool,
+    crashed: AtomicBool,
+    progress: Mutex<Progress>,
+    busy: AtomicUsize,
+}
+
+struct FakePass {
+    shared: Arc<FakePassShared>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    seen: Arc<Seen>,
+}
+
+fn vector_for(id: &str) -> Vec<f32> {
+    let seed = id
+        .bytes()
+        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(u32::from(b)));
+    (0..EMBEDDING_DIM)
+        .map(|i| ((seed as usize + i * 13) % 97) as f32 / 97.0 + 0.01)
+        .collect()
+}
+
+impl Engine for FakeEngine {
+    fn knowledge(&mut self, _: &Path) -> Option<Arc<ArtistKnowledge>> {
+        None
+    }
+    fn has_head(&self, _: &Path) -> bool {
+        false
+    }
+    fn makes_text(&self) -> bool {
+        false
+    }
+    fn prepare(&mut self, _: &Path) -> Result<(), String> {
+        self.seen.prepared.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn start(
+        &mut self,
+        library: Arc<Mutex<Library>>,
+        tracks: Vec<Track>,
+        opts: Options,
+    ) -> Box<dyn Pass> {
+        self.seen.pass_workers.lock().unwrap().push(opts.workers);
+        let shared = Arc::new(FakePassShared {
+            ctl: Mutex::new(Ctl {
+                paused: false,
+                playback: false,
+            }),
+            wake: Condvar::new(),
+            cancelled: AtomicBool::new(false),
+            crashed: AtomicBool::new(false),
+            progress: Mutex::new(Progress {
+                total: tracks.len(),
+                phase: Phase::Audio,
+                ..Progress::default()
+            }),
+            busy: AtomicUsize::new(0),
+        });
+        let s = Arc::clone(&shared);
+        let seen = Arc::clone(&self.seen);
+        let delay = self.delay;
+        let crash = Arc::clone(&self.crash);
+        let thread = std::thread::spawn(move || {
+            let plan = library.lock().unwrap().plan(&tracks);
+            {
+                let mut p = s.progress.lock().unwrap();
+                for (id, o) in &plan.settled {
+                    p.done += 1;
+                    if let lj_analysis::library::TrackOutcome::Failed { .. } = o {
+                        p.failed += 1;
+                        p.errors.push((id.clone(), String::new()));
+                    } else {
+                        p.skipped += 1;
+                    }
+                }
+            }
+            let queue = Arc::new(Mutex::new(VecDeque::from(plan.to_embed)));
+            let workers: Vec<_> = (0..opts.workers.max(1))
+                .map(|w| {
+                    let (s, queue, library, seen, crash, opts) = (
+                        Arc::clone(&s),
+                        Arc::clone(&queue),
+                        Arc::clone(&library),
+                        Arc::clone(&seen),
+                        Arc::clone(&crash),
+                        opts.clone(),
+                    );
+                    std::thread::spawn(move || loop {
+                        // Held while paused, and beyond the first worker while music plays.
+                        {
+                            let mut c = s.ctl.lock().unwrap();
+                            while !s.cancelled.load(Ordering::SeqCst)
+                                && (c.paused || (c.playback && w >= 1))
+                            {
+                                if c.playback && w >= 1 && queue.lock().unwrap().is_empty() {
+                                    return;
+                                }
+                                c = s.wake.wait_timeout(c, Duration::from_millis(20)).unwrap().0;
+                            }
+                        }
+                        if s.cancelled.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let Some(t) = queue.lock().unwrap().pop_front() else {
+                            return;
+                        };
+                        if let Some(o) = &opts.observer {
+                            (o.0)(TrackEvent::Started(&t.id));
+                        }
+                        seen.started.lock().unwrap().push(t.id.clone());
+                        let busy = s.busy.fetch_add(1, Ordering::SeqCst) + 1;
+                        if s.ctl.lock().unwrap().playback {
+                            seen.throttle_seen.store(true, Ordering::SeqCst);
+                            seen.max_busy_throttled.fetch_max(busy, Ordering::SeqCst);
+                        }
+                        let path = t.path.clone().unwrap_or_default();
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        if name.contains("crash") {
+                            // The decoder ends the process: no result, no "finished".
+                            // Nothing of this "process" goes on: no more tracks, no save.
+                            s.crashed.store(true, Ordering::SeqCst);
+                            s.cancelled.store(true, Ordering::SeqCst);
+                            crash();
+                            return;
+                        }
+                        let until = Instant::now() + delay;
+                        while Instant::now() < until && !s.cancelled.load(Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        s.busy.fetch_sub(1, Ordering::SeqCst);
+                        if let Some(o) = &opts.observer {
+                            (o.0)(TrackEvent::Finished(&t.id));
+                        }
+                        if s.cancelled.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let result = if name.contains("bad") {
+                            Err(AudioError::Invalid("broken file".into()))
+                        } else {
+                            Ok(vector_for(&t.id))
+                        };
+                        let outcome = library.lock().unwrap().install(&t, result);
+                        let mut p = s.progress.lock().unwrap();
+                        p.done += 1;
+                        match outcome {
+                            Some(lj_analysis::library::TrackOutcome::Indexed) => p.indexed += 1,
+                            Some(lj_analysis::library::TrackOutcome::Failed { error, .. }) => {
+                                p.failed += 1;
+                                p.errors.push((t.id.clone(), error.to_string()));
+                            }
+                            _ => {}
+                        }
+                    })
+                })
+                .collect();
+            for w in workers {
+                let _ = w.join();
+            }
+            if !s.crashed.load(Ordering::SeqCst) {
+                let _ = library.lock().unwrap().persist();
+            }
+            s.progress.lock().unwrap().phase = Phase::Done;
+        });
+        Box::new(FakePass {
+            shared,
+            thread: Some(thread),
+            seen: Arc::clone(&self.seen),
+        })
+    }
+}
+
+impl Pass for FakePass {
+    fn pause(&self) {
+        self.shared.ctl.lock().unwrap().paused = true;
+        self.shared.progress.lock().unwrap().paused = true;
+    }
+    fn resume(&self) {
+        self.shared.ctl.lock().unwrap().paused = false;
+        self.shared.progress.lock().unwrap().paused = false;
+        self.shared.wake.notify_all();
+    }
+    fn set_playback_active(&self, active: bool) {
+        self.shared.ctl.lock().unwrap().playback = active;
+        self.shared.wake.notify_all();
+    }
+    fn cancel(&self) {
+        self.seen.cancels.fetch_add(1, Ordering::SeqCst);
+        self.shared.cancelled.store(true, Ordering::SeqCst);
+        self.shared.wake.notify_all();
+    }
+    fn progress(&self) -> Progress {
+        self.shared.progress.lock().unwrap().clone()
+    }
+    fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(|t| t.is_finished())
+    }
+    fn wait(mut self: Box<Self>) -> Progress {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        self.progress()
+    }
+}
+
+// ----- the analysis process on a thread -----
+
+#[derive(Clone)]
+struct InProcess {
+    seen: Arc<Seen>,
+    delay: Duration,
+    spawned: Arc<AtomicUsize>,
+}
+
+struct ThreadHandle {
+    tx: Option<Sender<Option<ToWorker>>>,
+    dead: Arc<AtomicBool>,
+    sink: Arc<Mutex<Sink>>,
+}
+
+impl WorkerHandle for ThreadHandle {
+    fn send(&mut self, message: &ToWorker) -> std::io::Result<()> {
+        if self.dead.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("gone"));
+        }
+        self.tx
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("closed"))?
+            .send(Some(message.clone()))
+            .map_err(|_| std::io::Error::other("gone"))
+    }
+    fn close(&mut self) {
+        self.tx = None;
+    }
+    fn kill(&mut self) {
+        self.tx = None;
+        if !self.dead.swap(true, Ordering::SeqCst) {
+            (self.sink.lock().unwrap())(WorkerEvent::Exited { clean: false });
+        }
+    }
+}
+
+impl Backend for InProcess {
+    fn spawn(&mut self, sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        self.spawned.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel::<Option<ToWorker>>();
+        let dead = Arc::new(AtomicBool::new(false));
+        let sink = Arc::new(Mutex::new(sink));
+        let emit: Emit = {
+            let (dead, sink) = (Arc::clone(&dead), Arc::clone(&sink));
+            Arc::new(move |m: &FromWorker| {
+                if !dead.load(Ordering::SeqCst) {
+                    if std::env::var_os("LJ_TEST_TRACE").is_some() {
+                        eprintln!("<- {m:?}");
+                    }
+                    (sink.lock().unwrap())(WorkerEvent::Message(m.clone()));
+                }
+            })
+        };
+        let crash: Arc<dyn Fn() + Send + Sync> = {
+            let (dead, sink) = (Arc::clone(&dead), Arc::clone(&sink));
+            Arc::new(move || {
+                if !dead.swap(true, Ordering::SeqCst) {
+                    (sink.lock().unwrap())(WorkerEvent::Exited { clean: false });
+                }
+            })
+        };
+        let mut engine = FakeEngine {
+            seen: Arc::clone(&self.seen),
+            delay: self.delay,
+            crash,
+        };
+        let (d, s) = (Arc::clone(&dead), Arc::clone(&sink));
+        std::thread::spawn(move || {
+            serve(&rx, &mut engine, &emit);
+            if !d.swap(true, Ordering::SeqCst) {
+                (s.lock().unwrap())(WorkerEvent::Exited { clean: true });
+            }
+        });
+        Ok(Box::new(ThreadHandle {
+            tx: Some(tx),
+            dead,
+            sink,
+        }))
+    }
+}
+
+// ----- helpers -----
+
+fn write_file(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, name.as_bytes()).unwrap();
+    p
+}
+
+fn core_track(path: &Path, mtime_ms: i64) -> lj_core::Track {
+    lj_core::Track {
+        id: lj_core::track_key(path),
+        path: path.to_path_buf(),
+        title: path.file_stem().unwrap().to_string_lossy().into_owned(),
+        artists: vec!["Artist".into()],
+        album: None,
+        album_artist: None,
+        track_number: None,
+        disc_number: None,
+        year: Some(2001),
+        genre: Some("Rock".into()),
+        duration_ms: 180_000,
+        file_size: 100,
+        mtime_ms,
+    }
+}
+
+fn library(dir: &Path, names: &[&str]) -> Vec<lj_core::Track> {
+    names
+        .iter()
+        .map(|n| core_track(&write_file(dir, n), 1))
+        .collect()
+}
+
+struct Rig {
+    seen: Arc<Seen>,
+    spawned: Arc<AtomicUsize>,
+    data: PathBuf,
+    analysis: Analysis,
+}
+
+fn rig_with(
+    data: &Path,
+    delay: Duration,
+    models: bool,
+    power: Arc<Mutex<Option<Power>>>,
+    seen: Arc<Seen>,
+) -> Rig {
+    let spawned = Arc::new(AtomicUsize::new(0));
+    let backend = InProcess {
+        seen: Arc::clone(&seen),
+        delay,
+        spawned: Arc::clone(&spawned),
+    };
+    let config = Config {
+        data_dir: data.to_path_buf(),
+        models_dir: models.then(|| data.join("models")),
+        backend: Box::new(backend),
+        workers: 3,
+        power: Box::new(move || *power.lock().unwrap()),
+        power_every: Duration::from_millis(30),
+        linger: Duration::from_millis(300),
+        restart_delay: Duration::from_millis(20),
+        save_every_ms: None,
+    };
+    Rig {
+        seen,
+        spawned,
+        data: data.to_path_buf(),
+        analysis: Analysis::start(config),
+    }
+}
+
+fn rig(data: &Path, delay: Duration) -> Rig {
+    rig_with(
+        data,
+        delay,
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::new(Seen::default()),
+    )
+}
+
+fn wait_for(a: &Analysis, what: &str, ok: impl Fn(&Status) -> bool) -> Status {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = a.status();
+        if ok(&s) {
+            return s;
+        }
+        assert!(Instant::now() < until, "waiting for {what}: {s:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn job(data: &Path, tracks: &[lj_core::Track], hidden: &[&str], prune: bool) -> Job {
+    Job {
+        data_dir: data.to_string_lossy().into_owned(),
+        models_dir: data.join("models").to_string_lossy().into_owned(),
+        tracks: tracks
+            .iter()
+            .map(|t| {
+                let name = t.path.file_name().unwrap().to_string_lossy().into_owned();
+                JobTrack::from_track(t, hidden.contains(&name.as_str()))
+            })
+            .collect(),
+        prune,
+        alone: Vec::new(),
+        give_up: Vec::new(),
+        workers: 2,
+        paused: false,
+        throttled: false,
+        save_every_ms: None,
+    }
+}
+
+/// Runs one job on this thread and returns what the process said.
+fn run_one(job: &Job, seen: &Arc<Seen>) -> Vec<FromWorker> {
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let emit: Emit = {
+        let out = Arc::clone(&out);
+        Arc::new(move |m: &FromWorker| out.lock().unwrap().push(m.clone()))
+    };
+    let (_tx, rx): (Sender<Option<ToWorker>>, Receiver<Option<ToWorker>>) = mpsc::channel();
+    let mut engine = FakeEngine {
+        seen: Arc::clone(seen),
+        delay: Duration::from_millis(1),
+        crash: Arc::new(|| panic!("no crash here")),
+    };
+    assert!(matches!(
+        run_job(job, &mut engine, &rx, &emit),
+        JobEnd::Finished
+    ));
+    let v = out.lock().unwrap().clone();
+    v
+}
+
+fn planned(messages: &[FromWorker]) -> (usize, usize, Vec<String>, usize, usize) {
+    messages
+        .iter()
+        .find_map(|m| match m {
+            FromWorker::Planned {
+                total,
+                analysed,
+                failed,
+                to_do,
+                dropped,
+            } => Some((*total, *analysed, failed.clone(), *to_do, *dropped)),
+            _ => None,
+        })
+        .expect("a plan")
+}
+
+// ----- the job: the store reconciled with the library -----
+
+#[test]
+fn new_changed_and_removed_files_are_reconciled_by_the_file_revision() {
+    let music = Scratch::new("sync-music");
+    let data = Scratch::new("sync-data");
+    let seen = Arc::new(Seen::default());
+    let mut tracks = library(&music.0, &["a.mp3", "b.mp3", "c.mp3"]);
+    let first = run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(planned(&first), (3, 0, vec![], 3, 0));
+    assert!(matches!(
+        first.last(),
+        Some(FromWorker::Done { cancelled: false })
+    ));
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
+
+    // b's file changed (new modification time), c is gone, d is new.
+    tracks[1].mtime_ms = 2;
+    tracks.remove(2);
+    tracks.extend(library(&music.0, &["d.mp3"]));
+    let second = run_one(&job(&data.0, &tracks, &[], true), &seen);
+    // a kept; b and d analysed; b's old row and c's row dropped.
+    assert_eq!(planned(&second), (3, 1, vec![], 2, 2));
+    let lib = Library::open_dir(&data.0);
+    let mut ids = lib.audio_ids();
+    ids.sort();
+    let mut want: Vec<String> = tracks.iter().map(|t| t.id.0.clone()).collect();
+    want.sort();
+    assert_eq!(ids, want);
+
+    // Nothing changed: nothing to do, and the models are not loaded for it.
+    let prepared = seen.prepared.load(Ordering::SeqCst);
+    let third = run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(planned(&third), (3, 3, vec![], 0, 0));
+    assert_eq!(seen.prepared.load(Ordering::SeqCst), prepared);
+
+    // A folder that could not be read (an incomplete list): rows of tracks not listed stay.
+    let fewer = &tracks[..1];
+    let fourth = run_one(&job(&data.0, fewer, &[], false), &seen);
+    assert_eq!(planned(&fourth).4, 0);
+    assert_eq!(Library::open_dir(&data.0).counts()[0], 3);
+}
+
+#[test]
+fn hidden_tracks_keep_their_analysis_and_are_not_analysed() {
+    let music = Scratch::new("hidden-music");
+    let data = Scratch::new("hidden-data");
+    let seen = Arc::new(Seen::default());
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    let more = [tracks.clone(), library(&music.0, &["c.mp3"])].concat();
+    let m = run_one(&job(&data.0, &more, &["b.mp3", "c.mp3"], true), &seen);
+    // Shown: a only; b keeps its row; c (hidden, new) is not analysed.
+    assert_eq!(planned(&m), (1, 1, vec![], 0, 0));
+    let lib = Library::open_dir(&data.0);
+    assert!(lib.audio_vector(&tracks[1].id.0).is_some());
+    assert!(lib.audio_vector(&more[2].id.0).is_none());
+}
+
+#[test]
+fn a_broken_file_is_recorded_with_its_reason_and_skipped_afterwards() {
+    let music = Scratch::new("bad-music");
+    let data = Scratch::new("bad-data");
+    let r = rig(&data.0, Duration::from_millis(2));
+    let tracks = library(&music.0, &["a.mp3", "bad.mp3", "c.mp3"]);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (2, 3));
+    assert_eq!(s.failures.len(), 1, "{s:?}");
+    assert!(s.failures[0].path.ends_with("bad.mp3"), "{s:?}");
+    assert!(s.failures[0].reason.contains("broken file"), "{s:?}");
+    drop(r);
+    // The next run tries nothing: the failure is remembered (with its reason) until the file
+    // changes.
+    let seen = Arc::new(Seen::default());
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(2),
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+    );
+    let mut changed = tracks.clone();
+    changed[0].mtime_ms = 5; // a changed, so there is a job
+    r.analysis.set_library(changed.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert_eq!(s.failures.len(), 1);
+    assert!(s.failures[0].reason.contains("broken file"), "{s:?}");
+    assert_eq!(*seen.started.lock().unwrap(), vec![changed[0].id.0.clone()]);
+}
+
+// ----- the scheduler -----
+
+#[test]
+fn pause_holds_resume_continues_and_the_pause_survives_a_restart() {
+    let music = Scratch::new("pause-music");
+    let data = Scratch::new("pause-data");
+    let names: Vec<String> = (0..40).map(|i| format!("t{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = rig(&data.0, Duration::from_millis(40));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| {
+        s.state == State::Running && s.done >= 3
+    });
+    r.analysis.set_paused(true);
+    let paused = wait_for(&r.analysis, "paused", |s| s.state == State::Paused);
+    assert_eq!(paused.eta_minutes, None);
+    // In-flight tracks finish their window; then nothing starts.
+    std::thread::sleep(Duration::from_millis(150));
+    let started = r.seen.started.lock().unwrap().len();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.seen.started.lock().unwrap().len(), started);
+    // Quit while paused; the next start stays paused and loads no models.
+    r.analysis.shutdown();
+    drop(r);
+    let stored = Library::open_dir(&data.0).counts()[0];
+    assert!((3..40).contains(&stored), "{stored}");
+    let seen = Arc::new(Seen::default());
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(5),
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+    );
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    // The counts come with the plan, which is made while paused.
+    wait_for(&r.analysis, "paused after restart", |s| {
+        s.state == State::Paused && s.done == stored
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(seen.prepared.load(Ordering::SeqCst), 0);
+    r.analysis.set_paused(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (40, 40));
+    // Resumed where it stopped: nothing stored before is analysed again.
+    assert_eq!(seen.started.lock().unwrap().len(), 40 - stored);
+}
+
+#[test]
+fn playback_narrows_to_one_worker_and_widens_again() {
+    let music = Scratch::new("play-music");
+    let data = Scratch::new("play-data");
+    let names: Vec<String> = (0..30).map(|i| format!("p{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = rig(&data.0, Duration::from_millis(30));
+    r.analysis.set_playing(true);
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "running", |s| {
+        s.state == State::Running && s.done >= 2
+    });
+    assert!(s.throttled);
+    assert!(r.seen.throttle_seen.load(Ordering::SeqCst));
+    assert_eq!(r.seen.max_busy_throttled.load(Ordering::SeqCst), 1);
+    r.analysis.set_playing(false);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert!(!s.throttled);
+    assert_eq!(*r.seen.pass_workers.lock().unwrap(), vec![3]);
+}
+
+#[test]
+fn quitting_cancels_the_pass_and_keeps_what_was_done() {
+    let music = Scratch::new("quit-music");
+    let data = Scratch::new("quit-data");
+    let names: Vec<String> = (0..50).map(|i| format!("q{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = rig(&data.0, Duration::from_millis(30));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done >= 4);
+    let t = Instant::now();
+    r.analysis.shutdown();
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(r.seen.cancels.load(Ordering::SeqCst) >= 1);
+    let stored = Library::open_dir(&r.data).counts()[0];
+    assert!((4..50).contains(&stored), "{stored}");
+}
+
+#[test]
+fn a_file_that_ends_the_process_is_tried_alone_then_given_up() {
+    let music = Scratch::new("crash-music");
+    let data = Scratch::new("crash-data");
+    let names: Vec<String> = (0..12)
+        .map(|i| {
+            if i == 5 {
+                "crash.mp3".into()
+            } else {
+                format!("c{i:02}.mp3")
+            }
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = rig(&data.0, Duration::from_millis(5));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (11, 12), "{s:?}");
+    assert_eq!(s.failures.len(), 1);
+    assert!(s.failures[0].path.ends_with("crash.mp3"));
+    assert_eq!(s.failures[0].reason, GAVE_UP_REASON);
+    // Three processes: the first crashed with the file among others under way, the second ran
+    // the suspects alone (one worker) and crashed on it, the third gave it up.
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 3);
+    let workers = r.seen.pass_workers.lock().unwrap().clone();
+    assert_eq!(workers[1], 1, "{workers:?}");
+    // Remembered: a later run does not try it again.
+    drop(r);
+    let seen = Arc::new(Seen::default());
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(1),
+        true,
+        Arc::new(Mutex::new(None)),
+        Arc::clone(&seen),
+    );
+    let mut changed = tracks.clone();
+    changed[0].mtime_ms = 9;
+    r.analysis.set_library(changed.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done again", |s| s.state == State::Done);
+    assert_eq!(s.failures.len(), 1);
+    assert!(!seen
+        .started
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|id| id.ends_with("crash.mp3")));
+}
+
+#[test]
+fn without_models_nothing_starts_and_the_status_says_so() {
+    let music = Scratch::new("nomodels-music");
+    let data = Scratch::new("nomodels-data");
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(1),
+        false,
+        Arc::new(Mutex::new(None)),
+        Arc::new(Seen::default()),
+    );
+    assert_eq!(r.analysis.status().state, State::NoModels);
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3"]).into(), [], true);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.analysis.status().state, State::NoModels);
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_unchanged_library_after_a_finished_pass_starts_no_process() {
+    let music = Scratch::new("same-music");
+    let data = Scratch::new("same-data");
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    drop(r);
+    let r = rig(&data.0, Duration::from_millis(1));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (2, 2));
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_nearly_empty_battery_waits_and_power_resumes() {
+    let music = Scratch::new("battery-music");
+    let data = Scratch::new("battery-data");
+    let names: Vec<String> = (0..20).map(|i| format!("b{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let power = Arc::new(Mutex::new(Some(Power {
+        on_battery: true,
+        percent: Some(10),
+    })));
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(20),
+        true,
+        Arc::clone(&power),
+        Arc::new(Seen::default()),
+    );
+    std::thread::sleep(Duration::from_millis(60));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "battery wait", |s| {
+        s.state == State::WaitingBattery
+    });
+    assert_eq!(s.done, 0);
+    // 18 %: still waiting (resumes above 20 %); plugged in: goes on, slower while on battery only.
+    *power.lock().unwrap() = Some(Power {
+        on_battery: true,
+        percent: Some(18),
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.analysis.status().state, State::WaitingBattery);
+    *power.lock().unwrap() = Some(Power {
+        on_battery: false,
+        percent: Some(18),
+    });
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 20);
+}
