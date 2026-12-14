@@ -10,9 +10,14 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::FreeLibrary;
+use windows_sys::Win32::Graphics::Gdi::{DeleteObject, GetObjectW, BITMAP};
 use windows_sys::Win32::System::LibraryLoader::{
     FindResourceW, LoadLibraryExW, LoadResource, LockResource, SizeofResource,
     LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetIconInfo, GetSystemMetrics, SendMessageW, HICON, ICONINFO,
+    ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, WM_GETICON, WS_OVERLAPPED,
 };
 
 const EXE: &str = env!("CARGO_BIN_EXE_latentjam");
@@ -105,4 +110,53 @@ fn only_a_debug_build_opens_a_console() {
     let at = header + 24 + 68;
     let subsystem = u16::from_le_bytes([exe[at], exe[at + 1]]);
     assert_eq!(subsystem, if cfg!(debug_assertions) { 3 } else { 2 });
+}
+
+/// A window that is handed the program's icon then answers with it when Windows asks, in the
+/// size of the taskbar and in the size of the title bar.
+#[test]
+fn a_window_takes_the_programs_icon() {
+    let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `class` is NUL-terminated and names a window class Windows always has; the window
+    // is never shown and is destroyed below. The structs are plain data Windows fills in, and the
+    // two bitmaps it hands out are deleted.
+    unsafe {
+        let window = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            WS_OVERLAPPED,
+            0,
+            0,
+            100,
+            100,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        );
+        assert!(!window.is_null(), "no window");
+        assert!(lj_platform::set_window_icons_of(
+            Path::new(EXE),
+            window as usize as u64
+        ));
+        for (kind, side) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            let icon = SendMessageW(window, WM_GETICON, kind as usize, 0) as HICON;
+            assert!(!icon.is_null(), "no icon of kind {kind}");
+            let mut info: ICONINFO = std::mem::zeroed();
+            assert_ne!(GetIconInfo(icon, &mut info), 0);
+            let mut picture: BITMAP = std::mem::zeroed();
+            let read = GetObjectW(
+                info.hbmColor,
+                std::mem::size_of::<BITMAP>() as i32,
+                (&mut picture as *mut BITMAP).cast(),
+            );
+            assert_ne!(read, 0, "the icon of kind {kind} has no colour picture");
+            assert_eq!(picture.bmWidth, GetSystemMetrics(side), "kind {kind}");
+            assert_eq!(picture.bmBitsPixel, 32, "kind {kind}");
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+        }
+        DestroyWindow(window);
+    }
 }

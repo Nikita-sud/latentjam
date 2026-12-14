@@ -422,6 +422,147 @@ fn a_device_change_to_another_rate_keeps_queue_place_and_play() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn lose_the_device(rig: &mut Rig) {
+    rig.device
+        .fail_open
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    rig.device
+        .events
+        .lock()
+        .unwrap()
+        .push_back(OutputEvent::DeviceLost("unplugged".into()));
+    rig.core.tick();
+}
+
+fn bring_the_device_back(rig: &mut Rig) {
+    rig.device
+        .fail_open
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// (b) The only sound device goes away under a playing track and comes back later (a USB DAC
+/// unplugged and plugged in again): while it is away the queue and the place are kept and an
+/// error is shown; once it is back the music goes on by itself from where it stopped.
+#[test]
+fn music_goes_on_when_the_only_device_comes_back() {
+    let dir = temp_dir("device-back");
+    let tracks = three_levels(&dir, 20.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 1,
+    });
+    rig.run_ms(3_000);
+    let before = state(&mut rig);
+    assert!(before.playing);
+    let opened = rig.device.opened.lock().unwrap().len();
+
+    lose_the_device(&mut rig);
+    // Ten seconds with no device: nothing sounds, nothing is lost.
+    rig.out.clear();
+    rig.run_ms(10_000);
+    assert!(rig.out.iter().all(|&s| s == 0.0));
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened);
+    let away = state(&mut rig);
+    assert_eq!(away.queue.len(), 3);
+    assert_eq!(away.queue_index, 1);
+    assert_eq!(away.track.as_ref().unwrap().id, tracks[1].id);
+    assert!(
+        away.last_error.as_deref().unwrap_or("").contains("device"),
+        "{:?}",
+        away.last_error
+    );
+    assert!(
+        (away.position_ms - before.position_ms).abs() <= 50,
+        "{} → {}",
+        before.position_ms,
+        away.position_ms
+    );
+
+    bring_the_device_back(&mut rig);
+    // Within three seconds it is found again, with no command from anyone.
+    rig.run_ms(3_000);
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
+    let back = state(&mut rig);
+    assert!(back.playing);
+    assert_eq!(back.queue_index, 1);
+    assert!(
+        back.position_ms >= before.position_ms && back.position_ms <= before.position_ms + 3_100,
+        "{} → {}",
+        before.position_ms,
+        back.position_ms
+    );
+    rig.out.clear();
+    rig.run_ms(500);
+    assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (b) The same under a paused track: nothing starts by itself when the device is back, and Play
+/// then starts from the kept place. Play pressed while the device is still away is remembered
+/// and carried out when it comes.
+#[test]
+fn a_paused_track_waits_for_play_when_the_only_device_comes_back() {
+    let dir = temp_dir("device-back-paused");
+    let tracks = three_levels(&dir, 20.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 1,
+    });
+    rig.run_ms(3_000);
+    rig.send(Command::Pause);
+    rig.run_ms(500);
+    let before = state(&mut rig);
+    assert!(!before.playing);
+    let opened = rig.device.opened.lock().unwrap().len();
+
+    lose_the_device(&mut rig);
+    rig.run_ms(5_000);
+    bring_the_device_back(&mut rig);
+    rig.out.clear();
+    rig.run_ms(5_000);
+    let waiting = state(&mut rig);
+    assert!(!waiting.playing);
+    assert!(rig.out.iter().all(|&s| s == 0.0));
+    assert_eq!(waiting.queue.len(), 3);
+    assert_eq!(waiting.queue_index, 1);
+    assert_eq!(waiting.track.as_ref().unwrap().id, tracks[1].id);
+    assert!((waiting.position_ms - before.position_ms).abs() <= 50);
+
+    rig.send(Command::Play);
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
+    rig.out.clear();
+    rig.run_ms(1_000);
+    let playing = state(&mut rig);
+    assert!(playing.playing);
+    assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
+    assert!(
+        (playing.position_ms - before.position_ms - 1_000).abs() <= 100,
+        "{} → {}",
+        before.position_ms,
+        playing.position_ms
+    );
+
+    // Away again while paused; Play is pressed before it is back.
+    rig.send(Command::Pause);
+    rig.run_ms(500);
+    let opened = rig.device.opened.lock().unwrap().len();
+    lose_the_device(&mut rig);
+    rig.run_ms(1_000);
+    rig.send(Command::Play);
+    rig.run_ms(3_000);
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened);
+    bring_the_device_back(&mut rig);
+    rig.run_ms(3_000);
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
+    assert!(state(&mut rig).playing);
+    rig.out.clear();
+    rig.run_ms(500);
+    assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (c) What the player remembers comes back paused after a restart; a broken file starts clean.
 #[test]
 fn the_queue_and_settings_survive_a_restart_and_a_broken_file_starts_clean() {

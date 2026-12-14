@@ -39,6 +39,8 @@ jobs:
             os: ubuntu-24.04
           - name: Windows x64
             os: windows-2025
+          - name: Windows arm64
+            os: windows-11-arm
           - name: macOS arm64
             os: macos-15
     defaults:
@@ -58,6 +60,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Rust toolchain
         run: |
+          # On Windows on Arm the build and the tests are to be Arm's own, not x64 ones run by emulation.
+          if [ "$RUNNER_OS" = Windows ] && [ "$RUNNER_ARCH" = ARM64 ]; then rustup set default-host aarch64-pc-windows-msvc; fi
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
           rustup default "$RUST_TOOLCHAIN"
           rustc -vV
@@ -82,3 +86,13 @@ jobs:
         run: |
           cargo build --locked --release
           ls -l target/release/latentjam*
+      # The installer is built from the release binary, installed for the runner's user, looked at
+      # and uninstalled again. Nothing is uploaded.
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: .
+        run: |
+          $arch = if ($env:RUNNER_ARCH -eq "ARM64") { "arm64" } else { "x64" }
+          $setup = ./tools/desktop/windows/package.ps1 -Arch $arch | Select-Object -Last 1
+          ./tools/desktop/windows/check-installer.ps1 -Setup $setup -Exe desktop/target/release/latentjam.exe
