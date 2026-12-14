@@ -155,6 +155,7 @@ libEGL/libGL. None of them is shipped with the app.
 | objc2-foundation | 0.2.2 | MIT | macOS |  |
 | objc2-foundation | 0.3.2 | MIT | macOS |  |
 | objc2-io-surface | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS |  |
+| objc2-media-player | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS |  |
 | objc2-metal | 0.2.2 | MIT | macOS |  |
 | objc2-quartz-core | 0.2.2 | MIT | macOS |  |
 | objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS |  |
