@@ -19,6 +19,9 @@ mod os;
 #[path = "windows.rs"]
 mod os;
 
+/// The models and data packs inside the app bundle, where the macOS package puts them.
+#[cfg(target_os = "macos")]
+pub use os::bundled_ml_dir;
 /// The system's media panel and the media keys: "Now Playing" on macOS, the media controls in the
 /// volume flyout on Windows. Linux has none yet.
 #[cfg(any(target_os = "macos", target_os = "windows"))]

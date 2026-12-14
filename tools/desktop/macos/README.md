@@ -7,7 +7,7 @@ with `--dmg` it also writes a disk image. Output goes to `desktop/target/macos/`
     tools/desktop/macos/package-app.sh --dmg
 
 It needs a Rust toolchain new enough for the workspace (1.88 or later) first in `PATH`, and Xcode's
-command line tools (`codesign`, `iconutil`, `sips`, `hdiutil`, `strip`).
+command line tools (`codesign`, `iconutil`, `sips`, `hdiutil`, `strip`, `swift`).
 
 ## Signing
 
@@ -19,6 +19,15 @@ command line tools (`codesign`, `iconutil`, `sips`, `hdiutil`, `strip`).
 
 ## What the package holds
 
-The binary (symbols stripped), `Info.plist` (from `Info.plist.in`; bundle id
-`io.github.nikitasud.latentjam.desktop`, minimum macOS 14.0), the icon scaled from the iOS app's
-1024 px master, and the licence files.
+- The binary (symbols stripped) and `Info.plist` (from `Info.plist.in`; bundle id
+  `io.github.nikitasud.latentjam.desktop`, minimum macOS 14.0).
+- The icon. `make-icon.swift` puts the iOS app's square 1024 px master on a rounded plate of
+  824 px with clear margins and a shadow, the shape macOS icons have; without that the icon stands
+  larger than its neighbours in the Dock on macOS 14 and 15.
+- `Contents/Resources/ml`: the models and data packs, copied unchanged from
+  `androidApp/src/main/assets/ml` with their licence texts. The app finds the folder with
+  `lj_platform::bundled_ml_dir()`. `--no-ml` leaves it out.
+- The licence files.
+
+Sizes on 2026-12-14: the app 25 MB (binary 5.2 MB, `ml` 19 MB, of which the three models are
+7.4 MB), the disk image 21 MB; with `--no-ml` 5.4 MB and 2.9 MB.

@@ -6,7 +6,10 @@
 # image next to it. Uses only the Rust toolchain and tools that come with Xcode; downloads nothing
 # beyond what cargo's lock file names.
 #
-#   tools/desktop/macos/package-app.sh [--dmg] [--skip-build] [--out DIR]
+#   tools/desktop/macos/package-app.sh [--dmg] [--skip-build] [--no-ml] [--out DIR]
+#
+# The models and the data packs (androidApp/src/main/assets/ml, the same files the phone apps ship)
+# go into Contents/Resources/ml; --no-ml leaves them out.
 #
 # Signing: without LATENTJAM_SIGN_IDENTITY the app gets an ad-hoc signature, which Apple silicon
 # needs to run it at all; a downloaded copy is then still stopped by Gatekeeper until the user
@@ -18,14 +21,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 workspace="$repo/desktop"
 target=aarch64-apple-darwin
-# The oldest macOS the app may start on: the ONNX Runtime build the app will link needs 14.0.
+# The oldest macOS the app may start on. Nothing in the build needs 14.0 any more (the models run
+# on the workspace's own code); the number stays until the app has been started on something older.
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
-out="$workspace/target/macos"; dmg=0; build=1
+out="$workspace/target/macos"; dmg=0; build=1; ml=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --dmg) dmg=1 ;;
         --skip-build) build=0 ;;
+        --no-ml) ml=0 ;;
         --out) out="$2"; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -55,18 +60,30 @@ sed -e "s/@VERSION@/$version/g" -e "s/@MIN_MACOS@/$MACOSX_DEPLOYMENT_TARGET/g" \
     "$here/Info.plist.in" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 
-# The icon: every size macOS asks for, scaled from the 1024 px master the iOS app already ships.
+# The icon: the iOS app's square 1024 px master put on the rounded plate with the margins a macOS
+# icon has (make-icon.swift), then every size macOS asks for.
 master="$repo/iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-iconset="$(mktemp -d)/AppIcon.iconset"
+work="$(mktemp -d)"
+iconset="$work/AppIcon.iconset"
 mkdir -p "$iconset"
+swift "$here/make-icon.swift" "$master" "$work/icon-1024.png"
 for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$master" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    sips -z $((size * 2)) $((size * 2)) "$master" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    sips -z "$size" "$size" "$work/icon-1024.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) "$work/icon-1024.png" \
+        --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
-rm -rf "$(dirname "$iconset")"
+rm -rf "$work"
 
 cp "$repo/LICENSE" "$repo/NOTICE" "$workspace/THIRD-PARTY-LICENSES.md" "$app/Contents/Resources/"
+
+# The models and data packs, byte for byte the phone apps' files, with their licence texts.
+if [ "$ml" = 1 ]; then
+    assets="$repo/androidApp/src/main/assets/ml"
+    [ -f "$assets/mnv4_audio.onnx" ] || { echo "no models in $assets" >&2; exit 1; }
+    mkdir -p "$app/Contents/Resources/ml"
+    cp "$assets"/* "$app/Contents/Resources/ml/"
+fi
 
 if [ -n "${LATENTJAM_SIGN_IDENTITY:-}" ]; then
     codesign --force --timestamp --options runtime --sign "$LATENTJAM_SIGN_IDENTITY" "$app"
@@ -75,6 +92,10 @@ else
 fi
 codesign --verify --strict "$app"
 echo "app: $app ($(du -sh "$app" | cut -f1), version $version, macOS $MACOSX_DEPLOYMENT_TARGET+)"
+echo "  binary: $(du -sh "$app/Contents/MacOS/latentjam" | cut -f1)"
+if [ "$ml" = 1 ]; then
+    echo "  models and data packs: $(du -sh "$app/Contents/Resources/ml" | cut -f1)"
+fi
 
 if [ "$dmg" = 1 ]; then
     image="$out/LatentJam-$version-macos-arm64.dmg"
