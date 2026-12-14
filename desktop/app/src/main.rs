@@ -7,6 +7,8 @@
 // build keeps the console for the messages below.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod graphics;
+
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -54,6 +56,7 @@ fn main() -> std::process::ExitCode {
         });
     }
 
+    graphics::listen_if_asked();
     let dirs = lj_platform::app_dirs();
     eprintln!(
         "[app] data {} | cache {}",

@@ -1411,6 +1411,7 @@ dependencies = [
  "lj-platform",
  "lj-player",
  "lj-ui",
+ "log",
  "windows-sys 0.61.2",
 ]
 

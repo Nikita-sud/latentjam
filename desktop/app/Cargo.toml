@@ -20,11 +20,15 @@ lj-platform.workspace = true
 lj-app-analysis.workspace = true
 lj-player.workspace = true
 lj-ui.workspace = true
+# Already in the build (the window toolkit writes its notes through it); used to hear which
+# graphics card the toolkit took (src/graphics.rs).
+log = "0.4"
 
 # Windows only, tests only: asking Windows what it finds in the built program, and for a picture
 # of its window.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_LibraryLoader",
-    "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading",
+    "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging",
 ] }

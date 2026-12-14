@@ -6,26 +6,52 @@
 // Once with no library, once with a small one, once in the light theme. One more start is told
 // that Windows is ending the session, the way signing out or shutting down tells it.
 //
+// The window is also started narrow, middling and wide, and once on a screen scaled to 150 %.
+// A runner's screen is 1024x768 at 100 %, too small for that, so on GitHub's runners (and only
+// there: a person's own screen is left alone) the test asks Windows for a larger screen and for
+// the scale, and puts both back. What it got is written to `screen.log` beside the pictures; a
+// size or scale the machine would not give is noted there and that one picture is not taken.
+//
+// Last, what drawing costs is measured for both ways the window can be drawn, through the
+// graphics card's interface and by the processor alone: memory, processor time and the time to
+// the first drawn frame, at rest and while a song plays. The numbers go to `drawing.log` beside
+// the pictures. A runner has no graphics card, so "the card's way" is Windows' software
+// stand-in there: the numbers say what a machine without a card gets, not what a card costs.
+//
 // Each start leaves a picture of the window and what the program wrote in
-// `target/tmp/window-shots/<debug|release>/`, for a person to look at. Nothing is played: no file
+// `target/tmp/window-shots/<debug|release>/`, for a person to look at. Nothing is heard: the one song played is silence, into nothing; else no file
 // is opened, so no sound device is needed.
 
 #![cfg(windows)]
 
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    ChangeDisplaySettingsW, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    EnumDisplaySettingsW, GetDC, GetDIBits, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, DEVMODEW, DIB_RGB_COLORS, DISP_CHANGE_SUCCESSFUL, DM_PELSHEIGHT,
+    DM_PELSWIDTH, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
+use windows_sys::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
+use windows_sys::Win32::System::Threading::GetProcessTimes;
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, PostMessageW, SendMessageTimeoutW, SendMessageW, ICON_BIG, SMTO_ABORTIFHUNG,
-    WM_CLOSE, WM_ENDSESSION, WM_GETICON, WM_QUERYENDSESSION,
+    EnumWindows, FindWindowExW, GetClientRect, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SendMessageTimeoutW, SendMessageW,
+    SystemParametersInfoW, ICON_BIG, SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, WM_CLOSE,
+    WM_ENDSESSION, WM_GETICON, WM_QUERYENDSESSION,
 };
 
 const EXE: &str = env!("CARGO_BIN_EXE_latentjam");
@@ -45,6 +71,197 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// letters: dozens of colours. One that is not drawn has one. Anything from a handful up is
 /// "drawn"; the picture itself is kept for a person to judge the rest.
 const DRAWN_COLOURS: usize = 8;
+
+/// The window's size in most starts, in the program's own units (points at 100 %): it fits a
+/// runner's 1024x768 screen with its title bar.
+const USUAL: (u32, u32) = (1000, 720);
+/// The other widths looked at: the narrow layout and a wide one.
+const NARROW: u32 = 700;
+const WIDE: u32 = 1440;
+/// The size at 150 %: half as large again on the screen, so it starts lower.
+const SCALED: (u32, u32) = (1000, 640);
+/// Dots per inch at 100 % and at 150 %.
+const DPI_100: u32 = 96;
+const DPI_150: u32 = 144;
+/// Room for the title bar above the window's own area, in points; a title bar is about 31.
+const TITLE_BAR: u32 = 40;
+
+/// The program is started by one test at a time: the tests share the screen, and one of them
+/// changes it.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Makes Windows give this test true sizes in screen dots; without it, on a scaled screen, it
+/// gets sizes and pictures shrunk to 100 %.
+fn see_real_dots() {
+    static ONCE: Once = Once::new();
+    // SAFETY: a plain call; it fails harmlessly when the choice was already made.
+    ONCE.call_once(|| unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    });
+}
+
+/// A line for `screen.log` beside the pictures, and for the test's own output.
+fn note(text: &str) {
+    use std::io::Write;
+    eprintln!("[screen] {text}");
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(shots_dir().join("screen.log"));
+    if let Ok(mut log) = log {
+        let _ = writeln!(log, "{text}");
+    }
+}
+
+fn screen_size() -> (u32, u32) {
+    // SAFETY: plain calls.
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    (w.max(0) as u32, h.max(0) as u32)
+}
+
+/// The scale of the main screen right now, in dots per inch.
+fn screen_dpi() -> u32 {
+    let (mut x, mut y) = (0u32, 0u32);
+    // SAFETY: the main screen always exists; the out-values are valid.
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    }
+    x
+}
+
+/// Whether a window whose own area is `size` points at `dpi` fits the screen. Windows makes a
+/// new window no larger than the screen, so one that does not fit cannot be checked for size.
+fn fits(size: (u32, u32), dpi: u32) -> bool {
+    let (w, h) = screen_size();
+    size.0 * dpi / DPI_100 <= w && (size.1 + TITLE_BAR) * dpi / DPI_100 <= h
+}
+
+/// "Set the screen's scale, counted in steps from the one Windows recommends." The Settings app
+/// does it with this; Windows documents no other way that works without signing out.
+const SPI_SETLOGICALDPIOVERRIDE: u32 = 0x009F;
+/// The steps go 100, 125, 150, 175, 200 % and on; from wherever the recommended one is, 150 %
+/// is within this many.
+const SCALE_STEPS: std::ops::RangeInclusive<i32> = -4..=4;
+
+/// The screen as the test changed it; put back when dropped.
+struct Screen {
+    enlarged: bool,
+    scaled: bool,
+}
+
+impl Screen {
+    /// On a GitHub runner: a screen large enough for the wide window, if the machine has one.
+    fn prepared() -> Screen {
+        let _ = std::fs::remove_file(shots_dir().join("screen.log"));
+        let mut screen = Screen {
+            enlarged: false,
+            scaled: false,
+        };
+        let (w, h) = screen_size();
+        note(&format!("screen {w}x{h}, scale {} dpi", screen_dpi()));
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            note("not a GitHub runner: the screen is left as it is");
+            return screen;
+        }
+        // The smallest size that holds the wide window at 100 % and the scaled one at 150 %.
+        let need = (
+            WIDE.max(SCALED.0 * DPI_150 / DPI_100),
+            (USUAL.1 + TITLE_BAR).max((SCALED.1 + TITLE_BAR) * DPI_150 / DPI_100),
+        );
+        if w >= need.0 && h >= need.1 {
+            return screen;
+        }
+        let mut best: Option<DEVMODEW> = None;
+        for index in 0.. {
+            // SAFETY: an all-zero mode with its size set is what the call takes to fill in.
+            let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+            mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+            // SAFETY: a null name is the main screen; `mode` is valid.
+            if unsafe { EnumDisplaySettingsW(std::ptr::null(), index, &mut mode) } == 0 {
+                break;
+            }
+            let enough = mode.dmPelsWidth >= need.0 && mode.dmPelsHeight >= need.1;
+            let area = mode.dmPelsWidth * mode.dmPelsHeight;
+            if enough
+                && mode.dmBitsPerPel == 32
+                && best.is_none_or(|b| area < b.dmPelsWidth * b.dmPelsHeight)
+            {
+                best = Some(mode);
+            }
+        }
+        let Some(mut mode) = best else {
+            note(&format!(
+                "this machine offers no screen of {}x{} or more",
+                need.0, need.1
+            ));
+            return screen;
+        };
+        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        // SAFETY: a mode Windows itself listed; 0 changes it for now, without saving it.
+        let answer = unsafe { ChangeDisplaySettingsW(&mode, 0) };
+        screen.enlarged = answer == DISP_CHANGE_SUCCESSFUL;
+        std::thread::sleep(Duration::from_secs(1));
+        let (w, h) = screen_size();
+        note(&format!(
+            "asked for {}x{}: answer {answer}, screen now {w}x{h}",
+            mode.dmPelsWidth, mode.dmPelsHeight
+        ));
+        screen
+    }
+
+    /// On a GitHub runner: the screen scaled to 150 %. `false` when it could not be had.
+    fn scale_to_150(&mut self) -> bool {
+        if screen_dpi() == DPI_150 {
+            return true;
+        }
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            note("not a GitHub runner: the scale is left as it is, no picture at 150 %");
+            return false;
+        }
+        for step in SCALE_STEPS {
+            self.scaled = true;
+            // SAFETY: a call with numbers only. 1 keeps the scale for the programs started next.
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_SETLOGICALDPIOVERRIDE,
+                    step as u32,
+                    std::ptr::null_mut(),
+                    1,
+                )
+            };
+            std::thread::sleep(Duration::from_millis(500));
+            if screen_dpi() == DPI_150 {
+                note(&format!(
+                    "scale 150 % at step {step} from the recommended one"
+                ));
+                return true;
+            }
+        }
+        note(&format!(
+            "Windows would not scale the screen to 150 %: it is at {} dpi",
+            screen_dpi()
+        ));
+        false
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        // SAFETY: calls with numbers only; a null mode is "the saved one".
+        unsafe {
+            if self.scaled {
+                SystemParametersInfoW(SPI_SETLOGICALDPIOVERRIDE, 0, std::ptr::null_mut(), 1);
+            }
+            if self.enlarged {
+                ChangeDisplaySettingsW(std::ptr::null(), 0);
+            }
+        }
+    }
+}
 
 fn shots_dir() -> PathBuf {
     let profile = if cfg!(debug_assertions) {
@@ -72,8 +289,13 @@ fn scratch(name: &str) -> PathBuf {
 
 /// One second of silence as a WAV file.
 fn silent_wav() -> Vec<u8> {
+    silence(1)
+}
+
+/// So many seconds of silence as a WAV file.
+fn silence(seconds: u32) -> Vec<u8> {
     const RATE: u32 = 8000;
-    let data = vec![0u8; RATE as usize * 2];
+    let data = vec![0u8; (RATE * seconds) as usize * 2];
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
@@ -139,8 +361,15 @@ fn title_of(window: HWND) -> String {
 }
 
 /// The window as the screen shows it: width, height, and rows of blue-green-red-unused bytes,
-/// top row first.
+/// top row first. A window's rectangle is wider than what is seen: at the left, right and bottom
+/// it has an unseen edge (about 8 dots) for the mouse to catch when resizing, which comes out
+/// black in the picture. It is cut off.
 fn picture_of(window: HWND) -> (usize, usize, Vec<u8>) {
+    picture_if_any(window).expect("Windows would not hand over the window's picture")
+}
+
+/// The same; none while Windows has no picture of the window to give.
+fn picture_if_any(window: HWND) -> Option<(usize, usize, Vec<u8>)> {
     // SAFETY: plain drawing calls on a live window; every object made here is let go here, and
     // the pixel buffer is as large as the header says.
     unsafe {
@@ -178,12 +407,30 @@ fn picture_of(window: HWND) -> (usize, usize, Vec<u8>) {
         DeleteObject(bitmap);
         DeleteDC(memory);
         ReleaseDC(std::ptr::null_mut(), screen);
-        assert_ne!(
-            printed, 0,
-            "Windows would not hand over the window's picture"
-        );
-        assert_eq!(rows, h, "Windows gave only part of the picture");
-        (w as usize, h as usize, pixels)
+        if printed == 0 || rows != h {
+            return None;
+        }
+
+        let mut seen = rect;
+        let known = DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut seen as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        ) == 0;
+        if !known {
+            seen = rect;
+        }
+        let left = (seen.left - rect.left).clamp(0, w - 1);
+        let top = (seen.top - rect.top).clamp(0, h - 1);
+        let right = (seen.right - rect.left).clamp(left + 1, w);
+        let bottom = (seen.bottom - rect.top).clamp(top + 1, h);
+        let mut cut = Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
+        for y in top..bottom {
+            let row = (y * w) as usize * 4;
+            cut.extend_from_slice(&pixels[row + left as usize * 4..row + right as usize * 4]);
+        }
+        Some(((right - left) as usize, (bottom - top) as usize, cut))
     }
 }
 
@@ -229,16 +476,44 @@ impl Drop for Running {
     }
 }
 
-/// Starts the program on `home`, waits for the window (and, with `tracks`, for the library to
-/// have been read), takes the picture, closes the window and checks the program ended well.
-/// Returns the picture.
-fn start_look_close(name: &str, home: &Path, theme: &str, tracks: &[&str]) -> Vec<u8> {
+/// A picture of the window and its width in screen dots.
+struct Shot {
+    width: usize,
+    pixels: Vec<u8>,
+}
+
+/// Starts the program on `home` with a window of `size` points, waits for the window (and, with
+/// `tracks`, for the library to have been read), takes the picture, closes the window and checks
+/// the program ended well. Returns the picture; none, with a note, when the screen cannot hold
+/// that size or is not at the scale `dpi`.
+fn start_look_close(
+    name: &str,
+    home: &Path,
+    theme: &str,
+    size: (u32, u32),
+    dpi: u32,
+    tracks: &[&str],
+) -> Option<Shot> {
+    if screen_dpi() != dpi {
+        note(&format!(
+            "{name}: not taken, the screen is not at {dpi} dpi"
+        ));
+        return None;
+    }
+    if !fits(size, dpi) {
+        let (w, h) = screen_size();
+        note(&format!(
+            "{name}: not taken, {}x{} points at {dpi} dpi do not fit the {w}x{h} screen",
+            size.0, size.1
+        ));
+        return None;
+    }
     let shots = shots_dir();
     let log_path = shots.join(format!("{name}.log"));
     let log = std::fs::File::create(&log_path).unwrap();
     let child = Command::new(EXE)
         .env("LATENTJAM_HOME", home)
-        .env("LATENTJAM_WINDOW", "1100x720")
+        .env("LATENTJAM_WINDOW", format!("{}x{}", size.0, size.1))
         .env("LATENTJAM_THEME", theme)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -296,7 +571,37 @@ fn start_look_close(name: &str, home: &Path, theme: &str, tracks: &[&str]) -> Ve
     let icon = unsafe { SendMessageW(window, WM_GETICON, ICON_BIG as usize, 0) };
     assert_ne!(icon, 0, "{name}: the window has no icon of its own");
 
+    // The window is the size it was asked to be, at the screen's scale: its own area, in
+    // screen dots, give or take the rounding of a fraction.
+    let mut area = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: a live window and a valid out-value.
+    let window_dpi = unsafe {
+        GetClientRect(window, &mut area);
+        GetDpiForWindow(window)
+    };
+    assert_eq!(window_dpi, dpi, "{name}: the scale the window works at");
+    let want = (size.0 * dpi / DPI_100, size.1 * dpi / DPI_100);
+    assert!(
+        area.right.abs_diff(want.0 as i32) <= 2 && area.bottom.abs_diff(want.1 as i32) <= 2,
+        "{name}: asked for {}x{} points at {dpi} dpi ({}x{} dots), the window is {}x{}",
+        size.0,
+        size.1,
+        want.0,
+        want.1,
+        area.right,
+        area.bottom
+    );
+
     let (w, h, pixels) = picture_of(window);
+    note(&format!(
+        "{name}: {}x{} points at {dpi} dpi, picture {w}x{h}",
+        size.0, size.1
+    ));
     save_bmp(&shots.join(format!("{name}.bmp")), w, h, &pixels);
     let seen = colours(&pixels);
     assert!(
@@ -320,14 +625,22 @@ fn start_look_close(name: &str, home: &Path, theme: &str, tracks: &[&str]) -> Ve
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "{name}: ended with {status}:\n{}", said());
-    pixels
+    Some(Shot { width: w, pixels })
 }
 
 #[test]
 fn the_window_comes_up_is_drawn_and_closes() {
+    let _one = one_at_a_time();
+    see_real_dots();
+    let mut screen = Screen::prepared();
+    let look = |name: &str, home: &Path, theme: &str, size, dpi, tracks: &[&str]| {
+        start_look_close(name, home, theme, size, dpi, tracks)
+    };
+    let at_start = screen_dpi();
+
     // No library at all: the first start of a new install.
     let empty_home = scratch("empty");
-    let empty = start_look_close("empty-dark", &empty_home, "dark", &[]);
+    let empty = look("empty-dark", &empty_home, "dark", USUAL, at_start, &[]);
 
     // A small library, one name not in Latin letters.
     let home = scratch("library");
@@ -345,24 +658,55 @@ fn the_window_comes_up_is_drawn_and_closes() {
     assert!(lj_core::library::Library::open(&dirs)
         .add_folder(music)
         .unwrap());
-    let dark = start_look_close("library-dark", &home, "dark", &names[..2]);
-    let light = start_look_close("library-light", &home, "light", &names[..2]);
+    let read = &names[..2];
+    let dark = look("library-dark", &home, "dark", USUAL, at_start, read);
+    let light = look("library-light", &home, "light", USUAL, at_start, read);
 
     // Three songs listed are not an empty page, and the light theme is not the dark one: the
     // pictures must differ in far more than a blinking cursor would explain (one line of text
     // alone is over a thousand points).
-    let differ = |a: &[u8], b: &[u8]| {
-        let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+    let differ = |a: &Shot, b: &Shot| {
+        let (a, b) = (a.pixels.as_chunks::<4>().0, b.pixels.as_chunks::<4>().0);
         a.len() != b.len() || a.iter().zip(b).filter(|(x, y)| x[..3] != y[..3]).count() > 1000
     };
-    assert!(
-        differ(&empty, &dark),
-        "the library changed nothing in the window"
-    );
-    assert!(
-        differ(&dark, &light),
-        "the light theme looks like the dark one"
-    );
+    // The usual size fits the smallest screen a runner has; a smaller one is noted, not checked.
+    if let (Some(empty), Some(dark), Some(light)) = (&empty, &dark, &light) {
+        assert!(
+            differ(empty, dark),
+            "the library changed nothing in the window"
+        );
+        assert!(
+            differ(dark, light),
+            "the light theme looks like the dark one"
+        );
+    }
+
+    // Narrow and wide, both themes: the layout at its other widths.
+    for theme in ["dark", "light"] {
+        let usual = if theme == "dark" { &dark } else { &light };
+        for width in [NARROW, WIDE] {
+            let name = format!("library-{theme}-{width}");
+            let shot = look(&name, &home, theme, (width, USUAL.1), at_start, read);
+            if let (Some(shot), Some(usual)) = (&shot, usual) {
+                assert_eq!(
+                    shot.width.cmp(&usual.width),
+                    width.cmp(&USUAL.0),
+                    "{name}: {} dots wide beside {} at the usual size",
+                    shot.width,
+                    usual.width
+                );
+            }
+        }
+    }
+
+    // The same program on a screen at 150 %: everything half as large again, and sharp.
+    if at_start == DPI_100 && screen.scale_to_150() {
+        for theme in ["dark", "light"] {
+            let name = format!("library-{theme}-150");
+            look(&name, &home, theme, SCALED, DPI_150, read);
+        }
+    }
+    drop(screen);
 
     let _ = std::fs::remove_dir_all(&empty_home);
     let _ = std::fs::remove_dir_all(&home);
@@ -415,12 +759,13 @@ fn ask(window: HWND, message: u32, wparam: usize) -> Option<usize> {
 
 #[test]
 fn the_program_saves_when_windows_ends_the_session() {
+    let _one = one_at_a_time();
     let home = scratch("session");
     let log_path = shots_dir().join("session-end.log");
     let log = std::fs::File::create(&log_path).unwrap();
     let child = Command::new(EXE)
         .env("LATENTJAM_HOME", &home)
-        .env("LATENTJAM_WINDOW", "1100x720")
+        .env("LATENTJAM_WINDOW", format!("{}x{}", USUAL.0, USUAL.1))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)
@@ -472,5 +817,229 @@ fn the_program_saves_when_windows_ends_the_session() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "ended with {status}:\n{}", said());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// What the program holds and has used so far.
+struct Cost {
+    /// Memory that is the program's alone, in megabytes: what Task Manager calls "commit".
+    private_mb: f64,
+    /// Memory of it that is in the machine's chips right now, in megabytes.
+    working_mb: f64,
+    /// Processor time used since the start, all threads together, in seconds.
+    cpu_s: f64,
+}
+
+fn cost_of(program: &Child) -> Cost {
+    let handle = program.as_raw_handle();
+    let hundred_ns =
+        |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64;
+    // SAFETY: the handle is the live child's; the out-values are valid and as large as said.
+    unsafe {
+        let mut memory: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        memory.cb = size;
+        let asked = GetProcessMemoryInfo(
+            handle,
+            (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        );
+        assert_ne!(asked, 0, "Windows would not tell the program's memory");
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut made, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
+        GetProcessTimes(handle, &mut made, &mut ended, &mut kernel, &mut user);
+        const MB: f64 = 1024.0 * 1024.0;
+        Cost {
+            private_mb: memory.PrivateUsage as f64 / MB,
+            working_mb: memory.WorkingSetSize as f64 / MB,
+            cpu_s: (hundred_ns(kernel) + hundred_ns(user)) / 1e7,
+        }
+    }
+}
+
+/// What Windows counts as the program's graphics memory, as its counters put it; a note when
+/// the machine keeps no such counters or has none for this program.
+fn graphics_memory_of(pid: u32) -> String {
+    let script = format!(
+        "$c = Get-Counter '\\GPU Process Memory(pid_{pid}_*)\\Dedicated Usage',\
+         '\\GPU Process Memory(pid_{pid}_*)\\Shared Usage' -ErrorAction SilentlyContinue; \
+         if ($c) {{ $c.CounterSamples | ForEach-Object {{ \
+         $_.Path.Substring($_.Path.LastIndexOf('(')) + ' ' + \
+         [math]::Round($_.CookedValue / 1MB, 1) + ' MB' }} }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .output();
+    match out {
+        Ok(out) => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let lines: Vec<&str> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if lines.is_empty() {
+                "no graphics-memory counters for this program".to_owned()
+            } else {
+                lines.join("; ")
+            }
+        }
+        Err(e) => format!("the counters could not be asked: {e}"),
+    }
+}
+
+/// How many times the list was drawn, by the program's own once-a-second count on stderr.
+fn draws_in(said: &str) -> u32 {
+    said.lines()
+        .filter(|l| l.starts_with("[frames]"))
+        .filter_map(|l| l.split(", ").nth(1)?.split(' ').next()?.parse::<u32>().ok())
+        .sum()
+}
+
+/// One start for measuring: `backend` as the toolkit's switch takes it (none: its own choice),
+/// `song` to play into nothing from the start. Waits for the first drawn frame, then until
+/// `until` after the start, and writes what the program cost to `drawing.log`.
+fn measure(what: &str, backend: Option<&str>, home: &Path, song: Option<&Path>, until: Duration) {
+    let shots = shots_dir();
+    let log_path = shots.join(format!(
+        "drawing-{}.log",
+        what.replace([' ', ',', '\''], "-")
+    ));
+    let log = std::fs::File::create(&log_path).unwrap();
+    let mut command = Command::new(EXE);
+    command
+        .env("LATENTJAM_HOME", home)
+        .env("LATENTJAM_WINDOW", format!("{}x{}", USUAL.0, USUAL.1))
+        .env("LATENTJAM_THEME", "dark")
+        .env("LATENTJAM_AUDIO_OUTPUT", "null")
+        .env("LATENTJAM_GRAPHICS", "1")
+        .env("LATENTJAM_FRAMES", "1")
+        .env_remove("ICED_BACKEND")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log);
+    if let Some(backend) = backend {
+        command.env("ICED_BACKEND", backend);
+    }
+    if let Some(song) = song {
+        command.arg(song);
+    }
+    let started = Instant::now();
+    let mut running = Running(command.spawn().expect("latentjam.exe starts"));
+    let said = || std::fs::read_to_string(&log_path).unwrap_or_default();
+
+    let window = loop {
+        if let Some(window) = window_of(running.0.id()) {
+            break window;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && started.elapsed() < WINDOW_WAIT,
+            "{what}: no window:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let window_ms = started.elapsed().as_millis();
+    // The first frame with something on it: looked for every 50 ms, so known to that much.
+    loop {
+        if picture_if_any(window).is_some_and(|(_, _, p)| colours(&p) >= DRAWN_COLOURS) {
+            break;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && started.elapsed() < WINDOW_WAIT,
+            "{what}: nothing drawn:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let frame_ms = started.elapsed().as_millis();
+    let at_frame = cost_of(&running.0);
+
+    std::thread::sleep(until.saturating_sub(started.elapsed()));
+    assert!(
+        running.0.try_wait().unwrap().is_none(),
+        "{what}: the program ended by itself:\n{}",
+        said()
+    );
+    let at_end = cost_of(&running.0);
+    let graphics = graphics_memory_of(running.0.id());
+    let text = said();
+    let card = text
+        .lines()
+        .find(|l| l.starts_with("[graphics] card:"))
+        .unwrap_or("[graphics] no card taken: the processor draws (tiny-skia)");
+    assert!(
+        text.contains("[audio] output: null"),
+        "{what}: a song would have been heard:\n{text}"
+    );
+    use std::io::Write;
+    let mut table = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(shots.join("drawing.log"))
+        .unwrap();
+    writeln!(
+        table,
+        "{what}\n  {card}\n  window after {window_ms} ms, first drawn frame after {frame_ms} ms\n  \
+         at the first frame: private {:.0} MB, in memory {:.0} MB, processor {:.2} s\n  \
+         after {} s: private {:.0} MB, in memory {:.0} MB, processor {:.2} s \
+         ({:.2} s since the first frame), list drawn {} times\n  \
+         graphics memory: {graphics}",
+        at_frame.private_mb,
+        at_frame.working_mb,
+        at_frame.cpu_s,
+        until.as_secs(),
+        at_end.private_mb,
+        at_end.working_mb,
+        at_end.cpu_s,
+        at_end.cpu_s - at_frame.cpu_s,
+        draws_in(&text),
+    )
+    .unwrap();
+
+    // SAFETY: a message with no pointers to a live window.
+    assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = running.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            asked.elapsed() < EXIT_WAIT,
+            "{what}: still running:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(status.success(), "{what}: ended with {status}:\n{}", said());
+}
+
+/// Nothing is judged here but that the program starts, draws, plays into nothing and closes in
+/// both ways of drawing; the numbers are for a person (`drawing.log`).
+#[test]
+fn what_drawing_costs_is_written_down() {
+    /// At rest the program has settled long before this; playing, this is where the other
+    /// systems were measured.
+    const AT_REST: Duration = Duration::from_secs(10);
+    const PLAYING: Duration = Duration::from_secs(30);
+    let _one = one_at_a_time();
+    see_real_dots();
+    let _ = std::fs::remove_file(shots_dir().join("drawing.log"));
+    let home = scratch("drawing");
+    let song = home.join("A minute of silence.wav");
+    std::fs::write(&song, silence(60)).unwrap();
+    for (name, backend) in [
+        ("the toolkit's choice", None),
+        ("tiny-skia", Some("tiny-skia")),
+    ] {
+        let at_rest = format!("{name}, at rest");
+        measure(&at_rest, backend, &home, None, AT_REST);
+        let playing = format!("{name}, playing");
+        measure(&playing, backend, &home, Some(&song), PLAYING);
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
