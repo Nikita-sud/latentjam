@@ -19,6 +19,8 @@ mod os;
 #[cfg(not(any(unix, windows)))]
 #[path = "pathcodec/other.rs"]
 mod os;
+#[path = "pathcodec/wide.rs"]
+mod wide;
 
 /// Lossless text form of a path.
 pub fn encode(path: &Path) -> String {
@@ -30,7 +32,22 @@ pub fn decode(text: &str) -> Option<PathBuf> {
     os::decode(text).map(PathBuf::from)
 }
 
+/// Text that is the same for every spelling of a path that the OS reads as one file. Track ids are
+/// built from it. Where names differ by case (Linux, and macOS volumes formatted that way) it is
+/// [`encode`]; on Windows case, `/` and the long-path prefix do not count.
+pub fn key(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        os::key(path.as_os_str())
+    }
+    #[cfg(not(windows))]
+    {
+        encode(path)
+    }
+}
+
 /// Escapes `%` in a valid Unicode piece so that `%` can introduce escapes.
+#[cfg_attr(windows, allow(dead_code))]
 fn push_escaped_str(out: &mut String, s: &str) {
     for c in s.chars() {
         if c == '%' {
