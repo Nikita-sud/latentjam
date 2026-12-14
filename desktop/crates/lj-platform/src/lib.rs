@@ -24,8 +24,9 @@ mod os;
 #[path = "windows.rs"]
 mod os;
 
-/// The models and data packs inside the app bundle, where the macOS package puts them.
-#[cfg(target_os = "macos")]
+/// The models and data packs that came with the program: inside the app bundle on macOS, beside
+/// the program on Windows.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::bundled_ml_dir;
 /// Files opened with the app from Finder or the Dock, which macOS does not put on the command line.
 #[cfg(target_os = "macos")]
@@ -34,6 +35,13 @@ pub use os::on_files_opened;
 /// volume flyout on Windows. Linux has none yet.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::SystemMediaControls;
+/// The name Windows knows the program by; the installer's shortcut carries the same.
+#[cfg(target_os = "windows")]
+pub use os::APP_USER_MODEL_ID;
+/// Gives a window the program's icon, which a window on Windows does not take from the program
+/// file by itself. Call once the window exists, with its raw id.
+#[cfg(target_os = "windows")]
+pub use os::{set_window_icons, set_window_icons_of};
 /// The system's media controls for this OS, created once at start (on macOS on the main thread,
 /// where the system later calls the button handler). `None` where there are none yet.
 ///

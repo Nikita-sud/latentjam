@@ -8,13 +8,14 @@
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use lj_core::AppDirs;
 use windows_sys::core::GUID;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, SHGetKnownFolderPath,
+    SetCurrentProcessExplicitAppUserModelID, KF_FLAG_DEFAULT,
 };
 
 #[path = "windows_media.rs"]
@@ -22,7 +23,38 @@ mod media;
 
 pub use media::SystemMediaControls;
 
+#[path = "windows_icon.rs"]
+mod icon;
+
+pub use icon::{set_window_icons, set_window_icons_of};
+
 const APP_FOLDER: &str = "LatentJam";
+
+/// The name Windows knows the program by. The installer writes the same one into the Start menu
+/// shortcut (`tools/desktop/windows/latentjam.iss`); Windows then takes the name and the icon it
+/// shows in the media panel from that shortcut, and keeps the windows of the program in one
+/// taskbar group. Without an installed shortcut the panel shows the file name.
+pub const APP_USER_MODEL_ID: &str = "LatentJam.Desktop";
+
+/// Tells Windows the program's name ([`APP_USER_MODEL_ID`]). Before any window or media panel.
+pub(crate) fn name_the_process() {
+    let id: Vec<u16> = APP_USER_MODEL_ID.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `id` is NUL-terminated and outlives the call, which copies it.
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+/// The `ml` folder beside the program: the models and data packs the installer puts there. `None`
+/// when there is none (`cargo run`, a test, a bare copy of the program).
+pub fn bundled_ml_dir() -> Option<PathBuf> {
+    let dir = ml_dir_for(&std::env::current_exe().ok()?)?;
+    dir.is_dir().then_some(dir)
+}
+
+fn ml_dir_for(exe: &Path) -> Option<PathBuf> {
+    Some(exe.parent()?.join("ml"))
+}
 
 pub fn app_dirs() -> AppDirs {
     AppDirs {
@@ -84,6 +116,43 @@ fn known_folder(folder: &GUID) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows answers with the name it was told, the same the installer's shortcut carries.
+    #[test]
+    fn windows_knows_the_program_by_its_name() {
+        use windows_sys::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID;
+        name_the_process();
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `text` is a valid place for the result pointer; on success it is a
+        // NUL-terminated string, read up to its terminator and then freed.
+        let told = unsafe {
+            assert!(GetCurrentProcessExplicitAppUserModelID(&mut text) >= 0);
+            let mut len = 0usize;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            let told = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            CoTaskMemFree(text.cast());
+            told
+        };
+        assert_eq!(told, APP_USER_MODEL_ID);
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tools/desktop/windows/latentjam.iss"
+        );
+        let script = std::fs::read_to_string(script).expect("the installer script is there");
+        assert!(script.contains(&format!("AppUserModelID: \"{APP_USER_MODEL_ID}\"")));
+    }
+
+    #[test]
+    fn the_ml_folder_is_beside_the_program() {
+        assert_eq!(
+            ml_dir_for(Path::new(r"C:\Programs\LatentJam\latentjam.exe")),
+            Some(PathBuf::from(r"C:\Programs\LatentJam\ml"))
+        );
+        // A test is not an installed program.
+        assert_eq!(bundled_ml_dir(), None);
+    }
 
     #[test]
     fn windows_names_both_folders() {
