@@ -12,18 +12,25 @@
 // the scale, and puts both back. What it got is written to `screen.log` beside the pictures; a
 // size or scale the machine would not give is noted there and that one picture is not taken.
 //
+// Last, what drawing costs is measured for both ways the window can be drawn, through the
+// graphics card's interface and by the processor alone: memory, processor time and the time to
+// the first drawn frame, at rest and while a song plays. The numbers go to `drawing.log` beside
+// the pictures. A runner has no graphics card, so "the card's way" is Windows' software
+// stand-in there: the numbers say what a machine without a card gets, not what a card costs.
+//
 // Each start leaves a picture of the window and what the program wrote in
-// `target/tmp/window-shots/<debug|release>/`, for a person to look at. Nothing is played: no file
+// `target/tmp/window-shots/<debug|release>/`, for a person to look at. Nothing is heard: the one song played is silence, into nothing; else no file
 // is opened, so no sound device is needed.
 
 #![cfg(windows)]
 
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::Graphics::Gdi::{
     ChangeDisplaySettingsW, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
@@ -32,6 +39,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     DM_PELSWIDTH, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
+use windows_sys::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
+use windows_sys::Win32::System::Threading::GetProcessTimes;
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
@@ -278,8 +289,13 @@ fn scratch(name: &str) -> PathBuf {
 
 /// One second of silence as a WAV file.
 fn silent_wav() -> Vec<u8> {
+    silence(1)
+}
+
+/// So many seconds of silence as a WAV file.
+fn silence(seconds: u32) -> Vec<u8> {
     const RATE: u32 = 8000;
-    let data = vec![0u8; RATE as usize * 2];
+    let data = vec![0u8; (RATE * seconds) as usize * 2];
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
@@ -349,6 +365,11 @@ fn title_of(window: HWND) -> String {
 /// it has an unseen edge (about 8 dots) for the mouse to catch when resizing, which comes out
 /// black in the picture. It is cut off.
 fn picture_of(window: HWND) -> (usize, usize, Vec<u8>) {
+    picture_if_any(window).expect("Windows would not hand over the window's picture")
+}
+
+/// The same; none while Windows has no picture of the window to give.
+fn picture_if_any(window: HWND) -> Option<(usize, usize, Vec<u8>)> {
     // SAFETY: plain drawing calls on a live window; every object made here is let go here, and
     // the pixel buffer is as large as the header says.
     unsafe {
@@ -386,11 +407,9 @@ fn picture_of(window: HWND) -> (usize, usize, Vec<u8>) {
         DeleteObject(bitmap);
         DeleteDC(memory);
         ReleaseDC(std::ptr::null_mut(), screen);
-        assert_ne!(
-            printed, 0,
-            "Windows would not hand over the window's picture"
-        );
-        assert_eq!(rows, h, "Windows gave only part of the picture");
+        if printed == 0 || rows != h {
+            return None;
+        }
 
         let mut seen = rect;
         let known = DwmGetWindowAttribute(
@@ -411,7 +430,7 @@ fn picture_of(window: HWND) -> (usize, usize, Vec<u8>) {
             let row = (y * w) as usize * 4;
             cut.extend_from_slice(&pixels[row + left as usize * 4..row + right as usize * 4]);
         }
-        ((right - left) as usize, (bottom - top) as usize, cut)
+        Some(((right - left) as usize, (bottom - top) as usize, cut))
     }
 }
 
@@ -798,5 +817,229 @@ fn the_program_saves_when_windows_ends_the_session() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "ended with {status}:\n{}", said());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// What the program holds and has used so far.
+struct Cost {
+    /// Memory that is the program's alone, in megabytes: what Task Manager calls "commit".
+    private_mb: f64,
+    /// Memory of it that is in the machine's chips right now, in megabytes.
+    working_mb: f64,
+    /// Processor time used since the start, all threads together, in seconds.
+    cpu_s: f64,
+}
+
+fn cost_of(program: &Child) -> Cost {
+    let handle = program.as_raw_handle();
+    let hundred_ns =
+        |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64;
+    // SAFETY: the handle is the live child's; the out-values are valid and as large as said.
+    unsafe {
+        let mut memory: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        memory.cb = size;
+        let asked = GetProcessMemoryInfo(
+            handle,
+            (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        );
+        assert_ne!(asked, 0, "Windows would not tell the program's memory");
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut made, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
+        GetProcessTimes(handle, &mut made, &mut ended, &mut kernel, &mut user);
+        const MB: f64 = 1024.0 * 1024.0;
+        Cost {
+            private_mb: memory.PrivateUsage as f64 / MB,
+            working_mb: memory.WorkingSetSize as f64 / MB,
+            cpu_s: (hundred_ns(kernel) + hundred_ns(user)) / 1e7,
+        }
+    }
+}
+
+/// What Windows counts as the program's graphics memory, as its counters put it; a note when
+/// the machine keeps no such counters or has none for this program.
+fn graphics_memory_of(pid: u32) -> String {
+    let script = format!(
+        "$c = Get-Counter '\\GPU Process Memory(pid_{pid}_*)\\Dedicated Usage',\
+         '\\GPU Process Memory(pid_{pid}_*)\\Shared Usage' -ErrorAction SilentlyContinue; \
+         if ($c) {{ $c.CounterSamples | ForEach-Object {{ \
+         $_.Path.Substring($_.Path.LastIndexOf('(')) + ' ' + \
+         [math]::Round($_.CookedValue / 1MB, 1) + ' MB' }} }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .output();
+    match out {
+        Ok(out) => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let lines: Vec<&str> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if lines.is_empty() {
+                "no graphics-memory counters for this program".to_owned()
+            } else {
+                lines.join("; ")
+            }
+        }
+        Err(e) => format!("the counters could not be asked: {e}"),
+    }
+}
+
+/// How many times the list was drawn, by the program's own once-a-second count on stderr.
+fn draws_in(said: &str) -> u32 {
+    said.lines()
+        .filter(|l| l.starts_with("[frames]"))
+        .filter_map(|l| l.split(", ").nth(1)?.split(' ').next()?.parse::<u32>().ok())
+        .sum()
+}
+
+/// One start for measuring: `backend` as the toolkit's switch takes it (none: its own choice),
+/// `song` to play into nothing from the start. Waits for the first drawn frame, then until
+/// `until` after the start, and writes what the program cost to `drawing.log`.
+fn measure(what: &str, backend: Option<&str>, home: &Path, song: Option<&Path>, until: Duration) {
+    let shots = shots_dir();
+    let log_path = shots.join(format!(
+        "drawing-{}.log",
+        what.replace([' ', ',', '\''], "-")
+    ));
+    let log = std::fs::File::create(&log_path).unwrap();
+    let mut command = Command::new(EXE);
+    command
+        .env("LATENTJAM_HOME", home)
+        .env("LATENTJAM_WINDOW", format!("{}x{}", USUAL.0, USUAL.1))
+        .env("LATENTJAM_THEME", "dark")
+        .env("LATENTJAM_AUDIO_OUTPUT", "null")
+        .env("LATENTJAM_GRAPHICS", "1")
+        .env("LATENTJAM_FRAMES", "1")
+        .env_remove("ICED_BACKEND")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log);
+    if let Some(backend) = backend {
+        command.env("ICED_BACKEND", backend);
+    }
+    if let Some(song) = song {
+        command.arg(song);
+    }
+    let started = Instant::now();
+    let mut running = Running(command.spawn().expect("latentjam.exe starts"));
+    let said = || std::fs::read_to_string(&log_path).unwrap_or_default();
+
+    let window = loop {
+        if let Some(window) = window_of(running.0.id()) {
+            break window;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && started.elapsed() < WINDOW_WAIT,
+            "{what}: no window:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let window_ms = started.elapsed().as_millis();
+    // The first frame with something on it: looked for every 50 ms, so known to that much.
+    loop {
+        if picture_if_any(window).is_some_and(|(_, _, p)| colours(&p) >= DRAWN_COLOURS) {
+            break;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && started.elapsed() < WINDOW_WAIT,
+            "{what}: nothing drawn:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let frame_ms = started.elapsed().as_millis();
+    let at_frame = cost_of(&running.0);
+
+    std::thread::sleep(until.saturating_sub(started.elapsed()));
+    assert!(
+        running.0.try_wait().unwrap().is_none(),
+        "{what}: the program ended by itself:\n{}",
+        said()
+    );
+    let at_end = cost_of(&running.0);
+    let graphics = graphics_memory_of(running.0.id());
+    let text = said();
+    let card = text
+        .lines()
+        .find(|l| l.starts_with("[graphics] card:"))
+        .unwrap_or("[graphics] no card taken: the processor draws (tiny-skia)");
+    assert!(
+        text.contains("[audio] output: null"),
+        "{what}: a song would have been heard:\n{text}"
+    );
+    use std::io::Write;
+    let mut table = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(shots.join("drawing.log"))
+        .unwrap();
+    writeln!(
+        table,
+        "{what}\n  {card}\n  window after {window_ms} ms, first drawn frame after {frame_ms} ms\n  \
+         at the first frame: private {:.0} MB, in memory {:.0} MB, processor {:.2} s\n  \
+         after {} s: private {:.0} MB, in memory {:.0} MB, processor {:.2} s \
+         ({:.2} s since the first frame), list drawn {} times\n  \
+         graphics memory: {graphics}",
+        at_frame.private_mb,
+        at_frame.working_mb,
+        at_frame.cpu_s,
+        until.as_secs(),
+        at_end.private_mb,
+        at_end.working_mb,
+        at_end.cpu_s,
+        at_end.cpu_s - at_frame.cpu_s,
+        draws_in(&text),
+    )
+    .unwrap();
+
+    // SAFETY: a message with no pointers to a live window.
+    assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = running.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            asked.elapsed() < EXIT_WAIT,
+            "{what}: still running:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(status.success(), "{what}: ended with {status}:\n{}", said());
+}
+
+/// Nothing is judged here but that the program starts, draws, plays into nothing and closes in
+/// both ways of drawing; the numbers are for a person (`drawing.log`).
+#[test]
+fn what_drawing_costs_is_written_down() {
+    /// At rest the program has settled long before this; playing, this is where the other
+    /// systems were measured.
+    const AT_REST: Duration = Duration::from_secs(10);
+    const PLAYING: Duration = Duration::from_secs(30);
+    let _one = one_at_a_time();
+    see_real_dots();
+    let _ = std::fs::remove_file(shots_dir().join("drawing.log"));
+    let home = scratch("drawing");
+    let song = home.join("A minute of silence.wav");
+    std::fs::write(&song, silence(60)).unwrap();
+    for (name, backend) in [
+        ("the toolkit's choice", None),
+        ("tiny-skia", Some("tiny-skia")),
+    ] {
+        let at_rest = format!("{name}, at rest");
+        measure(&at_rest, backend, &home, None, AT_REST);
+        let playing = format!("{name}, playing");
+        measure(&playing, backend, &home, Some(&song), PLAYING);
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
