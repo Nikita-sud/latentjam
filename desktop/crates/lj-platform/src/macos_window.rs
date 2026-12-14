@@ -10,12 +10,15 @@
 //! stays alive. The toolkit itself never closes the window on the red button; it only reports
 //! the request, and the caller answers it with [`hide_window`].
 //!
-//! All four functions can be called from any thread. The work is done on the main thread, and
+//! A window nobody can see need not be drawn: [`on_window_visibility`] tells when that is so.
+//!
+//! All the functions can be called from any thread. The work is done on the main thread, and
 //! the handlers are called there.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::{Mutex, PoisonError};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -125,6 +128,113 @@ pub fn on_will_terminate(handler: impl Fn() + Send + 'static) {
         // Kept for the life of the program.
         std::mem::forget(observer);
     });
+}
+
+/// Calls `handler` with whether any part of the window can be seen on a screen, at once with the
+/// answer of the moment and then each time the answer changes. It is `false` while the window is
+/// taken away by [`hide_window`], the app is hidden (⌘H), the window is in the Dock, fully
+/// covered by other windows, on another Space, or the display is asleep or locked. A window
+/// nobody can see need not be drawn.
+///
+/// The handler is called on the main thread. An id that is not one of the app's windows gets no
+/// call at all. See [`hide_window`] for `raw_id`.
+pub fn on_window_visibility(raw_id: u64, handler: impl Fn(bool) + Send + 'static) {
+    on_main(move |mtm| {
+        let Some(window) = window_of(mtm, raw_id) else {
+            return;
+        };
+        let last: Cell<Option<bool>> = Cell::new(None);
+        let tell = {
+            let window = window.clone();
+            move || {
+                let visible = can_be_seen(mtm, &window);
+                remember(raw_id, visible);
+                if last.replace(Some(visible)) != Some(visible) {
+                    handler(visible);
+                }
+            }
+        };
+        tell();
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| tell());
+        let center = NSNotificationCenter::defaultCenter();
+        // The constants' values are their own names; spelled out so the crate needs no more of
+        // AppKit. The first three are about this window, the last two about the whole app.
+        let names: [(&str, bool); 5] = [
+            ("NSWindowDidChangeOcclusionStateNotification", true),
+            ("NSWindowDidMiniaturizeNotification", true),
+            ("NSWindowDidDeminiaturizeNotification", true),
+            ("NSApplicationDidHideNotification", false),
+            ("NSApplicationDidUnhideNotification", false),
+        ];
+        for (name, of_window) in names {
+            let name = NSString::from_str(name);
+            let object: Option<&AnyObject> = of_window.then_some(&*window);
+            // SAFETY: the documented signature; the block is called on the main thread, which
+            // posts these notifications, and is kept by the center with the observer.
+            let observer: Retained<NSObject> = unsafe {
+                msg_send![
+                    &*center,
+                    addObserverForName: &*name,
+                    object: object,
+                    queue: Option::<&AnyObject>::None,
+                    usingBlock: &*block,
+                ]
+            };
+            // Kept for the life of the program.
+            std::mem::forget(observer);
+        }
+    });
+}
+
+/// Whether any part of the window can be seen on a screen now; see [`on_window_visibility`].
+///
+/// On the main thread the window is asked. On another thread the answer is the last one
+/// [`on_window_visibility`] learned for this window, and `true` if it never learned one.
+pub fn window_is_visible(raw_id: u64) -> bool {
+    if let Some(mtm) = MainThreadMarker::new() {
+        if let Some(window) = window_of(mtm, raw_id) {
+            return can_be_seen(mtm, &window);
+        }
+    }
+    remembered(raw_id).unwrap_or(true)
+}
+
+/// `NSWindowOcclusionStateVisible`.
+const OCCLUSION_VISIBLE: usize = 1 << 1;
+
+fn can_be_seen(mtm: MainThreadMarker, window: &Retained<AnyObject>) -> bool {
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: plain NSWindow and NSApplication accessors with the types Apple documents, sent on
+    // the main thread.
+    let (on_screen, in_dock, occlusion, app_hidden): (bool, bool, usize, bool) = unsafe {
+        (
+            msg_send![&**window, isVisible],
+            msg_send![&**window, isMiniaturized],
+            msg_send![&**window, occlusionState],
+            msg_send![&app, isHidden],
+        )
+    };
+    seen(on_screen, in_dock, occlusion, app_hidden)
+}
+
+fn seen(on_screen: bool, in_dock: bool, occlusion: usize, app_hidden: bool) -> bool {
+    on_screen && !in_dock && !app_hidden && occlusion & OCCLUSION_VISIBLE != 0
+}
+
+/// The last answer per window, for [`window_is_visible`] off the main thread.
+static KNOWN: Mutex<Vec<(u64, bool)>> = Mutex::new(Vec::new());
+
+fn remember(raw_id: u64, visible: bool) {
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    match known.iter_mut().find(|k| k.0 == raw_id) {
+        Some(k) => k.1 = visible,
+        None => known.push((raw_id, visible)),
+    }
+}
+
+fn remembered(raw_id: u64) -> Option<bool> {
+    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    known.iter().find(|k| k.0 == raw_id).map(|k| k.1)
 }
 
 /// Runs what [`on_reopen`] was given. For the menu bar's Window > LatentJam.
@@ -302,6 +412,32 @@ mod tests {
         assert!(!is_window(0x6000_0123_4560, 0x6000_0123_4568));
         // No id (the toolkit had no window to name) matches no window.
         assert!(!is_window(0, 0));
+    }
+
+    #[test]
+    fn a_window_is_seen_only_when_nothing_takes_it_from_the_eye() {
+        assert!(seen(true, false, OCCLUSION_VISIBLE, false));
+        // Taken off the screen, in the Dock, the app hidden, fully covered.
+        assert!(!seen(false, false, OCCLUSION_VISIBLE, false));
+        assert!(!seen(true, true, OCCLUSION_VISIBLE, false));
+        assert!(!seen(true, false, OCCLUSION_VISIBLE, true));
+        assert!(!seen(true, false, 0, false));
+        // Other bits of the occlusion state do not make it seen.
+        assert!(!seen(true, false, 1 << 13, false));
+    }
+
+    #[test]
+    fn the_last_answer_is_kept_per_window() {
+        assert_eq!(remembered(0xABCD_0001), None);
+        remember(0xABCD_0001, false);
+        remember(0xABCD_0002, true);
+        remember(0xABCD_0001, true);
+        assert_eq!(remembered(0xABCD_0001), Some(true));
+        assert_eq!(remembered(0xABCD_0002), Some(true));
+        // Off the main thread, with nothing learned, a window counts as seen.
+        assert!(std::thread::spawn(|| window_is_visible(0xABCD_0003))
+            .join()
+            .unwrap());
     }
 
     #[test]

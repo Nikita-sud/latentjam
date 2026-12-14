@@ -83,9 +83,15 @@ pub fn system_media_controls() -> Option<Box<dyn lj_core::MediaControls>> {
 #[cfg(target_os = "macos")]
 pub use os::{install_app_menu, MenuCommand};
 
+/// For measuring a frame: see `LATENTJAM_FRAMES` in the window's code.
+#[cfg(target_os = "macos")]
+pub use os::after_this_event;
+
 /// The window that is closed while the app plays on, the way macOS apps do it.
 #[cfg(target_os = "macos")]
-pub use os::{hide_window, on_reopen, on_will_terminate, show_window};
+pub use os::{
+    hide_window, on_reopen, on_will_terminate, on_window_visibility, show_window, window_is_visible,
+};
 
 /// Overrides both data and cache folders with one folder (`<it>/data`, `<it>/cache`), for tests
 /// and portable installs.
