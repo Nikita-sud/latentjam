@@ -3,6 +3,10 @@
 
 // Wiring only: folders, audio and the window come from their crates.
 
+// On Windows a release build is a window program, so no console opens beside the window; a debug
+// build keeps the console for the messages below.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::sync::Arc;
 
 use lj_core::player::Player;
