@@ -56,8 +56,28 @@ fn random_below(n: usize) -> usize {
 
 impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.update_inner(message);
+        // A window on screen whose owner is in another program follows the position only now and
+        // then (`gate`), unless something in it moves with the music.
+        let calm = !self.focused && !self.big && self.panel != Some(Panel::Lyrics);
+        self.gate
+            .calm
+            .store(calm, std::sync::atomic::Ordering::Relaxed);
+        task
+    }
+
+    fn update_inner(&mut self, message: Message) -> Task<Message> {
         crate::frames::message(&message);
         match message {
+            Message::Focus(focused) => {
+                self.focused = focused;
+                if focused {
+                    // The seek line and the clock catch up at once.
+                    self.gate.reset();
+                    return Task::done(Message::Player(Box::new(self.deps.player.state())));
+                }
+                Task::none()
+            }
             Message::Nothing | Message::Frame => Task::none(),
             Message::Player(s) => {
                 let old = self.ps.track.as_ref().map(|t| t.id.clone());
@@ -367,9 +387,6 @@ impl App {
             Message::CloseRequested => {
                 #[cfg(target_os = "macos")]
                 if let Some(id) = self.window {
-                    self.x
-                        .window_shown
-                        .store(false, std::sync::atomic::Ordering::Relaxed);
                     return window::raw_id::<Message>(id).then(|raw| {
                         lj_platform::hide_window(raw);
                         Task::none()
