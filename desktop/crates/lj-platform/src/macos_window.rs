@@ -275,7 +275,7 @@ pub(super) fn keep_out_of_window_list() {
     std::mem::forget(observer);
 }
 
-fn on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
+pub(super) fn on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
         if let Some(mtm) = MainThreadMarker::new() {
             work(mtm);
@@ -285,7 +285,7 @@ fn on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
 
 /// The app's window with this raw id. The toolkit's id is the window object's address; it is
 /// only ever compared with the windows the app has, never used as a pointer.
-fn window_of(mtm: MainThreadMarker, raw_id: u64) -> Option<Retained<AnyObject>> {
+pub(super) fn window_of(mtm: MainThreadMarker, raw_id: u64) -> Option<Retained<AnyObject>> {
     let app = NSApplication::sharedApplication(mtm);
     // SAFETY: `windows` is an NSArray of the app's windows; `count` and `objectAtIndex:` are its
     // plain accessors, and every index is below the count.
