@@ -147,7 +147,7 @@ impl App {
             return Vec::new();
         };
         let one: Arc<[usize]> = Arc::from([song]);
-        let album = self.lib.songs.get(song).and_then(|s| s.album_key.clone());
+        let album = self.lib.album_key(song);
         let artist = self.lib.artist_of(song);
         vec![
             item(s::PLAY, Icon::PlayArrow, Some(Act::Play(list, pos)))
@@ -204,7 +204,7 @@ impl App {
             .queue
             .get(i)
             .and_then(|t| self.lib.by_id.get(&t.id.0).copied());
-        let album = song.and_then(|s| self.lib.songs[s].album_key.clone());
+        let album = song.and_then(|s| self.lib.album_key(s));
         let artist = song.and_then(|s| self.lib.artist_of(s));
         // "Play next" in the queue moves the row to just after the playing one.
         let next_slot = if current < 0 {
@@ -255,7 +255,7 @@ impl App {
     pub(super) fn player_menu(&self) -> Vec<Entry<Act>> {
         let song = self.playing_song();
         let one: Option<Arc<[usize]>> = song.map(|s| Arc::from([s]));
-        let album = song.and_then(|s| self.lib.songs[s].album_key.clone());
+        let album = song.and_then(|s| self.lib.album_key(s));
         let artist = song.and_then(|s| self.lib.artist_of(s));
         let has_track = self.ps.track.is_some();
         let mut sleep: Vec<Entry<Act>> = [15, 30, 45, 60]

@@ -25,7 +25,9 @@ use crate::theme::Type;
 pub const ELLIPSIS: char = '…';
 
 /// The longest start of `text` that, with "…" after it, measures at most `max` (as `measure`
-/// says). `text` itself when it fits; just "…" when nothing does.
+/// says). `text` itself when it fits; just "…" when nothing does. The start is the logical one:
+/// a right-to-left name keeps its first words, and the "…" lands at its left end, where a
+/// right-to-left line ends.
 pub fn ellipsize<'a>(
     text: &'a str,
     max: f32,
@@ -79,6 +81,14 @@ fn key(text: &str, ty: Type, width: f32) -> u64 {
     h.finish()
 }
 
+/// The line laid out at its own width, starting at the left edge of its box.
+///
+/// The alignment is the text's own (`Default`), not `Left`: a line whose first strong letter is
+/// right-to-left (Arabic, Hebrew) starts at the right end of the width it is laid out in, and
+/// with an explicit alignment iced 0.14 keeps that width, here infinite, so every glyph landed
+/// at x = ∞ (nothing drawn by wgpu, a panic in tiny-skia). With `Default` iced lays such a line
+/// out again at its measured width, which puts it in the same box a left-to-right line gets.
+/// Mixed lines are ordered by the bidirectional algorithm inside that box either way.
 fn shape(text: &str, ty: Type) -> Para {
     Para::with_text(text::Text {
         content: text,
@@ -86,7 +96,7 @@ fn shape(text: &str, ty: Type) -> Para {
         size: Pixels(ty.size),
         line_height: text::LineHeight::Absolute(Pixels(ty.line)),
         font: ty.font,
-        align_x: text::Alignment::Left,
+        align_x: text::Alignment::Default,
         align_y: alignment::Vertical::Top,
         shaping: text::Shaping::Advanced,
         wrapping: text::Wrapping::None,
@@ -275,6 +285,124 @@ mod tests {
     fn nothing_fits() {
         assert_eq!(ellipsize("Kino", 5.0, w), "…");
         assert_eq!(ellipsize("", 0.0, w), "");
+    }
+
+    /// Right-to-left and mixed lines drawn by the software renderer: nothing panics, every glyph
+    /// sits at a finite place, and the ink falls inside the line's box (and only there).
+    #[test]
+    fn right_to_left_lines_draw_inside_their_box() {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::renderer::Headless;
+        use iced::widget::container;
+        use iced::Padding;
+
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("font system")
+            .load_font(Cow::Borrowed(crate::ROBOTO));
+        let Some(mut renderer) =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                crate::theme::REGULAR,
+                Pixels(14.0),
+                Some("tiny-skia"),
+            ))
+        else {
+            panic!("no software renderer");
+        };
+        let ty = crate::theme::BODY;
+        let long = "بحر نور في الليل الطويل على شاطئ البحر الأبيض المتوسط";
+        // (text, the box's width, whether it must be cut)
+        let cases = [
+            ("بحر نور", 300.0, false),
+            ("שלום עולם", 300.0, false),
+            ("Live at بحر نور, 2019", 300.0, false),
+            ("بحر نور ٢٠١٩ 2019", 300.0, false),
+            ("Кино بحر נור 440 Hz", 300.0, false),
+            (long, 120.0, true),
+            (long, 9.0, true),
+        ];
+        let (left, top) = (20.0_f32, 10.0_f32);
+        for (content, width, cut) in cases {
+            // Shaped lines first: glyphs at finite places within [0, width].
+            let para = line(content, ty, width);
+            assert!(para.min_width().is_finite(), "{content}");
+            assert!(
+                para.min_width() <= width + 0.5 + 1.0,
+                "{content}: {}",
+                para.min_width()
+            );
+            let mut glyphs = 0;
+            for run in para.buffer().layout_runs() {
+                for g in run.glyphs {
+                    glyphs += 1;
+                    assert!(
+                        g.x.is_finite() && g.x >= -1.0 && g.x + g.w <= width + 2.0,
+                        "{content}: glyph at {} + {} in {width}",
+                        g.x,
+                        g.w
+                    );
+                }
+            }
+            assert!(glyphs > 0, "{content}");
+            if cut {
+                assert!(para.min_width() < line(content, ty, f32::INFINITY).min_width());
+            }
+
+            // Then drawn: ink inside the box, none outside it.
+            let window = Size::new(left + width + 40.0, top + ty.line + 10.0);
+            let mut root: Element<'_, ()> = container(clip(content, ty).color(Color::WHITE))
+                .width(Length::Fixed(left + width))
+                .padding(Padding {
+                    top,
+                    left,
+                    right: 0.0,
+                    bottom: 0.0,
+                })
+                .into();
+            let mut tree = Tree::new(&root);
+            let node =
+                root.as_widget_mut()
+                    .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, window));
+            let layout = Layout::new(&node);
+            iced::advanced::Renderer::reset(&mut renderer, Rectangle::with_size(window));
+            root.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &iced::Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                layout,
+                mouse::Cursor::Unavailable,
+                &Rectangle::with_size(window),
+            );
+            let (w, h) = (window.width as u32, window.height as u32);
+            let shot = renderer.screenshot(Size::new(w, h), 1.0, Color::BLACK);
+            let (mut inside, mut outside) = (0, 0);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    if shot[i..i + 3].iter().all(|&c| c < 24) {
+                        continue;
+                    }
+                    let (fx, fy) = (x as f32, y as f32);
+                    // A pixel of slack around the box for anti-aliasing.
+                    if fx >= left - 1.0
+                        && fx <= left + width + 1.0
+                        && fy >= top - 2.0
+                        && fy <= top + ty.line + 2.0
+                    {
+                        inside += 1;
+                    } else {
+                        outside += 1;
+                    }
+                }
+            }
+            // A box of 9 px holds only the "…".
+            let least = if width < 20.0 { 2 } else { 20 };
+            assert!(inside > least, "{content}: {inside} pixels of ink");
+            assert_eq!(outside, 0, "{content}: ink outside the box");
+        }
     }
 
     #[test]

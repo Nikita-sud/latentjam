@@ -166,6 +166,13 @@ struct CacheFile {
     entries: Vec<CacheEntry>,
 }
 
+/// [`CacheFile`] as written: the same JSON, from entries borrowed where they are.
+#[derive(Serialize)]
+struct CacheFileOut<'a> {
+    version: u32,
+    entries: Vec<&'a CacheEntry>,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct CacheEntry {
     key: String,
@@ -211,15 +218,19 @@ pub fn scan(
     let walk_ms = start.elapsed().as_millis() as u64;
 
     let cache_path = cache_dir.join(CACHE_FILE);
-    let cache = load_cache(&cache_path);
+    let mut cache = load_cache(&cache_path);
+    let cached = cache.len();
 
+    // Entries are moved out of the cache, not copied: at 100,000 files a copy of every tag
+    // was tens of megabytes held at the same time as the cache itself.
     let mut entries: Vec<Option<CacheEntry>> = Vec::with_capacity(found.len());
     let mut misses = Vec::new();
     for (i, f) in found.iter().enumerate() {
         let key = pathcodec::encode(&f.path);
-        match cache.get(&key) {
-            Some(e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
-                entries.push(Some(e.clone()))
+        match cache.remove(&key) {
+            Some(mut e) if e.size == f.size && e.mtime_ms == f.mtime_ms => {
+                e.key = key;
+                entries.push(Some(e));
             }
             _ => {
                 entries.push(None);
@@ -227,6 +238,8 @@ pub fn scan(
             }
         }
     }
+    // What is left are files gone or changed.
+    drop(cache);
     let from_cache = found.len() - misses.len();
     progress(ScanProgress {
         found: found.len(),
@@ -240,20 +253,13 @@ pub fn scan(
         entries[i] = Some(entry);
     }
 
-    let mut tracks = Vec::with_capacity(found.len());
-    let mut new_cache = Vec::with_capacity(found.len());
-    for (f, e) in found.into_iter().zip(entries) {
-        let Some(e) = e else { continue };
-        tracks.push(Track::from_tags(f.path, e.tags.clone(), f.size, f.mtime_ms));
-        new_cache.push(e);
-    }
-    tracks.sort_by(|a, b| a.path.cmp(&b.path));
-
-    // Rewrite the cache only when something changed: a pure cache start writes nothing.
-    if !misses.is_empty() || new_cache.len() != cache.len() {
-        let file = CacheFile {
+    // Rewrite the cache only when something changed: a pure cache start writes nothing. It is
+    // written from the entries in place, before their tags move into the tracks.
+    let kept = entries.iter().flatten().count();
+    if !misses.is_empty() || kept != cached {
+        let file = CacheFileOut {
             version: 1,
-            entries: new_cache,
+            entries: entries.iter().flatten().collect(),
         };
         match serde_json::to_vec(&file) {
             Ok(bytes) => {
@@ -264,6 +270,13 @@ pub fn scan(
             Err(e) => eprintln!("[library] cannot encode scan cache: {e}"),
         }
     }
+
+    let mut tracks = Vec::with_capacity(kept);
+    for (f, e) in found.into_iter().zip(entries) {
+        let Some(e) = e else { continue };
+        tracks.push(Track::from_tags(f.path, e.tags, f.size, f.mtime_ms));
+    }
+    tracks.sort_by(|a, b| a.path.cmp(&b.path));
 
     let stats = ScanStats {
         files: tracks.len(),
@@ -281,7 +294,12 @@ fn load_cache(path: &Path) -> HashMap<String, CacheEntry> {
         return HashMap::new();
     };
     match serde_json::from_slice::<CacheFile>(&bytes) {
-        Ok(f) if f.version == 1 => f.entries.into_iter().map(|e| (e.key.clone(), e)).collect(),
+        // The key moves into the map; the entry gets it back when it is used.
+        Ok(f) if f.version == 1 => f
+            .entries
+            .into_iter()
+            .map(|mut e| (std::mem::take(&mut e.key), e))
+            .collect(),
         Ok(_) => HashMap::new(),
         Err(e) => {
             eprintln!("[library] ignoring broken scan cache: {e}");

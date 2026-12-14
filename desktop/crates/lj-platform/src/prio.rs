@@ -112,8 +112,23 @@ pub fn give_back_freed_memory() {
     }
 }
 
+/// Returns the heap's free pages to the system: the program's heap is the process heap
+/// (Rust's allocator on Windows), whose large free blocks `HeapCompact` decommits.
+#[cfg(windows)]
+pub fn give_back_freed_memory() {
+    use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+    // SAFETY: the process heap's handle is valid for the process's life; flags 0.
+    unsafe {
+        HeapCompact(GetProcessHeap(), 0);
+    }
+}
+
 /// Returns the heap's free pages to the system (nothing on this OS).
-#[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+#[cfg(not(any(
+    target_os = "macos",
+    all(target_os = "linux", target_env = "gnu"),
+    windows
+)))]
 pub fn give_back_freed_memory() {}
 
 #[cfg(test)]

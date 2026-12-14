@@ -234,19 +234,20 @@ pub fn song_row<'a>(
     artist_line: bool,
 ) -> El<'a> {
     let s = &app.lib.songs[song];
+    let artist = app.lib.artist(song);
     let playing = app.playing_song() == Some(song);
     track_row(
         app,
         RowSpec {
             n,
             song: Some(song),
-            title: s.title.clone(),
-            artist: if s.artist.is_empty() {
+            title: app.lib.title(song).to_string(),
+            artist: if artist.is_empty() {
                 strings::UNKNOWN_ARTIST.to_string()
             } else {
-                s.artist.clone()
+                artist.to_string()
             },
-            album: s.album.clone(),
+            album: app.lib.album(song).map(str::to_string),
             duration_ms: s.duration_ms,
             album_w,
             artist_line,

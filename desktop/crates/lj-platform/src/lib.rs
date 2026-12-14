@@ -30,6 +30,9 @@ pub mod prio;
 /// Whether the computer runs on its battery and how full it is.
 pub mod power;
 
+/// How much memory the program may use (physical memory, or a container's limit).
+pub mod memory;
+
 /// The models and data packs that came with the program: inside the app bundle on macOS, beside
 /// the program on Windows, beside the program or under its install prefix on Linux
 /// (`<exe dir>/ml`, then `<exe dir>/../share/latentjam/ml`).

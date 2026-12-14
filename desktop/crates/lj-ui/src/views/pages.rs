@@ -738,6 +738,15 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
 }
 
 pub(super) fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> El<'a> {
+    hero_buttons_with(
+        app,
+        Message::Act(crate::app::Act::Shuffle(songs.clone())),
+        Message::Act(crate::app::Act::Play(songs, 0)),
+    )
+}
+
+/// Shuffle, Play and the SMART mark, with what Shuffle and Play send.
+pub(super) fn hero_buttons_with<'a>(app: &'a App, shuffle: Message, play: Message) -> El<'a> {
     let p = app.look.p;
     let smart = tip(
         container(icon(Icon::Mark, 24.0, alpha(p.smart, 0.38), true))
@@ -756,7 +765,7 @@ pub(super) fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> 
             p.on,
             Some(p.highest),
             true,
-            Some(Message::Act(crate::app::Act::Shuffle(songs.clone()))),
+            Some(shuffle),
             s::SHUFFLE,
             p
         ),
@@ -767,7 +776,7 @@ pub(super) fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> 
             p.on_primary,
             Some(p.primary),
             true,
-            Some(Message::Act(crate::app::Act::Play(songs, 0))),
+            Some(play),
             s::PLAY,
             p
         ),

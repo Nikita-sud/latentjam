@@ -8,24 +8,75 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lj_library::album_sorting;
-use lj_library::song_sorting::{self, bucket};
+use lj_library::song_sorting::{bucket, SongOrders};
 use lj_library::{AlbumSort, LibraryCatalog, SongSort, SongSortDirection};
 
 use crate::covers::FileKey;
 
-/// One scanned file, as the window needs it.
+/// One scanned file, as the window needs it beside [`Lib::core`] and [`Lib::tracks`] (its names
+/// are read from those: [`Lib::title`], [`Lib::artist`], [`Lib::album`]).
 #[derive(Clone, Debug)]
 pub struct Song {
     /// Its place in [`Lib::core`].
     pub core: usize,
-    pub title: String,
-    /// "A, B" for the list; [`Lib::core`] has the individuals.
-    pub artist: String,
-    pub album: Option<String>,
     pub duration_ms: i64,
     pub key: FileKey,
-    /// The album's key in the catalog.
-    pub album_key: Option<String>,
+    /// The album's place in the catalog's albums.
+    album: Option<u32>,
+}
+
+/// Song positions by id: the id's hash to its position, the id itself read from [`Lib::core`]
+/// (a map holding a copy of every id was a copy of every path).
+pub struct Ids {
+    core: Arc<[lj_core::Track]>,
+    state: std::collections::hash_map::RandomState,
+    by_hash: HashMap<u64, usize>,
+    /// Ids whose hash another id has already (all but never).
+    clashes: HashMap<String, usize>,
+}
+
+impl Ids {
+    fn new(core: Arc<[lj_core::Track]>) -> Ids {
+        use std::hash::BuildHasher;
+        let state = std::collections::hash_map::RandomState::new();
+        let mut by_hash = HashMap::with_capacity(core.len());
+        let mut clashes = HashMap::new();
+        for (i, t) in core.iter().enumerate() {
+            let h = state.hash_one(t.id.0.as_str());
+            match by_hash.entry(h) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(i);
+                }
+                std::collections::hash_map::Entry::Occupied(e) => {
+                    // The same id twice keeps its last place, as a map by id would.
+                    if core[*e.get()].id == t.id {
+                        *e.into_mut() = i;
+                    } else {
+                        clashes.insert(t.id.0.clone(), i);
+                    }
+                }
+            }
+        }
+        Ids {
+            core,
+            state,
+            by_hash,
+            clashes,
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&usize> {
+        use std::hash::BuildHasher;
+        let h = self.state.hash_one(id);
+        match self.by_hash.get(&h) {
+            Some(i) if self.core[*i].id.0 == id => Some(i),
+            _ => self.clashes.get(id),
+        }
+    }
+
+    pub fn contains_key(&self, id: &str) -> bool {
+        self.get(id).is_some()
+    }
 }
 
 /// The library, derived. Shared and immutable; a new scan builds a new one.
@@ -34,7 +85,7 @@ pub struct Lib {
     pub songs: Vec<Song>,
     pub catalog: LibraryCatalog,
     /// lj-library id → index in [`songs`](Self::songs) (and in `core`: they are the same order).
-    pub by_id: HashMap<String, usize>,
+    pub by_id: Ids,
     /// Album key → index in `catalog.albums`.
     pub album_index: HashMap<String, usize>,
     /// Artist name → index in `catalog.artists`.
@@ -43,19 +94,24 @@ pub struct Lib {
     pub tracks: Vec<lj_library::Track>,
     /// The folders, by name (the Folders page's default order).
     pub tree: Arc<lj_library::FolderTree>,
+    /// The Tracks page in every sort and direction, as positions in `core`: a page opened or a
+    /// sort changed on the window's thread only copies one of them.
+    pub orders: SongOrders,
 }
 
 impl Default for Lib {
     fn default() -> Lib {
+        let core: Arc<[lj_core::Track]> = Arc::from(Vec::new());
         Lib {
-            core: Arc::from(Vec::new()),
+            core: core.clone(),
             songs: Vec::new(),
             catalog: LibraryCatalog::default(),
-            by_id: HashMap::new(),
+            by_id: Ids::new(core),
             album_index: HashMap::new(),
             artist_index: HashMap::new(),
             tracks: Vec::new(),
             tree: Arc::new(lj_library::FolderTree::build(&[])),
+            orders: SongOrders::default(),
         }
     }
 }
@@ -104,7 +160,9 @@ fn descriptor(t: &lj_core::Track, album_folders: &HashSet<String>) -> lj_library
         album,
         genre: t.genre.clone(),
         duration_ms: Some(t.duration_ms as i64),
-        audio_uri: Some(t.path.to_string_lossy().into_owned()),
+        // Not kept: nothing reads a catalog track's file from it (playback is given `core`'s
+        // tracks), and it was one more copy of every path.
+        audio_uri: None,
         // The window reads covers from the files themselves; the catalog only uses this to tell
         // same-named albums apart, which the album artist does as well.
         artwork_uri: None,
@@ -138,18 +196,17 @@ impl Lib {
             .collect();
         let catalog = LibraryCatalog::build(&tracks, None);
         let tree = Arc::new(lj_library::FolderTree::build(&tracks));
-        let by_id: HashMap<String, usize> = core
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t.id.0.clone(), i))
-            .collect();
-        let mut album_of: HashMap<usize, String> = HashMap::new();
+        // The catalog's songs are `tracks` in the same order, so positions in `tracks` are
+        // positions in `core`.
+        let orders = SongOrders::new(&tracks);
+        let by_id = Ids::new(core.clone());
+        let mut album_of: Vec<Option<u32>> = vec![None; core.len()];
         let mut album_index = HashMap::new();
         for (ai, a) in catalog.albums.iter().enumerate() {
             album_index.insert(a.key.clone(), ai);
             for t in &a.tracks {
                 if let Some(&i) = by_id.get(&t.id.0) {
-                    album_of.insert(i, a.key.clone());
+                    album_of[i] = Some(ai as u32);
                 }
             }
         }
@@ -164,12 +221,9 @@ impl Lib {
             .enumerate()
             .map(|(i, t)| Song {
                 core: i,
-                title: t.title.clone(),
-                artist: t.artist_line(),
-                album: tracks[i].album.clone(),
                 duration_ms: t.duration_ms as i64,
                 key: FileKey::of(&t.path, t.file_size, t.mtime_ms),
-                album_key: album_of.remove(&i),
+                album: album_of[i],
             })
             .collect();
         Lib {
@@ -181,7 +235,33 @@ impl Lib {
             artist_index,
             tracks,
             tree,
+            orders,
         }
+    }
+
+    /// Song `i`'s title.
+    pub fn title(&self, i: usize) -> &str {
+        self.core.get(i).map_or("", |t| t.title.as_str())
+    }
+
+    /// Song `i`'s artists as the list shows them ("A, B"), empty when none is known.
+    pub fn artist(&self, i: usize) -> &str {
+        self.tracks
+            .get(i)
+            .and_then(|t| t.artist.as_deref())
+            .unwrap_or("")
+    }
+
+    /// Song `i`'s album as the catalog files it (a folder shown as an album names the songs
+    /// whose tags name none).
+    pub fn album(&self, i: usize) -> Option<&str> {
+        self.tracks.get(i).and_then(|t| t.album.as_deref())
+    }
+
+    /// The catalog key of song `i`'s album.
+    pub fn album_key(&self, i: usize) -> Option<String> {
+        let a = self.songs.get(i)?.album?;
+        self.catalog.albums.get(a as usize).map(|a| a.key.clone())
     }
 
     pub fn index_of(&self, t: &lj_library::Track) -> Option<usize> {
@@ -265,18 +345,16 @@ impl<T> Sections<T> {
     }
 }
 
-/// The Tracks page in its sort order: song indices under letter headers.
+/// The Tracks page in its sort order: song indices under letter headers, copied from the order
+/// the library build worked out ([`Lib::orders`]).
 pub fn track_sections(lib: &Lib, by: SongSort, dir: SongSortDirection) -> Sections<usize> {
-    let tracks: Vec<lj_library::Track> = all_tracks(lib);
-    let groups = song_sorting::sections(&tracks, by, dir)
-        .into_iter()
-        .map(|s| (s.bucket, lib.indices(&s.tracks)))
+    let groups = lib
+        .orders
+        .sections(by, dir)
+        .iter()
+        .map(|(bucket, list)| (bucket.clone(), list.iter().map(|&i| i as usize).collect()))
         .collect();
     Sections::from_groups(groups)
-}
-
-fn all_tracks(lib: &Lib) -> Vec<lj_library::Track> {
-    lib.catalog.songs.clone()
 }
 
 /// The Albums page: album indices under letter headers.
@@ -318,23 +396,16 @@ pub fn search(lib: &Lib, query: &str) -> Vec<usize> {
     if q.is_empty() {
         return Vec::new();
     }
-    let mut hits: Vec<(u8, usize)> = lib
-        .songs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| {
-            let title = s.title.to_lowercase();
+    let mut hits: Vec<(u8, usize)> = (0..lib.songs.len())
+        .filter_map(|i| {
+            let title = lib.title(i).to_lowercase();
             let rank = if title.starts_with(&q) {
                 0
             } else if title.contains(&q) {
                 1
-            } else if s.artist.to_lowercase().contains(&q) {
+            } else if lib.artist(i).to_lowercase().contains(&q) {
                 2
-            } else if s
-                .album
-                .as_deref()
-                .is_some_and(|a| a.to_lowercase().contains(&q))
-            {
+            } else if lib.album(i).is_some_and(|a| a.to_lowercase().contains(&q)) {
                 3
             } else {
                 return None;
@@ -387,11 +458,11 @@ mod tests {
         b.path = PathBuf::from("/m/Loose Tapes/two.mp3");
         let core: Arc<[lj_core::Track]> = Arc::from(vec![a.clone(), b]);
         let plain = Lib::build(core.clone());
-        assert_eq!(plain.songs[0].album, None);
+        assert_eq!(plain.album(0), None);
         let key = folder_key(&a).unwrap();
         let marked = Lib::build_with(core, &HashSet::from([key]));
-        assert_eq!(marked.songs[0].album.as_deref(), Some("Loose Tapes"));
-        assert_eq!(marked.songs[1].album.as_deref(), Some("Tagged"));
+        assert_eq!(marked.album(0), Some("Loose Tapes"));
+        assert_eq!(marked.album(1), Some("Tagged"));
         assert!(marked.tree.node(&folder_key(&a).unwrap()).is_some());
     }
 
@@ -407,7 +478,8 @@ mod tests {
     fn catalog_and_indices() {
         let l = lib();
         assert_eq!(l.catalog.albums.len(), 3);
-        assert_eq!(l.songs[1].album_key, l.songs[2].album_key);
+        assert_eq!(l.album_key(1), l.album_key(2));
+        assert!(l.album_key(1).is_some());
         assert!(l.artist_of(0).is_some());
     }
 
@@ -428,11 +500,95 @@ mod tests {
         assert_eq!(d.items.len(), 4);
     }
 
+    /// The Tracks page as it was laid out before the orders were worked out in the library
+    /// build: lj-library's `sections` over the catalog's songs, mapped back by id.
+    fn track_sections_sorted_now(
+        lib: &Lib,
+        by: SongSort,
+        dir: SongSortDirection,
+    ) -> Sections<usize> {
+        let groups = lj_library::song_sorting::sections(&lib.catalog.songs, by, dir)
+            .into_iter()
+            .map(|s| (s.bucket, lib.indices(&s.tracks)))
+            .collect();
+        Sections::from_groups(groups)
+    }
+
+    #[test]
+    fn precomputed_track_orders_equal_sorting_on_the_spot() {
+        // Names with ties, missing parts, articles, marked letters, digits, several scripts.
+        let names = [
+            "",
+            "The Beatles",
+            "beatles",
+            "Élan",
+            "elan",
+            "Elan",
+            "10 Years",
+            "9 Lives",
+            "Кино",
+            "кино",
+            "東京",
+            "بحر نور",
+            "שלום",
+            "a",
+            "A",
+            "  ",
+            "-Zed",
+            "Zebra",
+            "ß",
+            "ss",
+        ];
+        let mut core = Vec::new();
+        let mut x: u64 = 7;
+        let mut next = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        for i in 0..400 {
+            let mut t = track(&format!("t{i}"), "", "", 1);
+            t.title = names[next(names.len())].to_string();
+            t.artists = match next(4) {
+                0 => Vec::new(),
+                1 => vec![names[next(names.len())].to_string()],
+                _ => vec![
+                    names[next(names.len())].to_string(),
+                    names[next(names.len())].to_string(),
+                ],
+            };
+            t.mtime_ms = next(9) as i64 - 2;
+            t.path = PathBuf::from(format!("/m/{}/{i}.mp3", next(5)));
+            t.id = lj_core::TrackId(t.path.to_string_lossy().into_owned());
+            core.push(t);
+        }
+        let lib = Lib::build(Arc::from(core));
+        for by in SongSort::ALL {
+            for dir in SongSortDirection::ALL {
+                let want = track_sections_sorted_now(&lib, by, dir);
+                let got = track_sections(&lib, by, dir);
+                assert_eq!(want.letters, got.letters, "{by:?} {dir:?}");
+                assert_eq!(want.rows, got.rows, "{by:?} {dir:?}");
+                let rows = |s: &Sections<usize>| -> Vec<usize> {
+                    s.items
+                        .iter()
+                        .filter_map(|it| match it {
+                            Item::Row(_, i) => Some(*i),
+                            _ => None,
+                        })
+                        .collect()
+                };
+                assert_eq!(rows(&want), rows(&got), "{by:?} {dir:?}");
+            }
+        }
+    }
+
     #[test]
     fn search_ranks_title_starts_first() {
         let l = lib();
         let hits = search(&l, "a");
-        assert_eq!(l.songs[hits[0]].title, "Apple");
+        assert_eq!(l.title(hits[0]), "Apple");
         assert_eq!(search(&l, "кино").len(), 1);
         assert!(search(&l, "  ").is_empty());
     }

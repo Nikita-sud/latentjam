@@ -575,6 +575,7 @@ impl Library {
                 plan.to_embed.push(t.clone());
             }
         }
+        self.audio.reserve(plan.to_embed.len());
         plan
     }
 

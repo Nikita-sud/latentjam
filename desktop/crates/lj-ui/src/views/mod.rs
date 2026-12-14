@@ -36,6 +36,13 @@ pub type El<'a> = Element<'a, Message>;
 impl App {
     pub fn view(&self) -> El<'_> {
         crate::frames::viewed();
+        let began = crate::frames::step();
+        let el = self.view_inner();
+        crate::frames::step_done(began, || "view".to_string());
+        el
+    }
+
+    fn view_inner(&self) -> El<'_> {
         let f = self.frame();
         let p = self.look.p;
         let body: El<'_> = if self.big {

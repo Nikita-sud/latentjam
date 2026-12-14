@@ -26,12 +26,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
 
 # Windows only: where the system keeps a user's application data, the time zone, the priority of
-# background work and the power supply. Microsoft's
+# background work, the power supply and the memory. Microsoft's
 # own bindings (MIT / Apache-2.0), already in the build through the window and sound libraries.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Power",
-    "Win32_System_Threading", "Win32_System_Time",
+    "Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Memory",
+    "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 # The media panel is part of the Windows Runtime, which only the larger binding has.

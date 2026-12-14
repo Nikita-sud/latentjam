@@ -11,6 +11,7 @@ pub mod keys;
 pub mod library;
 mod menus;
 pub mod pace;
+pub mod release;
 pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
@@ -26,7 +27,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::StreamExt as _;
 use iced::widget::scrollable;
 use iced::{keyboard, window, Point, Rectangle, Size, Subscription, Task};
-use lj_core::library::{Library, ScanEvent, ScanProgress, ScanResult};
+use lj_core::library::{Library, ScanEvent, ScanProgress, ScanStats};
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
 use lj_player::{Command, PlayerState, SleepRequest, TrackDescriptor};
 
@@ -168,7 +169,8 @@ pub enum MenuKind {
 pub enum Message {
     Player(Box<PlayerState>),
     ScanProgress(u64, ScanProgress),
-    ScanFinished(u64, Arc<ScanResult>),
+    /// A scan's files (already shared: the window's thread copies nothing) and its counts.
+    ScanFinished(u64, Arc<[lj_core::Track]>, Arc<ScanStats>),
     LibraryReady(u64, Arc<Lib>),
     AddFolder,
     FolderPicked(Option<PathBuf>),
@@ -650,7 +652,13 @@ impl App {
             .start_scan(self.deps.tag_reader.clone(), move |ev| {
                 let msg = match ev {
                     ScanEvent::Progress(p) => Message::ScanProgress(generation, p),
-                    ScanEvent::Finished(r) => Message::ScanFinished(generation, Arc::new(r)),
+                    // Made shared here, on the scan's thread.
+                    ScanEvent::Finished(r) => {
+                        let tracks: Arc<[lj_core::Track]> = Arc::from(r.tracks);
+                        // The scan's cache file and tag buffers are freed by now.
+                        crate::prio::give_back_freed_memory();
+                        Message::ScanFinished(generation, tracks, Arc::new(r.stats))
+                    }
                 };
                 let _ = tx.unbounded_send(msg);
             });
