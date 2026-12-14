@@ -25,7 +25,7 @@ mod window;
 pub use media::SystemMediaControls;
 pub use menu::{install_app_menu, MenuCommand};
 pub use open::on_files_opened;
-pub use patch::{clear_window_patch, set_window_patch, WindowPatch};
+pub use patch::{clear_window_patch, set_window_patch, set_window_patch_if, WindowPatch};
 pub use window::{
     hide_window, on_reopen, on_will_terminate, on_window_visibility, show_window, window_is_visible,
 };

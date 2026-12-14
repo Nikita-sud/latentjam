@@ -1654,6 +1654,7 @@ version = "0.1.0"
 name = "lj-ui"
 version = "0.1.0"
 dependencies = [
+ "cosmic-text",
  "iced",
  "image",
  "lj-app-analysis",

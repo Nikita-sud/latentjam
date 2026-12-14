@@ -20,11 +20,14 @@ use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
 use iced::{Element, Length};
 
 use crate::app::{App, Message};
+use crate::patch;
 use crate::theme::styles;
 use crate::ui::components::menu_box;
 use crate::ui::layout::Mode;
+use crate::ui::widgets::hole::punched;
 use crate::ui::widgets::row::tracker;
 
+pub(crate) use bar::{SEEK_HANDLE, SEEK_RAIL};
 pub(crate) use folders::folder_top;
 pub(crate) use pages::album_grid;
 
@@ -71,7 +74,15 @@ impl App {
                 text_color: Some(p.on),
                 ..Default::default()
             });
-        let mut layers: Vec<El<'_>> = vec![base.into()];
+        // With the seek line a picture (macOS), the root tells it where frames end; under the
+        // window's drawing the window is cleared to nothing, and the root paints the background
+        // itself, everywhere but the picture's hole.
+        let base: El<'_> = match self.patch.mode() {
+            patch::Mode::Off => base.into(),
+            patch::Mode::Under => punched(self.patch.clone(), Some(p.bg), true, base).into(),
+            patch::Mode::Over => punched(self.patch.clone(), None, true, base).into(),
+        };
+        let mut layers: Vec<El<'_>> = vec![base];
         if let Some(snack) = dialogs::snackbar(self, &f) {
             layers.push(snack);
         }

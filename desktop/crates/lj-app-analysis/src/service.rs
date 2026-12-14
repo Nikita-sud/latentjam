@@ -102,6 +102,24 @@ impl Status {
     }
 }
 
+/// The power supply as the log names it: `mains`, `battery 57 %`.
+pub fn power_words(p: Option<Power>) -> String {
+    match p {
+        None => "unknown".to_string(),
+        Some(Power {
+            on_battery: false, ..
+        }) => "mains".to_string(),
+        Some(Power {
+            on_battery: true,
+            percent: Some(pct),
+        }) => format!("battery {pct} %"),
+        Some(Power {
+            on_battery: true,
+            percent: None,
+        }) => "battery".to_string(),
+    }
+}
+
 /// How the scheduler is set up.
 pub struct Config {
     /// The app's data folder (analysis files and [`STATE_FILE`]).
@@ -859,8 +877,11 @@ impl Scheduler {
         }
         if now >= self.next_power {
             self.next_power = now + self.cfg.power_every;
-            self.power = (self.cfg.power)();
-            let p = self.power;
+            let p = (self.cfg.power)();
+            if p != self.power {
+                eprintln!("[analysis] power: {}", power_words(p));
+            }
+            self.power = p;
             self.battery_wait = match p {
                 Some(Power {
                     on_battery: true,

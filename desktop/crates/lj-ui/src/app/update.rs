@@ -56,14 +56,29 @@ fn random_below(n: usize) -> usize {
 
 impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Steady reports may have moved only the seek line's picture (`patch`): the window
+        // catches up with the player's newest position before and after it works.
+        self.catch_up();
         let task = self.update_inner(message);
+        self.catch_up();
         // A window on screen whose owner is in another program follows the position only now and
         // then (`gate`), unless something in it moves with the music.
         let calm = !self.focused && !self.big && self.panel != Some(Panel::Lyrics);
         self.gate
             .calm
             .store(calm, std::sync::atomic::Ordering::Relaxed);
+        self.analysis_watched.store(
+            self.analysis_on_screen(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         task
+    }
+
+    /// The player's newest position, when the seek line is a picture that steady reports move.
+    fn catch_up(&mut self) {
+        if let Some(ms) = self.patch.latest() {
+            self.ps.position_ms = ms;
+        }
     }
 
     fn update_inner(&mut self, message: Message) -> Task<Message> {
@@ -246,6 +261,7 @@ impl App {
                     self.send(Command::SeekTo(ms as i64));
                     // Shown at once; the player's own word follows.
                     self.ps.position_ms = ms as i64;
+                    self.patch.note_position(ms as i64);
                 }
                 Task::none()
             }
@@ -816,6 +832,7 @@ impl App {
         let to = (self.ps.position_ms + secs * 1000).clamp(0, dur.max(0));
         self.send(Command::SeekTo(to));
         self.ps.position_ms = to;
+        self.patch.note_position(to);
     }
 
     fn set_volume(&mut self, v: f32) {

@@ -10,12 +10,18 @@
 //! stop. So a hidden window gets nothing, a calm one gets a report every three seconds, and a
 //! change that matters (another track, pause, the queue, the volume, a seek) always goes through
 //! at once.
+//!
+//! On macOS the seek line and the clock are a picture of their own (`crate::patch`): then a
+//! steady report (only the position moved, and by as much as the time) needs no frame at all,
+//! in or out of use, and goes to the picture alone.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use lj_player::PlayerState;
+
+use crate::patch::Route;
 
 /// The gap between two reports to a calm window. Longer than the driver's own patience (frames
 /// 1.6 s apart still kept the block in most samples of the macOS measurement of 2026-12-14).
@@ -77,8 +83,41 @@ pub fn passes(
         return true;
     }
     let since = now_ms - last.at_ms;
+    jumped(last, position_ms, now_ms) || since >= CALM_PERIOD_MS
+}
+
+/// The position is not where steady playing since `last` would have put it: a seek.
+fn jumped(last: &Sent, position_ms: i64, now_ms: i64) -> bool {
+    let since = now_ms - last.at_ms;
     let expected = last.position_ms + if last.playing { since } else { 0 };
-    (position_ms - expected).abs() > SEEK_SLACK_MS || since >= CALM_PERIOD_MS
+    (position_ms - expected).abs() > SEEK_SLACK_MS
+}
+
+/// Where a report goes. `picture`: the seek line and the clock are a picture on screen that
+/// steady reports can move alone (and nothing else in the window follows the position).
+pub fn route(
+    shown: bool,
+    calm: bool,
+    picture: bool,
+    last: Option<&Sent>,
+    rest: &Rest,
+    position_ms: i64,
+    now_ms: i64,
+) -> Route {
+    if !shown {
+        return Route::Drop;
+    }
+    if picture {
+        return match last {
+            Some(last) if *rest == last.rest && !jumped(last, position_ms, now_ms) => Route::Patch,
+            _ => Route::Update,
+        };
+    }
+    if passes(shown, calm, last, rest, position_ms, now_ms) {
+        Route::Update
+    } else {
+        Route::Drop
+    }
 }
 
 /// The gate as the player's listener holds it.
@@ -101,19 +140,27 @@ impl Gate {
     }
 
     /// True when this report is to be drawn; it is then remembered as the last one shown.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn take(&self, s: &PlayerState) -> bool {
+        self.route(s, false) == Route::Update
+    }
+
+    /// Where this report goes (see [`route`]); a report that goes anywhere is remembered as the
+    /// last one shown.
+    pub fn route(&self, s: &PlayerState, picture: bool) -> Route {
         let now_ms = i64::try_from(self.start.elapsed().as_millis()).unwrap_or(i64::MAX);
         let rest = Rest::of(s);
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let pass = passes(
+        let to = route(
             self.shown.load(Ordering::Relaxed),
             self.calm.load(Ordering::Relaxed),
+            picture,
             last.as_ref(),
             &rest,
             s.position_ms,
             now_ms,
         );
-        if pass {
+        if to != Route::Drop {
             *last = Some(Sent {
                 rest,
                 position_ms: s.position_ms,
@@ -121,7 +168,7 @@ impl Gate {
                 at_ms: now_ms,
             });
         }
-        pass
+        to
     }
 
     /// Forgets the last report, so the next one is drawn whatever it holds (the window came back).
@@ -194,6 +241,90 @@ mod tests {
         let last = sent(10_000, false, 1_000);
         assert!(!passes(true, true, Some(&last), &rest(1), 10_000, 2_000));
         assert!(passes(true, true, Some(&last), &rest(1), 10_000, 4_000));
+    }
+
+    #[test]
+    fn with_the_picture_steady_reports_skip_the_window_in_use_or_not() {
+        let last = sent(10_000, true, 1_000);
+        for calm in [false, true] {
+            assert_eq!(
+                route(true, calm, true, Some(&last), &rest(1), 10_500, 1_500),
+                Route::Patch
+            );
+        }
+        // Paused, the position stays where it was: steady too.
+        let paused = sent(10_000, false, 1_000);
+        assert_eq!(
+            route(true, false, true, Some(&paused), &rest(1), 10_000, 9_000),
+            Route::Patch
+        );
+    }
+
+    #[test]
+    fn with_the_picture_a_change_a_seek_or_a_first_report_still_reach_the_window() {
+        let last = sent(10_000, true, 1_000);
+        assert_eq!(
+            route(true, false, true, None, &rest(1), 0, 0),
+            Route::Update
+        );
+        assert_eq!(
+            route(true, true, true, Some(&last), &rest(2), 10_500, 1_500),
+            Route::Update
+        );
+        assert_eq!(
+            route(true, true, true, Some(&last), &rest(1), 60_000, 1_500),
+            Route::Update
+        );
+        assert_eq!(
+            route(true, false, true, Some(&last), &rest(1), 2_000, 1_500),
+            Route::Update
+        );
+    }
+
+    #[test]
+    fn a_window_nobody_sees_gets_no_picture_either() {
+        let last = sent(10_000, true, 1_000);
+        assert_eq!(
+            route(false, false, true, Some(&last), &rest(1), 10_500, 1_500),
+            Route::Drop
+        );
+    }
+
+    #[test]
+    fn without_the_picture_the_route_is_the_old_gate() {
+        let last = sent(10_000, true, 1_000);
+        assert_eq!(
+            route(true, true, false, Some(&last), &rest(1), 10_500, 1_500),
+            Route::Drop
+        );
+        assert_eq!(
+            route(true, false, false, Some(&last), &rest(1), 10_500, 1_500),
+            Route::Update
+        );
+        assert_eq!(
+            route(true, true, false, Some(&last), &rest(1), 13_000, 4_000),
+            Route::Update
+        );
+    }
+
+    #[test]
+    fn steady_reports_move_the_mark_seeks_are_measured_from() {
+        let gate = Gate::new(Arc::new(AtomicBool::new(true)));
+        let mut s = PlayerState {
+            playing: true,
+            ..PlayerState::default()
+        };
+        assert_eq!(gate.route(&s, true), Route::Update);
+        // Reports a few milliseconds apart in a test: a position that moves far is a seek,
+        // one that stays is steady, and the next is measured from the last steady one.
+        s.position_ms = 1_000;
+        assert_eq!(gate.route(&s, true), Route::Patch);
+        s.position_ms = 3_000;
+        assert_eq!(gate.route(&s, true), Route::Update);
+        s.position_ms = 3_100;
+        assert_eq!(gate.route(&s, true), Route::Patch);
+        gate.shown.store(false, Ordering::Relaxed);
+        assert_eq!(gate.route(&s, true), Route::Drop);
     }
 
     #[test]
