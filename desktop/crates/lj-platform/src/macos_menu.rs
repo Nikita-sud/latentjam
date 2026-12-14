@@ -8,10 +8,15 @@
 //! the toolkit's arrives later; it can be called at any time and from any thread. The menu is built on the main thread, and the handler
 //! is called there too.
 //!
-//! Space is deliberately not a menu shortcut: a menu shortcut wins over the window, so it would
-//! also fire while the user types a space into a search field drawn by the toolkit. The window
-//! is the place for Space. The same will hold for ⌘← and ⌘→ (Previous, Next) once the window has
-//! a text field: they are also "start of line" and "end of line" there.
+//! A menu shortcut wins over the window, so it also fires while the user types into a text field
+//! the toolkit draws. Shortcuts that mean something in a text field are therefore left to the
+//! window and their items carry no shortcut here: Space, the single letters (M, S, R, Q, L, N, F),
+//! ⌘← and ⌘→ (start and end of the line), ⌘↑ and ⌘↓. For the same reason there is no Edit menu:
+//! its ⌘C, ⌘V, ⌘X and ⌘A would be taken from the toolkit's text field and sent to a responder
+//! chain that has nobody to answer them.
+//!
+//! The shortcuts that are here (⌘O, ⌘R, ⌘F, ⌘, and so on) are matched by the system on the key's
+//! position, so they also work while a non-Latin keyboard layout is active.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -25,34 +30,110 @@ use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
 const APP_NAME: &str = "LatentJam";
 
+/// The pages of the sidebar, in its order; ⌘1 … ⌘9 open them.
+const PAGES: [&str; 9] = [
+    "For You",
+    "Map",
+    "Playlists",
+    "Tracks",
+    "Albums",
+    "Artists",
+    "Genres",
+    "Folders",
+    "Statistics",
+];
+
 /// What the user chose in the menu bar (or with its shortcut) that the app itself must do. The
 /// rest (quit, hide, minimise, full screen, close) is done by the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
+    /// LatentJam > Settings…, ⌘,.
+    Settings,
     /// File > Add Music Folder…, ⌘O.
     AddFolder,
+    /// File > Refresh Library, ⌘R.
+    Refresh,
+    /// View > Search, ⌘F.
+    Search,
+    /// View > Queue.
+    Queue,
+    /// View > Lyrics.
+    Lyrics,
+    /// View > Player (the big player, opened or closed).
+    BigPlayer,
+    /// View > one of the sidebar's pages, 0-based in the sidebar's order, ⌘1 … ⌘9.
+    Page(u8),
+    /// View > Back, ⌘[.
+    Back,
     /// Controls > Play/Pause.
     TogglePlay,
-    /// Controls > Next, ⌘→.
+    /// Controls > Next.
     Next,
-    /// Controls > Previous, ⌘←.
+    /// Controls > Previous.
     Previous,
+    /// Controls > Volume Up.
+    VolumeUp,
+    /// Controls > Volume Down.
+    VolumeDown,
+    /// Controls > Mute.
+    Mute,
+    /// Controls > Shuffle.
+    Shuffle,
+    /// Controls > Repeat.
+    Repeat,
+    /// Track > Favorite (the playing track).
+    Favorite,
+    /// Track > Information, ⌘I (the selected tracks).
+    Information,
+    /// Track > Edit Tags…, ⌘E (the selected tracks).
+    EditTags,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 4] = [
+    /// The commands that are not pages, in the order of their tags.
+    const PLAIN: [MenuCommand; 19] = [
+        MenuCommand::Settings,
         MenuCommand::AddFolder,
+        MenuCommand::Refresh,
+        MenuCommand::Search,
+        MenuCommand::Queue,
+        MenuCommand::Lyrics,
+        MenuCommand::BigPlayer,
+        MenuCommand::Back,
         MenuCommand::TogglePlay,
         MenuCommand::Next,
         MenuCommand::Previous,
+        MenuCommand::VolumeUp,
+        MenuCommand::VolumeDown,
+        MenuCommand::Mute,
+        MenuCommand::Shuffle,
+        MenuCommand::Repeat,
+        MenuCommand::Favorite,
+        MenuCommand::Information,
+        MenuCommand::EditTags,
     ];
+    /// Pages are tagged from here up; plain commands from 1.
+    const PAGE_TAGS: isize = 100;
 
+    /// The number a menu item carries for this command. Never 0: that is the tag of an item that
+    /// was not given one.
     fn tag(self) -> isize {
-        self as isize + 1
+        match self {
+            MenuCommand::Page(n) => Self::PAGE_TAGS + n as isize,
+            plain => Self::PLAIN
+                .iter()
+                .position(|c| *c == plain)
+                .map_or(0, |i| i as isize + 1),
+        }
     }
 
     fn from_tag(tag: isize) -> Option<Self> {
-        Self::ALL.into_iter().find(|c| c.tag() == tag)
+        let page = tag - Self::PAGE_TAGS;
+        if (0..PAGES.len() as isize).contains(&page) {
+            return Some(MenuCommand::Page(page as u8));
+        }
+        let index = usize::try_from(tag - 1).ok()?;
+        Self::PLAIN.get(index).copied()
     }
 }
 
@@ -192,6 +273,8 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
         cmd,
     );
     separator(mtm, &app_menu);
+    own(&app_menu, "Settings…", MenuCommand::Settings, ",");
+    separator(mtm, &app_menu);
     let services = submenu(mtm, &app_menu, "Services");
     separator(mtm, &app_menu);
     add(
@@ -230,6 +313,7 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
 
     let file = submenu(mtm, &bar, "File");
     own(&file, "Add Music Folder…", MenuCommand::AddFolder, "o");
+    own(&file, "Refresh Library", MenuCommand::Refresh, "r");
     separator(mtm, &file);
     add(
         mtm,
@@ -240,11 +324,43 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
         cmd,
     );
 
+    // The system adds "Enter Full Screen" to the menu called View.
+    let view = submenu(mtm, &bar, "View");
+    own(&view, "Search", MenuCommand::Search, "f");
+    separator(mtm, &view);
+    own(&view, "Queue", MenuCommand::Queue, "");
+    own(&view, "Lyrics", MenuCommand::Lyrics, "");
+    own(&view, "Player", MenuCommand::BigPlayer, "");
+    separator(mtm, &view);
+    for (n, page) in PAGES.iter().enumerate() {
+        own(
+            &view,
+            page,
+            MenuCommand::Page(n as u8),
+            &(n + 1).to_string(),
+        );
+    }
+    separator(mtm, &view);
+    own(&view, "Back", MenuCommand::Back, "[");
+
+    // No shortcuts on these: see the module text.
     let controls = submenu(mtm, &bar, "Controls");
     own(&controls, "Play/Pause", MenuCommand::TogglePlay, "");
-    // The arrow keys as AppKit names them (NSRightArrowFunctionKey, NSLeftArrowFunctionKey).
-    own(&controls, "Next", MenuCommand::Next, "\u{F703}");
-    own(&controls, "Previous", MenuCommand::Previous, "\u{F702}");
+    own(&controls, "Next", MenuCommand::Next, "");
+    own(&controls, "Previous", MenuCommand::Previous, "");
+    separator(mtm, &controls);
+    own(&controls, "Volume Up", MenuCommand::VolumeUp, "");
+    own(&controls, "Volume Down", MenuCommand::VolumeDown, "");
+    own(&controls, "Mute", MenuCommand::Mute, "");
+    separator(mtm, &controls);
+    own(&controls, "Shuffle", MenuCommand::Shuffle, "");
+    own(&controls, "Repeat", MenuCommand::Repeat, "");
+
+    let track = submenu(mtm, &bar, "Track");
+    own(&track, "Favorite", MenuCommand::Favorite, "");
+    separator(mtm, &track);
+    own(&track, "Information", MenuCommand::Information, "i");
+    own(&track, "Edit Tags…", MenuCommand::EditTags, "e");
 
     let window = submenu(mtm, &bar, "Window");
     add(
@@ -256,7 +372,6 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
         cmd,
     );
     add(mtm, &window, "Zoom", Some(sel!(performZoom:)), "", cmd);
-    // The system adds "Enter Full Screen" to this menu itself.
     separator(mtm, &window);
     add(
         mtm,
@@ -318,19 +433,42 @@ fn separator(mtm: MainThreadMarker, menu: &NSMenu) {
 
 #[cfg(test)]
 mod tests {
-    use super::MenuCommand;
+    use super::{MenuCommand, PAGES};
 
     #[test]
     fn every_command_survives_the_trip_through_a_menu_item_tag() {
-        for command in MenuCommand::ALL {
+        let pages = (0..PAGES.len() as u8).map(MenuCommand::Page);
+        let all: Vec<MenuCommand> = MenuCommand::PLAIN.into_iter().chain(pages).collect();
+        for command in &all {
             assert_ne!(
                 command.tag(),
                 0,
                 "0 is the tag of an item that was never given one"
             );
-            assert_eq!(MenuCommand::from_tag(command.tag()), Some(command));
+            assert_eq!(MenuCommand::from_tag(command.tag()), Some(*command));
         }
+        let mut tags: Vec<isize> = all.iter().map(|c| c.tag()).collect();
+        tags.sort_unstable();
+        tags.dedup();
+        assert_eq!(tags.len(), all.len(), "two commands share a tag");
+    }
+
+    #[test]
+    fn a_tag_nobody_gave_is_no_command() {
         assert_eq!(MenuCommand::from_tag(0), None);
+        assert_eq!(MenuCommand::from_tag(-1), None);
         assert_eq!(MenuCommand::from_tag(99), None);
+        assert_eq!(MenuCommand::from_tag(100 + PAGES.len() as isize), None);
+        assert_eq!(MenuCommand::from_tag(isize::MAX), None);
+    }
+
+    #[test]
+    fn a_page_out_of_the_sidebar_has_a_tag_that_maps_to_nothing() {
+        // A page number past the sidebar is not something the menu builds; if one were made, its
+        // tag must not come back as another command.
+        assert_eq!(
+            MenuCommand::from_tag(MenuCommand::Page(PAGES.len() as u8).tag()),
+            None
+        );
     }
 }
