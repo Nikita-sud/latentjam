@@ -3,6 +3,8 @@
 
 // macOS: the standard Library folders.
 
+use std::path::{Path, PathBuf};
+
 use lj_core::AppDirs;
 
 #[path = "macos_media.rs"]
@@ -22,8 +24,42 @@ pub fn app_dirs() -> AppDirs {
     }
 }
 
+/// The `ml` folder inside the app bundle (`LatentJam.app/Contents/Resources/ml`): the models and
+/// data packs the package script puts there. `None` when the program was not started from a
+/// bundle (`cargo run`, a test) or the bundle was built without them.
+pub fn bundled_ml_dir() -> Option<PathBuf> {
+    // The Dock and Finder start the real file; a symlink to it from a terminal must not hide the bundle.
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let dir = ml_dir_for(&exe)?;
+    dir.is_dir().then_some(dir)
+}
+
+/// Where the `ml` folder is for a program at `exe`, if `exe` is inside a bundle.
+fn ml_dir_for(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let inside_bundle = macos.file_name()? == "MacOS" && contents.file_name()? == "Contents";
+    inside_bundle.then(|| contents.join("Resources").join("ml"))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn the_ml_folder_is_found_only_inside_a_bundle() {
+        let inside = Path::new("/Applications/LatentJam.app/Contents/MacOS/latentjam");
+        assert_eq!(
+            super::ml_dir_for(inside).as_deref(),
+            Some(Path::new(
+                "/Applications/LatentJam.app/Contents/Resources/ml"
+            ))
+        );
+        let cargo = Path::new("/work/desktop/target/release/latentjam");
+        assert_eq!(super::ml_dir_for(cargo), None);
+        assert_eq!(super::ml_dir_for(Path::new("/latentjam")), None);
+    }
+
     #[test]
     fn folders_are_under_the_users_library() {
         let dirs = super::app_dirs();
