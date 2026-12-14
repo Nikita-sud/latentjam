@@ -214,7 +214,7 @@ fn key(place: &Place) -> String {
     place.track.to_str().unwrap().to_string()
 }
 
-/// `None` where the system has no atomic replace by rename (Windows): only the atomic test needs it.
+/// `None` where the store and the track are not on one volume: only the atomic test needs it.
 fn resolver(place: &Place) -> Option<RenameReplacer> {
     let track = place.track.clone();
     let key = key(place);
@@ -418,8 +418,6 @@ fn every_step_of_a_copy_over_rewrite_on_real_files_leaves_the_original_or_the_ed
     every_step(write_fixtures::rewrites(), false);
 }
 
-// Replacing by one rename is the Unix path; on Windows the writer copies over a verified backup.
-#[cfg(unix)]
 #[test]
 fn every_step_of_an_atomic_rename_rewrite_on_real_files_leaves_the_original_or_the_edit() {
     every_step(write_fixtures::rewrites(), true);
