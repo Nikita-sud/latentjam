@@ -22,6 +22,9 @@ mod os;
 /// The models and data packs inside the app bundle, where the macOS package puts them.
 #[cfg(target_os = "macos")]
 pub use os::bundled_ml_dir;
+/// Files opened with the app from Finder or the Dock, which macOS does not put on the command line.
+#[cfg(target_os = "macos")]
+pub use os::on_files_opened;
 /// "Now Playing" and the media keys. Only macOS has them so far.
 #[cfg(target_os = "macos")]
 pub use os::SystemMediaControls;
