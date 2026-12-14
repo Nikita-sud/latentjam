@@ -60,6 +60,12 @@ impl MenuCommand {
 pub fn install_app_menu(handler: impl Fn(MenuCommand) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
         if let Some(mtm) = MainThreadMarker::new() {
+            // One window, no tabs: without this the system adds "Show Tab Bar", "Merge All
+            // Windows" and the like to the Window menu.
+            // SAFETY: a class property of NSWindow taking a BOOL, set on the main thread.
+            let _: () = unsafe {
+                msg_send![objc2::class!(NSWindow), setAllowsAutomaticWindowTabbing: false]
+            };
             let menus = build(mtm, Box::new(handler));
             menus.install(mtm);
             keep_installed(menus, GUARD_CHECKS);

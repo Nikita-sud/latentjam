@@ -21,9 +21,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 workspace="$repo/desktop"
 target=aarch64-apple-darwin
-# The oldest macOS the app may start on. Nothing in the build needs 14.0 any more (the models run
-# on the workspace's own code); the number stays until the app has been started on something older.
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+# The oldest macOS the app may start on. 14.2 is set by the sound library: cpal 0.18 links
+# AudioHardwareDestroyProcessTap (macOS 14.2) as a required symbol, so an older system refuses to
+# load the program. Everything else in the build would start on 11.0. Read from the binary's
+# imports and the SDK headers; the app has not been started on anything older than macOS 27.
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.2}"
 
 out="$workspace/target/macos"; dmg=0; build=1; ml=1
 while [ $# -gt 0 ]; do
