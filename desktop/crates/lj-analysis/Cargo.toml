@@ -1,0 +1,20 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-analysis"
+description = "LatentJam desktop: the library analysis (sound and text vectors) as the phone computes and stores it, std only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core = { path = "../lj-core" }
+lj-infer = { path = "../lj-infer" }
+lj-codecs = { path = "../lj-codecs" }
+lj-codec-alac = { path = "../lj-codec-alac" }
+lj-codec-vorbis = { path = "../lj-codec-vorbis" }
+lj-codec-opus = { path = "../lj-codec-opus" }
+lj-codec-aac = { path = "../lj-codec-aac" }
+lj-codec-mp3 = { path = "../lj-codec-mp3" }

@@ -1,0 +1,252 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The in-memory vector tables (`InMemoryVectorIndex` over the phone's row stores): rows in
+//! insertion order, normalized once more on the way in, and — for the audio and the semantic-text
+//! tables — kept as half floats, so what is read back (by SMART, by the semantic head, by a save)
+//! is exactly what the phone reads back.
+
+use std::collections::HashMap;
+
+use crate::half;
+
+/// `InMemoryVectorIndex.normalizeInPlace`: a float32 sum of squares (no finiteness check), a
+/// float32 square root, a zero vector left as it is, then a division per component.
+pub fn index_normalize_in_place(v: &mut [f32]) {
+    let mut sum = 0f32;
+    for &c in v.iter() {
+        sum += c * c;
+    }
+    let norm = sum.sqrt();
+    if norm == 0.0 {
+        return;
+    }
+    for c in v.iter_mut() {
+        *c /= norm;
+    }
+}
+
+/// Why a vector was not taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected(pub String);
+
+/// One table of unit vectors keyed by track id, in insertion order (a replaced id keeps its place).
+#[derive(Debug, Clone)]
+pub struct VectorTable {
+    dim: usize,
+    half: bool,
+    slots: Vec<Option<String>>,
+    /// Row data per slot: `dim` halves or `dim` floats (as f32 bits), flat.
+    data: Vec<u32>,
+    by_id: HashMap<String, usize>,
+    dead: usize,
+}
+
+impl VectorTable {
+    /// A table of `dim`-wide rows, stored as halves when `half`.
+    pub fn new(dim: usize, half: bool) -> VectorTable {
+        assert!(dim > 0, "Embedding dimension must be positive, got {dim}");
+        VectorTable {
+            dim,
+            half,
+            slots: Vec::new(),
+            data: Vec::new(),
+            by_id: HashMap::new(),
+            dead: 0,
+        }
+    }
+
+    /// Row width.
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Rows held.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    /// No rows.
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    /// Whether `id` has a row.
+    pub fn contains(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
+
+    fn validate(&self, id: &str, v: &[f32]) -> Result<(), Rejected> {
+        if v.len() != self.dim {
+            return Err(Rejected(format!(
+                "Vector for {id} has dimension {}, expected {}",
+                v.len(),
+                self.dim
+            )));
+        }
+        if v.iter().any(|c| !c.is_finite()) {
+            return Err(Rejected(format!(
+                "Vector for {id} contains a non-finite component"
+            )));
+        }
+        Ok(())
+    }
+
+    /// `upsert` (a normalized copy) and `adopt` (normalized in place) store the same values.
+    pub fn upsert(&mut self, id: &str, vector: &[f32]) -> Result<(), Rejected> {
+        self.validate(id, vector)?;
+        let mut v = vector.to_vec();
+        index_normalize_in_place(&mut v);
+        self.put(id, &v);
+        Ok(())
+    }
+
+    fn put(&mut self, id: &str, normalized: &[f32]) {
+        let slot = match self.by_id.get(id) {
+            Some(&s) => s,
+            None => {
+                let s = self.slots.len();
+                self.slots.push(Some(id.to_string()));
+                self.data.resize(self.data.len() + self.dim, 0);
+                self.by_id.insert(id.to_string(), s);
+                s
+            }
+        };
+        let row = &mut self.data[slot * self.dim..(slot + 1) * self.dim];
+        for (r, &c) in row.iter_mut().zip(normalized) {
+            *r = if self.half {
+                u32::from(half::to_half(c))
+            } else {
+                c.to_bits()
+            };
+        }
+    }
+
+    fn read(&self, slot: usize) -> Vec<f32> {
+        self.data[slot * self.dim..(slot + 1) * self.dim]
+            .iter()
+            .map(|&b| {
+                if self.half {
+                    half::to_float(b as u16)
+                } else {
+                    f32::from_bits(b)
+                }
+            })
+            .collect()
+    }
+
+    /// The stored vector of `id`, as the phone reads it back.
+    pub fn vector(&self, id: &str) -> Option<Vec<f32>> {
+        self.by_id.get(id).map(|&s| self.read(s))
+    }
+
+    /// Removes `id`; whether it had a row.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let Some(slot) = self.by_id.remove(id) else {
+            return false;
+        };
+        self.slots[slot] = None;
+        self.dead += 1;
+        if self.dead > 64 && self.dead * 2 > self.slots.len() {
+            self.compact();
+        }
+        true
+    }
+
+    fn compact(&mut self) {
+        let mut slots = Vec::with_capacity(self.by_id.len());
+        let mut data = Vec::with_capacity(self.by_id.len() * self.dim);
+        for (s, id) in self.slots.iter().enumerate() {
+            if let Some(id) = id {
+                self.by_id.insert(id.clone(), slots.len());
+                slots.push(Some(id.clone()));
+                data.extend_from_slice(&self.data[s * self.dim..(s + 1) * self.dim]);
+            }
+        }
+        self.slots = slots;
+        self.data = data;
+        self.dead = 0;
+    }
+
+    /// Every row in order, as stored.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, Vec<f32>)> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(s, id)| id.as_deref().map(|id| (id, self.read(s))))
+    }
+
+    /// The ids in order.
+    pub fn ids(&self) -> Vec<String> {
+        self.slots.iter().flatten().cloned().collect()
+    }
+
+    /// Drops every row.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.data.clear();
+        self.by_id.clear();
+        self.dead = 0;
+    }
+
+    /// Bytes of row data held.
+    pub fn row_bytes(&self) -> usize {
+        self.data.len() * if self.half { 2 } else { 4 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_normalized_again_and_stored_as_halves() {
+        let mut t = VectorTable::new(3, true);
+        t.upsert("a", &[3.0, 4.0, 0.0]).unwrap();
+        assert_eq!(
+            t.vector("a").unwrap(),
+            [half::round(0.6), half::round(0.8), 0.0]
+        );
+        let mut f = VectorTable::new(2, false);
+        f.upsert("z", &[0.0, 0.0]).unwrap();
+        assert_eq!(f.vector("z").unwrap(), [0.0, 0.0]);
+        assert!(f.upsert("n", &[f32::NAN, 1.0]).is_err());
+        assert!(f.upsert("w", &[1.0]).is_err());
+    }
+
+    #[test]
+    fn a_replaced_row_keeps_its_place_and_removal_compacts() {
+        let mut t = VectorTable::new(1, false);
+        for i in 0..200 {
+            t.upsert(&format!("t{i}"), &[1.0]).unwrap();
+        }
+        t.upsert("t0", &[-2.0]).unwrap();
+        assert_eq!(t.ids()[0], "t0");
+        assert_eq!(t.vector("t0").unwrap(), [-1.0]);
+        for i in 0..150 {
+            assert!(t.remove(&format!("t{i}")));
+        }
+        assert!(!t.remove("t0"));
+        assert_eq!(t.len(), 50);
+        assert_eq!(t.ids()[0], "t150");
+        assert_eq!(t.entries().count(), 50);
+        assert_eq!(t.vector("t199").unwrap(), [1.0]);
+    }
+
+    /// A restart reads the halves back, normalizes them again and stores them as halves (the
+    /// phone's `adopt`): on 2,000 random unit vectors that leaves every row as it was, so the
+    /// stored files do not drift from launch to launch.
+    #[test]
+    fn a_restart_leaves_half_rows_as_they_were() {
+        let mut random = crate::kotlin_random::KotlinRandom::new(960);
+        for _ in 0..2_000 {
+            let mut v: Vec<f32> = (0..960).map(|_| random.next_float() - 0.5).collect();
+            crate::audio::l2_normalize_in_place(&mut v);
+            let mut t = VectorTable::new(960, true);
+            t.upsert("a", &v).unwrap();
+            let first = t.vector("a").unwrap();
+            t.upsert("a", &first).unwrap();
+            assert_eq!(t.vector("a").unwrap(), first);
+        }
+    }
+}

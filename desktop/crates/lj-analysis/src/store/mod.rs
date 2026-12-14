@@ -1,0 +1,178 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The phone's vector stores, byte for byte (`IndexStore.kt`, `FileIndexStore.kt`,
+//! `SegmentedIndexStore.kt`, `VersionedIndexStore.kt`), so a backup moves between phone and desktop
+//! in either direction:
+//!
+//! * [`FileStore`]: one `LJIX` file (big endian; format 1–3 floats, 4 halves), written to a temp
+//!   file, synced and renamed over the old one;
+//! * [`SegmentedStore`]: the audio index as runs of segments committed by a manifest;
+//! * [`VersionedStore`]: one snapshot per model version beside the legacy single file.
+//!
+//! A load answers `Ok(None)` for "no usable snapshot" (none, another version, damage) and
+//! [`RestoreFailure`] when the file could not be read now (an I/O error): the caller must then
+//! neither start over nor save over it.
+
+mod file;
+mod segmented;
+mod versioned;
+
+#[cfg(test)]
+mod tests;
+
+pub use file::{
+    FileStore, FILE_MAGIC, MAX_DIMENSION, MAX_ENTRIES, MAX_SNAPSHOT_BYTES, MAX_STRING_BYTES,
+};
+pub(crate) use segmented::parse_hex_u64 as segmented_parse_hex;
+pub use segmented::{NameLister, SegmentFactory, SegmentedStore, SEGMENT_BYTES, SEGMENT_ROWS};
+pub use versioned::{file_name_for, StoreFactory, VersionedStore};
+
+use std::collections::HashSet;
+use std::fmt;
+use std::path::Path;
+
+/// One stored vector.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredRow {
+    /// The track id (an opaque string; the phone's MediaStore id, the desktop's track key).
+    pub id: String,
+    /// The vector, as read (a half file's rows widened to floats).
+    pub vector: Vec<f32>,
+    /// The identity the vector was made under (a `#d1:` digest token or a raw identity string).
+    pub identity: Option<String>,
+}
+
+/// A snapshot: rows in their order, and the remembered failures (track id, failure identity).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    /// The rows; ids are unique.
+    pub rows: Vec<StoredRow>,
+    /// Ids that failed for track-local reasons, with the identity they failed under.
+    pub failed: Vec<(String, String)>,
+}
+
+impl Snapshot {
+    /// The row of `id`.
+    pub fn row(&self, id: &str) -> Option<&StoredRow> {
+        self.rows.iter().find(|r| r.id == id)
+    }
+}
+
+/// A stored snapshot that could not be read now for a reason other than its content.
+#[derive(Debug)]
+pub struct RestoreFailure(pub String);
+
+impl fmt::Display for RestoreFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the stored index could not be read now: {}", self.0)
+    }
+}
+
+impl std::error::Error for RestoreFailure {}
+
+/// Why a save was refused or failed. A refusal leaves the previous file untouched.
+#[derive(Debug)]
+pub enum SaveError {
+    /// The snapshot cannot be stored (too large, non-finite, inconsistent): the phone's
+    /// `IllegalArgumentException`.
+    Invalid(String),
+    /// Writing failed.
+    Io(std::io::Error),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SaveError::Invalid(m) => write!(f, "{m}"),
+            SaveError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+impl From<std::io::Error> for SaveError {
+    fn from(e: std::io::Error) -> Self {
+        SaveError::Io(e)
+    }
+}
+
+/// What a row-streaming load hands each row to.
+pub type RowSink<'a> = dyn FnMut(String, Vec<f32>, Option<String>) + 'a;
+
+/// The result of a load: the failures, or `None` for no usable snapshot.
+pub type LoadResult = Result<Option<Vec<(String, String)>>, RestoreFailure>;
+
+/// Persistence of one vector table (`IndexStore.kt`). Not thread-safe; the caller serializes.
+pub trait IndexStore {
+    /// Streams the snapshot for `version` one row at a time and returns its failures; `Ok(None)`
+    /// when there is no usable snapshot, in which case rows already delivered must be discarded.
+    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult;
+
+    /// The whole snapshot for `version`. Rows keep their first occurrence; failures of ids that
+    /// have a row are dropped.
+    fn load_snapshot(&mut self, version: &str) -> Result<Option<Snapshot>, RestoreFailure> {
+        let mut rows = Vec::new();
+        let mut seen = HashSet::new();
+        let failed = self.load_rows(version, &mut |id, vector, identity| {
+            if seen.insert(id.clone()) {
+                rows.push(StoredRow {
+                    id,
+                    vector,
+                    identity,
+                });
+            }
+        })?;
+        Ok(failed.map(|failed| Snapshot {
+            failed: failed
+                .into_iter()
+                .filter(|(id, _)| !seen.contains(id))
+                .collect(),
+            rows,
+        }))
+    }
+
+    /// Atomically replaces the snapshot for `version`.
+    fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError>;
+
+    /// Deletes any snapshot.
+    fn clear(&mut self) -> std::io::Result<()>;
+
+    /// Deletes this store's file after its rows moved elsewhere.
+    fn retire(&mut self) -> std::io::Result<()> {
+        self.clear()
+    }
+}
+
+/// Makes a rename or delete in `dir` durable where the platform allows it (best effort: Windows
+/// cannot open a directory for syncing, and the file itself was synced before its rename).
+pub(crate) fn sync_directory(dir: Option<&Path>) {
+    if let Some(dir) = dir {
+        if let Ok(handle) = std::fs::File::open(dir) {
+            let _ = handle.sync_all();
+        }
+    }
+}
+
+/// The checks every store makes before writing anything (shared by the file and segmented stores).
+pub(crate) fn check_unique_and_disjoint(snapshot: &Snapshot) -> Result<(), SaveError> {
+    let mut ids = HashSet::with_capacity(snapshot.rows.len());
+    for r in &snapshot.rows {
+        if !ids.insert(r.id.as_str()) {
+            return Err(SaveError::Invalid(format!("Duplicate track id {}", r.id)));
+        }
+    }
+    let mut failed = HashSet::with_capacity(snapshot.failed.len());
+    for (id, _) in &snapshot.failed {
+        if ids.contains(id.as_str()) {
+            return Err(SaveError::Invalid(
+                "A track cannot have both a vector and a failed identity".into(),
+            ));
+        }
+        if !failed.insert(id.as_str()) {
+            return Err(SaveError::Invalid(format!("Duplicate failed id {id}")));
+        }
+    }
+    Ok(())
+}
