@@ -3,7 +3,8 @@
 
 // The built latentjam.exe is started for real: its window must come up, be drawn, carry the
 // program's icon, stay up, and close cleanly when asked the way the title bar's cross asks.
-// Once with no library, once with a small one, once in the light theme.
+// Once with no library, once with a small one, once in the light theme. One more start is told
+// that Windows is ending the session, the way signing out or shutting down tells it.
 //
 // Each start leaves a picture of the window and what the program wrote in
 // `target/tmp/window-shots/<debug|release>/`, for a person to look at. Nothing is played: no file
@@ -22,8 +23,9 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-    PostMessageW, SendMessageW, ICON_BIG, WM_CLOSE, WM_GETICON,
+    EnumWindows, FindWindowExW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, PostMessageW, SendMessageTimeoutW, SendMessageW, ICON_BIG, SMTO_ABORTIFHUNG,
+    WM_CLOSE, WM_ENDSESSION, WM_GETICON, WM_QUERYENDSESSION,
 };
 
 const EXE: &str = env!("CARGO_BIN_EXE_latentjam");
@@ -363,5 +365,112 @@ fn the_window_comes_up_is_drawn_and_closes() {
     );
 
     let _ = std::fs::remove_dir_all(&empty_home);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The program's hidden window of the given class, if it has made one yet.
+fn hidden_window_of(pid: u32, class: &str) -> Option<HWND> {
+    let class: Vec<u16> = class.encode_utf16().chain(Some(0)).collect();
+    let mut window: HWND = std::ptr::null_mut();
+    loop {
+        // SAFETY: the class name is NUL-terminated; the out-value is valid.
+        unsafe {
+            window = FindWindowExW(
+                std::ptr::null_mut(),
+                window,
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            if window.is_null() {
+                return None;
+            }
+            let mut owner = 0u32;
+            GetWindowThreadProcessId(window, &mut owner);
+            if owner == pid {
+                return Some(window);
+            }
+        }
+    }
+}
+
+/// Sends what Windows sends and waits for the answer as Windows does: a few seconds, no more.
+fn ask(window: HWND, message: u32, wparam: usize) -> Option<usize> {
+    /// Windows gives a program about five seconds for each of the two messages.
+    const PATIENCE_MS: u32 = 5000;
+    let mut answer = 0usize;
+    // SAFETY: a message with no pointers in it; `answer` is a valid place for the reply.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            window,
+            message,
+            wparam,
+            0,
+            SMTO_ABORTIFHUNG,
+            PATIENCE_MS,
+            &mut answer,
+        )
+    };
+    (sent != 0).then_some(answer)
+}
+
+#[test]
+fn the_program_saves_when_windows_ends_the_session() {
+    let home = scratch("session");
+    let log_path = shots_dir().join("session-end.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    let child = Command::new(EXE)
+        .env("LATENTJAM_HOME", &home)
+        .env("LATENTJAM_WINDOW", "1100x720")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .expect("latentjam.exe starts");
+    let mut running = Running(child);
+    let said = || std::fs::read_to_string(&log_path).unwrap_or_default();
+    let pid = running.0.id();
+
+    let started = Instant::now();
+    let (window, listener) = loop {
+        let both = window_of(pid).zip(hidden_window_of(pid, lj_platform::SESSION_END_WINDOW_CLASS));
+        if let Some(both) = both {
+            break both;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && started.elapsed() < WINDOW_WAIT,
+            "no window, or nothing listening for the end of the session:\n{}",
+            said()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+
+    // "May the session end?" Yes. "It is ending": answered in the time Windows allows, with the
+    // save done by then. The program is still there: Windows itself would stop it now.
+    assert_eq!(ask(listener, WM_QUERYENDSESSION, 0), Some(1), "{}", said());
+    assert!(
+        ask(listener, WM_ENDSESSION, 1).is_some(),
+        "the save at the end of the session took too long:\n{}",
+        said()
+    );
+    assert!(
+        said().contains("Windows is ending the session"),
+        "the end of the session went unseen:\n{}",
+        said()
+    );
+    assert!(running.0.try_wait().unwrap().is_none(), "{}", said());
+
+    // A session that goes on after all (this one): the window still closes and the second save
+    // on the way out harms nothing.
+    // SAFETY: a message with no pointers to a live window.
+    assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = running.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(asked.elapsed() < EXIT_WAIT, "still running:\n{}", said());
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(status.success(), "ended with {status}:\n{}", said());
     let _ = std::fs::remove_dir_all(&home);
 }
