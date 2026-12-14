@@ -1,7 +1,7 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: Id3Codec.kt (the read half: header, frame walk; serialize is write path)
+// Kotlin: Id3Codec.kt
 
 use crate::id3_model::{Id3Parse, Id3RawFrame, Id3RawTag, Id3Refusal, Id3Version};
 
@@ -235,6 +235,60 @@ fn read_frame_id(data: &[u8], at: i32) -> Option<String> {
 
 fn is_all_zero(data: &[u8], from: i32, to: i32) -> bool {
     (from..to).all(|i| byte(data, i) == Some(0))
+}
+
+/// Total bytes `frames` occupy once serialized, excluding the tag header.
+pub fn frame_bytes_length(frames: &[Id3RawFrame]) -> i64 {
+    frames.iter().map(|f| f.encoded_size()).sum()
+}
+
+/// Writes a complete tag of exactly `total_length` bytes, padding whatever is left after the
+/// frames with zeroes. The extended header and footer are not reproduced. `None` when
+/// `total_length` cannot hold the frames or overflows the size field.
+pub fn serialize(
+    version: Id3Version,
+    experimental: bool,
+    frames: &[Id3RawFrame],
+    total_length: i64,
+) -> Option<Vec<u8>> {
+    let declared_size = total_length - i64::from(HEADER_SIZE);
+    if declared_size < frame_bytes_length(frames) {
+        return None;
+    }
+    if declared_size > i64::from(MAX_SYNCSAFE) {
+        return None;
+    }
+    let mut out = vec![0u8; usize::try_from(total_length).ok()?];
+    out[..3].copy_from_slice(b"ID3");
+    out[3] = version.major();
+    out[4] = 0;
+    out[5] = if experimental { FLAG_EXPERIMENTAL } else { 0 };
+    write_syncsafe(declared_size as i32, &mut out, 6);
+    let mut pos = HEADER_SIZE as usize;
+    for frame in frames {
+        let id = frame.id.as_bytes();
+        out.get_mut(pos..pos + 4)?.copy_from_slice(id.get(..4)?);
+        let size = frame.body.len();
+        match version {
+            // Always emit the version's correct encoding, even when the frame was read out of a
+            // tag that used the wrong one.
+            Id3Version::V2_4 => {
+                if size > MAX_SYNCSAFE as usize {
+                    return None;
+                }
+                write_syncsafe(size as i32, &mut out, pos + 4);
+            }
+            // Kotlin: writeUInt32BE(body.size): the size as an Int.
+            Id3Version::V2_3 => write_u32_be(size as i32, &mut out, pos + 4),
+        }
+        out[pos + 8] = frame.flags[0];
+        out[pos + 9] = frame.flags[1];
+        let body_start = pos + FRAME_HEADER_SIZE as usize;
+        out.get_mut(body_start..body_start + size)?
+            .copy_from_slice(&frame.body);
+        pos = body_start + size;
+    }
+    Some(out)
 }
 
 /// A syncsafe 32-bit integer; `None` if any high bit is set (or the bytes are not there).

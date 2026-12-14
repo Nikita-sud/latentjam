@@ -1,8 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: Id3TagCodec.kt (recognizes, read, readCover, identityComments; plan, audioDigest and
-// inventory are write/verification path)
+// Kotlin: Id3TagCodec.kt
+
+//! MP3 (and ADTS AAC): an ID3v2 tag at the head of a raw audio stream.
 
 use crate::id3_codec;
 use crate::id3_model::Id3Version;
@@ -10,11 +11,18 @@ use crate::id3_tags;
 use crate::id3v1;
 use crate::kt;
 use crate::tag_io::Source;
-use crate::tag_model::{CoverPicture, TagFormat, TagRefusal, TagSnapshot};
+use crate::tag_model::{CoverPicture, TagEdits, TagFormat, TagRefusal, TagSnapshot};
 use crate::track_numbers;
+use crate::write_plan::{self, OutputSegment, WritePlan};
 
 /// Bytes read past the tag, enough to see which container it fronts.
 const AFTER_TAG: i64 = 16;
+
+/// How far past the tag the first audio frame may start; zero padding past a tag's end is common.
+const AUDIO_WINDOW: i64 = 4096;
+
+/// An ADTS header's fixed part, the longest header `can_prepend_tag` looks at.
+const FRAME_HEADER: i64 = 7;
 
 struct Head {
     prefix: Vec<u8>,
@@ -172,4 +180,119 @@ fn total(pair: Option<&str>) -> Option<i32> {
         return None;
     }
     track_numbers::parse(Some(&after))
+}
+
+pub fn plan(source: &dyn Source, edits: &TagEdits) -> WritePlan {
+    let normalized = edits.normalized();
+    if normalized.is_empty() {
+        return WritePlan::NoChange;
+    }
+    if let Some(refusal) = write_plan::edit_refusal(&normalized) {
+        return WritePlan::Refused(refusal);
+    }
+    let Some(head) = head(source) else {
+        return WritePlan::Refused(TagRefusal::Truncated);
+    };
+    if let Some(reason) = refusal(&head) {
+        return WritePlan::Refused(reason);
+    }
+    let prefix: &[u8] = if head.tag_length > 0 {
+        head.prefix
+            .get(..head.tag_length as usize)
+            .unwrap_or(&head.prefix)
+    } else {
+        &head.prefix
+    };
+    let Some(tail) = tail(source, &head) else {
+        return WritePlan::Refused(TagRefusal::Truncated);
+    };
+    if !id3_tags::would_change(prefix, &normalized, &tail) {
+        return WritePlan::NoChange;
+    }
+    // A write drops the trailer, so one whose fields cannot all be carried over first is refused.
+    if !id3v1::can_migrate(&tail) {
+        return WritePlan::Refused(TagRefusal::Id3UnsupportedLegacyTag);
+    }
+    if let Some(reason) = id3_tags::edit_refusal(prefix, &normalized) {
+        return WritePlan::Refused(reason);
+    }
+    let Some(update) = id3_tags::build_update(prefix, &normalized, Id3Version::V2_3, &tail) else {
+        return WritePlan::Refused(
+            id3_tags::refusal_of(prefix).map_or(TagRefusal::Id3TagTooLarge, TagRefusal::of),
+        );
+    };
+
+    let length = source.length();
+    let replaced = i64::from(update.replaced_length);
+    let mut trailer = id3_tags::dropped_trailer_length(&tail, &normalized) as i64;
+    // "TAG" 128 bytes from the end of a file that is almost all tag is a coincidence, not a trailer.
+    if length - trailer < replaced {
+        trailer = 0;
+    }
+    let audio_length = length - trailer - replaced;
+    if update.is_same_length() {
+        let Some(old) = source.read(0, replaced) else {
+            return WritePlan::Refused(TagRefusal::Truncated);
+        };
+        write_plan::patch_or_no_change(
+            0,
+            &old,
+            &update.tag,
+            update.tag.len() as i64 + audio_length,
+            length,
+        )
+    } else {
+        // Moving what follows the tag is only safe for a raw MPEG or ADTS stream.
+        if !audio_follows(source, replaced) {
+            return WritePlan::Refused(TagRefusal::Id3UnknownAudio);
+        }
+        WritePlan::StreamingRewrite(vec![
+            OutputSegment::Bytes(update.tag),
+            OutputSegment::Copy {
+                source_offset: replaced,
+                length: audio_length,
+            },
+        ])
+    }
+}
+
+/// An MPEG audio or ADTS frame header at the first non-zero byte within `AUDIO_WINDOW` of `offset`.
+fn audio_follows(source: &dyn Source, offset: i64) -> bool {
+    let count = (source.length() - offset).min(AUDIO_WINDOW + FRAME_HEADER);
+    if count <= 0 {
+        return false;
+    }
+    let Some(window) = source.read(offset, count) else {
+        return false;
+    };
+    match window.iter().position(|&b| b != 0) {
+        Some(first) if (first as i64) < AUDIO_WINDOW => id3_tags::can_prepend_tag(&window[first..]),
+        _ => false,
+    }
+}
+
+/// CRC-32 over exactly the bytes no edit may change (the audio); `None` when unreadable.
+pub fn audio_digest(source: &dyn Source) -> Option<i64> {
+    let head = head(source)?;
+    let start = i64::from(head.tag_length.max(0));
+    let length = source.length();
+    let tail_size = length.min(id3v1::MAX_TRAILER_SIZE as i64);
+    let tail = source.read(length - tail_size, tail_size)?;
+    let end = Some(length - id3v1::trailer_length(&tail) as i64)
+        .filter(|&e| e >= start)
+        .unwrap_or(length);
+    write_plan::crc32_range(source, start, end - start)
+}
+
+/// An identity for everything the editor does not own, in file order.
+pub fn inventory(source: &dyn Source) -> Vec<String> {
+    let Some(head) = head(source) else {
+        return Vec::new();
+    };
+    let Some(tail) = tail(source, &head) else {
+        return Vec::new();
+    };
+    id3_tags::read_fields(&head.prefix, &tail)
+        .map(|f| f.unmanaged)
+        .unwrap_or_default()
 }

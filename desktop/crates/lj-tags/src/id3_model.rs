@@ -85,6 +85,28 @@ impl Id3RawFrame {
             body,
         }
     }
+
+    /// Bytes this frame occupies once serialized.
+    pub fn encoded_size(&self) -> i64 {
+        10 + self.body.len() as i64
+    }
+}
+
+/// A replacement tag, plus how much of the original file it stands in for. The caller writes
+/// `tag` followed by everything in the original from `replaced_length` onward.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Id3TagUpdate {
+    /// The complete new ID3v2 tag, ready to be written at offset 0.
+    pub tag: Vec<u8>,
+    /// Bytes at the head of the original file that `tag` replaces; 0 when there was no tag.
+    pub replaced_length: i32,
+}
+
+impl Id3TagUpdate {
+    /// True when the new tag occupies exactly the footprint of the old one.
+    pub fn is_same_length(&self) -> bool {
+        self.tag.len() as i64 == i64::from(self.replaced_length)
+    }
 }
 
 /// A parsed tag, reduced to the things a rewrite needs to reproduce.

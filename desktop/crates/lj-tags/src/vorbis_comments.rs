@@ -1,12 +1,18 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: VorbisComments.kt (VorbisEntry, VorbisComments.decode, VorbisFieldValues,
-// VorbisFields.read, toSnapshot; encode and VorbisFields.apply are write path)
+// Kotlin: VorbisComments.kt (VorbisEntry, VorbisComments, VorbisFieldValues, VorbisFields,
+// toSnapshot)
 
+use crate::checksums::Crc32;
 use crate::kt;
 use crate::tag_facts;
-use crate::tag_model::{CoverInfo, OriginalDate, TagFormat, TagSnapshot};
+use crate::tag_model::{
+    CoverInfo, CreditedArtists, OriginalDate, OriginalDates, TagEdits, TagFormat, TagNumbers,
+    TagSnapshot,
+};
+use crate::tag_values::JoinedValues;
+use crate::tag_verification::ORIGINAL_ENTRY;
 use crate::track_numbers;
 
 /// One `KEY=value` comment, kept as its original bytes.
@@ -36,6 +42,19 @@ impl VorbisEntry {
         let start = self.separator.map_or(self.raw.len(), |s| s + 1);
         kt::decode_utf8(self.raw.get(start..).unwrap_or(&[]))
     }
+
+    /// This entry saying `value` instead, its key spelled exactly as it was.
+    pub fn with_value(&self, value: &str) -> VorbisEntry {
+        // Kotlin: raw.copyOfRange(0, separator + 1); a missing separator is -1 there, so nothing.
+        let keep = self.separator.map_or(0, |s| s + 1);
+        let mut raw = self.raw.get(..keep).unwrap_or(&[]).to_vec();
+        raw.extend_from_slice(value.as_bytes());
+        VorbisEntry::new(raw)
+    }
+
+    pub fn of(key: &str, value: &str) -> VorbisEntry {
+        VorbisEntry::new(format!("{key}={value}").into_bytes())
+    }
 }
 
 /// A Vorbis comment block: vendor string, then entries. No framing bit.
@@ -46,6 +65,21 @@ pub struct VorbisComments {
 }
 
 impl VorbisComments {
+    pub fn encode(&self) -> Vec<u8> {
+        let size =
+            8 + self.vendor.len() + self.entries.iter().map(|e| 4 + e.raw.len()).sum::<usize>();
+        let mut out = Vec::with_capacity(size);
+        // Kotlin writes `size` as an Int: the low 32 bits.
+        out.extend_from_slice(&(self.vendor.len() as u32).to_le_bytes());
+        out.extend_from_slice(&self.vendor);
+        out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
+        for entry in &self.entries {
+            out.extend_from_slice(&(entry.raw.len() as u32).to_le_bytes());
+            out.extend_from_slice(&entry.raw);
+        }
+        out
+    }
+
     /// The block starting at `offset` and the offset just past it; `None` when it does not add up.
     pub fn decode(bytes: &[u8], offset: usize) -> Option<(VorbisComments, usize)> {
         let mut p = offset;
@@ -211,6 +245,269 @@ pub fn read_fields(entries: &[VorbisEntry]) -> VorbisFieldValues {
             .map(|(k, e)| original_date_of(k, e))
             .collect(),
     }
+}
+
+/// The inventory entry of a comment the editor does not own.
+pub fn inventory_entry(entry: &VorbisEntry) -> String {
+    let name = format!("comment:{}", Crc32::of(&entry.raw));
+    if ORIGINAL_KEYS.contains(&entry.key().as_str()) {
+        format!("{ORIGINAL_ENTRY}{name}")
+    } else {
+        name
+    }
+}
+
+/// True for a name whose value the editor owns.
+pub fn is_managed(key: &str) -> bool {
+    MANAGED.contains(&key)
+}
+
+/// `edits` applied to `entries`: Kotlin's `VorbisFields.apply`.
+pub fn apply_fields(entries: &[VorbisEntry], edits: &TagEdits) -> Vec<VorbisEntry> {
+    let mut out = entries.to_vec();
+    out = set(&out, TITLE, edits.title.as_deref());
+    // As the snapshot reads it: a list that credits nobody ("ARTISTS=") is no list.
+    let had_artists = out
+        .iter()
+        .any(|e| e.key() == ARTISTS && !tag_facts::split_artists(&e.value()).is_empty());
+    out = set_joined(&out, ARTIST, edits.artist.as_deref(), false);
+    if let Some(artist) = &edits.artist {
+        if had_artists {
+            out = set_many(&out, ARTISTS, &CreditedArtists::from_display(artist));
+        }
+    }
+    out = set(&out, ALBUM, edits.album.as_deref());
+    out = set(&out, ALBUM_ARTIST, edits.album_artist.as_deref());
+    out = set_joined(&out, GENRE, edits.genre.as_deref(), true);
+    let old_year = read_fields(entries).year;
+    out = set(&out, DATE, edits.year.as_deref());
+    if edits.original_follows_year {
+        out = out
+            .into_iter()
+            .map(|entry| {
+                let key = entry.key();
+                if !ORIGINAL_KEYS.contains(&key.as_str()) {
+                    return entry;
+                }
+                match OriginalDates::moved(
+                    &original_date_of(&key, &entry),
+                    old_year.as_deref(),
+                    edits.year.as_deref(),
+                ) {
+                    Some(v) => entry.with_value(&v),
+                    None => entry,
+                }
+            })
+            .collect();
+    }
+    out = numbers(
+        &out,
+        TRACK_NUMBER,
+        TRACK_TOTAL,
+        edits.track_number.as_deref(),
+        edits.track_total.as_deref(),
+    );
+    out = numbers(
+        &out,
+        DISC_NUMBER,
+        DISC_TOTAL,
+        edits.disc_number.as_deref(),
+        edits.disc_total.as_deref(),
+    );
+    let lyrics = edits.lyrics.as_deref().map(kt::trim);
+    out = set_lyrics(&out, lyrics);
+    out
+}
+
+fn stored_values(entries: &[VorbisEntry], key: &str) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e.key() == key)
+        .map(VorbisEntry::value)
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+/// [`set`] for a field read as its values joined with "; ".
+fn set_joined(
+    entries: &[VorbisEntry],
+    key: &str,
+    value: Option<&str>,
+    separate: bool,
+) -> Vec<VorbisEntry> {
+    let stored = stored_values(entries, key);
+    if let Some(v) = value {
+        if !v.is_empty() && stored.join("; ") == v {
+            return entries.to_vec();
+        }
+    }
+    let values = value
+        .filter(|_| separate && stored.len() > 1)
+        .and_then(JoinedValues::of);
+    match values {
+        None => set(entries, key, value),
+        Some(values) => set_many(entries, key, &values),
+    }
+}
+
+/// [`set`] for the lyrics, which read trimmed: a lone entry that reads as `value` is kept.
+fn set_lyrics(entries: &[VorbisEntry], value: Option<&str>) -> Vec<VorbisEntry> {
+    let doomed = names(LYRICS);
+    let stored: Vec<&VorbisEntry> = entries
+        .iter()
+        .filter(|e| doomed.contains(&e.key().as_str()))
+        .collect();
+    if let Some(v) = value {
+        if !v.is_empty()
+            && stored.len() == 1
+            && stored[0].key() == LYRICS
+            && kt::trim(&stored[0].value()) == v
+        {
+            return entries.to_vec();
+        }
+    }
+    set(entries, LYRICS, value)
+}
+
+/// `None` keeps; "" removes; anything else becomes the single value of `key`.
+fn set(entries: &[VorbisEntry], key: &str, value: Option<&str>) -> Vec<VorbisEntry> {
+    match value {
+        None => entries.to_vec(),
+        Some("") => set_many(entries, key, &[]),
+        Some(v) => set_many(entries, key, &[v.to_string()]),
+    }
+}
+
+/// Replaces every entry of `key` (and its aliases) with `values`, at the first one's position.
+fn set_many(entries: &[VorbisEntry], key: &str, values: &[String]) -> Vec<VorbisEntry> {
+    let doomed = names(key);
+    let is_doomed = |e: &VorbisEntry| doomed.contains(&e.key().as_str());
+    // Entries that already are exactly these values, in this order, stay where they are.
+    let existing: Vec<&VorbisEntry> = entries.iter().filter(|e| is_doomed(e)).collect();
+    if existing.len() == values.len()
+        && existing
+            .iter()
+            .zip(values)
+            .all(|(e, v)| e.key() == key && &e.value() == v)
+    {
+        return entries.to_vec();
+    }
+    let mut out = Vec::with_capacity(entries.len() + values.len());
+    let mut placed = false;
+    for entry in entries {
+        if !is_doomed(entry) {
+            out.push(entry.clone());
+            continue;
+        }
+        if !placed {
+            out.extend(values.iter().map(|v| reuse(entries, key, v)));
+            placed = true;
+        }
+    }
+    if !placed {
+        out.extend(values.iter().map(|v| reuse(entries, key, v)));
+    }
+    out
+}
+
+/// An existing `key` entry already saying `value` is kept byte for byte.
+fn reuse(entries: &[VorbisEntry], key: &str, value: &str) -> VorbisEntry {
+    entries
+        .iter()
+        .find(|e| e.key() == key && e.value() == value)
+        .cloned()
+        .unwrap_or_else(|| VorbisEntry::of(key, value))
+}
+
+fn numbers(
+    entries: &[VorbisEntry],
+    number_key: &str,
+    total_key: &str,
+    number: Option<&str>,
+    total: Option<&str>,
+) -> Vec<VorbisEntry> {
+    if number.is_none() && total.is_none() {
+        return entries.to_vec();
+    }
+    let current_raw = entries
+        .iter()
+        .find(|e| e.key() == number_key)
+        .map(VorbisEntry::value);
+    let embedded = embedded_total(current_raw.as_deref());
+    let total_names = names(total_key);
+    let totals: Vec<&VorbisEntry> = entries
+        .iter()
+        .filter(|e| total_names.contains(&e.key().as_str()))
+        .collect();
+    let has_total_field = !totals.is_empty();
+    // A half that already reads as the requested number ("03" for 3) is left as written.
+    let same_number = match number {
+        Some(n) if !n.is_empty() => {
+            entries.iter().filter(|e| e.key() == number_key).count() == 1
+                && track_numbers::parse(current_raw.as_deref()) == TagNumbers::strict(n)
+        }
+        _ => false,
+    };
+    let same_total = match total {
+        Some(t) if !t.is_empty() => {
+            let wanted = TagNumbers::strict(t);
+            if has_total_field {
+                totals.len() == 1
+                    && totals[0].key() == total_key
+                    && track_numbers::parse(Some(&totals[0].value())) == wanted
+            } else {
+                embedded == wanted
+            }
+        }
+        _ => false,
+    };
+    numbers_changed(
+        entries,
+        number_key,
+        total_key,
+        if same_number { None } else { number },
+        if same_total { None } else { total },
+    )
+}
+
+fn numbers_changed(
+    entries: &[VorbisEntry],
+    number_key: &str,
+    total_key: &str,
+    number: Option<&str>,
+    total: Option<&str>,
+) -> Vec<VorbisEntry> {
+    if number.is_none() && total.is_none() {
+        return entries.to_vec();
+    }
+    let current_raw = entries
+        .iter()
+        .find(|e| e.key() == number_key)
+        .map(VorbisEntry::value);
+    let embedded = embedded_total(current_raw.as_deref());
+    let total_names = names(total_key);
+    let has_total_field = entries
+        .iter()
+        .any(|e| total_names.contains(&e.key().as_str()));
+    let mut out = entries.to_vec();
+    if let Some(n) = number {
+        out = set(&out, number_key, Some(n));
+        // "3/12" carried its total inside; keep it when the total itself was not edited.
+        if total.is_none() && !has_total_field {
+            if let Some(e) = embedded {
+                out = set(&out, total_key, Some(&e.to_string()));
+            }
+        }
+    } else if let Some(raw) = current_raw.as_deref().filter(|r| r.contains('/')) {
+        // The total is about to live in its own field: the pair must not keep a stale copy.
+        if let Some(parsed) = track_numbers::parse(Some(raw)) {
+            out = set(&out, number_key, Some(&parsed.to_string()));
+        }
+    }
+    if let Some(t) = total {
+        out = set(&out, total_key, Some(t));
+    }
+    out
 }
 
 fn embedded_total(pair: Option<&str>) -> Option<i32> {

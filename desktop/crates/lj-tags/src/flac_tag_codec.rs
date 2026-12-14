@@ -1,23 +1,35 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: FlacTagCodec.kt (recognizes, identityComments, parse, parts, read, readCover; plan,
-// rebuild, padding, serialize, audioDigest and inventory are write/verification path)
+// Kotlin: FlacTagCodec.kt
+
+//! FLAC: `fLaC`, STREAMINFO, metadata blocks, audio frames.
+//!
+//! The whole metadata region is rebuilt to its current size whenever it fits (comments and the
+//! cover rewritten, every other block byte for byte, the rest handed to PADDING), so the audio never
+//! moves. Only a region that cannot hold the edit is laid out anew, with `SPARE_BYTES` spare.
 
 use crate::checksums::Crc32;
 use crate::pictures::{CoverTarget, FlacPicture};
 use crate::tag_io::Source;
-use crate::tag_model::{CoverInfo, CoverPicture, TagFormat, TagRefusal, TagSnapshot};
+use crate::tag_model::{
+    CoverEdit, CoverInfo, CoverPicture, TagEdits, TagFormat, TagRefusal, TagSnapshot,
+};
 use crate::vorbis_comments::{self, VorbisComments};
+use crate::write_plan::{self, OutputSegment, WritePlan, SPARE_BYTES};
 
 const MAGIC: &[u8; 4] = b"fLaC";
 const STREAMINFO: u8 = 0;
+const PADDING: u8 = 1;
+const MAX_BLOCK: usize = 0xFF_FFFF;
+const NEW_VENDOR: &[u8] = b"LatentJam";
 const VORBIS_COMMENT: u8 = 4;
 const PICTURE: u8 = 6;
 const INVALID: u8 = 127;
 const STREAMINFO_LENGTH: i64 = 34;
 const MAX_BLOCKS: usize = 10_000;
 
+#[derive(Clone)]
 struct Block {
     kind: u8,
     body: Vec<u8>,
@@ -25,7 +37,6 @@ struct Block {
 
 struct Layout {
     blocks: Vec<Block>,
-    #[allow(dead_code)] // where the audio starts: the write path's
     audio_start: i64,
 }
 
@@ -33,7 +44,6 @@ struct Layout {
 struct Parts {
     comments: Option<VorbisComments>,
     target: Option<FlacPicture>,
-    #[allow(dead_code)] // which block an edit replaces: the write path's
     target_block: Option<usize>,
     /// The picture that would become the cover if `target` were removed.
     next: Option<FlacPicture>,
@@ -196,4 +206,231 @@ pub fn read_cover(source: &dyn Source) -> Option<CoverPicture> {
         bytes: p.data,
         mime: p.mime,
     })
+}
+
+pub fn plan(source: &dyn Source, edits: &TagEdits) -> WritePlan {
+    let normalized = edits.normalized();
+    if normalized.is_empty() {
+        return WritePlan::NoChange;
+    }
+    if let Some(refusal) = write_plan::edit_refusal(&normalized) {
+        return WritePlan::Refused(refusal);
+    }
+    let layout = match parse(source) {
+        Err(reason) => return WritePlan::Refused(reason),
+        Ok(layout) => layout,
+    };
+    let Some(parts) = parts(&layout) else {
+        return WritePlan::Refused(TagRefusal::FlacMalformedMetadata);
+    };
+    let blocks = rebuild(&layout, &parts, &normalized);
+    if blocks.iter().any(|b| b.body.len() > MAX_BLOCK) {
+        return WritePlan::Refused(TagRefusal::FlacBlockTooLarge);
+    }
+
+    let unchanged: Vec<&Block> = layout.blocks.iter().filter(|b| b.kind != PADDING).collect();
+    if unchanged.len() == blocks.len()
+        && unchanged
+            .iter()
+            .zip(&blocks)
+            .all(|(a, b)| a.kind == b.kind && a.body == b.body)
+    {
+        return WritePlan::NoChange;
+    }
+
+    let region = layout.audio_start - 4;
+    let remainder = region - blocks.iter().map(|b| 4 + b.body.len() as i64).sum::<i64>();
+    if remainder == 0 || remainder >= 4 {
+        let Some(old_region) = source.read(4, region) else {
+            return WritePlan::Refused(TagRefusal::Truncated);
+        };
+        let new_region = if remainder == 0 {
+            serialize(&blocks)
+        } else {
+            let mut all = blocks;
+            all.extend(padding_blocks(remainder));
+            serialize(&all)
+        };
+        return write_plan::patch_or_no_change(
+            4,
+            &old_region,
+            &new_region,
+            source.length(),
+            source.length(),
+        );
+    }
+    let mut all = blocks;
+    all.extend(padding_blocks(4 + i64::from(SPARE_BYTES)));
+    let mut head = MAGIC.to_vec();
+    head.extend(serialize(&all));
+    WritePlan::StreamingRewrite(vec![
+        OutputSegment::Bytes(head),
+        OutputSegment::Copy {
+            source_offset: layout.audio_start,
+            length: source.length() - layout.audio_start,
+        },
+    ])
+}
+
+/// Every non-padding block in order, with comments and the cover replaced as `edits` say.
+fn rebuild(layout: &Layout, parts: &Parts, edits: &TagEdits) -> Vec<Block> {
+    let old_entries = parts
+        .comments
+        .as_ref()
+        .map(|c| c.entries.clone())
+        .unwrap_or_default();
+    let entries = vorbis_comments::apply_fields(&old_entries, edits);
+    let comment_body = if parts.comments.is_some() || !entries.is_empty() {
+        let vendor = parts
+            .comments
+            .as_ref()
+            .map_or_else(|| NEW_VENDOR.to_vec(), |c| c.vendor.clone());
+        Some(VorbisComments { vendor, entries }.encode())
+    } else {
+        None
+    };
+    let cover = &edits.cover;
+    let new_picture = match cover {
+        CoverEdit::Replace { bytes, mime } => {
+            FlacPicture::front_cover(bytes, mime).map(|picture| FlacPicture {
+                kind: FlacPicture::FRONT_COVER,
+                mime: picture.mime,
+                description: parts
+                    .target
+                    .as_ref()
+                    .map(|t| t.description.clone())
+                    .unwrap_or_default(),
+                width: picture.width,
+                height: picture.height,
+                depth: picture.depth,
+                colors: 0,
+                data: picture.data,
+            })
+        }
+        _ => None,
+    };
+    let mut out: Vec<Block> = Vec::with_capacity(layout.blocks.len() + 2);
+    let mut comment_placed = false;
+    let mut picture_placed = false;
+    for (index, block) in layout.blocks.iter().enumerate() {
+        if block.kind == PADDING {
+            continue;
+        } else if block.kind == VORBIS_COMMENT {
+            if let Some(body) = &comment_body {
+                out.push(Block {
+                    kind: VORBIS_COMMENT,
+                    body: body.clone(),
+                });
+            }
+            comment_placed = true;
+        } else if Some(index) == parts.target_block && *cover != CoverEdit::Keep {
+            if let Some(p) = &new_picture {
+                out.push(Block {
+                    kind: PICTURE,
+                    body: p.encode(),
+                });
+            }
+            picture_placed = true;
+        } else {
+            out.push(block.clone());
+        }
+    }
+    if !comment_placed {
+        if let Some(body) = comment_body {
+            // STREAMINFO is always first, so index 1 exists.
+            out.insert(
+                1.min(out.len()),
+                Block {
+                    kind: VORBIS_COMMENT,
+                    body,
+                },
+            );
+        }
+    }
+    if !picture_placed {
+        if let Some(p) = new_picture {
+            let after_comments = out
+                .iter()
+                .position(|b| b.kind == VORBIS_COMMENT)
+                .map_or(1, |i| i + 1);
+            out.insert(
+                after_comments.min(out.len()),
+                Block {
+                    kind: PICTURE,
+                    body: p.encode(),
+                },
+            );
+        }
+    }
+    out
+}
+
+/// PADDING blocks occupying exactly `bytes` (headers included); `bytes` is 0 or at least 4.
+fn padding_blocks(bytes: i64) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut left = bytes;
+    let max = MAX_BLOCK as i64;
+    while left > 0 {
+        let body = if left - 4 <= max {
+            left - 4
+        } else {
+            max.min(left - 8)
+        };
+        out.push(Block {
+            kind: PADDING,
+            body: vec![0; body as usize],
+        });
+        left -= 4 + body;
+    }
+    out
+}
+
+fn serialize(blocks: &[Block]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(blocks.iter().map(|b| 4 + b.body.len()).sum());
+    for (i, block) in blocks.iter().enumerate() {
+        let last = if i + 1 == blocks.len() { 0x80 } else { 0 };
+        let size = block.body.len();
+        out.push(last | block.kind);
+        out.push((size >> 16) as u8);
+        out.push((size >> 8) as u8);
+        out.push(size as u8);
+        out.extend_from_slice(&block.body);
+    }
+    out
+}
+
+/// CRC-32 over exactly the bytes no edit may change (the audio); `None` when unreadable.
+pub fn audio_digest(source: &dyn Source) -> Option<i64> {
+    let layout = parse(source).ok()?;
+    write_plan::crc32_range(
+        source,
+        layout.audio_start,
+        source.length() - layout.audio_start,
+    )
+}
+
+/// An identity for everything the editor does not own, in file order.
+pub fn inventory(source: &dyn Source) -> Vec<String> {
+    let Ok(layout) = parse(source) else {
+        return Vec::new();
+    };
+    let Some(parts) = parts(&layout) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // The vendor string is checked by its own test: a file without comments gains one on its first edit.
+    if let Some(comments) = &parts.comments {
+        for entry in &comments.entries {
+            if !vorbis_comments::is_managed(&entry.key()) {
+                out.push(vorbis_comments::inventory_entry(entry));
+            }
+        }
+    }
+    // Pictures are pinned by TagSnapshot.pictures, which also knows which one an edit changes.
+    for block in &layout.blocks {
+        if block.kind != PADDING && block.kind != VORBIS_COMMENT && block.kind != PICTURE {
+            out.push(format!("block{}:{}", block.kind, Crc32::of(&block.body)));
+        }
+    }
+    out
 }

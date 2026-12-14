@@ -308,8 +308,22 @@ fn the_album_artist_comes_from_any_spelling_of_the_field() {
     assert_eq!(None, from(&[("ALBUMARTIST", "  ")]).album_artist);
 }
 
-// theAlbumArtistIsReadFromAnId3Tpe2Frame is not ported: its input comes from the writer
-// (Id3Tags.updateTag), which the read-only crate does not have.
+#[test]
+fn the_album_artist_is_read_from_an_id3_tpe2_frame() {
+    let tagged = lj_tags::id3_tags::update_tag(
+        &[&[0xFF, 0xFB, 0x90, 0x64][..], &[0u8; 1024]].concat(),
+        &lj_tags::tag_model::TagEdits {
+            album_artist: Some("Various Artists".to_string()),
+            ..lj_tags::tag_model::TagEdits::default()
+        },
+        lj_tags::id3_model::Id3Version::V2_3,
+    )
+    .expect("tagged");
+    assert_eq!(
+        Some("Various Artists".to_string()),
+        tag_facts::embedded_stream(&mut ArraySource::new(tagged)).and_then(|f| f.album_artist)
+    );
+}
 
 fn mpeg_audio() -> Vec<u8> {
     let mut out = vec![0xFF, 0xFB, 0x90, 0x64];

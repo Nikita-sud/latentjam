@@ -1,8 +1,7 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: TagCodec.kt (TagCodec.recognizes/read/readCover, TagCodecs.forSource/read/readCover;
-// plan, planSafely, audioDigest, inventory, EditChecks and Digests are write path)
+// Kotlin: TagCodec.kt (EditChecks and Digests live in write_plan.rs)
 
 use crate::flac_tag_codec;
 use crate::id3_tag_codec;
@@ -10,7 +9,8 @@ use crate::mp4_tag_codec;
 use crate::ogg_tag_codec;
 use crate::pictures::ImageProbe;
 use crate::tag_io::{RandomAccessSource, Reader, Source};
-use crate::tag_model::{CoverPicture, TagSnapshot};
+use crate::tag_model::{CoverPicture, TagEdits, TagRefusal, TagSnapshot};
+use crate::write_plan::WritePlan;
 
 /// Bytes a codec is shown to recognise its container.
 pub const HEAD_BYTES: i32 = 64;
@@ -66,6 +66,47 @@ impl Codec {
             Codec::Mp4 => mp4_tag_codec::identity_comments(source),
             Codec::Id3 => id3_tag_codec::identity_comments(source),
         }
+    }
+
+    /// How to apply `edits`. Never writes; the caller executes the plan.
+    pub fn plan_from(self, source: &dyn Source, edits: &TagEdits) -> WritePlan {
+        match self {
+            Codec::Flac => flac_tag_codec::plan(source, edits),
+            Codec::Ogg => ogg_tag_codec::plan(source, edits),
+            Codec::Mp4 => mp4_tag_codec::plan(source, edits),
+            Codec::Id3 => id3_tag_codec::plan(source, edits),
+        }
+    }
+
+    /// CRC-32 over exactly the bytes no edit may change; `None` when unreadable.
+    pub fn audio_digest(self, source: &dyn Source) -> Option<i64> {
+        match self {
+            Codec::Flac => flac_tag_codec::audio_digest(source),
+            Codec::Ogg => ogg_tag_codec::audio_digest(source),
+            Codec::Mp4 => mp4_tag_codec::audio_digest(source),
+            Codec::Id3 => id3_tag_codec::audio_digest(source),
+        }
+    }
+
+    /// An identity for everything the editor does not own, in file order.
+    pub fn inventory(self, source: &dyn Source) -> Vec<String> {
+        match self {
+            Codec::Flac => flac_tag_codec::inventory(source),
+            Codec::Ogg => ogg_tag_codec::inventory(source),
+            Codec::Mp4 => mp4_tag_codec::inventory(source),
+            Codec::Id3 => id3_tag_codec::inventory(source),
+        }
+    }
+
+    /// [`Codec::plan_from`] over a file; the first read error is the error.
+    pub fn plan(
+        self,
+        source: &dyn RandomAccessSource,
+        edits: &TagEdits,
+    ) -> std::io::Result<WritePlan> {
+        let reader = Reader::new(source);
+        let plan = self.plan_from(&reader, edits);
+        reader.finish(plan)
     }
 
     /// What the file says; a snapshot with a refusal when it cannot be edited.
@@ -139,4 +180,27 @@ pub fn read_cover(
     let reader = Reader::new(source);
     let cover = read_cover_inner(&reader, max_bytes);
     reader.finish(cover)
+}
+
+/// The plan of the codec that recognises the file; `UnsupportedFormat` when none does.
+pub fn plan(source: &dyn RandomAccessSource, edits: &TagEdits) -> std::io::Result<WritePlan> {
+    let reader = Reader::new(source);
+    let plan = match for_source_inner(&reader) {
+        Some(codec) => codec.plan_from(&reader, edits),
+        None => WritePlan::Refused(TagRefusal::UnsupportedFormat),
+    };
+    reader.finish(plan)
+}
+
+/// [`Codec::plan`], where a codec that fails (a read error, a plan breaking its own invariants,
+/// an index past an array) is a refusal: a codec bug must cost the user an edit, never reach the
+/// writer. Kotlin catches every exception here; Rust has no exceptions in the codecs, so this
+/// maps a read error and, as a belt in builds that unwind, a panic.
+pub fn plan_safely(codec: Codec, source: &dyn RandomAccessSource, edits: &TagEdits) -> WritePlan {
+    let attempt =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| codec.plan(source, edits)));
+    match attempt {
+        Ok(Ok(plan)) => plan,
+        _ => WritePlan::Refused(TagRefusal::PlanInconsistent),
+    }
 }

@@ -3,7 +3,7 @@
 
 [package]
 name = "lj-tags"
-description = "LatentJam desktop: reads the tags of audio files, ported from the phone apps' own Kotlin tag code"
+description = "LatentJam desktop: reads and writes the tags of audio files, ported from the phone apps' own Kotlin tag code"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

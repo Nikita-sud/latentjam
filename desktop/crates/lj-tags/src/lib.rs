@@ -1,10 +1,11 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: core/library/.../library/tags (read path), TrackNumbers.kt, ArtistCredits.kt
+// Kotlin: core/library/.../library/tags (incl. write/), TrackNumbers.kt, ArtistCredits.kt
 
-//! Embedded tag reading for ID3v1/ID3v2, FLAC, Ogg (Vorbis, Opus) and MP4, ported from the app's
-//! Kotlin `library.tags` package. Only the read path is here; the writers are not.
+//! Embedded tag reading and writing for ID3v1/ID3v2, FLAC, Ogg (Vorbis, Opus) and MP4, ported
+//! from the app's Kotlin `library.tags` package: the readers, the write planners, the edited-copy
+//! writer, the verification, and the journaled durable writer with its recovery.
 
 #![forbid(unsafe_code)]
 // The code keeps the Kotlin shape (when-branches, if-chains) so it can be compared line by line.
@@ -16,6 +17,7 @@
 
 pub mod artist_credits;
 pub mod checksums;
+pub mod edited_copy;
 pub mod embedded_lyrics;
 pub mod flac_tag_codec;
 pub mod genre_tags;
@@ -40,10 +42,13 @@ pub mod tag_facts;
 pub mod tag_io;
 pub mod tag_model;
 pub mod tag_values;
+pub mod tag_verification;
 pub mod text_repair;
 pub mod track_identity_tags;
 pub mod track_numbers;
 pub mod vorbis_comments;
+pub mod write;
+pub mod write_plan;
 
 pub use embedded_lyrics::{LyricLine, Lyrics};
 pub use tag_codec::{Codec, MAX_COVER_BYTES};

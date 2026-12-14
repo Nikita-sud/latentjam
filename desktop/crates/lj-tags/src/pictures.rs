@@ -139,6 +139,26 @@ impl FlacPicture {
     pub const FRONT_COVER: i32 = 3;
     pub const OTHER: i32 = 0;
 
+    pub fn encode(&self) -> Vec<u8> {
+        let mime = self.mime.as_bytes();
+        let description = self.description.as_bytes();
+        let mut out = Vec::with_capacity(32 + mime.len() + description.len() + self.data.len());
+        // Kotlin writes each length as an Int: the low 32 bits.
+        let put32 = |out: &mut Vec<u8>, value: i32| out.extend_from_slice(&value.to_be_bytes());
+        put32(&mut out, self.kind);
+        put32(&mut out, mime.len() as i32);
+        out.extend_from_slice(mime);
+        put32(&mut out, description.len() as i32);
+        out.extend_from_slice(description);
+        put32(&mut out, self.width);
+        put32(&mut out, self.height);
+        put32(&mut out, self.depth);
+        put32(&mut out, self.colors);
+        put32(&mut out, self.data.len() as i32);
+        out.extend_from_slice(&self.data);
+        out
+    }
+
     pub fn decode(body: &[u8]) -> Option<FlacPicture> {
         let mut p = 0usize;
         let get32 = |p: &mut usize| -> Option<i64> {

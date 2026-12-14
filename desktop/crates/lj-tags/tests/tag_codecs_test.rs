@@ -5,8 +5,12 @@
 
 #[path = "id3b_support/mod.rs"]
 mod support;
+#[path = "write_a_support/mod.rs"]
+mod write_support;
 
 use lj_tags::tag_codec;
+use lj_tags::tag_model::TagEdits;
+use lj_tags::write_plan::WritePlan;
 use lj_tags::{ByteArraySource, TagFormat, TagRefusal};
 use support::{build, cat, flac, latin1_body, mp3_payload, mp4, ogg, pairs, TestFrame};
 
@@ -41,13 +45,50 @@ fn each_format_is_read_by_its_own_codec() {
     }
 }
 
-// Only the read assertions: the plan one is write path.
+#[test]
+fn an_empty_edit_is_no_change_everywhere() {
+    for (format, file) in files() {
+        let plan = tag_codec::plan(&ByteArraySource::new(&file), &TagEdits::default()).expect("io");
+        assert!(matches!(plan, WritePlan::NoChange), "{format:?}: {plan:?}");
+    }
+}
+
+#[test]
+fn an_edit_is_written_correctly_everywhere() {
+    for (_, file) in files() {
+        let codec = tag_codec::for_source(&ByteArraySource::new(&file))
+            .expect("io")
+            .expect("a codec");
+        write_support::assert_write_matches_expectation(
+            codec,
+            &file,
+            &TagEdits {
+                title: Some("Новое".into()),
+                track_number: Some("2".into()),
+                ..Default::default()
+            },
+        );
+    }
+}
+
 #[test]
 fn unknown_containers_are_refused() {
     let wav = cat(&[b"RIFF", &[0; 4], b"WAVEfmt ", &[0; 100]]);
     assert!(tag_codec::read(&ByteArraySource::new(&wav))
         .expect("io")
         .is_none());
+    let plan = tag_codec::plan(
+        &ByteArraySource::new(&wav),
+        &TagEdits {
+            title: Some("x".into()),
+            ..Default::default()
+        },
+    )
+    .expect("io");
+    assert!(
+        matches!(plan, WritePlan::Refused(TagRefusal::UnsupportedFormat)),
+        "{plan:?}"
+    );
     assert!(tag_codec::read(&ByteArraySource::new(&[]))
         .expect("io")
         .is_none());
