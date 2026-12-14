@@ -16,9 +16,13 @@ mod menu;
 #[path = "macos_open.rs"]
 mod open;
 
+#[path = "macos_window.rs"]
+mod window;
+
 pub use media::SystemMediaControls;
 pub use menu::{install_app_menu, MenuCommand};
 pub use open::on_files_opened;
+pub use window::{hide_window, on_reopen, on_will_terminate, show_window};
 
 pub fn app_dirs() -> AppDirs {
     let lib = super::home_dir("HOME").join("Library");

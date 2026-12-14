@@ -239,6 +239,12 @@ define_class!(
             (ivars.handler)(command);
             ivars.busy.set(false);
         }
+
+        /// Window > LatentJam: the window back on the screen, as a click on the Dock icon.
+        #[unsafe(method(showMainWindow:))]
+        fn show_main_window(&self, _sender: &NSMenuItem) {
+            super::window::reopen();
+        }
     }
 
     unsafe impl NSObjectProtocol for MenuTarget {}
@@ -372,6 +378,19 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
         cmd,
     );
     add(mtm, &window, "Zoom", Some(sel!(performZoom:)), "", cmd);
+    separator(mtm, &window);
+    // A window that was closed is not in the list the system keeps at the end of this menu,
+    // so the app names its window itself. ⌘0 is what Mac apps with one main window use.
+    let main_window = add(
+        mtm,
+        &window,
+        "LatentJam",
+        Some(sel!(showMainWindow:)),
+        "0",
+        cmd,
+    );
+    // SAFETY: the target answers `showMainWindow:` with one object argument and is leaked below.
+    unsafe { main_window.setTarget(Some(&target)) };
     separator(mtm, &window);
     add(
         mtm,
