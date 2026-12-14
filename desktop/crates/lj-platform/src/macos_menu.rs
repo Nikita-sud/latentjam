@@ -348,6 +348,19 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     }
     separator(mtm, &view);
     own(&view, "Back", MenuCommand::Back, "[");
+    // Full screen is the window's own action. Naming the item here gives it ⌃⌘F, the shortcut
+    // Mac apps use: the item the system adds by itself to a View menu only has the Globe key
+    // one, and ⌃⌘F then does nothing. The system keeps the title in step (Enter / Exit) and
+    // adds no second item when one with this action is already there.
+    separator(mtm, &view);
+    add(
+        mtm,
+        &view,
+        "Enter Full Screen",
+        Some(sel!(toggleFullScreen:)),
+        "f",
+        cmd | NSEventModifierFlags::Control,
+    );
 
     // No shortcuts on these: see the module text.
     let controls = submenu(mtm, &bar, "Controls");
