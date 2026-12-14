@@ -1341,6 +1341,7 @@ dependencies = [
  "lj-core",
  "lj-platform",
  "lj-ui",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1511,6 +1512,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-media-player",
  "rfd",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

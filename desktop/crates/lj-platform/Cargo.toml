@@ -29,3 +29,5 @@ objc2-media-player = { version = "0.3", default-features = false, features = ["s
 # (MIT / Apache-2.0), already in the build through the window and sound libraries.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+# The media panel is part of the Windows Runtime, which only the larger binding has.
+windows = { version = "0.62", features = ["Foundation", "Media", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
