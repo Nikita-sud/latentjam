@@ -78,17 +78,6 @@ jobs:
         run: cargo test --locked --workspace --no-fail-fast
       - name: Tests, release build
         run: cargo test --locked --workspace --release --no-fail-fast
-      # Pictures of the program's window taken by the tests above (app/tests/windows_window.rs),
-      # with what the program wrote, for a person to look at. They show the app on three made-up
-      # songs and nothing else. Kept with this run for a week; not published anywhere.
-      - name: Keep the pictures of the window
-        if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: window-${{ runner.arch }}
-          path: desktop/target/tmp/window-shots
-          if-no-files-found: warn
-          retention-days: 7
       - name: Tests without vector code
         run: cargo test --locked --release -p lj-infer --no-fail-fast
         env:
