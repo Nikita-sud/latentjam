@@ -225,6 +225,9 @@ pub enum Message {
     SearchInput(String),
     SearchSubmit,
     Key(keyboard::Key, keyboard::Modifiers),
+    /// A command of the system menu bar (macOS), as the action its shortcut would give.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MenuAction(keys::Action),
     /// Round two: favorites, playlists, folders, statistics, settings, dialogs.
     X(extra::X),
     /// A press the anchor widget took before the button under it.
@@ -398,12 +401,30 @@ impl App {
         let menu = {
             let (tx, rx) = mpsc::unbounded();
             lj_platform::install_app_menu(move |c| {
-                let _ = tx.unbounded_send(match c {
-                    lj_platform::MenuCommand::AddFolder => Message::AddFolder,
-                    lj_platform::MenuCommand::TogglePlay => Message::Toggle,
-                    lj_platform::MenuCommand::Next => Message::Next,
-                    lj_platform::MenuCommand::Previous => Message::Previous,
-                });
+                use keys::Action;
+                use lj_platform::MenuCommand as C;
+                let _ = tx.unbounded_send(Message::MenuAction(match c {
+                    C::Settings => Action::Settings,
+                    C::AddFolder => Action::AddFolder,
+                    C::Refresh => Action::Refresh,
+                    C::Search => Action::Search,
+                    C::Queue => Action::Queue,
+                    C::Lyrics => Action::Lyrics,
+                    C::BigPlayer => Action::BigPlayer,
+                    C::Page(n) => Action::Tab(usize::from(n)),
+                    C::Back => Action::Back,
+                    C::TogglePlay => Action::Toggle,
+                    C::Next => Action::Next,
+                    C::Previous => Action::Previous,
+                    C::VolumeUp => Action::Volume(0.05),
+                    C::VolumeDown => Action::Volume(-0.05),
+                    C::Mute => Action::Mute,
+                    C::Shuffle => Action::Mode,
+                    C::Repeat => Action::Repeat,
+                    C::Favorite => Action::Favorite,
+                    C::Information => Action::Info,
+                    C::EditTags => Action::EditTags,
+                }));
             });
             Task::run(rx, |m| m)
         };
@@ -415,6 +436,18 @@ impl App {
             app.start_scan()
         };
         let window = window::latest().and_then(|id| Task::done(Message::Window(id)));
+        // On Windows the title bar and the taskbar show the program's icon only when the window is
+        // given it; elsewhere the package carries it.
+        #[cfg(target_os = "windows")]
+        let window = Task::batch([
+            window,
+            window::latest()
+                .and_then(window::raw_id::<Message>)
+                .then(|raw| {
+                    lj_platform::set_window_icons(raw);
+                    Task::none()
+                }),
+        ]);
         let theme = Task::batch([
             iced::system::theme().map(Message::SystemTheme),
             if cfg!(target_os = "linux") {
