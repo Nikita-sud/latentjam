@@ -700,6 +700,70 @@ fn history_lines_follow_the_tracker() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// (d1b) A file opened before the scan found it (a file opened from Finder at launch, say):
+/// when the library arrives with it, the temporary track becomes the library's track in place
+/// (the queue, its row, the position and the playing stay) and the listen in progress is
+/// written under the library's id, as one listen from its real start. A file outside the
+/// library stays temporary and writes nothing.
+#[test]
+fn an_opened_file_turns_into_its_library_track_when_the_scan_finds_it() {
+    let dir = temp_dir("adopt");
+    let data = dir.join("data");
+    let inside = dir.join("inside.flac");
+    write_flac(&inside, RATE, &level(L2, 6.0, RATE));
+    let outside = dir.join("outside.flac");
+    write_flac(&outside, RATE, &level(L1, 2.0, RATE));
+    let mut rig = Rig::new(config(Some(data)));
+    rig.send(Command::OpenFiles(vec![inside.clone(), outside.clone()]));
+    let s = state(&mut rig);
+    assert!(s.track.as_ref().unwrap().id.0.starts_with("ext:"), "{s:?}");
+    assert!(s.playing);
+    rig.run_ms(2_000);
+    let before = state(&mut rig);
+    assert!(before.position_ms >= 1_500, "{}", before.position_ms);
+
+    let in_library = lj_core::Track::from_tags(
+        inside.clone(),
+        lj_core::TagInfo {
+            title: Some("Inside".into()),
+            duration_ms: 6_000,
+            ..Default::default()
+        },
+        std::fs::metadata(&inside).unwrap().len(),
+        0,
+    );
+    rig.send(Command::SetLibrary(std::sync::Arc::from(vec![
+        in_library.clone()
+    ])));
+    let s = state(&mut rig);
+    assert_eq!(s.track.as_ref().unwrap().id, in_library.id, "{s:?}");
+    assert_eq!(s.queue.len(), 2);
+    assert_eq!(s.queue_index, 0);
+    assert_eq!(s.queue[0].id, in_library.id);
+    assert!(
+        s.queue[1].id.0.starts_with("ext:"),
+        "the outside file stays temporary"
+    );
+    assert!(s.playing);
+    assert!(
+        s.position_ms >= before.position_ms,
+        "{} after {}: the track went on, not over",
+        s.position_ms,
+        before.position_ms
+    );
+    // The rest of it, then the outside file through.
+    rig.run_ms(4_000 + 2_600);
+    rig.send(Command::Shutdown);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    assert_eq!(events.len(), 1, "{events:#?}");
+    let e = &events[0];
+    assert_eq!(e.track_id.as_str(), in_library.id.0);
+    assert!(e.completed && !e.skipped, "{e:?}");
+    // From its real start: the two seconds before the scan are in it.
+    assert!(e.listened_ms.unwrap() >= 5_400, "{e:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (d2) The privacy switch: with history off nothing is written, not even the listen that was
 /// under way when it went off; turned on mid-track, that play is still left out and recording
 /// starts with the next one. Clearing empties the log and keeps the play under way out of it.

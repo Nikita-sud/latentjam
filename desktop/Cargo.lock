@@ -1405,6 +1405,7 @@ dependencies = [
 name = "latentjam"
 version = "0.1.0"
 dependencies = [
+ "lj-app-analysis",
  "lj-audio",
  "lj-core",
  "lj-platform",
@@ -1492,6 +1493,17 @@ dependencies = [
  "lj-codecs",
  "lj-core",
  "lj-infer",
+]
+
+[[package]]
+name = "lj-app-analysis"
+version = "0.1.0"
+dependencies = [
+ "lj-analysis",
+ "lj-core",
+ "lj-platform",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1643,6 +1655,7 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "image",
+ "lj-app-analysis",
  "lj-audio",
  "lj-core",
  "lj-dsp",
@@ -1655,7 +1668,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny-skia",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

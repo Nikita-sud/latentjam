@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 lj-core.workspace = true
 lj-platform.workspace = true
+lj-app-analysis.workspace = true
 lj-player.workspace = true
 lj-library = { path = "../lj-library" }
 lj-tags = { path = "../lj-tags" }
@@ -33,10 +34,6 @@ iced = { version = "0.14", default-features = false, features = [
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # Embedded covers: only the two formats covers come in, no other decoder.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-
-# Cover work runs on threads of lower priority, so it never competes with the sound.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 lj-audio.workspace = true

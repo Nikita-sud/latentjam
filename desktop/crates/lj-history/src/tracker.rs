@@ -226,6 +226,28 @@ impl HistorySessionTracker {
         finished
     }
 
+    /// The track in progress is known as `to` from now on (desktop: a file opened from outside
+    /// the library, played under a temporary id, that a scan has since found in the library).
+    /// The listen goes on as one, from its real start, and is written under `to`. Returns
+    /// whether the track in progress was `from`.
+    pub fn rename_current(&mut self, from: &TrackId, to: &TrackId) -> bool {
+        for flushed in [self.flushed.as_mut(), self.resumed_from.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            if &flushed.track_id == from {
+                flushed.track_id = to.clone();
+            }
+        }
+        match self.current_track_id.as_mut() {
+            Some(id) if id == from => {
+                *id = to.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The session in progress as it stands at [now_ms] (what [flush] would return), with nothing
     /// closed and nothing changed.
     pub fn in_progress(&self, now_ms: Option<i64>) -> Option<ListenEvent> {

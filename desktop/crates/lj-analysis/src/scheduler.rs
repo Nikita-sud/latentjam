@@ -15,7 +15,9 @@
 //! - Memory per track: only the three windows are decoded, each after a seek (see
 //!   [`crate::audio::decode`]); a worker holds one window (1.25 MB) plus ~10 s of source PCM.
 //! - A corrupt file is a recorded failure and the queue goes on; a decoder panic is caught where
-//!   the build unwinds (with `panic = "abort"`, as the release profile has it, it ends the process).
+//!   the build unwinds (with `panic = "abort"`, as the release profile has it, it ends the process;
+//!   the desktop app therefore runs a pass in a process of its own, `lj-app-analysis`, and names
+//!   the track a worker is on through [`Options::observer`]).
 //! - Progress: [`Analyzer::progress`].
 
 use std::collections::VecDeque;
@@ -52,6 +54,14 @@ impl Models {
     /// Loads the shipped assets from `dir`, checking each version file against the version this
     /// crate stores under (a mismatch would file vectors under the wrong version).
     pub fn load(dir: &Path) -> Result<Models, Error> {
+        Models::load_with_knowledge(dir, load_knowledge(dir))
+    }
+
+    /// As [`load`](Self::load), with the artist knowledge already read ([`load_knowledge`]).
+    pub fn load_with_knowledge(
+        dir: &Path,
+        knowledge: Option<Arc<ArtistKnowledge>>,
+    ) -> Result<Models, Error> {
         let read = |name: &str| {
             std::fs::read(dir.join(name)).map_err(|e| Error::Model(format!("{name}: {e}")))
         };
@@ -86,20 +96,42 @@ impl Models {
             }
             _ => None,
         };
-        let entities = read(assets::MUSIC_ENTITIES)
-            .ok()
-            .and_then(EntityIndex::parse);
-        let pack = read(assets::ARTIST_KNOWLEDGE)
-            .ok()
-            .and_then(KnowledgePack::parse);
-        let knowledge = (entities.is_some() || pack.is_some())
-            .then(|| Arc::new(ArtistKnowledge::new(entities, pack)));
         Ok(Models {
             audio,
             text,
             head,
             knowledge,
         })
+    }
+}
+
+/// The artist knowledge in `dir` (entity index and knowledge pack), without the models: what
+/// [`Library::synchronize`] needs to judge whether a text vector is still current.
+pub fn load_knowledge(dir: &Path) -> Option<Arc<ArtistKnowledge>> {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok();
+    let entities = read(assets::MUSIC_ENTITIES).and_then(EntityIndex::parse);
+    let pack = read(assets::ARTIST_KNOWLEDGE).and_then(KnowledgePack::parse);
+    (entities.is_some() || pack.is_some()).then(|| Arc::new(ArtistKnowledge::new(entities, pack)))
+}
+
+/// What a worker tells an [`Observer`] about a track, on the worker's own thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackEvent<'a> {
+    /// The worker is about to decode this track (before its first byte is read).
+    Started(&'a str),
+    /// The worker is done with it (vector, failure or cancelled).
+    Finished(&'a str),
+}
+
+/// Told when a worker starts and ends a track, synchronously on that worker: the analysis
+/// process writes the start down before the decoder runs, so a decoder that ends the process
+/// (`panic = "abort"`) names its track.
+#[derive(Clone)]
+pub struct Observer(pub Arc<dyn Fn(TrackEvent<'_>) + Send + Sync>);
+
+impl std::fmt::Debug for Observer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Observer")
     }
 }
 
@@ -114,6 +146,8 @@ pub struct Options {
     pub playback_rest: Duration,
     /// Save at least this often while results come in.
     pub save_every: Duration,
+    /// Told of every track a worker starts and ends.
+    pub observer: Option<Observer>,
 }
 
 impl Default for Options {
@@ -123,6 +157,7 @@ impl Default for Options {
             playback_workers: 1,
             playback_rest: Duration::from_millis(250),
             save_every: Duration::from_secs(30),
+            observer: None,
         }
     }
 }
@@ -463,6 +498,9 @@ fn work(
         let Some(path) = track.path.clone() else {
             continue;
         };
+        if let Some(o) = &opts.observer {
+            (o.0)(TrackEvent::Started(&track.id));
+        }
         let _ = tx.send(Message::Started(track.id.clone()));
         // The first window follows the check above; the others check again.
         let mut first = true;
@@ -471,6 +509,9 @@ fn work(
         let result = catch_unwind(AssertUnwindSafe(|| {
             session.embed(&path, track.duration_ms, &mut checkpoint)
         }));
+        if let Some(o) = &opts.observer {
+            (o.0)(TrackEvent::Finished(&track.id));
+        }
         let result = match result {
             Ok(Ok(r)) => r,
             Ok(Err(Stopped)) => return,

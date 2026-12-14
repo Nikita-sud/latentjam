@@ -550,6 +550,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .spacing(20)
             .into(),
         ),
+        Dialog::AnalysisFailures => failures_dialog(app, f),
         Dialog::ClearHistory => modal(
             app,
             f,
@@ -573,6 +574,47 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .into(),
         ),
     })
+}
+
+/// The tracks the analysis could not analyse: each file and why.
+fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let mut rows = column![].spacing(12);
+    for fl in &app.x.analysis.failures {
+        rows = rows.push(
+            column![
+                text(fl.path.clone()).size(14).color(p.on),
+                label(fl.reason.clone(), SECONDARY, p.dim),
+            ]
+            .spacing(2),
+        );
+    }
+    let body = column![
+        title(app, s::ANALYSIS_PROBLEMS),
+        para(s::ANALYSIS_PROBLEMS_BODY, BODY, p.dim),
+        container(
+            scrollable(container(rows).padding(Padding {
+                top: 0.0,
+                right: 12.0,
+                bottom: 0.0,
+                left: 0.0,
+            }))
+            .style(styles::scrollbar(p))
+            .height(Length::Shrink),
+        )
+        .max_height(fields_room(f, 48.0)),
+        buttons(vec![kind_button(
+            look,
+            Kind::Filled,
+            s::CLOSE,
+            None,
+            40.0,
+            Some(x(X::Cancel))
+        )]),
+    ]
+    .spacing(20);
+    modal(app, f, 560.0, body.into())
 }
 
 /// The snackbar: bottom centre, above the player bar, with Undo when there is one.

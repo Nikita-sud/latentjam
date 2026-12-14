@@ -24,7 +24,7 @@ use lj_playback::random::{shuffle, KotlinRandom};
 use lj_playback::session::{PlaybackSession, SessionConfig};
 use lj_playback::sleep_timer::{SleepTimerController, SleepTimerHost, SleepTimerState};
 use lj_playback::starts::{moved_toward_playhead, PlaybackStartLedger};
-use lj_playback::temporary::temporary_track_id;
+use lj_playback::temporary::{is_temporary_track_id, temporary_track_id};
 use lj_playback::ShuffleMode;
 
 use crate::history::{HistoryRecorder, HistoryView};
@@ -446,6 +446,7 @@ impl PlayerCore {
             Command::SetLibrary(tracks) => {
                 self.library = tracks;
                 self.library_index = None;
+                self.adopt_library_tracks();
             }
             Command::PlayAt(row) => {
                 if self.ensure_session() {
@@ -827,6 +828,87 @@ impl PlayerCore {
             s.play_row(target, None, play);
         } else if let Some(p) = self.pending.as_mut() {
             p.position_ms = 0;
+        }
+    }
+
+    /// Temporary tracks (files opened from outside the library) that the new library holds
+    /// become its tracks, in place: the queue's order, its row, the position and whether it
+    /// plays stay as they are, and the listen in progress goes on as the library track's, from
+    /// its real start.
+    fn adopt_library_tracks(&mut self) {
+        let (queue, index) = self.queue_and_index();
+        let mut found: Vec<(String, TrackDescriptor)> = Vec::new();
+        let candidates: Vec<String> = queue
+            .iter()
+            .chain(self.source_queue.iter())
+            .filter(|t| is_temporary_track_id(&t.id.0))
+            .filter_map(|t| t.audio_uri.clone())
+            .collect();
+        for uri in candidates {
+            if found.iter().any(|(u, _)| *u == uri) {
+                continue;
+            }
+            if let Some(d) = self.library_track(&lj_core::track_key(Path::new(&uri))) {
+                found.push((uri, d));
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        let swap = |t: &TrackDescriptor| -> Option<TrackDescriptor> {
+            if !is_temporary_track_id(&t.id.0) {
+                return None;
+            }
+            let uri = t.audio_uri.as_ref()?;
+            found.iter().find(|(u, _)| u == uri).map(|(_, d)| d.clone())
+        };
+        let mut renames: Vec<(TrackId, TrackId)> = Vec::new();
+        let mut note = |from: &TrackId, to: &TrackId| {
+            if !renames.iter().any(|(f, _)| f == from) {
+                renames.push((from.clone(), to.clone()));
+            }
+        };
+        let mut changed = false;
+        let new_queue: Vec<TrackDescriptor> = queue
+            .iter()
+            .map(|t| match swap(t) {
+                Some(d) => {
+                    note(&t.id, &d.id);
+                    changed = true;
+                    d
+                }
+                None => t.clone(),
+            })
+            .collect();
+        self.source_queue = self
+            .source_queue
+            .iter()
+            .map(|t| match swap(t) {
+                Some(d) => {
+                    note(&t.id, &d.id);
+                    d
+                }
+                None => t.clone(),
+            })
+            .collect();
+        for (from, to) in &renames {
+            if let Some(s) = self.session.as_mut() {
+                s.ledger_mut().rename(from, to);
+            }
+            if let Some(p) = self.pending.as_mut() {
+                if let Some(l) = p.ledger.as_mut() {
+                    l.rename(from, to);
+                }
+                if let Some(start) = p.start.as_mut().filter(|s| &s.track_id == from) {
+                    start.track_id = to.clone();
+                }
+            }
+            if let Some(h) = self.history.as_mut() {
+                h.rename(from, to);
+            }
+        }
+        if changed {
+            self.apply_queue(new_queue, index);
         }
     }
 

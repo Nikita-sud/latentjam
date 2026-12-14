@@ -24,10 +24,23 @@ mod os;
 #[path = "windows.rs"]
 mod os;
 
+/// Thread and process priority for background work, and giving freed memory back.
+pub mod prio;
+
+/// Whether the computer runs on its battery and how full it is.
+pub mod power;
+
 /// The models and data packs that came with the program: inside the app bundle on macOS, beside
-/// the program on Windows.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// the program on Windows, beside the program or under its install prefix on Linux
+/// (`<exe dir>/ml`, then `<exe dir>/../share/latentjam/ml`).
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use os::bundled_ml_dir;
+
+/// The models that came with the program (nothing on this OS).
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub fn bundled_ml_dir() -> Option<PathBuf> {
+    None
+}
 /// Files opened with the app from Finder or the Dock, which macOS does not put on the command line.
 #[cfg(target_os = "macos")]
 pub use os::on_files_opened;

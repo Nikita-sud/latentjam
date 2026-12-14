@@ -4,8 +4,11 @@
 //! The listening history, fed from the player's states as the phone feeds it
 //! (`launchPlaybackHistoryRecorder`, PlaybackHistoryRecorder.kt): every state goes to the
 //! [`HistorySessionTracker`] with the time read when the state was made; a finished listen is
-//! written to the log. A temporary track (a file opened from outside the library) reads as
-//! nothing playing. A pause that holds for a second ends the sitting (`PAUSE_SETTLE_MS`), as on the
+//! written to the log. A temporary track (a file opened from outside the library) is followed
+//! like any other but its listen is not written: the log names library tracks only. When a scan
+//! finds that file in the library, the track is renamed ([`HistoryRecorder::rename`]) and the
+//! listen in progress is written under the library's id, from its real start (the tracker keeps
+//! one listen; nothing is split or restarted). A pause that holds for a second ends the sitting (`PAUSE_SETTLE_MS`), as on the
 //! phone when the app is not on screen, and so do Stop and quitting.
 
 use std::path::Path;
@@ -143,10 +146,11 @@ impl HistoryRecorder {
         } else if self.paused_since.is_none() {
             self.paused_since = Some(now_ms);
         }
+        // Temporary tracks are followed too (their listens are dropped at the write), so one
+        // that turns into a library track keeps its listen.
         let track = view
             .track_id
             .as_ref()
-            .filter(|id| !is_temporary_track_id(&id.0))
             .map(|id| lj_history::types::TrackId::new(&id.0));
         let signal = view.start.as_ref().map(|s| {
             ListenStartSignal::new(
@@ -191,7 +195,30 @@ impl HistoryRecorder {
         }
     }
 
+    /// The track `from` (a temporary track) is the library's `to` from now on: the listen in
+    /// progress continues under `to`.
+    pub fn rename(&mut self, from: &TrackId, to: &TrackId) {
+        self.tracker.rename_current(
+            &lj_history::types::TrackId::new(&from.0),
+            &lj_history::types::TrackId::new(&to.0),
+        );
+        if let Some(last) = self.last.as_mut() {
+            if last.track_id.as_ref() == Some(from) {
+                last.track_id = Some(to.clone());
+            }
+            if let Some(start) = last.start.as_mut().filter(|s| &s.track_id == from) {
+                start.track_id = to.clone();
+            }
+        }
+        if let Some((id, _)) = self.ignored.as_mut().filter(|(id, _)| id == &from.0) {
+            *id = to.0.clone();
+        }
+    }
+
     fn write(&mut self, event: ListenEvent) {
+        if is_temporary_track_id(event.track_id.as_str()) {
+            return;
+        }
         // As on the phone, a failed write costs this listen only; recording goes on.
         if let Err(e) = self.history.record(event) {
             eprintln!("[history] a listen could not be written: {e}");
