@@ -20,7 +20,7 @@ command line tools (`codesign`, `iconutil`, `sips`, `hdiutil`, `strip`, `swift`)
 ## What the package holds
 
 - The binary (symbols stripped) and `Info.plist` (from `Info.plist.in`; bundle id
-  `io.github.nikitasud.latentjam.desktop`, minimum macOS 14.0).
+  `io.github.nikitasud.latentjam.desktop`, minimum macOS 14.2).
 - In `Info.plist`, the audio types the app plays (mp3, flac, ogg, opus, m4a, aac, wav), so Finder
   offers it under Open With and its Dock icon takes dropped files. It does not make itself the
   default player. The files reach the program through `lj_platform::on_files_opened`.
