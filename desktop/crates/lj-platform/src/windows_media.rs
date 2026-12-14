@@ -53,7 +53,7 @@ type Handler = Arc<Mutex<Option<Box<dyn Fn(MediaButton) + Send>>>>;
 enum Command {
     Show(Option<NowPlaying>),
     #[cfg(test)]
-    Read(Sender<Option<Shown>>),
+    Read(Sender<Result<Shown, String>>),
     Quit,
 }
 
@@ -270,15 +270,24 @@ impl Panel {
 
     #[cfg(test)]
     fn read(&self) -> windows::core::Result<Shown> {
-        let music = self.controls.DisplayUpdater()?.MusicProperties()?;
+        let updater = self.controls.DisplayUpdater()?;
         let status = self.controls.PlaybackStatus()?;
+        // A cleared panel is of no kind, and Windows refuses to hand out the music fields then.
+        let text = |field: fn(
+            &windows::Media::MusicDisplayProperties,
+        ) -> windows::core::Result<HSTRING>| {
+            if updater.Type()? != MediaPlaybackType::Music {
+                return Ok(String::new());
+            }
+            field(&updater.MusicProperties()?).map(|t| t.to_string())
+        };
         Ok(Shown {
             enabled: self.controls.IsEnabled()?,
             playing: status == MediaPlaybackStatus::Playing,
             closed: status == MediaPlaybackStatus::Closed,
-            title: music.Title()?.to_string(),
-            artist: music.Artist()?.to_string(),
-            album: music.AlbumTitle()?.to_string(),
+            title: text(|m| m.Title())?,
+            artist: text(|m| m.Artist())?,
+            album: text(|m| m.AlbumTitle())?,
         })
     }
 }
@@ -332,7 +341,7 @@ fn run(commands: Receiver<Command>, ready: Sender<Option<u32>>, handler: Handler
                     }
                     #[cfg(test)]
                     Command::Read(answer) => {
-                        let _ = answer.send(panel.read().ok());
+                        let _ = answer.send(panel.read().map_err(|e| e.to_string()));
                     }
                     // SAFETY: asks this thread's own loop to end.
                     Command::Quit => unsafe { PostQuitMessage(0) },
@@ -434,7 +443,7 @@ mod tests {
         controls.send(Command::Read(tx));
         rx.recv()
             .expect("the controls' thread answers")
-            .expect("the panel can be read")
+            .unwrap_or_else(|e| panic!("the panel cannot be read: {e}"))
     }
 
     #[test]
