@@ -1490,6 +1490,13 @@ name = "lj-infer"
 version = "0.1.0"
 
 [[package]]
+name = "lj-library"
+version = "0.1.0"
+dependencies = [
+ "lj-tags",
+]
+
+[[package]]
 name = "lj-map"
 version = "0.1.0"
 
