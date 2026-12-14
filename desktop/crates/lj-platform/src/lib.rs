@@ -96,7 +96,7 @@ pub use os::{
 /// Small pictures the system lays over the window, for what moves with the music: drawing them
 /// costs none of the graphics memory a frame of the window costs on macOS.
 #[cfg(target_os = "macos")]
-pub use os::{clear_window_patch, set_window_patch, WindowPatch};
+pub use os::{clear_window_patch, set_window_patch, set_window_patch_if, WindowPatch};
 
 /// Overrides both data and cache folders with one folder (`<it>/data`, `<it>/cache`), for tests
 /// and portable installs.

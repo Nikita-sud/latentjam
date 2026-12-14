@@ -11,7 +11,9 @@
 //! none of it: the compositor, another process, puts it on screen.
 //!
 //! So what moves with the music can be drawn into a patch, and the window itself left alone.
-//! Both functions can be called from any thread; the work is done on the main thread.
+//! The functions can be called from any thread; the work is done on the main thread, at once
+//! when they are called there (so that a patch moves in the same turn as the frame that moved
+//! its place), else as soon as the main thread is free.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -52,10 +54,25 @@ pub struct WindowPatch {
 /// is not of the size it states, or an id that is not one of the app's windows, does nothing.
 /// See [`hide_window`](super::hide_window) for `raw_id`.
 pub fn set_window_patch(raw_id: u64, slot: u32, patch: WindowPatch) {
+    set_window_patch_if(raw_id, slot, patch, || true);
+}
+
+/// As [`set_window_patch`], but `still` is asked first, on the main thread, and the patch is laid
+/// only if it answers true: a patch drawn on another thread can be overtaken there by a newer one
+/// before the main thread gets to it.
+pub fn set_window_patch_if(
+    raw_id: u64,
+    slot: u32,
+    patch: WindowPatch,
+    still: impl FnOnce() -> bool + Send + 'static,
+) {
     if !fits(&patch) {
         return;
     }
-    on_main(move |mtm| {
+    now_or_on_main(move |mtm| {
+        if !still() {
+            return;
+        }
         let Some(window) = window_of(mtm, raw_id) else {
             return;
         };
@@ -89,7 +106,7 @@ pub fn set_window_patch(raw_id: u64, slot: u32, patch: WindowPatch) {
 
 /// Takes the patch in `slot` off the window.
 pub fn clear_window_patch(raw_id: u64, slot: u32) {
-    on_main(move |_| {
+    now_or_on_main(move |_| {
         let layer = LAYERS.with(|l| {
             let l = l.borrow();
             l.iter()
@@ -106,6 +123,14 @@ pub fn clear_window_patch(raw_id: u64, slot: u32) {
             }
         }
     });
+}
+
+/// Runs `work` now when this is the main thread, else on the main thread later.
+fn now_or_on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
+    match MainThreadMarker::new() {
+        Some(mtm) => work(mtm),
+        None => on_main(work),
+    }
 }
 
 fn fits(patch: &WindowPatch) -> bool {

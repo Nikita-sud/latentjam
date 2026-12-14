@@ -32,6 +32,9 @@ iced = { version = "0.14", default-features = false, features = [
 ] }
 # Draws the icons (already in the build: iced's software renderer is made of it).
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Lays out and draws the seek line's clock as a picture of its own on macOS (`patch`); already in
+# the build: iced's text is made of it.
+cosmic-text = "0.15.0"
 # Embedded covers: only the two formats covers come in, no other decoder.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 

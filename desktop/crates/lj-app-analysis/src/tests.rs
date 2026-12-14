@@ -821,3 +821,30 @@ fn a_nearly_empty_battery_waits_and_power_resumes() {
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert_eq!(s.done, 20);
 }
+
+#[test]
+fn the_power_line_names_the_supply() {
+    use crate::service::power_words;
+    assert_eq!(power_words(None), "unknown");
+    assert_eq!(
+        power_words(Some(Power {
+            on_battery: false,
+            percent: Some(80),
+        })),
+        "mains"
+    );
+    assert_eq!(
+        power_words(Some(Power {
+            on_battery: true,
+            percent: Some(57),
+        })),
+        "battery 57 %"
+    );
+    assert_eq!(
+        power_words(Some(Power {
+            on_battery: true,
+            percent: None,
+        })),
+        "battery"
+    );
+}

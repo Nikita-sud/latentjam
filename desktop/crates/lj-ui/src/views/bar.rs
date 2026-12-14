@@ -9,14 +9,16 @@ use lj_player::RepeatMode;
 
 use super::El;
 use crate::app::{App, MenuKind, Message, Page, Panel, BAR_COVER};
+use crate::patch::{self, Kind, Look};
 use crate::strings as s;
 use crate::theme::accent::Paints;
 use crate::theme::styles::{self, mix};
-use crate::theme::{Type, BODY, CAPTION, SECONDARY};
+use crate::theme::{Pal, Type, BODY, CAPTION, SECONDARY};
 use crate::ui::components::{cover, icon_button, label, placeholder, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::clip::clip;
+use crate::ui::widgets::hole::{hole, punched};
 use crate::ui::widgets::row::anchor;
 
 /// Colours the bar's controls use.
@@ -174,19 +176,55 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
     .into()
 }
 
+/// The seek line's rail height and its handle's width.
+pub const SEEK_RAIL: f32 = 4.0;
+pub const SEEK_HANDLE: f32 = 4.0;
+
+/// What the seek line and the clock show.
+#[derive(Clone, Copy, Debug)]
+pub struct Clock {
+    /// The track's length (the player's word, else the tags').
+    pub duration_ms: i64,
+    pub position_ms: i64,
+    /// Where the line is held while it is dragged.
+    pub seeking: Option<f32>,
+    /// The right label shows the time left.
+    pub remaining: bool,
+}
+
+impl Clock {
+    pub fn of(app: &App) -> Clock {
+        Clock {
+            duration_ms: app.duration_ms(),
+            position_ms: app.ps.position_ms,
+            seeking: app.seeking,
+            remaining: app.settings.time_remaining,
+        }
+    }
+}
+
 /// The seek line: 4 px rail, 4 × `handle` bar; seeks when let go, the wheel moves 5 s.
 pub fn seek<'a>(app: &'a App, ink: Ink, handle: f32) -> El<'a> {
-    let dur = app.duration_ms().max(1) as f32;
-    let pos = app
+    seek_line(Clock::of(app), ink, handle)
+}
+
+fn seek_line<'a>(clock: Clock, ink: Ink, handle: f32) -> El<'a> {
+    let dur = clock.duration_ms.max(1) as f32;
+    let pos = clock
         .seeking
-        .unwrap_or(app.ps.position_ms as f32)
+        .unwrap_or(clock.position_ms as f32)
         .clamp(0.0, dur);
     let s = slider(0.0..=dur, pos, Message::SeekPreview)
         .on_release(Message::SeekCommit)
         .step(250.0_f32)
         .height(handle)
         .width(Length::Fill)
-        .style(styles::line_slider(ink.on, ink.on22, 4.0, 4));
+        .style(styles::line_slider(
+            ink.on,
+            ink.on22,
+            SEEK_RAIL,
+            SEEK_HANDLE as u16,
+        ));
     mouse_area(s)
         .on_scroll(|d| {
             let y = match d {
@@ -198,16 +236,49 @@ pub fn seek<'a>(app: &'a App, ink: Ink, handle: f32) -> El<'a> {
         .into()
 }
 
+/// What the picture of the seek line needs from the window (see `crate::patch`).
+fn look(app: &App, kind: Kind, ink: Ink, fill: Color) -> Look {
+    Look {
+        kind,
+        scale: app.scale,
+        fill,
+        on: ink.on,
+        on22: ink.on22,
+        dim: ink.dim,
+        caption: CAPTION,
+        duration_ms: app.duration_ms(),
+        seeking: app.seeking,
+        remaining: app.settings.time_remaining,
+        handle: true,
+        alone: !app.big && app.panel != Some(Panel::Lyrics),
+        position_ms: app.ps.position_ms,
+    }
+}
+
+/// `line` as a picture of its own when the window shows one (macOS), else as it is.
+fn moving<'a>(app: &'a App, kind: Kind, ink: Ink, fill: Color, line: El<'a>) -> El<'a> {
+    if app.picture_on() {
+        hole(app.patch.clone(), look(app, kind, ink, fill), line).into()
+    } else {
+        line
+    }
+}
+
 /// Position, seek line, length (or time left: click to switch).
-fn time_row<'a>(app: &'a App, ink: Ink) -> El<'a> {
-    let dur = app.duration_ms();
-    let pos = app.seeking.map(|v| v as i64).unwrap_or(app.ps.position_ms);
-    let right = if app.settings.time_remaining && dur > 0 {
+fn time_row<'a>(app: &'a App, ink: Ink, fill: Color) -> El<'a> {
+    let row = time_row_of(Clock::of(app), ink, app.look.p);
+    moving(app, Kind::Wide, ink, fill, row)
+}
+
+/// The time row itself: its layout is what [`crate::ui::widgets::hole::geometry`] reads.
+pub(crate) fn time_row_of<'a>(clock: Clock, ink: Ink, p: Pal) -> El<'a> {
+    let dur = clock.duration_ms;
+    let pos = clock.seeking.map(|v| v as i64).unwrap_or(clock.position_ms);
+    let right = if clock.remaining && dur > 0 {
         format!("\u{2212}{}", s::time(dur - pos))
     } else {
         s::time(dur)
     };
-    let p = app.look.p;
     let toggle = button(label(right, CAPTION, ink.dim))
         .padding(0)
         .style(styles::bare(ink.dim))
@@ -216,7 +287,7 @@ fn time_row<'a>(app: &'a App, ink: Ink) -> El<'a> {
         container(label(s::time(pos), CAPTION, ink.dim))
             .width(Length::Fixed(44.0))
             .align_x(Alignment::End),
-        seek(app, ink, 18.0),
+        seek_line(clock, ink, 18.0),
         container(tip(toggle, s::TIME_TOGGLE, p, tooltip::Position::Top))
             .width(Length::Fixed(44.0)),
     ]
@@ -381,16 +452,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         let dur = app.duration_ms().max(1) as f32;
         let done = (app.ps.position_ms as f32 / dur).clamp(0.0, 1.0);
         let a = (done * 1000.0).round() as u16;
-        let progress = row![
-            container(Space::new())
-                .width(Length::FillPortion(a.max(1)))
-                .height(3.0)
-                .style(styles::line(ink.on)),
-            container(Space::new())
-                .width(Length::FillPortion((1000 - a).max(1)))
-                .height(3.0)
-                .style(styles::line(ink.on22)),
-        ];
+        let progress = moving(app, Kind::Narrow, ink, paints.fill, progress_of(a, ink));
         let body = container(row![left, controls].spacing(8).align_y(Alignment::Center))
             .padding(Padding {
                 top: 0.0,
@@ -401,6 +463,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .height(Length::Fill)
             .center_y(Length::Fill);
         return surface(
+            app,
             column![progress, body].into(),
             f.bar,
             paints.fill,
@@ -420,10 +483,13 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     .spacing(12)
     .align_y(Alignment::Center)
     .width(Length::Fixed(side_w));
-    let center = column![transport(app, ink, 44.0, 6.0), time_row(app, ink)]
-        .spacing(2)
-        .align_x(Alignment::Center)
-        .width(Length::Fixed(center_w));
+    let center = column![
+        transport(app, ink, 44.0, 6.0),
+        time_row(app, ink, paints.fill)
+    ]
+    .spacing(2)
+    .align_x(Alignment::Center)
+    .width(Length::Fixed(center_w));
     let more = anchor(
         icon_button(
             Icon::MoreVert,
@@ -472,22 +538,45 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     })
     .height(Length::Fill)
     .center_y(Length::Fill);
-    surface(body.into(), f.bar, paints.fill, paints.border)
+    surface(app, body.into(), f.bar, paints.fill, paints.border)
 }
 
-fn surface<'a>(content: El<'a>, height: f32, fill: Color, line: Color) -> El<'a> {
+/// The narrow bar's thin progress line: `a` thousandths played.
+pub(crate) fn progress_of<'a>(a: u16, ink: Ink) -> El<'a> {
+    row![
+        container(Space::new())
+            .width(Length::FillPortion(a.max(1)))
+            .height(3.0)
+            .style(styles::line(ink.on)),
+        container(Space::new())
+            .width(Length::FillPortion((1000 - a).max(1)))
+            .height(3.0)
+            .style(styles::line(ink.on22)),
+    ]
+    .into()
+}
+
+fn surface<'a>(app: &'a App, content: El<'a>, height: f32, fill: Color, line: Color) -> El<'a> {
+    let sized = container(content)
+        .width(Length::Fill)
+        .height(Length::Fixed(height - 1.0));
+    // Under the window's drawing, the picture is seen through a hole in the bar's surface.
+    let body: El<'a> = if app.picture_on() && app.patch.mode() == patch::Mode::Under {
+        punched(app.patch.clone(), Some(fill), false, sized).into()
+    } else {
+        sized
+            .style(move |_| container::Style {
+                background: Some(Background::Color(fill)),
+                ..Default::default()
+            })
+            .into()
+    };
     column![
         container(Space::new())
             .width(Length::Fill)
             .height(1.0)
             .style(styles::line(line)),
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fixed(height - 1.0))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(fill)),
-                ..Default::default()
-            }),
+        body,
     ]
     .into()
 }
@@ -546,5 +635,10 @@ fn empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .center_y(Length::Fill)
         .into()
     };
-    surface(body, f.bar, p.cont, p.line)
+    surface(app, body, f.bar, p.cont, p.line)
 }
+
+/// The picture of the seek line against the window's own drawing of it.
+#[cfg(test)]
+#[path = "bar_check.rs"]
+mod check;

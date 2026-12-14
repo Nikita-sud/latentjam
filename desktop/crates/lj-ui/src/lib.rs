@@ -7,6 +7,7 @@
 mod app;
 mod covers;
 mod frames;
+mod patch;
 mod place;
 mod prio;
 mod settings;
@@ -57,6 +58,15 @@ pub fn run(deps: Deps) -> iced::Result {
             ..window::Settings::default()
         })
         .theme(App::theme)
+        // The seek line under the window's drawing (macOS, `patch`): the window is cleared to
+        // nothing and paints its own background around the line's hole.
+        .style(|_, theme| {
+            let mut style = iced::theme::Base::base(theme);
+            if patch::Mode::get() == patch::Mode::Under {
+                style.background_color = iced::Color::TRANSPARENT;
+            }
+            style
+        })
         .subscription(App::subscription)
         // On macOS closing the window leaves the program in the Dock, playing (`CloseRequested`).
         .exit_on_close_request(!cfg!(target_os = "macos"))

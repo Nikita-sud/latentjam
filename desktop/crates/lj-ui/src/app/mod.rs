@@ -10,6 +10,7 @@ pub mod gate;
 pub mod keys;
 pub mod library;
 mod menus;
+pub mod pace;
 pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
@@ -30,6 +31,7 @@ use lj_library::{AlbumSort, SongSort, SongSortDirection};
 use lj_player::{Command, PlayerState, SleepRequest, TrackDescriptor};
 
 use crate::covers::{self, Covers, FileKey, Memory, Thumb};
+use crate::patch::{self, Route};
 use crate::settings::{Settings, ThemePref};
 use crate::theme::accent::{identity_seed, Accent, Fade};
 use crate::theme::{rgb, Look, Pal, Shape};
@@ -295,6 +297,10 @@ pub struct App {
     pub panel: Option<Panel>,
     /// Which of the player's reports are drawn.
     pub gate: gate::Gate,
+    /// The seek line and the clock as a picture of their own (macOS; see `crate::patch`).
+    pub patch: Arc<patch::Shared>,
+    /// The analysis' own card (or its failures) is on screen: its status comes at once.
+    pub analysis_watched: Arc<std::sync::atomic::AtomicBool>,
     /// The window has the keyboard.
     pub focused: bool,
     pub big: bool,
@@ -328,14 +334,22 @@ impl App {
         let x = extra::State::open(&deps.dirs.data);
         let settings = Settings::load(&deps.dirs.data);
         let (player_tx, player_rx) = mpsc::unbounded();
-        // Not every report of the player is drawn: see `gate`.
+        // Not every report of the player is drawn: see `gate`. With the seek line a picture of
+        // its own (`patch`), a steady report only moves the picture, here on the player's thread.
         let gate = gate::Gate::new(x.window_shown.clone());
+        let picture = patch::Shared::new(patch::Mode::get());
         deps.player.subscribe(Box::new({
             let gate = gate.clone();
             let player_tx = player_tx.clone();
+            let picture = picture.clone();
             move |s: &PlayerState| {
-                if gate.take(s) {
-                    let _ = player_tx.unbounded_send(s.clone());
+                picture.note_position(s.position_ms);
+                match gate.route(s, picture.live()) {
+                    Route::Update => {
+                        let _ = player_tx.unbounded_send(s.clone());
+                    }
+                    Route::Patch => picture.steady(s.position_ms),
+                    Route::Drop => {}
                 }
             }
         }));
@@ -412,6 +426,8 @@ impl App {
             accent_for: None,
             x,
             gate,
+            patch: picture,
+            analysis_watched: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             focused: true,
         };
         app.list.height = app.size.height;
@@ -466,7 +482,10 @@ impl App {
                 let gate = app.gate.clone();
                 let player = app.deps.player.clone();
                 let player_tx = player_tx.clone();
+                let picture = app.patch.clone();
                 move |raw| {
+                    // The seek line's picture can be laid from the next frame on.
+                    picture.set_window(raw);
                     lj_platform::on_reopen(move || lj_platform::show_window(raw));
                     // Closed, hidden (⌘H), in the Dock, wholly covered, on another Space, or the
                     // screen asleep: nothing is drawn. Back on screen: one frame with what is
@@ -484,7 +503,7 @@ impl App {
                             }
                         }
                     });
-                    Task::none()
+                    Task::done(Message::Nothing)
                 }
             }),
         ]);
@@ -592,6 +611,26 @@ impl App {
 
     pub fn send(&self, c: Command) {
         self.deps.player.send(c);
+    }
+
+    /// The seek line and the clock are drawn as a picture of their own in this frame: a mode is
+    /// on, the window is known, and (over the window's drawing) nothing could lie over them.
+    pub fn picture_on(&self) -> bool {
+        self.patch.open()
+            && match self.patch.mode() {
+                patch::Mode::Off => false,
+                patch::Mode::Under => true,
+                patch::Mode::Over => {
+                    self.menu.is_none() && self.x.dialog.is_none() && self.x.snack.is_none()
+                }
+            }
+    }
+
+    /// The analysis' card in Settings, or the list of its failures, is on screen.
+    pub fn analysis_on_screen(&self) -> bool {
+        let card =
+            !self.big && self.page == Page::Settings && self.x.section == extra::Section::Smart;
+        card || matches!(self.x.dialog, Some(extra::Dialog::AnalysisFailures))
     }
 
     pub fn frame(&self) -> Frame {
@@ -800,26 +839,39 @@ impl App {
 /// (tiny-skia, Xvfb) answers every redraw at once, and the 220 ms fade became a busy loop of
 /// hundreds of redraws. The thread ends at the first tick after the subscription is dropped.
 /// The analysis' status, read twice a second on a thread of its own and passed on only when it
-/// changed and the window is on screen: at most two updates a second, none while idle or hidden.
+/// changed and the window is on screen: at most two updates a second while its card is shown,
+/// one in four seconds otherwise (the sidebar's line; a change of state comes at once), none
+/// while idle or hidden. See `pace`.
 fn analysis_updates(app: &App) -> Task<Message> {
+    use std::sync::atomic::Ordering::Relaxed;
     let (tx, rx) = mpsc::unbounded();
     let analysis = app.deps.analysis.clone();
     let shown = app.x.window_shown.clone();
-    let _ = tx.unbounded_send(Box::new(analysis.status()));
+    let watched = app.analysis_watched.clone();
+    let first = analysis.status();
+    let mut pace = pace::Pace::new(first.state.clone(), Instant::now());
+    let _ = tx.unbounded_send(Box::new(first));
     let mut seen = analysis.revision();
     std::thread::Builder::new()
         .name("lj-ui-analysis".into())
         .spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            if !shown.load(std::sync::atomic::Ordering::Relaxed) {
+            if !shown.load(Relaxed) {
                 continue;
             }
             let now = analysis.revision();
             if now != seen {
                 seen = now;
-                if tx.unbounded_send(Box::new(analysis.status())).is_err() {
-                    break;
-                }
+                pace.changed();
+            }
+            if !pace.pending() {
+                continue;
+            }
+            let status = analysis.status();
+            if pace.send(watched.load(Relaxed), &status.state, Instant::now())
+                && tx.unbounded_send(Box::new(status)).is_err()
+            {
+                break;
             }
         })
         .ok();
