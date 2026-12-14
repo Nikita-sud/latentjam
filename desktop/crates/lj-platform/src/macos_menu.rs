@@ -404,6 +404,7 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     );
     // SAFETY: the target answers `showMainWindow:` with one object argument and is leaked below.
     unsafe { main_window.setTarget(Some(&target)) };
+    super::window::keep_out_of_window_list();
     separator(mtm, &window);
     add(
         mtm,
