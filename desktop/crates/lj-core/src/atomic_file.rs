@@ -157,6 +157,18 @@ mod tests {
     }
 
     #[test]
+    fn replaces_a_file_deeper_than_260_characters() {
+        let dir = crate::library::tests::temp_dir("atomic-deep");
+        let p = crate::library::tests::deep_dir(&dir).join("f.json");
+        write(&p, b"one").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"one");
+        write(&p, b"two").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"two");
+        assert!(!temp_path(&p).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn failure_keeps_old_file() {
         let dir = crate::library::tests::temp_dir("atomic-fail");
         let p = dir.join("f.json");
