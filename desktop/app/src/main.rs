@@ -93,6 +93,13 @@ fn main() -> std::process::ExitCode {
         let player = player.clone();
         lj_platform::on_will_terminate(move || player.shutdown());
     }
+    // Signing out of Windows, restarting or shutting down stops the program without closing its
+    // window, so `run` below never returns: the save is done here as well.
+    #[cfg(target_os = "windows")]
+    {
+        let player = player.clone();
+        lj_platform::on_session_end(move || player.shutdown());
+    }
     let deps = lj_ui::Deps {
         dirs,
         tag_reader,
