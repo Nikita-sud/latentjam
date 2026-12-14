@@ -158,6 +158,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Tracker<'_, Messa
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        crate::frames::drawn();
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -313,15 +314,19 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Row<'_, Me
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        // Hover changes need a frame of their own (iced 0.14 redraws only on request).
+        // Hover changes need a frame of their own (iced 0.14 redraws only on request), unless
+        // the change is found while a frame is being made (the list scrolled under a still
+        // pointer): that frame already draws it, and asking again cost a second frame per step.
         let over = cursor.is_over(bounds) && cursor.is_over(*viewport);
-        {
-            let state = tree.state.downcast_mut::<State>();
-            if over != state.hovered {
-                state.hovered = over;
-                if self.hover.is_some() {
-                    shell.request_redraw();
-                }
+        let state = tree.state.downcast_mut::<State>();
+        if over != state.hovered {
+            state.hovered = over;
+            let drawing = matches!(
+                event,
+                Event::Window(iced::window::Event::RedrawRequested(_))
+            );
+            if self.hover.is_some() && !drawing {
+                shell.request_redraw();
             }
         }
         self.content.as_widget_mut().update(

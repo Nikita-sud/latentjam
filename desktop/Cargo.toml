@@ -39,3 +39,11 @@ opt-level = 3
 # The layout of the map is minutes of arithmetic on a large library.
 [profile.release.package.lj-map]
 opt-level = 3
+
+# The software renderer draws every frame on the CPU when there is no GPU: at "s" it spent a
+# quarter more time scrolling a long list (15 % of a core → 11 %).
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.iced_tiny_skia]
+opt-level = 3

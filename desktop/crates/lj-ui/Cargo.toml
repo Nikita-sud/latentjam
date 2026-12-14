@@ -40,3 +40,8 @@ windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 lj-audio.workspace = true
+
+# Not part of the app: draws the Map page's cloud of points two ways and reports the cost.
+[[example]]
+name = "map_probe"
+test = true

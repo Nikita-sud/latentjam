@@ -330,7 +330,10 @@ pub const STATS_NOTE: &str = "Based on saved history, in this device\u{2019}s ti
 pub const STATS_NOTE_UTC: &str = "Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.";
 pub const STATS_LOADING: &str = "Reading your listening history\u{2026}";
 pub const STATS_LOAD_FAILED: &str = "Could not load listening statistics.";
-pub const STATS_NO_REPEAT: &str = "No listening in these calendar days yet.";
+pub const STATS_ARTISTS_ON_REPEAT: &str = "Artists on repeat";
+pub const STATS_PLAYLIST: &str = "Playlist";
+pub const STATS_MORE_APPEARS: &str = "More appears as you listen";
+pub const STATS_UNLOCK_ON_REPEAT: &str = "On repeat now \u{2014} after a week of listening";
 
 pub const SET_PREFERENCES: &str = "PREFERENCES";
 pub const SET_MUSIC: &str = "MUSIC";
@@ -520,6 +523,9 @@ pub fn on_days(days: i32, plays: i32) -> String {
         format!("on {days} days")
     };
     format!("{d} \u{b7} {}", listens(plays.max(0) as usize))
+}
+pub fn week_days(n: i32) -> String {
+    format!("On {n} of the last 7 days")
 }
 pub fn days_ago(n: i64) -> String {
     match n {

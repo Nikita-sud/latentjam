@@ -1286,8 +1286,16 @@ impl Drop for PlayerCore {
         self.output.stop();
     }
 }
-/// What "open" plays: files as given; a folder gives the audio files directly in it (not its
-/// sub-folders), by file name in natural order ("2 Intro" before "10 Outro"). The phone opens
+/// How deep "open" looks into a folder that holds only folders (an artist's folder of albums).
+pub const OPEN_DEPTH: usize = 4;
+/// At most this many files from one opened folder.
+pub const OPEN_LIMIT: usize = 5000;
+
+/// What "open" plays: files as given; a folder gives the audio files directly in it, by file
+/// name in natural order ("2 Intro" before "10 Outro"). A folder with no audio files of its own
+/// (an artist's folder of album folders) gives those of its sub-folders instead, down to
+/// [`OPEN_DEPTH`] levels: in each folder its sub-folders first, in natural order, then its own
+/// files; at most [`OPEN_LIMIT`] files. Hidden entries (".name") are skipped. The phone opens
 /// single files only, so the folder rule is the desktop's own; it plays them as a temporary
 /// queue like any opened file (library files keep their library identity).
 pub fn expand_opened(paths: &[PathBuf]) -> Vec<PathBuf> {
@@ -1297,24 +1305,61 @@ pub fn expand_opened(paths: &[PathBuf]) -> Vec<PathBuf> {
             out.push(path.clone());
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(path) else {
+        let (dirs, files) = folder_entries(path);
+        if !files.is_empty() {
+            out.extend(files.into_iter().take(OPEN_LIMIT));
             continue;
-        };
-        let mut inside: Vec<PathBuf> = entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && is_audio_file(p))
-            .collect();
-        inside.sort_by(|a, b| {
-            let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
-            lj_library::natural_order::compare_natural(
-                &name(a).unwrap_or_default(),
-                &name(b).unwrap_or_default(),
-            )
-        });
-        out.extend(inside);
+        }
+        let mut found = Vec::new();
+        for dir in dirs {
+            descend(&dir, 1, &mut found);
+        }
+        out.extend(found);
     }
     out
+}
+
+/// The files under `dir` (at `depth` below the opened folder): sub-folders first, then its own.
+fn descend(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > OPEN_DEPTH || out.len() >= OPEN_LIMIT {
+        return;
+    }
+    let (dirs, files) = folder_entries(dir);
+    for sub in dirs {
+        descend(&sub, depth + 1, out);
+    }
+    let room = OPEN_LIMIT.saturating_sub(out.len());
+    out.extend(files.into_iter().take(room));
+}
+
+/// A folder's sub-folders and audio files, each in natural name order, hidden ones left out.
+fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (Vec::new(), Vec::new());
+    };
+    let (mut dirs, mut files) = (Vec::new(), Vec::new());
+    for p in entries.filter_map(|e| e.ok()).map(|e| e.path()) {
+        if p.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        {
+            continue;
+        }
+        if p.is_dir() {
+            dirs.push(p);
+        } else if p.is_file() && is_audio_file(&p) {
+            files.push(p);
+        }
+    }
+    let by_name = |a: &PathBuf, b: &PathBuf| {
+        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        lj_library::natural_order::compare_natural(
+            &name(a).unwrap_or_default(),
+            &name(b).unwrap_or_default(),
+        )
+    };
+    dirs.sort_by(by_name);
+    files.sort_by(by_name);
+    (dirs, files)
 }
 
 /// The cover embedded in a file, as stored: JPEG or PNG only (what the system panels take).

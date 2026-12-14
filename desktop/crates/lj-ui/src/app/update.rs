@@ -56,6 +56,7 @@ fn random_below(n: usize) -> usize {
 
 impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        crate::frames::message(&message);
         match message {
             Message::Nothing | Message::Frame => Task::none(),
             Message::Player(s) => {
@@ -358,6 +359,18 @@ impl App {
             Message::Scale(s) => {
                 self.scale = s;
                 crate::ui::icons::set_scale(s);
+                Task::none()
+            }
+            // The window leaves the screen and stays alive with all it shows; the player goes on,
+            // and quitting (⌘Q) is what ends the program and saves.
+            Message::CloseRequested => {
+                #[cfg(target_os = "macos")]
+                if let Some(id) = self.window {
+                    return window::raw_id::<Message>(id).then(|raw| {
+                        lj_platform::hide_window(raw);
+                        Task::none()
+                    });
+                }
                 Task::none()
             }
             Message::Window(id) => {
@@ -796,12 +809,7 @@ impl App {
             self.settings.save(&self.deps.dirs.data);
             self.set_volume(0.0);
         } else {
-            let v = if self.settings.unmuted_volume > 0.0 {
-                self.settings.unmuted_volume
-            } else {
-                1.0
-            };
-            self.set_volume(v);
+            self.set_volume(unmuted_level(self.settings.unmuted_volume));
         }
     }
 
@@ -1091,7 +1099,11 @@ impl App {
             Action::Next => self.send(Command::Next),
             Action::Previous => self.send(Command::Previous),
             Action::Seek(s) => self.seek_by(s),
-            Action::Volume(d) => self.set_volume(self.ps.volume + d),
+            Action::Volume(d) => self.set_volume(stepped_volume(
+                self.ps.volume,
+                self.settings.unmuted_volume,
+                d,
+            )),
             Action::Mute => self.mute(),
             Action::Mode => self.send(Command::ToggleShuffle),
             Action::Repeat => self.send(Command::CycleRepeat),
@@ -1235,6 +1247,26 @@ impl App {
     }
 }
 
+/// The level Unmute goes back to: the one before Mute (full if none was kept).
+fn unmuted_level(before_mute: f32) -> f32 {
+    if before_mute > 0.0 {
+        before_mute.min(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Volume Up/Down by `step` from `volume`. While muted it unmutes to the level before Mute and
+/// steps from there (from 100 %, Up stays at 100 % rather than restarting at 5 %).
+fn stepped_volume(volume: f32, before_mute: f32, step: f32) -> f32 {
+    let from = if volume <= 0.0 {
+        unmuted_level(before_mute)
+    } else {
+        volume
+    };
+    (from + step).clamp(0.0, 1.0)
+}
+
 /// Where the queue list starts so the playing row (`index`) shows with one row above it.
 pub(super) fn queue_reveal_offset(index: i32, count: usize) -> f32 {
     if index <= 0 || count == 0 {
@@ -1242,6 +1274,31 @@ pub(super) fn queue_reveal_offset(index: i32, count: usize) -> f32 {
     }
     let i = (index as usize).min(count - 1);
     (i.saturating_sub(1)) as f32 * size::ROW
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::{stepped_volume, unmuted_level};
+
+    #[test]
+    fn unmute_restores_the_level_before_mute() {
+        assert_eq!(unmuted_level(1.0), 1.0);
+        assert_eq!(unmuted_level(0.35), 0.35);
+        assert_eq!(unmuted_level(0.0), 1.0);
+    }
+
+    #[test]
+    fn a_volume_step_while_muted_unmutes_to_the_old_level_first() {
+        // Muted at 100 %: Up stays at 100 %, Down gives 95 %.
+        assert_eq!(stepped_volume(0.0, 1.0, 0.05), 1.0);
+        assert!((stepped_volume(0.0, 1.0, -0.05) - 0.95).abs() < 1e-6);
+        // Muted at 40 %.
+        assert!((stepped_volume(0.0, 0.4, 0.05) - 0.45).abs() < 1e-6);
+        assert!((stepped_volume(0.0, 0.4, -0.05) - 0.35).abs() < 1e-6);
+        // Not muted: a plain step.
+        assert!((stepped_volume(0.5, 1.0, 0.05) - 0.55).abs() < 1e-6);
+        assert_eq!(stepped_volume(0.02, 1.0, -0.05), 0.0);
+    }
 }
 
 #[cfg(test)]

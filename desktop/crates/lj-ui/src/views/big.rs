@@ -4,11 +4,10 @@
 //! The big player: the cover and controls on the left, the queue (or the words) on a card at the
 //! right. Esc or ⌄ goes back.
 
-use iced::widget::{button, column, container, row, stack, tooltip, Space};
+use iced::widget::{button, column, container, row, tooltip, Space};
 use iced::{Alignment, Length, Padding};
 
 use super::bar::{seek, titles, transport, volume, Ink};
-use super::pages::wash;
 use super::panel::{lyrics, queue_head, queue_list};
 use super::El;
 use crate::app::{App, MenuKind, Message, Panel, BIG_COVER};
@@ -18,6 +17,7 @@ use crate::ui::components::{cover, icon_button, label, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::row::anchor;
+use crate::ui::widgets::wash::wash;
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
@@ -192,11 +192,11 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .height(Length::Fill),
         );
     }
-    stack![
-        wash(paints.cloud, size::CLOUD_PLAYER),
+    wash(
+        paints.cloud,
+        size::CLOUD_PLAYER,
+        app.scale,
         column![head, body].width(Length::Fill).height(Length::Fill),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill)
+    )
     .into()
 }

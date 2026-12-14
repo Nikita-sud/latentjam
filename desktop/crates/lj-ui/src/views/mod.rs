@@ -32,6 +32,7 @@ pub type El<'a> = Element<'a, Message>;
 
 impl App {
     pub fn view(&self) -> El<'_> {
+        crate::frames::viewed();
         let f = self.frame();
         let p = self.look.p;
         let body: El<'_> = if self.big {

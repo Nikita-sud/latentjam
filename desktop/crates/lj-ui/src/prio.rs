@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Lowers the calling thread's priority: background work (covers) yields to the sound and the
-//! window. Best effort: a refusal leaves the thread as it was.
+//! window. Best effort: a refusal leaves the thread as it was. And hands freed heap memory back
+//! to the system after such work.
 
 #[cfg(target_os = "linux")]
 pub fn lower_this_thread() {
@@ -43,3 +44,32 @@ pub fn lower_this_thread() {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn lower_this_thread() {}
+
+/// Returns the heap's free pages to the system. Decoding a cover takes a few megabytes for a
+/// moment on each worker thread; the allocator keeps those pages for the thread (macOS keeps them
+/// counted in the app's footprint) long after a burst of covers is done. Called when the cover
+/// queue runs dry, not per image.
+#[cfg(target_os = "macos")]
+pub fn give_back_freed_memory() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a null zone means all zones, a goal of 0 means as much as possible (libSystem).
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn give_back_freed_memory() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    // SAFETY: glibc call without pointers.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+pub fn give_back_freed_memory() {}

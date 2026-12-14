@@ -3,8 +3,8 @@
 
 //! The page area: the accent cloud, the header, and each page's body.
 
-use iced::widget::{button, column, container, row, scrollable, stack, text, tooltip, Space};
-use iced::{gradient, Alignment, Background, Color, Length, Padding, Radians, Rectangle};
+use iced::widget::{button, column, container, row, scrollable, text, tooltip, Space};
+use iced::{Alignment, Color, Length, Padding, Rectangle};
 
 use super::rows::{current_letter, group_row, item, song_row, virtual_list};
 use super::sidebar::{page_name, search_field};
@@ -24,21 +24,7 @@ use crate::ui::layout::{Frame, Mode};
 use crate::ui::vlist::Offsets;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::row::{anchor, row as row_area};
-
-/// The cloud: the accent fading down from the top of the page.
-pub fn wash<'a>(color: Color, height: f32) -> El<'a> {
-    let g = gradient::Linear::new(Radians(std::f32::consts::PI))
-        .add_stop(0.0, color)
-        .add_stop(1.0, alpha(color, 0.0));
-    container(Space::new())
-        .width(Length::Fill)
-        .height(Length::Fixed(height))
-        .style(move |_| container::Style {
-            background: Some(Background::Gradient(g.into())),
-            ..Default::default()
-        })
-        .into()
-}
+use crate::ui::widgets::wash::wash;
 
 pub struct Head<'a> {
     pub title: Option<String>,
@@ -308,11 +294,7 @@ pub(super) fn main_area<'a>(app: &'a App, head: El<'a>, body: El<'a>, wash_on: b
     if !wash_on {
         return col.into();
     }
-    let paints = app.paints();
-    stack![wash(paints.cloud, size::CLOUD), col]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    wash(app.paints().cloud, size::CLOUD, app.scale, col).into()
 }
 
 /// A list body: rows with the list padding and, when there are letters, the alphabet strip.

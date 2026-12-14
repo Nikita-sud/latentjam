@@ -153,70 +153,135 @@ fn chips<'a>(app: &'a App) -> El<'a> {
     .into()
 }
 
-fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+/// "On repeat now", as the phone draws it: tracks and playlists on repeat; failing those, the
+/// artists on repeat; failing those too, only the streak line (no heading). `None` when there is
+/// neither anything on repeat nor a record to state (a log of skips only).
+fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
+    use lj_history::insights::RepeatRow;
     let p = app.look.p;
+    let h = &d.habits;
+    if h.on_repeat.is_empty() && h.on_repeat_artists.is_empty() && h.longest_streak_days <= 0 {
+        return None;
+    }
+    let ink = app.paints().ink;
     let mut col = column![].spacing(10);
-    let max = d
-        .habits
-        .on_repeat
-        .iter()
-        .map(|r| match r {
-            lj_history::insights::RepeatRow::Track { weight, .. }
-            | lj_history::insights::RepeatRow::Playlist { weight, .. } => *weight,
-        })
-        .fold(0.0f32, f32::max)
-        .max(f32::EPSILON);
-    let mut shown = 0;
-    for r in d.habits.on_repeat.iter().take(5) {
-        let lj_history::insights::RepeatRow::Track {
-            track_id,
-            days,
-            plays,
-            weight,
-        } = r
-        else {
-            continue;
-        };
-        let (title, artist) = d.names.get(track_id.as_str()).cloned().unwrap_or_default();
-        let song = app.lib.by_id.get(track_id.as_str()).copied();
-        let picture = song.and_then(|i| app.thumb(i, crate::app::ROW_COVER));
-        shown += 1;
-        col = col.push(
-            row![
-                crate::ui::components::cover(p, picture, 40.0, app.look.r(10.0), 1.0),
-                column![
-                    clip(title, BODY).color(p.on),
-                    clip(
-                        format!("{artist} \u{b7} {}", s::on_days(*days, *plays)),
-                        SECONDARY
-                    )
-                    .color(p.dim),
-                    meter_bar(app, *weight / max, app.paints().ink),
-                ]
-                .spacing(2)
-                .width(Length::Fill)
+    let line = |title: String, detail: String, share: f32, picture| -> El<'a> {
+        row![
+            crate::ui::components::cover(p, picture, 40.0, app.look.r(10.0), 1.0),
+            column![
+                clip(title, BODY).color(p.on),
+                clip(detail, SECONDARY).color(p.dim),
+                meter_bar(app, share, ink),
             ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        );
-    }
-    if shown == 0 {
-        col = col.push(note(app, s::STATS_NO_REPEAT));
-    }
-    col = col.push(label(
+            .spacing(2)
+            .width(Length::Fill)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let title = if !h.on_repeat.is_empty() {
+        let top = h.on_repeat.first().map_or(1.0, |r| match r {
+            RepeatRow::Track { weight, .. } | RepeatRow::Playlist { weight, .. } => *weight,
+        });
+        let top = top.max(f32::EPSILON);
+        for r in &h.on_repeat {
+            match r {
+                RepeatRow::Track {
+                    track_id,
+                    days,
+                    plays,
+                    weight,
+                } => {
+                    // A track no longer in the library is left out, as on the phone.
+                    let Some(&song) = app.lib.by_id.get(track_id.as_str()) else {
+                        continue;
+                    };
+                    let (title, artist) =
+                        d.names.get(track_id.as_str()).cloned().unwrap_or_default();
+                    col = col.push(line(
+                        title,
+                        format!("{artist} \u{b7} {}", s::on_days(*days, *plays)),
+                        *weight / top,
+                        app.thumb(song, crate::app::ROW_COVER),
+                    ));
+                }
+                RepeatRow::Playlist {
+                    playlist_id,
+                    days,
+                    plays,
+                    weight,
+                } => {
+                    let name = app
+                        .x
+                        .stores
+                        .playlist(playlist_id)
+                        .map(|pl| pl.name.clone())
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| s::UNTITLED_PLAYLIST.to_string());
+                    col = col.push(line(
+                        name,
+                        format!("{} \u{b7} {}", s::STATS_PLAYLIST, s::on_days(*days, *plays)),
+                        *weight / top,
+                        None,
+                    ));
+                }
+            }
+        }
+        s::STATS_ON_REPEAT
+    } else if !h.on_repeat_artists.is_empty() {
+        let top = h.on_repeat_artists[0].weight.max(f32::EPSILON);
+        for a in &h.on_repeat_artists {
+            let name = if a.artist.trim().is_empty() {
+                s::UNKNOWN_ARTIST.to_string()
+            } else {
+                a.artist.clone()
+            };
+            col = col.push(
+                column![
+                    clip(name, BODY).color(p.on),
+                    clip(s::on_days(a.days, a.plays), SECONDARY).color(p.dim),
+                    meter_bar(app, a.weight / top, ink),
+                ]
+                .spacing(2),
+            );
+        }
+        s::STATS_ARTISTS_ON_REPEAT
+    } else {
+        ""
+    };
+    col = col.push(label(streak_line(h), SECONDARY, p.dim));
+    Some(card(app, title, col.into()))
+}
+
+/// The phone's streak line: the current streak from two days on; otherwise, for someone who
+/// listens on some days of the week, on how many of the last 7; and the record.
+fn streak_line(h: &lj_history::insights::HabitInsights) -> String {
+    let record = format!("{} \u{b7} {} d", s::STATS_RECORD, h.longest_streak_days);
+    if h.current_streak_days >= 2 {
         format!(
-            "{} \u{b7} {} {}   {} \u{b7} {} {}",
+            "{} \u{b7} {} d   {record}",
             s::STATS_STREAK,
-            d.habits.current_streak_days,
-            "d",
-            s::STATS_RECORD,
-            d.habits.longest_streak_days,
-            "d"
-        ),
-        SECONDARY,
-        p.dim,
-    ));
-    card(app, s::STATS_ON_REPEAT, col.into())
+            h.current_streak_days
+        )
+    } else if h.play_days_last_week > 0 {
+        format!("{}   {record}", s::week_days(h.play_days_last_week))
+    } else {
+        record
+    }
+}
+
+/// The phone's "More appears as you listen", while "On repeat now" waits for a week of history.
+fn more_appears<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
+    let h = &d.habits;
+    let repeat_shown = !h.on_repeat.is_empty() || !h.on_repeat_artists.is_empty();
+    (!repeat_shown && h.on_repeat_locked).then(|| {
+        card(
+            app,
+            s::STATS_MORE_APPEARS,
+            note(app, s::STATS_UNLOCK_ON_REPEAT),
+        )
+    })
 }
 
 fn hero<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
@@ -506,15 +571,16 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .spacing(12)
         .into(),
         Some(Ok(d)) => {
-            let left = column![
-                h2(app, s::STATS_LATELY),
-                on_repeat(app, d),
-                h2(app, s::STATS_NUMBERS),
-                chips(app),
-                hero(app, d),
-                rhythm(app, d),
-            ]
-            .spacing(12);
+            let left = column![h2(app, s::STATS_LATELY),]
+                .push(more_appears(app, d))
+                .push(on_repeat(app, d))
+                .extend([
+                    h2(app, s::STATS_NUMBERS),
+                    chips(app),
+                    hero(app, d),
+                    rhythm(app, d),
+                ])
+                .spacing(12);
             let right = column![
                 when(app, d),
                 top(app, d),

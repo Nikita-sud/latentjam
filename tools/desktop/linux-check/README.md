@@ -124,6 +124,9 @@ app's start delay with the `aplay` reference tone in the same recording, not wit
   default iced tries wgpu first and falls back to tiny-skia.
 - `LATENTJAM_THEME=dark`, `light` or `system`: the window's theme for this run, over the one saved in
   Settings (screenshots of both themes without clicking through Settings).
+- `LATENTJAM_FRAMES=1`: once a second, on stderr, how many times the window was built and drawn
+  (`[frames] 10 views, 10 draws`); one wheel step should cost one of each. `=2` also names every
+  message, to find what asked for the others.
 
 ## Measuring
 
@@ -162,3 +165,39 @@ almost all tiny-skia's pipeline: solid fills 34 %, the header's colour wash grad
 premultiply 12 %, clip masks 9 %; building the view is about 0.06 ms. The old window had neither
 the wash nor row backgrounds. Drawing the window background twice (window clear plus a full-window
 container fill) cost a third of it and is gone (58 % → 37 %).
+
+### Scrolling cost, second round (2026-12-14)
+
+Same container and library; 100 wheel steps down then up at 10 steps a second, then playing,
+toggling the queue panel 10 times, typing a search (350 ms a key) and resizing between
+1180×760 and 1280×800, 10 s each. CPU % of one core, mean of three runs (single runs for the
+steps in between).
+
+| Change (cumulative) | tiny-skia scroll | wgpu (lavapipe) scroll | frames a second while scrolling |
+|---|---|---|---|
+| before | 37.8 % | 48.2 % | 23 draws, 16 views |
+| wash as solid bands, not a gradient layer | 14.4 % | 41.7 % | 20 / 17 |
+| a hover found while drawing asks no second frame | 15.2 % | 32.9 % | 16 / 16 |
+| no message per file without a cover | 15.3 % | 24.5 % | 10 / 10 |
+| tiny-skia and iced_tiny_skia at opt-level 3 | 10.9 % | 25.2 % | 10 / 10 |
+
+| Measure (3 runs) | tiny-skia before | tiny-skia after | wgpu before | wgpu after |
+|---|---|---|---|---|
+| idle | 0.0 % | 0.0 % | 0.0–0.1 % | 0.0–0.1 % |
+| scrolling down / up | 36.8 / 39.2 % | 11.0 / 10.8 % | 48.4 / 45.8 % | 25.3 / 25.1 % |
+| playing | 0.9 % | 0.8 % | 7.4 % | 6.2 % |
+| queue panel | 8.6 % | 4.3 % | 3.7 % | 3.2 % |
+| typing a search | 6.4 % | 3.1 % | 12.4 % | 9.6 % |
+| resizing | 12.7 % | 4.6 % | 19.7 % | 19.9 % |
+
+What a scroll step repainted: the damaged list area, and with it the whole 220 px colour wash,
+which was a `stack` layer under the page holding a linear gradient: tiny-skia evaluates a
+gradient per pixel through a full-window clip mask, three quarters of the CPU (`perf`). The wash
+is now drawn as one solid band per step of 1/255 of opacity, in the page's own layer
+(`ui/widgets/wash.rs`): tiny-skia max channel difference 1 against the gradient; wgpu, whose
+gradient is interpolated on the GPU, differs by up to 5 inside the wash. A wheel step also cost
+two frames: rows asked for a redraw when the list moved under the pointer (the frame being drawn
+already shows it), and every row without a cover sent a message. What is left under tiny-skia is
+fills and masks, and glyph hinting: iced_tiny_skia 0.14.1 does not cache glyphs with an empty
+image (spaces), so every space on screen is hinted again each frame (~80 a frame; a one-line fix
+in that crate measured 15.3 → 11.8 %, not applied here: it is upstream code).
