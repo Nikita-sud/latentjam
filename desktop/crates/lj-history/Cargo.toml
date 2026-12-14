@@ -1,0 +1,12 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-history"
+description = "LatentJam desktop: the listening history, its statistics and the small personal files beside it, a Rust port of the app's core/history module with the phone's file formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
