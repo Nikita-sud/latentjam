@@ -6,3 +6,4 @@
 pub mod clip;
 pub mod reorder;
 pub mod row;
+pub mod wash;

@@ -228,6 +228,9 @@ pub enum Message {
     /// A command of the system menu bar (macOS), as the action its shortcut would give.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuAction(keys::Action),
+    /// The window was asked to close (macOS only: elsewhere closing ends the program).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    CloseRequested,
     /// Round two: favorites, playlists, folders, statistics, settings, dialogs.
     X(extra::X),
     /// A press the anchor widget took before the button under it.
@@ -436,6 +439,18 @@ impl App {
             app.start_scan()
         };
         let window = window::latest().and_then(|id| Task::done(Message::Window(id)));
+        // macOS: a click on the Dock icon, or Window > LatentJam, brings back the window that
+        // closing only hid.
+        #[cfg(target_os = "macos")]
+        let window = Task::batch([
+            window,
+            window::latest()
+                .and_then(window::raw_id::<Message>)
+                .then(|raw| {
+                    lj_platform::on_reopen(move || lj_platform::show_window(raw));
+                    Task::none()
+                }),
+        ]);
         // On Windows the title bar and the taskbar show the program's icon only when the window is
         // given it; elsewhere the package carries it.
         #[cfg(target_os = "windows")]
@@ -500,6 +515,8 @@ impl App {
             }),
             iced::system::theme_changes().map(Message::SystemTheme),
         ];
+        #[cfg(target_os = "macos")]
+        subs.push(window::close_requests().map(|_| Message::CloseRequested));
         // Ticks only while the accent changes: an idle window draws nothing.
         if self.fade.running(Instant::now()) {
             subs.push(Subscription::run(ticks));
@@ -584,7 +601,7 @@ impl App {
         radius: f32,
         accent: bool,
     ) -> Option<iced::widget::image::Handle> {
-        if self.no_picture.contains(&key) {
+        if self.has_no_picture(key) {
             return None;
         }
         let t = self.thumb_key(key, side, radius);
@@ -595,6 +612,11 @@ impl App {
         // While this size is read, another size of the same picture, scaled (the big player's
         // cover changes size with the window; the bar's small one is always there).
         self.memory.nearest(&t).cloned()
+    }
+
+    /// Whether the file is known to have no picture.
+    pub fn has_no_picture(&self, key: FileKey) -> bool {
+        self.no_picture.contains(&key) || self.covers.has_no_picture(key)
     }
 
     pub fn thumb_key(&self, key: FileKey, side: f32, radius: f32) -> Thumb {
@@ -612,7 +634,7 @@ impl App {
                 None => true,
                 Some(&i) => {
                     let key = self.lib.songs[i].key;
-                    self.no_picture.contains(&key) || self.seeds.contains_key(&key)
+                    self.has_no_picture(key) || self.seeds.contains_key(&key)
                 }
             },
         };
@@ -662,7 +684,7 @@ impl App {
             return Some(None);
         };
         let key = self.playing_key()?;
-        if self.no_picture.contains(&key) {
+        if self.has_no_picture(key) {
             return Some(Some(identity_seed(&t.id.0)));
         }
         let seed = self.seeds.get(&key)?;

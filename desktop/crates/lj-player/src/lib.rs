@@ -15,7 +15,9 @@ pub mod persist;
 mod player;
 mod state;
 
-pub use crate::core::{expand_opened, read_artwork, Clock, Listener, PlayerConfig, PlayerCore};
+pub use crate::core::{
+    expand_opened, read_artwork, Clock, Listener, PlayerConfig, PlayerCore, OPEN_DEPTH, OPEN_LIMIT,
+};
 pub use player::Player;
 pub use state::{Command, PlayerState, SleepRequest};
 

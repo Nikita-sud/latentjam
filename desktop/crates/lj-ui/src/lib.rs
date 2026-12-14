@@ -6,6 +6,7 @@
 
 mod app;
 mod covers;
+mod frames;
 mod place;
 mod prio;
 mod settings;
@@ -55,5 +56,7 @@ pub fn run(deps: Deps) -> iced::Result {
         })
         .theme(App::theme)
         .subscription(App::subscription)
+        // On macOS closing the window leaves the program in the Dock, playing (`CloseRequested`).
+        .exit_on_close_request(!cfg!(target_os = "macos"))
         .run()
 }

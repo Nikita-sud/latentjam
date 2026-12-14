@@ -83,8 +83,14 @@ struct Queue {
     /// Newest last; workers take from the end (what was asked for last is what is on screen).
     jobs: VecDeque<Job>,
     queued: HashSet<Thumb>,
+    /// Files found to have no picture. The window asks here instead of being told: a message
+    /// per file was a frame per file, and nothing on screen changes (the placeholder stays).
+    none: HashSet<FileKey>,
     stop: bool,
 }
+
+/// How long the queue stays empty before freed memory is handed back.
+const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Jobs past this are dropped from the old end: they scrolled out of view long ago.
 const QUEUE_LIMIT: usize = 512;
@@ -146,6 +152,18 @@ impl Covers {
     }
 }
 
+impl Covers {
+    /// Whether the file is known to have no picture.
+    pub fn has_no_picture(&self, key: FileKey) -> bool {
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .none
+            .contains(&key)
+    }
+}
+
 impl Drop for Covers {
     fn drop(&mut self) {
         self.shared
@@ -164,6 +182,8 @@ fn worker_count() -> usize {
 }
 
 fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
+    // A picture was decoded since the heap was last trimmed.
+    let mut decoded = false;
     loop {
         let job = {
             let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -174,20 +194,43 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
                 if let Some(job) = q.jobs.pop_back() {
                     break job;
                 }
+                if decoded {
+                    // Once the burst is over (scrolling stopped): not between two steps of it.
+                    let (back, wait) = shared
+                        .wake
+                        .wait_timeout(q, TRIM_AFTER)
+                        .unwrap_or_else(|e| e.into_inner());
+                    q = back;
+                    if wait.timed_out() && q.jobs.is_empty() && !q.stop {
+                        drop(q);
+                        crate::prio::give_back_freed_memory();
+                        decoded = false;
+                        q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    }
+                    continue;
+                }
                 q = shared.wake.wait(q).unwrap_or_else(|e| e.into_inner());
             }
         };
         let thumb = job.thumb;
-        let results = run(&job, dir);
+        let results = run(&job, dir, &mut decoded);
         // Off the waiting set before the window sees the result: a request made after that (the
         // image was dropped from memory again) must queue a new job, not be taken for this one.
-        shared
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .queued
-            .remove(&thumb);
+        {
+            let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.queued.remove(&thumb);
+            for d in &results {
+                if let Done::None { key } = d {
+                    q.none.insert(*key);
+                }
+            }
+        }
         for done in results {
+            // A file without a picture is news only for the accent (the playing track); a row
+            // keeps its placeholder and asks `has_no_picture` on its next frame.
+            if matches!(done, Done::None { .. }) && !job.accent {
+                continue;
+            }
             if tx.unbounded_send(done).is_err() {
                 return;
             }
@@ -264,7 +307,7 @@ fn write_thumb(path: &Path, px: u16, rgba: &[u8]) {
     let _ = write_atomic(path, &bytes);
 }
 
-fn run(job: &Job, dir: &Path) -> Vec<Done> {
+fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
     let key = job.thumb.key;
     let meta = read_meta(dir, key);
     if meta == Some(Meta::NoPicture) {
@@ -282,6 +325,7 @@ fn run(job: &Job, dir: &Path) -> Vec<Done> {
         });
         return out;
     }
+    *decoded = true;
     let Some(img) = decode(&job.path) else {
         write_meta(dir, key, Meta::NoPicture);
         return vec![Done::None { key }];
@@ -336,12 +380,12 @@ fn fit(img: &image::RgbaImage, side: u32) -> image::RgbaImage {
 pub fn square(img: &image::RgbaImage, px: u32, radius: f32) -> Vec<u8> {
     let (w, h) = img.dimensions();
     let side = w.min(h);
-    let crop =
-        image::imageops::crop_imm(img, (w - side) / 2, (h - side) / 2, side, side).to_image();
+    // A view of the centre, not a copy: the full-size copy was the largest moment of a decode.
+    let crop = image::imageops::crop_imm(img, (w - side) / 2, (h - side) / 2, side, side);
     let mut out = if side == px {
-        crop
+        crop.to_image()
     } else {
-        image::imageops::resize(&crop, px, px, image::imageops::FilterType::Triangle)
+        image::imageops::resize(&*crop, px, px, image::imageops::FilterType::Triangle)
     };
     round_corners(out.as_mut(), px, radius);
     out.into_raw()
@@ -540,6 +584,21 @@ mod tests {
             .0
             .iter()
             .all(|p| p[0] == 200 && p[2] == 0));
+    }
+
+    #[test]
+    fn scaling_from_a_view_of_the_centre_matches_scaling_a_copy() {
+        let mut img = image::RgbaImage::new(97, 61);
+        let mut s = 0x9E37_79B9u32;
+        for p in img.pixels_mut() {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            *p = image::Rgba([s as u8, (s >> 8) as u8, (s >> 16) as u8, 255]);
+        }
+        let copy = image::imageops::crop_imm(&img, 18, 0, 61, 61).to_image();
+        let want = image::imageops::resize(&copy, 24, 24, image::imageops::FilterType::Triangle);
+        assert_eq!(square(&img, 24, 0.0), want.into_raw());
     }
 
     #[test]
