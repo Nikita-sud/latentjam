@@ -59,7 +59,10 @@ impl App {
         // Steady reports may have moved only the seek line's picture (`patch`): the window
         // catches up with the player's newest position before and after it works.
         self.catch_up();
+        let began = crate::frames::step();
+        let name = began.map(|_| crate::frames::name(&message));
         let task = self.update_inner(message);
+        crate::frames::step_done(began, || format!("update {}", name.unwrap_or_default()));
         self.catch_up();
         // A window on screen whose owner is in another program follows the position only now and
         // then (`gate`), unless something in it moves with the music.
@@ -118,17 +121,18 @@ impl App {
                 }
                 Task::none()
             }
-            Message::ScanFinished(g, result) => {
+            Message::ScanFinished(g, tracks, stats) => {
                 if g != self.scan_generation {
                     return Task::none();
                 }
-                let s = &result.stats;
+                let s = &stats;
                 eprintln!(
                     "[library] scan done: {} files, {} from cache, {} tags read, {} failed; walk {} ms, scan {} ms",
                     s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
                 );
                 let _ = g;
-                self.x.scanned = result.tracks.clone().into();
+                let old = std::mem::replace(&mut self.x.scanned, tracks);
+                crate::app::release::later(old);
                 self.x.scanned_once = true;
                 self.rebuild_library()
             }
@@ -136,8 +140,15 @@ impl App {
                 if g == self.scan_generation {
                     self.scanning = None;
                 }
-                self.lib = lib;
-                self.x.folder_tree = None;
+                // The scanned files less the hidden ones (`rebuild_library`).
+                self.send(Command::SetLibrary(lib.core.clone()));
+                let old = std::mem::replace(&mut self.lib, lib);
+                let tree = self.x.folder_tree.take();
+                let folder = self.x.folder.take();
+                let folders = std::mem::take(&mut self.list.folders);
+                // The last generation's files go on another thread, and with them the memory
+                // they held goes back to the system (`release`).
+                crate::app::release::later((old, tree, folder, folders));
                 self.accent_for = None;
                 self.on_player_change();
                 self.rebuild();

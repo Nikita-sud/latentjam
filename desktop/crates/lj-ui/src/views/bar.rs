@@ -347,7 +347,7 @@ pub fn titles<'a>(
         .clone()
         .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
     let artist_page = song.and_then(|i| app.lib.artist_of(i));
-    let album_page = song.and_then(|i| app.lib.songs[i].album_key.clone());
+    let album_page = song.and_then(|i| app.lib.album_key(i));
     let link = |words: String, to: Option<Page>| -> El<'a> {
         let c = clip(words, sub_ty).color(dim).width(Length::Shrink);
         match to {

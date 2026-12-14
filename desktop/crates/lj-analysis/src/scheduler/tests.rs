@@ -15,6 +15,30 @@ fn the_worker_count_leaves_room_for_playback_and_the_ui() {
     assert!(default_workers() >= 1);
 }
 
+#[test]
+fn memory_caps_the_worker_count() {
+    const GIB: u64 = 1 << 30;
+    // Unknown memory: the cores decide.
+    assert_eq!(workers_within(6, None, 100_000), 6);
+    // Plenty: the cores decide.
+    assert_eq!(workers_within(8, Some(64 * GIB), 100_000), 8);
+    // Half of 2 GiB less the base and 50,000 tracks' share leaves room for some workers only.
+    let w = workers_within(8, Some(2 * GIB), 50_000);
+    let expected = ((GIB - PASS_BASE_BYTES - 50_000 * TRACK_BYTES) / WORKER_BYTES) as usize;
+    assert_eq!(w, expected);
+    assert!((1..8).contains(&w), "{w}");
+    // Not even room for one: still one.
+    assert_eq!(workers_within(8, Some(GIB), 100_000), 1);
+    assert_eq!(workers_within(0, Some(GIB), 0), 1);
+    // More tracks never mean more workers.
+    let mut last = usize::MAX;
+    for tracks in (0..200_000).step_by(5_000) {
+        let w = workers_within(8, Some(4 * GIB), tracks);
+        assert!(w <= last);
+        last = w;
+    }
+}
+
 fn models() -> Option<Models> {
     let dir = crate::assets::models_dir();
     match Models::load(&dir) {

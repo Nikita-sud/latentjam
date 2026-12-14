@@ -156,6 +156,9 @@ pub enum X {
     PlDrag(PlDrag),
     PlaysReady(Arc<Plays>),
     FolderView(bool),
+    /// Play (or shuffle, `true`) everything in the open folder and below it: worked out on the
+    /// click, not with every frame of the page.
+    PlayFolder(bool),
     SortFolders(FolderSort),
     MarkAlbum(String, bool),
     Period(Period),
@@ -483,18 +486,8 @@ impl App {
 
     /// The scanned files less the hidden ones, built into a new library off the window's thread.
     pub fn rebuild_library(&mut self) -> Task<Message> {
-        let hidden = &self.x.stores.hidden_set;
-        let tracks: Arc<[lj_core::Track]> = if hidden.is_empty() {
-            self.x.scanned.clone()
-        } else {
-            self.x
-                .scanned
-                .iter()
-                .filter(|t| !hidden.contains(&t.id.0))
-                .cloned()
-                .collect()
-        };
-        self.send(Command::SetLibrary(tracks.clone()));
+        let scanned = self.x.scanned.clone();
+        let hidden = self.x.stores.hidden_set.clone();
         // The analysis gets every scanned file (hidden ones keep their analysis but are not
         // analysed), once a scan of this session has finished. Rows of files no longer there are
         // dropped only when every library folder could be read: an unplugged drive is not a
@@ -510,7 +503,22 @@ impl App {
         let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
         let g = self.scan_generation;
         blocking(
-            move || Arc::new(Lib::build_with(tracks, &marks)),
+            move || {
+                // The player gets the same list when the library is ready (`LibraryReady`).
+                let tracks: Arc<[lj_core::Track]> = if hidden.is_empty() {
+                    scanned
+                } else {
+                    scanned
+                        .iter()
+                        .filter(|t| !hidden.contains(&t.id.0))
+                        .cloned()
+                        .collect()
+                };
+                let lib = Arc::new(Lib::build_with(tracks, &marks));
+                // The build's scratch (descriptors, keys, maps) is freed by now.
+                crate::prio::give_back_freed_memory();
+                lib
+            },
             move |lib| Message::LibraryReady(g, lib),
         )
     }
@@ -1132,7 +1140,7 @@ impl App {
                 let ids: Vec<lj_history::types::TrackId> = pl
                     .track_ids
                     .iter()
-                    .filter(|t| self.lib.by_id.contains_key(*t))
+                    .filter(|t| self.lib.by_id.contains_key(t))
                     .map(lj_history::types::TrackId::new)
                     .collect();
                 let missing: Vec<String> = ids
@@ -1171,6 +1179,18 @@ impl App {
                     self.rebuild();
                 }
                 Task::none()
+            }
+            X::PlayFolder(shuffle) => {
+                let Some(node) = self.x.folder.clone() else {
+                    return Task::none();
+                };
+                let (_, dir) = self.folder_sort();
+                let songs: Arc<[usize]> = self.lib.indices(&node.all_tracks(dir)).into();
+                Task::done(Message::Act(if shuffle {
+                    Act::Shuffle(songs)
+                } else {
+                    Act::Play(songs, 0)
+                }))
             }
             X::FolderView(list) => {
                 self.settings.folders_as_list = list;

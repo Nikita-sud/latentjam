@@ -127,8 +127,11 @@ pub struct Config {
     /// The models; `None`: no analysis.
     pub models_dir: Option<PathBuf>,
     pub backend: Box<dyn Backend>,
-    /// Worker threads of the analysis process.
+    /// Worker threads of the analysis process, at most.
     pub workers: usize,
+    /// The memory this process may use (`None`: unknown); fewer workers where it is short
+    /// ([`lj_analysis::scheduler::workers_within`]).
+    pub memory: Option<u64>,
     /// The power supply now.
     pub power: Box<dyn FnMut() -> Option<Power> + Send>,
     /// How often the power supply is read.
@@ -167,6 +170,7 @@ impl Config {
             models_dir,
             backend,
             workers: lj_analysis::scheduler::default_workers(),
+            memory: lj_platform::memory::usable_memory(),
             power: Box::new(lj_platform::power::power),
             power_every: Duration::from_secs(30),
             linger: Duration::from_secs(60),
@@ -360,13 +364,24 @@ impl Drop for Analysis {
     }
 }
 
+/// The library the scheduler was given: the scanned files as the window shares them (the job's
+/// list is made from them only when a job is sent, not kept beside them), the hidden ones, and
+/// whether every folder could be read.
+#[derive(Clone)]
+struct Shelf {
+    tracks: Arc<[lj_core::Track]>,
+    hidden: Arc<HashSet<String>>,
+    complete: bool,
+}
+
 struct Scheduler {
     cfg: Config,
     shared: Arc<Shared>,
     tx: Sender<Input>,
     persisted: Persisted,
     published: Status,
-    library: Option<(Arc<Vec<JobTrack>>, bool)>,
+    library: Option<Shelf>,
+    /// Failed files' paths as shown (`note_failed_paths`).
     paths: HashMap<String, String>,
     fingerprint: Option<String>,
     worker: Option<Box<dyn WorkerHandle>>,
@@ -486,24 +501,15 @@ impl Scheduler {
     fn handle(&mut self, input: Input) {
         match input {
             Input::Library(tracks, hidden, complete) => {
-                let tracks: Arc<Vec<JobTrack>> = Arc::new(
-                    tracks
-                        .iter()
-                        .map(|t| JobTrack::from_track(t, hidden.contains(&t.id.0)))
-                        .collect(),
-                );
-                self.paths = tracks
-                    .iter()
-                    .map(|t| {
-                        let shown = t
-                            .file()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|| t.path.clone());
-                        (t.id.clone(), shown)
-                    })
-                    .collect();
-                self.fingerprint = Some(self.fingerprint_of(&tracks, complete));
-                self.library = Some((tracks, complete));
+                // Shown paths are worked out for failed files only (`publish`): a map of every
+                // file's was two more copies of each path, tens of megabytes at 100,000 files.
+                self.paths.clear();
+                self.fingerprint = Some(self.fingerprint_of(&tracks, &hidden, complete));
+                self.library = Some(Shelf {
+                    tracks,
+                    hidden: Arc::new(hidden),
+                    complete,
+                });
                 self.bare_crashes = 0;
                 self.start_job();
             }
@@ -534,7 +540,12 @@ impl Scheduler {
     }
 
     /// A digest of what a pass depends on: the tracks as sent, the switch, the models' versions.
-    fn fingerprint_of(&self, tracks: &[JobTrack], complete: bool) -> String {
+    fn fingerprint_of(
+        &self,
+        tracks: &[lj_core::Track],
+        hidden: &HashSet<String>,
+        complete: bool,
+    ) -> String {
         let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
         let mut eat = |bytes: &[u8]| {
             for &b in bytes {
@@ -553,7 +564,8 @@ impl Scheduler {
             }
         }
         for t in tracks {
-            eat(crate::protocol::encode(t).as_bytes());
+            let job = JobTrack::from_track(t, hidden.contains(&t.id.0));
+            eat(crate::protocol::encode(&job).as_bytes());
         }
         format!("{hash:016x}:{}", tracks.len())
     }
@@ -576,7 +588,12 @@ impl Scheduler {
             self.state = State::Stopped(error.clone());
             return;
         }
-        let Some((tracks, complete)) = self.library.clone() else {
+        let Some(Shelf {
+            tracks,
+            hidden,
+            complete,
+        }) = self.library.clone()
+        else {
             return;
         };
         self.restart_at = None;
@@ -627,14 +644,27 @@ impl Scheduler {
             .map(|(id, _)| (id.clone(), GAVE_UP_REASON.to_string()))
             .collect();
         let (paused, throttled) = self.wanted_controls();
+        let workers =
+            lj_analysis::scheduler::workers_within(self.cfg.workers, self.cfg.memory, tracks.len());
+        if workers < self.cfg.workers {
+            eprintln!(
+                "[analysis] {workers} of {} workers: {} MiB of memory for {} tracks",
+                self.cfg.workers,
+                self.cfg.memory.unwrap_or(0) >> 20,
+                tracks.len()
+            );
+        }
         let job = Job {
             data_dir: self.cfg.data_dir.to_string_lossy().into_owned(),
             models_dir: models.to_string_lossy().into_owned(),
-            tracks: tracks.as_ref().clone(),
+            tracks: tracks
+                .iter()
+                .map(|t| JobTrack::from_track(t, hidden.contains(&t.id.0)))
+                .collect(),
             prune: complete,
             alone,
             give_up: give_up.clone(),
-            workers: self.cfg.workers.max(1),
+            workers,
             paused,
             throttled,
             save_every_ms: self.cfg.save_every_ms,
@@ -653,7 +683,7 @@ impl Scheduler {
         self.linger_until = None;
         self.in_flight.clear();
         self.state = State::Syncing;
-        self.total = tracks.iter().filter(|t| !t.hidden).count();
+        self.total = tracks.iter().filter(|t| !hidden.contains(&t.id.0)).count();
         self.indexed = 0;
         self.failed_now = 0;
         self.to_do = 0;
@@ -958,7 +988,39 @@ impl Scheduler {
         }
     }
 
+    /// The shown path of every failed file, read from the library list in one pass for those
+    /// not known yet; paths of files no longer failed are forgotten.
+    fn note_failed_paths(&mut self) {
+        if self.paths.len() > self.failed_ids.len() {
+            let failed: HashSet<&String> = self.failed_ids.iter().collect();
+            self.paths.retain(|id, _| failed.contains(id));
+        }
+        let missing: HashSet<&String> = self
+            .failed_ids
+            .iter()
+            .filter(|id| !self.paths.contains_key(*id))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let Some(shelf) = &self.library else {
+            return;
+        };
+        let mut found: HashMap<String, String> = shelf
+            .tracks
+            .iter()
+            .filter(|t| missing.contains(&t.id.0))
+            .map(|t| (t.id.0.clone(), t.path.display().to_string()))
+            .collect();
+        // A file no longer in the library is shown by its id, and not looked for again.
+        for id in missing {
+            found.entry(id.clone()).or_insert_with(|| id.clone());
+        }
+        self.paths.extend(found);
+    }
+
     fn publish(&mut self) {
+        self.note_failed_paths();
         let status = self.status();
         if status != self.published {
             *self

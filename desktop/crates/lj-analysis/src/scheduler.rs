@@ -175,6 +175,35 @@ pub fn workers_for(n: usize) -> usize {
     n.saturating_sub(2).clamp(1, 8)
 }
 
+/// Memory a pass takes besides its workers and its tracks: the models and the process itself.
+/// `analysis_bench` (below) peaked at 91 MB with one worker of 45 MB: 46 MB, rounded up.
+pub const PASS_BASE_BYTES: u64 = 64 << 20;
+
+/// Memory one more worker takes: `analysis_bench` over 48 real 3–4-minute files (mp3, FLAC, AAC,
+/// Vorbis, Opus, ALAC) peaked at 91, 130, 231 and 403 MB with 1, 2, 4 and 8 workers, 45 MB a
+/// worker (its decoder, the window and the model session's buffers), rounded up.
+pub const WORKER_BYTES: u64 = 48 << 20;
+
+/// Memory a pass takes per library track (its row in every table, its track record, the job
+/// list, the copies a save makes): the app's analysis process in the Linux check over 30,000 and
+/// 100,000 files at 8 workers peaked at 775 and 1,757 MiB, 14.4 KiB for each of the 70,000
+/// tracks between them, rounded up.
+pub const TRACK_BYTES: u64 = 15 << 10;
+
+/// [`default_workers`]'s `cpu_workers`, fewer where memory is short: a pass of `tracks` tracks
+/// may use half of `memory` (the bytes this process may use: the machine's, or its container's
+/// limit), the other half left to the app (244 MiB idle at 100,000 files in the Linux check) and
+/// to everything else the machine runs. At least one worker: a pass that cannot fit runs slowly
+/// rather than not at all.
+pub fn workers_within(cpu_workers: usize, memory: Option<u64>, tracks: usize) -> usize {
+    let Some(memory) = memory else {
+        return cpu_workers.max(1);
+    };
+    let fixed = PASS_BASE_BYTES + TRACK_BYTES * tracks as u64;
+    let room = (memory / 2).saturating_sub(fixed) / WORKER_BYTES;
+    (room as usize).clamp(1, cpu_workers.max(1))
+}
+
 /// Where a pass is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Phase {

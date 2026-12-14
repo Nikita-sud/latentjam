@@ -210,6 +210,58 @@ fn song_sorts_are_idempotent_and_stable() {
     }
 }
 
+/// The orders worked out together ([`song_sorting::SongOrders`]) are the ones `sections` gives,
+/// bucket for bucket and track for track, for every sort and direction: on the small name set
+/// (many ties, missing names, articles, marked letters) and on the generator's free text.
+#[test]
+fn precomputed_song_orders_equal_sections() {
+    let mut rng = Rng(11);
+    let mut lists: Vec<Vec<Track>> = vec![Vec::new()];
+    for size in [1, 2, 7, 40, 300] {
+        for _ in 0..4 {
+            lists.push(library(&mut rng, size));
+        }
+    }
+    for size in [5, 60, 500] {
+        let free: Vec<Track> = (0..size)
+            .map(|i| {
+                let mut t = TrackDescriptor::new(format!("f{i}"));
+                t.title = rng.option_text();
+                t.artist = rng.option_text();
+                t.added_at_ms = (!rng.chance(20)).then(|| rng.below(7) as i64);
+                t.modified_at_ms = (!rng.chance(20)).then(|| rng.below(7) as i64 - 3);
+                Arc::new(t)
+            })
+            .collect();
+        lists.push(free);
+    }
+    for tracks in &lists {
+        let orders = song_sorting::SongOrders::new(tracks);
+        for by in SongSort::ALL {
+            for direction in SongSortDirection::ALL {
+                let want: Vec<(String, Vec<String>)> =
+                    song_sorting::sections(tracks, by, direction)
+                        .into_iter()
+                        .map(|s| (s.bucket, ids(&s.tracks)))
+                        .collect();
+                let got: Vec<(String, Vec<String>)> = orders
+                    .sections(by, direction)
+                    .iter()
+                    .map(|(b, list)| {
+                        (
+                            b.clone(),
+                            list.iter()
+                                .map(|&i| tracks[i as usize].id.0.clone())
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                assert_eq!(want, got, "{by:?} {direction:?}, {} tracks", tracks.len());
+            }
+        }
+    }
+}
+
 #[test]
 fn album_sorts_are_idempotent_and_order_independent() {
     let mut rng = Rng(5);

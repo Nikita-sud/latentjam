@@ -36,8 +36,11 @@ pub struct VectorTable {
     dim: usize,
     half: bool,
     slots: Vec<Option<String>>,
-    /// Row data per slot: `dim` halves or `dim` floats (as f32 bits), flat.
-    data: Vec<u32>,
+    /// Row data per slot, flat: `dim` halves in a half table (two bytes each: at 100,000 tracks
+    /// the 960-wide sound table is 192 MB, not the 384 MB of halves widened to four bytes), else
+    /// `dim` floats.
+    halves: Vec<u16>,
+    floats: Vec<f32>,
     by_id: HashMap<String, usize>,
     dead: usize,
 }
@@ -50,7 +53,8 @@ impl VectorTable {
             dim,
             half,
             slots: Vec::new(),
-            data: Vec::new(),
+            halves: Vec::new(),
+            floats: Vec::new(),
             by_id: HashMap::new(),
             dead: 0,
         }
@@ -107,37 +111,51 @@ impl VectorTable {
             None => {
                 let s = self.slots.len();
                 self.slots.push(Some(id.to_string()));
-                self.data.resize(self.data.len() + self.dim, 0);
+                if self.half {
+                    self.halves.resize(self.halves.len() + self.dim, 0);
+                } else {
+                    self.floats.resize(self.floats.len() + self.dim, 0.0);
+                }
                 self.by_id.insert(id.to_string(), s);
                 s
             }
         };
-        let row = &mut self.data[slot * self.dim..(slot + 1) * self.dim];
-        for (r, &c) in row.iter_mut().zip(normalized) {
-            *r = if self.half {
-                u32::from(half::to_half(c))
-            } else {
-                c.to_bits()
-            };
+        let rows = slot * self.dim..(slot + 1) * self.dim;
+        if self.half {
+            for (r, &c) in self.halves[rows].iter_mut().zip(normalized) {
+                *r = half::to_half(c);
+            }
+        } else {
+            self.floats[rows].copy_from_slice(normalized);
         }
     }
 
     fn read(&self, slot: usize) -> Vec<f32> {
-        self.data[slot * self.dim..(slot + 1) * self.dim]
-            .iter()
-            .map(|&b| {
-                if self.half {
-                    half::to_float(b as u16)
-                } else {
-                    f32::from_bits(b)
-                }
-            })
-            .collect()
+        let rows = slot * self.dim..(slot + 1) * self.dim;
+        if self.half {
+            self.halves[rows]
+                .iter()
+                .map(|&b| half::to_float(b))
+                .collect()
+        } else {
+            self.floats[rows].to_vec()
+        }
     }
 
     /// The stored vector of `id`, as the phone reads it back.
     pub fn vector(&self, id: &str) -> Option<Vec<f32>> {
         self.by_id.get(id).map(|&s| self.read(s))
+    }
+
+    /// Room for `rows` more rows, exactly: a table grown row by row doubles its buffer, which
+    /// at 100,000 sound rows held up to twice the 192 MB the rows need.
+    pub fn reserve(&mut self, rows: usize) {
+        if self.half {
+            self.halves.reserve_exact(rows * self.dim);
+        } else {
+            self.floats.reserve_exact(rows * self.dim);
+        }
+        self.slots.reserve_exact(rows);
     }
 
     /// Removes `id`; whether it had a row.
@@ -155,16 +173,24 @@ impl VectorTable {
 
     fn compact(&mut self) {
         let mut slots = Vec::with_capacity(self.by_id.len());
-        let mut data = Vec::with_capacity(self.by_id.len() * self.dim);
+        let rows = if self.half { 0 } else { self.by_id.len() };
+        let mut halves = Vec::with_capacity((self.by_id.len() - rows) * self.dim);
+        let mut floats = Vec::with_capacity(rows * self.dim);
         for (s, id) in self.slots.iter().enumerate() {
             if let Some(id) = id {
                 self.by_id.insert(id.clone(), slots.len());
                 slots.push(Some(id.clone()));
-                data.extend_from_slice(&self.data[s * self.dim..(s + 1) * self.dim]);
+                let row = s * self.dim..(s + 1) * self.dim;
+                if self.half {
+                    halves.extend_from_slice(&self.halves[row]);
+                } else {
+                    floats.extend_from_slice(&self.floats[row]);
+                }
             }
         }
         self.slots = slots;
-        self.data = data;
+        self.halves = halves;
+        self.floats = floats;
         self.dead = 0;
     }
 
@@ -184,14 +210,15 @@ impl VectorTable {
     /// Drops every row.
     pub fn clear(&mut self) {
         self.slots.clear();
-        self.data.clear();
+        self.halves.clear();
+        self.floats.clear();
         self.by_id.clear();
         self.dead = 0;
     }
 
     /// Bytes of row data held.
     pub fn row_bytes(&self) -> usize {
-        self.data.len() * if self.half { 2 } else { 4 }
+        self.halves.len() * 2 + self.floats.len() * 4
     }
 }
 

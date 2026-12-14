@@ -174,7 +174,12 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
     let song = app.lib.songs.get(info.song);
     let picture = song.and_then(|_| app.thumb(info.song, (96.0, 12.0)));
     let (t, a) = song
-        .map(|s| (s.title.clone(), s.artist.clone()))
+        .map(|_| {
+            (
+                app.lib.title(info.song).to_string(),
+                app.lib.artist(info.song).to_string(),
+            )
+        })
         .unwrap_or_default();
     let head = row![
         cover(p, picture, 96.0, app.look.r(12.0), 1.0),
@@ -304,7 +309,6 @@ fn tags_dialog<'a>(
     let p = app.look.p;
     let look = app.look;
     let picture = app.thumb(song, (72.0, 10.0));
-    let s_ = app.lib.songs.get(song);
     let path = app
         .lib
         .core
@@ -315,7 +319,7 @@ fn tags_dialog<'a>(
         cover(p, picture, 72.0, app.look.r(10.0), 1.0),
         column![
             title(app, s::EDIT_TAGS),
-            clip(s_.map(|x| x.title.clone()).unwrap_or_default(), BODY).color(p.dim),
+            clip(app.lib.title(song).to_string(), BODY).color(p.dim),
             clip(path, CAPTION).color(p.dim),
             clip(s::EDIT_NOTE, CAPTION).color(p.dim)
         ]

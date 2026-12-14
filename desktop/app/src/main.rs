@@ -26,6 +26,7 @@ fn files_on_command_line() -> Vec<PathBuf> {
 }
 
 fn main() -> std::process::ExitCode {
+    lj_platform::memory::keep_large_blocks_apart();
     // The library analysis runs in a process of its own: this program, started by itself with
     // this switch (lj-app-analysis). It opens no window and plays nothing.
     if std::env::args_os()

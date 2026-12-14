@@ -7,7 +7,7 @@
 use iced::widget::{button, column, container, row, text, tooltip, Space};
 use iced::{Alignment, Length, Padding};
 
-use super::pages::{hero_buttons, list_body, main_area, sort_pill, Head};
+use super::pages::{hero_buttons, hero_buttons_with, list_body, main_area, sort_pill, Head};
 use super::rows::{item, song_row, virtual_list};
 use super::El;
 use crate::app::extra::X;
@@ -247,17 +247,25 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         let node = app.x.folder.as_ref();
         let line = s::folders_line(app.list.folders.len(), node.map_or(0, |n| n.track_count));
         let any = !songs.is_empty() || !app.list.folders.is_empty();
-        let all_songs: std::sync::Arc<[usize]> = match node {
-            Some(n) if songs.is_empty() => app.lib.indices(&n.all_tracks(dir)).into(),
-            _ => songs,
+        // A folder with no tracks of its own plays those below it: at the library's root that
+        // is every track, so the list is made on the click (`X::PlayFolder`), not per frame.
+        let buttons = if songs.is_empty() {
+            node.is_some_and(|n| n.track_count > 0).then(|| {
+                hero_buttons_with(
+                    app,
+                    Message::X(X::PlayFolder(true)),
+                    Message::X(X::PlayFolder(false)),
+                )
+            })
+        } else {
+            Some(hero_buttons(app, songs))
         };
         let actions: El<'a> = container(
             row![
                 container(label(line, BODY, p.dim)).width(Length::Fill),
-                if any && !all_songs.is_empty() {
-                    hero_buttons(app, all_songs)
-                } else {
-                    Space::new().into()
+                match buttons {
+                    Some(b) if any => b,
+                    _ => Space::new().into(),
                 }
             ]
             .spacing(12)

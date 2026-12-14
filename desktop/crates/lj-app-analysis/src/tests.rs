@@ -424,6 +424,7 @@ fn rig_with(
         models_dir: models.then(|| data.join("models")),
         backend: Box::new(backend),
         workers: 3,
+        memory: None,
         power: Box::new(move || *power.lock().unwrap()),
         power_every: Duration::from_millis(30),
         linger: Duration::from_millis(300),

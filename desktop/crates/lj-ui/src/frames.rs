@@ -13,7 +13,12 @@
 //! Both are given as median / 95th percentile / worst, in milliseconds. `LATENTJAM_FRAMES=3`
 //! also prints every frame as `[frame] <clock time, ms> <cost> <gap> <prepared>`, for sums of
 //! one's own; `prepared` is the part of the cost before the drawing began (view and layout).
-//! The end of a frame is only known on macOS; elsewhere the counts come alone.
+//! A frame's work starts with the first message after the frame before (or its first view).
+//! Only macOS tells when a frame reached the screen; on Linux and Windows a frame ends when the
+//! window's widgets are drawn ([`drawing_done`]), before the renderer fills the pixels.
+//!
+//! Any level also reports a window step that kept the thread longer than a frame:
+//! `[slow] update <message> <ms>` and `[slow] view <ms>`.
 
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -42,16 +47,99 @@ fn level() -> u8 {
     })
 }
 
-fn on() -> bool {
+pub fn on() -> bool {
     level() > 0
 }
 
-/// `LATENTJAM_FRAMES=2` also names every message.
+/// `LATENTJAM_FRAMES=2` also names every message. A message's work begins the frame it asks
+/// for, when no frame is in the making yet.
 pub fn message(m: &impl std::fmt::Debug) {
-    if level() == 2 {
-        let s = format!("{m:?}");
-        eprintln!("[msg] {}", s.chars().take(60).collect::<String>());
+    if !on() {
+        return;
     }
+    BEGAN.with(|b| {
+        if b.get().is_none() {
+            b.set(Some(Instant::now()));
+        }
+    });
+    if level() == 2 {
+        eprintln!("[msg] {}", name_of(m));
+    }
+}
+
+/// The variant names of a message, outer to inner (`X::StatsReady`), from its `Debug` text.
+/// Only the first few dozen characters are ever formatted: a message carrying a whole library
+/// costs the same as one carrying nothing.
+fn name_of(m: &impl std::fmt::Debug) -> String {
+    /// Takes characters until it has `room` of them, then refuses more, which ends the
+    /// formatting (derived `Debug` stops at the first refused write).
+    struct Head {
+        text: String,
+        room: usize,
+    }
+    impl std::fmt::Write for Head {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            for c in s.chars() {
+                if self.room == 0 {
+                    return Err(std::fmt::Error);
+                }
+                self.text.push(c);
+                self.room -= 1;
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head {
+        text: String::new(),
+        room: 64,
+    };
+    let _ = std::fmt::write(&mut head, format_args!("{m:?}"));
+    variant_path(&head.text)
+}
+
+/// `A(B(C { .. }))` → `A::B::C`: names joined while each is followed by `(` and another name.
+fn variant_path(text: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    let mut rest = text;
+    loop {
+        let end = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        if name.is_empty() || !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            break;
+        }
+        names.push(name);
+        match rest[end..].strip_prefix('(') {
+            Some(inner) => rest = inner,
+            None => break,
+        }
+    }
+    names.join("::")
+}
+
+/// A step longer than this is reported: one frame at 60 Hz.
+const SLOW_MS: f32 = 16.7;
+
+/// The start of a step of the window's thread to time (`None` when nothing is reported).
+pub fn step() -> Option<Instant> {
+    on().then(Instant::now)
+}
+
+/// Reports the step begun at `began` when it took longer than a frame, named by `name`.
+pub fn step_done(began: Option<Instant>, name: impl FnOnce() -> String) {
+    let Some(began) = began else {
+        return;
+    };
+    let ms = began.elapsed().as_secs_f32() * 1000.0;
+    if ms > SLOW_MS {
+        eprintln!("[slow] {} {ms:.1} ms", name());
+    }
+}
+
+/// [`name_of`] for callers outside this module.
+pub fn name(m: &impl std::fmt::Debug) -> String {
+    name_of(m)
 }
 
 pub fn viewed() {
@@ -94,7 +182,17 @@ fn wait_for_the_end() {
     }
 }
 
-#[cfg(target_os = "macos")]
+/// The window's drawing is done (called after the root's `draw`). On Linux and Windows this is
+/// the end of a frame's own work: what follows (the software renderer filling the pixels, the
+/// GPU's work, handing the picture to the screen) is not seen from here, so there `cost` is from
+/// the frame's first message or view to the end of its drawing. macOS waits for the hand-over.
+pub fn drawing_done() {
+    #[cfg(not(target_os = "macos"))]
+    if on() {
+        handed_over();
+    }
+}
+
 fn handed_over() {
     WAITING.with(|w| w.set(false));
     let now = Instant::now();
@@ -145,6 +243,35 @@ mod tests {
         assert_eq!(
             summary(&times),
             "; cost 51.0/95.0/100.0 ms, gap 102.0/190.0/200.0 ms"
+        );
+    }
+
+    #[test]
+    fn a_message_is_named_by_its_variants_only() {
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        enum Inner {
+            StatsReady(u64, Vec<u32>),
+            Plain,
+        }
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        enum Outer {
+            X(Inner),
+            Scrolled { y: f32 },
+            Big(Vec<String>),
+        }
+        let big: Vec<String> = (0..100_000).map(|i| format!("track {i}")).collect();
+        assert_eq!(name_of(&Outer::Big(big)), "Big");
+        assert_eq!(
+            name_of(&Outer::X(Inner::StatsReady(3, vec![1; 100_000]))),
+            "X::StatsReady"
+        );
+        assert_eq!(name_of(&Outer::X(Inner::Plain)), "X::Plain");
+        assert_eq!(name_of(&Outer::Scrolled { y: 1.0 }), "Scrolled");
+        assert_eq!(
+            variant_path("Player(PlayerState { a: 1 })"),
+            "Player::PlayerState"
         );
     }
 

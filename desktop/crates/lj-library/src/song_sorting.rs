@@ -179,6 +179,192 @@ pub fn sections(tracks: &[Track], by: SongSort, direction: SongSortDirection) ->
         .collect()
 }
 
+/// [`sections`] of one track list for every sort and direction, worked out together and held as
+/// positions in that list: what a page needs to switch its order without sorting again.
+///
+/// Each name's [`sort_key`] is worked out once and replaced by its rank among the list's keys
+/// (equal keys share a rank, the missing key ranks last), so the eight sorts compare integers.
+/// A rank orders exactly as its key does under [`compare_sort_keys`], and every sort here is
+/// stable over the list's own order as [`sort`] is, so each order and its sections are the
+/// ones [`sections`] gives (the tests check this on generated lists).
+#[derive(Clone, Debug, Default)]
+pub struct SongOrders {
+    /// By `slot(sort, direction)`: (bucket, positions in the list) in section order.
+    orders: Vec<Vec<(String, Vec<u32>)>>,
+}
+
+/// A rank no key has: the missing key's.
+const MISSING: u32 = u32::MAX;
+
+fn slot(sort: SongSort, direction: SongSortDirection) -> usize {
+    let s = match sort {
+        SongSort::Title => 0,
+        SongSort::Artist => 1,
+        SongSort::Recent => 2,
+        SongSort::Modified => 3,
+    };
+    s * 2 + usize::from(direction == SongSortDirection::Descending)
+}
+
+/// The rank of each key among all of them in [`compare_sort_keys`]'s ascending order; the
+/// missing key gets [`MISSING`].
+fn ranks(keys: &[String]) -> Vec<u32> {
+    let mut by_key: Vec<u32> = (0..keys.len() as u32).collect();
+    by_key.sort_unstable_by(|&a, &b| {
+        compare_sort_keys(
+            &keys[a as usize],
+            &keys[b as usize],
+            SongSortDirection::Ascending,
+        )
+    });
+    let mut out = vec![MISSING; keys.len()];
+    let mut rank = 0u32;
+    let mut previous: Option<&str> = None;
+    for &i in &by_key {
+        let key = keys[i as usize].as_str();
+        if key == LAST_SORT_KEY {
+            continue;
+        }
+        if previous.is_some_and(|p| p != key) {
+            rank += 1;
+        }
+        previous = Some(key);
+        out[i as usize] = rank;
+    }
+    out
+}
+
+/// A rank compared as [`compare_sort_keys`] compares its key: missing last in both directions.
+fn compare_ranks(left: u32, right: u32, direction: SongSortDirection) -> Ordering {
+    match (left == MISSING, right == MISSING) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        _ => match direction {
+            SongSortDirection::Ascending => left.cmp(&right),
+            SongSortDirection::Descending => right.cmp(&left),
+        },
+    }
+}
+
+/// Kotlin's `groupBy` over positions whose bucket is a small number.
+fn group_positions(
+    order: Vec<u32>,
+    bucket_of: &[u32],
+    names: &[String],
+) -> Vec<(String, Vec<u32>)> {
+    let mut at: Vec<Option<usize>> = vec![None; names.len()];
+    let mut groups: Vec<(String, Vec<u32>)> = Vec::new();
+    for i in order {
+        let b = bucket_of[i as usize] as usize;
+        match at[b] {
+            Some(g) => groups[g].1.push(i),
+            None => {
+                at[b] = Some(groups.len());
+                groups.push((names[b].clone(), vec![i]));
+            }
+        }
+    }
+    groups
+}
+
+impl SongOrders {
+    /// Every order of `tracks`. Seconds of work for a very large list: not for a window's thread.
+    pub fn new(tracks: &[Track]) -> SongOrders {
+        let n = tracks.len();
+        assert!(n < MISSING as usize, "too many tracks");
+        let title_keys: Vec<String> = tracks
+            .iter()
+            .map(|t| sort_key(t.title.as_deref()))
+            .collect();
+        let artist_keys: Vec<String> = tracks
+            .iter()
+            .map(|t| sort_key(t.artist.as_deref()))
+            .collect();
+        let title = ranks(&title_keys);
+        let artist = ranks(&artist_keys);
+        drop(title_keys);
+        drop(artist_keys);
+        // Buckets as numbers into one list of names.
+        let mut names: Vec<String> = Vec::new();
+        let mut index: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+        let mut number = |b: String| -> u32 {
+            if let Some(&k) = index.get(&b) {
+                return k;
+            }
+            let k = names.len() as u32;
+            index.insert(b.clone(), k);
+            names.push(b);
+            k
+        };
+        let title_bucket: Vec<u32> = tracks
+            .iter()
+            .map(|t| number(bucket(t.title.as_deref())))
+            .collect();
+        let artist_bucket: Vec<u32> = tracks
+            .iter()
+            .map(|t| number(bucket(t.artist.as_deref())))
+            .collect();
+        let added: Vec<Option<i64>> = tracks.iter().map(|t| t.added_at_ms).collect();
+        let modified: Vec<Option<i64>> = tracks.iter().map(|t| t.modified_at_ms).collect();
+
+        let mut orders = vec![Vec::new(); 8];
+        for sort in SongSort::ALL {
+            for direction in SongSortDirection::ALL {
+                let mut order: Vec<u32> = (0..n as u32).collect();
+                // `sort_by` is stable, as `sort` is.
+                match sort {
+                    SongSort::Title => order.sort_by(|&a, &b| {
+                        compare_ranks(title[a as usize], title[b as usize], direction)
+                    }),
+                    SongSort::Artist => order.sort_by(|&a, &b| {
+                        let (a, b) = (a as usize, b as usize);
+                        compare_ranks(artist[a], artist[b], direction)
+                            .then_with(|| compare_ranks(title[a], title[b], direction))
+                    }),
+                    SongSort::Recent | SongSort::Modified => {
+                        let dates = if sort == SongSort::Recent {
+                            &added
+                        } else {
+                            &modified
+                        };
+                        order.sort_by(|&a, &b| {
+                            let (a, b) = (a as usize, b as usize);
+                            let by_date = match (dates[a], dates[b]) {
+                                (None, None) => Ordering::Equal,
+                                (None, Some(_)) => Ordering::Greater,
+                                (Some(_), None) => Ordering::Less,
+                                (Some(l), Some(r)) => match direction {
+                                    SongSortDirection::Ascending => l.cmp(&r),
+                                    SongSortDirection::Descending => r.cmp(&l),
+                                },
+                            };
+                            by_date.then_with(|| {
+                                compare_ranks(title[a], title[b], SongSortDirection::Ascending)
+                            })
+                        })
+                    }
+                }
+                orders[slot(sort, direction)] = match sort {
+                    SongSort::Recent | SongSort::Modified if n == 0 => Vec::new(),
+                    SongSort::Recent | SongSort::Modified => vec![(String::new(), order)],
+                    SongSort::Title => group_positions(order, &title_bucket, &names),
+                    SongSort::Artist => group_positions(order, &artist_bucket, &names),
+                };
+            }
+        }
+        SongOrders { orders }
+    }
+
+    /// The sections of one order: (bucket, positions in the list given to [`new`](Self::new)).
+    /// Empty for an empty list (and for a default value).
+    pub fn sections(&self, sort: SongSort, direction: SongSortDirection) -> &[(String, Vec<u32>)] {
+        self.orders
+            .get(slot(sort, direction))
+            .map_or(&[], |o| o.as_slice())
+    }
+}
+
 /// Case-folded key with leading punctuation and article stripped; blanks sort last.
 ///
 /// A name with marked letters is keyed by its plain letters, with its own spelling behind them:

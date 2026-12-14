@@ -168,6 +168,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Tracker<'_, Messa
             cursor,
             viewport,
         );
+        crate::frames::drawing_done();
     }
 
     fn overlay<'b>(
