@@ -28,6 +28,11 @@ mod icon;
 
 pub use icon::{set_window_icons, set_window_icons_of};
 
+#[path = "windows_session.rs"]
+mod session;
+
+pub use session::{on_session_end, SESSION_END_WINDOW_CLASS};
+
 const APP_FOLDER: &str = "LatentJam";
 
 /// The name Windows knows the program by. The installer writes the same one into the Start menu

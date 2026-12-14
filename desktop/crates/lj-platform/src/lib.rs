@@ -42,6 +42,10 @@ pub use os::APP_USER_MODEL_ID;
 /// file by itself. Call once the window exists, with its raw id.
 #[cfg(target_os = "windows")]
 pub use os::{set_window_icons, set_window_icons_of};
+
+/// Saving when Windows ends the session (signing out, restarting, shutting down).
+#[cfg(target_os = "windows")]
+pub use os::{on_session_end, SESSION_END_WINDOW_CLASS};
 /// The system's media controls for this OS, created once at start (on macOS on the main thread,
 /// where the system later calls the button handler). `None` where there are none yet.
 ///
