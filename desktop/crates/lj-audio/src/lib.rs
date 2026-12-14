@@ -5,7 +5,7 @@
 //! decoders, the app's own tag code, cpal
 //! for the sound device, and a device-less output for tests.
 
-mod convert;
+pub mod convert;
 mod cpal_output;
 mod decoder;
 mod durations;
@@ -20,7 +20,7 @@ pub use tags::OwnTagReader;
 use lj_core::AudioOutput;
 
 /// Environment variable that replaces the sound device: `null` plays into nothing in real time,
-/// `wav:<path>` does the same and records what was played.
+/// `wav:<path>` does the same and records what was played into a 16-bit WAV file.
 pub const OUTPUT_ENV: &str = "LATENTJAM_AUDIO_OUTPUT";
 
 /// The output chosen by [`OUTPUT_ENV`], else the system's default sound device.

@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 lj-core.workspace = true
 lj-platform.workspace = true
+lj-player.workspace = true
 # GPU renderer first, software renderer (tiny-skia) when no GPU works; ICED_BACKEND=tiny-skia
 # forces the software one. Theme detection is left out: it pulls a D-Bus stack for one colour.
 iced = { version = "0.14", default-features = false, features = [

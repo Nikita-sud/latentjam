@@ -26,7 +26,7 @@
 //! Every source must deliver the session's own format (rate and channels): converting is the
 //! opener's job.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
@@ -39,11 +39,10 @@ use crate::crossfade::{
     continues_album, normalization_ramp_volume, overlap_in_gain, overlap_knee, overlap_length_ms,
     overlap_out_gain, sanitize_crossfade_seconds, soft_clip, NORMALIZATION_RAMP_MS,
 };
-use crate::model::{
-    NowPlaying, PlaybackFailure, PlaybackStart, RepeatMode, StartCause, TrackDescriptor, TrackId,
-};
-use crate::queue_transitions::previous_playback_queue_index;
+use crate::model::{NowPlaying, PlaybackFailure, RepeatMode, StartCause, TrackDescriptor, TrackId};
+use crate::queue_transitions::{playback_error_recovery_traversal, previous_playback_queue_index};
 use crate::source::{DecoderPump, PcmSource};
+use crate::starts::PlaybackStartLedger;
 use crate::transport_fade::{ManualChange, TransportFadeState};
 
 const COMMAND_SLOTS: usize = 64;
@@ -88,12 +87,23 @@ pub struct OpenedSource {
     pub duration_ms: Option<i64>,
     /// Where the source starts within the track (after a seek).
     pub start_ms: i64,
+    /// The opener's name for this source, which [`SourceOpener::open_after`] takes back to join
+    /// the next track onto it; `None` when the opener has nothing to join.
+    pub link: Option<u64>,
 }
 
 /// Opens tracks for the session (on the control thread; it may allocate and block on the disk).
 pub trait SourceOpener {
     /// Opens `track` positioned at `start_ms`.
     fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource>;
+
+    /// Opens `track` from its start to follow, sample after sample, the source the opener named
+    /// `link` (a gapless join with no overlap). An opener that converts can carry its converter's
+    /// state across the join, so the seam stays continuous; the default opens the track afresh.
+    fn open_after(&mut self, track: &TrackDescriptor, link: u64) -> lj_core::Result<OpenedSource> {
+        let _ = link;
+        self.open(track, 0)
+    }
 }
 
 /// Opens tracks by their `audio_uri` (a file path) with a [`DecoderFactory`] (lj-audio's
@@ -127,6 +137,7 @@ impl<F: DecoderFactory> SourceOpener for DecoderOpener<F> {
             pump: Some(pump),
             duration_ms,
             start_ms,
+            link: None,
         })
     }
 }
@@ -273,7 +284,7 @@ pub struct PlaybackSession<O: SourceOpener> {
     events: Receiver<Event>,
     status: Arc<SessionStatus>,
     equalizer: Option<EqControl>,
-    pumps: Vec<(u64, DecoderPump)>,
+    pumps: Vec<PumpEntry>,
     queue: Vec<TrackDescriptor>,
     index: i32,
     repeat_mode: RepeatMode,
@@ -283,10 +294,22 @@ pub struct PlaybackSession<O: SourceOpener> {
     next_seq: u64,
     current: Option<LiveDeck>,
     queued: Option<LiveDeck>,
+    /// The track the queue ended on: playback rests at its end, the row still current.
+    ended: Option<LiveDeck>,
     track_volumes: HashMap<TrackId, f32>,
-    start_sequence: i64,
-    playback_start: Option<PlaybackStart>,
+    ledger: PlaybackStartLedger,
     failures: Vec<PlaybackFailure>,
+    /// Tracks that would not open while choosing the track after the current one: not tried again
+    /// for that until the queue is replaced, so a settings change does not report them anew.
+    failed_ahead: HashSet<TrackId>,
+}
+
+/// A decoder being kept fed, and the track it plays (for reporting an error).
+struct PumpEntry {
+    seq: u64,
+    pump: DecoderPump,
+    track_id: TrackId,
+    title: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -294,10 +317,12 @@ struct LiveDeck {
     seq: u64,
     index: i32,
     duration_ms: Option<i64>,
-    cause: StartCause,
+    cause: Option<StartCause>,
     start_ms: i64,
     /// A start of the track (not a seek within it) once it sounds.
     announce: bool,
+    /// The opener's name for the source, for joining the next track onto it.
+    link: Option<u64>,
 }
 
 impl<O: SourceOpener> PlaybackSession<O> {
@@ -358,10 +383,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
             next_seq: 1,
             current: None,
             queued: None,
+            ended: None,
             track_volumes: HashMap::new(),
-            start_sequence: 0,
-            playback_start: None,
+            ledger: PlaybackStartLedger::new(),
             failures: Vec::new(),
+            failed_ahead: HashSet::new(),
         };
         (session, renderer)
     }
@@ -384,14 +410,65 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// Plays `tracks` from `start_index`.
     pub fn play(&mut self, tracks: Vec<TrackDescriptor>, start_index: usize) {
         self.queue = tracks;
+        self.failed_ahead.clear();
+        self.ledger.forget_queued();
         self.playing = true;
-        self.start_row(start_index as i32, StartCause::UserPick);
+        self.start_row(start_index as i32, Some(StartCause::UserPick));
     }
 
     /// Plays the queue's row `index`.
     pub fn play_at(&mut self, index: usize) {
         self.playing = true;
-        self.start_row(index as i32, StartCause::UserPick);
+        self.start_row(index as i32, Some(StartCause::UserPick));
+    }
+
+    /// Puts `tracks` in place with row `index` loaded at `position_ms`, paused (a queue restored at
+    /// launch, or rebuilt on another device). The start has no cause: nobody chose it now. A row
+    /// that will not open passes to the next, as a start does.
+    pub fn load_paused(&mut self, tracks: Vec<TrackDescriptor>, index: usize, position_ms: i64) {
+        self.queue = tracks;
+        self.failed_ahead.clear();
+        self.playing = false;
+        self.stop_sound();
+        let size = self.queue.len() as i32;
+        let mut row = index as i32;
+        let mut start_ms = position_ms.max(0);
+        while row >= 0 && row < size {
+            if self.reopen(row, start_ms, None, ManualChange::Track, true) {
+                return;
+            }
+            row += 1;
+            start_ms = 0;
+        }
+        self.index = if size > 0 {
+            (index as i32).min(size - 1)
+        } else {
+            -1
+        };
+    }
+
+    /// Plays row `row` from its start, or loads it paused (`play` false), with the start's cause
+    /// (`None`: nobody chose it, as when the playing row is taken out of the queue).
+    pub fn play_row(&mut self, row: usize, cause: Option<StartCause>, play: bool) {
+        if !play && self.current.is_some() {
+            // Without a fade: the rest of a queue that ended under the listener's hand.
+            self.stop_sound();
+        }
+        self.playing = play;
+        self.start_row(row as i32, cause);
+        if !play {
+            self.playing = false;
+        }
+    }
+
+    /// The row playback is on (-1: none).
+    pub fn index(&self) -> i32 {
+        self.index
+    }
+
+    /// How each playback instance began; the player marks rows queued by hand here.
+    pub fn ledger_mut(&mut self) -> &mut PlaybackStartLedger {
+        &mut self.ledger
     }
 
     pub fn pause(&mut self) {
@@ -408,8 +485,22 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if self.current.is_none() {
             if !self.queue.is_empty() {
                 self.playing = true;
-                let row = self.index.clamp(0, self.queue.len() as i32 - 1);
-                self.start_row(row, StartCause::UserPick);
+                let size = self.queue.len() as i32;
+                let row = self.index.clamp(0, size - 1);
+                if self.ended.is_some() {
+                    // Resting at the end of a row the queue ended on: Play moves on to the row after
+                    // it, or starts the last row again when there is none.
+                    let (next, cause) = if row + 1 < size {
+                        (row + 1, StartCause::AutoAdvance)
+                    } else if self.repeat_mode == RepeatMode::All {
+                        (0, StartCause::AutoAdvance)
+                    } else {
+                        (row, StartCause::UserPick)
+                    };
+                    self.start_row(next, Some(cause));
+                } else {
+                    self.start_row(row, Some(StartCause::UserPick));
+                }
             }
             return;
         }
@@ -442,7 +533,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
         } else {
             return false;
         };
-        self.start_row(target, StartCause::SkipNext);
+        self.start_row(target, Some(StartCause::SkipNext));
         true
     }
 
@@ -462,13 +553,21 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if target == self.index {
             self.seek_to(0);
         } else {
-            self.start_row(target, StartCause::SkipPrevious);
+            self.start_row(target, Some(StartCause::SkipPrevious));
         }
     }
 
     /// Moves within the current track.
     pub fn seek_to(&mut self, position_ms: i64) {
         let Some(current) = self.current.clone() else {
+            // At rest at the end of the queue: the row is loaded again, paused, at the new place.
+            if let Some(ended) = self.ended.clone() {
+                let target = match ended.duration_ms {
+                    Some(duration) if duration > 0 => position_ms.clamp(0, duration),
+                    _ => position_ms.max(0),
+                };
+                self.reopen(ended.index, target, None, ManualChange::Seek, false);
+            }
             return;
         };
         let target = match current.duration_ms {
@@ -548,6 +647,9 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if let Some(current) = self.current.as_mut() {
             current.index = current_index;
         }
+        if let Some(ended) = self.ended.as_mut() {
+            ended.index = current_index;
+        }
         self.requeue();
     }
 
@@ -563,15 +665,24 @@ impl<O: SourceOpener> PlaybackSession<O> {
     /// Stops and forgets the current track (the queue stays).
     pub fn stop(&mut self) {
         self.playing = false;
+        self.stop_sound();
+    }
+
+    fn stop_sound(&mut self) {
         self.current = None;
         self.queued = None;
+        self.ended = None;
         self.send(Command::Stop);
     }
 
     /// The current position in the playing track.
     pub fn position_ms(&self) -> i64 {
         let Some(current) = self.current.as_ref() else {
-            return 0;
+            return self
+                .ended
+                .as_ref()
+                .and_then(|ended| ended.duration_ms)
+                .unwrap_or(0);
         };
         if self.status.current_seq.load(Ordering::Acquire) != current.seq {
             return current.start_ms;
@@ -582,24 +693,28 @@ impl<O: SourceOpener> PlaybackSession<O> {
 
     /// The state the UI shows.
     pub fn now_playing(&self) -> NowPlaying {
-        let track = self
-            .current
-            .as_ref()
+        NowPlaying {
+            queue: self.queue.clone(),
+            ..self.now_playing_without_queue()
+        }
+    }
+
+    /// [`now_playing`](Self::now_playing) with an empty `queue`: what a caller that asks every few
+    /// milliseconds needs, without copying a queue of thousands of rows each time.
+    pub fn now_playing_without_queue(&self) -> NowPlaying {
+        let deck = self.current.as_ref().or(self.ended.as_ref());
+        let track = deck
             .and_then(|deck| self.queue.get(deck.index as usize))
             .cloned();
-        let duration_ms = self
-            .current
-            .as_ref()
-            .and_then(|deck| deck.duration_ms)
-            .unwrap_or(0);
+        let duration_ms = deck.and_then(|deck| deck.duration_ms).unwrap_or(0);
         NowPlaying {
             track,
             repeat_mode: self.repeat_mode,
             position_ms: self.position_ms(),
             duration_ms,
-            queue: self.queue.clone(),
             queue_index: self.index,
-            playback_start: self.playback_start.clone(),
+            playback_start: self.ledger.current().cloned(),
+            paused_at_item_end: self.current.is_none() && self.ended.is_some(),
             ..NowPlaying::new(self.playing)
         }
     }
@@ -611,19 +726,29 @@ impl<O: SourceOpener> PlaybackSession<O> {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Started(seq) => self.on_started(seq),
-                Event::Finished(seq) => self.pumps.retain(|(pump_seq, _)| *pump_seq != seq),
+                Event::Finished(seq) => self.pumps.retain(|entry| entry.seq != seq),
                 Event::QueueEnded => {
                     self.playing = false;
-                    self.current = None;
+                    self.ended = self.current.take();
                     self.queued = None;
                 }
                 Event::Paused => {}
                 Event::Release(source) => drop(source),
             }
         }
-        self.pumps.retain_mut(|(_, pump)| {
-            pump.pump();
-            !pump.done()
+        let failures = &mut self.failures;
+        self.pumps.retain_mut(|entry| {
+            entry.pump.pump();
+            if let Some(error) = entry.pump.take_error() {
+                // The track ends where its file broke; the queue goes on with the next one.
+                failures.push(PlaybackFailure {
+                    track_id: entry.track_id.clone(),
+                    unsupported_format: false,
+                    title: entry.title.clone(),
+                    message: Some(error.to_string()),
+                });
+            }
+            !entry.pump.done()
         });
         self.flush_backlog();
     }
@@ -648,12 +773,8 @@ impl<O: SourceOpener> PlaybackSession<O> {
 
     fn begin(&mut self, deck: &LiveDeck) {
         if let Some(track) = self.queue.get(deck.index as usize) {
-            self.start_sequence += 1;
-            self.playback_start = Some(PlaybackStart {
-                sequence: self.start_sequence,
-                track_id: track.id.clone(),
-                cause: Some(deck.cause),
-            });
+            let id = track.id.clone();
+            self.ledger.begin(id, deck.cause);
         }
     }
 
@@ -662,10 +783,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
     }
 
     /// Opens row `row` (or the first row after it that opens) and plays it.
-    fn start_row(&mut self, row: i32, cause: StartCause) {
+    fn start_row(&mut self, row: i32, cause: Option<StartCause>) {
         let size = self.queue.len() as i32;
         let mut candidate = row;
         while candidate >= 0 && candidate < size {
+            // A row passed over because it would not open was chosen by nobody.
+            let cause = if candidate == row { cause } else { None };
             if self.reopen(candidate, 0, cause, ManualChange::Track, true) {
                 return;
             }
@@ -678,20 +801,21 @@ impl<O: SourceOpener> PlaybackSession<O> {
         &mut self,
         row: i32,
         start_ms: i64,
-        cause: StartCause,
+        cause: Option<StartCause>,
         kind: ManualChange,
         announce: bool,
     ) -> bool {
         let Some(track) = self.queue.get(row as usize).cloned() else {
             return false;
         };
-        let Some((deck, mut live)) = self.open_deck(&track, row, start_ms, cause) else {
+        let Some((deck, mut live)) = self.open_deck(&track, row, start_ms, cause, None) else {
             return false;
         };
         live.announce = announce;
         let sounding = self.current.is_some();
         self.index = row;
         self.queued = None;
+        self.ended = None;
         self.current = Some(live);
         if sounding {
             self.send(Command::Change(deck, kind));
@@ -707,14 +831,24 @@ impl<O: SourceOpener> PlaybackSession<O> {
         track: &TrackDescriptor,
         row: i32,
         start_ms: i64,
-        cause: StartCause,
+        cause: Option<StartCause>,
+        after: Option<u64>,
     ) -> Option<(Deck, LiveDeck)> {
-        match self.opener.open(track, start_ms) {
+        let opened = match after {
+            Some(link) => self.opener.open_after(track, link),
+            None => self.opener.open(track, start_ms),
+        };
+        match opened {
             Ok(opened) => {
                 let seq = self.next_seq;
                 self.next_seq += 1;
                 if let Some(pump) = opened.pump {
-                    self.pumps.push((seq, pump));
+                    self.pumps.push(PumpEntry {
+                        seq,
+                        pump,
+                        track_id: track.id.clone(),
+                        title: track.title.clone(),
+                    });
                 }
                 let rate = self.format.sample_rate as u64;
                 let duration_ms = opened.duration_ms.or(track.duration_ms);
@@ -738,6 +872,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     cause,
                     start_ms: opened.start_ms,
                     announce: true,
+                    link: opened.link,
                 };
                 Some((deck, live))
             }
@@ -746,26 +881,31 @@ impl<O: SourceOpener> PlaybackSession<O> {
                     track_id: track.id.clone(),
                     unsupported_format: matches!(error, lj_core::Error::Unsupported(_)),
                     title: track.title.clone(),
+                    message: Some(error.to_string()),
                 });
                 None
             }
         }
     }
 
-    /// The row that follows the current one, or None.
-    fn following_row(&self) -> Option<(i32, StartCause)> {
+    /// The rows that may follow the current one, in the order they are tried (a row that will not
+    /// open passes to the next; every row at most once, so a queue of broken files ends).
+    fn following_rows(&self) -> Vec<(i32, StartCause)> {
         if self.finishing_current_track || self.current.is_none() {
-            return None;
+            return Vec::new();
         }
         let size = self.queue.len() as i32;
         let index = self.index;
         if index < 0 || index >= size {
-            return None;
+            return Vec::new();
         }
         match self.repeat_mode {
-            RepeatMode::One => Some((index, StartCause::Repeat)),
-            RepeatMode::All => Some(((index + 1) % size, StartCause::AutoAdvance)),
-            RepeatMode::Off => (index + 1 < size).then_some((index + 1, StartCause::AutoAdvance)),
+            RepeatMode::One => vec![(index, StartCause::Repeat)],
+            RepeatMode::All if size == 1 => vec![(index, StartCause::AutoAdvance)],
+            mode => playback_error_recovery_traversal(size, index, mode == RepeatMode::All, None)
+                .into_iter()
+                .map(|row| (row, StartCause::AutoAdvance))
+                .collect(),
         }
     }
 
@@ -774,33 +914,44 @@ impl<O: SourceOpener> PlaybackSession<O> {
         if self.queued.take().is_some() {
             self.send(Command::Unqueue);
         }
-        let Some((row, cause)) = self.following_row() else {
-            return;
-        };
         let Some(current) = self.current.clone() else {
             return;
         };
-        let (Some(previous), Some(next)) = (
-            self.queue.get(current.index as usize).cloned(),
-            self.queue.get(row as usize).cloned(),
-        ) else {
+        let Some(previous) = self.queue.get(current.index as usize).cloned() else {
             return;
         };
-        // Crossfade.kt: an album seam played in order is left alone (`queueFadeEdges`); repeat-one
-        // is the row following itself, which `continuesAlbum` never joins, so it overlaps.
-        let fades = self.crossfade_ms > 0 && !continues_album(Some(&previous), Some(&next));
         let rate = self.format.sample_rate as u64;
-        if let Some((mut deck, live)) = self.open_deck(&next, row, 0, cause) {
-            if fades {
-                let overlap_ms = overlap_length_ms(
-                    self.crossfade_ms,
-                    current.duration_ms.unwrap_or(0),
-                    live.duration_ms.unwrap_or(0),
-                );
-                deck.overlap_frames = overlap_ms.max(0) as u64 * rate / 1000;
+        for (row, cause) in self.following_rows() {
+            let Some(next) = self.queue.get(row as usize).cloned() else {
+                continue;
+            };
+            if self.failed_ahead.contains(&next.id) {
+                continue;
             }
-            self.queued = Some(live);
-            self.send(Command::Queue(deck));
+            // Crossfade.kt: an album seam played in order is left alone (`queueFadeEdges`);
+            // repeat-one is the row following itself, which `continuesAlbum` never joins, so it
+            // overlaps.
+            let fades = self.crossfade_ms > 0 && !continues_album(Some(&previous), Some(&next));
+            // A join sample after sample may carry the opener's conversion across the seam.
+            let after = if fades { None } else { current.link };
+            match self.open_deck(&next, row, 0, Some(cause), after) {
+                Some((mut deck, live)) => {
+                    if fades {
+                        let overlap_ms = overlap_length_ms(
+                            self.crossfade_ms,
+                            current.duration_ms.unwrap_or(0),
+                            live.duration_ms.unwrap_or(0),
+                        );
+                        deck.overlap_frames = overlap_ms.max(0) as u64 * rate / 1000;
+                    }
+                    self.queued = Some(live);
+                    self.send(Command::Queue(deck));
+                    return;
+                }
+                None => {
+                    self.failed_ahead.insert(next.id.clone());
+                }
+            }
         }
     }
 

@@ -1,0 +1,327 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the player remembers across restarts: the queue and its row, the place in the track, the
+//! repeat and shuffle modes, the volume, the crossfade and the equalizer. The phone saves the queue
+//! as track ids it looks up in its library again (`ResumePlayback`, AppGraph.kt); the desktop keeps
+//! each row whole (file, title, length), so a queue plays at launch before the library is scanned,
+//! and a file opened from outside the library comes back too.
+
+use std::path::Path;
+
+use lj_core::TrackId;
+use lj_dsp::equalizer::{BANDS, BAND_LEVEL_RANGE, BASS_RANGE, PREAMP_RANGE};
+use lj_dsp::EqSettings;
+use lj_playback::crossfade::sanitize_crossfade_seconds;
+use lj_playback::model::{RepeatMode, TrackDescriptor};
+use serde::{Deserialize, Serialize};
+
+/// The file's name in the data folder.
+pub const FILE_NAME: &str = "playback.json";
+
+/// The longest queue saved, as the phone's `MAX_RESUME_QUEUE` (AppGraph.kt). A longer one is
+/// saved as nothing (the phone skips it the same way).
+pub const MAX_SAVED_QUEUE: usize = 10_000;
+
+/// Where a track that ends within this of its end counts as played out (`PLAYED_OUT_MARGIN_MS`,
+/// ResumePlaybackPersistence.kt).
+const PLAYED_OUT_MARGIN_MS: i64 = 1_500;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTrack {
+    pub id: String,
+    pub path: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub year: Option<i32>,
+    pub track_number: Option<i32>,
+    pub disc_number: Option<i32>,
+}
+
+impl From<&TrackDescriptor> for SavedTrack {
+    fn from(t: &TrackDescriptor) -> SavedTrack {
+        SavedTrack {
+            id: t.id.0.clone(),
+            path: t.audio_uri.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            album: t.album.clone(),
+            album_artist: t.album_artist.clone(),
+            genre: t.genre.clone(),
+            duration_ms: t.duration_ms,
+            year: t.year,
+            track_number: t.track_number,
+            disc_number: t.disc_number,
+        }
+    }
+}
+
+impl From<&SavedTrack> for TrackDescriptor {
+    fn from(s: &SavedTrack) -> TrackDescriptor {
+        TrackDescriptor {
+            title: s.title.clone(),
+            artist: s.artist.clone(),
+            album: s.album.clone(),
+            album_artist: s.album_artist.clone(),
+            genre: s.genre.clone(),
+            duration_ms: s.duration_ms.filter(|d| *d > 0),
+            audio_uri: s.path.clone(),
+            year: s.year,
+            track_number: s.track_number,
+            disc_number: s.disc_number,
+            ..TrackDescriptor::new(TrackId(s.id.clone()))
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedEqualizer {
+    pub enabled: bool,
+    pub levels: Vec<i32>,
+    pub bass: i32,
+    pub preamp: i32,
+}
+
+impl Default for SavedEqualizer {
+    fn default() -> Self {
+        SavedEqualizer::from(&EqSettings::default())
+    }
+}
+
+impl From<&EqSettings> for SavedEqualizer {
+    fn from(e: &EqSettings) -> SavedEqualizer {
+        SavedEqualizer {
+            enabled: e.enabled,
+            levels: e.levels.to_vec(),
+            bass: e.bass,
+            preamp: e.preamp,
+        }
+    }
+}
+
+impl SavedEqualizer {
+    /// The settings, every value brought into its range (a hand-edited file cannot push the
+    /// equalizer past what its page allows).
+    pub fn settings(&self) -> EqSettings {
+        let mut levels = [0; BANDS];
+        for (slot, value) in levels.iter_mut().zip(&self.levels) {
+            *slot = (*value).clamp(BAND_LEVEL_RANGE.0, BAND_LEVEL_RANGE.1);
+        }
+        EqSettings {
+            enabled: self.enabled,
+            levels,
+            bass: self.bass.clamp(BASS_RANGE.0, BASS_RANGE.1),
+            preamp: self.preamp.clamp(PREAMP_RANGE.0, PREAMP_RANGE.1),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedPlayback {
+    pub version: u32,
+    pub queue: Vec<SavedTrack>,
+    /// The current row, -1 for none.
+    pub index: i32,
+    pub position_ms: i64,
+    /// The queue in its own order, which shuffle off returns to (the phone's source queue).
+    pub source_queue: Vec<SavedTrack>,
+    /// "OFF", "ALL" or "ONE".
+    pub repeat: String,
+    pub shuffle: bool,
+    pub volume: f32,
+    pub crossfade_seconds: i32,
+    pub equalizer: SavedEqualizer,
+}
+
+impl Default for SavedPlayback {
+    fn default() -> Self {
+        SavedPlayback {
+            version: 1,
+            queue: Vec::new(),
+            index: -1,
+            position_ms: 0,
+            source_queue: Vec::new(),
+            repeat: "OFF".into(),
+            shuffle: false,
+            volume: 1.0,
+            crossfade_seconds: 0,
+            equalizer: SavedEqualizer::default(),
+        }
+    }
+}
+
+pub fn repeat_name(mode: RepeatMode) -> &'static str {
+    match mode {
+        RepeatMode::Off => "OFF",
+        RepeatMode::All => "ALL",
+        RepeatMode::One => "ONE",
+    }
+}
+
+pub fn repeat_from_name(name: &str) -> RepeatMode {
+    match name {
+        "ALL" => RepeatMode::All,
+        "ONE" => RepeatMode::One,
+        _ => RepeatMode::Off,
+    }
+}
+
+impl SavedPlayback {
+    /// The queue as playback takes it back.
+    pub fn tracks(&self) -> Vec<TrackDescriptor> {
+        self.queue.iter().map(TrackDescriptor::from).collect()
+    }
+
+    pub fn source_tracks(&self) -> Vec<TrackDescriptor> {
+        self.source_queue
+            .iter()
+            .map(TrackDescriptor::from)
+            .collect()
+    }
+
+    /// The row and place a restored queue starts at: the saved ones, except that the last row
+    /// played out starts again from 0:00 (`restoredPositionMs`, ResumePlaybackPersistence.kt:127),
+    /// so a queue that ended does not come back silent at its end. `None` for an empty queue.
+    pub fn start(&self) -> Option<(usize, i64)> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        let index = self.index.clamp(0, self.queue.len() as i32 - 1) as usize;
+        let saved = self.position_ms.max(0);
+        let last_row = index + 1 == self.queue.len();
+        let position = match self.queue[index].duration_ms.filter(|d| *d > 0) {
+            Some(duration) => {
+                let played_out_from = (duration - PLAYED_OUT_MARGIN_MS).max(duration / 2);
+                if last_row && saved >= played_out_from {
+                    0
+                } else {
+                    saved
+                }
+            }
+            None => saved,
+        };
+        Some((index, position))
+    }
+
+    /// Values a hand-edited or older file may hold out of range, brought into it.
+    fn sanitized(mut self) -> SavedPlayback {
+        self.volume = if self.volume.is_finite() {
+            self.volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.crossfade_seconds = sanitize_crossfade_seconds(self.crossfade_seconds);
+        if self.queue.len() > MAX_SAVED_QUEUE {
+            self.queue.clear();
+        }
+        if self.source_queue.len() > MAX_SAVED_QUEUE {
+            self.source_queue.clear();
+        }
+        self.queue.retain(|t| !t.id.is_empty());
+        self.source_queue.retain(|t| !t.id.is_empty());
+        if self.queue.is_empty() {
+            self.index = -1;
+            self.position_ms = 0;
+        }
+        self
+    }
+}
+
+/// While playing, the place is saved to the 10 s below it, so the file is not written twice a
+/// second; paused or stopped, exactly (`resumePositionMs`, ResumePlaybackPersistence.kt:16).
+pub fn resume_position_ms(position_ms: i64, playing: bool) -> i64 {
+    let position = position_ms.max(0);
+    if playing {
+        position - position % 10_000
+    } else {
+        position
+    }
+}
+
+/// Reads the saved state. A missing, unreadable, truncated or otherwise broken file is `None`:
+/// the player starts clean.
+pub fn load(path: &Path) -> Option<SavedPlayback> {
+    let bytes = std::fs::read(path).ok()?;
+    match serde_json::from_slice::<SavedPlayback>(&bytes) {
+        Ok(saved) => Some(saved.sanitized()),
+        Err(e) => {
+            eprintln!(
+                "[player] {} is unreadable, starting clean: {e}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Writes the state in one piece (a crash leaves the old file or the new one, never half).
+pub fn save(path: &Path, saved: &SavedPlayback) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(saved).map_err(std::io::Error::other)?;
+    lj_core::atomic_file::write(path, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str, duration: Option<i64>) -> SavedTrack {
+        SavedTrack {
+            id: id.into(),
+            path: Some(format!("/music/{id}.flac")),
+            title: Some(id.to_uppercase()),
+            duration_ms: duration,
+            ..SavedTrack::default()
+        }
+    }
+
+    #[test]
+    fn the_last_row_played_out_starts_over_and_others_keep_their_place() {
+        let mut saved = SavedPlayback {
+            queue: vec![track("a", Some(200_000)), track("b", Some(200_000))],
+            index: 1,
+            position_ms: 199_000,
+            ..SavedPlayback::default()
+        };
+        assert_eq!(saved.start(), Some((1, 0)));
+        saved.position_ms = 150_000;
+        assert_eq!(saved.start(), Some((1, 150_000)));
+        saved.index = 0;
+        saved.position_ms = 199_000;
+        assert_eq!(saved.start(), Some((0, 199_000)));
+        saved.queue.clear();
+        assert_eq!(saved.start(), None);
+    }
+
+    #[test]
+    fn positions_while_playing_are_saved_to_ten_seconds() {
+        assert_eq!(resume_position_ms(123_456, true), 120_000);
+        assert_eq!(resume_position_ms(123_456, false), 123_456);
+        assert_eq!(resume_position_ms(-5, false), 0);
+    }
+
+    #[test]
+    fn a_hand_edited_file_is_brought_into_range() {
+        let text = r#"{"queue":[{"id":"x","duration_ms":5}],"index":7,"volume":9.5,
+            "crossfade_seconds":99,"equalizer":{"enabled":true,"levels":[99999,-99999],"bass":-4,"preamp":5}}"#;
+        let path = std::env::temp_dir().join(format!("lj-persist-{}.json", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let saved = load(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(saved.volume, 1.0);
+        assert_eq!(saved.crossfade_seconds, sanitize_crossfade_seconds(99));
+        assert_eq!(saved.start(), Some((0, 0)));
+        let eq = saved.equalizer.settings();
+        assert_eq!(eq.levels[0], BAND_LEVEL_RANGE.1);
+        assert_eq!(eq.levels[1], BAND_LEVEL_RANGE.0);
+        assert_eq!(eq.levels[2], 0);
+        assert_eq!(eq.bass, BASS_RANGE.0);
+        assert_eq!(eq.preamp, PREAMP_RANGE.1);
+    }
+}

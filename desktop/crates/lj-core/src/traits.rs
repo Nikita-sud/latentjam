@@ -38,26 +38,45 @@ pub trait DecoderFactory: Send {
     fn open(&self, path: &Path) -> Result<Box<dyn Decoder>>;
 }
 
-/// A sound device (or a stand-in for one) that plays interleaved `f32`.
+/// The audio-thread side of playback: fills an interleaved `f32` buffer (whole frames, at the
+/// format [`AudioOutput::open`] returned) with the next samples. Called from the device's own
+/// thread: it must not allocate, lock or block.
+pub type RenderCallback = Box<dyn FnMut(&mut [f32]) + Send + 'static>;
+
+/// Something the device reported that the player must act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutputEvent {
+    /// The system moved the stream to another device, or the device changed its format: open again
+    /// and play on at whatever format the device has now.
+    DeviceChanged,
+    /// The device went away (unplugged, disabled). Open again on whatever is the default now.
+    DeviceLost(String),
+}
+
+/// A sound device (or a stand-in for one) that pulls interleaved `f32` from a render callback.
+///
+/// The player opens it, learns the format the device runs at, builds its renderer for exactly that
+/// format and hands it over with [`start`](Self::start); from then on the device's thread calls the
+/// renderer whenever it needs samples. Nothing converts after the callback: rate and channel
+/// conversion happen before it, where allocation is allowed.
 pub trait AudioOutput: Send {
-    /// Opens the device for `format`, or reopens it when the format changes. Resets
-    /// [`played_frames`](Self::played_frames).
-    fn configure(&mut self, format: PcmFormat) -> Result<()>;
-    /// Queues samples, blocking while the device's buffer is full. Must not be called while paused.
-    fn write(&mut self, samples: &[f32]) -> Result<()>;
-    /// The track's last samples have been written: anything the output still holds back (a
-    /// resampler's tail) must now be queued. `written_frames` covers it afterwards.
-    fn end_of_track(&mut self) -> Result<()> {
-        Ok(())
-    }
+    /// Opens the default device (dropping any stream already running) and returns the format the
+    /// render callback will be called with. `preferred` is the format of the music about to play;
+    /// an output only follows it where that changes no setting outside the app.
+    fn open(&mut self, preferred: PcmFormat) -> Result<PcmFormat>;
+    /// Starts calling `render` from the audio thread, at the format [`open`](Self::open) returned.
+    fn start(&mut self, render: RenderCallback) -> Result<()>;
+    /// Stops (`true`) or resumes calling the render callback, which is kept. A stopped stream
+    /// costs no processor time.
     fn set_paused(&mut self, paused: bool);
-    /// Frames the device has taken since the last `configure` or `flush`.
-    fn played_frames(&self) -> u64;
-    /// Frames written since the last `configure` or `flush`.
-    fn written_frames(&self) -> u64;
-    /// Drops queued audio and resets both counters, for seek and track changes.
-    fn flush(&mut self);
-    fn close(&mut self);
+    /// Stops the stream and drops the render callback.
+    fn stop(&mut self);
+    /// The next thing the device reported, if any.
+    fn poll_event(&mut self) -> Option<OutputEvent>;
+    /// The format [`open`](Self::open) would give now, without touching the running stream: after
+    /// a [`OutputEvent::DeviceChanged`] the player opens again only when this differs from the
+    /// format it plays at.
+    fn device_format(&mut self, preferred: PcmFormat) -> Result<PcmFormat>;
 }
 
 /// What the system media controls (MPRIS, SMTC, Now Playing) show.
@@ -83,8 +102,8 @@ pub enum MediaButton {
     SeekTo(u64),
 }
 
-/// System media controls. Declared now so every OS fills the same shape later; nothing implements
-/// it yet.
+/// System media controls: macOS and Windows implement it in lj-platform; Linux (MPRIS over D-Bus)
+/// does not yet.
 pub trait MediaControls: Send {
     fn set_now_playing(&mut self, now: Option<&NowPlaying>);
     fn set_button_handler(&mut self, handler: Box<dyn Fn(MediaButton) + Send>);

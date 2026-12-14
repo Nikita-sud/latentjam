@@ -9,6 +9,11 @@ use std::path::PathBuf;
 
 use lj_core::AppDirs;
 
+mod local_offset;
+/// The local time zone's offset from UTC, read with the standard library only (UTC, marked as a
+/// fallback, on Windows).
+pub use local_offset::LocalZone;
+
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod os;
@@ -29,6 +34,26 @@ pub use os::on_files_opened;
 /// volume flyout on Windows. Linux has none yet.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::SystemMediaControls;
+/// The system's media controls for this OS, created once at start (on macOS on the main thread,
+/// where the system later calls the button handler). `None` where there are none yet.
+///
+/// Linux has none yet: its media controls are MPRIS, a D-Bus service
+/// (`org.mpris.MediaPlayer2.latentjam` on the session bus) that exports the `MediaPlayer2` and
+/// `MediaPlayer2.Player` interfaces (PlaybackStatus, Metadata, Position, the Play/Pause/Next/
+/// Previous/Stop/SetPosition methods) and signals `PropertiesChanged`. That needs a D-Bus client
+/// (connection, name request, method dispatch, message marshalling): a new dependency or a few
+/// hundred lines of our own over the bus socket. It plugs in here as one more `MediaControls`.
+pub fn system_media_controls() -> Option<Box<dyn lj_core::MediaControls>> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        Some(Box::new(SystemMediaControls::new()))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
 /// The menu bar at the top of the screen, which only macOS has.
 #[cfg(target_os = "macos")]
 pub use os::{install_app_menu, MenuCommand};

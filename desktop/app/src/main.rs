@@ -1,30 +1,98 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Wiring only: folders, audio and the window come from their crates.
+// Wiring only: folders, audio, the player and the window come from their crates.
 
 // On Windows a release build is a window program, so no console opens beside the window; a debug
 // build keeps the console for the messages below.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use lj_core::player::Player;
+use lj_player::{Command, Player, PlayerConfig, PlayerCore};
+
+/// Files given on the command line (flags and names that are not files are left out).
+fn files_on_command_line() -> Vec<PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .collect()
+}
 
 fn main() -> std::process::ExitCode {
+    // Files opened from Finder or the Dock arrive through the application delegate, which must be
+    // in place before the window toolkit starts the run loop. They wait here for the player.
+    let player_slot: Arc<Mutex<Option<Sender<Command>>>> = Arc::new(Mutex::new(None));
+    let waiting: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    #[cfg(target_os = "macos")]
+    {
+        let slot = player_slot.clone();
+        let waiting = waiting.clone();
+        lj_platform::on_files_opened(move |paths| {
+            let slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            match slot.as_ref() {
+                Some(player) => {
+                    let _ = player.send(Command::OpenFiles(paths));
+                }
+                None => waiting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(paths),
+            }
+        });
+    }
+
     let dirs = lj_platform::app_dirs();
     eprintln!(
         "[app] data {} | cache {}",
         dirs.data.display(),
         dirs.cache.display()
     );
-    let player = Player::new(Box::new(lj_audio::AppDecoders), lj_audio::default_output());
+    let _ = std::fs::create_dir_all(&dirs.data);
+    let config = PlayerConfig {
+        data_dir: Some(dirs.data.clone()),
+        ..PlayerConfig::default()
+    };
+    let tag_reader = Arc::new(lj_audio::OwnTagReader);
+    let mut core = PlayerCore::new(
+        config,
+        Arc::new(lj_audio::AppDecoders),
+        lj_audio::default_output(),
+    );
+    core.set_tag_reader(tag_reader.clone());
+    // The system's media panel and keys: made here, on the main thread, once.
+    if let Some(mut media) = lj_platform::system_media_controls() {
+        let slot = player_slot.clone();
+        media.set_button_handler(Box::new(move |button| {
+            if let Some(player) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+                let _ = player.send(Command::Media(button));
+            }
+        }));
+        core.set_media_controls(media);
+    }
+    let player = Arc::new(Player::start(core));
+    {
+        let mut slot = player_slot.lock().unwrap_or_else(PoisonError::into_inner);
+        *slot = Some(player.sender());
+        let mut opened =
+            std::mem::take(&mut *waiting.lock().unwrap_or_else(PoisonError::into_inner));
+        opened.extend(files_on_command_line());
+        if !opened.is_empty() {
+            player.send(Command::OpenFiles(opened));
+        }
+    }
     let deps = lj_ui::Deps {
         dirs,
-        tag_reader: Arc::new(lj_audio::OwnTagReader),
-        player: Arc::new(player),
+        tag_reader,
+        player: player.clone(),
     };
-    match lj_ui::run(deps) {
+    let result = lj_ui::run(deps);
+    // Saves the queue and writes the listen in progress.
+    player.shutdown();
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("[app] {e}");

@@ -99,6 +99,7 @@ impl SourceOpener for TestOpener {
                 .known_length
                 .then_some((spec.frames * 1000 / RATE) as i64),
             start_ms: (start * 1000 / RATE) as i64,
+            link: None,
         })
     }
 }

@@ -3,7 +3,7 @@
 
 [package]
 name = "lj-core"
-description = "LatentJam desktop core: model, library, player and the traits other crates implement"
+description = "LatentJam desktop core: model, library and the traits other crates implement"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

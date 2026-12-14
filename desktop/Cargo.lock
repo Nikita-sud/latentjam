@@ -1340,6 +1340,7 @@ dependencies = [
  "lj-audio",
  "lj-core",
  "lj-platform",
+ "lj-player",
  "lj-ui",
  "windows-sys 0.61.2",
 ]
@@ -1550,6 +1551,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lj-player"
+version = "0.1.0"
+dependencies = [
+ "lj-audio",
+ "lj-core",
+ "lj-dsp",
+ "lj-history",
+ "lj-playback",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lj-tags"
 version = "0.1.0"
 
@@ -1560,6 +1574,7 @@ dependencies = [
  "iced",
  "lj-core",
  "lj-platform",
+ "lj-player",
 ]
 
 [[package]]

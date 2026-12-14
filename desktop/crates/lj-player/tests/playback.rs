@@ -1,0 +1,634 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The player end to end: real files (written here), the app's decoders, the session, an output
+//! that renders when the test asks. No sound device is opened.
+
+mod common;
+
+use common::*;
+use lj_core::{OutputEvent, PcmFormat};
+use lj_player::{Command, PlayerState, RepeatMode, TrackDescriptor};
+
+const L1: i16 = 3277; // 0.1
+const L2: i16 = 6554; // 0.2
+const L3: i16 = 9830; // 0.3
+
+fn three_levels(dir: &std::path::Path, seconds: f64) -> Vec<TrackDescriptor> {
+    [(L1, "one"), (L2, "two"), (L3, "three")]
+        .iter()
+        .map(|(value, name)| {
+            let path = dir.join(format!("{name}.flac"));
+            write_flac(&path, RATE, &level(*value, seconds, RATE));
+            track(&path, name, (seconds * 1000.0) as i64)
+        })
+        .collect()
+}
+
+fn state(rig: &mut Rig) -> PlayerState {
+    rig.core.publish_now().clone()
+}
+
+/// (a) Two lossless files at the device's rate, one waveform cut in two: the output runs on from
+/// the last sample of the first into the first of the second, nothing lost or added.
+#[test]
+fn a_gapless_join_at_the_same_rate_is_sample_exact() {
+    let dir = temp_dir("join");
+    // A ramp that never repeats within the files: the left channel counts frames, the right is
+    // its negative, so any lost or doubled frame shows.
+    let frame = |i: usize| {
+        let v = ((i % 60_000) as i32 - 30_000) as i16;
+        [v, v.wrapping_neg()]
+    };
+    let split = 100_003;
+    let total = 170_000;
+    let a: Frames = (0..split).map(frame).collect();
+    let b: Frames = (split..total).map(frame).collect();
+    write_wav(&dir.join("a.wav"), RATE, &a);
+    write_flac(&dir.join("b.flac"), RATE, &b);
+    let mut rig = Rig::new(config(None));
+    let tracks = vec![
+        track(&dir.join("a.wav"), "a", split as i64 * 1000 / 48_000),
+        track(
+            &dir.join("b.flac"),
+            "b",
+            (total - split) as i64 * 1000 / 48_000,
+        ),
+    ];
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.run_ms(4_000);
+    let out = &rig.out;
+    let expected: Vec<f32> = (0..total)
+        .flat_map(|i| frame(i).map(|s| f32::from(s) / 32768.0))
+        .collect();
+    // Where the file's frame 50,000 is in the output (after the opening fade in).
+    let anchor = 50_000usize;
+    let at = out
+        .chunks(2)
+        .position(|f| f == &expected[anchor * 2..anchor * 2 + 2])
+        .expect("the first file plays");
+    let start = at * 2 - anchor * 2;
+    let window = &out[start + 60_000 * 2..start + 150_000 * 2];
+    assert_eq!(
+        window,
+        &expected[60_000 * 2..150_000 * 2],
+        "the seam at frame {split}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (a) Files at 44.1 kHz on a 48 kHz device: two files cut from one waveform sound exactly as
+/// the waveform in one file does, the seam included (one resampler runs through the join).
+#[test]
+fn a_gapless_join_through_the_resampler_sounds_as_one_file() {
+    let dir = temp_dir("join-resampled");
+    let sine = |i: usize| {
+        let t = i as f64 / 44_100.0;
+        let l = (t * 2.0 * std::f64::consts::PI * 997.0).sin() * 0.6;
+        let r = (t * 2.0 * std::f64::consts::PI * 1_499.0).sin() * 0.6;
+        [(l * 32_767.0) as i16, (r * 32_767.0) as i16]
+    };
+    let split = 3 * 44_100 + 17;
+    let total = 5 * 44_100;
+    let all: Frames = (0..total).map(sine).collect();
+    write_flac(&dir.join("whole.flac"), 44_100, &all);
+    write_flac(&dir.join("a.flac"), 44_100, &all[..split]);
+    write_flac(&dir.join("b.flac"), 44_100, &all[split..]);
+    let ms = |frames: usize| (frames * 1000 / 44_100) as i64;
+    let play = |tracks: Vec<TrackDescriptor>| {
+        let mut rig = Rig::new(config(None));
+        rig.send(Command::PlayTracks { tracks, index: 0 });
+        rig.run_ms(5_500);
+        rig.out
+    };
+    let whole = play(vec![track(&dir.join("whole.flac"), "whole", ms(total))]);
+    let parts = play(vec![
+        track(&dir.join("a.flac"), "a", ms(split)),
+        track(&dir.join("b.flac"), "b", ms(total - split)),
+    ]);
+    let seam = split * 48_000 / 44_100;
+    let window = (seam - 20_000) * 2..(seam + 20_000) * 2;
+    assert!(whole[window.clone()].iter().any(|v| v.abs() > 0.3));
+    assert_eq!(&parts[window.clone()], &whole[window]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (a) Repeat all goes round the queue in order; repeat one stays on its row.
+#[test]
+fn repeat_plays_the_queue_round_and_one_track_again() {
+    let dir = temp_dir("repeat");
+    let tracks = three_levels(&dir, 0.5);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::SetRepeat(RepeatMode::All));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 0,
+    });
+    rig.run_ms(3_200);
+    assert_eq!(
+        level_sequence(&rig.out, 1024, 3)[..6],
+        [0.1, 0.2, 0.3, 0.1, 0.2, 0.3]
+    );
+    assert!(state(&mut rig).playing);
+
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::SetRepeat(RepeatMode::One));
+    rig.send(Command::PlayTracks { tracks, index: 1 });
+    rig.run_ms(2_000);
+    let s = state(&mut rig);
+    assert!(s.playing);
+    assert_eq!(s.queue_index, 1);
+    assert_eq!(level_sequence(&rig.out, 1024, 3), vec![0.2]);
+    // No gap between the plays: once the sound came in, it stays.
+    let first = rig.out.iter().position(|v| *v > 0.19).unwrap();
+    assert!(rig.out[first + 20_000..]
+        .iter()
+        .step_by(2)
+        .all(|v| *v > 0.19));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (a) With a seed, shuffle is the same every time: the picked track first, the rest in the
+/// seeded order, and the sound follows the queue shown.
+#[test]
+fn seeded_shuffle_plays_the_shown_order() {
+    let dir = temp_dir("shuffle");
+    let tracks = three_levels(&dir, 0.4);
+    let play = || {
+        let mut rig = Rig::new(config(None));
+        rig.send(Command::SetShuffle(true));
+        rig.send(Command::PlayTracks {
+            tracks: tracks.clone(),
+            index: 1,
+        });
+        rig.run_ms(1_500);
+        rig
+    };
+    let mut rig = play();
+    let s = state(&mut rig);
+    assert!(s.shuffle);
+    let order: Vec<String> = s.queue.iter().map(|t| t.title.clone().unwrap()).collect();
+    assert_eq!(order[0], "two");
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec!["one", "three", "two"]);
+    let level_of = |t: &str| match t {
+        "one" => 0.1,
+        "two" => 0.2,
+        _ => 0.3,
+    };
+    let heard = level_sequence(&rig.out, 1024, 3);
+    assert_eq!(
+        heard,
+        order.iter().map(|t| level_of(t)).collect::<Vec<f32>>()
+    );
+    // The same seed, the same order.
+    let again = state(&mut play());
+    assert_eq!(
+        again.queue.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+        s.queue.iter().map(|t| t.id.clone()).collect::<Vec<_>>()
+    );
+    // Shuffle off: back to the source order, the playing track kept.
+    let mut rig = play();
+    let playing = state(&mut rig).track.unwrap().id;
+    rig.send(Command::SetShuffle(false));
+    let s = state(&mut rig);
+    assert_eq!(
+        s.queue
+            .iter()
+            .map(|t| t.title.clone().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["one", "two", "three"]
+    );
+    assert_eq!(s.track.unwrap().id, playing);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file whose left channel is a steady 0.5 and whose right counts frames (mod 16384) as a share
+/// of it: the frame heard is right / left, whatever gain a fade puts on both.
+fn counting_file(dir: &std::path::Path, seconds: f64) -> TrackDescriptor {
+    let n = (seconds * f64::from(RATE)) as usize;
+    let frames: Frames = (0..n)
+        .map(|i| [16_384, ((i % 16_384) as i32 * 16_384 / 16_384) as i16])
+        .collect();
+    let path = dir.join("count.flac");
+    write_flac(&path, RATE, &frames);
+    track(&path, "count", (seconds * 1000.0) as i64)
+}
+
+fn frame_heard(f: &[f32]) -> Option<i64> {
+    (f[0] > 0.25).then(|| ((f[1] / f[0]) * 16_384.0).round() as i64 % 16_384)
+}
+
+/// (a) A seek lands within one device period of where it was asked, and the position shown says
+/// so; a pause holds the position, and Play goes on from it.
+#[test]
+fn seek_lands_within_a_block_and_pause_holds_the_place() {
+    let dir = temp_dir("seek");
+    let t = counting_file(&dir, 8.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: vec![t],
+        index: 0,
+    });
+    rig.run_ms(1_000);
+    let mark = rig.out.len() / 2;
+    rig.send(Command::SeekTo(5_000));
+    rig.run_ms(1_000);
+    let s = state(&mut rig);
+    assert!(
+        (s.position_ms - 6_000).abs() <= 60,
+        "position {}",
+        s.position_ms
+    );
+    // The new deck comes in from silence; from there the frames heard count on from 5.000 s.
+    let after = &rig.out[mark * 2..];
+    let silent = after
+        .chunks(2)
+        .position(|f| f[0].abs() < 1e-4)
+        .expect("the seek passes through silence");
+    let rise = silent
+        + after[silent * 2..]
+            .chunks(2)
+            .position(|f| f[0] > 1e-4)
+            .expect("sound comes back");
+    let target = 5 * 48_000i64;
+    let mut checked = 0;
+    for (k, f) in after[rise * 2..].chunks(2).enumerate().take(30_000) {
+        if let Some(heard) = frame_heard(f) {
+            let expected = (target + k as i64) % 16_384;
+            let diff = (heard - expected).rem_euclid(16_384);
+            let diff = diff.min(16_384 - diff);
+            assert!(
+                diff <= 1024,
+                "frame {k} after the seek: heard {heard}, expected {expected}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 20_000);
+
+    // Pause: the position holds while time passes.
+    rig.send(Command::Pause);
+    rig.run_ms(400);
+    let held = state(&mut rig).position_ms;
+    assert!(!state(&mut rig).playing);
+    rig.run_ms(2_000);
+    assert_eq!(state(&mut rig).position_ms, held);
+    let quiet = &rig.out[rig.out.len() - 48_000..];
+    assert!(
+        quiet.iter().all(|v| v.abs() < 1e-6),
+        "a paused player is silent"
+    );
+    rig.send(Command::Play);
+    rig.run_ms(1_000);
+    let s = state(&mut rig);
+    assert!(s.playing);
+    assert!(
+        (s.position_ms - held - 1_000).abs() <= 60,
+        "resumed at {} after holding {held}",
+        s.position_ms
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (a) The volume scales the output.
+#[test]
+fn volume_applies() {
+    let dir = temp_dir("volume");
+    let path = dir.join("half.flac");
+    write_flac(&path, RATE, &level(16_384, 3.0, RATE));
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&path, "half", 3_000)],
+        index: 0,
+    });
+    rig.run_ms(500);
+    assert_eq!(*levels(&rig.run_ms(100), 1024).last().unwrap(), 0.5);
+    rig.send(Command::SetVolume(0.5));
+    rig.run_ms(200);
+    let l = levels(&rig.run_ms(100), 1024);
+    assert_eq!(*l.last().unwrap(), 0.25, "{l:?}");
+    assert_eq!(state(&mut rig).volume, 0.5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (a) With crossfade on, two tracks sound together for the configured time.
+#[test]
+fn crossfade_overlaps_by_its_length() {
+    let dir = temp_dir("crossfade");
+    let a_path = dir.join("left.flac");
+    let b_path = dir.join("right.flac");
+    write_flac(&a_path, RATE, &vec![[8_192, 0]; 6 * 48_000]);
+    write_flac(&b_path, RATE, &vec![[0, 8_192]; 6 * 48_000]);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::SetCrossfadeSeconds(2));
+    rig.send(Command::PlayTracks {
+        tracks: vec![
+            track(&a_path, "left", 6_000),
+            track(&b_path, "right", 6_000),
+        ],
+        index: 0,
+    });
+    rig.run_ms(9_000);
+    let both = rig
+        .out
+        .chunks(2)
+        .filter(|f| f[0] > 0.002 && f[1] > 0.002)
+        .count() as i64;
+    let expected = 2 * 48_000;
+    assert!(
+        (both - expected).abs() <= 1024 + 48 * 20,
+        "overlapped {both} frames, configured {expected}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (b) The device moves to another rate: the player opens it again at the new rate and keeps the
+/// queue, the place (within 50 ms) and playing.
+#[test]
+fn a_device_change_to_another_rate_keeps_queue_place_and_play() {
+    let dir = temp_dir("device");
+    let tracks = three_levels(&dir, 10.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 1,
+    });
+    rig.run_ms(3_000);
+    let before = state(&mut rig);
+    assert!(before.playing);
+    *rig.device.format.lock().unwrap() = PcmFormat {
+        sample_rate: 44_100,
+        channels: 2,
+    };
+    rig.device
+        .events
+        .lock()
+        .unwrap()
+        .push_back(OutputEvent::DeviceChanged);
+    rig.core.tick();
+    let after = state(&mut rig);
+    assert_eq!(rig.core.format().unwrap().sample_rate, 44_100);
+    assert_eq!(
+        rig.device
+            .opened
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .sample_rate,
+        44_100
+    );
+    assert!(after.playing);
+    assert_eq!(after.queue_index, 1);
+    assert_eq!(after.queue.len(), 3);
+    assert_eq!(after.track.as_ref().unwrap().id, tracks[1].id);
+    assert!(
+        (after.position_ms - before.position_ms).abs() <= 50,
+        "{} → {}",
+        before.position_ms,
+        after.position_ms
+    );
+    // It goes on sounding, at the new rate, from there.
+    rig.out.clear();
+    rig.run_ms(1_000);
+    assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
+    let s = state(&mut rig);
+    assert!((s.position_ms - before.position_ms - 1_000).abs() <= 80);
+
+    // The same rate again: nothing is reopened.
+    let opened = rig.device.opened.lock().unwrap().len();
+    rig.device
+        .events
+        .lock()
+        .unwrap()
+        .push_back(OutputEvent::DeviceChanged);
+    rig.core.tick();
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened);
+
+    // The device is lost: opened again, the music goes on.
+    rig.device
+        .events
+        .lock()
+        .unwrap()
+        .push_back(OutputEvent::DeviceLost("unplugged".into()));
+    rig.core.tick();
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
+    assert!(state(&mut rig).playing);
+    rig.out.clear();
+    rig.run_ms(500);
+    assert_eq!(*levels(&rig.out, 1024).last().unwrap(), 0.2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (c) What the player remembers comes back paused after a restart; a broken file starts clean.
+#[test]
+fn the_queue_and_settings_survive_a_restart_and_a_broken_file_starts_clean() {
+    let dir = temp_dir("persist");
+    let data = dir.join("data");
+    let tracks = three_levels(&dir, 10.0);
+    let eq = lj_dsp::EqSettings {
+        enabled: true,
+        levels: [100, 0, 0, 0, 0, 0, 0, 0, 0, -300],
+        bass: 200,
+        preamp: -600,
+    };
+    {
+        let mut rig = Rig::new(config(Some(data.clone())));
+        rig.send(Command::PlayTracks {
+            tracks: tracks.clone(),
+            index: 0,
+        });
+        rig.run_ms(500);
+        rig.send(Command::PlayAt(2));
+        rig.run_ms(500);
+        rig.send(Command::SeekTo(4_321));
+        rig.run_ms(300);
+        rig.send(Command::Pause);
+        rig.run_ms(600);
+        rig.send(Command::SetRepeat(RepeatMode::All));
+        rig.send(Command::SetVolume(0.7));
+        rig.send(Command::SetCrossfadeSeconds(3));
+        rig.send(Command::SetEqualizer(eq));
+        rig.send(Command::Shutdown);
+    }
+    let saved_position;
+    {
+        let mut rig = Rig::new(config(Some(data.clone())));
+        let s = state(&mut rig);
+        assert!(!s.playing);
+        assert_eq!(s.queue.len(), 3);
+        assert_eq!(s.queue_index, 2);
+        assert_eq!(s.track.as_ref().unwrap().id, tracks[2].id);
+        // Seek, 300 ms, then the pause's fade out (160 ms) still moves it on.
+        assert!(
+            (4_321 + 300 - 30..=4_321 + 300 + 220).contains(&s.position_ms),
+            "{}",
+            s.position_ms
+        );
+        saved_position = s.position_ms;
+        assert_eq!(s.repeat, RepeatMode::All);
+        assert_eq!(s.volume, 0.7);
+        assert_eq!(s.crossfade_seconds, 3);
+        assert_eq!(s.equalizer, eq);
+        // Nothing was opened: a restored queue waits for Play.
+        assert!(rig.device.opened.lock().unwrap().is_empty());
+    }
+    {
+        // Play goes on from the saved place.
+        let mut rig = Rig::new(config(Some(data.clone())));
+        rig.send(Command::Play);
+        rig.run_ms(500);
+        let s = state(&mut rig);
+        assert!(s.playing);
+        assert!(
+            (s.position_ms - saved_position - 500).abs() <= 80,
+            "{}",
+            s.position_ms
+        );
+        rig.send(Command::Shutdown);
+    }
+    let file = data.join(lj_player::persist::FILE_NAME);
+    let whole = std::fs::read(&file).unwrap();
+    for broken in [
+        whole[..whole.len() / 2].to_vec(),
+        b"\x00\xffnot json at all".to_vec(),
+        Vec::new(),
+    ] {
+        std::fs::write(&file, &broken).unwrap();
+        let mut rig = Rig::new(config(Some(data.clone())));
+        let s = state(&mut rig);
+        assert!(s.queue.is_empty());
+        assert_eq!(s.queue_index, -1);
+        assert_eq!(s.volume, 1.0);
+        // And it plays.
+        rig.send(Command::PlayTracks {
+            tracks: tracks.clone(),
+            index: 0,
+        });
+        rig.run_ms(300);
+        assert!(state(&mut rig).playing);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (d) Listens go to the history with the tracker's rules: a track played through is completed,
+/// one left after 5 s is skipped with about 5 s played, Stop ends the last one; a file opened
+/// from outside the library writes nothing.
+#[test]
+fn history_lines_follow_the_tracker() {
+    let dir = temp_dir("history");
+    let data = dir.join("data");
+    let tracks = three_levels(&dir, 8.0);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 0,
+    });
+    // One plays through; two plays 5 s and is skipped; three plays 40 % and is stopped.
+    rig.run_ms(8_000 + 5_000);
+    rig.send(Command::Next);
+    rig.run_ms(3_200);
+    rig.send(Command::Stop);
+    rig.run_ms(1_500);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let ids: Vec<&str> = events.iter().map(|e| e.track_id.as_str()).collect();
+    assert_eq!(ids, vec!["id:one", "id:two", "id:three"], "{events:#?}");
+    let one = &events[0];
+    assert!(one.completed && !one.skipped, "{one:?}");
+    assert!(one.played_ms >= 7_000, "{one:?}");
+    let two = &events[1];
+    assert!(!two.completed && two.skipped, "{two:?}");
+    assert!((two.played_ms - 5_000).abs() <= 700, "{two:?}");
+    let three = &events[2];
+    assert!(!three.completed, "{three:?}");
+    assert_eq!(three.shuffle_mode.as_deref(), Some("OFF"));
+    assert!(two.started_at_ms > one.started_at_ms);
+
+    // A temporary track (outside the library) leaves no line.
+    let outside = dir.join("outside.wav");
+    write_wav(&outside, RATE, &level(L2, 2.0, RATE));
+    rig.send(Command::OpenFiles(vec![outside]));
+    let s = state(&mut rig);
+    assert!(s.track.as_ref().unwrap().id.0.starts_with("ext:"));
+    rig.run_ms(2_600);
+    rig.send(Command::Shutdown);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    assert_eq!(events.len(), 3, "{events:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (e) A file that will not open and one whose decoder fails halfway are passed over with an
+/// error the window shows; a file cut short plays what it has. The queue goes on.
+#[test]
+fn broken_files_are_skipped_with_an_error() {
+    let dir = temp_dir("broken");
+    let tracks = three_levels(&dir, 0.6);
+    let garbage = dir.join("garbage.flac");
+    std::fs::write(&garbage, b"fLaC this is not audio at all, only words").unwrap();
+    let cut = dir.join("cut.flac");
+    let whole = flac_bytes(RATE, &level(16_384, 2.0, RATE));
+    std::fs::write(&cut, &whole[..whole.len() / 2 + 7]).unwrap();
+    let breaks = dir.join("breaks.flac");
+    write_flac(&breaks, RATE, &level(13_107, 2.0, RATE));
+    let queue = vec![
+        tracks[0].clone(),
+        track(&garbage, "garbage", 1_000),
+        tracks[1].clone(),
+        track(&cut, "cut", 2_000),
+        track(&breaks, "breaks", 2_000),
+        tracks[2].clone(),
+    ];
+    let mut rig = Rig::with_factory(
+        config(None),
+        PcmFormat {
+            sample_rate: RATE,
+            channels: 2,
+        },
+        std::sync::Arc::new(BreakingDecoders {
+            after_frames: 24_000,
+        }),
+    );
+    rig.send(Command::PlayTracks {
+        tracks: queue,
+        index: 0,
+    });
+    let mut errors = Vec::new();
+    for _ in 0..250 {
+        rig.render_block();
+        if let Some(e) = state(&mut rig).last_error {
+            if errors.last() != Some(&e) {
+                errors.push(e);
+            }
+        }
+    }
+    let heard = level_sequence(&rig.out, 1024, 3);
+    assert_eq!(heard, vec![0.1, 0.2, 0.5, 0.4, 0.3], "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.starts_with("garbage")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("breaks") && e.contains("broken frame")),
+        "{errors:?}"
+    );
+    // The cut file played its first half, about a second.
+    let half = rig
+        .out
+        .chunks(2)
+        .filter(|f| (f[0] - 0.5).abs() < 0.001)
+        .count();
+    assert!((40_000..=50_000).contains(&half), "{half}");
+    // The broken one played its 0.5 s.
+    let broken = rig
+        .out
+        .chunks(2)
+        .filter(|f| (f[0] - 0.4).abs() < 0.001)
+        .count();
+    assert!((22_000..=24_000).contains(&broken), "{broken}");
+    assert!(state(&mut rig).playing || state(&mut rig).queue_index == 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}

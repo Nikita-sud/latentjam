@@ -49,6 +49,7 @@ impl SourceOpener for NoiseOpener {
             pump: None,
             duration_ms: Some((self.track_frames * 1000 / RATE) as i64),
             start_ms: 0,
+            link: None,
         })
     }
 }
