@@ -193,7 +193,10 @@ where
     let on_error = move |e: cpal::Error| {
         match e.kind() {
             cpal::ErrorKind::DeviceChanged => events.changed.store(true, Ordering::Release),
-            cpal::ErrorKind::DeviceNotAvailable => {
+            // `StreamInvalidated`: the stream can no longer play and must be made again. Windows
+            // says so when the default device changes (headphones plugged in, another output
+            // chosen): a stream there stays on the device it was opened on.
+            cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => {
                 if let Ok(mut why) = events.why.lock() {
                     *why = Some(e.to_string());
                 }
