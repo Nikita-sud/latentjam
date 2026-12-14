@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use lj_player::{Command, Player, PlayerConfig, PlayerCore};
 
 /// Files and folders given on the command line (flags and names that are neither are left out);
-/// a folder plays the audio files directly in it (`lj_player::expand_opened`).
+/// a folder plays its audio files, or those of its sub-folders (`lj_player::expand_opened`).
 fn files_on_command_line() -> Vec<PathBuf> {
     std::env::args_os()
         .skip(1)
@@ -84,6 +84,14 @@ fn main() -> std::process::ExitCode {
         if !opened.is_empty() {
             player.send(Command::OpenFiles(opened));
         }
+    }
+    // Quit on macOS (the menu, ⌘Q, the Dock, logging out) ends the program without coming back
+    // from the window's loop, so the lines after it never run: the save is done here. A second
+    // call of `shutdown` does nothing.
+    #[cfg(target_os = "macos")]
+    {
+        let player = player.clone();
+        lj_platform::on_will_terminate(move || player.shutdown());
     }
     let deps = lj_ui::Deps {
         dirs,
