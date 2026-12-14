@@ -6,6 +6,7 @@
 
 pub mod atomic_file;
 pub mod error;
+pub mod filename;
 pub mod library;
 pub mod model;
 pub mod pathcodec;
