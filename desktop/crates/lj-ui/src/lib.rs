@@ -86,12 +86,27 @@ impl App {
             notice: None,
         };
         let player_updates = Task::run(rx, |s| Message::Player(Box::new(s)));
+        #[cfg(target_os = "macos")]
+        let menu = {
+            let (tx, rx) = mpsc::unbounded();
+            lj_platform::install_app_menu(move |c| {
+                let _ = tx.unbounded_send(match c {
+                    lj_platform::MenuCommand::AddFolder => Message::AddFolder,
+                    lj_platform::MenuCommand::TogglePlay => Message::Toggle,
+                    lj_platform::MenuCommand::Next => Message::Next,
+                    lj_platform::MenuCommand::Previous => Message::Previous,
+                });
+            });
+            Task::run(rx, |m| m)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let menu = Task::none();
         let scan = if app.library.folders().is_empty() {
             Task::none()
         } else {
             app.start_scan()
         };
-        (app, Task::batch([player_updates, scan]))
+        (app, Task::batch([player_updates, scan, menu]))
     }
 
     fn start_scan(&mut self) -> Task<Message> {
