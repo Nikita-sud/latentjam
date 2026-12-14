@@ -66,6 +66,10 @@ pub fn system_media_controls() -> Option<Box<dyn lj_core::MediaControls>> {
 #[cfg(target_os = "macos")]
 pub use os::{install_app_menu, MenuCommand};
 
+/// The window that is closed while the app plays on, the way macOS apps do it.
+#[cfg(target_os = "macos")]
+pub use os::{hide_window, on_reopen, on_will_terminate, show_window};
+
 /// Overrides both data and cache folders with one folder (`<it>/data`, `<it>/cache`), for tests
 /// and portable installs.
 pub const HOME_ENV: &str = "LATENTJAM_HOME";
