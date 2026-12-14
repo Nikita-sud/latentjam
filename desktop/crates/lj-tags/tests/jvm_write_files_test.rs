@@ -20,6 +20,9 @@
 //
 // Every test works in its own directory under /tmp, removed afterwards.
 
+// The tests that take a directory permission away exist on Unix only; what only they use is unused elsewhere.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
+
 #[path = "write_e_support/mod.rs"]
 mod support;
 
