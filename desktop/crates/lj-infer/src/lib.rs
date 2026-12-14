@@ -18,6 +18,8 @@
 //! Only the operators these graphs use are implemented; anything else (an operator, an attribute,
 //! a data type) is rejected when the model loads, with an error that names it.
 
+// Index loops are kept where they follow the formulas of the specification or of the reference code.
+#![allow(clippy::needless_range_loop)]
 mod error;
 mod model;
 pub mod ops;

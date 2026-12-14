@@ -14,6 +14,8 @@
 //!
 //! Results are meant to be the C++'s to the bit; see README.md for what is verified.
 
+// Index loops are kept where they follow the formulas of the specification or of the reference code.
+#![allow(clippy::needless_range_loop)]
 #![forbid(unsafe_code)]
 
 pub mod biquad;

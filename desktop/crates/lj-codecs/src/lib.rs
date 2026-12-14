@@ -8,6 +8,8 @@
 //! with interleaved `f32` output. Each format also has a lower-level reader that yields the exact
 //! integer samples ([`flac::FlacReader`], [`oggflac::OggFlacReader`], [`pcm::PcmReader`]).
 
+// Index loops are kept where they follow the formulas of the specification or of the reference code.
+#![allow(clippy::needless_range_loop)]
 pub mod aiff;
 mod bits;
 mod crc;
