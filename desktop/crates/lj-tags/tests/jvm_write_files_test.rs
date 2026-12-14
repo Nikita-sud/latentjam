@@ -26,6 +26,7 @@ mod support;
 use std::cell::Cell;
 use std::fs::{self, OpenOptions};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,24 +66,31 @@ impl Root {
 
 impl Drop for Root {
     fn drop(&mut self) {
-        let store = self.0.join("store");
-        if store.is_dir() {
-            let _ = fs::set_permissions(&store, fs::Permissions::from_mode(0o755));
+        // A test that took a permission away from the store gives it back before the removal.
+        #[cfg(unix)]
+        {
+            let store = self.0.join("store");
+            if store.is_dir() {
+                let _ = fs::set_permissions(&store, fs::Permissions::from_mode(0o755));
+            }
         }
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, f: impl Fn(u32) -> u32) {
     let mode = fs::metadata(path).unwrap().permissions().mode();
     fs::set_permissions(path, fs::Permissions::from_mode(f(mode))).unwrap();
 }
 
+#[cfg(unix)]
 /// Java's `setReadable(false)` / `setReadable(true)` for the owner.
 fn set_readable(path: &Path, readable: bool) {
     set_mode(path, |m| if readable { m | 0o400 } else { m & !0o400 });
 }
 
+#[cfg(unix)]
 /// Java's `setWritable(false)` / `setWritable(true)` for the owner.
 fn set_writable(path: &Path, writable: bool) {
     set_mode(path, |m| if writable { m | 0o200 } else { m & !0o200 });
@@ -177,8 +185,14 @@ fn the_store_refuses_names_that_escape_or_hide() {
 #[test]
 fn no_space_is_recognised_in_every_message_the_os_gives() {
     // "No space left on device" / "ENOSPC" and "Disk quota exceeded" / "EDQUOT", as the OS gives
-    // them: by their codes (Linux: ENOSPC 28, EDQUOT 122).
-    for code in [28, 122] {
+    // them: by the codes of the system the test runs on.
+    #[cfg(target_os = "linux")]
+    let codes = [28, 122]; // ENOSPC, EDQUOT
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let codes = [28, 69]; // ENOSPC, EDQUOT on macOS and the BSDs
+    #[cfg(windows)]
+    let codes = [112, 39, 1295]; // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED
+    for code in codes {
         let error = io::Error::from_raw_os_error(code);
         assert!(is_storage_full(&error), "{error}");
     }
@@ -230,6 +244,9 @@ fn a_hidden_file_in_the_store_is_not_listed_and_does_not_stop_a_sweep() {
     assert!(store.join(".nfs0000123").exists());
 }
 
+// Taking a permission away from a directory is how these tests make the store fail; Windows has
+// no such switch for the owner of a directory.
+#[cfg(unix)]
 #[test]
 fn a_store_that_cannot_be_listed_fails_instead_of_reading_as_empty() {
     let root = Root::new("unlistable");
@@ -244,6 +261,9 @@ fn a_store_that_cannot_be_listed_fails_instead_of_reading_as_empty() {
     assert!(listed.is_err(), "{listed:?}");
 }
 
+// Taking a permission away from a directory is how these tests make the store fail; Windows has
+// no such switch for the owner of a directory.
+#[cfg(unix)]
 #[test]
 fn a_save_over_an_interrupted_one_fails_when_the_store_cannot_be_listed() {
     let case = in_place().remove(0);
@@ -293,6 +313,9 @@ fn a_save_over_an_interrupted_one_fails_when_the_store_cannot_be_listed() {
     assert_eq!(case.original, fs::read(&path).unwrap());
 }
 
+// Taking a permission away from a directory is how these tests make the store fail; Windows has
+// no such switch for the owner of a directory.
+#[cfg(unix)]
 #[test]
 fn a_store_file_that_will_not_be_deleted_says_so() {
     let root = Root::new("undeletable");
@@ -313,6 +336,9 @@ fn a_store_file_that_will_not_be_deleted_says_so() {
     );
 }
 
+// Taking a permission away from a directory is how these tests make the store fail; Windows has
+// no such switch for the owner of a directory.
+#[cfg(unix)]
 #[test]
 fn a_save_that_cannot_start_on_a_store_that_will_not_delete_keeps_its_record_with_its_saved_bytes()
 {

@@ -15,6 +15,8 @@
 //! encoder delay plus the decoder's 529 samples are dropped at the start and the padding at
 //! the end). Without one, every decoded sample is played.
 
+// Index loops are kept where they follow the formulas of the specification or of the reference code.
+#![allow(clippy::needless_range_loop)]
 mod bits;
 mod container;
 mod crc;

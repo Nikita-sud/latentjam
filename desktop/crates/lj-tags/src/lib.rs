@@ -7,6 +7,8 @@
 //! from the app's Kotlin `library.tags` package: the readers, the write planners, the edited-copy
 //! writer, the verification, and the journaled durable writer with its recovery.
 
+// Index loops are kept where they follow the formulas of the specification or of the reference code.
+#![allow(clippy::needless_range_loop)]
 #![forbid(unsafe_code)]
 // The code keeps the Kotlin shape (when-branches, if-chains) so it can be compared line by line.
 #![allow(
