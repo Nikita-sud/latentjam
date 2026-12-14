@@ -11,7 +11,8 @@
 //! that wait. `gap` is the time between two frames handed over one after another, which is
 //! what the eye gets: in a steady scroll a gap of two display periods is one missed frame.
 //! Both are given as median / 95th percentile / worst, in milliseconds. `LATENTJAM_FRAMES=3`
-//! also prints every frame as `[frame] <clock time, ms> <cost> <gap>`, for sums of one's own.
+//! also prints every frame as `[frame] <clock time, ms> <cost> <gap> <prepared>`, for sums of
+//! one's own; `prepared` is the part of the cost before the drawing began (view and layout).
 //! The end of a frame is only known on macOS; elsewhere the counts come alone.
 
 use std::cell::{Cell, RefCell};
@@ -23,6 +24,8 @@ thread_local! {
     static SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// When the work for the frame now in the making began.
     static BEGAN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When the drawing of that frame began.
+    static DRAWING: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Whether the end of the frame now in the making is already asked for.
     static WAITING: Cell<bool> = const { Cell::new(false) };
     /// When the frame before was handed over.
@@ -71,6 +74,7 @@ pub fn drawn() {
     let now = Instant::now();
     let began = BEGAN.with(|b| *b.get().get_or_insert(now));
     BEGAN.with(|b| b.set(Some(began)));
+    DRAWING.with(|d| d.set(Some(now)));
     wait_for_the_end();
     let since = SINCE.with(|s| *s.get().get_or_insert(now));
     SINCE.with(|s| s.set(Some(since)));
@@ -106,7 +110,11 @@ fn handed_over() {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
-        eprintln!("[frame] {at} {cost:.2} {gap:.2}");
+        // How much of the cost went before the drawing began: the view and its layout.
+        let prepared = DRAWING
+            .with(|d| d.take())
+            .map_or(0.0, |d| d.duration_since(began).as_secs_f32() * 1000.0);
+        eprintln!("[frame] {at} {cost:.2} {gap:.2} {prepared:.2}");
     }
 }
 
