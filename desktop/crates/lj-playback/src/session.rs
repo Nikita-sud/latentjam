@@ -1,0 +1,1204 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The desktop's playback session: a queue played into output samples with the app's own rules.
+//!
+//! Two halves, one per thread:
+//!
+//! * [`PlaybackSession`] (control thread: the player thread, the UI): owns the queue, decides what
+//!   plays next with the ported rules (repeat, Previous, album seams, crossfade length), opens
+//!   files through a [`SourceOpener`] and keeps their decoders fed ([`PlaybackSession::poll`]).
+//! * [`SessionRenderer`] (audio thread): [`SessionRenderer::render`] fills the device's buffer:
+//!   the current track, sample after sample into the next one (gapless), or the two overlapped
+//!   with the equal-power curves and the soft knee of `Crossfade.kt` (crossfade), under the
+//!   transport fades of `TransportFade.kt` (pause, resume, a manual change, a seek), each track at
+//!   its loudness-normalisation gain with the 400 ms ramp, then the equalizer (lj-dsp: tone,
+//!   output level, look-ahead limiter) and the volume.
+//!
+//! They talk through two bounded channels and a few atomics. After construction the renderer
+//! neither allocates nor takes a lock: its buffers are sized up front, channel slots are
+//! preallocated, sources are opened and dropped on the control thread (a used source is handed
+//! back, not dropped), and the control side never blocks on either channel (it uses `try_send` /
+//! `try_recv` and keeps a backlog), so the channels' wait lists, the only place they lock, stay
+//! empty. The one exception: should the event channel be full, a source the renderer hands back is
+//! dropped where it is (an allocator call); [`SessionStatus::dropped_events`] counts that.
+//!
+//! Every source must deliver the session's own format (rate and channels): converting is the
+//! opener's job.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
+
+use lj_core::{DecoderFactory, PcmFormat};
+use lj_dsp::{EqControl, Equalizer};
+
+use crate::crossfade::{
+    continues_album, normalization_ramp_volume, overlap_in_gain, overlap_knee, overlap_length_ms,
+    overlap_out_gain, sanitize_crossfade_seconds, soft_clip, NORMALIZATION_RAMP_MS,
+};
+use crate::model::{
+    NowPlaying, PlaybackFailure, PlaybackStart, RepeatMode, StartCause, TrackDescriptor, TrackId,
+};
+use crate::queue_transitions::previous_playback_queue_index;
+use crate::source::{DecoderPump, PcmSource};
+use crate::transport_fade::{ManualChange, TransportFadeState};
+
+const COMMAND_SLOTS: usize = 64;
+const EVENT_SLOTS: usize = 256;
+
+/// How the session is built.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionConfig {
+    /// The output format every source must deliver.
+    pub format: PcmFormat,
+    /// The largest block the renderer works on at once; a bigger `render` call is cut into
+    /// blocks of this size. Fixes the scratch buffers' size.
+    pub max_block_frames: usize,
+    /// Run the equalizer (lj-dsp). Off, the output is the mix itself, with no fixed delay.
+    pub equalizer: bool,
+    /// Decoded audio kept ahead per open file, in frames.
+    pub ring_frames: usize,
+}
+
+impl SessionConfig {
+    /// 48 kHz stereo, 4096-frame blocks, equalizer on, two seconds of decoded audio ahead.
+    pub fn stereo_48k() -> SessionConfig {
+        SessionConfig {
+            format: PcmFormat {
+                sample_rate: 48_000,
+                channels: 2,
+            },
+            max_block_frames: 4096,
+            equalizer: true,
+            ring_frames: 96_000,
+        }
+    }
+}
+
+/// An opened track.
+pub struct OpenedSource {
+    /// What the renderer reads.
+    pub source: Box<dyn PcmSource>,
+    /// The decoder side to keep fed from the control thread, when the source is a ring.
+    pub pump: Option<DecoderPump>,
+    /// The track's whole length, when known: an overlap needs it.
+    pub duration_ms: Option<i64>,
+    /// Where the source starts within the track (after a seek).
+    pub start_ms: i64,
+}
+
+/// Opens tracks for the session (on the control thread; it may allocate and block on the disk).
+pub trait SourceOpener {
+    /// Opens `track` positioned at `start_ms`.
+    fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource>;
+}
+
+/// Opens tracks by their `audio_uri` (a file path) with a [`DecoderFactory`] (lj-audio's
+/// `AppDecoders`). The decoder must already produce the session's format.
+pub struct DecoderOpener<F: DecoderFactory> {
+    pub factory: F,
+    pub format: PcmFormat,
+    pub ring_frames: usize,
+}
+
+impl<F: DecoderFactory> SourceOpener for DecoderOpener<F> {
+    fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource> {
+        let path = track
+            .audio_uri
+            .as_deref()
+            .ok_or_else(|| lj_core::Error::Unsupported("the track has no file".into()))?;
+        let mut decoder = self.factory.open(Path::new(path))?;
+        let duration_ms = decoder
+            .duration_ms()
+            .map(|ms| ms.min(i64::MAX as u64) as i64)
+            .or(track.duration_ms);
+        let start_ms = if start_ms > 0 {
+            decoder.seek(start_ms as u64)?.min(i64::MAX as u64) as i64
+        } else {
+            0
+        };
+        let (mut pump, source) = DecoderPump::new(decoder, self.format, self.ring_frames)?;
+        pump.pump();
+        Ok(OpenedSource {
+            source: Box::new(source),
+            pump: Some(pump),
+            duration_ms,
+            start_ms,
+        })
+    }
+}
+
+/// What the renderer publishes for the control thread and the UI.
+#[derive(Default)]
+pub struct SessionStatus {
+    current_seq: AtomicU64,
+    position_frames: AtomicU64,
+    sounding: AtomicBool,
+    volume_bits: AtomicU32,
+    rendered_frames: AtomicU64,
+    underrun_frames: AtomicU64,
+    dropped_events: AtomicU64,
+}
+
+impl SessionStatus {
+    /// Frames rendered since the session began (silence included).
+    pub fn rendered_frames(&self) -> u64 {
+        self.rendered_frames.load(Ordering::Relaxed)
+    }
+    /// Frames a source could not deliver in time (filled with silence).
+    pub fn underrun_frames(&self) -> u64 {
+        self.underrun_frames.load(Ordering::Relaxed)
+    }
+    /// Events lost to a full channel (should stay 0).
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events.load(Ordering::Relaxed)
+    }
+    /// Whether the renderer is producing sound (not paused, stopped or at the queue's end).
+    pub fn sounding(&self) -> bool {
+        self.sounding.load(Ordering::Relaxed)
+    }
+}
+
+/// One opened track in the renderer.
+struct Deck {
+    seq: u64,
+    source: Box<dyn PcmSource>,
+    /// Total frames of the track, when known.
+    total_frames: Option<u64>,
+    /// The next frame the source gives, counted from the track's start.
+    position: u64,
+    /// Frames of this deck overlapped with the one before it (0: joined sample after sample).
+    overlap_frames: u64,
+    gain_from: f32,
+    gain_to: f32,
+    gain_elapsed: u64,
+}
+
+impl Deck {
+    /// The normalisation gain of the frame `offset` frames on, per `normalizationRampVolume`.
+    fn gain(&self, offset: u64, rate: u64) -> f32 {
+        if self.gain_from == self.gain_to {
+            return self.gain_to;
+        }
+        let elapsed_ms = ((self.gain_elapsed + offset) * 1000 / rate) as i64;
+        normalization_ramp_volume(
+            self.gain_from,
+            self.gain_to,
+            elapsed_ms,
+            NORMALIZATION_RAMP_MS,
+        )
+    }
+
+    fn advance_gain(&mut self, frames: u64, rate: u64) {
+        if self.gain_from == self.gain_to {
+            return;
+        }
+        self.gain_elapsed += frames;
+        if self.gain_elapsed * 1000 / rate >= NORMALIZATION_RAMP_MS as u64 {
+            self.gain_from = self.gain_to;
+            self.gain_elapsed = 0;
+        }
+    }
+}
+
+enum Command {
+    /// Plays `deck` now, nothing else sounding; `false` loads it paused.
+    Start(Deck, bool),
+    /// A change by hand: the sound leaves, `deck` replaces the current track, the sound comes back.
+    Change(Deck, ManualChange),
+    /// The track after the current one.
+    Queue(Deck),
+    /// Forget the queued track.
+    Unqueue,
+    Pause,
+    Resume,
+    /// Silence at once; every track is handed back.
+    Stop,
+    /// A new normalisation gain for the deck `seq`, reached over the 400 ms ramp.
+    SetGain(u64, f32),
+}
+
+enum Event {
+    /// The deck `seq` began to sound.
+    Started(u64),
+    /// The deck `seq` played to its end.
+    Finished(u64),
+    /// The last track ended with nothing queued.
+    QueueEnded,
+    /// A pause reached silence.
+    Paused,
+    /// A source the control thread must drop.
+    Release(Box<dyn PcmSource>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunState {
+    Stopped,
+    Playing,
+    Paused,
+}
+
+/// The audio-thread half. Call [`SessionRenderer::render`] from the device callback.
+pub struct SessionRenderer {
+    channels: usize,
+    rate: u64,
+    commands: Receiver<Command>,
+    events: SyncSender<Event>,
+    status: Arc<SessionStatus>,
+    current: Option<Deck>,
+    /// The track leaving through an overlap, with the frames of the overlap done.
+    outgoing: Option<(Deck, u64)>,
+    next: Option<Deck>,
+    change: Option<(Deck, ManualChange)>,
+    state: RunState,
+    fade: TransportFadeState,
+    fade_gain: f32,
+    now_frames: u64,
+    block_frames: usize,
+    scratch_a: Vec<f32>,
+    scratch_b: Vec<f32>,
+    equalizer: Option<Equalizer>,
+    volume: f32,
+}
+
+/// The control half: the queue and the commands.
+pub struct PlaybackSession<O: SourceOpener> {
+    opener: O,
+    format: PcmFormat,
+    commands: SyncSender<Command>,
+    backlog: VecDeque<Command>,
+    events: Receiver<Event>,
+    status: Arc<SessionStatus>,
+    equalizer: Option<EqControl>,
+    pumps: Vec<(u64, DecoderPump)>,
+    queue: Vec<TrackDescriptor>,
+    index: i32,
+    repeat_mode: RepeatMode,
+    crossfade_ms: i64,
+    finishing_current_track: bool,
+    playing: bool,
+    next_seq: u64,
+    current: Option<LiveDeck>,
+    queued: Option<LiveDeck>,
+    track_volumes: HashMap<TrackId, f32>,
+    start_sequence: i64,
+    playback_start: Option<PlaybackStart>,
+    failures: Vec<PlaybackFailure>,
+}
+
+#[derive(Clone, Debug)]
+struct LiveDeck {
+    seq: u64,
+    index: i32,
+    duration_ms: Option<i64>,
+    cause: StartCause,
+    start_ms: i64,
+    /// A start of the track (not a seek within it) once it sounds.
+    announce: bool,
+}
+
+impl<O: SourceOpener> PlaybackSession<O> {
+    /// A session and its renderer. Move the renderer to the audio thread.
+    pub fn new(opener: O, config: SessionConfig) -> (PlaybackSession<O>, SessionRenderer) {
+        let channels = config.format.channels.max(1) as usize;
+        let rate = config.format.sample_rate.max(1) as u64;
+        let (command_tx, command_rx) = sync_channel(COMMAND_SLOTS);
+        let (event_tx, event_rx) = sync_channel(EVENT_SLOTS);
+        let status = Arc::new(SessionStatus::default());
+        status.volume_bits.store(1f32.to_bits(), Ordering::Relaxed);
+        let equalizer = if config.equalizer {
+            Equalizer::new(config.format.sample_rate, channels).map(|mut eq| {
+                eq.set_settings(&lj_dsp::EqSettings::default());
+                eq.reset();
+                eq
+            })
+        } else {
+            None
+        };
+        let control = equalizer.as_ref().map(Equalizer::control);
+        let block_frames = config.max_block_frames.max(1);
+        let renderer = SessionRenderer {
+            channels,
+            rate,
+            commands: command_rx,
+            events: event_tx,
+            status: status.clone(),
+            current: None,
+            outgoing: None,
+            next: None,
+            change: None,
+            state: RunState::Stopped,
+            fade: TransportFadeState::new(),
+            fade_gain: 1.0,
+            now_frames: 0,
+            block_frames,
+            scratch_a: vec![0.0; block_frames * channels],
+            scratch_b: vec![0.0; block_frames * channels],
+            equalizer,
+            volume: 1.0,
+        };
+        let session = PlaybackSession {
+            opener,
+            format: config.format,
+            commands: command_tx,
+            backlog: VecDeque::new(),
+            events: event_rx,
+            status,
+            equalizer: control,
+            pumps: Vec::new(),
+            queue: Vec::new(),
+            index: -1,
+            repeat_mode: RepeatMode::Off,
+            crossfade_ms: 0,
+            finishing_current_track: false,
+            playing: false,
+            next_seq: 1,
+            current: None,
+            queued: None,
+            track_volumes: HashMap::new(),
+            start_sequence: 0,
+            playback_start: None,
+            failures: Vec::new(),
+        };
+        (session, renderer)
+    }
+
+    /// The equalizer's settings handle (the EQ page writes through it), when the equalizer runs.
+    pub fn equalizer(&self) -> Option<&EqControl> {
+        self.equalizer.as_ref()
+    }
+
+    /// What the renderer publishes.
+    pub fn status(&self) -> &SessionStatus {
+        &self.status
+    }
+
+    /// The opener (tests and the app reach their own state through it).
+    pub fn opener_mut(&mut self) -> &mut O {
+        &mut self.opener
+    }
+
+    /// Plays `tracks` from `start_index`.
+    pub fn play(&mut self, tracks: Vec<TrackDescriptor>, start_index: usize) {
+        self.queue = tracks;
+        self.playing = true;
+        self.start_row(start_index as i32, StartCause::UserPick);
+    }
+
+    /// Plays the queue's row `index`.
+    pub fn play_at(&mut self, index: usize) {
+        self.playing = true;
+        self.start_row(index as i32, StartCause::UserPick);
+    }
+
+    pub fn pause(&mut self) {
+        if self.playing {
+            self.playing = false;
+            self.send(Command::Pause);
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if self.playing {
+            return;
+        }
+        if self.current.is_none() {
+            if !self.queue.is_empty() {
+                self.playing = true;
+                let row = self.index.clamp(0, self.queue.len() as i32 - 1);
+                self.start_row(row, StartCause::UserPick);
+            }
+            return;
+        }
+        self.playing = true;
+        self.send(Command::Resume);
+    }
+
+    pub fn toggle_play_pause(&mut self) {
+        if self.playing {
+            self.pause()
+        } else {
+            self.resume()
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// The next row (repeat-all wraps); false at the end of the queue.
+    pub fn skip_next(&mut self) -> bool {
+        let size = self.queue.len() as i32;
+        if size == 0 {
+            return false;
+        }
+        let target = if self.index + 1 < size {
+            self.index + 1
+        } else if self.repeat_mode == RepeatMode::All {
+            0
+        } else {
+            return false;
+        };
+        self.start_row(target, StartCause::SkipNext);
+        true
+    }
+
+    /// Previous: the row before, or the current one again past three seconds
+    /// (`previousPlaybackQueueIndex`).
+    pub fn previous(&mut self) {
+        let position = self.position_ms();
+        let target = previous_playback_queue_index(
+            self.queue.len() as i32,
+            self.index,
+            position,
+            self.repeat_mode,
+        );
+        if target < 0 {
+            return;
+        }
+        if target == self.index {
+            self.seek_to(0);
+        } else {
+            self.start_row(target, StartCause::SkipPrevious);
+        }
+    }
+
+    /// Moves within the current track.
+    pub fn seek_to(&mut self, position_ms: i64) {
+        let Some(current) = self.current.clone() else {
+            return;
+        };
+        let target = match current.duration_ms {
+            Some(duration) if duration > 0 => position_ms.clamp(0, duration),
+            _ => position_ms.max(0),
+        };
+        self.reopen(
+            current.index,
+            target,
+            current.cause,
+            ManualChange::Seek,
+            false,
+        );
+    }
+
+    pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
+        if self.repeat_mode != mode {
+            self.repeat_mode = mode;
+            self.requeue();
+        }
+    }
+
+    pub fn repeat_mode(&self) -> RepeatMode {
+        self.repeat_mode
+    }
+
+    /// The crossfade slider, in seconds (0 = off), sanitised as `sanitizeCrossfadeSeconds`.
+    pub fn set_crossfade_seconds(&mut self, seconds: i32) {
+        let ms = sanitize_crossfade_seconds(seconds) as i64 * 1000;
+        if ms != self.crossfade_ms {
+            self.crossfade_ms = ms;
+            self.requeue();
+        }
+    }
+
+    /// The sleep timer's "end of this track": nothing is queued after the current track.
+    pub fn set_finishing_current_track(&mut self, finishing: bool) {
+        if self.finishing_current_track != finishing {
+            self.finishing_current_track = finishing;
+            self.requeue();
+        }
+    }
+
+    /// Output volume, 0..=1 (applied after the limiter, ramped over one `render` call).
+    pub fn set_volume(&mut self, volume: f32) {
+        let volume = if volume.is_nan() {
+            1.0
+        } else {
+            volume.clamp(0.0, 1.0)
+        };
+        self.status
+            .volume_bits
+            .store(volume.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Loudness-normalisation gains per track (`IntegratedLoudness::normalization_volume`); a
+    /// track not listed plays at 1. A playing track moves to its new gain over 400 ms.
+    pub fn set_track_volumes(&mut self, volumes: HashMap<TrackId, f32>) {
+        self.track_volumes = volumes;
+        let decks: Vec<LiveDeck> = [self.current.clone(), self.queued.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
+        for deck in decks {
+            if let Some(track) = self.queue.get(deck.index as usize) {
+                let gain = self.gain_of(&track.id);
+                self.send(Command::SetGain(deck.seq, gain));
+            }
+        }
+    }
+
+    /// Replaces the queue, keeping the playing row at `current_index` (an edit on the queue page).
+    /// The track queued behind the current one is chosen again.
+    pub fn edit_queue(&mut self, tracks: Vec<TrackDescriptor>, current_index: i32) {
+        self.queue = tracks;
+        self.index = current_index;
+        if let Some(current) = self.current.as_mut() {
+            current.index = current_index;
+        }
+        self.requeue();
+    }
+
+    pub fn queue(&self) -> &[TrackDescriptor] {
+        &self.queue
+    }
+
+    /// Tracks that would not open since the last call.
+    pub fn take_failures(&mut self) -> Vec<PlaybackFailure> {
+        std::mem::take(&mut self.failures)
+    }
+
+    /// Stops and forgets the current track (the queue stays).
+    pub fn stop(&mut self) {
+        self.playing = false;
+        self.current = None;
+        self.queued = None;
+        self.send(Command::Stop);
+    }
+
+    /// The current position in the playing track.
+    pub fn position_ms(&self) -> i64 {
+        let Some(current) = self.current.as_ref() else {
+            return 0;
+        };
+        if self.status.current_seq.load(Ordering::Acquire) != current.seq {
+            return current.start_ms;
+        }
+        let frames = self.status.position_frames.load(Ordering::Acquire);
+        (frames * 1000 / self.format.sample_rate.max(1) as u64) as i64
+    }
+
+    /// The state the UI shows.
+    pub fn now_playing(&self) -> NowPlaying {
+        let track = self
+            .current
+            .as_ref()
+            .and_then(|deck| self.queue.get(deck.index as usize))
+            .cloned();
+        let duration_ms = self
+            .current
+            .as_ref()
+            .and_then(|deck| deck.duration_ms)
+            .unwrap_or(0);
+        NowPlaying {
+            track,
+            repeat_mode: self.repeat_mode,
+            position_ms: self.position_ms(),
+            duration_ms,
+            queue: self.queue.clone(),
+            queue_index: self.index,
+            playback_start: self.playback_start.clone(),
+            ..NowPlaying::new(self.playing)
+        }
+    }
+
+    /// Keeps decoders fed, hands commands over and reads what the renderer did. Call it often
+    /// (every 10–50 ms) from the control thread.
+    pub fn poll(&mut self) {
+        self.flush_backlog();
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                Event::Started(seq) => self.on_started(seq),
+                Event::Finished(seq) => self.pumps.retain(|(pump_seq, _)| *pump_seq != seq),
+                Event::QueueEnded => {
+                    self.playing = false;
+                    self.current = None;
+                    self.queued = None;
+                }
+                Event::Paused => {}
+                Event::Release(source) => drop(source),
+            }
+        }
+        self.pumps.retain_mut(|(_, pump)| {
+            pump.pump();
+            !pump.done()
+        });
+        self.flush_backlog();
+    }
+
+    fn on_started(&mut self, seq: u64) {
+        if let Some(queued) = self.queued.take() {
+            if queued.seq == seq {
+                self.index = queued.index;
+                self.begin(&queued);
+                self.current = Some(queued);
+                self.requeue();
+                return;
+            }
+            self.queued = Some(queued);
+        }
+        if let Some(current) = self.current.clone() {
+            if current.seq == seq && current.announce {
+                self.begin(&current);
+            }
+        }
+    }
+
+    fn begin(&mut self, deck: &LiveDeck) {
+        if let Some(track) = self.queue.get(deck.index as usize) {
+            self.start_sequence += 1;
+            self.playback_start = Some(PlaybackStart {
+                sequence: self.start_sequence,
+                track_id: track.id.clone(),
+                cause: Some(deck.cause),
+            });
+        }
+    }
+
+    fn gain_of(&self, id: &TrackId) -> f32 {
+        self.track_volumes.get(id).copied().unwrap_or(1.0)
+    }
+
+    /// Opens row `row` (or the first row after it that opens) and plays it.
+    fn start_row(&mut self, row: i32, cause: StartCause) {
+        let size = self.queue.len() as i32;
+        let mut candidate = row;
+        while candidate >= 0 && candidate < size {
+            if self.reopen(candidate, 0, cause, ManualChange::Track, true) {
+                return;
+            }
+            candidate += 1;
+        }
+        self.stop();
+    }
+
+    fn reopen(
+        &mut self,
+        row: i32,
+        start_ms: i64,
+        cause: StartCause,
+        kind: ManualChange,
+        announce: bool,
+    ) -> bool {
+        let Some(track) = self.queue.get(row as usize).cloned() else {
+            return false;
+        };
+        let Some((deck, mut live)) = self.open_deck(&track, row, start_ms, cause) else {
+            return false;
+        };
+        live.announce = announce;
+        let sounding = self.current.is_some();
+        self.index = row;
+        self.queued = None;
+        self.current = Some(live);
+        if sounding {
+            self.send(Command::Change(deck, kind));
+        } else {
+            self.send(Command::Start(deck, self.playing));
+        }
+        self.requeue();
+        true
+    }
+
+    fn open_deck(
+        &mut self,
+        track: &TrackDescriptor,
+        row: i32,
+        start_ms: i64,
+        cause: StartCause,
+    ) -> Option<(Deck, LiveDeck)> {
+        match self.opener.open(track, start_ms) {
+            Ok(opened) => {
+                let seq = self.next_seq;
+                self.next_seq += 1;
+                if let Some(pump) = opened.pump {
+                    self.pumps.push((seq, pump));
+                }
+                let rate = self.format.sample_rate as u64;
+                let duration_ms = opened.duration_ms.or(track.duration_ms);
+                let gain = self.gain_of(&track.id);
+                let deck = Deck {
+                    seq,
+                    source: opened.source,
+                    total_frames: duration_ms
+                        .filter(|ms| *ms > 0)
+                        .map(|ms| ms as u64 * rate / 1000),
+                    position: opened.start_ms.max(0) as u64 * rate / 1000,
+                    overlap_frames: 0,
+                    gain_from: gain,
+                    gain_to: gain,
+                    gain_elapsed: 0,
+                };
+                let live = LiveDeck {
+                    seq,
+                    index: row,
+                    duration_ms,
+                    cause,
+                    start_ms: opened.start_ms,
+                    announce: true,
+                };
+                Some((deck, live))
+            }
+            Err(error) => {
+                self.failures.push(PlaybackFailure {
+                    track_id: track.id.clone(),
+                    unsupported_format: matches!(error, lj_core::Error::Unsupported(_)),
+                    title: track.title.clone(),
+                });
+                None
+            }
+        }
+    }
+
+    /// The row that follows the current one, or None.
+    fn following_row(&self) -> Option<(i32, StartCause)> {
+        if self.finishing_current_track || self.current.is_none() {
+            return None;
+        }
+        let size = self.queue.len() as i32;
+        let index = self.index;
+        if index < 0 || index >= size {
+            return None;
+        }
+        match self.repeat_mode {
+            RepeatMode::One => Some((index, StartCause::Repeat)),
+            RepeatMode::All => Some(((index + 1) % size, StartCause::AutoAdvance)),
+            RepeatMode::Off => (index + 1 < size).then_some((index + 1, StartCause::AutoAdvance)),
+        }
+    }
+
+    /// Chooses the track behind the current one again (after any change of queue or settings).
+    fn requeue(&mut self) {
+        if self.queued.take().is_some() {
+            self.send(Command::Unqueue);
+        }
+        let Some((row, cause)) = self.following_row() else {
+            return;
+        };
+        let Some(current) = self.current.clone() else {
+            return;
+        };
+        let (Some(previous), Some(next)) = (
+            self.queue.get(current.index as usize).cloned(),
+            self.queue.get(row as usize).cloned(),
+        ) else {
+            return;
+        };
+        // Crossfade.kt: an album seam played in order is left alone (`queueFadeEdges`); repeat-one
+        // is the row following itself, which `continuesAlbum` never joins, so it overlaps.
+        let fades = self.crossfade_ms > 0 && !continues_album(Some(&previous), Some(&next));
+        let rate = self.format.sample_rate as u64;
+        if let Some((mut deck, live)) = self.open_deck(&next, row, 0, cause) {
+            if fades {
+                let overlap_ms = overlap_length_ms(
+                    self.crossfade_ms,
+                    current.duration_ms.unwrap_or(0),
+                    live.duration_ms.unwrap_or(0),
+                );
+                deck.overlap_frames = overlap_ms.max(0) as u64 * rate / 1000;
+            }
+            self.queued = Some(live);
+            self.send(Command::Queue(deck));
+        }
+    }
+
+    fn send(&mut self, command: Command) {
+        self.backlog.push_back(command);
+        self.flush_backlog();
+    }
+
+    fn flush_backlog(&mut self) {
+        while let Some(command) = self.backlog.pop_front() {
+            match self.commands.try_send(command) {
+                Ok(()) => {}
+                Err(TrySendError::Full(command)) => {
+                    self.backlog.push_front(command);
+                    return;
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    self.backlog.clear();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl SessionRenderer {
+    /// What the renderer publishes.
+    pub fn status(&self) -> &Arc<SessionStatus> {
+        &self.status
+    }
+
+    /// The equalizer's fixed delay in frames (0 without it).
+    pub fn latency_frames(&self) -> usize {
+        self.equalizer.as_ref().map_or(0, Equalizer::latency_frames)
+    }
+
+    /// Fills `out` (interleaved, whole frames) with the next output. Never allocates or locks.
+    pub fn render(&mut self, out: &mut [f32]) {
+        self.take_commands();
+        let channels = self.channels;
+        let target_volume = f32::from_bits(self.status.volume_bits.load(Ordering::Relaxed));
+        let block_samples = self.block_frames * channels;
+        let total_frames = (out.len() / channels).max(1) as f32;
+        let mut done_frames = 0f32;
+        let start_volume = self.volume;
+        for block in out.chunks_mut(block_samples) {
+            let whole = block.len() / channels * channels;
+            let block = &mut block[..whole];
+            let frames = whole / channels;
+            self.render_block(block, frames);
+            if let Some(eq) = self.equalizer.as_mut() {
+                eq.process_f32(block);
+            }
+            if start_volume != target_volume || target_volume != 1.0 {
+                for (index, frame) in block.chunks_exact_mut(channels).enumerate() {
+                    let t = (done_frames + index as f32 + 1.0) / total_frames;
+                    let volume = start_volume + (target_volume - start_volume) * t;
+                    for sample in frame {
+                        *sample *= volume;
+                    }
+                }
+            }
+            done_frames += frames as f32;
+        }
+        self.volume = target_volume;
+        self.publish();
+    }
+
+    fn publish(&self) {
+        if let Some(current) = self.current.as_ref() {
+            self.status
+                .position_frames
+                .store(current.position, Ordering::Release);
+            self.status
+                .current_seq
+                .store(current.seq, Ordering::Release);
+        }
+        self.status
+            .sounding
+            .store(self.state == RunState::Playing, Ordering::Relaxed);
+        self.status
+            .rendered_frames
+            .store(self.now_frames, Ordering::Relaxed);
+    }
+
+    fn emit(&self, event: Event) {
+        if let Err(TrySendError::Full(_)) = self.events.try_send(event) {
+            self.status.dropped_events.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn release(&self, deck: Deck) {
+        self.emit(Event::Release(deck.source));
+    }
+
+    fn now_ms(&self) -> i64 {
+        (self.now_frames * 1000 / self.rate) as i64
+    }
+
+    fn take_commands(&mut self) {
+        while let Ok(command) = self.commands.try_recv() {
+            match command {
+                Command::Start(deck, playing) => {
+                    self.drop_all();
+                    let seq = deck.seq;
+                    self.current = Some(deck);
+                    self.fade.reset();
+                    self.fade_gain = 1.0;
+                    if playing {
+                        self.state = RunState::Playing;
+                        self.emit(Event::Started(seq));
+                    } else {
+                        self.state = RunState::Paused;
+                    }
+                }
+                Command::Change(deck, kind) => {
+                    if let Some(next) = self.next.take() {
+                        self.release(next);
+                    }
+                    if let Some((old, _)) = self.change.take() {
+                        self.release(old);
+                    }
+                    if self.state == RunState::Playing && self.current.is_some() {
+                        let now = self.now_ms();
+                        self.fade.begin_change(now, kind.out_ms());
+                        self.change = Some((deck, kind));
+                    } else {
+                        // Nothing sounds: the change is made at once, and the state stays.
+                        if self.state == RunState::Stopped {
+                            self.state = RunState::Playing;
+                            self.fade.reset();
+                            self.fade_gain = 1.0;
+                        }
+                        self.swap_in(deck);
+                    }
+                }
+                Command::Queue(deck) => {
+                    if let Some(old) = self.next.replace(deck) {
+                        self.release(old);
+                    }
+                }
+                Command::Unqueue => {
+                    if let Some(old) = self.next.take() {
+                        self.release(old);
+                    }
+                }
+                Command::Pause => {
+                    if self.state == RunState::Playing {
+                        if let Some((deck, _)) = self.change.take() {
+                            self.swap_in(deck);
+                        }
+                        let now = self.now_ms();
+                        self.fade.begin_pause(now);
+                    }
+                }
+                Command::Resume => {
+                    if self.current.is_some() && self.state != RunState::Stopped {
+                        let now = self.now_ms();
+                        self.fade.begin_resume(now, true);
+                        self.fade_gain = self.fade.gain_at(now);
+                        self.state = RunState::Playing;
+                    }
+                }
+                Command::Stop => {
+                    self.drop_all();
+                    self.state = RunState::Stopped;
+                    self.fade.reset();
+                }
+                Command::SetGain(seq, gain) => {
+                    let rate = self.rate;
+                    for deck in [self.current.as_mut(), self.next.as_mut()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if deck.seq == seq {
+                            let now = deck.gain(0, rate);
+                            deck.gain_from = now;
+                            deck.gain_to = gain;
+                            deck.gain_elapsed = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn drop_all(&mut self) {
+        for deck in [self.current.take(), self.next.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.release(deck);
+        }
+        if let Some((deck, _)) = self.outgoing.take() {
+            self.release(deck);
+        }
+        if let Some((deck, _)) = self.change.take() {
+            self.release(deck);
+        }
+    }
+
+    /// Replaces the current track (and any overlap) by `deck`.
+    fn swap_in(&mut self, deck: Deck) {
+        let seq = deck.seq;
+        if let Some(old) = self.current.replace(deck) {
+            self.release(old);
+        }
+        if let Some((old, _)) = self.outgoing.take() {
+            self.release(old);
+        }
+        if self.state == RunState::Playing {
+            self.emit(Event::Started(seq));
+        }
+    }
+
+    fn render_block(&mut self, out: &mut [f32], frames: usize) {
+        if self.state != RunState::Playing {
+            out.fill(0.0);
+            self.now_frames += frames as u64;
+            return;
+        }
+        // The transport fade moves in 1 ms steps, ramped linearly within each.
+        let step = (self.rate / 1000).max(1) as usize;
+        let channels = self.channels;
+        let mut offset = 0;
+        while offset < frames {
+            let count = step.min(frames - offset);
+            let slice = &mut out[offset * channels..(offset + count) * channels];
+            self.mix(slice, count);
+            let from = self.fade_gain;
+            self.now_frames += count as u64;
+            let now = self.now_ms();
+            let to = self.fade.gain_at(now);
+            if from != 1.0 || to != 1.0 {
+                for (index, frame) in slice.chunks_exact_mut(channels).enumerate() {
+                    let gain = from + (to - from) * ((index + 1) as f32 / count as f32);
+                    for sample in frame {
+                        *sample *= gain;
+                    }
+                }
+            }
+            self.fade_gain = to;
+            offset += count;
+            if !self.fade.active() {
+                if self.fade.change_pending() {
+                    if let Some((deck, kind)) = self.change.take() {
+                        self.swap_in(deck);
+                        self.fade.end_change(now, kind.in_ms(), true);
+                        self.fade_gain = 0.0;
+                    }
+                } else if self.fade.pause_pending() {
+                    self.state = RunState::Paused;
+                    self.emit(Event::Paused);
+                }
+            }
+            if self.state != RunState::Playing {
+                out[offset * channels..].fill(0.0);
+                self.now_frames += (frames - offset) as u64;
+                return;
+            }
+        }
+    }
+
+    /// Mixes `frames` frames of the playing track(s) into `out`.
+    fn mix(&mut self, out: &mut [f32], frames: usize) {
+        let channels = self.channels;
+        let rate = self.rate;
+        let mut filled = 0;
+        while filled < frames {
+            let want = frames - filled;
+            let Some(current) = self.current.as_mut() else {
+                out[filled * channels..].fill(0.0);
+                return;
+            };
+            if let Some((outgoing, done)) = self.outgoing.as_mut() {
+                // Inside an overlap: the leaving track under the out-curve, the arriving one under
+                // the in-curve, their sum through the knee that follows how much both sound
+                // (`overlapKnee(4 · out · in)`, as the phone's crossfade processor).
+                let total = current.overlap_frames.max(1);
+                let count = want.min((total - *done) as usize);
+                let a = &mut self.scratch_a[..count * channels];
+                let b = &mut self.scratch_b[..count * channels];
+                let got_a = outgoing.source.read(a);
+                a[got_a..].fill(0.0);
+                let got_b = current.source.read(b);
+                b[got_b..].fill(0.0);
+                if got_b < b.len() && !current.source.ended() {
+                    self.status
+                        .underrun_frames
+                        .fetch_add(((b.len() - got_b) / channels) as u64, Ordering::Relaxed);
+                }
+                let dst = &mut out[filled * channels..(filled + count) * channels];
+                for frame in 0..count {
+                    let progress = (*done + frame as u64) as f32 / total as f32;
+                    let out_curve = overlap_out_gain(progress);
+                    let in_curve = overlap_in_gain(progress);
+                    let knee = overlap_knee(4.0 * out_curve * in_curve);
+                    let gain_a = outgoing.gain(frame as u64, rate) * out_curve;
+                    let gain_b = current.gain(frame as u64, rate) * in_curve;
+                    for channel in 0..channels {
+                        let index = frame * channels + channel;
+                        let sum = a[index] * gain_a + b[index] * gain_b;
+                        dst[index] = soft_clip(sum, knee);
+                    }
+                }
+                outgoing.position += (got_a / channels) as u64;
+                outgoing.advance_gain(count as u64, rate);
+                current.position += (got_b / channels) as u64;
+                current.advance_gain(count as u64, rate);
+                *done += count as u64;
+                filled += count;
+                if *done >= total {
+                    if let Some((deck, _)) = self.outgoing.take() {
+                        let seq = deck.seq;
+                        self.release(deck);
+                        self.emit(Event::Finished(seq));
+                    }
+                }
+                continue;
+            }
+            // Before an overlap: play up to where it begins.
+            let mut count = want;
+            let overlap = self.next.as_ref().map_or(0, |next| next.overlap_frames);
+            if overlap > 0 {
+                if let Some(total) = current.total_frames {
+                    let begins = total.saturating_sub(overlap);
+                    if current.position >= begins {
+                        self.begin_overlap();
+                        continue;
+                    }
+                    count = count.min((begins - current.position) as usize);
+                }
+            }
+            let samples = &mut out[filled * channels..(filled + count) * channels];
+            let got = current.source.read(samples);
+            if current.gain_from == current.gain_to {
+                let gain = current.gain_to;
+                if gain != 1.0 {
+                    for sample in &mut samples[..got] {
+                        *sample *= gain;
+                    }
+                }
+            } else {
+                for (frame, chunk) in samples[..got].chunks_exact_mut(channels).enumerate() {
+                    let gain = current.gain(frame as u64, rate);
+                    for sample in chunk {
+                        *sample *= gain;
+                    }
+                }
+            }
+            let got_frames = got / channels;
+            current.position += got_frames as u64;
+            current.advance_gain(got_frames as u64, rate);
+            filled += got_frames;
+            if got_frames < count {
+                if current.source.ended() {
+                    // The track is over: the next one carries on in the same sample (gapless).
+                    if let Some(ended) = self.current.take() {
+                        let seq = ended.seq;
+                        self.release(ended);
+                        self.emit(Event::Finished(seq));
+                    }
+                    match self.next.take() {
+                        Some(next) => {
+                            let next_seq = next.seq;
+                            self.current = Some(next);
+                            self.emit(Event::Started(next_seq));
+                        }
+                        None => {
+                            out[filled * channels..].fill(0.0);
+                            self.state = RunState::Stopped;
+                            self.emit(Event::QueueEnded);
+                            return;
+                        }
+                    }
+                } else {
+                    // The decoder is late: silence for the rest of this step, not the end.
+                    let missing = count - got_frames;
+                    out[filled * channels..(filled + missing) * channels].fill(0.0);
+                    self.status
+                        .underrun_frames
+                        .fetch_add(missing as u64, Ordering::Relaxed);
+                    filled += missing;
+                }
+            }
+        }
+    }
+
+    fn begin_overlap(&mut self) {
+        if let Some(next) = self.next.take() {
+            let seq = next.seq;
+            if let Some(leaving) = self.current.replace(next) {
+                self.outgoing = Some((leaving, 0));
+            }
+            self.emit(Event::Started(seq));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
