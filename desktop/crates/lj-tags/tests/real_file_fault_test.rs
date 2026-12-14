@@ -214,14 +214,16 @@ fn key(place: &Place) -> String {
     place.track.to_str().unwrap().to_string()
 }
 
-fn resolver(place: &Place) -> RenameReplacer {
+/// `None` where the system has no atomic replace by rename (Windows): only the atomic test needs it.
+fn resolver(place: &Place) -> Option<RenameReplacer> {
     let track = place.track.clone();
     let key = key(place);
     RenameReplacer::for_volume(place.store.root(), &place.root, move |k: &str| {
         (k == key).then(|| track.clone())
     })
-    .expect("store and track on one volume")
 }
+
+const ONE_VOLUME: &str = "store and track on one volume";
 
 /// A clean save over a fresh copy: how many mutating steps it takes.
 fn steps_of(case: &Case, atomic: bool) -> u32 {
@@ -232,14 +234,14 @@ fn steps_of(case: &Case, atomic: bool) -> u32 {
         steps: steps.clone(),
     };
     let renamer = resolver(&place);
-    let replacer = FaultyReplacer {
-        inner: &renamer,
+    let replacer = renamer.as_ref().map(|inner| FaultyReplacer {
+        inner,
         steps: steps.clone(),
-    };
+    });
     let writer = DurableWriter::new(
         &store,
         ids(),
-        atomic.then_some(&replacer as &dyn AtomicReplacer),
+        atomic.then(|| replacer.as_ref().expect(ONE_VOLUME) as &dyn AtomicReplacer),
     );
     let target = Faulty {
         inner: Box::new(FileTargetFile::open(&place.track).unwrap()),
@@ -287,14 +289,14 @@ fn faulted(case: &Case, atomic: bool, at: u32, fault: Fault) -> (String, bool) {
             inner: &place.store,
             steps: steps.clone(),
         };
-        let replacer = FaultyReplacer {
-            inner: &renamer,
+        let replacer = renamer.as_ref().map(|inner| FaultyReplacer {
+            inner,
             steps: steps.clone(),
-        };
+        });
         let writer = DurableWriter::new(
             &store,
             ids(),
-            atomic.then_some(&replacer as &dyn AtomicReplacer),
+            atomic.then(|| replacer.as_ref().expect(ONE_VOLUME) as &dyn AtomicReplacer),
         );
         let target = Faulty {
             inner: Box::new(FileTargetFile::open(&place.track).unwrap()),
@@ -340,7 +342,7 @@ fn faulted(case: &Case, atomic: bool, at: u32, fault: Fault) -> (String, bool) {
     // A fresh process: recovery from what is on disk, with nothing failing.
     let recovery = TagRecovery::new(
         &place.store,
-        atomic.then_some(&renamer as &dyn AtomicReplacer),
+        atomic.then(|| renamer.as_ref().expect(ONE_VOLUME) as &dyn AtomicReplacer),
     );
     for record in recovery.pending().unwrap() {
         let target = FileTargetFile::open(&place.track).unwrap();
@@ -363,7 +365,7 @@ fn faulted(case: &Case, atomic: bool, at: u32, fault: Fault) -> (String, bool) {
     let writer = DurableWriter::new(
         &place.store,
         ids(),
-        atomic.then_some(&renamer as &dyn AtomicReplacer),
+        atomic.then(|| renamer.as_ref().expect(ONE_VOLUME) as &dyn AtomicReplacer),
     );
     let target = FileTargetFile::open(&place.track).unwrap();
     let again = writer.write(&key(&place), &target, &case.edits, None, None);
@@ -416,6 +418,8 @@ fn every_step_of_a_copy_over_rewrite_on_real_files_leaves_the_original_or_the_ed
     every_step(write_fixtures::rewrites(), false);
 }
 
+// Replacing by one rename is the Unix path; on Windows the writer copies over a verified backup.
+#[cfg(unix)]
 #[test]
 fn every_step_of_an_atomic_rename_rewrite_on_real_files_leaves_the_original_or_the_edit() {
     every_step(write_fixtures::rewrites(), true);
