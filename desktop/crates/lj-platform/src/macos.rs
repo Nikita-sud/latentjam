@@ -22,7 +22,9 @@ mod window;
 pub use media::SystemMediaControls;
 pub use menu::{install_app_menu, MenuCommand};
 pub use open::on_files_opened;
-pub use window::{hide_window, on_reopen, on_will_terminate, show_window};
+pub use window::{
+    hide_window, on_reopen, on_will_terminate, on_window_visibility, show_window, window_is_visible,
+};
 
 /// Runs `work` on the main thread once what the main thread is doing now is over. Called from
 /// inside the drawing of a frame, `work` runs after that frame has been handed to the screen.
