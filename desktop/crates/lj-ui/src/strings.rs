@@ -18,7 +18,9 @@ pub const TAB_STATISTICS: &str = "Statistics";
 pub const TAB_SETTINGS: &str = "Settings";
 pub const SEARCH: &str = "Search";
 
-pub const SEARCH_PLACEHOLDER: &str = "Track, artist or lyrics";
+/// The phone's "Track, artist or lyrics" does not fit the sidebar's 220 px field beside the
+/// shortcut chip (round 1 cut it mid-word); this is the phone's own content description.
+pub const SEARCH_PLACEHOLDER: &str = "Search library";
 
 pub const PLAY: &str = "Play";
 pub const PAUSE: &str = "Pause";
@@ -67,7 +69,6 @@ pub const MODE_IN_ORDER: &str = "In order";
 pub const MODE_SHUFFLE: &str = "Shuffle";
 pub const MODE_SMART_LATER: &str = "SMART comes to the desktop app later.";
 pub const TIME_TOGGLE: &str = "Show length or time left";
-pub const FAVORITE_SOON: &str = "Favorites are not in the desktop app yet";
 pub const MODE_SMART_SOON: &str = "SMART is not in the desktop app yet";
 
 pub const REPEAT_OFF: &str = "Repeat off. Click to repeat the queue.";
@@ -203,6 +204,355 @@ pub fn time(ms: i64) -> String {
     } else {
         format!("{m}:{s:02}")
     }
+}
+
+// ----- round 2: the phone's strings for the pages built now -----
+
+pub const REMOVE_FAVORITE: &str = "Remove from favorites";
+pub const UNFAVORITE: &str = "Unfavorite";
+pub const NEW_PLAYLIST: &str = "New playlist";
+pub const PLAYLIST_NAME: &str = "Playlist name";
+pub const RENAME_PLAYLIST: &str = "Rename playlist";
+pub const RENAME: &str = "Rename";
+pub const DELETE: &str = "Delete";
+pub const CREATE: &str = "Create";
+pub const SAVE: &str = "Save";
+pub const CANCEL: &str = "Cancel";
+pub const UNDO: &str = "Undo";
+pub const REMOVE_FROM_PLAYLIST: &str = "Remove from this playlist";
+pub const ADD_ALL_FAVORITES: &str = "Add all to favorites";
+pub const KEEP_TOGETHER: &str = "Keep together in SMART";
+pub const KEEP_TOGETHER_NOTE: &str =
+    "Kept for SMART: it takes effect once SMART is in the desktop app.";
+pub const EXPORT_M3U: &str = "Export as M3U";
+pub const M3U_SOON: &str = "M3U files are not in the desktop app yet";
+pub const CHANGE_COVER: &str = "Change cover";
+pub const YOUR_PLAYLISTS: &str = "YOUR PLAYLISTS";
+pub const PLAYLISTS_EMPTY: &str = "Create a playlist to keep your music together.";
+pub const AUTO_FAVORITES: &str = "Favorites";
+pub const AUTO_RECENTLY_ADDED: &str = "Recently added";
+pub const AUTO_MOST_PLAYED: &str = "Most played";
+pub const AUTO_RECENTLY_PLAYED: &str = "Recently played";
+pub const UNTITLED_PLAYLIST: &str = "Untitled playlist";
+pub const SORT_CUSTOM: &str = "Custom order";
+pub const SORT_ALBUM: &str = "Album";
+pub const SORT_DURATION: &str = "Duration";
+pub const SORT_PLAYS: &str = "Plays";
+pub const SORT_NAME: &str = "Name";
+
+pub const FOLDERS_TREE: &str = "Tree";
+pub const FOLDERS_LIST: &str = "List";
+pub const SHOW_AS_ALBUM: &str = "Show as an album";
+pub const STOP_AS_ALBUM: &str = "Stop showing as an album";
+pub const SMART_FROM_HERE_SOON: &str = "SMART from here comes with SMART";
+
+pub const RECENT_SEARCHES: &str = "RECENT SEARCHES";
+pub const CLEAR: &str = "Clear";
+pub const FORGET: &str = "Forget";
+
+pub const INFO_TITLE: &str = "Title";
+pub const INFO_ARTIST: &str = "Artist";
+pub const INFO_ALBUM: &str = "Album";
+pub const INFO_ALBUM_ARTIST: &str = "Album artist";
+pub const INFO_GENRE: &str = "Genre";
+pub const INFO_YEAR: &str = "Year";
+pub const INFO_TRACK: &str = "Track";
+pub const INFO_TRACK_TOTAL: &str = "Total tracks";
+pub const INFO_DISC: &str = "Disc";
+pub const INFO_DISC_TOTAL: &str = "Total discs";
+pub const INFO_LYRICS: &str = "Lyrics";
+pub const INFO_DURATION: &str = "Duration";
+pub const INFO_FORMAT: &str = "Format";
+pub const INFO_FILE: &str = "File";
+pub const INFO_PLAYS: &str = "Plays";
+pub const INFO_FIRST_RELEASED: &str = "First released";
+pub const INFO_NOT_PLAYED: &str = "Not played yet";
+pub const READING_FILE: &str = "Reading the file\u{2026}";
+pub const SAVING: &str = "Saving\u{2026}";
+pub const EDIT_NOTE: &str = "Saved into the file itself, so every app sees the correction.";
+pub const DISCARD_TITLE: &str = "Discard your changes?";
+pub const DISCARD: &str = "Discard";
+pub const KEEP_EDITING: &str = "Keep editing";
+pub const BULK_DIFFERENT: &str = "Different values";
+pub const BULK_REMOVE_FIELD: &str = "Remove from every file";
+pub const BULK_KEEP_FIELD: &str = "Keep as it is";
+pub const BULK_WILL_REMOVE: &str = "will be removed";
+pub const BULK_NOTHING: &str = "None of these files can be edited.";
+pub const TAG_BAD_NUMBER: &str = "Track and disc numbers must be whole numbers from 1 to 999.";
+pub const TAG_BAD_YEAR: &str =
+    "The year must be four digits, like 1999, or a date like 1999-05-03.";
+pub const TAG_UNSUPPORTED: &str = "LatentJam can't edit this kind of file.";
+pub const TAG_DAMAGED: &str = "This file looks damaged, so it is left as it is.";
+pub const TAG_UNREADABLE: &str = "This file could not be read.";
+pub const TAG_MISSING: &str = "The file is no longer there.";
+pub const TAG_READ_ONLY: &str = "This file is on storage that can't be written to.";
+pub const TAG_FAILED: &str = "Could not write to this file. It was left as it was.";
+pub const TAG_NO_SPACE: &str =
+    "Not enough free space to save these tags safely. Nothing was changed.";
+pub const TAG_RECOVERY_PENDING: &str = "Saving was interrupted. LatentJam will finish or undo it the next time it is allowed to write the file.";
+pub const TAGS_SAVED: &str = "Tags saved";
+
+pub const STATS_LATELY: &str = "You lately";
+pub const STATS_NUMBERS: &str = "Your numbers";
+pub const STATS_WEEK: &str = "7 days";
+pub const STATS_MONTH: &str = "30 days";
+pub const STATS_ALL: &str = "All time";
+pub const STATS_EMPTY: &str = "Nothing has been played in this period yet.";
+pub const STATS_ON_REPEAT: &str = "On repeat now";
+pub const STATS_RHYTHM: &str = "Your daily rhythm";
+pub const STATS_WHEN: &str = "When you listen";
+pub const STATS_TOP: &str = "Your top";
+pub const STATS_HOW: &str = "How you listen";
+pub const STATS_PLAYS: &str = "Plays";
+pub const STATS_TRACKS: &str = "Tracks";
+pub const STATS_ARTISTS: &str = "Artists";
+pub const STATS_ALBUMS: &str = "Albums";
+pub const STATS_GENRES: &str = "Genres";
+pub const STATS_STREAK: &str = "Streak";
+pub const STATS_RECORD: &str = "Record";
+pub const STATS_FINISHED: &str = "Finished";
+pub const STATS_PARTLY: &str = "Partly heard";
+pub const STATS_SKIPPED: &str = "Skipped";
+pub const STATS_SMART_MODE: &str = "Played in SMART mode";
+pub const STATS_FINISH_NOTE: &str =
+    "Shares of all starts. Finished = heard to 85%, skipped = left in the first 30 s.";
+pub const STATS_NIGHT: &str = "Night";
+pub const STATS_MORNING: &str = "Morning";
+pub const STATS_AFTERNOON: &str = "Afternoon";
+pub const STATS_EVENING: &str = "Evening";
+pub const STATS_TYPICAL: &str = "Typical session";
+pub const STATS_LONGEST: &str = "Longest session";
+pub const STATS_SHOW_10: &str = "Show 10";
+pub const STATS_SHOW_5: &str = "Show 5";
+pub const STATS_TODAY: &str = "Today";
+pub const STATS_PAUSED: &str = "Listening history is paused. Your saved statistics are still here; new listens won\u{2019}t be added until history is enabled in Privacy settings.";
+pub const STATS_NOTE: &str = "Based on saved history, in this device\u{2019}s time zone; updated when a track ends or changes. Lists show tracks still in your library.";
+pub const STATS_NOTE_UTC: &str = "Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.";
+pub const STATS_LOADING: &str = "Reading your listening history\u{2026}";
+pub const STATS_LOAD_FAILED: &str = "Could not load listening statistics.";
+pub const STATS_NO_REPEAT: &str = "No listening in these calendar days yet.";
+
+pub const SET_PREFERENCES: &str = "PREFERENCES";
+pub const SET_MUSIC: &str = "MUSIC";
+pub const SET_DATA: &str = "DATA & SUPPORT";
+pub const SET_APPEARANCE_SUB: &str = "Theme and shape";
+pub const SET_SOUND: &str = "Sound";
+pub const SET_SOUND_SUB: &str = "Equalizer, output level and transitions";
+pub const SET_LIBRARY_SUB: &str = "Folders, refresh and hidden tracks";
+pub const SET_SMART: &str = "SMART engine";
+pub const SET_SMART_SUB: &str = "Coming with SMART";
+pub const SET_SMART_BODY: &str = "SMART, the Map and the sound analysis are not in the desktop app yet. Their settings come with SMART.";
+pub const SET_PRIVACY: &str = "Privacy and data";
+pub const SET_PRIVACY_SUB: &str = "Listening history and recent searches";
+pub const SET_ABOUT: &str = "About LatentJam";
+pub const SET_ABOUT_SUB: &str = "License and source code";
+pub const EQUALIZER: &str = "Equalizer";
+pub const EQ_NOTE: &str = "Choose a preset to turn it on, or adjust the bands to your taste.";
+pub const PRESETS: &str = "Presets";
+pub const PRESET_NAMES: [&str; 5] = ["Flat", "Bass", "Treble", "Vocal", "Electronic"];
+pub const FREQ_RESPONSE: &str = "Frequency response";
+pub const FREQ_NOTE: &str = "Frequency in Hz \u{b7} gain in dB";
+pub const BASS: &str = "Bass";
+pub const OUTPUT_LEVEL: &str = "Output level";
+pub const OUTPUT_LEVEL_NOTE: &str =
+    "Lowers everything that plays, before the equalizer: room for raised bands without clipping.";
+pub const TRANSITIONS: &str = "Smooth transitions";
+pub const TRANSITIONS_NOTE: &str = "The end of a track overlaps the start of the next";
+pub const TRANSITIONS_OFF: &str = "Off";
+pub const GAPLESS_NOTE: &str =
+    "With transitions off, albums made to play without gaps play without gaps.";
+pub const FOLDERS_IN_LIBRARY: &str = "Music folders";
+pub const REMOVE_FOLDER: &str = "Remove folder";
+pub const FOLDER_REMOVE_NOTE: &str =
+    "Removing a folder only stops LatentJam reading it; its files stay where they are.";
+pub const HIDDEN_TRACKS: &str = "Hidden tracks";
+pub const HIDDEN_TRACKS_BODY: &str =
+    "Tracks hidden only in LatentJam. Restore any track without changing its file.";
+pub const HIDDEN_TRACKS_EMPTY: &str = "No tracks are hidden in LatentJam.";
+pub const RESTORE_HIDDEN: &str = "Restore hidden tracks";
+pub const LISTENING_HISTORY: &str = "Listening history";
+pub const HISTORY_BODY: &str =
+    "Remember plays and skips on this device for For You and SMART recommendations.";
+pub const HISTORY_OFF_BODY: &str =
+    "Stop saving new listening activity. What should happen to the history already on this device?";
+pub const KEEP_EXISTING: &str = "Keep existing";
+pub const DELETE_EXISTING: &str = "Delete existing";
+pub const CLEAR_HISTORY: &str = "Clear listening history";
+pub const CLEAR_HISTORY_BODY: &str =
+    "Remove play and skip data used to personalize recommendations.";
+pub const CLEAR_HISTORY_CONFIRM: &str =
+    "Clear all listening history? Recommendations will start learning your taste again.";
+pub const HISTORY_EMPTY: &str = "No listening history";
+pub const REMEMBER_SEARCHES: &str = "Recent searches";
+pub const REMEMBER_SEARCHES_BODY: &str = "Show what you searched for before you type.";
+pub const ON_DEVICE: &str = "On-device data";
+pub const ON_DEVICE_BODY: &str = "Your library, listening history and SMART data stay on this device. LatentJam has no account and sends none of this to a server.";
+pub const ABOUT_BODY: &str =
+    "An on-device music player. Free software under the Apache License 2.0.";
+pub const ABOUT_LICENSES: &str = "Third-party licences are listed in THIRD-PARTY-LICENSES.md beside the app; the icons are Material Symbols (Apache-2.0) and the font is Roboto (Apache-2.0).";
+pub const SOURCE: &str = "Source code: github.com/Nikita-sud/latentjam";
+
+pub fn listens(n: usize) -> String {
+    if n == 1 {
+        "1 listen".to_string()
+    } else {
+        format!("{n} listens")
+    }
+}
+
+pub fn folders_line(folders: usize, tracks: usize) -> String {
+    let f = if folders == 1 {
+        "1 folder".to_string()
+    } else {
+        format!("{folders} folders")
+    };
+    if folders == 0 {
+        return self::tracks(tracks);
+    }
+    format!("{f} \u{2022} {}", self::tracks(tracks))
+}
+
+pub fn folders_count(n: usize) -> String {
+    if n == 1 {
+        "1 folder".to_string()
+    } else {
+        format!("{n} folders")
+    }
+}
+
+pub fn favorites_added(n: usize) -> String {
+    if n == 1 {
+        "Added 1 track to favorites".to_string()
+    } else {
+        format!("Added {n} tracks to favorites")
+    }
+}
+
+pub fn favorites_removed(n: usize) -> String {
+    if n == 1 {
+        "Removed 1 track from favorites".to_string()
+    } else {
+        format!("Removed {n} tracks from favorites")
+    }
+}
+
+pub fn hidden(n: usize) -> String {
+    if n == 1 {
+        "Removed from LatentJam".to_string()
+    } else {
+        format!("{n} tracks removed from LatentJam")
+    }
+}
+
+pub fn playlist_created(name: &str) -> String {
+    format!("Created \u{201c}{name}\u{201d}")
+}
+pub fn playlist_deleted(name: &str) -> String {
+    format!("Deleted \u{201c}{name}\u{201d}")
+}
+pub fn added_to_playlist(name: &str) -> String {
+    format!("Added to \u{201c}{name}\u{201d}")
+}
+pub fn removed_from_playlist(name: &str) -> String {
+    format!("Removed from \u{201c}{name}\u{201d}")
+}
+pub fn playlist_missing(n: usize) -> String {
+    if n == 1 {
+        "1 track in this playlist is not on this computer.".to_string()
+    } else {
+        format!("{n} tracks in this playlist are not on this computer.")
+    }
+}
+pub fn bulk_files(n: usize) -> String {
+    if n == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{n} files")
+    }
+}
+pub fn bulk_refused(n: usize) -> String {
+    if n == 1 {
+        "1 file can't be edited and is left as it is.".to_string()
+    } else {
+        format!("{n} files can't be edited and are left as they are.")
+    }
+}
+pub fn bulk_result(saved: usize, of: usize) -> String {
+    format!("Saved {saved} of {of}.")
+}
+pub fn hidden_count(n: usize) -> String {
+    if n == 1 {
+        "1 hidden track".to_string()
+    } else {
+        format!("{n} hidden tracks")
+    }
+}
+pub fn comparison(delta_ms: i64, days: i32) -> String {
+    let t = duration_words(delta_ms.abs());
+    if delta_ms > 0 {
+        format!("{t} more than the previous {days} days")
+    } else if delta_ms < 0 {
+        format!("{t} less than the previous {days} days")
+    } else {
+        format!("Same listening time as the previous {days} days")
+    }
+}
+pub fn comparison_first(days: i32) -> String {
+    format!("No listening in the previous {days} days")
+}
+/// "41 h 12 min", "52 min", "< 1 min".
+pub fn duration_words(ms: i64) -> String {
+    let min = ms / 60_000;
+    if min < 1 {
+        return "< 1 min".to_string();
+    }
+    let (h, m) = (min / 60, min % 60);
+    match (h, m) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+pub fn on_days(days: i32, plays: i32) -> String {
+    let d = if days == 1 {
+        "on 1 day".to_string()
+    } else {
+        format!("on {days} days")
+    };
+    format!("{d} \u{b7} {}", listens(plays.max(0) as usize))
+}
+pub fn days_ago(n: i64) -> String {
+    match n {
+        0 => STATS_TODAY.to_string(),
+        1 => "Yesterday".to_string(),
+        n => format!("{n} days ago"),
+    }
+}
+pub fn listened_caption(period: &str) -> String {
+    format!("LISTENED \u{b7} {}", period.to_uppercase())
+}
+pub fn level_reserve(db: f32) -> String {
+    format!("Level reserve: {}", db_words(db))
+}
+pub fn db_words(db: f32) -> String {
+    let r = (db * 10.0).round() / 10.0;
+    if r == 0.0 {
+        "0 dB".to_string()
+    } else if r < 0.0 {
+        format!("\u{2212}{} dB", trim_num(-r))
+    } else {
+        format!("+{} dB", trim_num(r))
+    }
+}
+fn trim_num(v: f32) -> String {
+    let s = format!("{v:.1}");
+    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+}
+pub fn seconds(n: i32) -> String {
+    format!("{n} s")
+}
+pub fn version_line(v: &str) -> String {
+    format!("Version {v}")
 }
 
 #[cfg(test)]

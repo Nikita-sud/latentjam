@@ -559,6 +559,64 @@ fn history_lines_follow_the_tracker() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// (d2) The privacy switch: with history off nothing is written, not even the listen that was
+/// under way when it went off; turned on mid-track, that play is still left out and recording
+/// starts with the next one. Clearing empties the log and keeps the play under way out of it.
+#[test]
+fn history_switch_off_writes_nothing() {
+    let dir = temp_dir("history-gate");
+    let data = dir.join("data");
+    let tracks = three_levels(&dir, 4.0);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::SetHistoryEnabled(false));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 0,
+    });
+    // One plays through with history off; two starts.
+    rig.run_ms(4_000 + 1_000);
+    // On mid-way through two: two is not counted; three is.
+    rig.send(Command::SetHistoryEnabled(true));
+    rig.run_ms(3_500 + 4_200);
+    rig.send(Command::Stop);
+    rig.run_ms(1_500);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let ids: Vec<&str> = events.iter().map(|e| e.track_id.as_str()).collect();
+    assert_eq!(ids, vec!["id:three"], "{events:#?}");
+    let log = data.join("listening_history.log");
+    let lines_before = std::fs::read_to_string(&log).unwrap_or_default();
+
+    // Off again while a track plays: that listen is dropped, the file does not change.
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 0,
+    });
+    rig.run_ms(2_000);
+    rig.send(Command::SetHistoryEnabled(false));
+    rig.run_ms(4_000);
+    rig.send(Command::Stop);
+    rig.run_ms(1_500);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap_or_default(),
+        lines_before
+    );
+
+    // Cleared: the log is empty and the play under way stays out of it.
+    rig.send(Command::SetHistoryEnabled(true));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 0,
+    });
+    rig.run_ms(1_000);
+    rig.send(Command::ClearHistory);
+    rig.run_ms(4_000);
+    rig.send(Command::Shutdown);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let ids: Vec<&str> = events.iter().map(|e| e.track_id.as_str()).collect();
+    assert!(!ids.contains(&"id:one"), "{events:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (e) A file that will not open and one whose decoder fails halfway are passed over with an
 /// error the window shows; a file cut short plays what it has. The queue goes on.
 #[test]

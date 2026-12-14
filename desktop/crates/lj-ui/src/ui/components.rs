@@ -211,13 +211,33 @@ pub fn primary_key() -> &'static str {
 }
 
 pub fn hint(keys: &str) -> String {
-    if cfg!(target_os = "macos") {
-        keys.replace("Ctrl ", "\u{2318}")
-            .replace("Shift ", "\u{21e7}")
-            .replace("Del", "\u{232b}")
-    } else {
-        keys.to_string()
+    hint_for(keys, cfg!(target_os = "macos"))
+}
+
+/// The memo's key words as macOS writes them: ⌘ for Ctrl, ⌥ Alt, ⇧ Shift, ↩ Enter, and Del (which
+/// is ⌘⌫ there, as in Finder) — modifiers in Apple's order ⇧⌘ before the key.
+pub fn hint_for(keys: &str, mac: bool) -> String {
+    if !mac {
+        return keys.to_string();
     }
+    let mut mods = String::new();
+    let mut key = String::new();
+    for part in keys.split(' ') {
+        match part {
+            "Ctrl" => mods.push('\u{2318}'),
+            "Alt" => mods.push('\u{2325}'),
+            "Shift" => mods.insert(0, '\u{21e7}'),
+            "Del" => {
+                if !mods.contains('\u{2318}') {
+                    mods.push('\u{2318}');
+                }
+                key.push('\u{232b}');
+            }
+            "Enter" => key.push('\u{21a9}'),
+            other => key.push_str(other),
+        }
+    }
+    mods + &key
 }
 
 /// CoverPlaceholder.kt: a surfaceVariant tile with five rounded bars.
@@ -325,50 +345,26 @@ pub fn alphabet<'a, M: Clone + 'a>(
     height: f32,
     jump: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
-    const ALL: &str = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    // 16 px a letter; shorter windows get every other letter.
-    let fits = ((height - 24.0) / 16.0).floor() as usize;
-    let step = if fits >= 27 {
-        1
-    } else if fits >= 14 {
-        2
-    } else {
-        0
-    };
-    if step == 0 || letters.is_empty() {
+    // 16 px a letter, 12 px of padding above and below.
+    let fits = ((height - 24.0) / 16.0).floor().max(0.0) as usize;
+    let shown = strip(letters, fits);
+    if shown.len() < 2 {
         return Space::new().width(Length::Fixed(size::ALPHABET)).into();
     }
     let bg = if p.dark { p.high } else { p.highest };
     let mut col = column![].align_x(Alignment::Center);
-    for (n, c) in ALL.chars().enumerate() {
-        if n % step != 0 {
-            continue;
-        }
-        let s = c.to_string();
-        // The first header at or after this letter.
-        let target = letters
-            .iter()
-            .find(|(l, _)| l.as_str() >= s.as_str() && (l.len() == 1 && l.is_ascii() || l == "#"))
-            .or_else(|| letters.last())
-            .map(|(_, i)| *i);
-        let on = current == Some(s.as_str());
-        let has = letters.iter().any(|(l, _)| *l == s);
-        let color = if on {
-            p.on
-        } else if has {
-            p.dim
-        } else {
-            alpha(p.dim, 0.5)
-        };
+    for (l, target) in shown {
+        let on = current == Some(l.as_str());
+        let color = if on { p.on } else { p.dim };
         let font = if on { SEMIBOLD } else { crate::theme::REGULAR };
-        let cell = container(label(s, Type::new(11.0, 16.0, font), color))
+        let cell = container(label(l.clone(), Type::new(11.0, 16.0, font), color))
             .center_x(Length::Fixed(24.0))
             .center_y(Length::Fixed(16.0));
         col = col.push(
             button(cell)
                 .padding(0)
                 .style(|_, _| button::Style::default())
-                .on_press_maybe(target.map(&jump)),
+                .on_press(jump(target)),
         );
     }
     container(
@@ -380,6 +376,31 @@ pub fn alphabet<'a, M: Clone + 'a>(
     .center_x(Length::Fixed(size::ALPHABET))
     .center_y(Length::Fill)
     .into()
+}
+
+/// The letters the strip shows: the list's own groups in its order (Latin, Cyrillic, CJK, "#",
+/// whatever the library holds), all of them when they fit in `fits` cells, else an even pick
+/// that keeps the first and the last. Each jumps to its own header.
+pub fn strip(letters: &[(String, usize)], fits: usize) -> Vec<(String, usize)> {
+    if fits < 2 || letters.len() <= fits {
+        return if fits == 0 {
+            Vec::new()
+        } else {
+            letters.to_vec()
+        };
+    }
+    let n = letters.len();
+    (0..fits)
+        .map(|k| {
+            let i = (k * (n - 1) + (fits - 1) / 2) / (fits - 1);
+            letters[i.min(n - 1)].clone()
+        })
+        .fold(Vec::new(), |mut v: Vec<(String, usize)>, x| {
+            if v.last().map(|l| &l.0) != Some(&x.0) {
+                v.push(x);
+            }
+            v
+        })
 }
 
 /// A menu's box and items. `on_item` maps an item to the message it sends; `on_sub` opens a
@@ -531,4 +552,52 @@ pub fn empty_state<'a, M: 'a>(
         }));
     }
     container(col).center(Length::Fill).into()
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::strip;
+
+    fn ls(s: &[&str]) -> Vec<(String, usize)> {
+        s.iter()
+            .enumerate()
+            .map(|(i, l)| (l.to_string(), i * 10))
+            .collect()
+    }
+
+    #[test]
+    fn the_strip_shows_the_librarys_own_letters() {
+        let l = ls(&["#", "A", "B", "Г", "Д", "日"]);
+        assert_eq!(strip(&l, 30), l);
+        assert!(strip(&l, 0).is_empty());
+    }
+
+    #[test]
+    fn a_short_window_keeps_first_and_last() {
+        let all: Vec<String> = (0..40).map(|i| format!("L{i}")).collect();
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let l = ls(&refs);
+        let s = strip(&l, 10);
+        assert_eq!(s.len(), 10);
+        assert_eq!(s[0].0, "L0");
+        assert_eq!(s[9].0, "L39");
+        // In list order.
+        assert!(s.windows(2).all(|w| w[0].1 < w[1].1));
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::hint_for;
+
+    #[test]
+    fn macos_writes_keys_its_own_way() {
+        assert_eq!(hint_for("Ctrl I", true), "\u{2318}I");
+        assert_eq!(hint_for("Del", true), "\u{2318}\u{232b}");
+        assert_eq!(hint_for("Shift Del", true), "\u{21e7}\u{2318}\u{232b}");
+        assert_eq!(hint_for("Alt \u{2191}", true), "\u{2325}\u{2191}");
+        assert_eq!(hint_for("Enter", true), "\u{21a9}");
+        assert_eq!(hint_for("F2", true), "F2");
+        assert_eq!(hint_for("Ctrl I", false), "Ctrl I");
+    }
 }

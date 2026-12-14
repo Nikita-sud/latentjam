@@ -79,13 +79,35 @@ impl Library {
             return Ok(false);
         }
         self.folders.push(folder);
+        if let Err(e) = self.save_folders() {
+            self.folders.pop();
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// Forgets a folder (its files stay where they are) and saves the list. Returns `false` if
+    /// it was not there. The list in memory changes only when the file was written.
+    pub fn remove_folder(&mut self, folder: &Path) -> Result<bool> {
+        let Some(i) = self.folders.iter().position(|f| f == folder) else {
+            return Ok(false);
+        };
+        let gone = self.folders.remove(i);
+        if let Err(e) = self.save_folders() {
+            self.folders.insert(i, gone);
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    fn save_folders(&self) -> Result<()> {
         let file = FoldersFile {
             version: 1,
             folders: self.folders.iter().map(|p| pathcodec::encode(p)).collect(),
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| Error::Format(e.to_string()))?;
         atomic_file::write(&self.data_dir.join(FOLDERS_FILE), &bytes)?;
-        Ok(true)
+        Ok(())
     }
 
     /// Scans all folders on a new thread. `on_event` is called from that thread.
@@ -478,6 +500,24 @@ pub(crate) mod tests {
                 ..Default::default()
             })
         }
+    }
+
+    #[test]
+    fn folders_are_added_and_removed_and_saved() {
+        let root = temp_dir("folders");
+        let dirs = AppDirs {
+            data: root.join("data"),
+            cache: root.join("cache"),
+        };
+        fs::create_dir_all(&dirs.data).unwrap();
+        let mut lib = Library::open(&dirs);
+        assert!(lib.add_folder(PathBuf::from("/m/a")).unwrap());
+        assert!(lib.add_folder(PathBuf::from("/m/b")).unwrap());
+        assert!(!lib.add_folder(PathBuf::from("/m/a")).unwrap());
+        assert!(lib.remove_folder(Path::new("/m/a")).unwrap());
+        assert!(!lib.remove_folder(Path::new("/m/a")).unwrap());
+        assert_eq!(Library::open(&dirs).folders(), [PathBuf::from("/m/b")]);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

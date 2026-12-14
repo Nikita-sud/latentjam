@@ -15,6 +15,6 @@ pub mod traits;
 pub use error::{Error, Result};
 pub use model::{track_key, TagInfo, Track, TrackId};
 pub use traits::{
-    AppDirs, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaControls, NowPlaying,
+    AppDirs, Artwork, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaControls, NowPlaying,
     OutputEvent, PcmFormat, RenderCallback, TagReader,
 };

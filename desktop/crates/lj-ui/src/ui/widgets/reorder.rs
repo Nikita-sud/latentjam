@@ -5,7 +5,7 @@
 //! out rows of one height for the whole queue, building only the rows in view. A press that
 //! moves more than 4 px lifts the row: the row follows the pointer, the others slide to open a
 //! gap where it would land, and the list scrolls by itself while the pointer is near its top or
-//! bottom edge. Releasing drops the row there; Esc puts it back.
+//! bottom edge. Releasing drops the row there; Esc, or letting go beside the list, puts it back.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
@@ -304,13 +304,18 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Reorder<'_
                 Drag::Dragging { .. },
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
             ) => {
-                if let Some((from, top)) = self.ghost_top(&state.drag) {
+                // Let go beside the list (left or right of it): nothing moves. Above or below it
+                // is the self-scroll band's way out, so the row still lands at that end.
+                let beside = pos.is_some_and(|p| p.x < bounds.x || p.x > bounds.x + bounds.width);
+                if let Some((from, top)) = self.ghost_top(&state.drag).filter(|_| !beside) {
                     let to = target(top, self.row, self.count);
                     if to != from {
                         shell.publish((self.on_drop)(from, to));
                     } else {
                         shell.publish(self.on_cancel.clone());
                     }
+                } else {
+                    shell.publish(self.on_cancel.clone());
                 }
                 state.drag = Drag::Idle;
                 shell.capture_event();

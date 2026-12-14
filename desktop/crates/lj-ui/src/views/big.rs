@@ -75,17 +75,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         s::LYRICS,
         p,
     ));
-    head = head.push(icon_button(
-        Icon::Favorite,
-        44.0,
-        22.0,
-        p.on,
-        None,
-        false,
-        None::<Message>,
-        s::FAVORITE_SOON,
-        p,
-    ));
+    head = head.push(app.heart(44.0, 22.0, p.on));
     head = head.push(more);
     let head = container(head)
         .padding(Padding::from([0.0, 8.0]))

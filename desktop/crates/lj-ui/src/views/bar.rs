@@ -452,17 +452,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             s::LYRICS,
             p
         ),
-        icon_button(
-            Icon::Favorite,
-            36.0,
-            20.0,
-            ink.on,
-            None,
-            false,
-            None::<Message>,
-            s::FAVORITE_SOON,
-            p
-        ),
+        app.heart(36.0, 20.0, ink.on),
         queue_b,
         more,
     ]

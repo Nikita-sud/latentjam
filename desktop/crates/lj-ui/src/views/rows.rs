@@ -18,6 +18,38 @@ use crate::ui::vlist::Offsets;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::row::{anchor, row as row_area};
 
+/// Where `q` is in `title`, ignoring case (byte range of `title`); only when lowering case keeps
+/// each character one character, so the range maps back exactly.
+pub fn match_range(title: &str, q: &str) -> Option<(usize, usize)> {
+    if q.is_empty() {
+        return None;
+    }
+    let low = |c: char| {
+        let mut l = c.to_lowercase();
+        match (l.next(), l.next()) {
+            (Some(x), None) => x,
+            _ => c,
+        }
+    };
+    let t: Vec<(usize, char)> = title.char_indices().map(|(i, c)| (i, low(c))).collect();
+    let qv: Vec<char> = q.chars().map(low).collect();
+    if qv.len() > t.len() {
+        return None;
+    }
+    for start in 0..=t.len() - qv.len() {
+        if t[start..start + qv.len()]
+            .iter()
+            .map(|x| x.1)
+            .eq(qv.iter().copied())
+        {
+            let a = t[start].0;
+            let b = t.get(start + qv.len()).map_or(title.len(), |x| x.0);
+            return Some((a, b));
+        }
+    }
+    None
+}
+
 /// Where a track row lives: its clicks mean different things.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
@@ -58,7 +90,39 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
         if s.played { 0.6 } else { 1.0 },
     );
     let title_color = if s.playing { paints.ink } else { p.on };
-    let mut text_col = column![clip(s.title, BODY).color(title_color)];
+    // Search results: the matched part of the title in bold.
+    let found = (s.kind == RowKind::Page && app.page == crate::app::Page::Search)
+        .then(|| match_range(&s.title, app.search.trim()))
+        .flatten();
+    let title: El<'a> = match found {
+        Some((a, b)) => {
+            let t = s.title;
+            let span = |x: String, bold: bool| -> iced::advanced::text::Span<'a, ()> {
+                iced::widget::span(x)
+                    .font(if bold {
+                        crate::theme::SEMIBOLD
+                    } else {
+                        crate::theme::REGULAR
+                    })
+                    .color(title_color)
+            };
+            container(
+                iced::widget::rich_text![
+                    span(t[..a].to_string(), false),
+                    span(t[a..b].to_string(), true),
+                    span(t[b..].to_string(), false)
+                ]
+                .size(BODY.size)
+                .line_height(iced::widget::text::LineHeight::Absolute(BODY.line.into()))
+                .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .clip(true)
+            .width(Length::Fill)
+            .into()
+        }
+        None => clip(s.title, BODY).color(title_color).into(),
+    };
+    let mut text_col = column![title];
     if s.artist_line {
         text_col = text_col.push(clip(s.artist, SECONDARY).color(p.dim));
     }
@@ -288,5 +352,19 @@ pub fn item<'a>(app: &'a App, i: usize, row: impl Fn(usize, usize) -> El<'a>) ->
     match &app.list.sections.items[i] {
         Item::Header(l) => letter_header(app.look.p, l),
         Item::Row(n, v) => row(*n, *v),
+        Item::Folder(f) => super::folders::folder_row(app, *f),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_range;
+
+    #[test]
+    fn search_match_is_found_without_case() {
+        assert_eq!(match_range("Blinding Lights", "light"), Some((9, 14)));
+        assert_eq!(match_range("Кино — Группа крови", "ГРУППА"), Some((13, 25)));
+        assert_eq!(match_range("abc", "x"), None);
+        assert_eq!(match_range("abc", ""), None);
     }
 }

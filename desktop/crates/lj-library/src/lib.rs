@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod folder_sorting;
 pub mod folder_tree;
 mod group;
+pub mod hidden_tracks;
 pub mod import_scan_cache;
 pub mod kt;
 mod kt_chars_table;

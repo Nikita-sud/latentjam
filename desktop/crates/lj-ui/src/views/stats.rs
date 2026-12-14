@@ -1,0 +1,545 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Statistics: "You lately" and "Your numbers" on the left, when, what and how on the right; one
+//! column in a narrow window.
+
+use iced::widget::{column, container, row, scrollable, Space};
+use iced::{Alignment, Length, Padding};
+
+use super::pages::{main_area, Head};
+use super::El;
+use crate::app::extra::X;
+use crate::app::stats::{day_parts, Period, StatsData};
+use crate::app::{App, Message};
+use crate::strings as s;
+use crate::theme::styles;
+use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
+use crate::ui::components::{chip, kind_button, label, para};
+use crate::ui::icons::{icon, Icon};
+use crate::ui::layout::{Frame, Mode};
+use crate::ui::widgets::clip::clip;
+
+fn h2<'a>(app: &'a App, t: &str) -> El<'a> {
+    container(label(
+        t.to_string(),
+        Type::new(18.0, 24.0, SEMIBOLD),
+        app.look.p.on,
+    ))
+    .padding(Padding {
+        top: 8.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 4.0,
+    })
+    .into()
+}
+
+fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
+    let p = app.look.p;
+    let mut col = column![].spacing(12);
+    if !title.is_empty() {
+        col = col.push(label(
+            title.to_string(),
+            Type::new(16.0, 22.0, MEDIUM),
+            p.on,
+        ));
+    }
+    container(col.push(inner))
+        .padding(18)
+        .width(Length::Fill)
+        .style(styles::rounded(p.cont, app.look.r(16.0)))
+        .into()
+}
+
+fn note<'a>(app: &'a App, t: &str) -> El<'a> {
+    para(t.to_string(), SECONDARY, app.look.p.dim).into()
+}
+
+/// A bar 6 high, `share` 0..1 filled.
+fn meter_bar<'a>(app: &'a App, share: f32, color: iced::Color) -> El<'a> {
+    let p = app.look.p;
+    let share = share.clamp(0.0, 1.0);
+    let fill = (share * 1000.0).round() as u16;
+    let rest = 1000 - fill;
+    let mut r = row![].height(Length::Fixed(6.0));
+    if fill > 0 {
+        r = r.push(
+            container(Space::new())
+                .width(Length::FillPortion(fill))
+                .height(Length::Fill)
+                .style(styles::rounded(color, 3.0)),
+        );
+    }
+    if rest > 0 {
+        r = r.push(Space::new().width(Length::FillPortion(rest)));
+    }
+    container(r)
+        .width(Length::Fill)
+        .style(styles::rounded(alpha(p.on, 0.08), 3.0))
+        .into()
+}
+
+fn meter<'a>(app: &'a App, words: &str, share: f32, color: iced::Color) -> El<'a> {
+    let p = app.look.p;
+    column![
+        row![
+            label(words.to_string(), BODY, p.on),
+            Space::new().width(Length::Fill),
+            label(
+                format!("{}%", (share * 100.0).round() as i32),
+                SECONDARY,
+                p.dim
+            )
+        ],
+        meter_bar(app, share, color)
+    ]
+    .spacing(6)
+    .into()
+}
+
+/// Vertical bars, `values` as heights; the highest drawn at full ink.
+fn bars<'a>(app: &'a App, values: &[i64], height: f32) -> El<'a> {
+    let ink = app.paints().ink;
+    let max = values.iter().copied().max().unwrap_or(0).max(1);
+    let mut r = row![]
+        .spacing(2)
+        .align_y(Alignment::End)
+        .height(Length::Fixed(height));
+    for &v in values {
+        let h = if v > 0 {
+            (v as f32 / max as f32 * height).max(2.0)
+        } else {
+            1.0
+        };
+        let a = if v == max { 1.0 } else { 0.55 };
+        r = r.push(
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fixed(h))
+                .style(styles::rounded(
+                    alpha(ink, if v > 0 { a } else { 0.15 }),
+                    2.0,
+                )),
+        );
+    }
+    r.width(Length::Fill).into()
+}
+
+fn chips<'a>(app: &'a App) -> El<'a> {
+    let look = app.look;
+    let cur = app.x.period;
+    row![
+        chip(
+            look,
+            s::STATS_WEEK,
+            cur == Period::Week,
+            Message::X(X::Period(Period::Week))
+        ),
+        chip(
+            look,
+            s::STATS_MONTH,
+            cur == Period::Month,
+            Message::X(X::Period(Period::Month))
+        ),
+        chip(
+            look,
+            s::STATS_ALL,
+            cur == Period::All,
+            Message::X(X::Period(Period::All))
+        ),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+    let p = app.look.p;
+    let mut col = column![].spacing(10);
+    let max = d
+        .habits
+        .on_repeat
+        .iter()
+        .map(|r| match r {
+            lj_history::insights::RepeatRow::Track { weight, .. }
+            | lj_history::insights::RepeatRow::Playlist { weight, .. } => *weight,
+        })
+        .fold(0.0f32, f32::max)
+        .max(f32::EPSILON);
+    let mut shown = 0;
+    for r in d.habits.on_repeat.iter().take(5) {
+        let lj_history::insights::RepeatRow::Track {
+            track_id,
+            days,
+            plays,
+            weight,
+        } = r
+        else {
+            continue;
+        };
+        let (title, artist) = d.names.get(track_id.as_str()).cloned().unwrap_or_default();
+        let song = app.lib.by_id.get(track_id.as_str()).copied();
+        let picture = song.and_then(|i| app.thumb(i, crate::app::ROW_COVER));
+        shown += 1;
+        col = col.push(
+            row![
+                crate::ui::components::cover(p, picture, 40.0, app.look.r(10.0), 1.0),
+                column![
+                    clip(title, BODY).color(p.on),
+                    clip(
+                        format!("{artist} \u{b7} {}", s::on_days(*days, *plays)),
+                        SECONDARY
+                    )
+                    .color(p.dim),
+                    meter_bar(app, *weight / max, app.paints().ink),
+                ]
+                .spacing(2)
+                .width(Length::Fill)
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+    }
+    if shown == 0 {
+        col = col.push(note(app, s::STATS_NO_REPEAT));
+    }
+    col = col.push(label(
+        format!(
+            "{} \u{b7} {} {}   {} \u{b7} {} {}",
+            s::STATS_STREAK,
+            d.habits.current_streak_days,
+            "d",
+            s::STATS_RECORD,
+            d.habits.longest_streak_days,
+            "d"
+        ),
+        SECONDARY,
+        p.dim,
+    ));
+    card(app, s::STATS_ON_REPEAT, col.into())
+}
+
+fn hero<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+    let p = app.look.p;
+    let o = &d.overview;
+    let period_words = match d.period {
+        Period::Week => s::STATS_WEEK,
+        Period::Month => s::STATS_MONTH,
+        Period::All => s::STATS_ALL,
+    };
+    let compare = match (d.period.days(), o.previous_period) {
+        (Some(days), Some(prev)) if prev.played_ms > 0 => {
+            s::comparison(o.played_ms - prev.played_ms, days)
+        }
+        (Some(days), _) => s::comparison_first(days),
+        (None, _) => String::new(),
+    };
+    let tile = |v: String, l: &str| -> El<'a> {
+        container(
+            column![
+                label(v, Type::new(22.0, 28.0, SEMIBOLD), p.on),
+                label(l.to_string(), SECONDARY, p.dim)
+            ]
+            .spacing(2),
+        )
+        .padding(14)
+        .width(Length::Fill)
+        .style(styles::rounded(p.cont, app.look.r(16.0)))
+        .into()
+    };
+    let mut col = column![
+        label(s::listened_caption(period_words), CAPTION, p.dim),
+        label(
+            s::duration_words(o.played_ms),
+            Type::new(34.0, 42.0, SEMIBOLD),
+            p.on
+        ),
+    ]
+    .spacing(4);
+    if !compare.is_empty() {
+        col = col.push(label(compare, SECONDARY, p.dim));
+    }
+    col = col.push(Space::new().height(8));
+    col = col.push(
+        row![
+            tile(o.plays.to_string(), s::STATS_PLAYS),
+            tile(o.distinct_tracks.to_string(), s::STATS_TRACKS),
+            tile(o.distinct_artists.to_string(), s::STATS_ARTISTS),
+        ]
+        .spacing(10),
+    );
+    container(col).padding(Padding::from([4.0, 4.0])).into()
+}
+
+fn rhythm<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+    let p = app.look.p;
+    let days: Vec<i64> = d
+        .overview
+        .daily_listening
+        .iter()
+        .map(|x| x.played_ms)
+        .collect();
+    let n = days.len() as i64;
+    let first = s::days_ago((n - 1).max(0));
+    card(
+        app,
+        s::STATS_RHYTHM,
+        column![
+            bars(app, &days, 90.0),
+            row![
+                label(first, CAPTION, p.dim),
+                Space::new().width(Length::Fill),
+                label(s::STATS_TODAY, CAPTION, p.dim)
+            ]
+        ]
+        .spacing(8)
+        .into(),
+    )
+}
+
+fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+    let p = app.look.p;
+    let hours = &d.period_insights.listened_ms_by_hour;
+    let parts = day_parts(hours);
+    let names = [
+        s::STATS_NIGHT,
+        s::STATS_MORNING,
+        s::STATS_AFTERNOON,
+        s::STATS_EVENING,
+    ];
+    let top = parts.iter().copied().max().unwrap_or(0);
+    let mut prow = row![].spacing(8);
+    for (n, v) in names.iter().zip(parts) {
+        prow = prow.push(
+            column![
+                label(n.to_string(), CAPTION, p.dim),
+                label(
+                    format!("{v}%"),
+                    BODY.weight(SEMIBOLD),
+                    if v == top && v > 0 { p.on } else { p.dim }
+                )
+            ]
+            .width(Length::Fill),
+        );
+    }
+    let mut col = column![bars(app, hours, 70.0), prow].spacing(12);
+    if let Some(sess) = &d.period_insights.sessions {
+        col = col.push(
+            row![
+                column![
+                    label(
+                        s::duration_words(sess.median_listened_ms),
+                        BODY.weight(SEMIBOLD),
+                        p.on
+                    ),
+                    label(
+                        format!(
+                            "{} \u{b7} {}",
+                            s::STATS_TYPICAL,
+                            s::tracks(sess.median_plays.max(0) as usize)
+                        ),
+                        SECONDARY,
+                        p.dim
+                    )
+                ]
+                .width(Length::Fill),
+                column![
+                    label(
+                        s::duration_words(sess.longest_listened_ms),
+                        BODY.weight(SEMIBOLD),
+                        p.on
+                    ),
+                    label(s::STATS_LONGEST, SECONDARY, p.dim)
+                ]
+                .width(Length::Fill),
+            ]
+            .spacing(12),
+        );
+    }
+    card(app, s::STATS_WHEN, col.into())
+}
+
+fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let tab = app.x.top_tab;
+    let tabs = row![
+        chip(look, s::STATS_ARTISTS, tab == 0, Message::X(X::TopTab(0))),
+        chip(look, s::STATS_ALBUMS, tab == 1, Message::X(X::TopTab(1))),
+        chip(look, s::STATS_GENRES, tab == 2, Message::X(X::TopTab(2))),
+        chip(look, s::STATS_TRACKS, tab == 3, Message::X(X::TopTab(3))),
+    ]
+    .spacing(8)
+    .wrap();
+    let pi = &d.period_insights;
+    let names: Vec<(String, i32)> = match tab {
+        1 => pi
+            .top_albums
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.name, r.plays))
+            .collect(),
+        2 => pi
+            .top_genres
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.name, r.plays))
+            .collect(),
+        3 => d
+            .overview
+            .top_tracks
+            .iter()
+            .map(|t| {
+                (
+                    d.names
+                        .get(t.track_id.as_str())
+                        .map(|n| n.0.clone())
+                        .unwrap_or_default(),
+                    t.plays,
+                )
+            })
+            .collect(),
+        _ => pi
+            .top_artists
+            .iter()
+            .map(|r| (r.name.clone(), r.plays))
+            .collect(),
+    };
+    let limit = if app.x.top_more { 10 } else { 5 };
+    let mut col = column![tabs].spacing(10);
+    for (i, (n, c)) in names.iter().take(limit).enumerate() {
+        col = col.push(
+            row![
+                container(label((i + 1).to_string(), SECONDARY, p.dim)).width(Length::Fixed(22.0)),
+                clip(n.clone(), BODY).color(p.on),
+                label(c.to_string(), SECONDARY, p.dim)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    if names.len() > 5 {
+        col = col.push(kind_button(
+            look,
+            crate::theme::styles::Kind::Text,
+            if app.x.top_more {
+                s::STATS_SHOW_5
+            } else {
+                s::STATS_SHOW_10
+            },
+            None,
+            32.0,
+            Some(Message::X(X::TopMore)),
+        ));
+    }
+    card(app, s::STATS_TOP, col.into())
+}
+
+fn how<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
+    let p = app.look.p;
+    let o = &d.overview;
+    let finished = o.completion_rate;
+    let skipped = o.skip_rate;
+    let partly = (1.0 - finished - skipped).max(0.0);
+    let ink = app.paints().ink;
+    let plays = o.plays.max(1) as f32;
+    let smart = o.smart_plays as f32 / plays;
+    column![
+        meter(app, s::STATS_FINISHED, finished, ink),
+        meter(app, s::STATS_PARTLY, partly, ink),
+        meter(app, s::STATS_SKIPPED, skipped, ink),
+        note(app, s::STATS_FINISH_NOTE),
+        container(Space::new())
+            .height(Length::Fixed(1.0))
+            .width(Length::Fill)
+            .style(styles::line(p.line)),
+        meter(app, s::STATS_SMART_MODE, smart, p.smart),
+    ]
+    .spacing(12)
+    .into()
+}
+
+pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let p = app.look.p;
+    let head = super::pages::header(app, Head::new(s::TAB_STATISTICS));
+    let footer = |d: Option<&StatsData>| -> El<'a> {
+        let utc = d.is_some_and(|d| d.utc);
+        note(
+            app,
+            if utc {
+                s::STATS_NOTE_UTC
+            } else {
+                s::STATS_NOTE
+            },
+        )
+    };
+    let mut top_notes = column![].spacing(8);
+    if !app.settings.save_history {
+        top_notes = top_notes.push(card(app, "", note(app, s::STATS_PAUSED)));
+    }
+    let body: El<'a> = match &app.x.stats {
+        None => container(label(s::STATS_LOADING, BODY, p.dim))
+            .padding(24)
+            .into(),
+        Some(Err(_)) => container(label(s::STATS_LOAD_FAILED, BODY, p.dim))
+            .padding(24)
+            .into(),
+        Some(Ok(d)) if d.is_empty() => column![
+            top_notes,
+            chips(app),
+            container(card(
+                app,
+                "",
+                row![
+                    icon(Icon::BarChart, 32.0, p.dim, false),
+                    para(s::STATS_EMPTY, BODY, p.dim)
+                ]
+                .spacing(14)
+                .align_y(Alignment::Center)
+                .into()
+            ))
+            .max_width(520),
+            footer(Some(d)),
+        ]
+        .spacing(12)
+        .into(),
+        Some(Ok(d)) => {
+            let left = column![
+                h2(app, s::STATS_LATELY),
+                on_repeat(app, d),
+                h2(app, s::STATS_NUMBERS),
+                chips(app),
+                hero(app, d),
+                rhythm(app, d),
+            ]
+            .spacing(12);
+            let right = column![
+                when(app, d),
+                top(app, d),
+                card(app, s::STATS_HOW, how(app, d))
+            ]
+            .spacing(12);
+            let cols: El<'a> = if f.mode == Mode::Narrow || f.list_width(false) < 760.0 {
+                column![left, right].spacing(12).into()
+            } else {
+                row![left.width(Length::Fill), right.width(Length::Fill)]
+                    .spacing(16)
+                    .into()
+            };
+            column![top_notes, cols, footer(Some(d))].spacing(12).into()
+        }
+    };
+    let body = scrollable(container(body).padding(Padding {
+        top: 0.0,
+        right: 16.0,
+        bottom: 24.0,
+        left: 16.0,
+    }))
+    .id(crate::app::MAIN_LIST)
+    .on_scroll(Message::Scrolled)
+    .style(styles::scrollbar(p))
+    .height(Length::Fill);
+    main_area(app, head, body.into(), false)
+}

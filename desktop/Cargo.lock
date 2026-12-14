@@ -1626,7 +1626,9 @@ dependencies = [
  "lj-core",
  "lj-dsp",
  "lj-history",
+ "lj-library",
  "lj-playback",
+ "lj-tags",
  "serde",
  "serde_json",
 ]
@@ -1641,9 +1643,13 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "image",
+ "lj-audio",
  "lj-core",
+ "lj-dsp",
+ "lj-history",
  "lj-library",
  "lj-platform",
+ "lj-playback",
  "lj-player",
  "lj-tags",
  "serde",

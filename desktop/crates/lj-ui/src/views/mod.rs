@@ -6,10 +6,15 @@
 
 mod bar;
 mod big;
+mod dialogs;
+mod folders;
 mod pages;
 mod panel;
+mod playlists;
 mod rows;
+mod settings;
 mod sidebar;
+mod stats;
 
 use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
 use iced::{Element, Length};
@@ -20,6 +25,7 @@ use crate::ui::components::menu_box;
 use crate::ui::layout::Mode;
 use crate::ui::widgets::row::tracker;
 
+pub(crate) use folders::folder_top;
 pub(crate) use pages::album_grid;
 
 pub type El<'a> = Element<'a, Message>;
@@ -65,6 +71,12 @@ impl App {
                 ..Default::default()
             });
         let mut layers: Vec<El<'_>> = vec![base.into()];
+        if let Some(snack) = dialogs::snackbar(self, &f) {
+            layers.push(snack);
+        }
+        if let Some(d) = dialogs::view(self, &f) {
+            layers.push(d);
+        }
         if let Some(m) = &self.menu {
             // A click outside the menu closes it.
             layers.push(

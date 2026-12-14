@@ -9,7 +9,8 @@ use std::sync::Arc;
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
 use lj_player::{SleepRequest, SleepTimerState};
 
-use super::{Act, App};
+use super::extra::{PlRef, X};
+use super::{Act, App, Page};
 use crate::strings as s;
 use crate::ui::icons::Icon;
 use crate::ui::menu::{Entry, Item};
@@ -25,7 +26,77 @@ fn arrow(dir: SongSortDirection) -> Icon {
     }
 }
 
+fn x(a: X) -> Option<Act> {
+    Some(Act::X(a))
+}
+
 impl App {
+    /// "Add to playlist ▸": New playlist, then the listener's playlists.
+    pub(super) fn add_to_playlist(&self, songs: Option<Arc<[usize]>>) -> Item<Act> {
+        let Some(songs) = songs.filter(|s| !s.is_empty()) else {
+            return item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None);
+        };
+        let mut sub: Vec<Entry<Act>> = vec![item(
+            s::NEW_PLAYLIST,
+            Icon::PlaylistAdd,
+            x(X::NewPlaylist(songs.clone())),
+        )
+        .into()];
+        if !self.x.stores.playlist_list.is_empty() {
+            sub.push(Entry::Divider);
+        }
+        for pl in &self.x.stores.playlist_list {
+            sub.push(
+                item(
+                    &pl.name,
+                    Icon::QueueMusic,
+                    x(X::AddTo(pl.id.clone(), songs.clone())),
+                )
+                .into(),
+            );
+        }
+        item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None).submenu(sub)
+    }
+
+    /// Favorite / Unfavorite for these songs (the phone's rule: Unfavorite when all are).
+    fn favorite_item(&self, songs: &Arc<[usize]>, short: bool) -> Item<Act> {
+        let ids = self.ids(songs);
+        let all = self.x.stores.all_favorite(&ids);
+        let label = match (all, short) {
+            (true, true) => s::UNFAVORITE,
+            (true, false) => s::REMOVE_FAVORITE,
+            (false, true) => s::FAVORITE,
+            (false, false) => s::ADD_FAVORITE,
+        };
+        item(label, Icon::Favorite, x(X::Favorite(songs.clone()))).hint("F")
+    }
+
+    /// "Remove from this playlist" when a playlist of the listener's is open.
+    fn remove_from_playlist(&self, songs: &Arc<[usize]>) -> Option<Entry<Act>> {
+        match &self.page {
+            Page::Playlist(PlRef::User(_)) => Some(
+                item(
+                    s::REMOVE_FROM_PLAYLIST,
+                    Icon::Close,
+                    x(X::RemoveFromPlaylist(songs.clone())),
+                )
+                .hint("Del")
+                .into(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Del removes from the playlist on one's own playlist, else from LatentJam: the hint goes
+    /// where the key acts.
+    fn hide_hint(&self) -> &'static str {
+        if matches!(self.page, Page::Playlist(PlRef::User(_))) {
+            ""
+        } else {
+            "Del"
+        }
+    }
+
     /// The menu for one track (`pos` in `list`) or for a selection of several.
     pub(super) fn track_menu(
         &self,
@@ -48,24 +119,29 @@ impl App {
                 item(
                     s::ADD_TO_QUEUE,
                     Icon::QueueMusic,
-                    Some(Act::AddToQueue(songs)),
+                    Some(Act::AddToQueue(songs.clone())),
                 )
                 .into(),
                 Entry::Divider,
-                item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None)
-                    .submenu(Vec::new())
+                self.add_to_playlist(Some(songs.clone())).into(),
+                self.favorite_item(&songs, true).into(),
+                item(s::EDIT_TAGS, Icon::Edit, x(X::EditTags(songs.clone())))
+                    .hint("Ctrl E")
                     .into(),
-                item(s::FAVORITE, Icon::Favorite, None).into(),
-                item(s::EDIT_TAGS, Icon::Edit, None).hint("Ctrl E").into(),
                 Entry::Divider,
-                item(s::REMOVE_FROM_APP, Icon::VisibilityOff, None)
-                    .hint("Del")
+            ]
+            .into_iter()
+            .chain(self.remove_from_playlist(&songs))
+            .chain([
+                item(s::REMOVE_FROM_APP, Icon::VisibilityOff, x(X::Hide(songs)))
+                    .hint(self.hide_hint())
                     .into(),
                 item(s::DELETE_FROM_DEVICE, Icon::Delete, None)
                     .hint("Shift Del")
                     .danger()
                     .into(),
-            ];
+            ])
+            .collect();
         }
         let Some(&song) = list.get(pos) else {
             return Vec::new();
@@ -86,31 +162,38 @@ impl App {
             item(
                 s::ADD_TO_QUEUE,
                 Icon::QueueMusic,
-                Some(Act::AddToQueue(one)),
+                Some(Act::AddToQueue(one.clone())),
             )
             .into(),
             Entry::Divider,
-            item(s::ADD_FAVORITE, Icon::Favorite, None).hint("F").into(),
-            item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None)
-                .submenu(Vec::new())
-                .into(),
+            self.favorite_item(&one, false).into(),
+            self.add_to_playlist(Some(one.clone())).into(),
+        ]
+        .into_iter()
+        .chain(self.remove_from_playlist(&one))
+        .chain([
             item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
             item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
             item(s::SHOW_ON_MAP, Icon::Map, None).into(),
-            item(s::INFORMATION, Icon::Info, None).hint("Ctrl I").into(),
-            item(s::EDIT_TAGS, Icon::Edit, None).hint("Ctrl E").into(),
+            item(s::INFORMATION, Icon::Info, x(X::Info(song)))
+                .hint("Ctrl I")
+                .into(),
+            item(s::EDIT_TAGS, Icon::Edit, x(X::EditTags(one.clone())))
+                .hint("Ctrl E")
+                .into(),
             Entry::Divider,
             item(s::NO_REC_TRACK, Icon::Block, None).into(),
             item(s::NO_REC_ARTIST, Icon::PersonOff, None).into(),
             Entry::Divider,
-            item(s::REMOVE_FROM_APP, Icon::VisibilityOff, None)
-                .hint("Del")
+            item(s::REMOVE_FROM_APP, Icon::VisibilityOff, x(X::Hide(one)))
+                .hint(self.hide_hint())
                 .into(),
             item(s::DELETE_FROM_DEVICE, Icon::Delete, None)
                 .hint("Shift Del")
                 .danger()
                 .into(),
-        ]
+        ])
+        .collect()
     }
 
     pub(super) fn queue_menu(&self, i: usize) -> Vec<Entry<Act>> {
@@ -160,12 +243,12 @@ impl App {
             .hint("Alt \u{2193}")
             .into(),
             Entry::Divider,
-            item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None)
-                .submenu(Vec::new())
-                .into(),
+            self.add_to_playlist(song.map(|s| Arc::from([s]))).into(),
             item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
             item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
-            item(s::INFORMATION, Icon::Info, None).hint("Ctrl I").into(),
+            item(s::INFORMATION, Icon::Info, song.and_then(|s| x(X::Info(s))))
+                .hint("Ctrl I")
+                .into(),
         ]
     }
 
@@ -218,15 +301,31 @@ impl App {
                 one.clone().map(Act::PlayNext),
             )
             .into(),
-            item(s::ADD_TO_QUEUE, Icon::QueueMusic, one.map(Act::AddToQueue)).into(),
+            item(
+                s::ADD_TO_QUEUE,
+                Icon::QueueMusic,
+                one.clone().map(Act::AddToQueue),
+            )
+            .into(),
             Entry::Divider,
-            item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None)
-                .submenu(Vec::new())
-                .into(),
+            match &one {
+                Some(o) => self.favorite_item(o, false).into(),
+                None => item(s::ADD_FAVORITE, Icon::Favorite, None).into(),
+            },
+            self.add_to_playlist(one.clone()).into(),
             item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
             item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
             item(s::SHOW_ON_MAP, Icon::Map, None).into(),
-            item(s::INFORMATION, Icon::Info, None).hint("Ctrl I").into(),
+            item(s::INFORMATION, Icon::Info, song.and_then(|s| x(X::Info(s))))
+                .hint("Ctrl I")
+                .into(),
+            item(
+                s::EDIT_TAGS,
+                Icon::Edit,
+                one.clone().and_then(|o| x(X::EditTags(o))),
+            )
+            .hint("Ctrl E")
+            .into(),
             item(s::SLEEP_TIMER, Icon::Bedtime, None)
                 .submenu(sleep)
                 .into(),
@@ -234,7 +333,12 @@ impl App {
             item(s::NO_REC_TRACK, Icon::Block, None).into(),
             item(s::NO_REC_ARTIST, Icon::PersonOff, None).into(),
             Entry::Divider,
-            item(s::REMOVE_FROM_APP, Icon::VisibilityOff, None).into(),
+            item(
+                s::REMOVE_FROM_APP,
+                Icon::VisibilityOff,
+                one.and_then(|o| x(X::Hide(o))),
+            )
+            .into(),
             item(s::DELETE_FROM_DEVICE, Icon::Delete, None)
                 .danger()
                 .into(),

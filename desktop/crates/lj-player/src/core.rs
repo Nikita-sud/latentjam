@@ -151,6 +151,10 @@ pub struct PlayerCore {
     published_at: i64,
     media: Option<Box<dyn MediaControls>>,
     media_published: Option<(lj_core::NowPlaying, i64)>,
+    /// The track whose cover the media controls were given (its id), and the cover being read
+    /// for the next one, off this thread.
+    media_art_for: Option<String>,
+    media_art: Option<std::sync::mpsc::Receiver<(String, Option<lj_core::Artwork>)>>,
     listeners: Vec<Listener>,
     /// Shut down: commands and ticks do nothing more.
     shut: bool,
@@ -221,6 +225,8 @@ impl PlayerCore {
             published_at: i64::MIN / 2,
             media: None,
             media_published: None,
+            media_art_for: None,
+            media_art: None,
             listeners: Vec::new(),
             shut: false,
         };
@@ -501,6 +507,18 @@ impl PlayerCore {
                 };
                 if let Some(s) = self.session.as_mut() {
                     s.set_volume(self.volume);
+                }
+            }
+            Command::SetHistoryEnabled(on) => {
+                if let Some(h) = self.history.as_mut() {
+                    h.set_enabled(on);
+                }
+            }
+            Command::ClearHistory => {
+                if let Some(h) = self.history.as_mut() {
+                    if let Err(e) = h.forget() {
+                        eprintln!("[history] the history could not be cleared: {e}");
+                    }
                 }
             }
             Command::SetCrossfadeSeconds(seconds) => {
@@ -830,9 +848,10 @@ impl PlayerCore {
     /// Files opened from outside play as the queue (AppPlayback.kt:94-112 plays an opened file
     /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track.
     fn open_files(&mut self, paths: &[PathBuf]) {
+        let paths = expand_opened(paths);
         let mut tracks = Vec::new();
         let mut failed = Vec::new();
-        for path in paths {
+        for path in &paths {
             let id = track_key(path);
             if let Some(track) = self.library_track(&id) {
                 tracks.push(track);
@@ -869,6 +888,51 @@ impl PlayerCore {
         let mut descriptor = TrackDescriptor::from(&track);
         descriptor.id = temporary_track_id(&hash);
         Ok(descriptor)
+    }
+
+    /// Gives the media controls the playing track's cover once per track. The file is read on a
+    /// thread of its own (a cover can be megabytes); the answer is taken on a later tick, and an
+    /// answer for a track that is no longer playing is dropped.
+    fn publish_artwork(&mut self) {
+        let id = self.state.track.as_ref().map(|t| t.id.0.clone());
+        if let Some(rx) = &self.media_art {
+            match rx.try_recv() {
+                Ok((for_id, art)) => {
+                    self.media_art = None;
+                    if Some(&for_id) == id.as_ref() {
+                        if let Some(m) = self.media.as_mut() {
+                            m.set_artwork(art);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.media_art = None,
+            }
+        }
+        if id == self.media_art_for {
+            return;
+        }
+        self.media_art_for = id.clone();
+        let path = self
+            .state
+            .track
+            .as_ref()
+            .and_then(|t| t.audio_uri.clone())
+            .map(PathBuf::from);
+        let (Some(id), Some(path)) = (id, path) else {
+            self.media_art = None;
+            if let Some(m) = self.media.as_mut() {
+                m.set_artwork(None);
+            }
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.media_art = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("lj-media-art".into())
+            .spawn(move || {
+                let _ = tx.send((id, read_artwork(&path)));
+            });
     }
 
     fn sleep_timer(&mut self, request: SleepRequest) {
@@ -1005,6 +1069,10 @@ impl PlayerCore {
             h.tick(now);
         }
         self.publish(now, false);
+        // A cover read for the media controls may be ready while nothing else changed (paused).
+        if self.media_art.is_some() {
+            self.publish_artwork();
+        }
     }
 
     // ----- publishing -----
@@ -1084,6 +1152,10 @@ impl PlayerCore {
     }
 
     fn publish_media(&mut self, changed: bool) {
+        if self.media.is_none() {
+            return;
+        }
+        self.publish_artwork();
         let Some(media) = self.media.as_mut() else {
             return;
         };
@@ -1213,4 +1285,60 @@ impl Drop for PlayerCore {
     fn drop(&mut self) {
         self.output.stop();
     }
+}
+/// What "open" plays: files as given; a folder gives the audio files directly in it (not its
+/// sub-folders), by file name in natural order ("2 Intro" before "10 Outro"). The phone opens
+/// single files only, so the folder rule is the desktop's own; it plays them as a temporary
+/// queue like any opened file (library files keep their library identity).
+pub fn expand_opened(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in paths {
+        if !path.is_dir() {
+            out.push(path.clone());
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            continue;
+        };
+        let mut inside: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && is_audio_file(p))
+            .collect();
+        inside.sort_by(|a, b| {
+            let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            lj_library::natural_order::compare_natural(
+                &name(a).unwrap_or_default(),
+                &name(b).unwrap_or_default(),
+            )
+        });
+        out.extend(inside);
+    }
+    out
+}
+
+/// The cover embedded in a file, as stored: JPEG or PNG only (what the system panels take).
+pub fn read_artwork(path: &Path) -> Option<lj_core::Artwork> {
+    let source = lj_tags::FileSource::open(path).ok()?;
+    let picture = lj_tags::read_cover(&source, lj_tags::MAX_COVER_BYTES).ok()??;
+    let bytes = picture.bytes;
+    let mime = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else {
+        return None;
+    };
+    Some(lj_core::Artwork {
+        bytes: std::sync::Arc::from(bytes),
+        mime: mime.to_string(),
+    })
+}
+
+fn is_audio_file(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        lj_core::library::AUDIO_EXTENSIONS
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(e))
+    })
 }
