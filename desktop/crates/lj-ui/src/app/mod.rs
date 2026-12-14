@@ -6,6 +6,7 @@
 
 pub mod data;
 pub mod extra;
+pub mod gate;
 pub mod keys;
 pub mod library;
 mod menus;
@@ -231,6 +232,8 @@ pub enum Message {
     /// The window was asked to close (macOS only: elsewhere closing ends the program).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     CloseRequested,
+    /// The window got the keyboard, or lost it.
+    Focus(bool),
     /// Round two: favorites, playlists, folders, statistics, settings, dialogs.
     X(extra::X),
     /// A press the anchor widget took before the button under it.
@@ -290,6 +293,10 @@ pub struct App {
     pub seeking: Option<f32>,
     pub playing_from: String,
     pub panel: Option<Panel>,
+    /// Which of the player's reports are drawn.
+    pub gate: gate::Gate,
+    /// The window has the keyboard.
+    pub focused: bool,
     pub big: bool,
     pub menu: Option<OpenMenu>,
     pub queue_scroll: f32,
@@ -321,8 +328,16 @@ impl App {
         let x = extra::State::open(&deps.dirs.data);
         let settings = Settings::load(&deps.dirs.data);
         let (player_tx, player_rx) = mpsc::unbounded();
-        deps.player.subscribe(Box::new(move |s: &PlayerState| {
-            let _ = player_tx.unbounded_send(s.clone());
+        // Not every report of the player is drawn: see `gate`.
+        let gate = gate::Gate::new(x.window_shown.clone());
+        deps.player.subscribe(Box::new({
+            let gate = gate.clone();
+            let player_tx = player_tx.clone();
+            move |s: &PlayerState| {
+                if gate.take(s) {
+                    let _ = player_tx.unbounded_send(s.clone());
+                }
+            }
         }));
         let (covers, done_rx) = Covers::start(&deps.dirs.cache);
         let shape = Shape::from_name(&settings.shape).unwrap_or_default();
@@ -396,6 +411,8 @@ impl App {
             fade: Fade::settled(Accent::target(None, &p)),
             accent_for: None,
             x,
+            gate,
+            focused: true,
         };
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
@@ -446,12 +463,26 @@ impl App {
         let window = Task::batch([
             window,
             window::latest().and_then(window::raw_id::<Message>).then({
-                let shown = app.x.window_shown.clone();
+                let gate = app.gate.clone();
+                let player = app.deps.player.clone();
+                let player_tx = player_tx.clone();
                 move |raw| {
-                    let shown = shown.clone();
-                    lj_platform::on_reopen(move || {
-                        shown.store(true, std::sync::atomic::Ordering::Relaxed);
-                        lj_platform::show_window(raw)
+                    lj_platform::on_reopen(move || lj_platform::show_window(raw));
+                    // Closed, hidden (⌘H), in the Dock, wholly covered, on another Space, or the
+                    // screen asleep: nothing is drawn. Back on screen: one frame with what is
+                    // true now.
+                    let gate = gate.clone();
+                    let player = player.clone();
+                    let player_tx = player_tx.clone();
+                    lj_platform::on_window_visibility(raw, move |seen| {
+                        gate.shown.store(seen, std::sync::atomic::Ordering::Relaxed);
+                        if seen {
+                            let now = player.state();
+                            gate.reset();
+                            if gate.take(&now) {
+                                let _ = player_tx.unbounded_send(now);
+                            }
+                        }
                     });
                     Task::none()
                 }
@@ -514,6 +545,8 @@ impl App {
             iced::event::listen_with(|e, s, _| match e {
                 iced::Event::Window(window::Event::Rescaled(s)) => Some(Message::Scale(s)),
                 iced::Event::Window(window::Event::Moved(p)) => Some(Message::Moved(p)),
+                iced::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
                     ..
