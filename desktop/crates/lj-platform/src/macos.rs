@@ -24,6 +24,12 @@ pub use menu::{install_app_menu, MenuCommand};
 pub use open::on_files_opened;
 pub use window::{hide_window, on_reopen, on_will_terminate, show_window};
 
+/// Runs `work` on the main thread once what the main thread is doing now is over. Called from
+/// inside the drawing of a frame, `work` runs after that frame has been handed to the screen.
+pub fn after_this_event(work: impl FnOnce() + Send + 'static) {
+    dispatch2::DispatchQueue::main().exec_async(work);
+}
+
 pub fn app_dirs() -> AppDirs {
     let lib = super::home_dir("HOME").join("Library");
     AppDirs {
