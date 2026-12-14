@@ -5,6 +5,8 @@
 
 #[path = "xiph_support/mod.rs"]
 mod support;
+#[path = "write_b_support/mod.rs"]
+mod write_support;
 
 use lj_tags::checksums::ogg_crc;
 use lj_tags::ogg_pages;
@@ -13,6 +15,18 @@ use lj_tags::tag_io::Bytes;
 use lj_tags::tag_model::{CoverInfo, TagFormat, TagRefusal};
 use support::ogg::{lacing_of, layout, put_le32, serialize};
 use support::ogg_fixtures::{self as fixtures, SERIAL};
+
+use lj_tags::pictures::ImageProbe;
+use lj_tags::tag_codec::Codec;
+use lj_tags::tag_model::{CoverEdit, TagEdits};
+use lj_tags::write_plan::{self, OutputSegment, StreamError, WritePlan};
+use write_support::{assert_pages_are_sound, assert_write_matches_expectation};
+
+const CODEC: Codec = Codec::Ogg;
+
+fn plan(file: &[u8], edits: &TagEdits) -> WritePlan {
+    codec::plan(&Bytes(file), edits)
+}
 
 /// Page offsets of `file`, in order.
 fn page_offsets(file: &[u8]) -> Vec<usize> {
@@ -66,7 +80,6 @@ fn reads_opus_and_vorbis() {
     assert_eq!(Some("Band".to_string()), vorbis.artist);
 }
 
-// Read part only: the cover replacement that follows in Kotlin is write path.
 #[test]
 fn type_zero_picture_is_the_cover_when_no_front_cover_exists() {
     let (k1, v1) = fixtures::picture(4, &[1]);
@@ -75,6 +88,17 @@ fn type_zero_picture_is_the_cover_when_no_front_cover_exists() {
     assert_eq!(
         Some(CoverInfo::of(&[2], "image/png")),
         codec::read(&Bytes(&file)).cover
+    );
+    assert_write_matches_expectation(
+        CODEC,
+        &file,
+        &TagEdits {
+            cover: CoverEdit::Replace {
+                bytes: support::png(6, 6),
+                mime: ImageProbe::PNG.to_string(),
+            },
+            ..TagEdits::default()
+        },
     );
 }
 
@@ -206,7 +230,6 @@ fn a_header_page_that_continues_nothing_is_refused() {
     );
 }
 
-// Read part only: the "writes nothing" plan that follows in Kotlin is write path.
 #[test]
 fn restating_a_joined_artist_writes_nothing() {
     let file = fixtures::opus(
@@ -222,4 +245,248 @@ fn restating_a_joined_artist_writes_nothing() {
     );
     let snapshot = codec::read(&Bytes(&file));
     assert_eq!(Some("A; B".to_string()), snapshot.artist);
+    assert!(matches!(
+        plan(
+            &file,
+            &TagEdits {
+                artist: Some("A; B".into()),
+                genre: Some("Rock; Pop".into()),
+                ..TagEdits::default()
+            }
+        ),
+        WritePlan::NoChange
+    ));
+}
+
+fn title(t: &str) -> TagEdits {
+    TagEdits {
+        title: Some(t.to_string()),
+        ..TagEdits::default()
+    }
+}
+
+#[test]
+fn opus_edit_within_padding_is_in_place_and_touches_only_the_header() {
+    let file = fixtures::opus(&[("TITLE", "Song")], 500);
+    let edits = title("A longer song title");
+    let WritePlan::InPlacePatch(patch) = plan(&file, &edits) else {
+        panic!("expected an in-place patch");
+    };
+    let first_page_size = ogg_pages::read_at(&Bytes(&file), 0).expect("a page").size();
+    // Five 200-byte audio packets, one per page: 27 header bytes + 1 lacing byte + 200 each.
+    assert!(patch.writes().iter().all(|w| w.offset >= first_page_size
+        && w.offset + w.bytes.len() as i64 <= file.len() as i64 - 5 * 228));
+    let out = assert_write_matches_expectation(CODEC, &file, &edits);
+    assert_pages_are_sound(&out);
+}
+
+#[test]
+fn vorbis_edit_within_padding_keeps_the_setup_packet() {
+    let file = fixtures::vorbis(&[("TITLE", "Song")], 200);
+    let edits = TagEdits {
+        album: Some("Record".into()),
+        ..TagEdits::default()
+    };
+    assert!(matches!(plan(&file, &edits), WritePlan::InPlacePatch(_)));
+    assert_pages_are_sound(&assert_write_matches_expectation(CODEC, &file, &edits));
+}
+
+#[test]
+fn growth_past_padding_rewrites_and_renumbers_every_later_page() {
+    let file = fixtures::opus(&[("TITLE", "Song")], 500);
+    let edits = TagEdits {
+        lyrics: Some("слово ".repeat(15_000).trim().to_string()),
+        ..TagEdits::default()
+    };
+    let WritePlan::StreamingRewrite(segments) = plan(&file, &edits) else {
+        panic!("expected a rewrite");
+    };
+    assert!(segments
+        .iter()
+        .any(|s| matches!(s, OutputSegment::Transformed { .. })));
+    let out = assert_write_matches_expectation(CODEC, &file, &edits);
+    assert_pages_are_sound(&out);
+    assert!(matches!(
+        plan(&out, &title("Again")),
+        WritePlan::InPlacePatch(_)
+    ));
+}
+
+#[test]
+fn header_one_byte_past_its_padding_is_rewritten() {
+    let file = fixtures::opus(&[("TITLE", "Song")], 10);
+    assert!(matches!(
+        plan(&file, &title("Song0123456789")),
+        WritePlan::InPlacePatch(_)
+    ));
+    let too_big = title("Song01234567890");
+    assert!(matches!(
+        plan(&file, &too_big),
+        WritePlan::StreamingRewrite(_)
+    ));
+    assert_pages_are_sound(&assert_write_matches_expectation(CODEC, &file, &too_big));
+}
+
+#[test]
+fn opus_binary_tail_is_preserved_never_used_as_padding() {
+    let file = fixtures::stream(
+        &fixtures::opus_head(),
+        &[fixtures::opus_tags(&[("TITLE", "Abc")], &[1, 7, 7])],
+        5,
+        SERIAL,
+    );
+    assert!(matches!(
+        plan(&file, &title("Xyz")),
+        WritePlan::InPlacePatch(_)
+    ));
+    let grown = title("Abcd");
+    assert!(matches!(
+        plan(&file, &grown),
+        WritePlan::StreamingRewrite(_)
+    ));
+    assert_write_matches_expectation(CODEC, &file, &grown);
+}
+
+#[test]
+fn non_zero_vorbis_tail_is_preserved() {
+    let file = fixtures::stream(
+        &fixtures::vorbis_identification(),
+        &[
+            fixtures::vorbis_comment(&[("TITLE", "Abc")], &[0, 5]),
+            fixtures::vorbis_setup(),
+        ],
+        5,
+        SERIAL,
+    );
+    assert_write_matches_expectation(CODEC, &file, &title("Longer title"));
+}
+
+#[test]
+fn setting_the_same_values_writes_nothing() {
+    let file = fixtures::opus(&[("TITLE", "Song")], 500);
+    assert!(matches!(plan(&file, &title("Song")), WritePlan::NoChange));
+}
+
+#[test]
+fn cover_is_added_and_removed() {
+    let file = fixtures::opus(&[("TITLE", "t")], 3000);
+    let added = assert_write_matches_expectation(
+        CODEC,
+        &file,
+        &TagEdits {
+            cover: CoverEdit::Replace {
+                bytes: support::jpeg(9, 9),
+                mime: ImageProbe::JPEG.to_string(),
+            },
+            ..TagEdits::default()
+        },
+    );
+    assert_write_matches_expectation(
+        CODEC,
+        &added,
+        &TagEdits {
+            cover: CoverEdit::Remove,
+            ..TagEdits::default()
+        },
+    );
+}
+
+#[test]
+fn every_field_at_once_matches_the_expectation() {
+    let file = fixtures::vorbis(
+        &[
+            ("TITLE", "t"),
+            ("ARTIST", "A; B"),
+            ("ARTISTS", "A"),
+            ("ARTISTS", "B"),
+        ],
+        200,
+    );
+    let some = |s: &str| Some(s.to_string());
+    assert_write_matches_expectation(
+        CODEC,
+        &file,
+        &TagEdits {
+            title: some("Заголовок"),
+            artist: some("X; Y"),
+            album: some("Альбом"),
+            album_artist: some("Various"),
+            genre: some("Rock"),
+            year: some("2004"),
+            track_number: some("1"),
+            track_total: some("9"),
+            disc_number: some(""),
+            disc_total: some(""),
+            lyrics: some("строка"),
+            ..TagEdits::default()
+        },
+    );
+}
+
+#[test]
+fn long_non_latin_lyrics_round_trip() {
+    let lyrics = "Ночь, улица, фонарь, аптека. 夜の街を歩く。\n"
+        .repeat(400)
+        .trim()
+        .to_string();
+    assert_pages_are_sound(&assert_write_matches_expectation(
+        CODEC,
+        &fixtures::opus(&[("TITLE", "t")], 500),
+        &TagEdits {
+            lyrics: Some(lyrics),
+            ..TagEdits::default()
+        },
+    ));
+}
+
+#[test]
+fn the_audio_digest_sees_a_broken_checksum_and_a_sequence_gap() {
+    let file = fixtures::opus(&[("TITLE", "t")], 500);
+    let digest = codec::audio_digest(&Bytes(&file));
+    let last_page = *page_offsets(&file).last().expect("pages");
+
+    let mut bad_crc = file.clone();
+    bad_crc[last_page + 22] ^= 1;
+    assert_ne!(digest, codec::audio_digest(&Bytes(&bad_crc)), "checksum");
+
+    let mut gap = file.clone();
+    renumber(&mut gap, last_page, 40);
+    assert_ne!(digest, codec::audio_digest(&Bytes(&gap)), "sequence");
+}
+
+#[test]
+fn bytes_after_the_last_page_are_digested_not_ignored() {
+    let mut trailer = b"TAG".to_vec();
+    trailer.extend_from_slice(&[b'x'; 125]);
+    let mut file = fixtures::opus(&[("TITLE", "t")], 500);
+    file.extend_from_slice(&trailer);
+    let digest = codec::audio_digest(&Bytes(&file)).expect("a digest");
+    let mut changed = file.clone();
+    let last = changed.len() - 1;
+    changed[last] = b'y';
+    assert_ne!(Some(digest), codec::audio_digest(&Bytes(&changed)));
+    assert_write_matches_expectation(CODEC, &file, &title("Named"));
+}
+
+#[test]
+fn a_chained_stream_is_refused_during_a_rewrite_before_anything_is_replaced() {
+    let mut chained = fixtures::opus(&[("TITLE", "a")], 500);
+    chained.extend(fixtures::stream(
+        &fixtures::opus_head(),
+        &[fixtures::opus_tags(&[("TITLE", "b")], &[0u8; 500])],
+        5,
+        77,
+    ));
+    let rewrite = plan(
+        &chained,
+        &TagEdits {
+            lyrics: Some("x".repeat(70_000)),
+            ..TagEdits::default()
+        },
+    );
+    assert!(matches!(rewrite, WritePlan::StreamingRewrite(_)));
+    match write_plan::apply_in_memory(&chained, &rewrite) {
+        Err(StreamError::Refused(reason)) => assert_eq!(TagRefusal::OggMultipleStreams, reason),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
 }
