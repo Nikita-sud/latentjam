@@ -9,17 +9,15 @@ use iced::{gradient, Alignment, Background, Color, Length, Padding, Radians, Rec
 use super::rows::{current_letter, group_row, item, song_row, virtual_list};
 use super::sidebar::{page_name, search_field};
 use super::El;
+use crate::app::extra::X;
 use crate::app::library::Item;
 use crate::app::{App, MenuKind, Message, Page, HERO_COVER};
-use crate::settings::ThemePref;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
-use crate::theme::{
-    alpha, size, Shape, Type, ALBUM_TITLE, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY,
-};
+use crate::theme::{alpha, size, Type, ALBUM_TITLE, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY};
 use crate::ui::components::{
-    alphabet, chip, cover, empty_state, icon_button, kbd, kind_button, label, letter_header,
-    primary_key, switch, tip,
+    alphabet, cover, empty_state, icon_button, kbd, kind_button, label, letter_header, primary_key,
+    tip,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -52,7 +50,7 @@ pub struct Head<'a> {
 }
 
 impl<'a> Head<'a> {
-    fn new(title: impl Into<String>) -> Head<'a> {
+    pub(super) fn new(title: impl Into<String>) -> Head<'a> {
         Head {
             title: Some(title.into()),
             back: false,
@@ -121,7 +119,7 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
 }
 
 /// The header shown while several rows are selected.
-fn selection_header<'a>(app: &'a App) -> El<'a> {
+pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
     let n = app.list.sel.len();
     let more = anchor(
@@ -183,33 +181,27 @@ fn selection_header<'a>(app: &'a App) -> El<'a> {
                 s::ADD_TO_QUEUE,
                 Some(Icon::QueueMusic),
                 36.0,
-                Some(Message::Act(crate::app::Act::AddToQueue(selected)))
+                Some(Message::Act(crate::app::Act::AddToQueue(selected.clone())))
             ),
-            tip(
-                kind_button::<Message>(
-                    app.look,
-                    Kind::Tonal,
-                    s::FAVORITE,
-                    Some(Icon::Favorite),
-                    36.0,
-                    None
-                ),
-                s::NOT_YET,
-                p,
-                tooltip::Position::Bottom
+            kind_button(
+                app.look,
+                Kind::Tonal,
+                if app.x.stores.all_favorite(&app.ids(&selected)) {
+                    s::UNFAVORITE
+                } else {
+                    s::FAVORITE
+                },
+                Some(Icon::Favorite),
+                36.0,
+                Some(Message::X(X::Favorite(selected.clone())))
             ),
-            tip(
-                kind_button::<Message>(
-                    app.look,
-                    Kind::Tonal,
-                    s::EDIT_TAGS,
-                    Some(Icon::Edit),
-                    36.0,
-                    None
-                ),
-                s::NOT_YET,
-                p,
-                tooltip::Position::Bottom
+            kind_button(
+                app.look,
+                Kind::Tonal,
+                s::EDIT_TAGS,
+                Some(Icon::Edit),
+                36.0,
+                Some(Message::X(X::EditTags(selected.clone())))
             ),
             Space::new().width(Length::Fill),
             kind_button(
@@ -238,7 +230,12 @@ fn selection_header<'a>(app: &'a App) -> El<'a> {
 }
 
 /// The sort control: [sort icon + field] | [arrow].
-fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> El<'a> {
+pub(super) fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> El<'a> {
+    sort_pill_dir(app, field, Some(descending))
+}
+
+/// The sort control; without a direction (`None`: Custom order) there is no arrow to press.
+pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bool>) -> El<'a> {
     let p = app.look.p;
     let open = anchor(
         button(
@@ -263,6 +260,13 @@ fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> El<'a> {
         .on_press(Message::Nothing),
         |r: Rectangle| Message::Menu(MenuKind::Sort, r),
     );
+    let Some(descending) = descending else {
+        return container(open)
+            .height(Length::Fixed(34.0))
+            .center_y(Length::Fixed(34.0))
+            .style(styles::outlined_box(Color::TRANSPARENT, p.line, 17.0))
+            .into();
+    };
     let arrow = button(
         container(icon(
             if descending {
@@ -299,7 +303,7 @@ fn sort_pill<'a>(app: &'a App, field: &str, descending: bool) -> El<'a> {
 }
 
 /// The page with its cloud behind the header.
-fn main_area<'a>(app: &'a App, head: El<'a>, body: El<'a>, wash_on: bool) -> El<'a> {
+pub(super) fn main_area<'a>(app: &'a App, head: El<'a>, body: El<'a>, wash_on: bool) -> El<'a> {
     let col = column![head, body].width(Length::Fill).height(Length::Fill);
     if !wash_on {
         return col.into();
@@ -312,7 +316,7 @@ fn main_area<'a>(app: &'a App, head: El<'a>, body: El<'a>, wash_on: bool) -> El<
 }
 
 /// A list body: rows with the list padding and, when there are letters, the alphabet strip.
-fn list_body<'a>(app: &'a App, list: El<'a>, rail: bool, offsets: &Offsets) -> El<'a> {
+pub(super) fn list_body<'a>(app: &'a App, list: El<'a>, rail: bool, offsets: &Offsets) -> El<'a> {
     let mut r = row![container(list)
         .padding(Padding {
             top: 0.0,
@@ -352,7 +356,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         Page::Album(key) => album_page(app, f, key),
         Page::Artist(_) | Page::Genre(_) => group_page(app, f),
         Page::Search => search(app, f),
-        Page::Settings => settings(app),
+        Page::Settings => super::settings::view(app, f),
+        Page::Playlists => super::playlists::page(app, f),
+        Page::Playlist(r) => super::playlists::playlist(app, f, r),
+        Page::Folders | Page::Folder(_) if empty_library => library_empty(app, f),
+        Page::Folders | Page::Folder(_) => super::folders::view(app, f),
+        Page::Statistics => super::stats::view(app, f),
         other => placeholder(app, other),
     };
     container(body)
@@ -361,7 +370,13 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .into()
 }
 
-fn track_head<'a>(app: &'a App, title: String, count: String, back: bool, sort: bool) -> El<'a> {
+pub(super) fn track_head<'a>(
+    app: &'a App,
+    title: String,
+    count: String,
+    back: bool,
+    sort: bool,
+) -> El<'a> {
     if app.list.sel.len() > 1 {
         return selection_header(app);
     }
@@ -438,6 +453,7 @@ pub fn album_grid(app: &App) -> Grid {
                 letters.push((l.clone(), items.len()));
                 items.push(GridItem::Header(l.clone()));
             }
+            Item::Folder(_) => {}
             Item::Row(_, a) => {
                 buf.push(*a);
                 if buf.len() == cols {
@@ -739,7 +755,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
     )
 }
 
-fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> El<'a> {
+pub(super) fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> El<'a> {
     let p = app.look.p;
     let smart = tip(
         container(icon(Icon::Mark, 24.0, alpha(p.smart, 0.38), true))
@@ -838,21 +854,75 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
     };
     let q = app.search.trim();
     if q.is_empty() {
-        let body =
-            container(label(s::search_hint(app.lib.songs.len()), BODY, p.dim)).padding(Padding {
-                top: 4.0,
-                right: 12.0,
-                bottom: 0.0,
-                left: 24.0,
-            });
-        return main_area(app, head, body.into(), false);
+        let mut col = column![label(s::search_hint(app.lib.songs.len()), BODY, p.dim)].spacing(4);
+        let recent = &app.x.stores.recent_list;
+        if app.settings.remember_searches && !recent.is_empty() {
+            col = col.push(Space::new().height(12));
+            col = col.push(
+                row![
+                    label(s::RECENT_SEARCHES, Type::new(12.0, 16.0, MEDIUM), p.dim),
+                    Space::new().width(Length::Fill),
+                    kind_button(
+                        app.look,
+                        Kind::Text,
+                        s::CLEAR,
+                        None,
+                        32.0,
+                        Some(Message::X(X::RecentClear))
+                    )
+                ]
+                .align_y(Alignment::Center),
+            );
+            for q in recent.iter().take(crate::app::data::RECENT_SHOWN) {
+                let pick = Message::X(X::RecentPick(q.clone()));
+                let body = container(
+                    row![
+                        icon(Icon::Search, 20.0, p.dim, false),
+                        clip(q.clone(), BODY).color(p.on),
+                        icon_button(
+                            Icon::Close,
+                            32.0,
+                            18.0,
+                            p.dim,
+                            None,
+                            true,
+                            Some(Message::X(X::RecentForget(q.clone()))),
+                            s::FORGET,
+                            p
+                        )
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([0.0, 8.0]))
+                .height(Length::Fixed(44.0))
+                .center_y(Length::Fixed(44.0));
+                col = col.push(
+                    row_area(body)
+                        .hover(p.hover)
+                        .radius(app.look.r(12.0))
+                        .on_press(move |_| pick.clone()),
+                );
+            }
+        }
+        let body = scrollable(container(col).max_width(640).padding(Padding {
+            top: 4.0,
+            right: 12.0,
+            bottom: 16.0,
+            left: 24.0,
+        }))
+        .style(styles::scrollbar(p))
+        .height(Length::Fill);
+        // The same layers in every state: the search field in a narrow window keeps its focus
+        // (and the typing) when the first letter swaps the hint for results.
+        return main_area(app, head, body.into(), true);
     }
     if app.list.sections.count() == 0 {
         return main_area(
             app,
             head,
             empty_state(p, &s::search_none(q), "", None),
-            false,
+            true,
         );
     }
     let caption = container(label(
@@ -873,7 +943,7 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
     main_area(app, head, list_body(app, list, false, &offsets), true)
 }
 
-fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
+pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let head = header(app, Head::new(page_name(&app.page)));
     let _ = f;
@@ -904,7 +974,7 @@ fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
     main_area(app, head, body, false)
 }
 
-fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
+pub(super) fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
     let p = app.look.p;
     let head = header(app, Head::new(page_name(page)));
     let line = match page {
@@ -933,22 +1003,26 @@ fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
     main_area(app, head, body.into(), false)
 }
 
-fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
+pub(super) fn card<'a>(app: &'a App, title: &str, inner: El<'a>) -> El<'a> {
     let p = app.look.p;
-    container(
+    // A card without a title is just its content.
+    let body = if title.is_empty() {
+        column![inner]
+    } else {
         column![
             label(title.to_uppercase(), Type::new(12.0, 16.0, MEDIUM), p.dim),
             inner
         ]
-        .spacing(12),
-    )
-    .padding(18)
-    .width(Length::Fill)
-    .style(styles::rounded(p.cont, app.look.r(16.0)))
-    .into()
+        .spacing(12)
+    };
+    container(body)
+        .padding(18)
+        .width(Length::Fill)
+        .style(styles::rounded(p.cont, app.look.r(16.0)))
+        .into()
 }
 
-fn setting_row<'a>(app: &'a App, title: &str, sub: &str, control: El<'a>) -> El<'a> {
+pub(super) fn setting_row<'a>(app: &'a App, title: &str, sub: &str, control: El<'a>) -> El<'a> {
     let p = app.look.p;
     let mut words = column![label(title.to_string(), BODY, p.on)];
     if !sub.is_empty() {
@@ -967,139 +1041,4 @@ fn setting_row<'a>(app: &'a App, title: &str, sub: &str, control: El<'a>) -> El<
     .height(Length::Shrink)
     .padding(Padding::from([4.0, 0.0]))
     .into()
-}
-
-fn settings<'a>(app: &'a App) -> El<'a> {
-    let p = app.look.p;
-    let look = app.look;
-    let theme = app.settings.theme;
-    let shape = Shape::from_name(&app.settings.shape).unwrap_or_default();
-    let theme_chips = row![
-        chip(
-            look,
-            s::THEME_SYSTEM,
-            theme == ThemePref::System,
-            Message::SetTheme(ThemePref::System)
-        ),
-        chip(
-            look,
-            s::THEME_LIGHT,
-            theme == ThemePref::Light,
-            Message::SetTheme(ThemePref::Light)
-        ),
-        chip(
-            look,
-            s::THEME_DARK,
-            theme == ThemePref::Dark,
-            Message::SetTheme(ThemePref::Dark)
-        ),
-    ]
-    .spacing(8);
-    let shape_chips = row![
-        chip(
-            look,
-            s::SHAPE_ROUND,
-            shape == Shape::Round,
-            Message::SetShape(Shape::Round)
-        ),
-        chip(
-            look,
-            s::SHAPE_SOFT,
-            shape == Shape::Soft,
-            Message::SetShape(Shape::Soft)
-        ),
-        chip(
-            look,
-            s::SHAPE_SHARP,
-            shape == Shape::Sharp,
-            Message::SetShape(Shape::Sharp)
-        ),
-    ]
-    .spacing(8);
-    let mut theme_col = column![label(s::THEME, SECONDARY, p.on), theme_chips].spacing(10);
-    if theme == ThemePref::System && app.system_dark.is_none() {
-        theme_col = theme_col.push(text(s::THEME_SYSTEM_UNKNOWN).size(13).color(p.dim));
-    }
-    let appearance = card(
-        app,
-        s::APPEARANCE,
-        column![
-            theme_col,
-            column![
-                label(s::SHAPE, SECONDARY, p.on),
-                shape_chips,
-                text(s::SHAPE_NOTE).size(13).color(p.dim)
-            ]
-            .spacing(10),
-            setting_row(
-                app,
-                s::REMAINING_TIME,
-                "",
-                switch(look, app.settings.time_remaining, Message::ToggleRemaining)
-            ),
-        ]
-        .spacing(16)
-        .into(),
-    );
-    let mut folders = column![].spacing(4);
-    for folder in app.library.folders() {
-        folders = folders.push(
-            row![
-                icon(Icon::Folder, 20.0, p.dim, false),
-                clip(folder.display().to_string(), BODY).color(p.on)
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        );
-    }
-    let scan_words = match &app.scanning {
-        Some(pr) => s::scan_progress(pr.done, pr.found),
-        None => s::tracks(app.lib.songs.len()),
-    };
-    let library = card(
-        app,
-        s::LIBRARY,
-        column![
-            folders,
-            label(scan_words, SECONDARY, p.dim),
-            row![
-                kind_button(
-                    look,
-                    Kind::Tonal,
-                    s::ADD_FOLDER,
-                    Some(Icon::CreateNewFolder),
-                    36.0,
-                    Some(Message::AddFolder)
-                ),
-                kind_button(
-                    look,
-                    Kind::Text,
-                    if app.scanning.is_some() {
-                        s::REFRESHING
-                    } else {
-                        s::REFRESH
-                    },
-                    None,
-                    36.0,
-                    (app.scanning.is_none() && !app.library.folders().is_empty())
-                        .then_some(Message::Refresh)
-                ),
-            ]
-            .spacing(8),
-        ]
-        .spacing(12)
-        .into(),
-    );
-    let head = header(app, Head::new(s::TAB_SETTINGS));
-    let body = scrollable(
-        container(column![appearance, library].spacing(12).max_width(640)).padding(Padding {
-            top: 4.0,
-            right: 16.0,
-            bottom: 24.0,
-            left: 24.0,
-        }),
-    )
-    .style(styles::scrollbar(p))
-    .height(Length::Fill);
-    main_area(app, head, body.into(), false)
 }

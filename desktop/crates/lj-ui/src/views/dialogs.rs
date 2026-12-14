@@ -1,0 +1,639 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Dialogs over the window (New playlist / Rename, Information, Edit tags, the history
+//! questions) and the snackbar with Undo.
+
+use iced::widget::{
+    center, column, container, mouse_area, opaque, row, scrollable, text, text_input, Space,
+};
+use iced::{Alignment, Background, Border, Color, Length, Padding};
+
+use super::El;
+use crate::app::extra::{Dialog, HistoryChoice, DIALOG_FIELD, X};
+use crate::app::tagform::{BulkForm, Field, TagForm};
+use crate::app::{App, Message};
+use crate::strings as s;
+use crate::theme::styles::{self, Kind};
+use crate::theme::{alpha, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
+use crate::ui::components::{cover, kind_button, label, para};
+use crate::ui::layout::Frame;
+use crate::ui::widgets::clip::clip;
+
+fn x(m: X) -> Message {
+    Message::X(m)
+}
+
+/// The dialog's box: 24 padding, radius 24, over a scrim; a click on the scrim is Cancel.
+fn modal<'a>(app: &'a App, f: &Frame, width: f32, inner: El<'a>) -> El<'a> {
+    let p = app.look.p;
+    let width = width.min(f.width - 32.0).max(280.0);
+    let boxed = container(inner)
+        .padding(24)
+        .width(Length::Fixed(width))
+        .max_height((f.height - 48.0).max(200.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.high)),
+            border: Border {
+                color: p.menu_border,
+                width: 1.0,
+                radius: app.look.r(24.0).into(),
+            },
+            text_color: Some(p.on),
+            ..Default::default()
+        });
+    let scrim = mouse_area(
+        container(Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(styles::surface(p.scrim)),
+    )
+    .on_press(x(X::Cancel));
+    iced::widget::stack![scrim, center(opaque(boxed))]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The height left for a dialog's scrolling fields in a window of `f`'s height, so that the
+/// head (`head` high) and the buttons stay in view: the modal's margins and padding (96), two
+/// gaps (36) and the buttons (40), and room for one error line (40).
+fn fields_room(f: &Frame, head: f32) -> f32 {
+    (f.height - 96.0 - 36.0 - 40.0 - 40.0 - head).max(120.0)
+}
+
+fn title<'a>(app: &'a App, t: &str) -> El<'a> {
+    label(
+        t.to_string(),
+        Type::new(22.0, 28.0, SEMIBOLD),
+        app.look.p.on,
+    )
+}
+
+fn buttons<'a>(items: Vec<El<'a>>) -> El<'a> {
+    let mut r = row![Space::new().width(Length::Fill)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    for i in items {
+        r = r.push(i);
+    }
+    r.into()
+}
+
+/// A 40 px field with its caption 12 px above.
+fn field<'a>(
+    app: &'a App,
+    caption: &str,
+    value: &str,
+    error: Option<&str>,
+    id: Option<&'static str>,
+    on_input: Option<Box<dyn Fn(String) -> Message + 'a>>,
+    placeholder: &str,
+) -> El<'a> {
+    let p = app.look.p;
+    let bad = error.is_some();
+    let r = app.look.r(10.0);
+    let mut input = text_input(placeholder, value)
+        .size(15)
+        .padding(Padding::from([10.0, 12.0]))
+        .style(move |_, status| {
+            let focused = matches!(status, text_input::Status::Focused { .. });
+            text_input::Style {
+                background: Background::Color(if p.dark { p.cont } else { p.bg }),
+                border: Border {
+                    color: if bad {
+                        p.err
+                    } else if focused {
+                        p.on
+                    } else {
+                        p.outline
+                    },
+                    width: if focused || bad { 2.0 } else { 1.0 },
+                    radius: r.into(),
+                },
+                icon: p.dim,
+                placeholder: alpha(p.dim, 0.8),
+                value: p.on,
+                selection: alpha(p.primary, 0.35),
+            }
+        })
+        .on_submit(x(X::Submit));
+    if let Some(id) = id {
+        input = input.id(id);
+    }
+    if let Some(f) = on_input {
+        input = input.on_input(f);
+    }
+    let mut col = column![label(caption.to_string(), CAPTION, p.dim), input].spacing(6);
+    if let Some(e) = error {
+        col = col.push(label(e.to_string(), CAPTION, p.err));
+    }
+    col.width(Length::Fill).into()
+}
+
+fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<'a> {
+    let look = app.look;
+    let ok = !value.trim().is_empty() || !rename;
+    let body = column![
+        title(
+            app,
+            if rename {
+                s::RENAME_PLAYLIST
+            } else {
+                s::NEW_PLAYLIST
+            }
+        ),
+        field(
+            app,
+            s::PLAYLIST_NAME,
+            value,
+            None,
+            Some(DIALOG_FIELD),
+            Some(Box::new(|v| x(X::Name(v)))),
+            s::UNTITLED_PLAYLIST,
+        ),
+        buttons(vec![
+            kind_button(look, Kind::Text, s::CANCEL, None, 40.0, Some(x(X::Cancel))),
+            kind_button(
+                look,
+                Kind::Filled,
+                if rename { s::SAVE } else { s::CREATE },
+                None,
+                40.0,
+                ok.then(|| x(X::Submit))
+            ),
+        ])
+    ]
+    .spacing(20);
+    modal(app, f, 400.0, body.into())
+}
+
+fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let song = app.lib.songs.get(info.song);
+    let picture = song.and_then(|_| app.thumb(info.song, (96.0, 12.0)));
+    let (t, a) = song
+        .map(|s| (s.title.clone(), s.artist.clone()))
+        .unwrap_or_default();
+    let head = row![
+        cover(p, picture, 96.0, app.look.r(12.0), 1.0),
+        column![
+            clip(t, Type::new(20.0, 26.0, SEMIBOLD)).color(p.on),
+            clip(a, BODY).color(p.dim)
+        ]
+        .spacing(4)
+        .width(Length::Fill)
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center);
+    let mut rows = column![].spacing(10);
+    if info.loading {
+        rows = rows.push(label(s::READING_FILE, BODY, p.dim));
+    }
+    for (k, v) in &info.rows {
+        rows = rows.push(
+            row![
+                container(label(k.to_string(), SECONDARY, p.dim)).width(Length::Fixed(130.0)),
+                text(v.clone()).size(14).color(p.on).width(Length::Fill),
+            ]
+            .spacing(12),
+        );
+    }
+    let can_edit = !info.loading;
+    let body = column![
+        head,
+        scrollable(rows)
+            .style(styles::scrollbar(p))
+            .height(Length::Shrink),
+        buttons(vec![
+            kind_button(
+                look,
+                Kind::Text,
+                s::EDIT_TAGS,
+                None,
+                40.0,
+                can_edit.then(|| x(X::EditTags(std::sync::Arc::from([info.song]))))
+            ),
+            kind_button(look, Kind::Filled, s::CLOSE, None, 40.0, Some(x(X::Cancel))),
+        ])
+    ]
+    .spacing(20);
+    modal(app, f, 520.0, body.into())
+}
+
+fn discard_box<'a>(app: &'a App, f: &Frame) -> El<'a> {
+    let look = app.look;
+    let body = column![
+        title(app, s::DISCARD_TITLE),
+        buttons(vec![
+            kind_button(
+                look,
+                Kind::Text,
+                s::KEEP_EDITING,
+                None,
+                40.0,
+                Some(x(X::KeepEditing))
+            ),
+            kind_button(
+                look,
+                Kind::Filled,
+                s::DISCARD,
+                None,
+                40.0,
+                Some(x(X::Discard))
+            ),
+        ])
+    ]
+    .spacing(20);
+    modal(app, f, 400.0, body.into())
+}
+
+fn tag_fields<'a>(app: &'a App, form: &'a TagForm, saving: bool, wide: bool) -> El<'a> {
+    let input = |fl: Field| -> El<'a> {
+        let on: Option<Box<dyn Fn(String) -> Message + 'a>> = if saving || form.refused.is_some() {
+            None
+        } else {
+            Some(Box::new(move |v| x(X::Input(fl, v))))
+        };
+        field(
+            app,
+            fl.label(),
+            form.get(fl),
+            form.error(fl),
+            (fl == Field::ALL[0]).then_some(DIALOG_FIELD),
+            on,
+            "",
+        )
+    };
+    let pairs: Vec<Field> = Field::ALL
+        .iter()
+        .copied()
+        .filter(|f| *f != Field::Lyrics)
+        .collect();
+    let mut col = column![].spacing(14);
+    if wide {
+        for chunk in pairs.chunks(2) {
+            let mut r = row![].spacing(16);
+            for fl in chunk {
+                r = r.push(input(*fl));
+            }
+            if chunk.len() == 1 {
+                r = r.push(Space::new().width(Length::Fill));
+            }
+            col = col.push(r);
+        }
+    } else {
+        for fl in pairs {
+            col = col.push(input(fl));
+        }
+    }
+    // Lyrics: several lines in the file; a line here (the phone's sheet has the same field).
+    col = col.push(input(Field::Lyrics));
+    col.into()
+}
+
+fn tags_dialog<'a>(
+    app: &'a App,
+    f: &Frame,
+    song: usize,
+    form: Option<&'a TagForm>,
+    error: Option<&'a str>,
+    saving: bool,
+) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let picture = app.thumb(song, (72.0, 10.0));
+    let s_ = app.lib.songs.get(song);
+    let path = app
+        .lib
+        .core
+        .get(song)
+        .map(|t| t.path.display().to_string())
+        .unwrap_or_default();
+    let head = row![
+        cover(p, picture, 72.0, app.look.r(10.0), 1.0),
+        column![
+            title(app, s::EDIT_TAGS),
+            clip(s_.map(|x| x.title.clone()).unwrap_or_default(), BODY).color(p.dim),
+            clip(path, CAPTION).color(p.dim),
+            clip(s::EDIT_NOTE, CAPTION).color(p.dim)
+        ]
+        .spacing(2)
+        .width(Length::Fill)
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center);
+    let width = 640.0f32.min(f.width - 32.0);
+    let wide = width >= 520.0;
+    let mut body = column![head].spacing(18);
+    match form {
+        None if error.is_none() => body = body.push(label(s::READING_FILE, BODY, p.dim)),
+        None => {}
+        Some(form) => {
+            body = body.push(
+                container(
+                    scrollable(
+                        container(tag_fields(app, form, saving, wide)).padding(Padding {
+                            top: 0.0,
+                            right: 12.0,
+                            bottom: 0.0,
+                            left: 0.0,
+                        }),
+                    )
+                    .style(styles::scrollbar(p))
+                    .height(Length::Shrink),
+                )
+                .max_height(fields_room(f, 72.0)),
+            )
+        }
+    }
+    if let Some(e) = error {
+        body = body.push(para(e.to_string(), SECONDARY, p.err));
+    }
+    let can = form.is_some_and(|f| f.can_save() && f.refused.is_none()) && !saving;
+    body = body.push(buttons(vec![
+        kind_button(
+            look,
+            Kind::Text,
+            s::CANCEL,
+            None,
+            40.0,
+            (!saving).then(|| x(X::Cancel)),
+        ),
+        kind_button(
+            look,
+            Kind::Filled,
+            if saving { s::SAVING } else { s::SAVE },
+            None,
+            40.0,
+            can.then(|| x(X::Submit)),
+        ),
+    ]));
+    modal(app, f, 640.0, body.into())
+}
+
+fn bulk_dialog<'a>(
+    app: &'a App,
+    f: &Frame,
+    count: usize,
+    form: Option<&'a BulkForm>,
+    error: Option<&'a str>,
+    saving: bool,
+) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let mut body = column![
+        title(app, s::EDIT_TAGS),
+        label(s::bulk_files(count), SECONDARY, p.dim)
+    ]
+    .spacing(14);
+    match form {
+        None if error.is_none() => body = body.push(label(s::READING_FILE, BODY, p.dim)),
+        None => {}
+        Some(form) => {
+            if form.refused > 0 {
+                body = body.push(para(s::bulk_refused(form.refused), SECONDARY, p.dim));
+            }
+            let mut col = column![].spacing(14);
+            for (fl, b) in &form.fields {
+                let fl = *fl;
+                let placeholder = if b.common.is_none() && !b.removed {
+                    s::BULK_DIFFERENT
+                } else {
+                    ""
+                };
+                let on: Option<Box<dyn Fn(String) -> Message + 'a>> = if saving {
+                    None
+                } else {
+                    Some(Box::new(move |v| x(X::Input(fl, v))))
+                };
+                let caption = if b.removed {
+                    format!("{} \u{b7} {}", fl.label(), s::BULK_WILL_REMOVE)
+                } else {
+                    fl.label().to_string()
+                };
+                let input = field(
+                    app,
+                    &caption,
+                    &b.value,
+                    form.error(fl),
+                    None,
+                    on,
+                    placeholder,
+                );
+                let action = if b.removed || b.changed() {
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::BULK_KEEP_FIELD,
+                        None,
+                        32.0,
+                        (!saving).then(|| x(X::BulkKeep(fl))),
+                    )
+                } else {
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::BULK_REMOVE_FIELD,
+                        None,
+                        32.0,
+                        (!saving).then(|| x(X::BulkRemove(fl))),
+                    )
+                };
+                col = col.push(
+                    row![
+                        input,
+                        container(action).padding(Padding {
+                            top: 26.0,
+                            right: 0.0,
+                            bottom: 0.0,
+                            left: 0.0
+                        })
+                    ]
+                    .spacing(8),
+                );
+            }
+            body = body.push(
+                container(
+                    scrollable(container(col).padding(Padding {
+                        top: 0.0,
+                        right: 12.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    }))
+                    .style(styles::scrollbar(p))
+                    .height(Length::Shrink),
+                )
+                .max_height(fields_room(
+                    f,
+                    48.0 + if form.refused > 0 { 50.0 } else { 0.0 },
+                )),
+            );
+        }
+    }
+    if let Some(e) = error {
+        body = body.push(para(e.to_string(), SECONDARY, p.err));
+    }
+    let can = form.is_some_and(|f| f.can_save()) && !saving;
+    body = body.push(buttons(vec![
+        kind_button(
+            look,
+            Kind::Text,
+            s::CANCEL,
+            None,
+            40.0,
+            (!saving).then(|| x(X::Cancel)),
+        ),
+        kind_button(
+            look,
+            Kind::Filled,
+            if saving { s::SAVING } else { s::SAVE },
+            None,
+            40.0,
+            can.then(|| x(X::Submit)),
+        ),
+    ]));
+    modal(app, f, 640.0, body.into())
+}
+
+pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
+    let look = app.look;
+    let p = look.p;
+    Some(match app.x.dialog.as_ref()? {
+        Dialog::Name { rename, value, .. } => name_dialog(app, f, rename.is_some(), value),
+        Dialog::Info(info) => info_dialog(app, f, info),
+        Dialog::Tags { discard: true, .. } | Dialog::Bulk { discard: true, .. } => {
+            discard_box(app, f)
+        }
+        Dialog::Tags {
+            song,
+            form,
+            error,
+            saving,
+            ..
+        } => tags_dialog(app, f, *song, form.as_deref(), error.as_deref(), *saving),
+        Dialog::Bulk {
+            count,
+            form,
+            error,
+            saving,
+            ..
+        } => bulk_dialog(app, f, *count, form.as_deref(), error.as_deref(), *saving),
+        Dialog::HistoryOff => modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, s::LISTENING_HISTORY),
+                para(s::HISTORY_OFF_BODY, BODY, p.dim),
+                buttons(vec![
+                    kind_button(look, Kind::Text, s::CANCEL, None, 40.0, Some(x(X::Cancel))),
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::DELETE_EXISTING,
+                        None,
+                        40.0,
+                        Some(x(X::HistoryChoice(HistoryChoice::Delete)))
+                    ),
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        s::KEEP_EXISTING,
+                        None,
+                        40.0,
+                        Some(x(X::HistoryChoice(HistoryChoice::Keep)))
+                    ),
+                ])
+            ]
+            .spacing(20)
+            .into(),
+        ),
+        Dialog::ClearHistory => modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, s::CLEAR_HISTORY),
+                para(s::CLEAR_HISTORY_CONFIRM, BODY, p.dim),
+                buttons(vec![
+                    kind_button(look, Kind::Text, s::CANCEL, None, 40.0, Some(x(X::Cancel))),
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        s::CLEAR,
+                        None,
+                        40.0,
+                        Some(x(X::ClearHistory))
+                    ),
+                ])
+            ]
+            .spacing(20)
+            .into(),
+        ),
+    })
+}
+
+/// The snackbar: bottom centre, above the player bar, with Undo when there is one.
+pub fn snackbar<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
+    let snack = app.x.snack.as_ref()?;
+    let p = app.look.p;
+    // Inverse colours, as Material's snackbar.
+    let bg = if p.dark {
+        Color::from_rgb8(0xE6, 0xE1, 0xE5)
+    } else {
+        Color::from_rgb8(0x31, 0x30, 0x33)
+    };
+    let fg = if p.dark {
+        Color::from_rgb8(0x31, 0x30, 0x33)
+    } else {
+        Color::from_rgb8(0xF4, 0xEF, 0xF4)
+    };
+    let mut r = row![text(snack.text.clone())
+        .size(14)
+        .color(fg)
+        .width(Length::Fill)]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if snack.undo.is_some() {
+        let action = s::UNDO;
+        r = r.push(
+            iced::widget::button(text(action).size(14).font(MEDIUM).color(if p.dark {
+                Color::from_rgb8(0x67, 0x50, 0xA4)
+            } else {
+                Color::from_rgb8(0xD0, 0xBC, 0xFF)
+            }))
+            .padding(Padding::from([6.0, 10.0]))
+            .style(styles::bare(fg))
+            .on_press(x(X::SnackAction)),
+        );
+    }
+    let width = (f.width - 32.0).min(560.0);
+    let bar_h = crate::theme::size::BAR;
+    let boxed = container(r)
+        .padding(Padding::from([8.0, 16.0]))
+        .width(Length::Fixed(width))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                radius: 8.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    Some(
+        container(opaque(boxed))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End)
+            .padding(Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: bar_h + 16.0,
+                left: 0.0,
+            })
+            .into(),
+    )
+}

@@ -13,12 +13,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use lj_player::{Command, Player, PlayerConfig, PlayerCore};
 
-/// Files given on the command line (flags and names that are not files are left out).
+/// Files and folders given on the command line (flags and names that are neither are left out);
+/// a folder plays the audio files directly in it (`lj_player::expand_opened`).
 fn files_on_command_line() -> Vec<PathBuf> {
     std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
-        .filter(|p| p.is_file())
+        .filter(|p| p.is_file() || p.is_dir())
         .collect()
 }
 

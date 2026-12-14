@@ -38,6 +38,12 @@ pub struct HistoryRecorder {
     paused_since: Option<i64>,
     settled: bool,
     last: Option<HistoryView>,
+    /// The privacy switch ("Listening history" in Settings): off, nothing is written.
+    enabled: bool,
+    /// After the switch is turned on (or the log is cleared) the play under way is kept out of
+    /// the log: (track, its start's sequence). Another track, or this one started anew, is
+    /// recorded (PlaybackHistoryGate in PlaybackHistoryRecorder.kt).
+    ignored: Option<(String, Option<i64>)>,
 }
 
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
@@ -60,7 +66,50 @@ impl HistoryRecorder {
             paused_since: None,
             settled: false,
             last: None,
+            enabled: true,
+            ignored: None,
         }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The privacy switch. Off drops the listen in progress at once (nothing of it is written);
+    /// on again, the play under way is not counted: recording starts with the next play.
+    pub fn set_enabled(&mut self, on: bool) {
+        if on == self.enabled {
+            return;
+        }
+        self.enabled = on;
+        self.tracker = HistorySessionTracker::default();
+        self.paused_since = None;
+        self.settled = false;
+        if on {
+            self.ignore_play_in_progress();
+        } else {
+            self.ignored = None;
+        }
+    }
+
+    /// The log was cleared elsewhere: the listen in progress began before that and is not
+    /// written into the emptied log; the next play is recorded.
+    pub fn forget(&mut self) -> lj_history::Result<()> {
+        self.tracker = HistorySessionTracker::default();
+        self.ignore_play_in_progress();
+        self.history.clear()
+    }
+
+    fn ignore_play_in_progress(&mut self) {
+        self.ignored = self.last.as_ref().and_then(|v| {
+            let id = v.track_id.as_ref()?.0.clone();
+            let seq = v
+                .start
+                .as_ref()
+                .filter(|s| s.track_id.0 == id)
+                .map(|s| s.sequence);
+            Some((id, seq))
+        });
     }
 
     /// The log (tests read it back).
@@ -74,6 +123,20 @@ impl HistoryRecorder {
             return;
         }
         self.last = Some(view.clone());
+        if !self.enabled {
+            return;
+        }
+        if let Some((id, seq)) = &self.ignored {
+            let same_track = view.track_id.as_ref().is_some_and(|t| &t.0 == id);
+            let started_anew = view
+                .start
+                .as_ref()
+                .is_some_and(|s| &s.track_id.0 == id && Some(s.sequence) != *seq);
+            if same_track && !started_anew {
+                return;
+            }
+            self.ignored = None;
+        }
         if view.playing {
             self.paused_since = None;
             self.settled = false;
@@ -120,6 +183,9 @@ impl HistoryRecorder {
 
     /// Ends the listen in progress (Stop, quitting, a settled pause).
     pub fn flush(&mut self, now_ms: i64) {
+        if !self.enabled {
+            return;
+        }
         if let Some(event) = self.tracker.flush(Some(now_ms)) {
             self.write(event);
         }

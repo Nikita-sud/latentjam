@@ -4,6 +4,7 @@
 //! The window's building blocks: icons, components, list maths, menus, custom widgets.
 
 pub mod components;
+pub mod desktop_theme;
 pub mod icons;
 pub mod layout;
 pub mod menu;

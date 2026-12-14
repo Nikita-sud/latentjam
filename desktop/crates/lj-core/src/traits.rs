@@ -90,6 +90,15 @@ pub struct NowPlaying {
     pub playing: bool,
 }
 
+/// The playing track's cover for the system media controls: the picture exactly as embedded in
+/// the file (JPEG or PNG bytes), shared, sent once when the track changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Artwork {
+    pub bytes: std::sync::Arc<[u8]>,
+    /// "image/jpeg" or "image/png".
+    pub mime: String,
+}
+
 /// A button pressed in the system media controls or on a keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaButton {
@@ -107,6 +116,11 @@ pub enum MediaButton {
 pub trait MediaControls: Send {
     fn set_now_playing(&mut self, now: Option<&NowPlaying>);
     fn set_button_handler(&mut self, handler: Box<dyn Fn(MediaButton) + Send>);
+    /// The playing track's cover, or none (no track, or a file without one). Called when the
+    /// track changes, before its `set_now_playing`. Controls that show no artwork ignore it.
+    fn set_artwork(&mut self, artwork: Option<Artwork>) {
+        let _ = artwork;
+    }
 }
 
 /// Where the app keeps what it must remember (`data`) and what it can rebuild (`cache`).

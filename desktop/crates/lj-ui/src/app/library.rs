@@ -4,7 +4,7 @@
 //! The scanned tracks as the window browses them: lj-library's catalog (albums, artists, genres)
 //! and its sort orders, built off the window's thread whenever a scan finishes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lj_library::album_sorting;
@@ -29,7 +29,6 @@ pub struct Song {
 }
 
 /// The library, derived. Shared and immutable; a new scan builds a new one.
-#[derive(Default)]
 pub struct Lib {
     pub core: Arc<[lj_core::Track]>,
     pub songs: Vec<Song>,
@@ -40,6 +39,25 @@ pub struct Lib {
     pub album_index: HashMap<String, usize>,
     /// Artist name → index in `catalog.artists`.
     pub artist_index: HashMap<String, usize>,
+    /// lj-library's view of every song, in `core`'s order.
+    pub tracks: Vec<lj_library::Track>,
+    /// The folders, by name (the Folders page's default order).
+    pub tree: Arc<lj_library::FolderTree>,
+}
+
+impl Default for Lib {
+    fn default() -> Lib {
+        Lib {
+            core: Arc::from(Vec::new()),
+            songs: Vec::new(),
+            catalog: LibraryCatalog::default(),
+            by_id: HashMap::new(),
+            album_index: HashMap::new(),
+            artist_index: HashMap::new(),
+            tracks: Vec::new(),
+            tree: Arc::new(lj_library::FolderTree::build(&[])),
+        }
+    }
 }
 
 impl std::fmt::Debug for Lib {
@@ -48,13 +66,42 @@ impl std::fmt::Debug for Lib {
     }
 }
 
-fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
+/// The key of the folder a file is in, as the folder tree names it.
+pub fn folder_key(t: &lj_core::Track) -> Option<String> {
+    let parent = t.path.parent()?.to_string_lossy().into_owned();
+    let place = lj_library::folder_tree::locate(None, Some(&parent));
+    Some(lj_library::folder_tree::key_of(
+        place.volume.as_deref(),
+        &place.path,
+    ))
+}
+
+/// The folder's own name, for a song of a folder shown as an album.
+fn folder_name(t: &lj_core::Track) -> Option<String> {
+    t.path
+        .parent()?
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+}
+
+fn descriptor(t: &lj_core::Track, album_folders: &HashSet<String>) -> lj_library::TrackDescriptor {
     let artist = t.artist_line();
+    // In a folder marked "show as an album", a song whose tags name no album takes the folder's
+    // name (AlbumFolders.kt); every other song keeps what its tags say.
+    let album = match &t.album {
+        Some(a) if !a.trim().is_empty() => Some(a.clone()),
+        _ if !album_folders.is_empty()
+            && folder_key(t).is_some_and(|k| album_folders.contains(&k)) =>
+        {
+            folder_name(t)
+        }
+        a => a.clone(),
+    };
     lj_library::TrackDescriptor {
         id: lj_library::TrackId(t.id.0.clone()),
         title: Some(t.title.clone()),
         artist: (!artist.is_empty()).then_some(artist),
-        album: t.album.clone(),
+        album,
         genre: t.genre.clone(),
         duration_ms: Some(t.duration_ms as i64),
         audio_uri: Some(t.path.to_string_lossy().into_owned()),
@@ -78,9 +125,19 @@ fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
 
 impl Lib {
     /// Builds everything; seconds of work for a large library, so never on the window's thread.
+    #[cfg(test)]
     pub fn build(core: Arc<[lj_core::Track]>) -> Lib {
-        let tracks: Vec<lj_library::Track> = core.iter().map(|t| Arc::new(descriptor(t))).collect();
+        Lib::build_with(core, &HashSet::new())
+    }
+
+    /// With the folders marked "show as an album".
+    pub fn build_with(core: Arc<[lj_core::Track]>, album_folders: &HashSet<String>) -> Lib {
+        let tracks: Vec<lj_library::Track> = core
+            .iter()
+            .map(|t| Arc::new(descriptor(t, album_folders)))
+            .collect();
         let catalog = LibraryCatalog::build(&tracks, None);
+        let tree = Arc::new(lj_library::FolderTree::build(&tracks));
         let by_id: HashMap<String, usize> = core
             .iter()
             .enumerate()
@@ -109,7 +166,7 @@ impl Lib {
                 core: i,
                 title: t.title.clone(),
                 artist: t.artist_line(),
-                album: t.album.clone(),
+                album: tracks[i].album.clone(),
                 duration_ms: t.duration_ms as i64,
                 key: FileKey::of(&t.path, t.file_size, t.mtime_ms),
                 album_key: album_of.remove(&i),
@@ -122,6 +179,8 @@ impl Lib {
             by_id,
             album_index,
             artist_index,
+            tracks,
+            tree,
         }
     }
 
@@ -159,6 +218,9 @@ pub enum Item<T> {
     Header(String),
     /// The `n`th T of the list.
     Row(usize, T),
+    /// A folder row above a folder's tracks (an index into the page's folders); not a row of
+    /// the selection.
+    Folder(usize),
 }
 
 impl<T> Sections<T> {
@@ -168,6 +230,23 @@ impl<T> Sections<T> {
             rows: Vec::new(),
             letters: Vec::new(),
         };
+        s.push_groups(groups);
+        s
+    }
+
+    /// Folder rows first (`folders` of them), then the groups.
+    pub fn with_folders(folders: usize, groups: Vec<(String, Vec<T>)>) -> Sections<T> {
+        let mut s = Sections {
+            items: (0..folders).map(Item::Folder).collect(),
+            rows: Vec::new(),
+            letters: Vec::new(),
+        };
+        s.push_groups(groups);
+        s
+    }
+
+    fn push_groups(&mut self, groups: Vec<(String, Vec<T>)>) {
+        let s = self;
         for (letter, list) in groups {
             if !letter.is_empty() {
                 s.letters.push((letter.clone(), s.items.len()));
@@ -179,7 +258,6 @@ impl<T> Sections<T> {
                 s.items.push(Item::Row(n, t));
             }
         }
-        s
     }
 
     pub fn count(&self) -> usize {
@@ -298,6 +376,31 @@ mod tests {
             track("Avocado", "Beta", "First", 1),
             track("Banana", "Gamma", "Second", 1),
         ]))
+    }
+
+    #[test]
+    fn a_folder_shown_as_an_album_names_untagged_songs() {
+        let mut a = track("One", "X", "", 1);
+        a.album = None;
+        a.path = PathBuf::from("/m/Loose Tapes/one.mp3");
+        let mut b = track("Two", "X", "Tagged", 2);
+        b.path = PathBuf::from("/m/Loose Tapes/two.mp3");
+        let core: Arc<[lj_core::Track]> = Arc::from(vec![a.clone(), b]);
+        let plain = Lib::build(core.clone());
+        assert_eq!(plain.songs[0].album, None);
+        let key = folder_key(&a).unwrap();
+        let marked = Lib::build_with(core, &HashSet::from([key]));
+        assert_eq!(marked.songs[0].album.as_deref(), Some("Loose Tapes"));
+        assert_eq!(marked.songs[1].album.as_deref(), Some("Tagged"));
+        assert!(marked.tree.node(&folder_key(&a).unwrap()).is_some());
+    }
+
+    #[test]
+    fn folder_rows_come_first_and_are_not_selection_rows() {
+        let s = Sections::with_folders(2, vec![(String::new(), vec![7usize, 8])]);
+        assert!(matches!(s.items[0], Item::Folder(0)));
+        assert_eq!(s.count(), 2);
+        assert_eq!(s.rows, [2, 3]);
     }
 
     #[test]

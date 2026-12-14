@@ -178,17 +178,20 @@ fn worker(shared: &Shared, dir: &Path, tx: &UnboundedSender<Done>) {
             }
         };
         let thumb = job.thumb;
-        for done in run(&job, dir) {
-            if tx.unbounded_send(done).is_err() {
-                return;
-            }
-        }
+        let results = run(&job, dir);
+        // Off the waiting set before the window sees the result: a request made after that (the
+        // image was dropped from memory again) must queue a new job, not be taken for this one.
         shared
             .queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .queued
             .remove(&thumb);
+        for done in results {
+            if tx.unbounded_send(done).is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -402,6 +405,22 @@ impl Memory {
         })
     }
 
+    /// Another size of the same picture (same corner shape), the closest above `t`'s size, else
+    /// the largest below: shown, scaled, while `t` itself is read.
+    pub fn nearest(&self, t: &Thumb) -> Option<&iced::widget::image::Handle> {
+        self.map
+            .iter()
+            .filter(|(k, _)| k.key == t.key && k.px != t.px)
+            .min_by_key(|(k, _)| {
+                if k.px >= t.px {
+                    (0, k.px - t.px)
+                } else {
+                    (1, t.px - k.px)
+                }
+            })
+            .map(|(_, v)| &v.0)
+    }
+
     pub fn insert(&mut self, t: Thumb, rgba: Vec<u8>) {
         let size = rgba.len();
         let handle = iced::widget::image::Handle::from_rgba(t.px as u32, t.px as u32, rgba);
@@ -543,5 +562,26 @@ mod tests {
                 radius: 0
             })
             .is_some());
+    }
+
+    #[test]
+    fn another_size_of_the_picture_stands_in() {
+        let mut m = Memory::new(1 << 20);
+        let t = |key: u64, px: u16| Thumb {
+            key: FileKey(key),
+            px,
+            radius: 0,
+        };
+        m.insert(t(1, 20), vec![0u8; 20 * 20 * 4]);
+        m.insert(t(1, 60), vec![0u8; 60 * 60 * 4]);
+        m.insert(t(2, 40), vec![0u8; 40 * 40 * 4]);
+        // Wanted 40: the larger 60 before the smaller 20; never another file's picture.
+        let want = t(1, 40);
+        assert!(m.peek(&want).is_none());
+        let stand_in = m.nearest(&want).unwrap();
+        assert_eq!(Some(stand_in), m.peek(&t(1, 60)));
+        assert!(m.nearest(&t(3, 40)).is_none());
+        // Larger than all: the largest there is.
+        assert_eq!(m.nearest(&t(1, 200)), m.peek(&t(1, 60)));
     }
 }

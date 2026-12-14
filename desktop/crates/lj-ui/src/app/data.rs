@@ -1,0 +1,408 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The listener's own lists, in the phone's files and formats inside the data folder:
+//! favorites (`favorites.txt`), playlists (`playlists.txt`), tracks hidden with "Remove from
+//! LatentJam" (`hidden_tracks.txt`) and recent searches (`recent_searches.txt`). Each is small
+//! and replaced whole (written beside, then renamed over), so the window writes it at once.
+//! The window keeps a copy in memory; a failed write leaves the copy as the file is.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use lj_history::favorites::Favorites;
+use lj_history::files::{names, LinesFile};
+use lj_history::recent_searches::{RecentSearchFile, RecentSearches};
+use lj_history::types::TrackId as HistoryId;
+use lj_library::hidden_tracks::HiddenTracks;
+use lj_library::{DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistTrackChange, TrackId};
+
+/// How many recent searches the page shows (the phone's `DEFAULT_LIMIT`).
+pub const RECENT_SHOWN: usize = 8;
+
+pub struct Stores {
+    favorites: Favorites<LinesFile>,
+    playlists: DefaultPlaylists<FilePlaylistStore>,
+    hidden: HiddenTracks,
+    recent: RecentSearches<RecentSearchFile>,
+    /// Newest first, as the file.
+    pub favorite_list: Vec<String>,
+    pub favorite_set: HashSet<String>,
+    pub playlist_list: Vec<Playlist>,
+    pub hidden_set: BTreeSet<String>,
+    pub recent_list: Vec<String>,
+}
+
+impl Stores {
+    pub fn open(dir: &Path) -> Stores {
+        let mut s = Stores {
+            favorites: Favorites::new(LinesFile::new(dir.join(names::FAVORITES))),
+            playlists: DefaultPlaylists::new(FilePlaylistStore::in_dir(dir)),
+            hidden: HiddenTracks::in_dir(dir),
+            recent: RecentSearches::new(RecentSearchFile::new(dir.join(names::RECENT_SEARCHES))),
+            favorite_list: Vec::new(),
+            favorite_set: HashSet::new(),
+            playlist_list: Vec::new(),
+            hidden_set: BTreeSet::new(),
+            recent_list: Vec::new(),
+        };
+        s.reload();
+        s
+    }
+
+    /// Reads every file again; one that cannot be read leaves its list empty and says so.
+    pub fn reload(&mut self) {
+        self.reload_favorites();
+        self.reload_playlists();
+        match self.hidden.load() {
+            Ok(h) => self.hidden_set = h,
+            Err(e) => eprintln!("[stores] hidden tracks: {e}"),
+        }
+        self.reload_recent();
+    }
+
+    fn reload_favorites(&mut self) {
+        match self.favorites.all() {
+            Ok(all) => {
+                self.favorite_list = all.iter().map(|t| t.as_str().to_string()).collect();
+                self.favorite_set = self.favorite_list.iter().cloned().collect();
+            }
+            Err(e) => eprintln!("[stores] favorites: {e}"),
+        }
+    }
+
+    fn reload_playlists(&mut self) {
+        match self.playlists.all() {
+            Ok(all) => self.playlist_list = all,
+            Err(e) => eprintln!("[stores] playlists: {e}"),
+        }
+    }
+
+    fn reload_recent(&mut self) {
+        match self.recent.recent(RECENT_SHOWN) {
+            Ok(r) => self.recent_list = r,
+            Err(e) => eprintln!("[stores] recent searches: {e}"),
+        }
+    }
+
+    // ----- favorites -----
+
+    pub fn is_favorite(&self, id: &str) -> bool {
+        self.favorite_set.contains(id)
+    }
+
+    /// The phone's rule for several tracks: Favorite adds those that are not yet; when every one
+    /// already is, Unfavorite removes them all. Returns (added, removed).
+    pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
+        let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
+        let all_in = !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i));
+        let r = if all_in {
+            self.favorites
+                .remove_all(&hist)
+                .map(|c| (0, c.removed_count()))
+        } else {
+            self.favorites.add_all(&hist).map(|c| (c.added_count(), 0))
+        };
+        self.reload_favorites();
+        r
+    }
+
+    pub fn all_favorite(&self, ids: &[String]) -> bool {
+        !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i))
+    }
+
+    // ----- hidden -----
+
+    pub fn hide(&mut self, ids: &[String]) -> io::Result<()> {
+        let r = self.hidden.hide(ids).map(|all| self.hidden_set = all);
+        if r.is_err() {
+            if let Ok(h) = self.hidden.load() {
+                self.hidden_set = h;
+            }
+        }
+        r
+    }
+
+    pub fn unhide(&mut self, ids: &[String]) -> io::Result<()> {
+        let r = self.hidden.unhide(ids).map(|all| self.hidden_set = all);
+        if r.is_err() {
+            if let Ok(h) = self.hidden.load() {
+                self.hidden_set = h;
+            }
+        }
+        r
+    }
+
+    // ----- playlists -----
+
+    pub fn playlist(&self, id: &str) -> Option<&Playlist> {
+        self.playlist_list.iter().find(|p| p.id == id)
+    }
+
+    fn after<T>(&mut self, r: io::Result<T>) -> io::Result<T> {
+        self.reload_playlists();
+        r
+    }
+
+    pub fn create_playlist(&mut self, name: &str, ids: &[String]) -> io::Result<Playlist> {
+        let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
+        let r = self.playlists.create(name, &ids);
+        self.after(r)
+    }
+
+    pub fn rename_playlist(&mut self, id: &str, name: &str) -> io::Result<()> {
+        let r = self.playlists.rename(id, name);
+        self.after(r)
+    }
+
+    /// Deletes and returns the playlist with its place, for Undo.
+    pub fn delete_playlist(&mut self, id: &str) -> io::Result<Option<(Playlist, usize)>> {
+        let Some(i) = self.playlist_list.iter().position(|p| p.id == id) else {
+            return Ok(None);
+        };
+        let pl = self.playlist_list[i].clone();
+        let r = self.playlists.delete(id).map(|_| Some((pl, i)));
+        self.after(r)
+    }
+
+    pub fn restore_playlist(&mut self, pl: &Playlist, index: usize) -> io::Result<bool> {
+        let r = self.playlists.restore(pl, index as i64);
+        self.after(r)
+    }
+
+    pub fn add_to_playlist(&mut self, id: &str, ids: &[String]) -> io::Result<()> {
+        let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
+        let r = self.playlists.add_tracks(id, &ids);
+        self.after(r)
+    }
+
+    pub fn remove_from_playlist(
+        &mut self,
+        id: &str,
+        ids: &[String],
+    ) -> io::Result<Option<PlaylistTrackChange>> {
+        let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
+        let r = self.playlists.remove_tracks(id, &ids);
+        self.after(r)
+    }
+
+    pub fn undo_remove(&mut self, id: &str, change: &PlaylistTrackChange) -> io::Result<bool> {
+        let r = self.playlists.restore_tracks_if_unchanged(id, change);
+        self.after(r)
+    }
+
+    /// Moves the track at `from` of the playlist's own order to `to`; only while the playlist
+    /// still holds what the window shows.
+    pub fn move_in_playlist(&mut self, id: &str, from: usize, to: usize) -> io::Result<bool> {
+        let Some(pl) = self.playlist(id) else {
+            return Ok(false);
+        };
+        let before: Vec<TrackId> = pl.track_ids.iter().map(TrackId::new).collect();
+        let Some(after) = moved(&before, from, to) else {
+            return Ok(false);
+        };
+        let r = self
+            .playlists
+            .replace_tracks_if_unchanged(id, &before, &after, None, None);
+        self.after(r)
+    }
+
+    pub fn toggle_smart(&mut self, id: &str) -> io::Result<bool> {
+        let r = self.playlists.toggle_include_in_smart(id);
+        self.after(r)
+    }
+
+    // ----- recent searches -----
+
+    pub fn record_search(&mut self, q: &str) {
+        if q.trim().is_empty() {
+            return;
+        }
+        if let Err(e) = self.recent.record(q) {
+            eprintln!("[stores] recent searches: {e}");
+        }
+        self.reload_recent();
+    }
+
+    pub fn forget_search(&mut self, q: &str) {
+        if let Err(e) = self.recent.remove(q) {
+            eprintln!("[stores] recent searches: {e}");
+        }
+        self.reload_recent();
+    }
+
+    pub fn clear_searches(&mut self) {
+        if let Err(e) = self.recent.clear() {
+            eprintln!("[stores] recent searches: {e}");
+        }
+        self.reload_recent();
+    }
+}
+
+/// `list` with the item at `from` moved to `to`; none when either is outside it.
+pub fn moved<T: Clone>(list: &[T], from: usize, to: usize) -> Option<Vec<T>> {
+    if from >= list.len() || to >= list.len() {
+        return None;
+    }
+    let mut v = list.to_vec();
+    let x = v.remove(from);
+    v.insert(to, x);
+    Some(v)
+}
+
+/// What the history says of each track: plays (listens not skipped) and the last start.
+#[derive(Clone, Debug, Default)]
+pub struct Plays {
+    pub count: HashMap<String, i32>,
+    pub last: HashMap<String, i64>,
+    pub events: usize,
+}
+
+impl Plays {
+    pub fn of(events: &[Arc<lj_history::types::ListenEvent>]) -> Plays {
+        let mut p = Plays {
+            events: events.len(),
+            ..Default::default()
+        };
+        for e in events {
+            let id = e.track_id.as_str();
+            if !e.skipped {
+                *p.count.entry(id.to_string()).or_default() += 1;
+            }
+            let last = p.last.entry(id.to_string()).or_insert(e.started_at_ms);
+            *last = (*last).max(e.started_at_ms);
+        }
+        p
+    }
+
+    pub fn read(dir: &Path) -> Plays {
+        let history = lj_history::ListeningHistory::new(
+            lj_history::files::FileHistoryStore::in_directory(dir),
+        );
+        match history.all_events() {
+            Ok(ev) => Plays::of(&ev),
+            Err(e) => {
+                eprintln!("[stores] listening history: {e}");
+                Plays::default()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("lj-ui-stores-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn favorites_read_a_phone_file_and_toggle_as_the_phone() {
+        let d = scratch("fav");
+        // The phone's favorites.txt: ids, newest first, one a line.
+        fs::write(d.join("favorites.txt"), "/m/b.flac\n/m/a.mp3\n").unwrap();
+        let mut s = Stores::open(&d);
+        assert_eq!(s.favorite_list, ["/m/b.flac", "/m/a.mp3"]);
+        // Not all in: adds the missing one only.
+        let (added, removed) = s
+            .toggle_favorites(&["/m/a.mp3".into(), "/m/c.ogg".into()])
+            .unwrap();
+        assert_eq!((added, removed), (1, 0));
+        assert!(s.is_favorite("/m/c.ogg"));
+        assert_eq!(s.favorite_list[0], "/m/c.ogg", "newest first");
+        // All in: removes them all.
+        let (added, removed) = s
+            .toggle_favorites(&["/m/a.mp3".into(), "/m/c.ogg".into()])
+            .unwrap();
+        assert_eq!((added, removed), (0, 2));
+        let text = fs::read_to_string(d.join("favorites.txt")).unwrap();
+        assert_eq!(text.lines().collect::<Vec<_>>(), ["/m/b.flac"]);
+        // A second reader sees the same.
+        assert_eq!(Stores::open(&d).favorite_list, ["/m/b.flac"]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn playlists_round_trip_and_undo() {
+        let d = scratch("pl");
+        let mut s = Stores::open(&d);
+        let pl = s
+            .create_playlist("Road trip", &["/m/a".into(), "/m/b".into(), "/m/c".into()])
+            .unwrap();
+        s.create_playlist("Gym", &[]).unwrap();
+        // The newest playlist goes first, as on the phone.
+        assert_eq!(
+            s.playlist_list
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Gym", "Road trip"]
+        );
+        assert!(s.move_in_playlist(&pl.id, 0, 2).unwrap());
+        assert_eq!(
+            s.playlist(&pl.id).unwrap().track_ids,
+            ["/m/b", "/m/c", "/m/a"]
+        );
+        let change = s
+            .remove_from_playlist(&pl.id, &["/m/c".into()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.playlist(&pl.id).unwrap().track_ids, ["/m/b", "/m/a"]);
+        assert!(s.undo_remove(&pl.id, &change).unwrap());
+        assert_eq!(
+            s.playlist(&pl.id).unwrap().track_ids,
+            ["/m/b", "/m/c", "/m/a"]
+        );
+        assert!(s.toggle_smart(&pl.id).unwrap());
+        s.rename_playlist(&pl.id, "Long road").unwrap();
+        let (gone, at) = s.delete_playlist(&pl.id).unwrap().unwrap();
+        assert_eq!(at, 1);
+        assert!(s.playlist(&pl.id).is_none());
+        assert!(s.restore_playlist(&gone, at).unwrap());
+        // Read back from the file as a new window would, in the phone's v5 lines.
+        let again = Stores::open(&d);
+        let back = again.playlist(&pl.id).unwrap();
+        assert_eq!(back.name, "Long road");
+        assert!(back.include_in_smart);
+        assert_eq!(back.track_ids, ["/m/b", "/m/c", "/m/a"]);
+        let text = fs::read_to_string(d.join("playlists.txt")).unwrap();
+        assert!(text.lines().all(|l| l.starts_with("v5\u{1f}")), "{text:?}");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn hidden_and_recent_searches_round_trip() {
+        let d = scratch("hidden");
+        let mut s = Stores::open(&d);
+        s.hide(&["/m/b".into(), "/m/a".into()]).unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("hidden_tracks.txt")).unwrap(),
+            "/m/a\n/m/b"
+        );
+        s.unhide(&["/m/a".into()]).unwrap();
+        assert_eq!(Stores::open(&d).hidden_set.len(), 1);
+        s.record_search("weeknd");
+        s.record_search("yellow");
+        s.record_search("weeknd");
+        assert_eq!(s.recent_list, ["weeknd", "yellow"]);
+        s.forget_search("yellow");
+        assert_eq!(Stores::open(&d).recent_list, ["weeknd"]);
+        s.clear_searches();
+        assert!(s.recent_list.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn moved_keeps_everything() {
+        assert_eq!(moved(&[1, 2, 3, 4], 0, 3).unwrap(), [2, 3, 4, 1]);
+        assert_eq!(moved(&[1, 2, 3, 4], 3, 1).unwrap(), [1, 4, 2, 3]);
+        assert!(moved(&[1], 0, 1).is_none());
+    }
+}

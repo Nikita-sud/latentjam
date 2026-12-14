@@ -6,6 +6,7 @@
 
 mod app;
 mod covers;
+mod place;
 mod prio;
 mod settings;
 mod strings;
@@ -34,8 +35,14 @@ const ROBOTO: &[u8] = include_bytes!("../assets/fonts/Roboto-wdth-wght.ttf");
 
 /// Opens the window and runs until it is closed.
 pub fn run(deps: Deps) -> iced::Result {
-    let (w, h) = ui::layout::DEFAULT_WINDOW;
     let (min_w, min_h) = ui::layout::MIN_WINDOW;
+    let (dw, dh) = ui::layout::DEFAULT_WINDOW;
+    let saved = place::load(&deps.dirs.data, (min_w, min_h));
+    let (w, h) = saved.map_or((dw, dh), |p| (p.width, p.height));
+    let position = match saved.and_then(|p| p.at) {
+        Some((x, y)) => window::Position::Specific(iced::Point::new(x, y)),
+        None => window::Position::default(),
+    };
     iced::application(move || App::boot(deps.clone()), App::update, App::view)
         .title(App::title)
         .font(ROBOTO)
@@ -43,6 +50,7 @@ pub fn run(deps: Deps) -> iced::Result {
         .window(window::Settings {
             size: Size::new(w, h),
             min_size: Some(Size::new(min_w, min_h)),
+            position,
             ..window::Settings::default()
         })
         .theme(App::theme)

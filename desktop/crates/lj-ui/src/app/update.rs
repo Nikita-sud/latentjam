@@ -12,7 +12,7 @@ use lj_library::SongSortDirection;
 use lj_player::Command;
 
 use super::keys::{self, Action};
-use super::library::{self, Item, Lib, Sections};
+use super::library::{self, Item, Sections};
 use super::{
     Act, App, MenuKind, Message, OpenMenu, Page, Panel, QueueEvent, RowEvent, MAIN_LIST,
     QUEUE_LIST, SEARCH_FIELD,
@@ -91,18 +91,16 @@ impl App {
                     "[library] scan done: {} files, {} from cache, {} tags read, {} failed; walk {} ms, scan {} ms",
                     s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
                 );
-                let tracks: Arc<[lj_core::Track]> = result.tracks.clone().into();
-                self.send(Command::SetLibrary(tracks.clone()));
-                blocking(
-                    move || Arc::new(Lib::build(tracks)),
-                    move |lib| Message::LibraryReady(g, lib),
-                )
+                let _ = g;
+                self.x.scanned = result.tracks.clone().into();
+                self.rebuild_library()
             }
             Message::LibraryReady(g, lib) => {
                 if g == self.scan_generation {
                     self.scanning = None;
                 }
                 self.lib = lib;
+                self.x.folder_tree = None;
                 self.accent_for = None;
                 self.on_player_change();
                 self.rebuild();
@@ -153,6 +151,9 @@ impl App {
                 )
             }
             Message::ToggleSortDir => {
+                if self.x_toggle_dir() {
+                    return Task::none();
+                }
                 match self.page {
                     Page::Albums => {
                         self.album_sort.1 = self.album_sort.1.toggled();
@@ -256,6 +257,9 @@ impl App {
                 if self.panel == Some(Panel::Lyrics) && self.lyrics.is_none() {
                     return self.load_lyrics();
                 }
+                if self.panel == Some(Panel::Queue) {
+                    return self.reveal_playing_in_queue();
+                }
                 Task::none()
             }
             Message::ClosePanel => {
@@ -267,6 +271,9 @@ impl App {
                 self.menu = None;
                 if self.big && self.panel == Some(Panel::Queue) {
                     self.panel = None;
+                }
+                if self.big && self.panel != Some(Panel::Lyrics) {
+                    return self.reveal_playing_in_queue();
                 }
                 Task::none()
             }
@@ -303,7 +310,50 @@ impl App {
             }
             Message::Resized(s) => {
                 self.size = s;
+                self.place_later()
+            }
+            Message::FieldEscape => match self.menu {
+                None => self.dialog_escape().unwrap_or_else(Task::none),
+                Some(_) => Task::none(),
+            },
+            Message::Moved(p) => {
+                self.at = Some(p);
+                self.place_later()
+            }
+            Message::SavePlace(g) => {
+                if g == self.place_gen && !self.fullscreen && self.window.is_some() {
+                    let place = crate::place::Place {
+                        width: self.size.width,
+                        height: self.size.height,
+                        at: self.at.map(|p| (p.x, p.y)),
+                    };
+                    if let Err(e) = crate::place::save(&self.deps.dirs.data, &place) {
+                        eprintln!("[ui] window place not saved: {e}");
+                    }
+                }
                 Task::none()
+            }
+            Message::Screen(screen) => {
+                let Some(id) = self.window else {
+                    return Task::none();
+                };
+                let now = crate::place::Place {
+                    width: self.size.width,
+                    height: self.size.height,
+                    at: self.at.map(|p| (p.x, p.y)),
+                };
+                match screen {
+                    Some(s) => {
+                        let fit = now.fit((s.width, s.height));
+                        let mut tasks = Vec::new();
+                        if (fit.width, fit.height) != (now.width, now.height) {
+                            tasks.push(window::resize(id, Size::new(fit.width, fit.height)));
+                        }
+                        Task::batch(tasks)
+                    }
+                    // On no screen at all (a monitor that is gone): back to the main one.
+                    None => window::move_to(id, Point::new(40.0, 40.0)),
+                }
             }
             Message::Scale(s) => {
                 self.scale = s;
@@ -315,6 +365,11 @@ impl App {
                 Task::batch([
                     window::scale_factor(id).map(Message::Scale),
                     window::size(id).map(Message::Resized),
+                    window::position(id).map(|p| match p {
+                        Some(p) => Message::Moved(p),
+                        None => Message::Nothing,
+                    }),
+                    window::monitor_size(id).map(Message::Screen),
                 ])
             }
             Message::SystemTheme(mode) => {
@@ -324,6 +379,13 @@ impl App {
                     iced::theme::Mode::None => None,
                 };
                 self.apply_look();
+                Task::none()
+            }
+            Message::DesktopTheme(dark) => {
+                if self.system_dark.is_none() && dark.is_some() {
+                    self.system_dark = dark;
+                    self.apply_look();
+                }
                 Task::none()
             }
             Message::SetTheme(t) => {
@@ -349,13 +411,36 @@ impl App {
                 self.rebuild();
                 self.scroll_top()
             }
+            Message::X(x) => self.update_x(x),
             Message::SearchSubmit => {
+                if self.settings.remember_searches && !self.search.trim().is_empty() {
+                    let q = self.search.trim().to_string();
+                    self.x.stores.record_search(&q);
+                }
                 if self.page == Page::Search && self.list.sections.count() > 0 {
                     self.list.sel.move_to(0, false);
                 }
                 Task::none()
             }
             Message::Key(key, mods) => match keys::action(&key, mods, cfg!(target_os = "macos")) {
+                // A dialog takes only its own keys; the page under it waits.
+                Some(a) if self.x.dialog.is_some() => match a {
+                    Action::Escape if self.menu.is_none() => {
+                        self.dialog_escape().unwrap_or_else(Task::none)
+                    }
+                    Action::Escape => {
+                        self.menu = None;
+                        Task::none()
+                    }
+                    Action::Focus(back) => {
+                        if back {
+                            operation::focus_previous()
+                        } else {
+                            operation::focus_next()
+                        }
+                    }
+                    _ => Task::none(),
+                },
                 Some(a) => self.key(a),
                 None => Task::none(),
             },
@@ -430,7 +515,12 @@ impl App {
         self.page = page;
         self.list.sel.clear();
         self.rebuild();
-        self.scroll_top()
+        let load = match self.page {
+            Page::Statistics => self.load_stats(),
+            Page::Playlists | Page::Playlist(_) => self.load_plays(),
+            _ => Task::none(),
+        };
+        Task::batch([load, self.scroll_top()])
     }
 
     fn go_back(&mut self) -> Task<Message> {
@@ -468,6 +558,15 @@ impl App {
     pub(super) fn rebuild(&mut self) {
         let lib = self.lib.clone();
         let one = |songs: Vec<usize>| Sections::from_groups(vec![(String::new(), songs)]);
+        if let Some(sections) = self.x_sections() {
+            self.list.sections = sections;
+            let count = self.list.sections.count();
+            self.list.sel.clamp(count);
+            if count == 0 {
+                self.list.sel.clear();
+            }
+            return;
+        }
         self.list.sections = match &self.page {
             Page::Tracks => library::track_sections(&lib, self.track_sort.0, self.track_sort.1),
             Page::Search => one(library::search(&lib, &self.search)),
@@ -546,6 +645,7 @@ impl App {
         Offsets::new(self.list.sections.items.iter().map(|it| match it {
             Item::Header(_) => size::LETTER,
             Item::Row(..) => row,
+            Item::Folder(_) => size::GROUP_ROW,
         }))
     }
 
@@ -554,11 +654,11 @@ impl App {
             return Task::none();
         };
         let offsets = self.item_offsets();
-        // The album page has the hero above its rows.
-        let top = if matches!(self.page, Page::Album(_)) {
-            self.hero_height()
-        } else {
-            0.0
+        // The album and playlist pages have the hero above their rows, a folder its actions.
+        let top = match self.page {
+            Page::Album(_) | Page::Playlist(_) => self.hero_height(),
+            Page::Folders | Page::Folder(_) => crate::views::folder_top(self),
+            _ => 0.0,
         };
         let shifted = offsets.reveal(item, self.list.scroll - top, self.list_height());
         match shifted {
@@ -588,6 +688,13 @@ impl App {
     pub(super) fn play(&mut self, songs: Arc<[usize]>, index: usize) {
         if songs.is_empty() {
             return;
+        }
+        if self.page == Page::Search
+            && self.settings.remember_searches
+            && !self.search.trim().is_empty()
+        {
+            let q = self.search.trim().to_string();
+            self.x.stores.record_search(&q);
         }
         self.playing_from = self.source_name();
         self.send(Command::PlayTracks {
@@ -631,6 +738,20 @@ impl App {
                 .get(*i)
                 .and_then(|g| g.name.clone())
                 .unwrap_or_else(|| s::UNKNOWN_GENRE.to_string()),
+            Page::Playlist(super::extra::PlRef::User(id)) => self
+                .x
+                .stores
+                .playlist(id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+            Page::Playlist(super::extra::PlRef::Auto(k)) => super::extra::auto_name(*k).to_string(),
+            Page::Folders | Page::Folder(_) => self
+                .x
+                .folder
+                .as_ref()
+                .map(|n| n.name().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| s::TAB_FOLDERS.to_string()),
             _ => s::TAB_TRACKS.to_string(),
         }
     }
@@ -762,6 +883,31 @@ impl App {
 
     // ----- menus -----
 
+    /// Scrolls the queue (panel or the big player's card) so the playing row is the second in
+    /// view, with the one before it above.
+    fn reveal_playing_in_queue(&mut self) -> Task<Message> {
+        let y = queue_reveal_offset(self.ps.queue_index, self.ps.queue.len());
+        self.queue_scroll = y;
+        operation::scroll_to(QUEUE_LIST, AbsoluteOffset { x: 0.0, y })
+    }
+
+    /// Saves the window's place half a second after it stops changing.
+    fn place_later(&mut self) -> Task<Message> {
+        self.place_gen += 1;
+        let g = self.place_gen;
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let _ = tx.send(());
+                });
+                let _ = rx.await;
+            },
+            move |_| Message::SavePlace(g),
+        )
+    }
+
     fn window_size(&self) -> Size {
         self.size
     }
@@ -797,6 +943,10 @@ impl App {
     fn open_anchored(&mut self, kind: MenuKind, anchor: Rectangle) {
         match kind {
             MenuKind::Sort => {
+                if let Some(entries) = self.x_sort_menu() {
+                    self.open_under(entries, 200.0, anchor, false);
+                    return;
+                }
                 let entries = if self.page == Page::Albums {
                     self.album_sort_menu()
                 } else {
@@ -812,6 +962,10 @@ impl App {
                 let songs = self.page_songs();
                 let entries = self.album_menu(songs);
                 self.open_under(entries, 220.0, anchor, true);
+            }
+            MenuKind::Page => {
+                let entries = self.page_menu();
+                self.open_under(entries, 260.0, anchor, true);
             }
             MenuKind::Selection => {
                 let songs = self.page_songs();
@@ -916,6 +1070,7 @@ impl App {
                 let n = self.list.sections.count();
                 self.list.sel.select_all(n);
             }
+            Act::X(x) => return self.update_x(x),
         }
         Task::none()
     }
@@ -988,14 +1143,36 @@ impl App {
                 }
             }
             Action::Delete => {
-                if self.panel == Some(Panel::Queue) {
+                if self.panel == Some(Panel::Queue)
+                    && self.queue_sel.is_some()
+                    && self.list.sel.is_empty()
+                {
                     if let Some(i) = self.queue_sel {
                         self.send(Command::RemoveQueueItem(i));
                     }
+                } else if !self.big {
+                    return self.key_delete();
                 }
             }
+            Action::Favorite => return self.key_favorite(),
+            Action::Info => return self.key_info(),
+            Action::EditTags => return self.key_edit(),
+            Action::Rename => return self.key_rename(),
+            Action::Focus(_) => {}
             Action::MoveItem(d) => {
-                if self.panel == Some(Panel::Queue) || self.big {
+                let in_playlist = matches!(self.page, Page::Playlist(super::extra::PlRef::User(_)))
+                    && !self.x.pl_positions.is_empty()
+                    && self.list.sel.len() == 1
+                    && !self.big;
+                if in_playlist {
+                    if let Some(n) = self.list.sel.cursor() {
+                        let to = n as i64 + d as i64;
+                        if to >= 0 && (to as usize) < self.x.pl_positions.len() {
+                            self.move_playlist_row(n, to as usize);
+                            return self.reveal(to as usize);
+                        }
+                    }
+                } else if self.panel == Some(Panel::Queue) || self.big {
                     if let Some(i) = self.queue_sel {
                         let to = i as i64 + d as i64;
                         if to >= 0 && (to as usize) < self.ps.queue.len() {
@@ -1019,6 +1196,8 @@ impl App {
                 // The memo's chain: menu, selection, search, big player, panel.
                 if self.menu.is_some() {
                     self.menu = None;
+                } else if let Some(t) = self.dialog_escape() {
+                    return t;
                 } else if !self.list.sel.is_empty() {
                     self.list.sel.clear();
                 } else if self.page == Page::Search && !self.search.is_empty() {
@@ -1045,5 +1224,29 @@ impl App {
             }
         }
         Task::none()
+    }
+}
+
+/// Where the queue list starts so the playing row (`index`) shows with one row above it.
+pub(super) fn queue_reveal_offset(index: i32, count: usize) -> f32 {
+    if index <= 0 || count == 0 {
+        return 0.0;
+    }
+    let i = (index as usize).min(count - 1);
+    (i.saturating_sub(1)) as f32 * size::ROW
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::queue_reveal_offset;
+    use crate::theme::size;
+
+    #[test]
+    fn the_queue_opens_at_the_playing_row() {
+        assert_eq!(queue_reveal_offset(-1, 10), 0.0);
+        assert_eq!(queue_reveal_offset(0, 10), 0.0);
+        assert_eq!(queue_reveal_offset(1, 10), 0.0);
+        assert_eq!(queue_reveal_offset(5, 10), 4.0 * size::ROW);
+        assert_eq!(queue_reveal_offset(50, 10), 8.0 * size::ROW);
     }
 }

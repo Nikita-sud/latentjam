@@ -5,7 +5,8 @@
 //! on macOS, Delete becomes ⌘⌫, Back is ⌘[ (Backspace is left alone there), and F11 belongs to
 //! the system's own Enter Full Screen. Only keys no text field took reach this.
 
-use iced::keyboard::{key::Named, Key, Modifiers};
+use iced::keyboard::key::{Code, Named, Physical};
+use iced::keyboard::{Key, Modifiers};
 
 use crate::ui::selection::Step;
 
@@ -39,6 +40,74 @@ pub enum Action {
     Back,
     Escape,
     Fullscreen,
+    /// F: the selected tracks, else the playing one, to or from favorites.
+    Favorite,
+    /// Ctrl+I / ⌘I.
+    Info,
+    /// Ctrl+E / ⌘E.
+    EditTags,
+    /// F2: rename the playlist that is open.
+    Rename,
+    /// Tab / Shift+Tab between a dialog's fields (true = backwards).
+    Focus(bool),
+}
+
+/// The key as the table reads it: a character outside ASCII (a Cyrillic, Greek, Hebrew… layout)
+/// becomes the Latin character of the same physical key on a US keyboard, so ⌘K, M, R and the
+/// rest work whatever layout is on, as in other desktop apps.
+pub fn layout_free(key: Key, physical: Physical) -> Key {
+    let Key::Character(c) = &key else {
+        return key;
+    };
+    if c.is_ascii() {
+        return key;
+    }
+    let Physical::Code(code) = physical else {
+        return key;
+    };
+    let latin = match code {
+        Code::KeyA => "a",
+        Code::KeyB => "b",
+        Code::KeyC => "c",
+        Code::KeyD => "d",
+        Code::KeyE => "e",
+        Code::KeyF => "f",
+        Code::KeyG => "g",
+        Code::KeyH => "h",
+        Code::KeyI => "i",
+        Code::KeyJ => "j",
+        Code::KeyK => "k",
+        Code::KeyL => "l",
+        Code::KeyM => "m",
+        Code::KeyN => "n",
+        Code::KeyO => "o",
+        Code::KeyP => "p",
+        Code::KeyQ => "q",
+        Code::KeyR => "r",
+        Code::KeyS => "s",
+        Code::KeyT => "t",
+        Code::KeyU => "u",
+        Code::KeyV => "v",
+        Code::KeyW => "w",
+        Code::KeyX => "x",
+        Code::KeyY => "y",
+        Code::KeyZ => "z",
+        Code::Digit1 => "1",
+        Code::Digit2 => "2",
+        Code::Digit3 => "3",
+        Code::Digit4 => "4",
+        Code::Digit5 => "5",
+        Code::Digit6 => "6",
+        Code::Digit7 => "7",
+        Code::Digit8 => "8",
+        Code::Digit9 => "9",
+        Code::Digit0 => "0",
+        Code::Comma => ",",
+        Code::Slash => "/",
+        Code::BracketLeft => "[",
+        _ => return key,
+    };
+    Key::Character(latin.into())
 }
 
 pub fn action(key: &Key, m: Modifiers, mac: bool) -> Option<Action> {
@@ -61,6 +130,9 @@ pub fn action(key: &Key, m: Modifiers, mac: bool) -> Option<Action> {
                 ("q", false, false, false) => Some(Action::Queue),
                 ("l", false, false, false) => Some(Action::Lyrics),
                 ("n", false, false, false) => Some(Action::BigPlayer),
+                ("f", false, false, false) => Some(Action::Favorite),
+                ("i", true, false, false) => Some(Action::Info),
+                ("e", true, false, false) => Some(Action::EditTags),
                 ("/", false, false, _) => Some(Action::Search),
                 ("k" | "f", true, false, false) => Some(Action::Search),
                 ("r", true, false, false) => Some(Action::Refresh),
@@ -105,6 +177,8 @@ fn named(n: Named, m: Modifiers, primary: bool, plain: bool, mac: bool) -> Optio
         Named::Escape => Some(Action::Escape),
         Named::F5 if !primary => Some(Action::Refresh),
         Named::F11 if !mac => Some(Action::Fullscreen),
+        Named::F2 if plain && !m.shift() => Some(Action::Rename),
+        Named::Tab if !primary && !m.alt() => Some(Action::Focus(m.shift())),
         _ => None,
     }
 }
@@ -122,6 +196,55 @@ mod tests {
     }
 
     const NONE: Modifiers = Modifiers::empty();
+
+    #[test]
+    fn shortcuts_follow_the_physical_key_on_other_layouts() {
+        // Russian layout: the K key types "л", the R key "к", the comma key "б".
+        let k = layout_free(ch("л"), Physical::Code(Code::KeyK));
+        assert_eq!(action(&k, Modifiers::LOGO, true), Some(Action::Search));
+        let r = layout_free(ch("к"), Physical::Code(Code::KeyR));
+        assert_eq!(action(&r, NONE, false), Some(Action::Repeat));
+        let m = layout_free(ch("ь"), Physical::Code(Code::KeyM));
+        assert_eq!(action(&m, NONE, false), Some(Action::Mute));
+        let comma = layout_free(ch("б"), Physical::Code(Code::Comma));
+        assert_eq!(
+            action(&comma, Modifiers::CTRL, false),
+            Some(Action::Settings)
+        );
+        // A Latin layout keeps its own characters (AZERTY's A key types "q").
+        assert_eq!(layout_free(ch("q"), Physical::Code(Code::KeyA)), ch("q"));
+        // Named keys pass through.
+        let space = Key::Named(Named::Space);
+        assert_eq!(
+            layout_free(space.clone(), Physical::Code(Code::Space)),
+            space
+        );
+    }
+
+    #[test]
+    fn round_two_keys() {
+        assert_eq!(action(&ch("f"), NONE, false), Some(Action::Favorite));
+        assert_eq!(action(&ch("i"), Modifiers::CTRL, false), Some(Action::Info));
+        assert_eq!(action(&ch("i"), Modifiers::LOGO, true), Some(Action::Info));
+        assert_eq!(action(&ch("i"), Modifiers::CTRL, true), None);
+        assert_eq!(
+            action(&ch("e"), Modifiers::CTRL, false),
+            Some(Action::EditTags)
+        );
+        assert_eq!(
+            action(&named_key(Named::F2), NONE, true),
+            Some(Action::Rename)
+        );
+        assert_eq!(
+            action(&named_key(Named::Tab), Modifiers::SHIFT, false),
+            Some(Action::Focus(true))
+        );
+        // Ctrl+F is still search.
+        assert_eq!(
+            action(&ch("f"), Modifiers::CTRL, false),
+            Some(Action::Search)
+        );
+    }
 
     #[test]
     fn plain_keys() {

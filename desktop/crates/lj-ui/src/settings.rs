@@ -33,6 +33,20 @@ pub struct Settings {
     pub time_remaining: bool,
     /// The volume before Mute.
     pub unmuted_volume: f32,
+    /// The phone's privacy switch `save_listening_history`: off, no listen is written.
+    pub save_history: bool,
+    /// The phone's `remember_searches`.
+    pub remember_searches: bool,
+    /// Folders page: the flat list instead of the tree.
+    pub folders_as_list: bool,
+    /// "name", "recent", "modified".
+    pub folder_sort: String,
+    pub folder_desc: bool,
+    /// Folders marked "show as an album" (FolderTree keys), as the phone's `album_folders`.
+    pub album_folders: Vec<String>,
+    /// A playlist page's order: "custom", "recent", "title", "artist", "album", "duration", "plays".
+    pub playlist_sort: String,
+    pub playlist_desc: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +60,14 @@ impl Default for Settings {
             album_desc: false,
             time_remaining: false,
             unmuted_volume: 1.0,
+            save_history: true,
+            remember_searches: true,
+            folders_as_list: false,
+            folder_sort: "name".to_string(),
+            folder_desc: false,
+            album_folders: Vec::new(),
+            playlist_sort: "custom".to_string(),
+            playlist_desc: false,
         }
     }
 }
@@ -98,5 +120,8 @@ mod tests {
             serde_json::from_str(r#"{"theme":"light","time_remaining":true}"#).unwrap();
         assert_eq!(s.theme, ThemePref::Light);
         assert!(s.time_remaining);
+        // A file from round 1 keeps history on (the phone's default).
+        assert!(s.save_history && s.remember_searches);
+        assert_eq!(s.playlist_sort, "custom");
     }
 }

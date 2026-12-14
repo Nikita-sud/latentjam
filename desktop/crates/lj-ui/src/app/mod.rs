@@ -4,9 +4,15 @@
 //! The window's state, its messages, start-up and subscriptions. `update.rs` changes the state,
 //! `crate::views` draws it.
 
+pub mod data;
+pub mod extra;
 pub mod keys;
 pub mod library;
 mod menus;
+pub mod stats;
+#[cfg(test)]
+mod tag_e2e;
+pub mod tagform;
 mod update;
 
 use std::collections::{HashMap, HashSet};
@@ -49,6 +55,9 @@ pub enum Page {
     Album(String),
     Artist(usize),
     Genre(usize),
+    Playlist(extra::PlRef),
+    /// A folder of the tree, by its key.
+    Folder(String),
 }
 
 impl Page {
@@ -68,7 +77,14 @@ impl Page {
     pub fn is_track_list(&self) -> bool {
         matches!(
             self,
-            Page::Tracks | Page::Search | Page::Album(_) | Page::Artist(_) | Page::Genre(_)
+            Page::Tracks
+                | Page::Search
+                | Page::Album(_)
+                | Page::Artist(_)
+                | Page::Genre(_)
+                | Page::Playlist(_)
+                | Page::Folder(_)
+                | Page::Folders
         )
     }
 
@@ -78,6 +94,8 @@ impl Page {
             Page::Album(_) => Some(Page::Albums),
             Page::Artist(_) => Some(Page::Artists),
             Page::Genre(_) => Some(Page::Genres),
+            Page::Playlist(_) => Some(Page::Playlists),
+            Page::Folder(_) => Some(Page::Folders),
             Page::Search => None,
             p => Some(p.clone()),
         }
@@ -129,6 +147,7 @@ pub enum Act {
     SortTracks(SongSort),
     SortAlbums(AlbumSort),
     SelectAll,
+    X(extra::X),
 }
 
 /// Menus that open under a button.
@@ -138,6 +157,8 @@ pub enum MenuKind {
     Player,
     Album,
     Selection,
+    /// The ⋮ of the page that is open (a playlist, a folder).
+    Page,
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +205,18 @@ pub enum Message {
     Frame,
     Resized(Size),
     Scale(f32),
+    /// The window moved (its top-left corner, logical pixels).
+    Moved(Point),
+    /// Esc that a focused field took for itself (it only drops the focus there): with a dialog
+    /// open it still closes the dialog.
+    FieldEscape,
+    /// Write the window's place if nothing moved it since the request of that number.
+    SavePlace(u64),
+    /// The screen the window opened on: fit a remembered place to it.
+    Screen(Option<Size>),
+    /// The desktop's own light/dark answer on Linux (gsettings), used when the window system
+    /// gave none.
+    DesktopTheme(Option<bool>),
     Window(window::Id),
     SystemTheme(iced::theme::Mode),
     SetTheme(ThemePref),
@@ -192,6 +225,8 @@ pub enum Message {
     SearchInput(String),
     SearchSubmit,
     Key(keyboard::Key, keyboard::Modifiers),
+    /// Round two: favorites, playlists, folders, statistics, settings, dialogs.
+    X(extra::X),
     /// A press the anchor widget took before the button under it.
     Nothing,
 }
@@ -210,6 +245,8 @@ pub struct OpenMenu {
 pub struct ListState {
     /// Song indices in display order (track pages), or group indices (Artists, Genres).
     pub sections: Sections<usize>,
+    /// The folder rows of a Folders page, as `Item::Folder` counts them.
+    pub folders: Vec<Arc<lj_library::FolderNode>>,
     pub sel: Selection,
     pub scroll: f32,
     pub height: f32,
@@ -231,6 +268,9 @@ pub struct App {
     pub look: Look,
     pub window: Option<window::Id>,
     pub size: Size,
+    /// The window's top-left corner as last reported, and the requests to save it.
+    pub at: Option<Point>,
+    pub place_gen: u64,
     pub scale: f32,
     pub fullscreen: bool,
     pub page: Page,
@@ -258,6 +298,8 @@ pub struct App {
     pub fade: Fade,
     /// The track the accent is for, and whether its colour is known yet.
     pub accent_for: Option<(String, bool)>,
+    /// Round two's state: lists, dialogs, pages.
+    pub x: extra::State,
 }
 
 /// Thumbnail sizes (logical px) and their designed radius.
@@ -270,6 +312,7 @@ pub const BIG_COVER: (f32, f32) = (380.0, 24.0);
 impl App {
     pub fn boot(deps: Deps) -> (App, Task<Message>) {
         let library = Library::open(&deps.dirs);
+        let x = extra::State::open(&deps.dirs.data);
         let settings = Settings::load(&deps.dirs.data);
         let (player_tx, player_rx) = mpsc::unbounded();
         deps.player.subscribe(Box::new(move |s: &PlayerState| {
@@ -320,6 +363,8 @@ impl App {
                 crate::ui::layout::DEFAULT_WINDOW.0,
                 crate::ui::layout::DEFAULT_WINDOW.1,
             ),
+            at: None,
+            place_gen: 0,
             scale: 1.0,
             fullscreen: false,
             page: Page::Tracks,
@@ -344,6 +389,7 @@ impl App {
             seeds: HashMap::new(),
             fade: Fade::settled(Accent::target(None, &p)),
             accent_for: None,
+            x,
         };
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
@@ -369,25 +415,54 @@ impl App {
             app.start_scan()
         };
         let window = window::latest().and_then(|id| Task::done(Message::Window(id)));
-        let theme = iced::system::theme().map(Message::SystemTheme);
+        let theme = Task::batch([
+            iced::system::theme().map(Message::SystemTheme),
+            if cfg!(target_os = "linux") {
+                extra::run_blocking(crate::ui::desktop_theme::ask, Message::DesktopTheme)
+            } else {
+                Task::none()
+            },
+        ]);
         app.on_player_change();
+        // The privacy switch reaches the player before anything plays from the window.
+        app.send(Command::SetHistoryEnabled(app.settings.save_history));
+        let plays = app.load_plays();
         (
             app,
-            Task::batch([player_updates, cover_results, scan, menu, window, theme]),
+            Task::batch([
+                player_updates,
+                cover_results,
+                scan,
+                menu,
+                window,
+                theme,
+                plays,
+            ]),
         )
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             keyboard::listen().filter_map(|e| match e {
-                keyboard::Event::KeyPressed { key, modifiers, .. } => {
-                    Some(Message::Key(key, modifiers))
-                }
+                keyboard::Event::KeyPressed {
+                    key,
+                    physical_key,
+                    modifiers,
+                    ..
+                } => Some(Message::Key(
+                    keys::layout_free(key, physical_key),
+                    modifiers,
+                )),
                 _ => None,
             }),
             window::resize_events().map(|(_, s)| Message::Resized(s)),
-            iced::event::listen_with(|e, _, _| match e {
+            iced::event::listen_with(|e, s, _| match e {
                 iced::Event::Window(window::Event::Rescaled(s)) => Some(Message::Scale(s)),
+                iced::Event::Window(window::Event::Moved(p)) => Some(Message::Moved(p)),
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) if s == iced::event::Status::Captured => Some(Message::FieldEscape),
                 _ => None,
             }),
             iced::system::theme_changes().map(Message::SystemTheme),
@@ -484,7 +559,9 @@ impl App {
             return Some(h.clone());
         }
         self.covers.request(t, path, accent);
-        None
+        // While this size is read, another size of the same picture, scaled (the big player's
+        // cover changes size with the window; the bar's small one is always there).
+        self.memory.nearest(&t).cloned()
     }
 
     pub fn thumb_key(&self, key: FileKey, side: f32, radius: f32) -> Thumb {

@@ -50,6 +50,11 @@ pub enum Command {
     AddToQueue(TrackDescriptor),
     SetEqualizer(EqSettings),
     SleepTimer(SleepRequest),
+    /// The privacy switch for the listening history: off, no listen is written (the one in
+    /// progress is dropped); on again, recording starts with the next play.
+    SetHistoryEnabled(bool),
+    /// Empties the listening history, and keeps the listen in progress out of the emptied log.
+    ClearHistory,
     /// A button of the system's media controls.
     Media(MediaButton),
     /// Saves, writes the listen in progress, stops the sound and ends the player thread.

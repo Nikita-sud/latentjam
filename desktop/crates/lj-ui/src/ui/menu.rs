@@ -44,8 +44,10 @@ impl<A> Item<A> {
         }
     }
 
+    /// The key hint; an empty one shows none.
     pub fn hint(mut self, h: impl Into<String>) -> Self {
-        self.hint = Some(h.into());
+        let h = h.into();
+        self.hint = (!h.is_empty()).then_some(h);
         self
     }
 
