@@ -42,7 +42,7 @@ pub struct WindowPatch {
     pub pixel_height: u32,
     /// The picture, top row first: red, green, blue, alpha, a byte each, the colours already
     /// multiplied by the alpha; `pixel_width * pixel_height * 4` bytes. The numbers mean what
-    /// they mean in the window's own drawing: no colour matching is done.
+    /// they mean in the window's own drawing.
     pub rgba: Vec<u8>,
     /// Whether the patch lies under the window's own drawing, to be seen only where that
     /// drawing leaves a hole (alpha 0): then what the window draws later over the place, a menu
@@ -82,7 +82,7 @@ pub fn set_window_patch_if(
         // SAFETY: documented AppKit and QuartzCore calls with the types they take, on the main
         // thread; the bitmap copies the picture, and the layer keeps the image it is given.
         unsafe {
-            let Some(image) = image_of(&window, &patch) else {
+            let Some(image) = image_of(&patch) else {
                 return;
             };
             let view: Option<Retained<AnyObject>> = msg_send![&*window, contentView];
@@ -217,9 +217,10 @@ unsafe impl RefEncode for CGImage {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
 }
 
-/// The picture as an image in the colour space of the window's screen, so that the compositor
-/// changes none of its numbers, as it changes none of the window's own drawing.
-unsafe fn image_of(window: &Retained<AnyObject>, patch: &WindowPatch) -> Option<*const CGImage> {
+/// The picture as an sRGB image: that is how the compositor reads the window's own drawing, so
+/// the same numbers give the same colour in both (seen on a P3 screen, 2026-12-14: tagged with
+/// the screen's own space the patch stood out from the bar around it; as sRGB it does not).
+unsafe fn image_of(patch: &WindowPatch) -> Option<*const CGImage> {
     let class = AnyClass::get(c"NSBitmapImageRep")?;
     let (w, h) = (patch.pixel_width as isize, patch.pixel_height as isize);
     let space = NSString::from_str("NSDeviceRGBColorSpace");
@@ -246,8 +247,11 @@ unsafe fn image_of(window: &Retained<AnyObject>, patch: &WindowPatch) -> Option<
     for (i, line) in patch.rgba.chunks_exact(row).enumerate() {
         std::ptr::copy_nonoverlapping(line.as_ptr(), data.add(i * stride as usize), row);
     }
-    let screen_space: Option<Retained<AnyObject>> = msg_send![&**window, colorSpace];
-    let tagged: Option<Retained<AnyObject>> = match &screen_space {
+    let srgb: Option<Retained<AnyObject>> = match AnyClass::get(c"NSColorSpace") {
+        Some(class) => msg_send![class, sRGBColorSpace],
+        None => None,
+    };
+    let tagged: Option<Retained<AnyObject>> = match &srgb {
         Some(s) => msg_send![&*rep, bitmapImageRepByRetaggingWithColorSpace: &**s],
         None => None,
     };
