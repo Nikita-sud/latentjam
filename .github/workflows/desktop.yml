@@ -1,0 +1,84 @@
+name: Verify desktop
+# The Rust desktop app in desktop/. Builds and tests only: nothing is published, no secrets are read.
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - "tools/desktop/**"
+      - "tools/fuzz/corpus/**"
+      - "androidApp/src/main/assets/ml/*.onnx"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "tools/desktop/**"
+      - "tools/fuzz/corpus/**"
+      - "androidApp/src/main/assets/ml/*.onnx"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # The toolchain the desktop code is developed with; clippy runs with -D warnings, so it is pinned.
+  RUST_TOOLCHAIN: "1.98.0"
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            os: ubuntu-24.04
+          - name: Windows x64
+            os: windows-2025
+          - name: macOS arm64
+            os: macos-15
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      # The tag and decoder tests read binary files from the repository byte for byte.
+      - name: Keep line endings as committed
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
+          rustup default "$RUST_TOOLCHAIN"
+          rustc -vV
+      - name: Processor
+        run: |
+          uname -m
+          if [ "$RUNNER_OS" = Linux ]; then grep -m1 "model name" /proc/cpuinfo; grep -m1 -o -w -E "avx2|avx512f|fma" /proc/cpuinfo | sort -u | tr "\n" " "; echo; fi
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Tests, debug build
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Tests, release build
+        run: cargo test --locked --workspace --release --no-fail-fast
+      - name: Tests without vector code
+        run: cargo test --locked --release -p lj-infer --no-fail-fast
+        env:
+          LJ_INFER_NO_SIMD: "1"
+      - name: Release binary
+        run: |
+          cargo build --locked --release
+          ls -l target/release/latentjam*
