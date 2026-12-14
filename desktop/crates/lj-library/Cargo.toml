@@ -1,0 +1,14 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-library"
+description = "LatentJam desktop: the library model (catalog, sorting, folders, playlists), ported from the phone apps' own Kotlin library package"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Artist credit splitting, genre splitting, CRC-32 and the Kotlin string rules already ported there.
+lj-tags = { path = "../lj-tags" }
