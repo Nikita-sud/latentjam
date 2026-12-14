@@ -219,6 +219,8 @@ pub struct PlaybackFailure {
     pub track_id: TrackId,
     pub unsupported_format: bool,
     pub title: Option<String>,
+    /// What went wrong, in words (the desktop shows it; the phone's type has no such field).
+    pub message: Option<String>,
 }
 
 #[cfg(test)]

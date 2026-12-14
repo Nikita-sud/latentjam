@@ -4,133 +4,169 @@
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lj_core::{AudioOutput, Error, PcmFormat, Result};
+use lj_core::{AudioOutput, Error, OutputEvent, PcmFormat, RenderCallback, Result};
 
-/// How far ahead of the clock writes may get, like a device buffer.
-const AHEAD_MS: u64 = 200;
+/// Frames rendered per call, like a device period.
+const BLOCK_FRAMES: usize = 1024;
+/// The WAV header's sizes are brought up to date this often (in rendered blocks), so a killed
+/// process still leaves a readable file without a seek after every block.
+const HEADER_EVERY_BLOCKS: u32 = 16;
 
-/// An output without a device: it takes samples at real-time speed and throws them away, or writes
-/// them to a WAV file. For machines without sound and for tests that must stay silent.
+/// An output without a device: a thread of its own calls the render callback in fixed blocks, in
+/// real time (`paced`) or as fast as it returns, and throws the samples away or writes them to a
+/// WAV file. For machines without sound and for checks that must stay silent.
+///
+/// It plays at the format it is opened with: a device that takes any rate.
 pub struct NullOutput {
-    format: Option<PcmFormat>,
-    written: u64,
-    /// Played frames at `since`; the clock adds elapsed time on top while running.
-    clock_base: u64,
-    since: Option<Instant>,
-    paused: bool,
     wav_path: Option<PathBuf>,
-    wav: Option<WavWriter>,
+    paced: bool,
+    format: Option<PcmFormat>,
+    thread: Option<RenderThread>,
+    /// The recording was begun by an earlier stream of this output: a later one goes on in it.
+    wav_begun: bool,
+}
+
+struct RenderThread {
+    paused: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
 }
 
 impl NullOutput {
+    /// Paced in real time; records into `wav_path` when given.
     pub fn new(wav_path: Option<PathBuf>) -> NullOutput {
         NullOutput {
-            format: None,
-            written: 0,
-            clock_base: 0,
-            since: None,
-            paused: false,
             wav_path,
-            wav: None,
+            paced: true,
+            format: None,
+            thread: None,
+            wav_begun: false,
         }
     }
 
-    fn rate(&self) -> u64 {
-        self.format
-            .map(|f| u64::from(f.sample_rate))
-            .unwrap_or(44_100)
+    /// Renders as fast as the callback returns (for measurements and tests).
+    pub fn unpaced(wav_path: Option<PathBuf>) -> NullOutput {
+        let mut output = NullOutput::new(wav_path);
+        output.paced = false;
+        output
     }
 
-    fn played(&self) -> u64 {
-        let running = match self.since {
-            Some(s) if !self.paused => s.elapsed().as_micros() as u64 * self.rate() / 1_000_000,
-            _ => 0,
-        };
-        (self.clock_base + running).min(self.written)
+    fn stop_thread(&mut self) {
+        if let Some(mut t) = self.thread.take() {
+            t.stop.store(true, Ordering::Release);
+            if let Some(j) = t.join.take() {
+                let _ = j.join();
+            }
+        }
     }
 }
 
 impl AudioOutput for NullOutput {
-    fn configure(&mut self, format: PcmFormat) -> Result<()> {
-        if let Some(path) = &self.wav_path {
-            match &self.wav {
-                None => self.wav = Some(WavWriter::create(path.clone(), format)?),
-                Some(w) if w.format != format => {
-                    eprintln!("[audio] wav recording keeps its first format; this track differs");
-                }
-                Some(_) => {}
-            }
-        }
+    fn open(&mut self, preferred: PcmFormat) -> Result<PcmFormat> {
+        self.stop_thread();
+        let format = PcmFormat {
+            sample_rate: preferred.sample_rate.max(1),
+            channels: preferred.channels.max(1),
+        };
         self.format = Some(format);
-        self.flush();
-        Ok(())
+        Ok(format)
     }
 
-    fn write(&mut self, samples: &[f32]) -> Result<()> {
-        let Some(fmt) = self.format else {
-            return Err(Error::Device("write before configure".into()));
+    fn start(&mut self, mut render: RenderCallback) -> Result<()> {
+        self.stop_thread();
+        let Some(format) = self.format else {
+            return Err(Error::Device("start before open".into()));
         };
-        if let Some(w) = self.wav.as_mut() {
-            w.write(samples)?;
-        }
-        // An empty buffer is an underrun: the clock restarts from what is queued now.
-        let played = self.played();
-        if played >= self.written {
-            self.clock_base = self.written;
-            self.since = Some(Instant::now());
-        }
-        self.written += (samples.len() / usize::from(fmt.channels.max(1))) as u64;
-        let ahead = AHEAD_MS * self.rate() / 1000;
-        while !self.paused && self.written.saturating_sub(self.played()) > ahead {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let mut wav = match &self.wav_path {
+            Some(path) => Some(WavWriter::open(path.clone(), format, self.wav_begun)?),
+            None => None,
+        };
+        self.wav_begun |= wav.is_some();
+        let paused = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (thread_paused, thread_stop) = (paused.clone(), stop.clone());
+        let paced = self.paced;
+        let join = std::thread::Builder::new()
+            .name("audio-null".into())
+            .spawn(move || {
+                let channels = usize::from(format.channels.max(1));
+                let mut block = vec![0f32; BLOCK_FRAMES * channels];
+                let block_time = Duration::from_secs_f64(
+                    BLOCK_FRAMES as f64 / f64::from(format.sample_rate.max(1)),
+                );
+                let mut due = Instant::now();
+                let mut blocks = 0u32;
+                while !thread_stop.load(Ordering::Acquire) {
+                    if thread_paused.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(5));
+                        due = Instant::now();
+                        continue;
+                    }
+                    render(&mut block);
+                    if let Some(w) = wav.as_mut() {
+                        let header = blocks.is_multiple_of(HEADER_EVERY_BLOCKS);
+                        if let Err(e) = w.write(&block, header) {
+                            eprintln!("[audio] wav recording stopped: {e}");
+                            wav = None;
+                        }
+                    }
+                    blocks = blocks.wrapping_add(1);
+                    if paced {
+                        due += block_time;
+                        let now = Instant::now();
+                        if due > now {
+                            std::thread::sleep(due - now);
+                        } else if now - due > Duration::from_millis(200) {
+                            // Far behind (the machine was suspended): do not catch up in a burst.
+                            due = now;
+                        }
+                    }
+                }
+                if let Some(mut w) = wav {
+                    let _ = w.finish();
+                }
+            })
+            .map_err(|e| Error::Device(e.to_string()))?;
+        self.thread = Some(RenderThread {
+            paused,
+            stop,
+            join: Some(join),
+        });
         Ok(())
     }
 
     fn set_paused(&mut self, paused: bool) {
-        if paused == self.paused {
-            return;
-        }
-        if paused {
-            self.clock_base = self.played();
-            self.paused = true;
-        } else {
-            self.paused = false;
-            self.since = Some(Instant::now());
+        if let Some(t) = &self.thread {
+            t.paused.store(paused, Ordering::Release);
         }
     }
 
-    fn played_frames(&self) -> u64 {
-        self.played()
+    fn stop(&mut self) {
+        self.stop_thread();
     }
 
-    fn written_frames(&self) -> u64 {
-        self.written
+    fn poll_event(&mut self) -> Option<OutputEvent> {
+        None
     }
 
-    fn flush(&mut self) {
-        self.written = 0;
-        self.clock_base = 0;
-        self.since = Some(Instant::now());
-    }
-
-    fn close(&mut self) {
-        if let Some(mut w) = self.wav.take() {
-            let _ = w.finish();
-        }
+    fn device_format(&mut self, preferred: PcmFormat) -> Result<PcmFormat> {
+        Ok(self.format.unwrap_or(preferred))
     }
 }
 
 impl Drop for NullOutput {
     fn drop(&mut self) {
-        self.close();
+        self.stop_thread();
     }
 }
 
-/// 16-bit PCM WAV, header sizes kept current after every write so a killed process still leaves
-/// a readable file.
+/// 16-bit PCM WAV. A stream started again (after a device change) goes on in the recording an
+/// earlier stream of the same output began, when the format is the same; otherwise it starts anew.
 struct WavWriter {
     file: BufWriter<File>,
     format: PcmFormat,
@@ -138,7 +174,12 @@ struct WavWriter {
 }
 
 impl WavWriter {
-    fn create(path: PathBuf, format: PcmFormat) -> Result<WavWriter> {
+    fn open(path: PathBuf, format: PcmFormat, append: bool) -> Result<WavWriter> {
+        if append {
+            if let Some(existing) = Self::existing(&path, format) {
+                return Ok(existing);
+            }
+        }
         let mut w = WavWriter {
             file: BufWriter::new(File::create(path)?),
             format,
@@ -146,6 +187,28 @@ impl WavWriter {
         };
         w.header()?;
         Ok(w)
+    }
+
+    /// The file at `path` opened for appending, when it is a recording of `format` by this writer.
+    fn existing(path: &std::path::Path, format: PcmFormat) -> Option<WavWriter> {
+        let bytes = std::fs::read(path).ok()?;
+        if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[36..40] != b"data" {
+            return None;
+        }
+        let channels = u16::from_le_bytes([bytes[22], bytes[23]]);
+        let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+        if channels != format.channels || rate != format.sample_rate {
+            return None;
+        }
+        let data_bytes = (bytes.len() - 44) as u32;
+        let file = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+        let mut w = WavWriter {
+            file: BufWriter::new(file),
+            format,
+            data_bytes,
+        };
+        w.header().ok()?;
+        Some(w)
     }
 
     fn header(&mut self) -> std::io::Result<()> {
@@ -169,14 +232,17 @@ impl WavWriter {
         Ok(())
     }
 
-    fn write(&mut self, samples: &[f32]) -> std::io::Result<()> {
+    fn write(&mut self, samples: &[f32], header: bool) -> std::io::Result<()> {
         for s in samples {
             let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
             self.file.write_all(&v.to_le_bytes())?;
         }
         self.data_bytes = self.data_bytes.saturating_add((samples.len() * 2) as u32);
-        self.header()?;
-        self.file.flush()
+        if header {
+            self.header()?;
+            self.file.flush()?;
+        }
+        Ok(())
     }
 
     fn finish(&mut self) -> std::io::Result<()> {
@@ -188,25 +254,62 @@ impl WavWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    fn counting(counter: Arc<AtomicU64>) -> RenderCallback {
+        Box::new(move |out: &mut [f32]| {
+            out.fill(0.25);
+            counter.fetch_add((out.len() / 2) as u64, Ordering::Relaxed);
+        })
+    }
 
     #[test]
-    fn plays_in_real_time_and_pauses() {
+    fn renders_in_real_time_and_pauses() {
         let mut o = NullOutput::new(None);
-        o.configure(PcmFormat {
-            sample_rate: 1000,
-            channels: 1,
+        let format = o
+            .open(PcmFormat {
+                sample_rate: 48_000,
+                channels: 2,
+            })
+            .unwrap();
+        assert_eq!(format.sample_rate, 48_000);
+        let frames = Arc::new(AtomicU64::new(0));
+        o.start(counting(frames.clone())).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let after = frames.load(Ordering::Relaxed);
+        // About 0.3 s of audio; generous bounds for a busy test machine.
+        assert!((5_000..40_000).contains(&after), "{after} frames in 0.3 s");
+        o.set_paused(true);
+        std::thread::sleep(Duration::from_millis(30));
+        let held = frames.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(frames.load(Ordering::Relaxed), held);
+        o.stop();
+    }
+
+    #[test]
+    fn records_what_it_renders_into_a_wav_file() {
+        let path = std::env::temp_dir().join(format!("lj-null-{}.wav", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut o = NullOutput::unpaced(Some(path.clone()));
+        o.open(PcmFormat {
+            sample_rate: 8_000,
+            channels: 2,
         })
         .unwrap();
-        let start = Instant::now();
-        // 500 ms of audio with a 200 ms buffer: writing must take about 300 ms.
-        for _ in 0..10 {
-            o.write(&[0.0; 50]).unwrap();
+        let frames = Arc::new(AtomicU64::new(0));
+        o.start(counting(frames.clone())).unwrap();
+        while frames.load(Ordering::Relaxed) < 20_000 {
+            std::thread::yield_now();
         }
-        let took = start.elapsed().as_millis();
-        assert!((250..600).contains(&took), "took {took} ms");
-        o.set_paused(true);
-        let p = o.played_frames();
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(o.played_frames(), p);
+        o.stop();
+        let rendered = frames.load(Ordering::Relaxed);
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((bytes.len() - 44) as u64, rendered * 4);
+        let data = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]);
+        assert_eq!(u64::from(data), rendered * 4);
+        let first = i16::from_le_bytes([bytes[44], bytes[45]]);
+        assert_eq!(first, (0.25f32 * 32767.0) as i16);
     }
 }

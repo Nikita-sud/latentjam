@@ -21,6 +21,13 @@ lavapipe here), x86-64 when the host is an ARM machine.
 - `play-scenario.sh`: records the null sink while clicking through play / pause / resume / next /
   a failing file / a natural track end / previous, with an `aplay` reference tone first.
 - `segments.py`: splits a recording into runs of one pitch (or silence), 50 ms steps.
+- `make-gapless-music.sh`: gapless pairs (one sine cut at sample 110431 and encoded as two files,
+  in FLAC, MP3, AAC, Vorbis, Opus and ALAC, one pitch each) and a 20 s seek file whose pitch steps
+  up 50 Hz each second. Run after `DURATION=4 make-test-music.sh` for short tones.
+- `player-scenario.sh`: records the null sink while the player plays the whole list in order (the
+  tones, then the gapless pairs), seeks in the seek file, pauses and resumes.
+- `joins.py`: fits a sine to every 5 ms of each gapless pair's pitch in a recording; a gap or a
+  click at the cut shows as a window that does not fit.
 - `measure.sh`: `mem <pid>` (RSS/PSS from smaps_rollup), `cpu <pid> [s]`, `cold_start`.
 
 ## Build the image and start the container
@@ -107,7 +114,8 @@ app's start delay with the `aplay` reference tone in the same recording, not wit
 
 - `LATENTJAM_HOME=<dir>`: data in `<dir>/data`, cache in `<dir>/cache` instead of the XDG folders.
 - `LATENTJAM_AUDIO_OUTPUT=null` or `wav:<path>`: no sound device; play in real time into nothing,
-  or into a 16-bit WAV file (written as samples are queued, one format per file).
+  or into a 16-bit WAV file (what the player renders, in blocks of 1024 frames; a stream opened
+  again at the same format goes on in the same file).
 - `LATENTJAM_OUTPUT_RATE=device` or `source`: keep the sound device at its own rate and resample
   in the app, or open it at the file's rate. Default: `source` on Linux (ALSA's default device is a
   sound server that converts by itself), `device` on macOS and Windows (asking for another rate

@@ -10,12 +10,11 @@ pub mod filename;
 pub mod library;
 pub mod model;
 pub mod pathcodec;
-pub mod player;
 pub mod traits;
 
 pub use error::{Error, Result};
 pub use model::{track_key, TagInfo, Track, TrackId};
 pub use traits::{
     AppDirs, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaControls, NowPlaying,
-    PcmFormat, TagReader,
+    OutputEvent, PcmFormat, RenderCallback, TagReader,
 };

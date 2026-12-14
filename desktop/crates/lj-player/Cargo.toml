@@ -1,0 +1,19 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-player"
+description = "LatentJam desktop: the player: the playback session driven on its own thread, fed by the app's decoders, sounding through the output, remembered across restarts and written to the listening history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core.workspace = true
+lj-audio.workspace = true
+lj-dsp = { path = "../lj-dsp" }
+lj-history = { path = "../lj-history" }
+lj-playback = { path = "../lj-playback" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

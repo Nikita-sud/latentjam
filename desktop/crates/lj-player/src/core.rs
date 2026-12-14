@@ -1,0 +1,1216 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The player, synchronous: commands in, [`PlayerCore::tick`] to move time on, states out. The
+//! [`Player`](crate::Player) runs it on a thread of its own; tests drive it directly.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lj_core::{
+    track_key, AudioOutput, DecoderFactory, MediaButton, MediaControls, OutputEvent, PcmFormat,
+    TagReader, Track,
+};
+use lj_dsp::EqSettings;
+use lj_playback::crossfade::sanitize_crossfade_seconds;
+use lj_playback::model::{NowPlaying, PlaybackStart, RepeatMode, TrackDescriptor, TrackId};
+use lj_playback::queue_transitions::{
+    row_after_removing_current, source_order_keeping_current, source_queue_after_manual_insert,
+    source_queue_after_visible_reorder, SourceQueueInsertion,
+};
+use lj_playback::random::{shuffle, KotlinRandom};
+use lj_playback::session::{PlaybackSession, SessionConfig};
+use lj_playback::sleep_timer::{SleepTimerController, SleepTimerHost, SleepTimerState};
+use lj_playback::starts::{moved_toward_playhead, PlaybackStartLedger};
+use lj_playback::temporary::temporary_track_id;
+use lj_playback::ShuffleMode;
+
+use crate::history::{HistoryRecorder, HistoryView};
+use crate::opener::{probe_format, AppOpener};
+use crate::persist::{self, repeat_from_name, repeat_name, resume_position_ms, SavedPlayback};
+use crate::state::{Command, PlayerState, SleepRequest};
+
+/// Milliseconds since the Unix epoch.
+pub type Clock = Box<dyn FnMut() -> i64 + Send>;
+
+/// A function told of every new state.
+pub type Listener = Box<dyn FnMut(&PlayerState) + Send>;
+
+/// The output stream is paused after the session has been silent this long, so a paused player
+/// costs no CPU.
+const QUIET_MS: i64 = 500;
+/// A state that differs only in its position is published this often (the phone's ticker,
+/// PlaybackHistoryRecorder.kt: "~2×/s").
+const POSITION_PUBLISH_MS: i64 = 500;
+/// The system's media panel is told the position at most this often (it extrapolates between).
+const MEDIA_PUBLISH_MS: i64 = 1_000;
+/// After the device failed to open, the next try waits this long.
+const DEVICE_RETRY_MS: i64 = 2_000;
+
+/// How the player is built.
+#[derive(Clone, Debug)]
+pub struct PlayerConfig {
+    /// Where the saved queue and the listening history live; `None` writes nothing.
+    pub data_dir: Option<PathBuf>,
+    /// The format asked of the device before any track tells a better one.
+    pub preferred_format: PcmFormat,
+    pub max_block_frames: usize,
+    pub equalizer: bool,
+    /// Decoded audio kept ahead per open track.
+    pub ring_seconds: u32,
+    /// The shuffle's seed; `None`: from the clock.
+    pub shuffle_seed: Option<i64>,
+}
+
+impl Default for PlayerConfig {
+    fn default() -> Self {
+        PlayerConfig {
+            data_dir: None,
+            preferred_format: PcmFormat {
+                sample_rate: 48_000,
+                channels: 2,
+            },
+            max_block_frames: 4096,
+            equalizer: true,
+            ring_seconds: 2,
+            shuffle_seed: None,
+        }
+    }
+}
+
+/// A queue waiting for the session (restored at launch, or carried over a device change).
+struct Pending {
+    queue: Vec<TrackDescriptor>,
+    index: usize,
+    position_ms: i64,
+    play: bool,
+    ledger: Option<PlaybackStartLedger>,
+    start: Option<PlaybackStart>,
+}
+
+#[derive(Default)]
+struct SleepHost {
+    pause: bool,
+    finishing: Option<bool>,
+}
+
+impl SleepTimerHost for SleepHost {
+    fn pause(&mut self) {
+        self.pause = true;
+    }
+    fn set_finishing_current_track(&mut self, finishing: bool) {
+        self.finishing = Some(finishing);
+    }
+}
+
+/// What the saved file holds, compared before a write: equal keys, nothing to write.
+#[derive(Clone, Debug, PartialEq)]
+struct SaveKey {
+    queue_generation: u64,
+    index: i32,
+    position_ms: i64,
+    repeat: RepeatMode,
+    shuffle: bool,
+    volume: f32,
+    crossfade: i32,
+    equalizer: EqSettings,
+}
+
+pub struct PlayerCore {
+    config: PlayerConfig,
+    factory: Arc<dyn DecoderFactory + Sync>,
+    tags: Option<Arc<dyn TagReader>>,
+    output: Box<dyn AudioOutput>,
+    session: Option<PlaybackSession<AppOpener>>,
+    format: Option<PcmFormat>,
+    output_paused: bool,
+    quiet_since: Option<i64>,
+    retry_at: Option<i64>,
+    pending: Option<Pending>,
+    repeat: RepeatMode,
+    shuffle: bool,
+    volume: f32,
+    crossfade_seconds: i32,
+    equalizer: EqSettings,
+    source_queue: Vec<TrackDescriptor>,
+    random: KotlinRandom,
+    library: Arc<[Track]>,
+    library_index: Option<HashMap<TrackId, usize>>,
+    history: Option<HistoryRecorder>,
+    sleep: SleepTimerController<SleepHost>,
+    last_error: Option<String>,
+    save_path: Option<PathBuf>,
+    saved_key: Option<SaveKey>,
+    queue_generation: u64,
+    queue_arc: Arc<[TrackDescriptor]>,
+    queue_arc_generation: u64,
+    clock: Clock,
+    state: PlayerState,
+    published_at: i64,
+    media: Option<Box<dyn MediaControls>>,
+    media_published: Option<(lj_core::NowPlaying, i64)>,
+    listeners: Vec<Listener>,
+    /// Shut down: commands and ticks do nothing more.
+    shut: bool,
+}
+
+fn system_clock() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+impl PlayerCore {
+    /// A player of `factory`'s files sounding through `output`. The saved queue (if any) is put
+    /// back paused; the device opens at the first command that needs sound.
+    pub fn new(
+        config: PlayerConfig,
+        factory: Arc<dyn DecoderFactory + Sync>,
+        output: Box<dyn AudioOutput>,
+    ) -> PlayerCore {
+        PlayerCore::with_clock(config, factory, output, Box::new(system_clock))
+    }
+
+    /// As [`new`](Self::new), with a clock of the caller's (tests).
+    pub fn with_clock(
+        config: PlayerConfig,
+        factory: Arc<dyn DecoderFactory + Sync>,
+        output: Box<dyn AudioOutput>,
+        mut clock: Clock,
+    ) -> PlayerCore {
+        let now = clock();
+        let seed = config.shuffle_seed.unwrap_or(now);
+        let save_path = config.data_dir.as_ref().map(|d| d.join(persist::FILE_NAME));
+        let history = config
+            .data_dir
+            .as_ref()
+            .map(|d| HistoryRecorder::in_directory(d));
+        let mut core = PlayerCore {
+            config,
+            factory,
+            tags: None,
+            output,
+            session: None,
+            format: None,
+            output_paused: false,
+            quiet_since: None,
+            retry_at: None,
+            pending: None,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            volume: 1.0,
+            crossfade_seconds: 0,
+            equalizer: EqSettings::default(),
+            source_queue: Vec::new(),
+            random: KotlinRandom::from_long(seed),
+            library: Arc::from(Vec::new()),
+            library_index: None,
+            history,
+            sleep: SleepTimerController::new(SleepHost::default()),
+            last_error: None,
+            save_path,
+            saved_key: None,
+            queue_generation: 1,
+            queue_arc: Arc::from(Vec::new()),
+            queue_arc_generation: 0,
+            clock,
+            state: PlayerState::default(),
+            published_at: i64::MIN / 2,
+            media: None,
+            media_published: None,
+            listeners: Vec::new(),
+            shut: false,
+        };
+        core.restore();
+        core.state = core.build_state();
+        core.saved_key = Some(core.save_key());
+        core
+    }
+
+    /// Reads tags of opened files that the library does not hold.
+    pub fn set_tag_reader(&mut self, tags: Arc<dyn TagReader>) {
+        self.tags = Some(tags);
+    }
+
+    /// The system's media controls, told what plays.
+    pub fn set_media_controls(&mut self, media: Box<dyn MediaControls>) {
+        self.media = Some(media);
+        self.media_published = None;
+        self.publish_media(true);
+    }
+
+    pub fn add_listener(&mut self, listener: Listener) {
+        self.listeners.push(listener);
+    }
+
+    pub fn state(&self) -> &PlayerState {
+        &self.state
+    }
+
+    /// The history recorder (tests read the log through it).
+    pub fn history(&self) -> Option<&HistoryRecorder> {
+        self.history.as_ref()
+    }
+
+    /// The format the session plays at, once the device is open.
+    pub fn format(&self) -> Option<PcmFormat> {
+        self.format
+    }
+
+    /// Whether nothing needs the clock often: no sound, nothing waiting on a device.
+    pub fn idle(&self) -> bool {
+        match &self.session {
+            None => self.pending.as_ref().is_none_or(|p| !p.play),
+            Some(_) => self.output_paused,
+        }
+    }
+
+    fn restore(&mut self) {
+        let Some(path) = &self.save_path else {
+            return;
+        };
+        let Some(saved) = persist::load(path) else {
+            return;
+        };
+        self.repeat = repeat_from_name(&saved.repeat);
+        self.shuffle = saved.shuffle;
+        self.volume = saved.volume;
+        self.crossfade_seconds = saved.crossfade_seconds;
+        self.equalizer = saved.equalizer.settings();
+        self.source_queue = saved.source_tracks();
+        if let Some((index, position_ms)) = saved.start() {
+            let queue = saved.tracks();
+            if self.source_queue.is_empty() {
+                self.source_queue = queue.clone();
+            }
+            self.pending = Some(Pending {
+                queue,
+                index,
+                position_ms,
+                play: false,
+                ledger: None,
+                start: None,
+            });
+        }
+    }
+
+    // ----- the session and the device -----
+
+    fn ensure_session(&mut self) -> bool {
+        if self.session.is_some() {
+            return true;
+        }
+        let now = (self.clock)();
+        if self.retry_at.is_some_and(|at| now < at) {
+            return false;
+        }
+        let pending = self.pending.take();
+        let mut preferred = self.config.preferred_format;
+        if let Some(track) = pending.as_ref().and_then(|p| p.queue.get(p.index)) {
+            if let Some(f) = probe_format(self.factory.as_ref(), track) {
+                preferred.sample_rate = f.sample_rate;
+            }
+        }
+        match self.build(preferred) {
+            Ok(()) => {
+                self.retry_at = None;
+                if let Some(p) = pending {
+                    self.load(p);
+                }
+                true
+            }
+            Err(e) => {
+                self.pending = pending;
+                self.last_error = Some(format!("Sound device: {e}"));
+                self.retry_at = Some(now + DEVICE_RETRY_MS);
+                false
+            }
+        }
+    }
+
+    fn build(&mut self, preferred: PcmFormat) -> lj_core::Result<()> {
+        let format = self.output.open(preferred)?;
+        let ring_frames = (format.sample_rate as usize * self.config.ring_seconds.max(1) as usize)
+            .max(self.config.max_block_frames * 2);
+        let config = SessionConfig {
+            format,
+            max_block_frames: self.config.max_block_frames,
+            equalizer: self.config.equalizer,
+            ring_frames,
+        };
+        let opener = AppOpener::new(self.factory.clone(), format, ring_frames);
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config);
+        if let Err(e) = self
+            .output
+            .start(Box::new(move |out: &mut [f32]| renderer.render(out)))
+        {
+            self.output.stop();
+            return Err(e);
+        }
+        session.set_repeat_mode(self.repeat);
+        session.set_crossfade_seconds(self.crossfade_seconds);
+        session.set_volume(self.volume);
+        if let Some(eq) = session.equalizer() {
+            eq.set_settings(&self.equalizer);
+        }
+        self.session = Some(session);
+        self.format = Some(format);
+        self.output_paused = false;
+        self.quiet_since = None;
+        Ok(())
+    }
+
+    fn load(&mut self, p: Pending) {
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        if let Some(ledger) = p.ledger {
+            *s.ledger_mut() = ledger;
+            if let Some(start) = p.start.as_ref() {
+                // The same play goes on: it keeps its number and its cause.
+                s.ledger_mut()
+                    .announce_return(start.track_id.clone(), Some(start));
+            }
+        }
+        s.load_paused(p.queue, p.index, p.position_ms);
+        if p.play {
+            s.resume();
+        }
+        self.queue_generation += 1;
+    }
+
+    /// Stops the stream and drops the session (the renderer goes with the stream).
+    fn teardown(&mut self) {
+        self.output.stop();
+        self.session = None;
+        self.format = None;
+        self.output_paused = false;
+    }
+
+    /// Opens the device again, keeping the queue, the place and whether it plays.
+    fn rebuild(&mut self) {
+        let pending = match self.session.as_mut() {
+            Some(s) => {
+                s.poll();
+                let start = s.now_playing_without_queue().playback_start;
+                let queue = s.queue().to_vec();
+                (!queue.is_empty()).then(|| Pending {
+                    index: s.index().max(0) as usize,
+                    position_ms: s.position_ms(),
+                    play: s.is_playing(),
+                    ledger: Some(s.ledger_mut().clone()),
+                    start,
+                    queue,
+                })
+            }
+            None => self.pending.take(),
+        };
+        self.teardown();
+        self.pending = pending;
+        self.retry_at = None;
+        if self.pending.is_some() {
+            self.ensure_session();
+        }
+    }
+
+    fn wake_output(&mut self) {
+        self.quiet_since = None;
+        if self.output_paused {
+            self.output.set_paused(false);
+            self.output_paused = false;
+        }
+    }
+
+    // ----- commands -----
+
+    pub fn handle(&mut self, command: Command) {
+        if self.shut {
+            return;
+        }
+        if matches!(command, Command::Shutdown) {
+            self.shutdown();
+            return;
+        }
+        match command {
+            Command::PlayTracks { tracks, index } => self.play_tracks(tracks, index),
+            Command::OpenFiles(paths) => self.open_files(&paths),
+            Command::SetLibrary(tracks) => {
+                self.library = tracks;
+                self.library_index = None;
+            }
+            Command::PlayAt(row) => {
+                if self.ensure_session() {
+                    self.last_error = None;
+                    if let Some(s) = self.session.as_mut() {
+                        if row < s.queue().len() {
+                            s.play_at(row);
+                        }
+                    }
+                }
+            }
+            Command::Toggle => {
+                if self.session.as_ref().is_some_and(|s| s.is_playing()) {
+                    self.pause();
+                } else {
+                    self.play();
+                }
+            }
+            Command::Play => self.play(),
+            Command::Pause => self.pause(),
+            Command::Next => {
+                if self.ensure_session() {
+                    if let Some(s) = self.session.as_mut() {
+                        s.skip_next();
+                    }
+                }
+            }
+            Command::Previous => {
+                if self.ensure_session() {
+                    if let Some(s) = self.session.as_mut() {
+                        s.previous();
+                    }
+                }
+            }
+            Command::SeekTo(ms) => self.seek(ms),
+            Command::Stop => {
+                if let Some(s) = self.session.as_mut() {
+                    s.stop();
+                }
+                let now = (self.clock)();
+                self.publish(now, true);
+                if let Some(h) = self.history.as_mut() {
+                    h.flush(now);
+                }
+            }
+            Command::SetRepeat(mode) => self.set_repeat(mode),
+            Command::CycleRepeat => self.set_repeat(match self.repeat {
+                RepeatMode::Off => RepeatMode::All,
+                RepeatMode::All => RepeatMode::One,
+                RepeatMode::One => RepeatMode::Off,
+            }),
+            Command::SetShuffle(on) => self.set_shuffle(on),
+            Command::ToggleShuffle => self.set_shuffle(!self.shuffle),
+            Command::SetVolume(v) => {
+                self.volume = if v.is_finite() {
+                    v.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                if let Some(s) = self.session.as_mut() {
+                    s.set_volume(self.volume);
+                }
+            }
+            Command::SetCrossfadeSeconds(seconds) => {
+                self.crossfade_seconds = sanitize_crossfade_seconds(seconds);
+                if let Some(s) = self.session.as_mut() {
+                    s.set_crossfade_seconds(self.crossfade_seconds);
+                }
+            }
+            Command::MoveQueueItem { from, to } => self.move_row(from, to),
+            Command::RemoveQueueItem(row) => self.remove_row(row),
+            Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
+            Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
+            Command::SetEqualizer(settings) => {
+                self.equalizer = settings;
+                if let Some(eq) = self.session.as_ref().and_then(|s| s.equalizer()) {
+                    eq.set_settings(&self.equalizer);
+                }
+            }
+            Command::SleepTimer(request) => self.sleep_timer(request),
+            Command::Media(button) => self.handle(match button {
+                MediaButton::Play => Command::Play,
+                MediaButton::Pause => Command::Pause,
+                MediaButton::Toggle => Command::Toggle,
+                MediaButton::Next => Command::Next,
+                MediaButton::Previous => Command::Previous,
+                MediaButton::Stop => Command::Stop,
+                MediaButton::SeekTo(ms) => Command::SeekTo(ms.min(i64::MAX as u64) as i64),
+            }),
+            Command::Shutdown => {}
+        }
+        self.wake_output();
+        self.apply_sleep_requests();
+        let now = (self.clock)();
+        self.publish(now, false);
+    }
+
+    fn play(&mut self) {
+        if self.session.is_none() {
+            if let Some(p) = self.pending.as_mut() {
+                p.play = true;
+            }
+        }
+        if self.ensure_session() {
+            if let Some(s) = self.session.as_mut() {
+                s.resume();
+            }
+        }
+    }
+
+    fn pause(&mut self) {
+        match self.session.as_mut() {
+            Some(s) => s.pause(),
+            None => {
+                if let Some(p) = self.pending.as_mut() {
+                    p.play = false;
+                }
+            }
+        }
+    }
+
+    fn seek(&mut self, ms: i64) {
+        match self.session.as_mut() {
+            Some(s) => s.seek_to(ms),
+            None => {
+                if let Some(p) = self.pending.as_mut() {
+                    p.position_ms = ms.max(0);
+                }
+            }
+        }
+    }
+
+    fn set_repeat(&mut self, mode: RepeatMode) {
+        self.repeat = mode;
+        if let Some(s) = self.session.as_mut() {
+            s.set_repeat_mode(mode);
+        }
+    }
+
+    /// The queue and its row now (the pending one before the session exists).
+    fn queue_and_index(&self) -> (Vec<TrackDescriptor>, i32) {
+        match (&self.session, &self.pending) {
+            (Some(s), _) => (s.queue().to_vec(), s.index()),
+            (None, Some(p)) => (p.queue.clone(), p.index as i32),
+            (None, None) => (Vec::new(), -1),
+        }
+    }
+
+    /// The queue edited around the row playing now, which keeps playing.
+    fn apply_queue(&mut self, queue: Vec<TrackDescriptor>, index: i32) {
+        self.queue_generation += 1;
+        match (self.session.as_mut(), self.pending.as_mut()) {
+            (Some(s), _) => s.edit_queue(queue, index),
+            (None, Some(p)) => {
+                if queue.is_empty() {
+                    self.pending = None;
+                } else {
+                    p.queue = queue;
+                    p.index = index.max(0) as usize;
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// `tracks[index]` first, then the rest in a random order (the phone's shuffle on a new
+    /// queue: `shuffleOrderStartingAt`, PlaybackController.android.kt).
+    fn shuffled_from(&mut self, tracks: &[TrackDescriptor], index: usize) -> Vec<TrackDescriptor> {
+        let mut rest: Vec<TrackDescriptor> = tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(_, t)| t.clone())
+            .collect();
+        shuffle(&mut rest, &mut self.random);
+        let mut out = Vec::with_capacity(tracks.len());
+        out.push(tracks[index].clone());
+        out.extend(rest);
+        out
+    }
+
+    fn play_tracks(&mut self, tracks: Vec<TrackDescriptor>, index: usize) {
+        if tracks.is_empty() {
+            return;
+        }
+        let index = index.min(tracks.len() - 1);
+        self.last_error = None;
+        self.source_queue = tracks.clone();
+        let (queue, start) = if self.shuffle {
+            (self.shuffled_from(&tracks, index), 0)
+        } else {
+            (tracks, index)
+        };
+        self.queue_generation += 1;
+        if self.session.is_none() {
+            self.pending = Some(Pending {
+                queue: queue.clone(),
+                index: start,
+                position_ms: 0,
+                play: true,
+                ledger: None,
+                start: None,
+            });
+        }
+        if self.ensure_session() {
+            self.pending = None;
+            if let Some(s) = self.session.as_mut() {
+                s.play(queue, start);
+            }
+        }
+    }
+
+    fn set_shuffle(&mut self, on: bool) {
+        if self.shuffle == on {
+            return;
+        }
+        self.shuffle = on;
+        let (queue, index) = self.queue_and_index();
+        if queue.is_empty() || index < 0 || index as usize >= queue.len() {
+            return;
+        }
+        let index = index as usize;
+        if on {
+            // ShuffleMode ON: the playing track stays, the rest follow in a random order; the
+            // source queue keeps the order shuffle off returns to (applyShuffleMode,
+            // PlaybackController.ios.kt).
+            if self.source_queue.is_empty() {
+                self.source_queue = queue.clone();
+            }
+            let shuffled = self.shuffled_from(&queue, index);
+            self.apply_queue(shuffled, 0);
+        } else {
+            let order = source_order_keeping_current(&self.source_queue, &queue[index]);
+            self.apply_queue(order.tracks, order.current_index);
+        }
+    }
+
+    fn shuffle_mode(&self) -> ShuffleMode {
+        if self.shuffle {
+            ShuffleMode::On
+        } else {
+            ShuffleMode::Off
+        }
+    }
+
+    /// Play next / Add to queue (playNext / addToQueue, PlaybackController.ios.kt).
+    fn insert(&mut self, track: TrackDescriptor, insertion: SourceQueueInsertion) {
+        let (mut queue, index) = self.queue_and_index();
+        let current_id = (index >= 0)
+            .then(|| queue.get(index as usize))
+            .flatten()
+            .map(|t| t.id.clone());
+        self.source_queue = source_queue_after_manual_insert(
+            &self.source_queue,
+            current_id.as_ref(),
+            &track,
+            insertion,
+        );
+        let was_empty = queue.is_empty();
+        match insertion {
+            SourceQueueInsertion::PlayNext if index >= 0 => {
+                queue.insert((index as usize + 1).min(queue.len()), track.clone())
+            }
+            _ => queue.push(track.clone()),
+        }
+        if was_empty {
+            // Nothing was current: the new row is put in place, paused (cueIfNothingCurrent).
+            self.queue_generation += 1;
+            self.pending = Some(Pending {
+                queue,
+                index: 0,
+                position_ms: 0,
+                play: false,
+                ledger: None,
+                start: None,
+            });
+            if self.session.is_some() {
+                let p = self.pending.take();
+                if let Some(p) = p {
+                    self.load(p);
+                }
+            }
+        } else {
+            let index = index.max(0);
+            self.apply_queue(queue, index);
+        }
+        if let Some(s) = self.session.as_mut() {
+            s.ledger_mut().queued_by_hand(track.id);
+        }
+    }
+
+    fn move_row(&mut self, from: usize, to: usize) {
+        let (mut queue, index) = self.queue_and_index();
+        if from >= queue.len() || to >= queue.len() || from == to {
+            return;
+        }
+        let track = queue.remove(from);
+        queue.insert(to, track.clone());
+        let (from_i, to_i) = (from as i32, to as i32);
+        let new_index = if index == from_i {
+            to_i
+        } else if from_i < index && to_i >= index {
+            index - 1
+        } else if from_i > index && to_i <= index {
+            index + 1
+        } else {
+            index
+        };
+        // A row moved ahead of the playhead was queued by hand (moved_toward_playhead).
+        let toward = moved_toward_playhead(from_i, to_i, (index >= 0).then_some(new_index));
+        self.source_queue =
+            source_queue_after_visible_reorder(&self.source_queue, &queue, self.shuffle_mode());
+        self.apply_queue(queue, new_index);
+        if toward {
+            if let Some(s) = self.session.as_mut() {
+                s.ledger_mut().queued_by_hand(track.id);
+            }
+        }
+    }
+
+    fn remove_row(&mut self, row: usize) {
+        let (mut queue, index) = self.queue_and_index();
+        if row >= queue.len() {
+            return;
+        }
+        let removed = queue.remove(row);
+        if !queue.iter().any(|t| t.id == removed.id) {
+            // No copy of it is left: it leaves the order shuffle off returns to as well, and a
+            // later row of it is not the one the listener queued.
+            self.source_queue.retain(|t| t.id != removed.id);
+            if let Some(s) = self.session.as_mut() {
+                s.ledger_mut().unqueued(&removed.id);
+            }
+        }
+        if row as i32 != index {
+            let new_index = if (row as i32) < index {
+                index - 1
+            } else {
+                index
+            };
+            self.apply_queue(queue, new_index);
+            return;
+        }
+        // The playing row goes: as if it ended (row_after_removing_current).
+        if queue.is_empty() {
+            self.queue_generation += 1;
+            self.pending = None;
+            if let Some(s) = self.session.as_mut() {
+                s.stop();
+                s.edit_queue(Vec::new(), -1);
+            }
+            return;
+        }
+        let after = row_after_removing_current(
+            queue.len() as i32,
+            row as i32,
+            self.repeat == RepeatMode::All,
+        );
+        let target = after.index.max(0) as usize;
+        let playing = self.session.as_ref().is_some_and(|s| s.is_playing());
+        self.apply_queue(queue, target as i32);
+        if let Some(s) = self.session.as_mut() {
+            let play = playing && after.keeps_playing;
+            if let Some(id) = s.queue().get(target).map(|t| t.id.clone()) {
+                s.ledger_mut().announce_unchosen(id);
+            }
+            s.play_row(target, None, play);
+        } else if let Some(p) = self.pending.as_mut() {
+            p.position_ms = 0;
+        }
+    }
+
+    fn library_track(&mut self, id: &TrackId) -> Option<TrackDescriptor> {
+        let library = &self.library;
+        let index = self.library_index.get_or_insert_with(|| {
+            library
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t.id.clone(), i))
+                .collect()
+        });
+        index
+            .get(id)
+            .and_then(|i| self.library.get(*i))
+            .map(TrackDescriptor::from)
+    }
+
+    /// Files opened from outside play as the queue (AppPlayback.kt:94-112 plays an opened file
+    /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track.
+    fn open_files(&mut self, paths: &[PathBuf]) {
+        let mut tracks = Vec::new();
+        let mut failed = Vec::new();
+        for path in paths {
+            let id = track_key(path);
+            if let Some(track) = self.library_track(&id) {
+                tracks.push(track);
+                continue;
+            }
+            match self.temporary_track(path) {
+                Ok(track) => tracks.push(track),
+                Err(e) => failed.push(format!("{}: {e}", path.display())),
+            }
+        }
+        if !failed.is_empty() {
+            self.last_error = Some(failed.join("; "));
+        }
+        if !tracks.is_empty() {
+            self.play_tracks(tracks, 0);
+            if !failed.is_empty() {
+                self.last_error = Some(failed.join("; "));
+            }
+        }
+    }
+
+    fn temporary_track(&self, path: &Path) -> std::io::Result<TrackDescriptor> {
+        let meta = std::fs::metadata(path)?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("not a file"));
+        }
+        let hash = content_hash(path)?;
+        let tags = self
+            .tags
+            .as_ref()
+            .and_then(|t| t.read(path).ok())
+            .unwrap_or_default();
+        let track = Track::from_tags(path.to_path_buf(), tags, meta.len(), 0);
+        let mut descriptor = TrackDescriptor::from(&track);
+        descriptor.id = temporary_track_id(&hash);
+        Ok(descriptor)
+    }
+
+    fn sleep_timer(&mut self, request: SleepRequest) {
+        let now = (self.clock)();
+        match request {
+            SleepRequest::Minutes(minutes) => self.sleep.start_countdown(minutes, now),
+            SleepRequest::EndOfTrack => {
+                if let Some(s) = self.session.as_ref() {
+                    let np = s.now_playing();
+                    self.sleep.start_at_end_of_track(&np);
+                }
+            }
+            SleepRequest::Cancel => self.sleep.cancel(),
+        }
+    }
+
+    fn apply_sleep_requests(&mut self) {
+        let host = self.sleep.host_mut();
+        let pause = std::mem::take(&mut host.pause);
+        let finishing = host.finishing.take();
+        if let Some(s) = self.session.as_mut() {
+            if let Some(f) = finishing {
+                s.set_finishing_current_track(f);
+            }
+            if pause {
+                s.pause();
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        let now = (self.clock)();
+        if let Some(s) = self.session.as_mut() {
+            s.poll();
+        }
+        self.publish(now, true);
+        if let Some(h) = self.history.as_mut() {
+            h.flush(now);
+        }
+        // Quitting while playing comes back paused at the exact place.
+        self.save(false);
+        if let Some(m) = self.media.as_mut() {
+            m.set_now_playing(None);
+        }
+        self.teardown();
+        self.shut = true;
+    }
+
+    /// Whether [`Command::Shutdown`] was handled.
+    pub fn is_shut_down(&self) -> bool {
+        self.shut
+    }
+
+    /// Publishes the state as it is now, position included (the window's state is otherwise up to
+    /// half a second behind in its position).
+    pub fn publish_now(&mut self) -> &PlayerState {
+        let now = (self.clock)();
+        self.publish(now, true);
+        &self.state
+    }
+
+    // ----- time -----
+
+    /// Moves time on: feeds the decoders, reads the device's news, ends a settled pause's listen,
+    /// runs the sleep timer, publishes the state. Call every 10–50 ms while sound plays.
+    pub fn tick(&mut self) {
+        if self.shut {
+            return;
+        }
+        let now = (self.clock)();
+        while let Some(event) = self.output.poll_event() {
+            match event {
+                OutputEvent::DeviceChanged => {
+                    let Some(format) = self.format else { continue };
+                    match self.output.device_format(format) {
+                        Ok(f) if f == format => {}
+                        Ok(f) => {
+                            eprintln!(
+                                "[player] the device now runs at {} Hz, {} ch: opening it again",
+                                f.sample_rate, f.channels
+                            );
+                            self.rebuild();
+                        }
+                        Err(e) => {
+                            self.last_error = Some(format!("Sound device: {e}"));
+                            self.rebuild();
+                        }
+                    }
+                }
+                OutputEvent::DeviceLost(why) => {
+                    eprintln!("[player] the sound device is gone ({why}): opening the default one");
+                    self.last_error = Some(format!("Sound device: {why}"));
+                    self.rebuild();
+                }
+            }
+        }
+        if self.session.is_none() && self.pending.as_ref().is_some_and(|p| p.play) {
+            self.ensure_session();
+        }
+        if let Some(s) = self.session.as_mut() {
+            s.poll();
+            for failure in s.take_failures() {
+                let name = failure
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| failure.track_id.0.clone());
+                let why = failure
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "cannot be played".into());
+                eprintln!("[player] {name}: {why}");
+                self.last_error = Some(format!("{name}: {why}"));
+            }
+            let busy = s.is_playing() || s.status().sounding();
+            if busy {
+                self.wake_output();
+            } else {
+                let since = *self.quiet_since.get_or_insert(now);
+                if !self.output_paused && now - since >= QUIET_MS {
+                    self.output.set_paused(true);
+                    self.output_paused = true;
+                }
+            }
+        }
+        if self.sleep.state() != SleepTimerState::Off {
+            self.sleep.tick(now);
+            if let Some(s) = self.session.as_ref() {
+                let np = s.now_playing();
+                self.sleep.on_state(&np);
+            }
+            self.apply_sleep_requests();
+        }
+        if let Some(h) = self.history.as_mut() {
+            h.tick(now);
+        }
+        self.publish(now, false);
+    }
+
+    // ----- publishing -----
+
+    fn build_state(&mut self) -> PlayerState {
+        let np: NowPlaying = match &self.session {
+            Some(s) => s.now_playing_without_queue(),
+            None => match &self.pending {
+                Some(p) => NowPlaying {
+                    track: p.queue.get(p.index).cloned(),
+                    position_ms: p.position_ms,
+                    duration_ms: p
+                        .queue
+                        .get(p.index)
+                        .and_then(|t| t.duration_ms)
+                        .unwrap_or(0),
+                    queue_index: p.index as i32,
+                    ..NowPlaying::new(false)
+                },
+                None => NowPlaying::new(false),
+            },
+        };
+        if self.queue_arc_generation != self.queue_generation {
+            self.queue_arc = match (&self.session, &self.pending) {
+                (Some(s), _) => Arc::from(s.queue()),
+                (None, Some(p)) => Arc::from(p.queue.as_slice()),
+                (None, None) => Arc::from(Vec::new()),
+            };
+            self.queue_arc_generation = self.queue_generation;
+        }
+        PlayerState {
+            track: np.track,
+            playing: np.is_playing,
+            position_ms: np.position_ms,
+            duration_ms: np.duration_ms,
+            queue: self.queue_arc.clone(),
+            queue_index: np.queue_index,
+            repeat: self.repeat,
+            shuffle: self.shuffle,
+            volume: self.volume,
+            crossfade_seconds: self.crossfade_seconds,
+            equalizer: self.equalizer,
+            sleep_timer: self.sleep.state(),
+            last_error: self.last_error.clone(),
+        }
+    }
+
+    fn publish(&mut self, now: i64, force: bool) {
+        let state = self.build_state();
+        let changed = !same_but_position(&state, &self.state);
+        let moved = state.position_ms != self.state.position_ms;
+        if !(force || changed || (moved && now - self.published_at >= POSITION_PUBLISH_MS)) {
+            return;
+        }
+        self.published_at = now;
+        self.state = state;
+        if let Some(h) = self.history.as_mut() {
+            let start = self
+                .session
+                .as_ref()
+                .and_then(|s| s.now_playing_without_queue().playback_start);
+            let view = HistoryView {
+                track_id: self.state.track.as_ref().map(|t| t.id.clone()),
+                position_ms: self.state.position_ms,
+                duration_ms: self.state.duration_ms,
+                playing: self.state.playing,
+                start,
+                shuffle_mode: if self.shuffle { "ON" } else { "OFF" },
+            };
+            h.on_state(&view, now);
+        }
+        self.publish_media(changed);
+        self.save(self.state.playing);
+        for listener in self.listeners.iter_mut() {
+            listener(&self.state);
+        }
+    }
+
+    fn publish_media(&mut self, changed: bool) {
+        let Some(media) = self.media.as_mut() else {
+            return;
+        };
+        let now_ms = (self.clock)();
+        let now = self.state.track.as_ref().map(|t| lj_core::NowPlaying {
+            title: t.title.clone().unwrap_or_default(),
+            artist: t.artist.clone().unwrap_or_default(),
+            album: t.album.clone().unwrap_or_default(),
+            duration_ms: self.state.duration_ms.max(0) as u64,
+            position_ms: self.state.position_ms.max(0) as u64,
+            playing: self.state.playing,
+        });
+        let due = match &self.media_published {
+            None => true,
+            Some((old, at)) => {
+                changed
+                    || old.title != now.as_ref().map(|n| n.title.clone()).unwrap_or_default()
+                    || now_ms - at >= MEDIA_PUBLISH_MS
+            }
+        };
+        if !due {
+            return;
+        }
+        media.set_now_playing(now.as_ref());
+        self.media_published = Some((
+            now.unwrap_or(lj_core::NowPlaying {
+                title: String::new(),
+                artist: String::new(),
+                album: String::new(),
+                duration_ms: 0,
+                position_ms: 0,
+                playing: false,
+            }),
+            now_ms,
+        ));
+    }
+
+    fn save_key(&self) -> SaveKey {
+        SaveKey {
+            queue_generation: self.queue_generation,
+            index: self.state.queue_index,
+            position_ms: resume_position_ms(self.state.position_ms, self.state.playing),
+            repeat: self.repeat,
+            shuffle: self.shuffle,
+            volume: self.volume,
+            crossfade: self.crossfade_seconds,
+            equalizer: self.equalizer,
+        }
+    }
+
+    /// Writes the saved state when it changed. `playing` says how the place is rounded.
+    fn save(&mut self, playing: bool) {
+        let Some(path) = self.save_path.clone() else {
+            return;
+        };
+        let mut key = self.save_key();
+        key.position_ms = resume_position_ms(self.state.position_ms, playing);
+        if self.saved_key.as_ref() == Some(&key) {
+            return;
+        }
+        let queue = &self.state.queue;
+        let saved = SavedPlayback {
+            queue: if queue.len() <= persist::MAX_SAVED_QUEUE {
+                queue.iter().map(persist::SavedTrack::from).collect()
+            } else {
+                Vec::new()
+            },
+            index: self.state.queue_index,
+            position_ms: key.position_ms,
+            source_queue: if self.source_queue.len() <= persist::MAX_SAVED_QUEUE {
+                self.source_queue
+                    .iter()
+                    .map(persist::SavedTrack::from)
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            repeat: repeat_name(self.repeat).into(),
+            shuffle: self.shuffle,
+            volume: self.volume,
+            crossfade_seconds: self.crossfade_seconds,
+            equalizer: (&self.equalizer).into(),
+            ..SavedPlayback::default()
+        };
+        match persist::save(&path, &saved) {
+            Ok(()) => self.saved_key = Some(key),
+            Err(e) => eprintln!("[player] cannot save the queue: {e}"),
+        }
+    }
+}
+
+/// Whether two states differ in nothing but the position.
+fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
+    a.track == b.track
+        && a.playing == b.playing
+        && a.duration_ms == b.duration_ms
+        && Arc::ptr_eq(&a.queue, &b.queue)
+        && a.queue_index == b.queue_index
+        && a.repeat == b.repeat
+        && a.shuffle == b.shuffle
+        && a.volume == b.volume
+        && a.crossfade_seconds == b.crossfade_seconds
+        && a.equalizer == b.equalizer
+        && a.sleep_timer == b.sleep_timer
+        && a.last_error == b.last_error
+}
+
+/// A file's content as a short name (FNV-1a, 64 bits, hex): a temporary track's id.
+fn content_hash(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        for b in &buf[..n] {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Ok(format!("{hash:016x}"))
+}
+
+impl Drop for PlayerCore {
+    fn drop(&mut self) {
+        self.output.stop();
+    }
+}

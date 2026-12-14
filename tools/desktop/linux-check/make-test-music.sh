@@ -2,7 +2,7 @@
 # Copyright (c) 2026 LatentJam Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Test tones for the Linux check: one 20-second sine per format, each at its own pitch so a
+# Test tones for the Linux check: one 20-second sine (DURATION seconds when set) per format, each at its own pitch so a
 # recording of the null sink shows which file played. ffmpeg is used here only as an outside tool.
 # Usage: make-test-music.sh [folder]   (default ~/Music)
 set -euo pipefail
@@ -10,7 +10,7 @@ out="${1:-$HOME/Music}"
 mkdir -p "$out"
 tone() { # file freq title artist album [codec args...]
     local file=$1 freq=$2 title=$3 artist=$4 album=$5; shift 5
-    ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=$freq:duration=20:sample_rate=44100" \
+    ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=$freq:duration=${DURATION:-20}:sample_rate=44100" \
         -metadata title="$title" -metadata artist="$artist" -metadata album="$album" "$@" "$out/$file"
 }
 tone "01 mp3 660.mp3"   660 "Группа крови (660 Hz)" "Кино"       "Тесты"      -c:a libmp3lame -b:a 192k
