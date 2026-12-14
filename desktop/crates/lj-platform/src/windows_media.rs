@@ -79,6 +79,8 @@ pub struct SystemMediaControls {
 
 impl SystemMediaControls {
     pub fn new() -> Self {
+        // The panel shows the program under the name Windows knows it by.
+        super::name_the_process();
         let handler: Handler = Arc::new(Mutex::new(None));
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
