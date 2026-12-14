@@ -136,6 +136,35 @@ pub(super) fn reopen() {
     }
 }
 
+/// Keeps the app's windows out of the list the system puts at the end of the Window menu: the
+/// menu names the window itself (Window > LatentJam), and with both there the name stood twice
+/// while the window was on the screen.
+pub(super) fn keep_out_of_window_list() {
+    let block = RcBlock::new(|note: NonNull<NSNotification>| {
+        // SAFETY: the notification is alive for the call; its object is the window that became
+        // the main one, and `setExcludedFromWindowsMenu:` takes a BOOL. Main thread.
+        unsafe {
+            let window: Option<Retained<AnyObject>> = msg_send![note.as_ref(), object];
+            if let Some(window) = window {
+                let _: () = msg_send![&*window, setExcludedFromWindowsMenu: true];
+            }
+        }
+    });
+    // The constant's value is its own name; spelled out so the crate needs no more of AppKit.
+    let name = NSString::from_str("NSWindowDidBecomeMainNotification");
+    // SAFETY: the block is called on the main thread, which posts this notification.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(&name),
+            None,
+            None,
+            &block,
+        )
+    };
+    // Kept for the life of the program.
+    std::mem::forget(observer);
+}
+
 fn on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
         if let Some(mtm) = MainThreadMarker::new() {
