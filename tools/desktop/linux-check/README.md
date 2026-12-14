@@ -122,6 +122,8 @@ app's start delay with the `aplay` reference tone in the same recording, not wit
   there can switch the device for the whole system).
 - `ICED_BACKEND=tiny-skia` (or `wgpu`): force the software renderer (or only the GPU one). By
   default iced tries wgpu first and falls back to tiny-skia.
+- `LATENTJAM_THEME=dark`, `light` or `system`: the window's theme for this run, over the one saved in
+  Settings (screenshots of both themes without clicking through Settings).
 
 ## Measuring
 
@@ -132,3 +134,31 @@ docker exec ljrust bash -c '. ~/session.env; . ~/measure.sh; cd ~; cold_start; s
 
 `cold_start` polls for the mapped window every 10 ms (xdotool's own `--sync` polls only every
 0.5 s, which made every start look like 0.52 s).
+
+### Test harness window vs the designed window (2026-12-14)
+
+Same container, same 10,000-track library (1 s MP3 files with tags, an embedded JPEG cover in
+every 500th, plus one 90 s file that plays during "playing"; the scan cache wiped first), window
+1280×800. "Old" is the plain test window before the design (the previous commit's `lj-ui`), "new"
+the designed one. Idle: 20 s after start, then 10 s. Scrolling: 100 wheel steps over the list in
+10 s. Playing: the 90 s file through the null sink. wgpu here is software Vulkan (Mesa lavapipe),
+so its CPU numbers are the CPU drawing the whole window on every change; a real GPU was not
+measured.
+
+| Measure (10,000 tracks) | tiny-skia old | tiny-skia new | wgpu (lavapipe) old | wgpu (lavapipe) new |
+|---|---|---|---|---|
+| Window mapped after start | 0.041 s | 0.039–0.057 s | 0.085 s | 0.165 s |
+| RSS idle | 30–50 MiB | 44–60 MiB | 159 MiB | 224 MiB |
+| RSS playing | 55–75 MiB | 69–97 MiB | 218 MiB | 248 MiB |
+| CPU idle / paused | 0.1 % / 0.0 % | 0.0–0.1 % / 0.0 % | 0.1 % / 0.0 % | 0.0 % / 0.0 % |
+| CPU playing (state twice a second) | 1.2–3.0 % | 1.6–2.4 % | 3.0 % | 11.8 % |
+| CPU while scrolling | 4.3 % | 37 % | 8.5 % | 68 % |
+
+Release binary (Linux aarch64): 8,439,736 B old, 9,947,144 B new (Roboto 489 KB, icons 30 KB,
+JPEG/PNG decoders).
+
+Scrolling costs what the software renderer draws: a profile (`perf`, tiny-skia, scrolling) is
+almost all tiny-skia's pipeline: solid fills 34 %, the header's colour wash gradient 20 %,
+premultiply 12 %, clip masks 9 %; building the view is about 0.06 ms. The old window had neither
+the wash nor row backgrounds. Drawing the window background twice (window clear plus a full-window
+container fill) cost a third of it and is gone (58 % → 37 %).

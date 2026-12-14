@@ -1,0 +1,111 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Drawing the window: layout A of the boards (sidebar, page, right panel, player bar), the big
+//! player over it, and menus over everything.
+
+mod bar;
+mod big;
+mod pages;
+mod panel;
+mod rows;
+mod sidebar;
+
+use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
+use iced::{Element, Length};
+
+use crate::app::{App, Message};
+use crate::theme::styles;
+use crate::ui::components::menu_box;
+use crate::ui::layout::Mode;
+use crate::ui::widgets::row::tracker;
+
+pub(crate) use pages::album_grid;
+
+pub type El<'a> = Element<'a, Message>;
+
+impl App {
+    pub fn view(&self) -> El<'_> {
+        let f = self.frame();
+        let p = self.look.p;
+        let body: El<'_> = if self.big {
+            big::view(self, &f)
+        } else {
+            let side = sidebar::view(self, &f);
+            let vline = container(Space::new())
+                .width(Length::Fixed(1.0))
+                .height(Length::Fill)
+                .style(styles::line(p.line));
+            let mut middle = row![side, vline].height(Length::Fill);
+            match (f.mode, self.panel) {
+                (Mode::Narrow, Some(which)) => {
+                    middle = middle.push(panel::view(self, which, &f));
+                }
+                (_, Some(which)) => {
+                    middle = middle.push(pages::view(self, &f));
+                    middle = middle.push(
+                        container(Space::new())
+                            .width(Length::Fixed(1.0))
+                            .height(Length::Fill)
+                            .style(styles::line(p.line)),
+                    );
+                    middle = middle.push(panel::view(self, which, &f));
+                }
+                _ => middle = middle.push(pages::view(self, &f)),
+            }
+            column![middle, bar::view(self, &f)].into()
+        };
+        let base = container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            // No fill: the window is cleared to the theme's background (`p.bg`) already, and a
+            // second full-window fill doubled the software renderer's work on every redraw.
+            .style(move |_| container::Style {
+                text_color: Some(p.on),
+                ..Default::default()
+            });
+        let mut layers: Vec<El<'_>> = vec![base.into()];
+        if let Some(m) = &self.menu {
+            // A click outside the menu closes it.
+            layers.push(
+                mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                    .on_press(Message::CloseMenu)
+                    .on_right_press(Message::CloseMenu)
+                    .into(),
+            );
+            let open_sub = m.sub.map(|s| s.0);
+            layers.push(
+                pin(menu_box(
+                    self.look,
+                    &m.entries,
+                    m.width,
+                    open_sub,
+                    Message::Act,
+                    Message::Submenu,
+                ))
+                .x(m.at.x)
+                .y(m.at.y)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            );
+            if let Some((i, at)) = m.sub {
+                if let Some(crate::ui::menu::Entry::Item(item)) = m.entries.get(i) {
+                    if let Some(sub) = &item.submenu {
+                        layers.push(
+                            pin(menu_box(self.look, sub, 220.0, None, Message::Act, |_| {
+                                Message::Nothing
+                            }))
+                            .x(at.x)
+                            .y(at.y)
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .into(),
+                        );
+                    }
+                }
+            }
+        }
+        tracker(stack(layers).width(Length::Fill).height(Length::Fill)).into()
+    }
+}

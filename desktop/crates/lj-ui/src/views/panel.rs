@@ -1,0 +1,272 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The right panel: Queue or Lyrics (340 px, 360 from 1600 px; the whole page in a narrow window).
+
+use iced::widget::{column, container, row, scrollable, text, Space};
+use iced::{Alignment, Background, Length, Padding};
+
+use super::rows::{track_row, RowKind, RowSpec};
+use super::El;
+use crate::app::{App, Message, Panel, QueueEvent, QUEUE_LIST};
+use crate::strings as s;
+use crate::theme::{size, styles, Type, BODY, MEDIUM, REGULAR, SEMIBOLD};
+use crate::ui::components::{icon_button, label};
+use crate::ui::icons::Icon;
+use crate::ui::layout::Frame;
+use crate::ui::vlist;
+use crate::ui::widgets::reorder::reorder;
+
+pub fn view<'a>(app: &'a App, which: Panel, f: &Frame) -> El<'a> {
+    let p = app.look.p;
+    let width = match f.panel {
+        Some(w) if f.mode != crate::ui::layout::Mode::Narrow => Length::Fixed(w - 1.0),
+        _ => Length::Fill,
+    };
+    let body = match which {
+        Panel::Queue => column![
+            queue_head(app, true),
+            queue_list(app, 6.0, f.body_height() - size::PANEL_HEAD)
+        ],
+        Panel::Lyrics => column![
+            lyrics_head(app, true),
+            lyrics(app, 18.0, Padding::from([8.0, 20.0]))
+        ],
+    };
+    container(body.height(Length::Fill))
+        .width(width)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.low)),
+            ..Default::default()
+        })
+        .into()
+}
+
+pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
+    let p = app.look.p;
+    let n = app.ps.queue.len();
+    let title = if n == 0 {
+        s::QUEUE.to_string()
+    } else {
+        s::queue_count(n)
+    };
+    let mut r =
+        row![container(label(title, Type::new(14.0, 20.0, MEDIUM), p.on)).width(Length::Fill)]
+            .spacing(4)
+            .align_y(Alignment::Center);
+    r = r.push(icon_button(
+        Icon::LibraryAdd,
+        32.0,
+        18.0,
+        p.dim,
+        None,
+        true,
+        None::<Message>,
+        s::ADD_TO_PLAYLIST_SOON,
+        p,
+    ));
+    if close {
+        r = r.push(icon_button(
+            Icon::Close,
+            32.0,
+            18.0,
+            p.dim,
+            None,
+            true,
+            Some(Message::ClosePanel),
+            s::CLOSE_QUEUE,
+            p,
+        ));
+    }
+    container(r)
+        .padding(Padding {
+            top: 0.0,
+            right: 6.0,
+            bottom: 0.0,
+            left: 12.0,
+        })
+        .height(Length::Fixed(size::PANEL_HEAD))
+        .center_y(Length::Fixed(size::PANEL_HEAD))
+        .into()
+}
+
+fn lyrics_head<'a>(app: &'a App, close: bool) -> El<'a> {
+    let p = app.look.p;
+    let mut r =
+        row![container(label(s::LYRICS, Type::new(14.0, 20.0, MEDIUM), p.on)).width(Length::Fill)]
+            .align_y(Alignment::Center);
+    if close {
+        r = r.push(icon_button(
+            Icon::Close,
+            32.0,
+            18.0,
+            p.dim,
+            None,
+            true,
+            Some(Message::ClosePanel),
+            s::CLOSE,
+            p,
+        ));
+    }
+    container(r)
+        .padding(Padding {
+            top: 0.0,
+            right: 6.0,
+            bottom: 0.0,
+            left: 16.0,
+        })
+        .height(Length::Fixed(size::PANEL_HEAD))
+        .center_y(Length::Fixed(size::PANEL_HEAD))
+        .into()
+}
+
+fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
+    let t = &app.ps.queue[i];
+    let song = app.lib.by_id.get(&t.id.0).copied();
+    let current = app.ps.queue_index;
+    track_row(
+        app,
+        RowSpec {
+            n: i,
+            song,
+            title: t.title.clone().unwrap_or_default(),
+            artist: t
+                .artist
+                .clone()
+                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+            album: None,
+            duration_ms: t.duration_ms.unwrap_or(0),
+            album_w: None,
+            artist_line: true,
+            pad,
+            selected: app.queue_sel == Some(i) && app.drag.is_none(),
+            playing: current >= 0 && i == current as usize,
+            played: current >= 0 && i < current as usize,
+            kind: RowKind::Queue,
+        },
+    )
+}
+
+/// The queue's rows: only those in view are built; rows can be dragged to a new place.
+pub fn queue_list<'a>(app: &'a App, pad_x: f32, height: f32) -> El<'a> {
+    let p = app.look.p;
+    let count = app.ps.queue.len();
+    if count == 0 {
+        let words = if app.ps.track.is_none() {
+            s::NOTHING_PLAYING
+        } else {
+            s::QUEUE_EMPTY
+        };
+        return container(label(words, BODY, p.dim))
+            .center(Length::Fill)
+            .into();
+    }
+    let view_h = if app.queue_height > 0.0 {
+        app.queue_height
+    } else {
+        height
+    };
+    let range = vlist::uniform(
+        count,
+        size::ROW,
+        app.queue_scroll,
+        view_h.max(height),
+        size::ROW * 4.0,
+    );
+    let rows: Vec<El<'a>> = range.clone().map(|i| queue_row(app, i, 8.0)).collect();
+    let ghost = app
+        .drag
+        .filter(|&d| d < count)
+        .map(|d| queue_row(app, d, 8.0));
+    let list = reorder(
+        rows,
+        range.start,
+        count,
+        size::ROW,
+        |i| Message::Queue(QueueEvent::DragStart(i)),
+        |from, to| Message::Queue(QueueEvent::Drop(from, to)),
+        |dy| Message::Queue(QueueEvent::AutoScroll(dy)),
+        Message::Queue(QueueEvent::DragCancel),
+    )
+    .ghost(ghost)
+    .lift(p.highest, p.line, app.look.r(12.0));
+    scrollable(container(list).padding(Padding::from([0.0, pad_x])))
+        .id(QUEUE_LIST)
+        .on_scroll(Message::QueueScrolled)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .margin(2),
+        ))
+        .style(styles::scrollbar(p))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The playing track's words; with times, the line being sung stands out.
+pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
+    let p = app.look.p;
+    if app.ps.track.is_none() {
+        return container(label(s::NOTHING_PLAYING, BODY, p.dim))
+            .center(Length::Fill)
+            .into();
+    }
+    let Some((_, found)) = &app.lyrics else {
+        return Space::new().width(Length::Fill).height(Length::Fill).into();
+    };
+    let Some(l) = found else {
+        return container(text(s::LYRICS_NOT_FOUND).size(14).color(p.dim).center())
+            .padding(24)
+            .center(Length::Fill)
+            .into();
+    };
+    let pos = app.ps.position_ms;
+    let current = if l.synced() {
+        l.lines
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.time_ms.is_some_and(|t| t <= pos))
+            .map(|(i, _)| i)
+            .next_back()
+    } else {
+        None
+    };
+    let mut col = column![];
+    for (i, line) in l.lines.iter().enumerate() {
+        let on = current == Some(i) || current.is_none();
+        let color = if current.is_none() || on {
+            p.on
+        } else {
+            crate::theme::alpha(p.dim, 0.7)
+        };
+        let font = if current == Some(i) {
+            SEMIBOLD
+        } else {
+            REGULAR
+        };
+        col = col.push(
+            container(
+                text(line.text.clone())
+                    .size(size_px)
+                    .line_height(text::LineHeight::Absolute((size_px + 8.0).into()))
+                    .font(font)
+                    .color(color),
+            )
+            .padding(Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: size_px - 4.0,
+                left: 0.0,
+            }),
+        );
+    }
+    scrollable(container(col.width(Length::Fill)).padding(pad))
+        .id(crate::app::LYRICS_LIST)
+        .style(styles::scrollbar(p))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}

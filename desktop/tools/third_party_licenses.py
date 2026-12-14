@@ -34,6 +34,17 @@ authors. One of them carries a licence with an advertising clause:
 - `lj-codec-opus`, ported from libopus 1.3.1: BSD-3-Clause (`crates/lj-codec-opus/COPYING.libopus`).
 """
 
+BUNDLED = """## Bundled assets
+
+Files embedded in the `lj-ui` crate (and so in the binary), not crates:
+
+- Roboto 3.015, variable font `Roboto[wdth,wght].ttf` from google/fonts (commit 1c627bfa, `ofl/roboto/`),
+  (c) 2011 The Roboto Project Authors: SIL Open Font License 1.1
+  (`crates/lj-ui/assets/fonts/OFL.txt`).
+- Material Symbols Rounded, 57 SVG icons from google/material-design-icons (commit 10ecc147,
+  `symbols/web/`), (c) Google: Apache-2.0 (`crates/lj-ui/assets/icons/LICENSE`).
+"""
+
 
 def permissive(expr):
     """True if some choice the SPDX expression offers is made only of permissive licences."""
@@ -102,6 +113,7 @@ def main():
             print(f"| {name} | {ver} | {lic} | {tl} | {flag} |")
         print()
     print(PORTED)
+    print(BUNDLED)
     print("## Flagged\n")
     for title, name, ver, lic in flagged:
         allowed = "allowed (symphonia family)" if allowed_anyway(lic, name) else "NOT ALLOWED"

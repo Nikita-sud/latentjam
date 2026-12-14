@@ -13,8 +13,24 @@ publish.workspace = true
 lj-core.workspace = true
 lj-platform.workspace = true
 lj-player.workspace = true
+lj-library = { path = "../lj-library" }
+lj-tags = { path = "../lj-tags" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # GPU renderer first, software renderer (tiny-skia) when no GPU works; ICED_BACKEND=tiny-skia
 # forces the software one. Theme detection is left out: it pulls a D-Bus stack for one colour.
+# `advanced` is for the window's own widgets (clipped text with "…", rows, the reorderable
+# queue); `image-without-codecs` shows covers and icons, which are decoded and drawn here. No
+# `svg`: it brings resvg with its own text shaper and GIF/WebP/JPEG decoders for one icon set.
 iced = { version = "0.14", default-features = false, features = [
     "wgpu", "tiny-skia", "x11", "wayland", "thread-pool", "crisp",
+    "advanced", "image-without-codecs",
 ] }
+# Draws the icons (already in the build: iced's software renderer is made of it).
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Embedded covers: only the two formats covers come in, no other decoder.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# Cover work runs on threads of lower priority, so it never competes with the sound.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }

@@ -14,6 +14,7 @@ libEGL/libGL. None of them is shipped with the app.
 |---|---|---|---|---|
 | ab_glyph | 0.2.33 | Apache-2.0 | Linux |  |
 | ab_glyph_rasterizer | 0.1.10 | Apache-2.0 | Linux |  |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | ahash | 0.8.17 | MIT OR Apache-2.0 | Linux |  |
 | alsa | 0.11.0 | Apache-2.0/MIT | Linux |  |
 | alsa-sys | 0.4.0 | MIT | Linux |  |
@@ -33,6 +34,7 @@ libEGL/libGL. None of them is shipped with the app.
 | block2 | 0.5.1 | MIT | macOS |  |
 | block2 | 0.6.2 | MIT | macOS |  |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Linux, Windows, macOS |  |
+| byteorder-lite | 0.1.0 | Unlicense OR MIT | Linux, Windows, macOS |  |
 | bytes | 1.12.2 | MIT | Linux, Windows, macOS |  |
 | calloop | 0.13.0 | MIT | Linux |  |
 | calloop | 0.14.5 | MIT | Linux |  |
@@ -54,6 +56,7 @@ libEGL/libGL. None of them is shipped with the app.
 | coreaudio-rs | 0.14.2 | MIT/Apache-2.0 | macOS |  |
 | cosmic-text | 0.15.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | cpal | 0.18.2 | Apache-2.0 | Linux, Windows, macOS |  |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | cryoglyph | 0.1.0 | MIT OR Apache-2.0 OR Zlib | Linux, Windows, macOS |  |
 | ctor | 0.10.1 | Apache-2.0 OR MIT | Linux |  |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | Linux, Windows, macOS |  |
@@ -70,6 +73,8 @@ libEGL/libGL. None of them is shipped with the app.
 | etagere | 0.2.15 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | euclid | 0.22.14 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Linux |  |
+| fdeflate | 0.3.7 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | foldhash | 0.1.5 | Zlib | Linux, Windows, macOS |  |
 | foldhash | 0.2.0 | Zlib | Linux, Windows, macOS |  |
 | font-types | 0.10.1 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
@@ -115,8 +120,10 @@ libEGL/libGL. None of them is shipped with the app.
 | iced_wgpu | 0.14.0 | MIT | Linux, Windows, macOS |  |
 | iced_widget | 0.14.2 | MIT | Linux, Windows, macOS |  |
 | iced_winit | 0.14.1 | MIT | Linux, Windows, macOS |  |
+| image | 0.25.10 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | indexmap | 2.15.0 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
+| kamadak-exif | 0.6.2 | BSD-2-Clause | Linux, Windows, macOS |  |
 | khronos-egl | 6.0.0 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | kurbo | 0.10.4 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | libc | 0.2.191 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
@@ -134,6 +141,10 @@ libEGL/libGL. None of them is shipped with the app.
 | memchr | 2.8.4 | Unlicense OR MIT | Linux, Windows, macOS |  |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | metal | 0.32.0 | MIT OR Apache-2.0 | macOS |  |
+| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Linux, Windows, macOS |  |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Linux, Windows, macOS |  |
+| moxcms | 0.8.2 | BSD-3-Clause OR Apache-2.0 | Linux, Windows, macOS |  |
+| mutate_once | 0.1.2 | BSD-2-Clause | Linux, Windows, macOS |  |
 | naga | 27.0.3 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | num-complex | 0.4.6 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
@@ -167,11 +178,13 @@ libEGL/libGL. None of them is shipped with the app.
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | Linux |  |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
+| png | 0.18.1 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | polling | 3.12.0 | Apache-2.0 OR MIT | Linux |  |
 | pollster | 1.0.3 | MIT OR Apache-2.0 | Linux |  |
 | presser | 0.3.1 | MIT OR Apache-2.0 | Windows |  |
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | profiling | 1.0.18 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
+| pxfm | 0.2.2 | BSD-3-Clause OR Apache-2.0 | Linux, Windows, macOS |  |
 | range-alloc | 0.1.5 | MIT OR Apache-2.0 | Windows |  |
 | rangemap | 1.9.0 | MIT/Apache-2.0 | Linux, Windows, macOS |  |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | Linux, Windows, macOS |  |
@@ -194,6 +207,7 @@ libEGL/libGL. None of them is shipped with the app.
 | serde | 1.0.230 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
+| simd-adler32 | 0.3.10 | MIT | Linux, Windows, macOS |  |
 | skrifa | 0.37.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 | Linux, Windows, macOS |  |
 | slab | 0.4.12 | MIT | Linux, Windows, macOS |  |
@@ -275,7 +289,10 @@ libEGL/libGL. None of them is shipped with the app.
 | yazi | 0.2.2 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
 | zeno | 0.3.3 | Apache-2.0 OR MIT | Linux, Windows, macOS |  |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | Linux, Windows, macOS |  |
+| zlib-rs | 0.6.9 | Zlib | Linux, Windows, macOS |  |
 | zmij | 1.0.23 | MIT | Linux, Windows, macOS |  |
+| zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | Linux, Windows, macOS |  |
+| zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | Linux, Windows, macOS |  |
 
 ## Build time only (build scripts, proc macros)
 
@@ -325,6 +342,16 @@ authors. One of them carries a licence with an advertising clause:
   software developed by the Delft University of Technology." The phone apps ship the same code under the
   same notice (`MAP-NATIVE-NOTICES.txt`).
 - `lj-codec-opus`, ported from libopus 1.3.1: BSD-3-Clause (`crates/lj-codec-opus/COPYING.libopus`).
+
+## Bundled assets
+
+Files embedded in the `lj-ui` crate (and so in the binary), not crates:
+
+- Roboto 3.015, variable font `Roboto[wdth,wght].ttf` from google/fonts (commit 1c627bfa, `ofl/roboto/`),
+  (c) 2011 The Roboto Project Authors: SIL Open Font License 1.1
+  (`crates/lj-ui/assets/fonts/OFL.txt`).
+- Material Symbols Rounded, 57 SVG icons from google/material-design-icons (commit 10ecc147,
+  `symbols/web/`), (c) Google: Apache-2.0 (`crates/lj-ui/assets/icons/LICENSE`).
 
 ## Flagged
 
