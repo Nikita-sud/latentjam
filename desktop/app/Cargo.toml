@@ -20,9 +20,10 @@ lj-platform.workspace = true
 lj-player.workspace = true
 lj-ui.workspace = true
 
-# Windows only, tests only: asking Windows what it finds in the built program.
+# Windows only, tests only: asking Windows what it finds in the built program, and for a picture
+# of its window.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader",
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }
