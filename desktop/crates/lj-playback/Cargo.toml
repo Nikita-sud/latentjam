@@ -1,0 +1,14 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-playback"
+description = "LatentJam desktop: the app's playback rules (queue, gapless, crossfade, fades, equalizer routes) and the session that renders them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-core = { path = "../lj-core" }
+lj-dsp = { path = "../lj-dsp" }

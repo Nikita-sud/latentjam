@@ -1528,6 +1528,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lj-playback"
+version = "0.1.0"
+dependencies = [
+ "lj-core",
+ "lj-dsp",
+]
+
+[[package]]
 name = "lj-tags"
 version = "0.1.0"
 

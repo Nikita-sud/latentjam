@@ -1,0 +1,663 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Whole transitions rendered into buffers from synthetic PCM: no sound device, nothing audible.
+
+use std::collections::HashMap;
+
+use lj_core::{Decoder, PcmFormat};
+
+use super::*;
+use crate::crossfade::{overlap_in_gain, overlap_knee, overlap_out_gain, soft_clip};
+use crate::source::FnSource;
+use crate::transport_fade::{TRANSPORT_FADE_IN_MS, TRANSPORT_FADE_OUT_MS};
+
+const RATE: u64 = 48_000;
+const SCALE: f32 = 16_777_216.0;
+
+#[derive(Clone, Copy)]
+enum Signal {
+    /// Frame f of the track sounds `(base + f) / 2^24` (exact in f32), the right channel negated.
+    Ramp(u32),
+    /// A constant level, both channels.
+    Level(f32),
+}
+
+#[derive(Clone, Copy)]
+struct Spec {
+    frames: u64,
+    signal: Signal,
+    /// Whether the opener tells the length (an overlap needs it).
+    known_length: bool,
+    fails: bool,
+}
+
+#[derive(Default)]
+struct TestOpener {
+    specs: HashMap<String, Spec>,
+    opened: Vec<(String, i64)>,
+}
+
+impl TestOpener {
+    fn with(mut self, id: &str, spec: Spec) -> TestOpener {
+        self.specs.insert(id.to_string(), spec);
+        self
+    }
+}
+
+fn ramp(frames: u64, base: u32) -> Spec {
+    Spec {
+        frames,
+        signal: Signal::Ramp(base),
+        known_length: true,
+        fails: false,
+    }
+}
+
+fn level(frames: u64, value: f32) -> Spec {
+    Spec {
+        frames,
+        signal: Signal::Level(value),
+        known_length: true,
+        fails: false,
+    }
+}
+
+fn sample_of(signal: Signal, frame: u64, channel: usize) -> f32 {
+    match signal {
+        Signal::Ramp(base) => {
+            let value = (base as u64 + frame) as f32 / SCALE;
+            if channel == 1 {
+                -value
+            } else {
+                value
+            }
+        }
+        Signal::Level(value) => value,
+    }
+}
+
+impl SourceOpener for TestOpener {
+    fn open(&mut self, track: &TrackDescriptor, start_ms: i64) -> lj_core::Result<OpenedSource> {
+        let spec = *self
+            .specs
+            .get(&track.id.0)
+            .ok_or_else(|| lj_core::Error::Decode("no such track".into()))?;
+        if spec.fails {
+            return Err(lj_core::Error::Unsupported("cannot decode".into()));
+        }
+        self.opened.push((track.id.0.clone(), start_ms));
+        let start = (start_ms.max(0) as u64 * RATE / 1000).min(spec.frames);
+        let signal = spec.signal;
+        let source = FnSource::new(2, spec.frames - start, move |frame, channel| {
+            sample_of(signal, start + frame, channel)
+        });
+        Ok(OpenedSource {
+            source: Box::new(source),
+            pump: None,
+            duration_ms: spec
+                .known_length
+                .then_some((spec.frames * 1000 / RATE) as i64),
+            start_ms: (start * 1000 / RATE) as i64,
+        })
+    }
+}
+
+fn config(equalizer: bool) -> SessionConfig {
+    SessionConfig {
+        format: PcmFormat {
+            sample_rate: RATE as u32,
+            channels: 2,
+        },
+        max_block_frames: 512,
+        equalizer,
+        ring_frames: 4096,
+    }
+}
+
+fn track(id: &str) -> TrackDescriptor {
+    TrackDescriptor::titled(id, id)
+}
+
+/// Renders `frames` frames in blocks of `block` frames, polling the control side between blocks
+/// as the player thread would. Returns the interleaved output.
+fn run(
+    session: &mut PlaybackSession<TestOpener>,
+    renderer: &mut SessionRenderer,
+    frames: usize,
+    block: usize,
+) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames * 2);
+    let mut buffer = vec![0f32; block * 2];
+    let mut done = 0;
+    while done < frames {
+        let count = block.min(frames - done);
+        session.poll();
+        renderer.render(&mut buffer[..count * 2]);
+        out.extend_from_slice(&buffer[..count * 2]);
+        done += count;
+    }
+    session.poll();
+    out
+}
+
+fn left(stereo: &[f32]) -> Vec<f32> {
+    stereo.iter().step_by(2).copied().collect()
+}
+
+fn expected_ramp(base: u32, from: u64, count: u64) -> Vec<f32> {
+    (from..from + count)
+        .map(|f| sample_of(Signal::Ramp(base), f, 0))
+        .collect()
+}
+
+#[test]
+fn a_to_b_without_crossfade_joins_sample_after_sample() {
+    let opener = TestOpener::default()
+        .with("a", ramp(4_801, 0))
+        .with("b", ramp(3_000, 1_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    let stereo = run(&mut session, &mut renderer, 9_000, 333);
+    for pair in stereo.as_chunks::<2>().0 {
+        assert_eq!(pair[1], -pair[0]);
+    }
+    let out = left(&stereo);
+    let mut expected = expected_ramp(0, 0, 4_801);
+    expected.extend(expected_ramp(1_000_000, 0, 3_000));
+    expected.resize(9_000, 0.0);
+    assert_eq!(out, expected);
+    // The end of the queue: silence, nothing playing, the last row still the current index.
+    let now = session.now_playing();
+    assert!(!now.is_playing);
+    assert_eq!(now.queue_index, 1);
+    assert!(!session.status().sounding());
+    assert_eq!(session.status().underrun_frames(), 0);
+    assert_eq!(session.status().dropped_events(), 0);
+}
+
+#[test]
+fn the_join_survives_any_block_size() {
+    for block in [1usize, 7, 48, 511, 512, 513, 2_000] {
+        let opener = TestOpener::default()
+            .with("a", ramp(1_234, 0))
+            .with("b", ramp(777, 500_000));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        session.play(vec![track("a"), track("b")], 0);
+        let out = left(&run(&mut session, &mut renderer, 2_100, block));
+        let mut expected = expected_ramp(0, 0, 1_234);
+        expected.extend(expected_ramp(500_000, 0, 777));
+        expected.resize(2_100, 0.0);
+        assert_eq!(out, expected, "block {block}");
+    }
+}
+
+#[test]
+fn the_advance_is_announced_as_an_automatic_start() {
+    let opener = TestOpener::default()
+        .with("a", ramp(1_000, 0))
+        .with("b", ramp(48_000, 0));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 10, 10);
+    let first = session.now_playing().playback_start.unwrap();
+    assert_eq!(first.cause, Some(StartCause::UserPick));
+    assert_eq!(first.track_id.0, "a");
+    run(&mut session, &mut renderer, 2_000, 100);
+    let now = session.now_playing();
+    assert_eq!(now.queue_index, 1);
+    let second = now.playback_start.unwrap();
+    assert_eq!(second.cause, Some(StartCause::AutoAdvance));
+    assert_eq!(second.sequence, first.sequence + 1);
+    // 2 010 frames rendered, the last 1 010 of them b's: 21 ms in.
+    assert_eq!(session.position_ms(), 21);
+}
+
+#[test]
+fn the_equalizer_at_rest_only_delays() {
+    let opener = TestOpener::default()
+        .with("a", ramp(2_000, 0))
+        .with("b", ramp(2_000, 3_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(true));
+    let latency = renderer.latency_frames();
+    assert_eq!(latency, 240);
+    session.play(vec![track("a"), track("b")], 0);
+    let out = left(&run(&mut session, &mut renderer, 4_600, 256));
+    let mut expected = vec![0f32; latency];
+    expected.extend(expected_ramp(0, 0, 2_000));
+    expected.extend(expected_ramp(3_000_000, 0, 2_000));
+    expected.resize(4_600, 0.0);
+    let worst = out
+        .iter()
+        .zip(&expected)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(worst <= 1e-6, "worst {worst}");
+}
+
+#[test]
+fn a_crossfade_overlaps_with_the_equal_power_curves_at_the_right_frame() {
+    // 3 s each, slider 1 s: overlap_length_ms gives min(1000, 3000/3, 3000/3) = 1000 ms.
+    let opener = TestOpener::default()
+        .with("a", level(144_000, 0.5))
+        .with("b", level(144_000, 0.4));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_crossfade_seconds(1);
+    session.play(vec![track("a"), track("b")], 0);
+    let out = left(&run(&mut session, &mut renderer, 300_000, 480));
+    let overlap = 48_000usize;
+    let begins = 144_000 - overlap;
+    assert!(out[..begins].iter().all(|&s| s == 0.5));
+    for k in 0..overlap {
+        let p = k as f32 / overlap as f32;
+        let out_curve = overlap_out_gain(p);
+        let in_curve = overlap_in_gain(p);
+        let expected = soft_clip(
+            0.5 * out_curve + 0.4 * in_curve,
+            overlap_knee(4.0 * out_curve * in_curve),
+        );
+        assert_eq!(out[begins + k], expected, "overlap frame {k}");
+    }
+    // Then b alone to its end, which comes 2 s after the overlap: 5 s in all.
+    let ends = 144_000 + 144_000 - overlap;
+    assert!(out[144_000..ends].iter().all(|&s| s == 0.4));
+    assert!(out[ends..].iter().all(|&s| s == 0.0));
+    // The middle sums the powers: no dip.
+    let middle = out[begins + overlap / 2];
+    assert!(
+        (middle - (0.5f32 * 0.5 + 0.4 * 0.4).sqrt() * 1.0).abs() < 0.07,
+        "{middle}"
+    );
+    assert_eq!(session.now_playing().queue_index, 1);
+}
+
+#[test]
+fn an_album_seam_is_not_crossfaded() {
+    let mut a = track("a");
+    let mut b = track("b");
+    for (t, n) in [(&mut a, 1), (&mut b, 2)] {
+        t.album = Some("Live".into());
+        t.artist = Some("Band".into());
+        t.track_number = Some(n);
+    }
+    let opener = TestOpener::default()
+        .with("a", ramp(144_000, 0))
+        .with("b", ramp(144_000, 2_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_crossfade_seconds(5);
+    session.play(vec![a, b], 0);
+    let out = left(&run(&mut session, &mut renderer, 288_000, 1_000));
+    let mut expected = expected_ramp(0, 0, 144_000);
+    expected.extend(expected_ramp(2_000_000, 0, 144_000));
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn a_track_of_unknown_length_joins_without_an_overlap() {
+    let mut spec = ramp(10_000, 0);
+    spec.known_length = false;
+    let opener = TestOpener::default()
+        .with("a", spec)
+        .with("b", ramp(10_000, 4_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_crossfade_seconds(3);
+    session.play(vec![track("a"), track("b")], 0);
+    let out = left(&run(&mut session, &mut renderer, 20_000, 700));
+    let mut expected = expected_ramp(0, 0, 10_000);
+    expected.extend(expected_ramp(4_000_000, 0, 10_000));
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn a_pause_fades_out_holds_its_place_and_a_resume_fades_back_in() {
+    let opener = TestOpener::default().with("a", level(480_000, 0.5));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    run(&mut session, &mut renderer, 48_000, 480);
+    session.pause();
+    let fade_out = left(&run(&mut session, &mut renderer, 48_000, 480));
+    let out_frames = (TRANSPORT_FADE_OUT_MS as usize) * 48;
+    // Falls without a step back up, reaches silence at 160 ms and stays there.
+    for pair in fade_out[..out_frames].windows(2) {
+        assert!(pair[1] <= pair[0] + 1e-7, "{pair:?}");
+    }
+    assert!(fade_out[0] > 0.49);
+    assert!(fade_out[out_frames / 2] > 0.3 && fade_out[out_frames / 2] < 0.4);
+    assert!(fade_out[out_frames..].iter().all(|&s| s == 0.0));
+    let paused_at = session.position_ms();
+    assert_eq!(paused_at, 1_160);
+    run(&mut session, &mut renderer, 96_000, 480);
+    assert_eq!(session.position_ms(), paused_at);
+    assert!(!session.status().sounding());
+    session.resume();
+    let fade_in = left(&run(&mut session, &mut renderer, 48_000, 480));
+    let in_frames = (TRANSPORT_FADE_IN_MS as usize) * 48;
+    for pair in fade_in[..in_frames].windows(2) {
+        assert!(pair[1] + 1e-7 >= pair[0]);
+    }
+    assert!(fade_in[0] < 0.01);
+    assert!(fade_in[in_frames..].iter().all(|&s| s == 0.5));
+    assert_eq!(session.position_ms(), paused_at + 1_000);
+}
+
+#[test]
+fn a_seek_leaves_over_60_ms_and_lands_on_the_new_place_over_100_ms() {
+    let opener = TestOpener::default().with("a", ramp(480_000, 0));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    run(&mut session, &mut renderer, 4_800, 480);
+    session.seek_to(5_000);
+    let out = left(&run(&mut session, &mut renderer, 20_000, 480));
+    let out_frames = 60 * 48;
+    let in_frames = 100 * 48;
+    // The old place goes on under the fade-out, then the new place (frame 240 000) comes in.
+    let old = expected_ramp(0, 4_800, out_frames as u64);
+    for (k, (&got, &plain)) in out[..out_frames].iter().zip(&old).enumerate() {
+        assert!(got <= plain && got >= 0.0, "fade-out frame {k}");
+    }
+    assert!(out[out_frames - 1] < old[out_frames - 1] * 0.05);
+    let new = expected_ramp(0, 240_000, (20_000 - out_frames) as u64);
+    let arriving = &out[out_frames..];
+    for (k, (&got, &plain)) in arriving.iter().zip(&new).enumerate() {
+        if k < in_frames {
+            assert!(got <= plain + 1e-9, "fade-in frame {k}");
+        } else {
+            assert_eq!(got, plain, "after the fade, frame {k}");
+        }
+    }
+    assert_eq!(
+        session.position_ms(),
+        5_000 + (20_000 - out_frames as i64) * 1000 / 48_000
+    );
+    assert_eq!(
+        session.opener_mut().opened,
+        vec![("a".into(), 0), ("a".into(), 5_000)]
+    );
+}
+
+#[test]
+fn next_by_hand_fades_150_ms_out_and_150_ms_in() {
+    let opener = TestOpener::default()
+        .with("a", level(480_000, 0.5))
+        .with("b", level(480_000, 0.25));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 4_800, 480);
+    assert!(session.skip_next());
+    let out = left(&run(&mut session, &mut renderer, 24_000, 480));
+    let leave = 150 * 48;
+    assert!(out[..leave].iter().all(|&s| (0.0..=0.5).contains(&s)));
+    assert!(out[leave - 1] < 0.01);
+    assert!(out[leave..2 * leave]
+        .iter()
+        .all(|&s| (0.0..=0.25).contains(&s)));
+    assert!(out[2 * leave..].iter().all(|&s| s == 0.25));
+    let now = session.now_playing();
+    assert_eq!(now.queue_index, 1);
+    assert_eq!(
+        now.playback_start.unwrap().cause,
+        Some(StartCause::SkipNext)
+    );
+}
+
+#[test]
+fn previous_restarts_after_three_seconds_and_goes_back_before() {
+    let opener = TestOpener::default()
+        .with("a", ramp(480_000, 0))
+        .with("b", ramp(480_000, 1_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 1);
+    run(&mut session, &mut renderer, 4 * 48_000, 4_800);
+    session.previous();
+    run(&mut session, &mut renderer, 9_600, 480);
+    assert_eq!(session.now_playing().queue_index, 1);
+    assert!(session.position_ms() < 200);
+    session.previous();
+    run(&mut session, &mut renderer, 9_600, 480);
+    let now = session.now_playing();
+    assert_eq!(now.queue_index, 0);
+    assert_eq!(
+        now.playback_start.unwrap().cause,
+        Some(StartCause::SkipPrevious)
+    );
+}
+
+#[test]
+fn repeat_one_loops_the_track_gaplessly() {
+    let opener = TestOpener::default().with("a", ramp(1_000, 7));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_repeat_mode(RepeatMode::One);
+    session.play(vec![track("a")], 0);
+    let out = left(&run(&mut session, &mut renderer, 3_500, 300));
+    let one = expected_ramp(7, 0, 1_000);
+    let expected: Vec<f32> = one.iter().cycle().take(3_500).copied().collect();
+    assert_eq!(out, expected);
+    let start = session.now_playing().playback_start.unwrap();
+    assert_eq!(start.cause, Some(StartCause::Repeat));
+    assert_eq!(start.sequence, 4);
+}
+
+#[test]
+fn repeat_all_wraps_to_the_first_row() {
+    let opener = TestOpener::default()
+        .with("a", ramp(500, 0))
+        .with("b", ramp(300, 900_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_repeat_mode(RepeatMode::All);
+    session.play(vec![track("a"), track("b")], 0);
+    let out = left(&run(&mut session, &mut renderer, 1_700, 64));
+    let mut expected = Vec::new();
+    for _ in 0..3 {
+        expected.extend(expected_ramp(0, 0, 500));
+        expected.extend(expected_ramp(900_000, 0, 300));
+    }
+    expected.truncate(1_700);
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn repeat_off_at_the_end_stops_and_play_again_restarts() {
+    let opener = TestOpener::default().with("a", ramp(500, 0));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    let out = left(&run(&mut session, &mut renderer, 1_000, 100));
+    assert!(out[500..].iter().all(|&s| s == 0.0));
+    assert!(!session.is_playing());
+    assert!(!session.skip_next());
+    session.resume();
+    let again = left(&run(&mut session, &mut renderer, 500, 100));
+    assert_eq!(again, expected_ramp(0, 0, 500));
+}
+
+#[test]
+fn the_sleep_timer_s_end_of_track_queues_nothing_after_it() {
+    let opener = TestOpener::default()
+        .with("a", ramp(500, 0))
+        .with("b", ramp(500, 1_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    session.set_finishing_current_track(true);
+    let out = left(&run(&mut session, &mut renderer, 1_000, 100));
+    assert_eq!(&out[..500], &expected_ramp(0, 0, 500)[..]);
+    assert!(out[500..].iter().all(|&s| s == 0.0));
+    assert!(!session.is_playing());
+}
+
+#[test]
+fn a_track_that_will_not_open_is_reported_and_passed_over() {
+    let mut broken = ramp(500, 0);
+    broken.fails = true;
+    let opener = TestOpener::default()
+        .with("x", broken)
+        .with("a", ramp(500, 0));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("x"), track("a")], 0);
+    let out = left(&run(&mut session, &mut renderer, 500, 100));
+    assert_eq!(out, expected_ramp(0, 0, 500));
+    let failures = session.take_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].track_id.0, "x");
+    assert!(failures[0].unsupported_format);
+}
+
+#[test]
+fn normalisation_gain_applies_and_moves_over_400_ms() {
+    let opener = TestOpener::default().with("a", level(480_000, 0.5));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.set_track_volumes(HashMap::from([(TrackId("a".into()), 0.5)]));
+    session.play(vec![track("a")], 0);
+    let before = left(&run(&mut session, &mut renderer, 4_800, 480));
+    assert!(before.iter().all(|&s| s == 0.25));
+    session.set_track_volumes(HashMap::from([(TrackId("a".into()), 1.0)]));
+    let ramp_out = left(&run(&mut session, &mut renderer, 48_000, 480));
+    // dB-linear from 0.5 to 1 over 400 ms: halfway is 0.5 · 2^0.5 · 0.5.
+    let half = ramp_out[200 * 48];
+    assert!(
+        (half - 0.5 * std::f32::consts::SQRT_2 * 0.5).abs() < 0.002,
+        "{half}"
+    );
+    assert!(ramp_out[400 * 48..].iter().all(|&s| s == 0.5));
+    for pair in ramp_out.windows(2) {
+        assert!(pair[1] >= pair[0]);
+    }
+}
+
+#[test]
+fn the_volume_scales_the_output_after_a_one_block_ramp() {
+    let opener = TestOpener::default().with("a", level(480_000, 0.5));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    session.set_volume(0.5);
+    let out = left(&run(&mut session, &mut renderer, 2_000, 1_000));
+    assert!((out[0] - 0.5 * (1.0 - 0.5 / 1000.0)).abs() < 1e-6);
+    assert!(out[999] == 0.25 && out[1_000..].iter().all(|&s| s == 0.25));
+}
+
+#[test]
+fn a_render_call_bigger_than_the_block_is_cut_up() {
+    let opener = TestOpener::default().with("a", ramp(10_000, 0));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a")], 0);
+    let out = left(&run(&mut session, &mut renderer, 10_000, 3_333));
+    assert_eq!(out, expected_ramp(0, 0, 10_000));
+}
+
+struct FakeDecoder {
+    frames: u64,
+    position: u64,
+}
+
+impl Decoder for FakeDecoder {
+    fn format(&self) -> PcmFormat {
+        PcmFormat {
+            sample_rate: RATE as u32,
+            channels: 2,
+        }
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        Some(self.frames * 1000 / RATE)
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> lj_core::Result<usize> {
+        out.clear();
+        let count = 1_152.min(self.frames - self.position);
+        for f in self.position..self.position + count {
+            let value = f as f32 / SCALE;
+            out.push(value);
+            out.push(-value);
+        }
+        self.position += count;
+        Ok(count as usize)
+    }
+    fn seek(&mut self, ms: u64) -> lj_core::Result<u64> {
+        self.position = (ms * RATE / 1000).min(self.frames);
+        Ok(self.position * 1000 / RATE)
+    }
+}
+
+#[test]
+fn a_decoder_feeds_the_audio_thread_through_its_ring() {
+    let decoder = FakeDecoder {
+        frames: 20_000,
+        position: 0,
+    };
+    let format = PcmFormat {
+        sample_rate: RATE as u32,
+        channels: 2,
+    };
+    let (mut pump, mut source) = DecoderPump::new(Box::new(decoder), format, 3_000).unwrap();
+    let mut out = Vec::new();
+    let mut buffer = [0f32; 2 * 700];
+    while !source.ended() {
+        pump.pump();
+        let got = source.read(&mut buffer);
+        out.extend_from_slice(&buffer[..got]);
+    }
+    assert!(pump.done());
+    assert_eq!(out.len(), 40_000);
+    assert_eq!(left(&out), expected_ramp(0, 0, 20_000));
+}
+
+#[test]
+fn a_late_decoder_is_an_underrun_in_silence_not_the_end() {
+    let decoder = FakeDecoder {
+        frames: 5_000,
+        position: 0,
+    };
+    let format = PcmFormat {
+        sample_rate: RATE as u32,
+        channels: 2,
+    };
+    let (_pump, mut source) = DecoderPump::new(Box::new(decoder), format, 1_000).unwrap();
+    let mut buffer = [1f32; 8];
+    assert_eq!(source.read(&mut buffer), 0);
+    assert!(!source.ended());
+}
+
+#[test]
+fn a_decoder_of_another_format_is_refused() {
+    let decoder = FakeDecoder {
+        frames: 10,
+        position: 0,
+    };
+    let other = PcmFormat {
+        sample_rate: 44_100,
+        channels: 2,
+    };
+    assert!(DecoderPump::new(Box::new(decoder), other, 100).is_err());
+}
+
+#[test]
+fn the_renderer_runs_on_its_own_thread() {
+    let opener = TestOpener::default()
+        .with("a", ramp(30_000, 0))
+        .with("b", ramp(30_000, 5_000_000));
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(true));
+    session.play(vec![track("a"), track("b")], 0);
+    session.poll();
+    let audio = std::thread::spawn(move || {
+        let mut out = vec![0f32; 2 * 70_000];
+        for block in out.chunks_mut(2 * 500) {
+            renderer.render(block);
+            std::thread::yield_now();
+        }
+        out
+    });
+    while !audio.is_finished() {
+        session.poll();
+        std::thread::yield_now();
+    }
+    let out = left(&audio.join().unwrap());
+    let latency = 240;
+    let mut expected = vec![0f32; latency];
+    expected.extend(expected_ramp(0, 0, 30_000));
+    expected.extend(expected_ramp(5_000_000, 0, 30_000));
+    expected.resize(70_000, 0.0);
+    let worst = out
+        .iter()
+        .zip(&expected)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(worst <= 1e-6, "worst {worst}");
+    session.poll();
+    assert!(!session.is_playing());
+}
