@@ -1,0 +1,300 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The system's "Now Playing" panel and the media keys (keyboard, headphones, Control Centre).
+//!
+//! macOS routes the media keys to the app that last published "Now Playing" information and
+//! declared itself playing, so both halves live here: [`MPNowPlayingInfoCenter`] for what is shown
+//! and [`MPRemoteCommandCenter`] for the buttons.
+//!
+//! The system calls the button handlers on the main thread, so the process must run the main run
+//! loop (the window toolkit does). Publishing may happen from any thread.
+
+use std::ptr::NonNull;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use block2::RcBlock;
+use lj_core::{MediaButton, MediaControls, NowPlaying};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_foundation::{NSDictionary, NSNumber, NSString};
+use objc2_media_player::{
+    MPChangePlaybackPositionCommandEvent, MPMediaItemPropertyAlbumTitle, MPMediaItemPropertyArtist,
+    MPMediaItemPropertyPlaybackDuration, MPMediaItemPropertyTitle, MPNowPlayingInfoCenter,
+    MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate,
+    MPNowPlayingPlaybackState, MPRemoteCommand, MPRemoteCommandCenter, MPRemoteCommandEvent,
+    MPRemoteCommandHandlerStatus,
+};
+
+/// The system extrapolates the position from the last published one and the playback rate, so a
+/// position is published again only when it is further than this from where the system already
+/// thinks the track is (a seek, a stall).
+const POSITION_SLACK_MS: u64 = 1500;
+
+type Handler = Arc<Mutex<Option<Box<dyn Fn(MediaButton) + Send>>>>;
+
+/// "Now Playing" and the media keys of this Mac.
+pub struct SystemMediaControls {
+    handler: Handler,
+    buttons_registered: bool,
+    published: Option<(NowPlaying, Instant)>,
+}
+
+impl SystemMediaControls {
+    pub fn new() -> Self {
+        Self {
+            handler: Arc::new(Mutex::new(None)),
+            buttons_registered: false,
+            published: None,
+        }
+    }
+
+    fn register_buttons(&mut self) {
+        // SAFETY: plain property reads on the shared command centre; the blocks own everything
+        // they capture and the command centre keeps the target objects it returns alive.
+        unsafe {
+            let center = MPRemoteCommandCenter::sharedCommandCenter();
+            self.add(&center.playCommand(), |_| Some(MediaButton::Play));
+            self.add(&center.pauseCommand(), |_| Some(MediaButton::Pause));
+            self.add(&center.togglePlayPauseCommand(), |_| {
+                Some(MediaButton::Toggle)
+            });
+            self.add(&center.nextTrackCommand(), |_| Some(MediaButton::Next));
+            self.add(&center.previousTrackCommand(), |_| {
+                Some(MediaButton::Previous)
+            });
+            self.add(&center.stopCommand(), |_| Some(MediaButton::Stop));
+            // The scrubber in the "Now Playing" panel. This command's events are always of the
+            // position subclass.
+            self.add(&center.changePlaybackPositionCommand(), |event| {
+                let event = event.cast::<MPChangePlaybackPositionCommandEvent>();
+                seconds_to_ms(event.as_ref().positionTime()).map(MediaButton::SeekTo)
+            });
+        }
+        self.buttons_registered = true;
+    }
+
+    /// # Safety
+    /// `to_button` receives the event the system passed to the handler of `command`.
+    unsafe fn add(
+        &self,
+        command: &MPRemoteCommand,
+        to_button: impl Fn(NonNull<MPRemoteCommandEvent>) -> Option<MediaButton> + 'static,
+    ) {
+        let handler = Arc::clone(&self.handler);
+        let block = RcBlock::new(move |event: NonNull<MPRemoteCommandEvent>| {
+            let Some(button) = to_button(event) else {
+                return MPRemoteCommandHandlerStatus::CommandFailed;
+            };
+            match handler.lock() {
+                Ok(guard) => match guard.as_ref() {
+                    Some(f) => {
+                        f(button);
+                        MPRemoteCommandHandlerStatus::Success
+                    }
+                    None => MPRemoteCommandHandlerStatus::NoActionableNowPlayingItem,
+                },
+                Err(_) => MPRemoteCommandHandlerStatus::CommandFailed,
+            }
+        });
+        command.setEnabled(true);
+        let _target = command.addTargetWithHandler(&block);
+    }
+}
+
+impl Default for SystemMediaControls {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MediaControls for SystemMediaControls {
+    fn set_now_playing(&mut self, now: Option<&NowPlaying>) {
+        let at = Instant::now();
+        let previous = self
+            .published
+            .as_ref()
+            .map(|(p, t)| (p, elapsed_ms(*t, at)));
+        if !needs_publishing(previous, now) {
+            return;
+        }
+        // SAFETY: the dictionary holds only the value types the documented keys expect (strings
+        // and numbers), and the centre copies it.
+        unsafe {
+            let center = MPNowPlayingInfoCenter::defaultCenter();
+            match now {
+                Some(now) => {
+                    center.setNowPlayingInfo(Some(&info_dictionary(now)));
+                    center.setPlaybackState(if now.playing {
+                        MPNowPlayingPlaybackState::Playing
+                    } else {
+                        MPNowPlayingPlaybackState::Paused
+                    });
+                }
+                None => {
+                    center.setNowPlayingInfo(None);
+                    center.setPlaybackState(MPNowPlayingPlaybackState::Stopped);
+                }
+            }
+        }
+        self.published = now.map(|n| (n.clone(), at));
+    }
+
+    fn set_button_handler(&mut self, handler: Box<dyn Fn(MediaButton) + Send>) {
+        if let Ok(mut slot) = self.handler.lock() {
+            *slot = Some(handler);
+        }
+        if !self.buttons_registered {
+            self.register_buttons();
+        }
+    }
+}
+
+/// # Safety
+/// Reads the framework's key constants; nothing else.
+unsafe fn info_dictionary(now: &NowPlaying) -> Retained<NSDictionary<NSString, AnyObject>> {
+    let title = NSString::from_str(&now.title);
+    let artist = NSString::from_str(&now.artist);
+    let album = NSString::from_str(&now.album);
+    let duration = NSNumber::new_f64(now.duration_ms as f64 / 1000.0);
+    let position = NSNumber::new_f64(now.position_ms as f64 / 1000.0);
+    let rate = NSNumber::new_f64(if now.playing { 1.0 } else { 0.0 });
+
+    let mut keys: Vec<&NSString> = Vec::with_capacity(6);
+    let mut values: Vec<&AnyObject> = Vec::with_capacity(6);
+    let mut put = |key: &'static NSString, value: &'_ AnyObject| {
+        // The borrow of `value` lasts as long as the locals above.
+        keys.push(key);
+        values.push(unsafe { &*(value as *const AnyObject) });
+    };
+    put(MPMediaItemPropertyTitle, &title);
+    if !now.artist.is_empty() {
+        put(MPMediaItemPropertyArtist, &artist);
+    }
+    if !now.album.is_empty() {
+        put(MPMediaItemPropertyAlbumTitle, &album);
+    }
+    if now.duration_ms > 0 {
+        put(MPMediaItemPropertyPlaybackDuration, &duration);
+    }
+    put(MPNowPlayingInfoPropertyElapsedPlaybackTime, &position);
+    put(MPNowPlayingInfoPropertyPlaybackRate, &rate);
+    NSDictionary::from_slices(&keys, &values)
+}
+
+fn elapsed_ms(from: Instant, to: Instant) -> u64 {
+    u64::try_from(to.saturating_duration_since(from).as_millis()).unwrap_or(u64::MAX)
+}
+
+/// A position from the system's scrubber, in whole milliseconds. `None` for values that are not a
+/// position (negative, not a number).
+fn seconds_to_ms(seconds: f64) -> Option<u64> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return None;
+    }
+    let ms = (seconds * 1000.0).round();
+    (ms <= u64::MAX as f64).then_some(ms as u64)
+}
+
+/// Whether `now` differs from what the system already shows. `previous` is the last published
+/// state with the time that has passed since.
+fn needs_publishing(previous: Option<(&NowPlaying, u64)>, now: Option<&NowPlaying>) -> bool {
+    let (Some((old, since_ms)), Some(now)) = (previous, now) else {
+        return previous.is_some() || now.is_some();
+    };
+    if old.title != now.title
+        || old.artist != now.artist
+        || old.album != now.album
+        || old.duration_ms != now.duration_ms
+        || old.playing != now.playing
+    {
+        return true;
+    }
+    let expected = if old.playing {
+        old.position_ms.saturating_add(since_ms)
+    } else {
+        old.position_ms
+    };
+    expected.abs_diff(now.position_ms) > POSITION_SLACK_MS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(position_ms: u64, playing: bool) -> NowPlaying {
+        NowPlaying {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            duration_ms: 200_000,
+            position_ms,
+            playing,
+        }
+    }
+
+    #[test]
+    fn first_track_and_clearing_are_published() {
+        assert!(needs_publishing(None, Some(&track(0, true))));
+        assert!(needs_publishing(Some((&track(0, true), 10)), None));
+        assert!(!needs_publishing(None, None));
+    }
+
+    #[test]
+    fn a_position_that_only_ran_on_is_not_published_again() {
+        let old = track(10_000, true);
+        assert!(!needs_publishing(
+            Some((&old, 5_000)),
+            Some(&track(15_000, true))
+        ));
+        assert!(!needs_publishing(
+            Some((&old, 5_000)),
+            Some(&track(15_900, true))
+        ));
+    }
+
+    #[test]
+    fn a_seek_is_published() {
+        let old = track(10_000, true);
+        assert!(needs_publishing(
+            Some((&old, 5_000)),
+            Some(&track(60_000, true))
+        ));
+        assert!(needs_publishing(Some((&old, 5_000)), Some(&track(0, true))));
+    }
+
+    #[test]
+    fn a_paused_track_does_not_run_on() {
+        let old = track(10_000, false);
+        assert!(!needs_publishing(
+            Some((&old, 60_000)),
+            Some(&track(10_000, false))
+        ));
+        assert!(needs_publishing(
+            Some((&old, 60_000)),
+            Some(&track(70_000, false))
+        ));
+    }
+
+    #[test]
+    fn pause_and_a_new_track_are_published() {
+        let old = track(10_000, true);
+        assert!(needs_publishing(
+            Some((&old, 0)),
+            Some(&track(10_000, false))
+        ));
+        let mut next = track(10_000, true);
+        next.title = "Other".into();
+        assert!(needs_publishing(Some((&old, 0)), Some(&next)));
+    }
+
+    #[test]
+    fn scrubber_positions_become_milliseconds() {
+        assert_eq!(seconds_to_ms(0.0), Some(0));
+        assert_eq!(seconds_to_ms(12.3456), Some(12_346));
+        assert_eq!(seconds_to_ms(-1.0), None);
+        assert_eq!(seconds_to_ms(f64::NAN), None);
+        assert_eq!(seconds_to_ms(f64::INFINITY), None);
+    }
+}
