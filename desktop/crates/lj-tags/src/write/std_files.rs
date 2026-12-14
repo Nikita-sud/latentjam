@@ -9,6 +9,11 @@
 // force). std's `File::sync_all` is `fsync`, and `F_FULLFSYNC` on Apple platforms, as the iOS
 // file's `force`. Not ported: keeping the track's creation date and data protection class across
 // the rename (std has no call for them); the permissions are kept.
+//
+// Windows: the same rename. std asks for it with POSIX semantics, so it is one NTFS transaction and
+// goes through while the player itself still reads the old file. Windows shows a file's creation
+// date in Explorer and music programs sort by it, so there it is carried over; the access list is
+// not (the new file has the store's), which matters only for music shared between accounts.
 
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
@@ -233,10 +238,68 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
-/// Windows has no directory handle std can open; NTFS journals its metadata.
+/// Windows has no directory handle std can open. NTFS writes renames to its log, and the log is
+/// written out in order: forcing the renamed file afterwards, as the replacer does, carries the
+/// rename before it to the disk.
 #[cfg(not(unix))]
 pub fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Whether two paths, both already resolved by `fs::canonicalize`, start with the same drive or
+/// the same network share. A rename is one step only inside a volume.
+///
+/// A second volume mounted as a folder of the first is not seen here; the rename then fails with
+/// "not the same device" and the save reports an error, the track untouched.
+#[cfg(windows)]
+fn same_windows_volume(a: &Path, b: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    fn volume(p: &Path) -> Option<Prefix<'_>> {
+        match p.components().next() {
+            Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+            _ => None,
+        }
+    }
+    let same = |x: &std::ffi::OsStr, y: &std::ffi::OsStr| x.eq_ignore_ascii_case(y);
+    match (volume(a), volume(b)) {
+        (Some(Prefix::VerbatimDisk(x)), Some(Prefix::VerbatimDisk(y)))
+        | (Some(Prefix::Disk(x)), Some(Prefix::Disk(y))) => x.eq_ignore_ascii_case(&y),
+        (Some(Prefix::VerbatimUNC(s1, d1)), Some(Prefix::VerbatimUNC(s2, d2)))
+        | (Some(Prefix::UNC(s1, d1)), Some(Prefix::UNC(s2, d2))) => same(s1, s2) && same(d1, d2),
+        (Some(Prefix::Verbatim(x)), Some(Prefix::Verbatim(y))) => same(x, y),
+        _ => false,
+    }
+}
+
+/// How long a rename waits when another program (an antivirus, the search indexer) has the file
+/// open for a moment: about half a second in all.
+#[cfg(windows)]
+const BUSY_WAITS_MS: [u64; 6] = [10, 20, 40, 80, 160, 200];
+
+/// The rename of the replacer. On Windows "access denied" (5), "sharing violation" (32) and "lock
+/// violation" (33) are what a file briefly held by another program gives, so those are tried again.
+fn rename_over(staged: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for wait in BUSY_WAITS_MS {
+        match fs::rename(staged, path) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+            }
+            done => return done,
+        }
+    }
+    fs::rename(staged, path)
+}
+
+/// Gives the staged file the creation date of the track it is about to replace. Windows only;
+/// a date that cannot be read or set is left alone, it is not worth failing a save for.
+#[cfg(windows)]
+fn keep_creation_date(staged: &Path, track: &fs::Metadata) {
+    use std::os::windows::fs::FileTimesExt;
+    let Ok(created) = track.created() else { return };
+    if let Ok(file) = OpenOptions::new().write(true).open(staged) {
+        let _ = file.set_times(fs::FileTimes::new().set_created(created));
+    }
 }
 
 /// Replaces a track with a staged file in the store by one rename, atomic within a volume: the
@@ -269,7 +332,25 @@ impl RenameReplacer {
         })
     }
 
-    #[cfg(not(unix))]
+    /// As above, told by the drive or the network share both folders are on.
+    #[cfg(windows)]
+    pub fn for_volume(
+        store_root: &Path,
+        track_root: &Path,
+        resolve: impl Fn(&str) -> Option<PathBuf> + 'static,
+    ) -> Option<RenameReplacer> {
+        let store = fs::canonicalize(store_root).ok()?;
+        let tracks = fs::canonicalize(track_root).ok()?;
+        if !same_windows_volume(&store, &tracks) {
+            return None;
+        }
+        Some(RenameReplacer {
+            store_root: store_root.to_path_buf(),
+            resolve: Box::new(resolve),
+        })
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub fn for_volume(
         _store_root: &Path,
         _track_root: &Path,
@@ -283,12 +364,13 @@ impl AtomicReplacer for RenameReplacer {
     fn replace(&self, key: &str, staged_name: &str) -> io::Result<Box<dyn TargetFile>> {
         let path = (self.resolve)(key).ok_or_else(|| io::Error::other("not a writable track"))?;
         let staged = self.store_root.join(staged_name);
-        let kept = fs::metadata(&path)
-            .map_err(|_| io::Error::other("the track's attributes could not be read"))?
-            .permissions();
-        fs::set_permissions(&staged, kept)
+        let track = fs::metadata(&path)
+            .map_err(|_| io::Error::other("the track's attributes could not be read"))?;
+        #[cfg(windows)]
+        keep_creation_date(&staged, &track);
+        fs::set_permissions(&staged, track.permissions())
             .map_err(|_| io::Error::other("the track's attributes could not be kept"))?;
-        fs::rename(&staged, &path)?;
+        rename_over(&staged, &path)?;
         if let Some(parent) = path.parent() {
             sync_directory(parent)?;
         }
