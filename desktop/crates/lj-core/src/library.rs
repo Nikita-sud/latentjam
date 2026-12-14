@@ -349,6 +349,40 @@ fn is_hidden(entry: &fs::DirEntry) -> bool {
     false
 }
 
+/// Whether Windows file attributes say the file's contents are not on this disk: a OneDrive
+/// (or other cloud folder) entry that is "online-only". Reading such a file makes Windows
+/// download it, so a scan would pull a whole cloud library down; it is left out instead and
+/// shows up in the scan that follows its download.
+///
+/// "Always keep on this device" and ordinary synced files carry none of these bits. The
+/// unpinned bit is not looked at: it is a wish to free space and stays on a file that is
+/// still on disk.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_cloud_only(attributes: u32) -> bool {
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    attributes
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
+}
+
+/// Whether the file's contents are on this disk. Only Windows has files that are not.
+fn is_on_disk(md: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        !is_cloud_only(md.file_attributes())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = md;
+        true
+    }
+}
+
 fn has_audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -376,7 +410,7 @@ fn walk(dir: &Path, sink: &mut dyn FnMut(Found)) {
             let Ok(md) = fs::metadata(&path) else {
                 continue;
             };
-            if !md.is_file() {
+            if !md.is_file() || !is_on_disk(&md) {
                 continue;
             }
             sink(Found {
@@ -468,6 +502,29 @@ pub(crate) mod tests {
         let r3 = scan(&[music], &cache, &reader, &mut |_| {});
         assert_eq!(r3.stats.tags_read, 1);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cloud_only_files_are_told_by_their_attributes() {
+        const ARCHIVE: u32 = 0x20;
+        const REPARSE_POINT: u32 = 0x400;
+        const SPARSE: u32 = 0x200;
+        const PINNED: u32 = 0x8_0000;
+        const UNPINNED: u32 = 0x10_0000;
+        // An ordinary file, and a synced OneDrive file whose contents are on disk.
+        assert!(!is_cloud_only(ARCHIVE));
+        assert!(!is_cloud_only(ARCHIVE | REPARSE_POINT));
+        // "Always keep on this device".
+        assert!(!is_cloud_only(ARCHIVE | REPARSE_POINT | PINNED));
+        // "Free up space" was asked for but the contents are still here.
+        assert!(!is_cloud_only(ARCHIVE | REPARSE_POINT | UNPINNED));
+        // Online-only, as OneDrive marks it today.
+        assert!(is_cloud_only(
+            ARCHIVE | REPARSE_POINT | SPARSE | UNPINNED | 0x40_0000
+        ));
+        // The other two marks: recall on open, and the older offline bit.
+        assert!(is_cloud_only(ARCHIVE | 0x4_0000));
+        assert!(is_cloud_only(ARCHIVE | 0x1000));
     }
 
     #[test]
