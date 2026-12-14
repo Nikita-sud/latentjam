@@ -11,13 +11,16 @@
 //!
 //! Windows does not run the position on by itself, so while a track plays the position is sent
 //! again every few seconds.
+//!
+//! The cover is handed over as the file's own JPEG or PNG bytes in a stream in memory; Windows
+//! decodes and scales it itself. It is given once per track and stays until the next one.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use lj_core::{MediaButton, MediaControls, NowPlaying};
+use lj_core::{Artwork, MediaButton, MediaControls, NowPlaying};
 use windows::core::{factory, w, HSTRING};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
@@ -25,6 +28,9 @@ use windows::Media::{
     SystemMediaTransportControls, SystemMediaTransportControlsButton,
     SystemMediaTransportControlsButtonPressedEventArgs,
     SystemMediaTransportControlsTimelineProperties,
+};
+use windows::Storage::Streams::{
+    DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -52,6 +58,7 @@ type Handler = Arc<Mutex<Option<Box<dyn Fn(MediaButton) + Send>>>>;
 
 enum Command {
     Show(Option<NowPlaying>),
+    Art(Option<Artwork>),
     #[cfg(test)]
     Read(Sender<Result<Shown, String>>),
     Quit,
@@ -67,6 +74,8 @@ struct Shown {
     title: String,
     artist: String,
     album: String,
+    /// The cover's bytes as Windows hands them back.
+    art: Option<Vec<u8>>,
 }
 
 /// The media panel and the media keys of this PC. Where Windows has no such panel the value is
@@ -153,12 +162,20 @@ impl MediaControls for SystemMediaControls {
             *slot = Some(handler);
         }
     }
+
+    fn set_artwork(&mut self, artwork: Option<Artwork>) {
+        self.send(Command::Art(artwork));
+    }
 }
 
 /// The hidden window and the controls Windows gave for it. Lives on the controls' thread only.
 struct Panel {
     window: HWND,
     controls: SystemMediaTransportControls,
+    /// The playing track's cover, ready for Windows.
+    art: Option<RandomAccessStreamReference>,
+    /// Whether the panel already holds `art`. Clearing the panel drops the picture too.
+    art_shown: bool,
 }
 
 impl Panel {
@@ -198,7 +215,12 @@ impl Panel {
                 return Err(e);
             }
         };
-        Ok(Panel { window, controls })
+        Ok(Panel {
+            window,
+            controls,
+            art: None,
+            art_shown: false,
+        })
     }
 
     fn controls_for(
@@ -238,9 +260,10 @@ impl Panel {
         Ok(controls)
     }
 
-    fn show(&self, now: Option<&NowPlaying>) -> windows::core::Result<()> {
+    fn show(&mut self, now: Option<&NowPlaying>) -> windows::core::Result<()> {
         let updater = self.controls.DisplayUpdater()?;
         let Some(now) = now else {
+            self.art_shown = false;
             updater.ClearAll()?;
             updater.Update()?;
             self.controls
@@ -253,6 +276,10 @@ impl Panel {
         music.SetTitle(&HSTRING::from(now.title.as_str()))?;
         music.SetArtist(&HSTRING::from(now.artist.as_str()))?;
         music.SetAlbumTitle(&HSTRING::from(now.album.as_str()))?;
+        if !self.art_shown {
+            updater.SetThumbnail(self.art.as_ref())?;
+            self.art_shown = true;
+        }
         updater.Update()?;
         self.controls.SetPlaybackStatus(if now.playing {
             MediaPlaybackStatus::Playing
@@ -268,6 +295,28 @@ impl Panel {
         timeline.SetMaxSeekTime(end)?;
         timeline.SetPosition(ms_to_span(now.position_ms.min(now.duration_ms)))?;
         self.controls.UpdateTimelineProperties(&timeline)
+    }
+
+    /// Takes the playing track's cover. A panel that shows a track gets the picture at once; an
+    /// empty one gets it with the track. A picture Windows cannot take is shown as no picture.
+    fn set_art(&mut self, artwork: Option<&Artwork>) -> windows::core::Result<()> {
+        let made = artwork
+            .filter(|a| !a.bytes.is_empty())
+            .map(|a| stream_of(&a.bytes));
+        let (art, refused) = match made {
+            Some(Ok(art)) => (Some(art), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        self.art = art;
+        self.art_shown = false;
+        let updater = self.controls.DisplayUpdater()?;
+        if updater.Type()? == MediaPlaybackType::Music {
+            updater.SetThumbnail(self.art.as_ref())?;
+            self.art_shown = true;
+            updater.Update()?;
+        }
+        refused.map_or(Ok(()), Err)
     }
 
     #[cfg(test)]
@@ -290,8 +339,38 @@ impl Panel {
             title: text(|m| m.Title())?,
             artist: text(|m| m.Artist())?,
             album: text(|m| m.AlbumTitle())?,
+            // No picture comes back as an error with no code in it.
+            art: match updater.Thumbnail() {
+                Ok(art) => Some(bytes_of(&art)?),
+                Err(_) => None,
+            },
         })
     }
+}
+
+/// The picture's bytes as a stream in memory, the form the panel takes a cover in.
+fn stream_of(bytes: &[u8]) -> windows::core::Result<RandomAccessStreamReference> {
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(bytes)?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    // Memory only, so the wait is short; the controls' thread may block.
+    stream.WriteAsync(&writer.DetachBuffer()?)?.join()?;
+    stream.Seek(0)?;
+    RandomAccessStreamReference::CreateFromStream(&stream)
+}
+
+#[cfg(test)]
+fn bytes_of(art: &RandomAccessStreamReference) -> windows::core::Result<Vec<u8>> {
+    use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
+    let stream = art.OpenReadAsync()?.join()?;
+    let size = u32::try_from(stream.Size()?).unwrap_or(u32::MAX);
+    let read = stream
+        .GetInputStreamAt(0)?
+        .ReadAsync(&Buffer::Create(size)?, size, InputStreamOptions::None)?
+        .join()?;
+    let mut bytes = vec![0u8; read.Length()? as usize];
+    DataReader::FromBuffer(&read)?.ReadBytes(&mut bytes)?;
+    Ok(bytes)
 }
 
 impl Drop for Panel {
@@ -318,7 +397,7 @@ unsafe extern "system" fn window_proc(
 fn run(commands: Receiver<Command>, ready: Sender<Option<u32>>, handler: Handler) {
     // SAFETY: joins this new thread to the Windows Runtime; it is never left, the thread ends.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-    let panel = match Panel::open(handler) {
+    let mut panel = match Panel::open(handler) {
         Ok(panel) => panel,
         Err(e) => {
             eprintln!("[media] no system media panel: {e}");
@@ -339,6 +418,11 @@ fn run(commands: Receiver<Command>, ready: Sender<Option<u32>>, handler: Handler
                     Command::Show(now) => {
                         if let Err(e) = panel.show(now.as_ref()) {
                             eprintln!("[media] the system media panel refused an update: {e}");
+                        }
+                    }
+                    Command::Art(art) => {
+                        if let Err(e) = panel.set_art(art.as_ref()) {
+                            eprintln!("[media] the system media panel refused a cover: {e}");
                         }
                     }
                     #[cfg(test)]
@@ -471,6 +555,7 @@ mod tests {
                 title: "Песня".into(),
                 artist: "Artist".into(),
                 album: "Album".into(),
+                art: None,
             }
         );
 
@@ -482,6 +567,58 @@ mod tests {
         let shown = read(&controls);
         assert!(!shown.enabled && shown.closed);
         assert_eq!(shown.title, "");
+    }
+
+    fn cover(bytes: &[u8]) -> Option<Artwork> {
+        Some(Artwork {
+            bytes: bytes.into(),
+            mime: "image/png".into(),
+        })
+    }
+
+    #[test]
+    fn a_cover_comes_and_goes_with_its_track() {
+        let mut controls = SystemMediaControls::new();
+        if !controls.is_available() {
+            return;
+        }
+        // Windows keeps the bytes as they are; whether they are a picture is the panel's matter.
+        let first: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
+        let second = b"\x89PNG\r\n\x1a\nsecond".to_vec();
+
+        // The cover arrives before the track: nothing is shown yet, then both together.
+        controls.set_artwork(cover(&first));
+        assert_eq!(read(&controls).art, None);
+        controls.set_now_playing(Some(&track(0, true)));
+        assert_eq!(read(&controls).art.as_deref(), Some(&first[..]));
+
+        // The position running on leaves the cover alone.
+        controls.set_now_playing(Some(&track(60_000, true)));
+        assert_eq!(read(&controls).art.as_deref(), Some(&first[..]));
+
+        // The next track's cover arrives after the track itself (its file is read on the side).
+        let mut next = track(0, true);
+        next.title = "Other".into();
+        controls.set_now_playing(Some(&next));
+        controls.set_artwork(cover(&second));
+        let shown = read(&controls);
+        assert_eq!(shown.title, "Other");
+        assert_eq!(shown.art.as_deref(), Some(&second[..]));
+
+        // A track without a cover, and an empty picture, show none.
+        controls.set_artwork(None);
+        assert_eq!(read(&controls).art, None);
+        controls.set_artwork(cover(&second));
+        controls.set_artwork(cover(&[]));
+        assert_eq!(read(&controls).art, None);
+        assert_eq!(read(&controls).title, "Other");
+
+        // Nothing playing clears the picture, and the cover kept for the track comes back with it.
+        controls.set_artwork(cover(&first));
+        controls.set_now_playing(None);
+        assert_eq!(read(&controls).art, None);
+        controls.set_now_playing(Some(&track(0, false)));
+        assert_eq!(read(&controls).art.as_deref(), Some(&first[..]));
     }
 
     #[test]
