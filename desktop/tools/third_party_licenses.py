@@ -22,6 +22,18 @@ PERMISSIVE = {
     "Unicode-DFS-2016", "BSL-1.0", "0BSD", "CC0-1.0", "Unlicense", "Apache-2.0 WITH LLVM-exception",
 }
 
+PORTED = """## Ported code
+
+Some crates of this workspace are ports of other projects' code; `PORTED-CODE.md` lists them with their
+authors. One of them carries a licence with an advertising clause:
+
+- `lj-map` (`tsne/sptree.rs`, `tsne/status.rs`), ported from qdtsne `SPTree.hpp` and `Status.hpp`,
+  (c) 2014 Laurens van der Maaten, Delft University of Technology: BSD-4-Clause. "This product includes
+  software developed by the Delft University of Technology." The phone apps ship the same code under the
+  same notice (`MAP-NATIVE-NOTICES.txt`).
+- `lj-codec-opus`, ported from libopus 1.3.1: BSD-3-Clause (`crates/lj-codec-opus/COPYING.libopus`).
+"""
+
 
 def permissive(expr):
     """True if some choice the SPDX expression offers is made only of permissive licences."""
@@ -89,6 +101,7 @@ def main():
             tl = ", ".join(t for t in TARGETS if t in targets)
             print(f"| {name} | {ver} | {lic} | {tl} | {flag} |")
         print()
+    print(PORTED)
     print("## Flagged\n")
     for title, name, ver, lic in flagged:
         allowed = "allowed (symphonia family)" if allowed_anyway(lic, name) else "NOT ALLOWED"

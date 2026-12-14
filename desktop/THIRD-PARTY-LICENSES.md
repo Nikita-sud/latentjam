@@ -314,6 +314,17 @@ libEGL/libGL. None of them is shipped with the app.
 | xml-rs | 0.8.29 | MIT | Windows |  |
 | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | Linux, Windows, macOS |  |
 
+## Ported code
+
+Some crates of this workspace are ports of other projects' code; `PORTED-CODE.md` lists them with their
+authors. One of them carries a licence with an advertising clause:
+
+- `lj-map` (`tsne/sptree.rs`, `tsne/status.rs`), ported from qdtsne `SPTree.hpp` and `Status.hpp`,
+  (c) 2014 Laurens van der Maaten, Delft University of Technology: BSD-4-Clause. "This product includes
+  software developed by the Delft University of Technology." The phone apps ship the same code under the
+  same notice (`MAP-NATIVE-NOTICES.txt`).
+- `lj-codec-opus`, ported from libopus 1.3.1: BSD-3-Clause (`crates/lj-codec-opus/COPYING.libopus`).
+
 ## Flagged
 
 - none
