@@ -447,6 +447,24 @@ pub(crate) mod tests {
         d
     }
 
+    /// A folder chain under `root` whose full path is over 300 characters, past the old Windows
+    /// limit of 260. Each name stays far below 255 bytes and the whole path below macOS's 1024.
+    pub(crate) fn deep_dir(root: &Path) -> PathBuf {
+        // std adds the `\\?\` prefix that lifts the Windows limit only to absolute paths.
+        assert!(root.is_absolute(), "temp dir is not absolute: {root:?}");
+        let mut d = root.to_path_buf();
+        for i in 0..5 {
+            d.push(format!(
+                "{i}-{}",
+                "long-folder-name-".repeat(3) + &"x".repeat(9)
+            ));
+        }
+        let len = d.as_os_str().len();
+        assert!(len > 300 && len < 900, "deep path is {len} bytes");
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
     struct CountingReader(AtomicUsize);
     impl TagReader for CountingReader {
         fn read(&self, path: &Path) -> Result<TagInfo> {
@@ -501,6 +519,30 @@ pub(crate) mod tests {
         fs::write(music.join("a.mp3"), b"longer").unwrap();
         let r3 = scan(&[music], &cache, &reader, &mut |_| {});
         assert_eq!(r3.stats.tags_read, 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scan_finds_a_file_deeper_than_260_characters() {
+        let root = temp_dir("deep");
+        let music = root.join("music");
+        let deep = deep_dir(&music);
+        let song = deep.join("song.mp3");
+        fs::write(&song, b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+
+        let r1 = scan(std::slice::from_ref(&music), &cache, &reader, &mut |_| {});
+        assert_eq!(r1.tracks.len(), 1);
+        assert_eq!(r1.tracks[0].path, song);
+        assert_eq!(r1.tracks[0].title, "T song.mp3");
+        assert_eq!(r1.stats.tags_read, 1);
+
+        let r2 = scan(std::slice::from_ref(&music), &cache, &reader, &mut |_| {});
+        assert_eq!(r2.tracks.len(), 1);
+        assert_eq!(r2.tracks[0].path, song);
+        assert_eq!(r2.stats.from_cache, 1);
+        assert_eq!(r2.stats.tags_read, 0);
         let _ = fs::remove_dir_all(root);
     }
 
