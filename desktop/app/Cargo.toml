@@ -18,3 +18,7 @@ lj-core.workspace = true
 lj-audio.workspace = true
 lj-platform.workspace = true
 lj-ui.workspace = true
+
+# Windows only, tests only: asking Windows what it finds in the built program.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
