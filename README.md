@@ -29,6 +29,13 @@
   <sub>No account · no analytics · no ads · no internet permission on Android · <a href="#support">Support</a> · <a href="PRIVACY.md">Privacy</a> · <a href="#install">Install guide</a></sub>
 </p>
 
+> [!IMPORTANT]
+> **Help LatentJam get onto Google Play.** Google needs at least 12 people in a closed test for 14 days
+> in a row before the app can go public. Joining takes a minute:
+> [join the testers group](https://groups.google.com/g/latentjam-test), then tap "Become a tester" on
+> the [test page](https://play.google.com/apps/testing/io.github.nikitasud.latentjam.kmp) and install.
+> Step-by-step and fixes for "not found": [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
+
 ---
 
 Shuffle on a local player is a dice roll. Pick a song in LatentJam and **SMART**, its shuffle, queues
@@ -74,7 +81,10 @@ behind, so the newest features may not have arrived there yet. On iPhone, sidelo
   then open the [test link](https://play.google.com/apps/testing/io.github.nikitasud.latentjam.kmp) on your
   phone and install [from Google Play](https://play.google.com/store/apps/details?id=io.github.nikitasud.latentjam.kmp).
   Please stay in the test for at least 14 days: Google requires 12 testers for two weeks before the
-  app can be published there.
+  app can be published there. If the Play page says "not found", use the same Google account for the
+  group and the Play Store, and give it a few hours after opting in. The Play version is signed with
+  a different key, so uninstall a GitHub or F-Droid copy first (settings and history are lost, your
+  music stays). Details in [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
 - **iPhone IPA** — not on the App Store or TestFlight. The IPA (about 42 MB) is **unsigned**: install
   it with AltStore Classic, SideStore or Sideloadly, which re-sign it with your Apple ID; with a free
   Apple ID the install must be refreshed every 7 days. Requires **iOS 15.1+**. To get new versions in
