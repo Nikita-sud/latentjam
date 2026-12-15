@@ -64,6 +64,8 @@ impl App {
         let task = self.update_inner(message);
         crate::frames::step_done(began, || format!("update {}", name.unwrap_or_default()));
         self.catch_up();
+        let (from, until) = self.quiet();
+        self.patch.set_quiet(from, until);
         // A window on screen whose owner is in another program follows the position only now and
         // then (`gate`), unless something in it moves with the music.
         let calm = !self.focused && !self.big && self.panel != Some(Panel::Lyrics);

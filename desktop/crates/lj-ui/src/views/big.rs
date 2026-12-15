@@ -4,18 +4,20 @@
 //! The big player: the cover and controls on the left, the queue (or the words) on a card at the
 //! right. Esc or ⌄ goes back.
 
-use iced::widget::{button, column, container, row, tooltip, Space};
+use iced::widget::{column, container, row, Space};
 use iced::{Alignment, Length, Padding};
 
-use super::bar::{seek, titles, transport, volume, Ink};
+use super::bar::{big_clock_of, look, titles, transport, volume, Clock, Ink};
 use super::panel::{lyrics, queue_head, queue_list};
 use super::El;
 use crate::app::{App, MenuKind, Message, Panel, BIG_COVER};
+use crate::patch::{self, Kind};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, CAPTION, MEDIUM, PLAYER_TITLE, REGULAR};
-use crate::ui::components::{cover, icon_button, label, tip};
+use crate::ui::components::{cover, icon_button, label};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
+use crate::ui::widgets::hole::hole;
 use crate::ui::widgets::row::anchor;
 use crate::ui::widgets::wash::wash;
 
@@ -101,24 +103,19 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     } else {
         app.playing_from.as_str()
     };
-    let dur = app.duration_ms();
-    let pos = app.seeking.map(|v| v as i64).unwrap_or(app.ps.position_ms);
-    let right_time = if app.settings.time_remaining && dur > 0 {
-        format!("\u{2212}{}", s::time(dur - pos))
-    } else {
-        s::time(dur)
-    };
-    let toggle = button(label(right_time, CAPTION, p.dim))
-        .padding(0)
-        .style(styles::bare(p.dim))
-        .on_press(Message::ToggleTime);
-    let times = row![
-        label(s::time(pos), CAPTION, p.dim),
-        Space::new().width(Length::Fill),
-        tip(toggle, s::TIME_TOGGLE, p, tooltip::Position::Top),
-    ]
-    .width(Length::Fill);
     let seek_w = (left_w - 80.0).clamp(160.0, 520.0);
+    // The seek line and the clock, which a picture of their own can stand for (`crate::patch`):
+    // `crate::ui::widgets::hole::geometry` reads this layout.
+    let moving = big_clock_of(Clock::of(app), ink, p, seek_w);
+    let moving: El<'a> = if app.picture_on() && app.patch.mode() == patch::Mode::Under {
+        // Only on the plain surface under the cloud; over the window's drawing the picture would
+        // need the surface under it, which is not one colour here.
+        let mut look = look(app, Kind::Big, ink, p.bg);
+        look.below = size::CLOUD_PLAYER;
+        hole(app.patch.clone(), look, moving).into()
+    } else {
+        moving
+    };
     let left = column![
         container(cover_el).center(Length::Fill),
         Space::new().height(10),
@@ -139,11 +136,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .spacing(6)
         .align_y(Alignment::Center),
         Space::new().height(10),
-        container(seek(app, ink, 26.0))
-            .width(Length::Fixed(seek_w))
-            .height(Length::Fixed(36.0))
-            .center_y(Length::Fixed(36.0)),
-        container(times).width(Length::Fixed(seek_w)),
+        moving,
         Space::new().height(8),
         transport(app, ink, 64.0, 18.0),
     ]

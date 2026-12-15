@@ -13,7 +13,7 @@ use iced::advanced::widget::Tree;
 use iced::widget::container;
 use iced::{mouse, Background, Color, Element, Length, Padding, Pixels, Rectangle, Size};
 
-use super::{progress_of, time_row_of, Clock, Ink};
+use super::{big_clock_of, progress_of, time_row_of, Clock, Ink};
 use crate::app::Message;
 use crate::patch::picture::{self, Blend, Painter};
 use crate::patch::{spec, Kind, Look, Placed};
@@ -44,6 +44,8 @@ struct Case {
     clock: Clock,
     /// The narrow bar's progress line instead of the time row.
     narrow: bool,
+    /// The big player's line with its clock under it instead.
+    big: bool,
 }
 
 /// The worst channel difference over the picture's area, and how many pixels differ by more
@@ -68,16 +70,20 @@ fn compare(renderer: &mut iced::Renderer, blend: Blend, case: &Case) -> Diff {
         play_fg: p.on_primary,
         off: false,
     };
-    let height = 64.0;
+    let height = if case.big { 96.0 } else { 64.0 };
     let fill = paints.fill;
-    let kind = if case.narrow {
+    let kind = if case.big {
+        Kind::Big
+    } else if case.narrow {
         Kind::Narrow
     } else {
         Kind::Wide
     };
     let done =
         (case.clock.position_ms as f32 / case.clock.duration_ms.max(1) as f32).clamp(0.0, 1.0);
-    let row = if case.narrow {
+    let row = if case.big {
+        big_clock_of(case.clock, ink, p, case.width)
+    } else if case.narrow {
         progress_of((done * 1000.0).round() as u16, ink)
     } else {
         time_row_of(case.clock, ink, p)
@@ -144,7 +150,7 @@ fn compare(renderer: &mut iced::Renderer, blend: Blend, case: &Case) -> Diff {
             seeking: case.clock.seeking,
             remaining: case.clock.remaining,
             handle: true,
-            alone: true,
+            below: 0.0,
             position_ms: case.clock.position_ms,
         },
     };
@@ -198,6 +204,7 @@ fn cases() -> Vec<Case> {
                     top: 23.0,
                     clock: clock(position, remaining),
                     narrow: false,
+                    big: false,
                 });
             }
         }
@@ -212,7 +219,27 @@ fn cases() -> Vec<Case> {
         top: 23.5,
         clock: clock(61_000, false),
         narrow: false,
+        big: false,
     });
+    // The big player's, on and off the device grid.
+    for (scale, width, left, position, remaining) in [
+        (1.0, 520.0, 60.0, 83_400, false),
+        (2.0, 520.0, 60.0, 0, true),
+        (2.0, 333.25, 40.5, 213_000, false),
+        (1.0, 401.5, 40.5, 106_500, true),
+    ] {
+        out.push(Case {
+            dark: true,
+            seed: 0x14A05A,
+            scale,
+            width,
+            left,
+            top: 23.0,
+            clock: clock(position, remaining),
+            narrow: false,
+            big: true,
+        });
+    }
     // The narrow bar's line, on and off the device grid.
     for (scale, width, left, position) in [
         (1.0, 420.0, 0.0, 83_400),
@@ -229,6 +256,7 @@ fn cases() -> Vec<Case> {
             top: 0.0,
             clock: clock(position, false),
             narrow: true,
+            big: false,
         });
     }
     out
@@ -373,7 +401,7 @@ fn hole_in(renderer: &mut iced::Renderer, scale: f32) {
         seeking: None,
         remaining: false,
         handle: true,
-        alone: true,
+        below: 0.0,
         position_ms: clock.position_ms,
     };
     let row = hole(shared.clone(), look, time_row_of(clock, ink, p));
@@ -404,7 +432,7 @@ fn hole_in(renderer: &mut iced::Renderer, scale: f32) {
     let window = Size::new(800.0, 164.0);
     let (pixels, size) = shot(renderer, &mut root, window, scale);
     let hole = shared.frame_hole().expect("a hole was drawn");
-    assert!(shared.live());
+    assert!(shared.live_at(0));
     let (hx0, hy0) = ((hole.x * scale) as u32, (hole.y * scale) as u32);
     let (hx1, hy1) = (
         ((hole.x + hole.width) * scale) as u32,
@@ -440,7 +468,7 @@ fn hole_in(renderer: &mut iced::Renderer, scale: f32) {
     )
     .into();
     let (pixels, _) = shot(renderer, &mut plain, window, scale);
-    assert!(shared.frame_hole().is_none() && !shared.live());
+    assert!(shared.frame_hole().is_none() && !shared.live_at(0));
     assert!(pixels.chunks(4).all(|c| c[3] == 255));
 }
 

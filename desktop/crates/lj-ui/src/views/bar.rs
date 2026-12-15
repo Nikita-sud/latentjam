@@ -204,10 +204,6 @@ impl Clock {
 }
 
 /// The seek line: 4 px rail, 4 × `handle` bar; seeks when let go, the wheel moves 5 s.
-pub fn seek<'a>(app: &'a App, ink: Ink, handle: f32) -> El<'a> {
-    seek_line(Clock::of(app), ink, handle)
-}
-
 fn seek_line<'a>(clock: Clock, ink: Ink, handle: f32) -> El<'a> {
     let dur = clock.duration_ms.max(1) as f32;
     let pos = clock
@@ -237,7 +233,7 @@ fn seek_line<'a>(clock: Clock, ink: Ink, handle: f32) -> El<'a> {
 }
 
 /// What the picture of the seek line needs from the window (see `crate::patch`).
-fn look(app: &App, kind: Kind, ink: Ink, fill: Color) -> Look {
+pub(crate) fn look(app: &App, kind: Kind, ink: Ink, fill: Color) -> Look {
     Look {
         kind,
         scale: app.scale,
@@ -250,7 +246,7 @@ fn look(app: &App, kind: Kind, ink: Ink, fill: Color) -> Look {
         seeking: app.seeking,
         remaining: app.settings.time_remaining,
         handle: true,
-        alone: !app.big && app.panel != Some(Panel::Lyrics),
+        below: 0.0,
         position_ms: app.ps.position_ms,
     }
 }
@@ -293,6 +289,36 @@ pub(crate) fn time_row_of<'a>(clock: Clock, ink: Ink, p: Pal) -> El<'a> {
     ]
     .spacing(10)
     .align_y(Alignment::Center)
+    .into()
+}
+
+/// The big player's seek line with the position and the length under it, `width` wide: its
+/// layout is what [`crate::ui::widgets::hole::geometry`] reads.
+pub(crate) fn big_clock_of<'a>(clock: Clock, ink: Ink, p: Pal, width: f32) -> El<'a> {
+    let dur = clock.duration_ms;
+    let pos = clock.seeking.map(|v| v as i64).unwrap_or(clock.position_ms);
+    let right = if clock.remaining && dur > 0 {
+        format!("\u{2212}{}", s::time(dur - pos))
+    } else {
+        s::time(dur)
+    };
+    let toggle = button(label(right, CAPTION, ink.dim))
+        .padding(0)
+        .style(styles::bare(ink.dim))
+        .on_press(Message::ToggleTime);
+    let times = row![
+        label(s::time(pos), CAPTION, ink.dim),
+        Space::new().width(Length::Fill),
+        tip(toggle, s::TIME_TOGGLE, p, tooltip::Position::Top),
+    ]
+    .width(Length::Fill);
+    column![
+        container(seek_line(clock, ink, 26.0))
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(36.0))
+            .center_y(Length::Fixed(36.0)),
+        container(times).width(Length::Fixed(width)),
+    ]
     .into()
 }
 
