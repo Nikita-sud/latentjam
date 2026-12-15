@@ -1,0 +1,20 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! SMART for the desktop player: the ported engine (lj-smart) over the rows the analysis process
+//! stored, on a thread of its own, answering the player's top-up requests as the phone's
+//! `EngineNextTrackChooser` and `PlaybackController.appendSmartNext` do (AppGraph.kt 289-311,
+//! PlaybackController.ios.kt 1570-1635).
+//!
+//! - [`descriptor`]: the library's tracks as SMART reads them, field for field what the analysis
+//!   was given, so its stored rows are recognised.
+//! - [`continuation`]: the track that keeps the music going when SMART abstains.
+//! - [`service`]: the thread, its inputs and its status.
+
+#![forbid(unsafe_code)]
+
+pub mod continuation;
+pub mod descriptor;
+pub mod service;
+
+pub use service::{ServiceConfig, SmartService, SmartSettings, SmartStatus};

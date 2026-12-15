@@ -25,6 +25,7 @@ lj-platform = { path = "crates/lj-platform" }
 lj-player = { path = "crates/lj-player" }
 lj-ui = { path = "crates/lj-ui" }
 lj-app-analysis = { path = "crates/lj-app-analysis" }
+lj-smart-service = { path = "crates/lj-smart-service" }
 
 [profile.release]
 opt-level = "s"

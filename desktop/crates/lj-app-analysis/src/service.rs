@@ -247,7 +247,11 @@ enum Input {
 struct Shared {
     status: Mutex<Status>,
     revision: AtomicU64,
+    watchers: Mutex<Vec<Watcher>>,
 }
+
+/// Told of each new status, on the scheduler's thread.
+pub type Watcher = Box<dyn Fn(&Status) + Send>;
 
 /// The scheduler. Dropping it stops the analysis and waits for it (as [`shutdown`](Self::shutdown)).
 pub struct Analysis {
@@ -275,6 +279,7 @@ impl Analysis {
         let shared = Arc::new(Shared {
             status: Mutex::new(initial.clone()),
             revision: AtomicU64::new(1),
+            watchers: Mutex::new(Vec::new()),
         });
         let (tx, rx) = mpsc::channel();
         let s = Arc::clone(&shared);
@@ -323,6 +328,19 @@ impl Analysis {
         if self.playing.swap(u8::from(playing), Ordering::AcqRel) != u8::from(playing) {
             self.send(Input::Playing(playing));
         }
+    }
+
+    /// Calls `watch` with the status now and with every change after, on the scheduler's thread
+    /// (keep it short: it holds the scheduler).
+    pub fn watch(&self, watch: Watcher) {
+        // Under the watchers' lock: a change published meanwhile reaches it after this status.
+        let mut watchers = self
+            .shared
+            .watchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        watch(&self.status());
+        watchers.push(watch);
     }
 
     /// A copy of the status.
@@ -1028,8 +1046,17 @@ impl Scheduler {
                 .status
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = status.clone();
-            self.published = status;
             self.shared.revision.fetch_add(1, Ordering::AcqRel);
+            for watch in self
+                .shared
+                .watchers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+            {
+                watch(&status);
+            }
+            self.published = status;
         }
     }
 

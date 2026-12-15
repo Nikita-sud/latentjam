@@ -422,6 +422,76 @@ impl SmartEngine {
         self.snapshot_engine_b
     }
 
+    /// `shownVectors()`: the audio rows of tracks the library shows.
+    fn shown_vectors(&self) -> usize {
+        if self.not_shown.is_empty() {
+            self.index.len()
+        } else {
+            self.index.len()
+                - self
+                    .not_shown
+                    .iter()
+                    .filter(|id| self.index.contains(id))
+                    .count()
+        }
+    }
+
+    /// `warmSmart()`: builds the next press's snapshot (and, under `backgroundHub`, its hub
+    /// penalty) ahead of the press. Nothing when the kept hub already fits the audio rows, or
+    /// when a press would plan from metadata. A snapshot nobody had cached is dropped again: the
+    /// warm-up keeps no memory a press would not keep. (The Kotlin's out-of-memory refusal has no
+    /// counterpart: Rust aborts on allocation failure.)
+    pub fn warm_smart(&mut self) {
+        if !self.config.background_hub || !self.ready {
+            return;
+        }
+        if self
+            .hub_cache
+            .as_ref()
+            .is_some_and(|h| h.key.audio_revision == self.audio_revision)
+        {
+            return;
+        }
+        if self.shown_vectors() < required_audio_corpus(self.known.tracks.len()) {
+            return;
+        }
+        let cached = self.snapshot_cache.is_some();
+        let _ = self.snapshot_for(&[]);
+        if !cached {
+            self.snapshot_cache = None;
+        }
+    }
+
+    /// Reads the stored rows again (the analysis, in another process, wrote new ones): the audio,
+    /// text and Engine B rows, the energies and the remembered failures are restored as at
+    /// [`Self::initialize`]; the library, the tracks not shown and the cached walks are kept.
+    /// The desktop's addition: the phone's engine analyses in its own process and never reloads.
+    pub fn reload_stored_rows(&mut self) {
+        self.index.clear();
+        self.audio_identities.clear();
+        self.audio_failures.clear();
+        self.text_index.clear();
+        self.text_identities.clear();
+        if let Some(s) = self.sem_text_index.as_mut() {
+            s.clear();
+        }
+        self.sem_text_identities.clear();
+        self.sem_coverage = None;
+        self.energies.clear();
+        self.energy_identities.clear();
+        self.ready = false;
+        self.index_revision += 1;
+        self.audio_revision += 1;
+        self.snapshot_cache = None;
+        self.initialize();
+        // Rows of tracks whose file changed since are dropped as `synchronizeLibrary` drops them.
+        let known = self.known.tracks.clone();
+        if !known.is_empty() {
+            let not_shown = self.not_shown.clone();
+            self.synchronize_library(&known, false, &not_shown);
+        }
+    }
+
     /// `initialize()`: restores the stored rows, energies and text rows; idempotent.
     pub fn initialize(&mut self) {
         if self.ready {

@@ -1,0 +1,378 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The service's thread with a synthetic library and rows written as the analysis writes them:
+//! what SMART may recommend, what replans the rows ahead, the analysis' rows read when it stops,
+//! the seed not analysed yet, and the continuation.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lj_analysis::identity::{audio_vector_identity, text_vector_identity, token_of};
+use lj_analysis::store::{Snapshot, StoredRow};
+use lj_history::files::LinesFile;
+use lj_history::smart_exclusions::SmartExclusions;
+use lj_player::{Command, SmartAnswer, SmartRequest, TrackDescriptor as Row, TrackId};
+use lj_smart::chain::engine_config::SmartEngineConfig;
+use lj_smart::engine::QueueLabel;
+use lj_smart::SmartPlaylist;
+use lj_smart_service::descriptor::smart_descriptor;
+use lj_smart_service::{ServiceConfig, SmartService, SmartSettings};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lj-smart-service-test-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// `n` tracks; track `i` is by "Artist {i % 12}".
+fn library(n: usize) -> Arc<[lj_core::Track]> {
+    (0..n)
+        .map(|i| lj_core::Track {
+            id: lj_core::TrackId(format!("t{i}")),
+            path: PathBuf::from(format!("/stand/a{}/t{i}.flac", i % 12)),
+            title: format!("Song {i}"),
+            artists: vec![format!("Artist {}", i % 12)],
+            album: Some(format!("Album {}", i % 12)),
+            album_artist: None,
+            track_number: Some((i % 10) as u32 + 1),
+            disc_number: None,
+            year: Some(1990 + (i % 30) as i32),
+            genre: Some(["Rock", "Jazz", "Folk"][i % 3].to_string()),
+            duration_ms: 180_000 + (i as u64) * 1_000,
+            file_size: 3_000_000,
+            mtime_ms: 1_700_000_000_000,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// A unit vector per track, pseudo-random but fixed.
+fn vector(i: usize) -> Vec<f32> {
+    let mut state = (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut v: Vec<f32> = (0..lj_smart::snapshot::AUDIO_DIM)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
+        })
+        .collect();
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.iter_mut().for_each(|x| *x /= norm);
+    v
+}
+
+/// Writes the text rows of every track as the analysis process does (no artist knowledge).
+fn write_text_rows(dir: &Path, tracks: &[lj_core::Track]) {
+    let rows = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let d = smart_descriptor(t);
+            let text = lj_analysis::text::metadata_string(
+                d.genre.as_deref(),
+                d.artist.as_deref(),
+                d.title.as_deref(),
+                d.year,
+                d.original_year,
+                d.language.as_deref(),
+                None,
+                None,
+                true,
+            );
+            StoredRow {
+                id: d.id.clone(),
+                vector: vector(i + 1000)[..lj_smart::snapshot::TEXT_DIM].to_vec(),
+                identity: Some(token_of(&text_vector_identity(&text))),
+            }
+        })
+        .collect();
+    let mut stores = lj_analysis::library::Stores::in_dir(dir);
+    stores
+        .text
+        .save_snapshot(
+            lj_smart::engine::TEXT_INDEX_VERSION,
+            &Snapshot {
+                rows,
+                failed: Vec::new(),
+            },
+        )
+        .expect("text rows saved");
+}
+
+/// Writes the sound rows of `analysed` as the analysis process does.
+fn write_rows(dir: &Path, tracks: &[lj_core::Track], analysed: impl Fn(usize) -> bool) {
+    let version = SmartEngineConfig::production(2).model_version;
+    let rows = tracks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| analysed(*i))
+        .map(|(i, t)| {
+            let d = smart_descriptor(t);
+            StoredRow {
+                id: d.id.clone(),
+                vector: vector(i),
+                identity: Some(token_of(&audio_vector_identity(
+                    d.audio_uri.as_deref(),
+                    d.duration_ms,
+                    d.source_revision.as_deref(),
+                ))),
+            }
+        })
+        .collect();
+    let mut stores = lj_analysis::library::Stores::in_dir(dir);
+    stores
+        .audio
+        .save_snapshot(
+            &version,
+            &Snapshot {
+                rows,
+                failed: Vec::new(),
+            },
+        )
+        .expect("rows saved");
+}
+
+fn start(dir: &Path, settings: SmartSettings) -> (SmartService, Receiver<Command>) {
+    let service = SmartService::start(ServiceConfig {
+        settings,
+        clock: Some(Arc::new(|| 1_797_336_000_000)),
+        zone: Some(Arc::new(|_ms: i64| 0)),
+        ..ServiceConfig::new(dir.to_path_buf())
+    });
+    let (tx, rx) = mpsc::channel();
+    service.connect(tx);
+    (service, rx)
+}
+
+/// The next command within `wait`, other than answers.
+fn next_command(rx: &Receiver<Command>, wait: Duration) -> Option<Command> {
+    rx.recv_timeout(wait).ok()
+}
+
+fn eligible_of(rx: &Receiver<Command>) -> HashSet<String> {
+    loop {
+        match next_command(rx, Duration::from_secs(30)) {
+            Some(Command::SetSmartLibrary(ids)) => {
+                return ids.iter().map(|i| i.0.clone()).collect()
+            }
+            Some(_) => {}
+            None => panic!("no library published"),
+        }
+    }
+}
+
+fn ask(service: &SmartService, rx: &Receiver<Command>, request: SmartRequest) -> SmartAnswer {
+    let token = request.token;
+    service.planner().plan(request);
+    loop {
+        match next_command(rx, Duration::from_secs(60)) {
+            Some(Command::SmartAnswer(a)) if a.token == token => return a,
+            Some(_) => {}
+            None => panic!("no answer"),
+        }
+    }
+}
+
+fn request(token: u64, seed: &str, queued: &[&str]) -> SmartRequest {
+    SmartRequest {
+        token,
+        seed: Row::new(TrackId(seed.to_string())),
+        recent_ids: Vec::new(),
+        queued: queued.iter().map(|q| TrackId(q.to_string())).collect(),
+        removed: HashSet::new(),
+        pool: None,
+        may_continue: false,
+    }
+}
+
+fn wait_for(service: &SmartService, what: impl Fn(&lj_smart_service::SmartStatus) -> bool) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while !what(&service.status()) {
+        assert!(
+            Instant::now() < until,
+            "status never came: {:?}",
+            service.status()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn smart_may_recommend_the_library_less_hidden_and_excluded_tracks() {
+    let dir = temp_dir("eligible");
+    let exclusions = SmartExclusions::new(LinesFile::new(dir.join("smart_exclusions.txt")));
+    exclusions
+        .exclude_track(&lj_history::types::TrackId::new("t2"))
+        .unwrap();
+    exclusions.exclude_artist("artist 3").unwrap();
+    let (service, rx) = start(&dir, SmartSettings::default());
+    let tracks = library(12);
+    service.set_library(tracks, HashSet::from(["t1".to_string()]), true);
+    let eligible = eligible_of(&rx);
+    let mut want: HashSet<String> = (0..12).map(|i| format!("t{i}")).collect();
+    for gone in ["t1", "t2", "t3"] {
+        want.remove(gone);
+    }
+    assert_eq!(eligible, want);
+    // A track let back in is eligible again at the next change of the exclusions.
+    exclusions
+        .include_track(&lj_history::types::TrackId::new("t2"))
+        .unwrap();
+    service.exclusions_changed();
+    let mut eligible = eligible_of(&rx);
+    while !eligible.contains("t2") {
+        eligible = eligible_of(&rx);
+    }
+    want.insert("t2".to_string());
+    assert_eq!(eligible, want);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_artist_variety_or_marked_playlist_replans_the_smart_rows_ahead() {
+    let dir = temp_dir("replan");
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(library(6), HashSet::new(), true);
+    eligible_of(&rx);
+    let replans = |rx: &Receiver<Command>| {
+        let mut n = 0;
+        while let Some(c) = next_command(rx, Duration::from_millis(300)) {
+            if matches!(c, Command::InvalidateSmartFuture) {
+                n += 1;
+            }
+        }
+        n
+    };
+    service.set_settings(SmartSettings {
+        artist_variety: 2,
+        ..SmartSettings::default()
+    });
+    assert_eq!(replans(&rx), 0, "the same level changes nothing");
+    service.set_settings(SmartSettings {
+        artist_variety: 4,
+        ..SmartSettings::default()
+    });
+    assert_eq!(replans(&rx), 1);
+    let marked = |ids: &[&str]| SmartPlaylist {
+        track_ids: ids.iter().map(|s| s.to_string()).collect(),
+        include_in_smart: true,
+    };
+    service.set_playlists(vec![marked(&["t0", "t1"])]);
+    assert_eq!(replans(&rx), 0, "the first playlists only set the groups");
+    service.set_playlists(vec![marked(&["t0", "t1"])]);
+    assert_eq!(replans(&rx), 0, "unchanged groups");
+    service.set_playlists(vec![marked(&["t0", "t2"])]);
+    assert_eq!(replans(&rx), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rows_the_analysis_wrote_are_read_once_it_stops() {
+    let dir = temp_dir("reload");
+    let tracks = library(100);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    wait_for(&service, |s| s.loaded);
+    assert_eq!(service.status().audio_rows, 0);
+    // Nothing analysed: the seed has no sound row, and no text row for the tags' fallback.
+    let a = ask(&service, &rx, request(1, "t0", &["t0"]));
+    assert!(a.track.is_none(), "SMART abstains before any analysis");
+    assert_eq!(
+        service.status().last_label,
+        Some(QueueLabel::MetadataSeedUnanalysed)
+    );
+
+    service.set_analysis_running(true);
+    write_rows(&dir, &tracks, |_| true);
+    service.set_analysis_running(false);
+    wait_for(&service, |s| s.audio_rows == 100);
+    let a = ask(&service, &rx, request(2, "t5", &["t5"]));
+    assert!(a.track.is_some());
+    assert_eq!(a.plan_position, Some(1));
+    assert_eq!(service.status().last_label, Some(QueueLabel::AudioGeometry));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_seed_not_analysed_yet_plans_from_its_tags_and_is_not_remembered_as_failed() {
+    let dir = temp_dir("unanalysed");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |i| i != 7);
+    write_text_rows(&dir, &tracks);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    let a = ask(&service, &rx, request(1, "t7", &["t7"]));
+    assert!(a.track.is_some());
+    assert_eq!(
+        service.status().last_label,
+        Some(QueueLabel::MetadataSeedUnanalysed)
+    );
+    // Its row arrives: it plans from its sound.
+    write_rows(&dir, &tracks, |_| true);
+    service.set_analysis_running(false);
+    wait_for(&service, |s| s.audio_rows == 100);
+    let a = ask(&service, &rx, request(2, "t7", &["t7", "t50"]));
+    assert!(a.track.is_some());
+    assert_eq!(service.status().last_label, Some(QueueLabel::AudioGeometry));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn when_smart_abstains_the_longest_unheard_track_keeps_the_music_going() {
+    let dir = temp_dir("continuation");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    // A queue started from a list outside the library: SMART's plan is of the library, none of
+    // it may be queued from this pool, so SMART abstains.
+    let outside: Vec<Row> = (0..3)
+        .map(|i| Row {
+            artist: Some(format!("Guest {i}")),
+            ..Row::new(TrackId(format!("x{i}")))
+        })
+        .collect();
+    let mut r = request(1, "t0", &["t0"]);
+    r.pool = Some(outside.clone().into());
+    let a = ask(&service, &rx, r.clone());
+    assert!(a.track.is_none(), "no continuation unless allowed");
+    r.token = 2;
+    r.may_continue = true;
+    let a = ask(&service, &rx, r.clone());
+    assert!(a.continuation);
+    assert_eq!(a.plan_position, None);
+    assert_eq!(a.track.map(|t| t.id.0), Some("x0".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn smart_switched_off_reads_nothing_and_answers_nothing() {
+    let dir = temp_dir("off");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let (service, rx) = start(
+        &dir,
+        SmartSettings {
+            enabled: false,
+            ..SmartSettings::default()
+        },
+    );
+    service.set_library(tracks, HashSet::new(), true);
+    eligible_of(&rx);
+    let a = ask(&service, &rx, request(1, "t0", &["t0"]));
+    assert!(a.track.is_none());
+    assert!(!service.status().loaded, "the stored analysis was not read");
+    let _ = std::fs::remove_dir_all(&dir);
+}
