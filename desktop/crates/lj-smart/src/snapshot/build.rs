@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use lj_analysis::half;
+
 use super::centred::CentredRows;
 use super::hub::{compute_hub_penalty, HUB_ANCHOR_SAMPLE};
 use super::kernel::{batch_dots, BatchDotProducts, Portable};
@@ -31,6 +33,53 @@ pub fn usable_audio(audio: &[f32]) -> bool {
     audio.len() == AUDIO_DIM && norm(audio) >= DEGENERATE_NORM_EPS
 }
 
+/// A track's audio row: floats, or the IEEE halves a half table stores, each standing for the
+/// float it represents exactly ([`half::to_float`]). The desktop hands the sound table's halves
+/// over in place, so a snapshot build no longer widens every row into a float copy first (384 MB
+/// at 100,000 tracks); every value read is the float the copy held.
+#[derive(Debug, Clone, Copy)]
+pub enum AudioRow<'a> {
+    /// The row as floats.
+    Floats(&'a [f32]),
+    /// The row as halves.
+    Halves(&'a [u16]),
+}
+
+impl AudioRow<'_> {
+    /// Values in the row.
+    pub fn len(&self) -> usize {
+        match self {
+            AudioRow::Floats(v) => v.len(),
+            AudioRow::Halves(h) => h.len(),
+        }
+    }
+
+    /// Whether the row is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// `norm` of the row's floats: the same squares summed in the same order.
+    pub fn norm(&self) -> f32 {
+        match self {
+            AudioRow::Floats(v) => norm(v),
+            AudioRow::Halves(h) => {
+                let mut sum_sq = 0f64;
+                for &b in *h {
+                    let x = half::to_float(b);
+                    sum_sq += f64::from(x) * f64::from(x);
+                }
+                sum_sq.sqrt() as f32
+            }
+        }
+    }
+
+    /// [`usable_audio`] of the row's floats.
+    pub fn usable(&self) -> bool {
+        self.len() == AUDIO_DIM && self.norm() >= DEGENERATE_NORM_EPS
+    }
+}
+
 /// `SmartTrack` (SmartSnapshot.kt:18): one track's inputs. Only the audio row is required. The
 /// Kotlin's `meta` (`TrackMeta`) is not carried: the snapshot's rows are in input order, so a caller
 /// pairs its metadata by row.
@@ -39,7 +88,7 @@ pub struct SmartTrack<'a> {
     /// `id`.
     pub id: &'a str,
     /// `audioRow`: the stored audio vector, as the index reads it back.
-    pub audio: &'a [f32],
+    pub audio: AudioRow<'a>,
     /// `textRow`: the trusted-text vector.
     pub text: Option<&'a [f32]>,
     /// `descriptor`: the artist descriptor (read through [`BuildOptions::descriptor_of`] when given).
@@ -55,7 +104,7 @@ impl<'a> SmartTrack<'a> {
     pub fn new(id: &'a str, audio: &'a [f32]) -> SmartTrack<'a> {
         SmartTrack {
             id,
-            audio,
+            audio: AudioRow::Floats(audio),
             text: None,
             descriptor: None,
             energy: f32::NAN,
@@ -363,20 +412,23 @@ impl SmartSnapshot {
             descriptor_of,
             hub_penalty_of,
         } = options;
-        let usable: Vec<&SmartTrack<'_>> =
-            tracks.iter().filter(|t| usable_audio(t.audio)).collect();
+        let usable: Vec<&SmartTrack<'_>> = tracks.iter().filter(|t| t.audio.usable()).collect();
         let n = usable.len();
         if n == 0 {
             return None;
         }
 
         let _st = crate::stage::t("    raw audio rows");
-        let audio_rows: Vec<Option<&[f32]>> = usable.iter().map(|t| Some(t.audio)).collect();
+        let audio_rows: Vec<AudioRow<'_>> = usable.iter().map(|t| t.audio).collect();
         let audio_scales: Vec<f32> = usable
             .iter()
-            .map(|t| 1f32 / coerce_at_least(norm(t.audio), 1e-12))
+            .map(|t| 1f32 / coerce_at_least(t.audio.norm(), 1e-12))
             .collect();
-        let raw = Arc::new(ScaledRows::new(&audio_rows, &audio_scales, AUDIO_DIM));
+        let raw = Arc::new(ScaledRows::from_audio_rows(
+            &audio_rows,
+            &audio_scales,
+            AUDIO_DIM,
+        ));
         drop(audio_rows);
 
         drop(_st);

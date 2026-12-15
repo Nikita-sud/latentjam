@@ -42,9 +42,8 @@ use crate::chain::{
     SmartEngineConfig, ThemePool,
 };
 use crate::personal::term::{PersonalInputs, PersonalTerm};
-use crate::snapshot::build::usable_audio;
 use crate::snapshot::engine::{build_press_snapshot, snapshot_rows, HubCache, PressInputs};
-use crate::snapshot::{Portable, SmartTrack, AUDIO_DIM, TEXT_DIM};
+use crate::snapshot::{AudioRow, Portable, SmartTrack, AUDIO_DIM, TEXT_DIM};
 use crate::text::metadata::{TrackMeta, TrackMetaFields};
 use crate::text::queue_classes::QueueClasses;
 use crate::text::{AlbumGuess, EngineText, SmartKnowledge};
@@ -1358,61 +1357,77 @@ impl SmartEngine {
         let _st = crate::stage::t("snapshot_for (build)");
         let _st1 = crate::stage::t("  rows+metas");
 
-        // The rows' vectors, owned for the build (the Kotlin reads them in place).
-        struct Row {
-            id: String,
-            audio: Vec<f32>,
-            text: Option<Vec<f32>>,
-            sem: Option<Vec<f32>>,
-            energy: f32,
-            known: bool,
+        // The rows' vectors, read out of the tables for the build (the Kotlin reads them in
+        // place): the known tracks' sound and text rows each into one buffer, row after row
+        // (one allocation the system takes back whole; row by row, the freed 4 KB pieces stayed
+        // with the process: 380 MB at 100,000 tracks), the rows of history tracks outside the
+        // library on their own.
+        let known = &self.known.tracks;
+        let (index, text_index, text_state) = (&self.index, &self.text_index, &*self.text);
+        let present: Vec<&TrackDescriptor> =
+            known.iter().filter(|t| index.contains(&t.id)).collect();
+        let count = present.len();
+        // A half table's rows are handed over as its halves, in place (`AudioRow::Halves`);
+        // only a float table's are copied out.
+        let halves = present
+            .first()
+            .is_none_or(|t| index.halves_of(&t.id).is_some());
+        let mut audio_rows = vec![0f32; if halves { 0 } else { count * AUDIO_DIM }];
+        crate::parallel::fill_chunks(&mut audio_rows, 256 * AUDIO_DIM, |start, chunk| {
+            for (j, out) in chunk.as_chunks_mut::<AUDIO_DIM>().0.iter_mut().enumerate() {
+                index.copy_into(&present[start / AUDIO_DIM + j].id, out);
+            }
+        });
+        let mut text_at: Vec<Option<usize>> = Vec::with_capacity(count);
+        let mut with_text: Vec<&TrackDescriptor> = Vec::new();
+        for track in &present {
+            text_at.push(text_index.contains(&track.id).then_some(with_text.len()));
+            if text_index.contains(&track.id) {
+                with_text.push(track);
+            }
         }
-        let mut rows: Vec<Row> = Vec::new();
-        let mut metas: Vec<TrackMeta> = Vec::new();
+        let mut text_rows = vec![0f32; with_text.len() * TEXT_DIM];
+        crate::parallel::fill_chunks(&mut text_rows, 256 * TEXT_DIM, |start, chunk| {
+            for (j, out) in chunk.as_chunks_mut::<TEXT_DIM>().0.iter_mut().enumerate() {
+                text_index.copy_into(&with_text[start / TEXT_DIM + j].id, out);
+            }
+        });
+        // Each known track's metadata and Engine B row depend on that track alone (the album
+        // guess is built once, from all of them, whichever thread asks first), so they are
+        // worked out on the scan workers in chunks and put back in library order.
+        let mut metas: Vec<TrackMeta> = Vec::with_capacity(count);
+        let mut sems: Vec<Option<Vec<f32>>> = Vec::with_capacity(count);
         {
-            // Each known track's row and metadata depend on that track alone (the album guess is
-            // built once, from all of them, whichever thread asks first), so the tracks are read
-            // on the scan workers in chunks and put back in library order.
-            let known = &self.known.tracks;
             let guess = AlbumGuess::new(known);
-            let (index, text_index, text_state) = (&self.index, &self.text_index, &*self.text);
             let (sem_index, sem_identities) =
                 (self.sem_text_index.as_ref(), &self.sem_text_identities);
-            let read = crate::parallel::map_ranges(known.len(), 512, |part| {
-                known[part]
+            let read = crate::parallel::map_ranges(count, 512, |part| {
+                present[part]
                     .iter()
-                    .filter_map(|track| {
-                        let audio = index.vector(&track.id)?;
-                        let text = text_index.vector(&track.id);
+                    .map(|track| {
                         let sem = if want_engine_b {
                             current_sem_text_row_of(text_state, sem_index, sem_identities, track)
                         } else {
                             None
                         };
-                        let meta = text_state.track_meta_of(track, &guess);
-                        Some((
-                            Row {
-                                id: track.id.clone(),
-                                audio,
-                                text,
-                                sem,
-                                energy: track.energy.unwrap_or(f32::NAN),
-                                known: true,
-                            },
-                            meta,
-                        ))
+                        (text_state.track_meta_of(track, &guess), sem)
                     })
                     .collect::<Vec<_>>()
             });
-            let count = read.iter().map(Vec::len).sum();
-            rows.reserve(count);
-            metas.reserve(count);
-            for (row, meta) in read.into_iter().flatten() {
-                rows.push(row);
+            for (meta, sem) in read.into_iter().flatten() {
                 metas.push(meta);
+                sems.push(sem);
             }
         }
-        let known_ids: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+        // History tracks SMART holds a sound row for, outside the library and not hidden.
+        struct Extra {
+            id: String,
+            audio: Vec<f32>,
+            text: Option<Vec<f32>>,
+            sem: Option<Vec<f32>>,
+        }
+        let known_ids: HashSet<&str> = present.iter().map(|t| t.id.as_str()).collect();
+        let mut extras: Vec<Extra> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
         for event in history {
             let id: &str = event.track_id.0.as_ref();
@@ -1422,7 +1437,7 @@ impl SmartEngine {
             let Some(audio) = self.index.vector(id) else {
                 continue;
             };
-            rows.push(Row {
+            extras.push(Extra {
                 id: id.to_string(),
                 audio,
                 text: self.text_index.vector(id),
@@ -1431,22 +1446,33 @@ impl SmartEngine {
                 } else {
                     None
                 },
-                energy: f32::NAN,
-                known: false,
             });
             metas.push(TrackMeta::new(TrackMetaFields::default()));
         }
-        let tracks: Vec<SmartTrack<'_>> = rows
-            .iter()
-            .map(|r| SmartTrack {
-                id: &r.id,
-                audio: &r.audio,
-                text: r.text.as_deref(),
+        let mut tracks: Vec<SmartTrack<'_>> = Vec::with_capacity(count + extras.len());
+        for (i, track) in present.iter().enumerate() {
+            tracks.push(SmartTrack {
+                id: &track.id,
+                audio: match index.halves_of(&track.id) {
+                    Some(h) if halves => AudioRow::Halves(h),
+                    _ => AudioRow::Floats(&audio_rows[i * AUDIO_DIM..(i + 1) * AUDIO_DIM]),
+                },
+                text: text_at[i].map(|k| &text_rows[k * TEXT_DIM..(k + 1) * TEXT_DIM]),
                 descriptor: None,
-                energy: r.energy,
-                sem_text: r.sem.as_deref(),
-            })
-            .collect();
+                energy: track.energy.unwrap_or(f32::NAN),
+                sem_text: sems[i].as_deref(),
+            });
+        }
+        for extra in &extras {
+            tracks.push(SmartTrack {
+                id: &extra.id,
+                audio: AudioRow::Floats(&extra.audio),
+                text: extra.text.as_deref(),
+                descriptor: None,
+                energy: f32::NAN,
+                sem_text: extra.sem.as_deref(),
+            });
+        }
         drop(_st1);
         let tracks = snapshot_rows(tracks.into_iter().map(Some), &[], &HashSet::new(), |_| None);
         let known_of: HashMap<&str, &TrackDescriptor> = self
@@ -1455,11 +1481,7 @@ impl SmartEngine {
             .iter()
             .map(|t| (t.id.as_str(), t))
             .collect();
-        let is_known: HashSet<&str> = rows
-            .iter()
-            .filter(|r| r.known)
-            .map(|r| r.id.as_str())
-            .collect();
+        let is_known: HashSet<&str> = known_ids;
         let knowledge = self.knowledge.clone();
         let foreign = |track: &TrackDescriptor| -> bool {
             knowledge.as_ref().is_some_and(|k| {
@@ -1520,7 +1542,7 @@ impl SmartEngine {
         let usable_metas: Vec<TrackMeta> = tracks
             .iter()
             .zip(metas)
-            .filter(|(t, _)| usable_audio(t.audio))
+            .filter(|(t, _)| t.audio.usable())
             .map(|(_, m)| m)
             .collect();
         if let Some(hub) = built.new_hub_cache {

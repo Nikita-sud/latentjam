@@ -116,6 +116,20 @@ pub fn map<T: Send>(tasks: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
         .collect()
 }
 
+/// Fills `out` in tasks of `chunk` items (the last shorter): `job(start, part)` gets the part
+/// that begins at index `start`. Each item is written by the one task that holds it.
+pub fn fill_chunks<T: Send>(out: &mut [T], chunk: usize, job: impl Fn(usize, &mut [T]) + Sync) {
+    let chunk = chunk.max(1);
+    let parts: Vec<std::sync::Mutex<&mut [T]>> =
+        out.chunks_mut(chunk).map(std::sync::Mutex::new).collect();
+    map(parts.len(), |t| {
+        let mut part = parts[t]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        job(t * chunk, &mut part);
+    });
+}
+
 /// Splits `0..n` into tasks of `chunk` items (the last shorter) and maps each range.
 pub fn map_ranges<T: Send>(
     n: usize,

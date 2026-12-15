@@ -14,7 +14,7 @@ use lj_analysis::half;
 use lj_playback::random::KotlinRandom;
 use lj_smart::snapshot::hub::{HUB_ANCHOR_SAMPLE, HUB_ANCHOR_SEED, HUB_TOPK};
 use lj_smart::snapshot::{
-    batch_dots, BuildOptions, CentredRows, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM,
+    batch_dots, AudioRow, BuildOptions, CentredRows, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM,
 };
 
 const N: usize = 2_100;
@@ -74,7 +74,7 @@ fn tracks<'a>(f: &'a Fixture, ids: &'a [String]) -> Vec<SmartTrack<'a>> {
     (0..N)
         .map(|i| SmartTrack {
             id: &ids[i],
-            audio: &f.audio[i],
+            audio: AudioRow::Floats(&f.audio[i]),
             text: f.text[i].as_deref(),
             descriptor: f.descriptor[i].as_deref(),
             energy: f32::NAN,

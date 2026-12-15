@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use lj_history::types::TrackId;
 
-use crate::snapshot::build::{usable_audio, BuildOptions, SmartSnapshot, SmartTrack};
+use crate::snapshot::build::{BuildOptions, SmartSnapshot, SmartTrack};
 use crate::text::metadata::TrackMeta;
 use crate::text::queue_classes::kind_mask;
 
@@ -45,7 +45,7 @@ impl ChainSnapshot {
         let meta: Vec<TrackMeta> = tracks
             .iter()
             .zip(meta)
-            .filter(|(t, _)| usable_audio(t.audio))
+            .filter(|(t, _)| t.audio.usable())
             .map(|(_, m)| m)
             .collect();
         Self::from_parts(snapshot, meta)

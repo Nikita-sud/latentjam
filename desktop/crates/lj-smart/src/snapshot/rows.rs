@@ -15,6 +15,8 @@
 
 use lj_analysis::half;
 
+use super::build::AudioRow;
+
 /// The stored vectors of one space, flat (`dim` values per row; an absent row holds zeros).
 #[derive(Debug, Clone)]
 enum Values {
@@ -62,6 +64,79 @@ impl ScaledRows {
             for (r, v) in vectors.iter().enumerate() {
                 if let (true, Some(v)) = (present[r], v) {
                     out[r * dim..(r + 1) * dim].copy_from_slice(v);
+                }
+            }
+            Values::Floats(out)
+        };
+        let scales = (0..n)
+            .map(|r| scales.get(r).copied().unwrap_or(0.0))
+            .collect();
+        ScaledRows {
+            dim,
+            present,
+            values,
+            scales,
+        }
+    }
+
+    /// [`Self::new`] over audio rows, each present (`dim` wide or kept absent as `new` keeps it):
+    /// the same stored values, without widening rows handed over as halves. A finite half `h`
+    /// comes back from `to_half(to_float(h))` as itself (`tests/snapshot_hub_parallel.rs` checks
+    /// every half), so it passes `new`'s exactness test and is stored as the same half; an
+    /// infinite or NaN half (stored rows are finite, so never in practice; `to_half` saturates an
+    /// infinity) is tested and stored exactly as `new` does it.
+    pub fn from_audio_rows(rows: &[AudioRow<'_>], scales: &[f32], dim: usize) -> ScaledRows {
+        let n = rows.len();
+        let present: Vec<bool> = rows.iter().map(|r| r.len() == dim).collect();
+        let special = |h: u16| h & 0x7c00 == 0x7c00;
+        let exact = |x: f32| half::to_float(half::to_half(x)).to_bits() == x.to_bits();
+        let exact_halves = rows
+            .iter()
+            .zip(&present)
+            .filter(|(_, &p)| p)
+            .all(|(r, _)| match r {
+                AudioRow::Floats(v) => v.iter().all(|&x| exact(x)),
+                AudioRow::Halves(h) => h.iter().all(|&b| !special(b) || exact(half::to_float(b))),
+            });
+        let values = if exact_halves {
+            let mut out = vec![0u16; n * dim];
+            for (r, row) in rows.iter().enumerate() {
+                if !present[r] {
+                    continue;
+                }
+                let slot = &mut out[r * dim..(r + 1) * dim];
+                match row {
+                    AudioRow::Floats(v) => {
+                        for (o, &x) in slot.iter_mut().zip(v.iter()) {
+                            *o = half::to_half(x);
+                        }
+                    }
+                    AudioRow::Halves(h) => {
+                        for (o, &b) in slot.iter_mut().zip(h.iter()) {
+                            *o = if special(b) {
+                                half::to_half(half::to_float(b))
+                            } else {
+                                b
+                            };
+                        }
+                    }
+                }
+            }
+            Values::Halves(out)
+        } else {
+            let mut out = vec![0f32; n * dim];
+            for (r, row) in rows.iter().enumerate() {
+                if !present[r] {
+                    continue;
+                }
+                let slot = &mut out[r * dim..(r + 1) * dim];
+                match row {
+                    AudioRow::Floats(v) => slot.copy_from_slice(v),
+                    AudioRow::Halves(h) => {
+                        for (o, &b) in slot.iter_mut().zip(h.iter()) {
+                            *o = half::to_float(b);
+                        }
+                    }
                 }
             }
             Values::Floats(out)

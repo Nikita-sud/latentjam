@@ -26,7 +26,7 @@ use lj_analysis::text::{
 };
 use lj_smart::snapshot::engine::{build_press_snapshot, snapshot_rows, PressInputs};
 use lj_smart::snapshot::{
-    CentredRows, Portable, ScaledRows, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM,
+    AudioRow, CentredRows, Portable, ScaledRows, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM,
 };
 use lj_smart::text::ArtistAdapter;
 
@@ -514,7 +514,7 @@ fn snapshot_for(
     let known_rows = known.iter().map(|t| {
         audio.get(t.id.as_str()).map(|a| SmartTrack {
             id: &t.id,
-            audio: a,
+            audio: AudioRow::Floats(a),
             text: text.get(t.id.as_str()).map(Vec::as_slice),
             descriptor: None,
             energy: t.energy.unwrap_or(f32::NAN),
