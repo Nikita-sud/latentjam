@@ -703,15 +703,16 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     let a = foryou_app(&stand("fy8", false), false, 1280.0, 800.0, Vec::new());
     draw(&mut r, &a, "fy-8-wide-light-empty-library");
 
-    // Names in Cyrillic and Japanese (the window's words are English only).
+    // Names in Cyrillic and Japanese among the cards (the window's own words are English only),
+    // a large window: every row whole.
     let a = foryou_app(
         &stand("fy9", true),
         false,
-        700.0,
+        1600.0,
         1100.0,
         foryou_tracks(now),
     );
-    draw(&mut r, &a, "fy-9-narrow-light-names");
+    draw(&mut r, &a, "fy-9-large-light-names");
 
     for dir in roots {
         let _ = std::fs::remove_dir_all(dir);
