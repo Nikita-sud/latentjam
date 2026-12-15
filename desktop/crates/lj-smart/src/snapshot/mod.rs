@@ -24,8 +24,8 @@ pub mod rows;
 pub mod semantic_z;
 
 pub use build::{
-    BuildOptions, SmartSnapshot, SmartTrack, SnapshotTrack, AUDIO_DIM, DEGENERATE_NORM_EPS,
-    DESCRIPTOR_DIM, TEXT_DIM,
+    AudioRow, BuildOptions, SmartSnapshot, SmartTrack, SnapshotTrack, AUDIO_DIM,
+    DEGENERATE_NORM_EPS, DESCRIPTOR_DIM, TEXT_DIM,
 };
 pub use centred::CentredRows;
 pub use kernel::{batch_dots, BatchDotProducts, Portable};

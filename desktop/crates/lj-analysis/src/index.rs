@@ -147,6 +147,36 @@ impl VectorTable {
         self.by_id.get(id).map(|&s| self.read(s))
     }
 
+    /// The stored halves of `id` in a half table (each the float [`Self::vector`] reads back,
+    /// exactly); `None` in a float table or for an id without a row.
+    pub fn halves_of(&self, id: &str) -> Option<&[u16]> {
+        if !self.half {
+            return None;
+        }
+        let &slot = self.by_id.get(id)?;
+        Some(&self.halves[slot * self.dim..(slot + 1) * self.dim])
+    }
+
+    /// [`Self::vector`] into `out` (`dim` long), without allocating; false (and `out` untouched)
+    /// when `id` has no row or `out` is not `dim` long.
+    pub fn copy_into(&self, id: &str, out: &mut [f32]) -> bool {
+        let Some(&slot) = self.by_id.get(id) else {
+            return false;
+        };
+        if out.len() != self.dim {
+            return false;
+        }
+        let rows = slot * self.dim..(slot + 1) * self.dim;
+        if self.half {
+            for (o, &b) in out.iter_mut().zip(&self.halves[rows]) {
+                *o = half::to_float(b);
+            }
+        } else {
+            out.copy_from_slice(&self.floats[rows]);
+        }
+        true
+    }
+
     /// Room for `rows` more rows, exactly: a table grown row by row doubles its buffer, which
     /// at 100,000 sound rows held up to twice the 192 MB the rows need.
     pub fn reserve(&mut self, rows: usize) {

@@ -15,7 +15,7 @@ use lj_analysis::half;
 use lj_smart::snapshot::hub::{
     compute_hub_penalty, compute_hub_penalty_reference, HUB_ANCHOR_SAMPLE,
 };
-use lj_smart::snapshot::{CentredRows, Portable, ScaledRows};
+use lj_smart::snapshot::{AudioRow, CentredRows, Portable, ScaledRows};
 
 struct Rng(u64);
 
@@ -188,5 +188,66 @@ fn centred_rows_from_halves_are_the_plain_formula() {
             let want = (stored - mean[d]) * centred_scales[r];
             assert_eq!(want.to_bits(), got[d].to_bits(), "row {r} d {d}");
         }
+    }
+}
+
+#[test]
+fn every_finite_half_comes_back_from_a_round_trip_as_itself() {
+    for h in 0..=u16::MAX {
+        let finite = h & 0x7c00 != 0x7c00;
+        if finite {
+            assert_eq!(half::to_half(half::to_float(h)), h, "half {h:#06x}");
+        }
+    }
+}
+
+#[test]
+fn rows_handed_over_as_halves_are_stored_as_their_floats_would_be() {
+    let mut rng = Rng(0x4a1f);
+    let dim = 24;
+    // Random halves and the awkward ones: zeros, subnormals, the largest, infinities, NaNs.
+    let special: [u16; 9] = [0, 0x8000, 1, 0x83ff, 0x7bff, 0x7c00, 0xfc00, 0x7e01, 0xfd55];
+    for with_specials in [false, true] {
+        let rows: Vec<Vec<u16>> = (0..9)
+            .map(|r| {
+                (0..dim)
+                    .map(|d| {
+                        let s = special[(r + d) % special.len()];
+                        let finite = s & 0x7c00 != 0x7c00;
+                        if (d % 3 == 0) && (with_specials || finite) {
+                            s
+                        } else {
+                            half::to_half(rng.unit())
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let floats: Vec<Vec<f32>> = rows
+            .iter()
+            .map(|r| r.iter().map(|&h| half::to_float(h)).collect())
+            .collect();
+        let scales: Vec<f32> = (0..rows.len()).map(|_| rng.unit()).collect();
+        let by_floats: Vec<Option<&[f32]>> = floats.iter().map(|v| Some(v.as_slice())).collect();
+        let by_halves: Vec<AudioRow<'_>> = rows.iter().map(|v| AudioRow::Halves(v)).collect();
+        let expected = ScaledRows::new(&by_floats, &scales, dim);
+        let actual = ScaledRows::from_audio_rows(&by_halves, &scales, dim);
+        assert_eq!(
+            format!("{expected:?}"),
+            format!("{actual:?}"),
+            "with infinities and NaNs {with_specials}"
+        );
+        // And mixed with float rows.
+        let mixed: Vec<AudioRow<'_>> = (0..rows.len())
+            .map(|r| {
+                if r % 2 == 0 {
+                    AudioRow::Halves(&rows[r])
+                } else {
+                    AudioRow::Floats(&floats[r])
+                }
+            })
+            .collect();
+        let mixed = ScaledRows::from_audio_rows(&mixed, &scales, dim);
+        assert_eq!(format!("{expected:?}"), format!("{mixed:?}"));
     }
 }
