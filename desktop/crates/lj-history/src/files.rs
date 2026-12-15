@@ -11,7 +11,10 @@
 //!   the directory. An append to a file whose last byte is not a line feed (a torn tail from a
 //!   crash) first ends that fragment with a line feed, so the new record stays whole.
 //! * Lines are read as `java.io.BufferedReader.readLine` reads them (the phone's `readLines` and
-//!   `forEachLine`): split at `\n`, `\r` or `\r\n`, malformed UTF-8 replaced by U+FFFD.
+//!   `forEachLine`): split at `\n`, `\r` or `\r\n`, malformed UTF-8 replaced by U+FFFD. The iOS
+//!   stores (`storedLines` in `StoredLines.kt`) read the same records from every file the app
+//!   writes and from Windows line ends (`\r\n`); they differ only on a lone `\r` inside a line
+//!   (kept there) and on empty lines at the very end (dropped there), which the app never writes.
 //!
 //! Directory syncs are best effort, as on the phone. They are done on Unix (Linux, macOS); on
 //! Windows a directory cannot be synced through the standard library and NTFS journals the rename
