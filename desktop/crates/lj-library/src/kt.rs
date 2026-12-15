@@ -19,6 +19,7 @@ use std::cmp::Ordering;
 pub use lj_tags::kt::{is_blank, is_whitespace, trim};
 
 use crate::kt_chars_table::{DIGIT, LETTER, LOWER, UPPER};
+use crate::kt_sigma::is_final_cased;
 
 /// Kotlin's `String.compareTo`: UTF-16 code unit order.
 pub fn compare_utf16(a: &str, b: &str) -> Ordering {
@@ -95,42 +96,29 @@ pub fn is_letter_or_digit(c: char) -> bool {
 /// Kotlin's `String.lowercase()`: `toLowerCase(Locale.ROOT)`. On the JVM that is
 /// `Character.toLowerCase(int)` for each code point (the JDK 21 table in `kt_chars_table`, so the
 /// answer does not move with the Rust toolchain's Unicode version), but for U+0130, which becomes
-/// "i\u{307}", and the final-sigma rule for U+03A3, taken from Rust's `to_lowercase` (Unicode's
-/// context rule; the JDK decides it with word boundaries, which agree in ordinary text).
+/// "i\u{307}", and a capital sigma, which becomes the final U+03C2 when
+/// `ConditionalSpecialCasing.isFinalCased` says so (a cased letter before it and none after it
+/// within its word, by the JDK's word `BreakIterator`; see `kt_sigma.rs`) and U+03C3 otherwise.
 pub fn lowercase(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
-    let has_sigma = s.contains('\u{03A3}');
-    let rust = if has_sigma {
-        s.to_lowercase()
-    } else {
-        String::new()
-    };
-    let mut rust_chars = rust.chars();
     let mut out = String::with_capacity(s.len());
+    let mut offset = 0;
     for c in s.chars() {
-        if has_sigma {
-            // Walk Rust's result alongside: every character but the sigma maps context-free.
-            let produced = if c == '\u{03A3}' {
-                1
+        match c {
+            '\u{03A3}' => out.push(if is_final_cased(s, offset) {
+                '\u{03C2}'
             } else {
-                c.to_lowercase().count()
-            };
-            if c == '\u{03A3}' {
-                out.push(rust_chars.next().unwrap_or('\u{03C3}'));
-                continue;
+                '\u{03C3}'
+            }),
+            '\u{0130}' => {
+                out.push('i');
+                out.push('\u{0307}');
             }
-            for _ in 0..produced {
-                rust_chars.next();
-            }
+            _ => out.push(jdk_lower(c)),
         }
-        if c == '\u{0130}' {
-            out.push('i');
-            out.push('\u{0307}');
-        } else {
-            out.push(jdk_lower(c));
-        }
+        offset += c.len_utf16();
     }
     out
 }
