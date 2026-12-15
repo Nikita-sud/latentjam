@@ -18,3 +18,4 @@ lj-analysis = { path = "../lj-analysis" }
 lj-history = { path = "../lj-history" }
 lj-playback = { path = "../lj-playback" }
 lj-smart = { path = "../lj-smart" }
+lj-map = { path = "../lj-map" }

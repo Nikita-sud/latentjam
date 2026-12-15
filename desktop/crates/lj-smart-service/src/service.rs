@@ -465,7 +465,7 @@ impl ChooserInputs for Inputs<'_> {
 }
 
 /// The store files' names, lengths and modification times: a change means new analysis.
-fn stores_signature(dir: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+pub(crate) fn stores_signature(dir: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
