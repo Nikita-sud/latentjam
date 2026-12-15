@@ -62,6 +62,21 @@ pub use os::{set_window_icons, set_window_icons_of};
 /// Saving when Windows ends the session (signing out, restarting, shutting down).
 #[cfg(target_os = "windows")]
 pub use os::{on_session_end, SESSION_END_WINDOW_CLASS};
+/// Whether the computer has a real graphics card: `Some(false)` when Windows has only its card
+/// made of software to offer, through which a window is slower and heavier than one the processor
+/// draws directly (`ICED_BACKEND=tiny-skia`). `None` when that could not be found out, and on the
+/// other systems, where nothing is asked. Cheap, makes no graphics device; call before the window.
+pub fn real_graphics_card() -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        os::real_graphics_card()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// The system's media controls for this OS, created once at start (on macOS on the main thread,
 /// where the system later calls the button handler). `None` where there are none yet.
 ///
