@@ -136,3 +136,18 @@ fn a_merge_or_a_replace_keeps_one_row_for_an_artist_written_in_two_cases() {
         .unwrap();
     assert_eq!(artist_set(&["Muse"]), exclusions.state().artists);
 }
+
+#[test]
+fn a_track_line_with_no_id_excludes_no_track() {
+    // "20" is a lone space, "7431" is "t1".
+    let store = MemoryLinesStore::new(
+        ["T", "T:", "T:20", "T:7431"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect(),
+    );
+    assert_eq!(
+        track_set(&["t1"]),
+        SmartExclusions::new(store).load().unwrap().track_ids
+    );
+}
