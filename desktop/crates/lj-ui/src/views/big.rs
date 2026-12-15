@@ -98,10 +98,19 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let thumb_side = ((side / 32.0).ceil() * 32.0).min(BIG_COVER.0.ceil());
     let picture = app.playing_thumb((thumb_side, BIG_COVER.1));
     let cover_el = cover(p, picture, side, app.look.r(BIG_COVER.1), 1.0);
-    let from = if app.playing_from.is_empty() {
-        s::TAB_TRACKS
+    // "Playing from" the place the queue was started from, SMART or not (the phone's queue
+    // source); nothing when that is not known (a queue restored at start), as on the phone,
+    // with the line's room kept so the player does not shift.
+    let from: El<'a> = if app.playing_from.is_empty() {
+        Space::new().height(Length::Fixed(CAPTION.line)).into()
     } else {
-        app.playing_from.as_str()
+        row![
+            icon(Icon::QueueMusic, 14.0, p.dim, false),
+            label(s::playing_from(&app.playing_from), CAPTION, p.dim)
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
     };
     let seek_w = (left_w - 80.0).clamp(160.0, 520.0);
     // The seek line and the clock, which a picture of their own can stand for (`crate::patch`):
@@ -129,12 +138,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         ))
         .max_width(seek_w.max(320.0)),
         Space::new().height(4),
-        row![
-            icon(Icon::QueueMusic, 14.0, p.dim, false),
-            label(s::playing_from(from), CAPTION, p.dim)
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
+        from,
         Space::new().height(10),
         moving,
         Space::new().height(8),
