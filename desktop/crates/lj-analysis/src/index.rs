@@ -7,6 +7,7 @@
 //! is exactly what the phone reads back.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::half;
 
@@ -38,8 +39,9 @@ pub struct VectorTable {
     slots: Vec<Option<String>>,
     /// Row data per slot, flat: `dim` halves in a half table (two bytes each: at 100,000 tracks
     /// the 960-wide sound table is 192 MB, not the 384 MB of halves widened to four bytes), else
-    /// `dim` floats.
-    halves: Vec<u16>,
+    /// `dim` floats. Shared (copy on write) with the SMART snapshot built over it, which reads
+    /// the rows in place instead of keeping a copy of its own ([`Self::shared_halves`]).
+    halves: Arc<Vec<u16>>,
     floats: Vec<f32>,
     by_id: HashMap<String, usize>,
     dead: usize,
@@ -53,7 +55,7 @@ impl VectorTable {
             dim,
             half,
             slots: Vec::new(),
-            halves: Vec::new(),
+            halves: Arc::new(Vec::new()),
             floats: Vec::new(),
             by_id: HashMap::new(),
             dead: 0,
@@ -96,6 +98,11 @@ impl VectorTable {
         Ok(())
     }
 
+    /// Whether [`Self::upsert`] would take `vector` (the right width, every value finite).
+    pub fn accepts(&self, vector: &[f32]) -> bool {
+        self.validate("", vector).is_ok()
+    }
+
     /// `upsert` (a normalized copy) and `adopt` (normalized in place) store the same values.
     pub fn upsert(&mut self, id: &str, vector: &[f32]) -> Result<(), Rejected> {
         self.validate(id, vector)?;
@@ -112,7 +119,8 @@ impl VectorTable {
                 let s = self.slots.len();
                 self.slots.push(Some(id.to_string()));
                 if self.half {
-                    self.halves.resize(self.halves.len() + self.dim, 0);
+                    let halves = Arc::make_mut(&mut self.halves);
+                    halves.resize(halves.len() + self.dim, 0);
                 } else {
                     self.floats.resize(self.floats.len() + self.dim, 0.0);
                 }
@@ -122,7 +130,10 @@ impl VectorTable {
         };
         let rows = slot * self.dim..(slot + 1) * self.dim;
         if self.half {
-            for (r, &c) in self.halves[rows].iter_mut().zip(normalized) {
+            for (r, &c) in Arc::make_mut(&mut self.halves)[rows]
+                .iter_mut()
+                .zip(normalized)
+            {
                 *r = half::to_half(c);
             }
         } else {
@@ -157,6 +168,22 @@ impl VectorTable {
         Some(&self.halves[slot * self.dim..(slot + 1) * self.dim])
     }
 
+    /// The half table's whole buffer, shared: the row of `id` starts at
+    /// [`Self::half_row_start`]. `None` for a float table. While a clone is held, the next
+    /// write to the table copies the buffer first (`Arc::make_mut`).
+    pub fn shared_halves(&self) -> Option<Arc<Vec<u16>>> {
+        self.half.then(|| Arc::clone(&self.halves))
+    }
+
+    /// Where the row of `id` starts in [`Self::shared_halves`]; `None` in a float table or for
+    /// an id without a row.
+    pub fn half_row_start(&self, id: &str) -> Option<usize> {
+        if !self.half {
+            return None;
+        }
+        self.by_id.get(id).map(|&slot| slot * self.dim)
+    }
+
     /// [`Self::vector`] into `out` (`dim` long), without allocating; false (and `out` untouched)
     /// when `id` has no row or `out` is not `dim` long.
     pub fn copy_into(&self, id: &str, out: &mut [f32]) -> bool {
@@ -181,7 +208,7 @@ impl VectorTable {
     /// at 100,000 sound rows held up to twice the 192 MB the rows need.
     pub fn reserve(&mut self, rows: usize) {
         if self.half {
-            self.halves.reserve_exact(rows * self.dim);
+            Arc::make_mut(&mut self.halves).reserve_exact(rows * self.dim);
         } else {
             self.floats.reserve_exact(rows * self.dim);
         }
@@ -219,7 +246,7 @@ impl VectorTable {
             }
         }
         self.slots = slots;
-        self.halves = halves;
+        self.halves = Arc::new(halves);
         self.floats = floats;
         self.dead = 0;
     }
@@ -240,7 +267,8 @@ impl VectorTable {
     /// Drops every row.
     pub fn clear(&mut self) {
         self.slots.clear();
-        self.halves.clear();
+        // A snapshot may still hold the old rows: those stay with it.
+        self.halves = Arc::new(Vec::new());
         self.floats.clear();
         self.by_id.clear();
         self.dead = 0;

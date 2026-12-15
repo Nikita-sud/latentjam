@@ -15,7 +15,7 @@ use lj_analysis::half;
 use lj_smart::snapshot::hub::{
     compute_hub_penalty, compute_hub_penalty_reference, HUB_ANCHOR_SAMPLE,
 };
-use lj_smart::snapshot::{AudioRow, CentredRows, Portable, ScaledRows};
+use lj_smart::snapshot::{AudioRow, CentredRows, Portable, ScaledRows, AUDIO_DIM};
 
 struct Rng(u64);
 
@@ -250,4 +250,84 @@ fn rows_handed_over_as_halves_are_stored_as_their_floats_would_be() {
         let mixed = ScaledRows::from_audio_rows(&mixed, &scales, dim);
         assert_eq!(format!("{expected:?}"), format!("{mixed:?}"));
     }
+}
+
+#[test]
+fn rows_read_in_place_from_a_shared_buffer_are_the_rows_a_copy_holds() {
+    let mut rng = Rng(0x5eed);
+    // A shared row is a sound row: `AUDIO_DIM` wide.
+    let dim = AUDIO_DIM;
+    let slots = 7;
+    let buffer: Arc<Vec<u16>> = Arc::new(
+        (0..slots * dim)
+            .map(|i| {
+                if i % 11 == 0 {
+                    1
+                } else {
+                    half::to_half(rng.unit())
+                }
+            })
+            .collect(),
+    );
+    // Rows in another order than the buffer's, one absent (too short).
+    let order = [4usize, 0, 6, 2, 5];
+    let short = [0f32; 3];
+    let mut rows: Vec<AudioRow<'_>> = order
+        .iter()
+        .map(|&s| AudioRow::Shared {
+            buffer: &buffer,
+            start: s * dim,
+        })
+        .collect();
+    rows.insert(2, AudioRow::Floats(&short));
+    let floats: Vec<Option<Vec<f32>>> = rows
+        .iter()
+        .map(|r| {
+            r.halves()
+                .map(|h| h.iter().map(|&b| half::to_float(b)).collect())
+        })
+        .collect();
+    let by_floats: Vec<Option<&[f32]>> = floats
+        .iter()
+        .map(|v| v.as_deref().or(Some(&short[..])))
+        .collect();
+    let scales: Vec<f32> = (0..rows.len()).map(|_| rng.unit()).collect();
+    let expected = ScaledRows::new(&by_floats, &scales, dim);
+    let actual = ScaledRows::from_audio_rows(&rows, &scales, dim);
+    assert!(actual.shares_rows());
+    assert_eq!(actual.value_bytes(), 0);
+    let mean: Vec<f32> = (0..dim).map(|_| rng.unit()).collect();
+    for r in 0..rows.len() {
+        assert_eq!(actual.present(r), expected.present(r));
+        let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+        assert_eq!(bits(actual.row(r)), bits(expected.row(r)), "row {r}");
+        for d in 0..dim {
+            assert_eq!(actual.get(r, d).to_bits(), expected.get(r, d).to_bits());
+        }
+        let (mut a, mut e) = (vec![0f32; dim], vec![0f32; dim]);
+        actual.centre_into(r, &mean, 0.7, &mut a);
+        expected.centre_into(r, &mean, 0.7, &mut e);
+        assert_eq!(bits(a), bits(e), "centred row {r}");
+    }
+    // Rows from two buffers, or an infinite half, are copied as before.
+    let other = Arc::new(buffer.as_ref().clone());
+    let two = [
+        AudioRow::Shared {
+            buffer: &buffer,
+            start: 0,
+        },
+        AudioRow::Shared {
+            buffer: &other,
+            start: dim,
+        },
+    ];
+    assert!(!ScaledRows::from_audio_rows(&two, &scales, dim).shares_rows());
+    let mut infinite = buffer.as_ref().clone();
+    infinite[3] = 0x7c00;
+    let infinite = Arc::new(infinite);
+    let one = [AudioRow::Shared {
+        buffer: &infinite,
+        start: 0,
+    }];
+    assert!(!ScaledRows::from_audio_rows(&one, &scales, dim).shares_rows());
 }
