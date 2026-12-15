@@ -339,6 +339,10 @@ impl QueuePlanner for Labelled<'_> {
             personal,
         );
         self.label = Some(plan.label);
+        if let Some(line) = plan.second_log_line() {
+            // The phone's own line, in the app's log.
+            eprintln!("[smart] {line}");
+        }
         plan
     }
 }

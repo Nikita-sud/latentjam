@@ -148,6 +148,20 @@ pub struct QueuePlan {
     pub personal_changed: Option<Vec<String>>,
     /// Embeds the call attempted for its seed.
     pub seed_embed_attempts: u32,
+    /// The chain planned and came out empty, so the metadata queue was given under the audio
+    /// label: the phone then prints a second line, [`EMPTY_AUDIO_PLAN_LINE`].
+    pub audio_plan_empty: bool,
+}
+
+/// The line the phone prints after its `SMART: queue=audio-…` line when the audio plan came out
+/// empty and the metadata queue is given instead (DefaultSimilarityEngine.kt, e459e9c9c).
+pub const EMPTY_AUDIO_PLAN_LINE: &str = "SMART: queue=metadata, the audio plan came out empty";
+
+impl QueuePlan {
+    /// The phone's second `queue=` line for this call, when it prints one.
+    pub fn second_log_line(&self) -> Option<&'static str> {
+        self.audio_plan_empty.then_some(EMPTY_AUDIO_PLAN_LINE)
+    }
 }
 
 /// One traced pick as `SmartTraceHook.line` writes it: the seed, the pick, its chain position
@@ -327,6 +341,8 @@ pub struct SmartEngine {
     walks: Vec<(String, CachedWalk)>,
     trace: Option<TraceSink>,
     printed: Option<QueueLabel>,
+    /// The audio plan of this call came out empty (the phone's second `queue=` line).
+    audio_plan_empty: bool,
     embed_attempts: u32,
 }
 
@@ -375,6 +391,7 @@ impl SmartEngine {
             walks: Vec::new(),
             trace: None,
             printed: None,
+            audio_plan_empty: false,
             embed_attempts: 0,
         }
     }
@@ -1050,6 +1067,7 @@ impl SmartEngine {
         personal: Option<PersonalInputs>,
     ) -> QueuePlan {
         self.printed = None;
+        self.audio_plan_empty = false;
         self.embed_attempts = 0;
         let reported: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
         let personal = personal.map(|mut p| {
@@ -1087,6 +1105,7 @@ impl SmartEngine {
             engine_b: self.snapshot_engine_b,
             personal_changed,
             seed_embed_attempts: self.embed_attempts,
+            audio_plan_empty: self.audio_plan_empty,
         }
     }
 
@@ -1330,6 +1349,8 @@ impl SmartEngine {
             }
         }
         if ids.is_empty() {
+            // The label above named the audio plan; the phone says which queue is given instead.
+            self.audio_plan_empty = true;
             return self.metadata_fallback(seed, library, length, history, companion_groups);
         }
         ids

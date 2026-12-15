@@ -69,6 +69,7 @@ impl QueuePlanner for Planner {
             engine_b: false,
             personal_changed: None,
             seed_embed_attempts: 0,
+            audio_plan_empty: false,
         }
     }
 }
