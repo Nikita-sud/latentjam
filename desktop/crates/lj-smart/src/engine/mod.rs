@@ -256,6 +256,8 @@ struct SnapshotCache {
     snapshot: Arc<ChainSnapshot>,
     want_engine_b: bool,
     engine_b: bool,
+    /// Built by [`SmartEngine::warm_smart`], with no history, and not used by a press yet.
+    warm: bool,
 }
 
 /// `CachedWalk`.
@@ -445,21 +447,38 @@ impl SmartEngine {
         if !self.config.background_hub || !self.ready {
             return;
         }
-        if self
-            .hub_cache
-            .as_ref()
-            .is_some_and(|h| h.key.audio_revision == self.audio_revision)
-        {
+        // The desktop keeps the snapshot it warms (the phone drops it to spare memory): the
+        // next press uses it when that press's history would add no row to it, so the press
+        // finds it ready (see `snapshot_for`).
+        if self.snapshot_cache_valid() {
             return;
         }
         if self.shown_vectors() < required_audio_corpus(self.known.tracks.len()) {
             return;
         }
-        let cached = self.snapshot_cache.is_some();
         let _ = self.snapshot_for(&[]);
-        if !cached {
-            self.snapshot_cache = None;
+        if let Some(cache) = self.snapshot_cache.as_mut() {
+            cache.warm = true;
         }
+    }
+
+    /// Whether the cached snapshot is the one a press would use now.
+    fn snapshot_cache_valid(&mut self) -> bool {
+        let want_engine_b = self.engine_b_ready();
+        self.snapshot_cache
+            .as_ref()
+            .is_some_and(|c| c.revision == self.index_revision && c.want_engine_b == want_engine_b)
+    }
+
+    /// Whether `history` names a track the snapshot would add a row for: one SMART holds a sound
+    /// row for that is neither a known track nor one not shown (`snapshot_for`'s extra rows).
+    fn history_adds_rows(&self, history: &[SmartHistoryEvent]) -> bool {
+        history.iter().any(|event| {
+            let id: &str = event.track_id.0.as_ref();
+            !self.known.at.contains_key(id)
+                && !self.not_shown.contains(id)
+                && self.index.contains(id)
+        })
     }
 
     /// Reads the stored rows again (the analysis, in another process, wrote new ones): the audio,
@@ -1315,6 +1334,17 @@ impl SmartEngine {
     /// `snapshotFor(history)`: the cached snapshot when nothing it read changed, else a new one.
     fn snapshot_for(&mut self, history: &[SmartHistoryEvent]) -> Option<Arc<ChainSnapshot>> {
         let want_engine_b = self.engine_b_ready();
+        // A warmed snapshot was built with no history: it is the snapshot this press would
+        // build exactly when the press's history adds no row (the rows, their order, the
+        // centring and the hub penalty all come from the same state otherwise). Then the press
+        // takes it as the phone's press takes the snapshot it built itself; else it is rebuilt.
+        if self.snapshot_cache.as_ref().is_some_and(|c| c.warm) {
+            if self.history_adds_rows(history) {
+                self.snapshot_cache = None;
+            } else if let Some(cache) = self.snapshot_cache.as_mut() {
+                cache.warm = false;
+            }
+        }
         if let Some(cache) = self
             .snapshot_cache
             .as_ref()
@@ -1503,6 +1533,7 @@ impl SmartEngine {
             snapshot: Arc::clone(&snapshot),
             want_engine_b,
             engine_b: active_engine_b,
+            warm: false,
         });
         self.note_snapshot_engine(active_engine_b);
         Some(snapshot)
