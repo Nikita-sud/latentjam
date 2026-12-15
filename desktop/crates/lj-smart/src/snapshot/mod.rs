@@ -5,7 +5,7 @@
 //!
 //! Ported from the Kotlin `core/smart` (`smart/chain/`): `SmartSnapshot.kt` ([`build`], [`rows`],
 //! [`hub`], [`kernel`]), `CentredRows.kt` ([`centred`]), `LibraryEnergy.kt` ([`energy`]),
-//! `SemanticZ.kt` ([`semantic_z`]), `Reanchor.kt` ([`reanchor`]), `Rerank.kt` ([`rerank`]) and the
+//! `SemanticZ.kt` ([`semantic_z`]), `Reanchor.kt` ([`reanchor`]) and the
 //! pure part of `DefaultSimilarityEngine.snapshotFor` ([`engine`]).
 //!
 //! The values are the JVM's bit for bit: `Float` is `f32`, `Double` is `f64`, sums run left to right
@@ -19,9 +19,7 @@ pub mod energy;
 pub mod engine;
 pub mod hub;
 pub mod kernel;
-pub mod kt;
 pub mod reanchor;
-pub mod rerank;
 pub mod rows;
 pub mod semantic_z;
 

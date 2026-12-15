@@ -6,7 +6,7 @@
 //! not ported: nothing in the app calls them.
 
 use super::centred::CentredRows;
-use super::kt::{coerce_at_least, coerce_in};
+use crate::kt::{coerce_at_least_f32 as coerce_at_least, coerce_in_f32 as coerce_in};
 
 /// `SemanticZ.Z_CLIP`: symmetric clip.
 pub const Z_CLIP: f32 = 3.0;

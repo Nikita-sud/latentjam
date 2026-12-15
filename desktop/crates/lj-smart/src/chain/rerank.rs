@@ -75,6 +75,9 @@ pub fn features(
     same_artist: bool,
     in_neighbourhood: bool,
 ) {
+    let Some(out) = out.get_mut(..FEATURES) else {
+        return;
+    };
     out[AUDIO_PREVIOUS] = audio_previous;
     out[AUDIO_REFERENCE] = audio_reference;
     out[AUDIO_SEED] = space.centered_cosine(seed_row, row);
@@ -92,6 +95,10 @@ pub fn features(
 
 /// `Rerank.term(weights, features)`: the correction in score units. DEAD in production.
 pub fn term(weights: &[f32], features: &[f32]) -> f32 {
+    // A shorter array would throw in Kotlin; nothing in production passes one.
+    if weights.len() < FEATURES || features.len() < FEATURES {
+        return 0.0;
+    }
     let mut sum = 0f32;
     for k in 0..FEATURES {
         sum += weights[k] * features[k];

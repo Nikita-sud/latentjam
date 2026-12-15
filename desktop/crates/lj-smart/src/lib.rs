@@ -12,6 +12,14 @@
 
 #![forbid(unsafe_code)]
 
+/// The Kotlin/JVM number, string and math rules the port keeps.
+pub mod kt;
+
+/// The engine's value types: a track's facts, a listening observation, a playlist.
+pub mod types;
+
+pub use types::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
+
 /// Artists, genres, titles and other facts read from a track's tags.
 pub mod text;
 

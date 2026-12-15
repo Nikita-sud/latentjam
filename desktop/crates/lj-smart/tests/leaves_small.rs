@@ -1,36 +1,21 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! `TransitionFitTest.kt` and `LibraryEnergyTest.kt` (their pure cases), and the constants and
-//! configuration of `ChainTuning.kt`, `Rerank.kt` and `SmartEngineConfig.kt`.
+//! `TransitionFitTest.kt` (its pure cases), and the constants and configuration of
+//! `ChainTuning.kt`, `Rerank.kt` and `SmartEngineConfig.kt`. `LibraryEnergyTest.kt` is in
+//! `snapshot_parts.rs`.
 //!
-//! Not ported: `aNeighbourFitsAndAnOppositeDoesNot` (needs the engine), and the two
-//! `TrackSemantics` cases of `LibraryEnergyTest` (the semantic head's output type); the
-//! `applyLibraryEnergy` case is kept with its energy scores worked out (`high - low` in Float).
+//! Not ported: `aNeighbourFitsAndAnOppositeDoesNot` (needs the engine).
 
 use lj_smart::chain::engine_config::{
     sanitize_artist_variety, ARTIST_VARIETY_PENALTIES, AUDIO_MODEL_VERSION, SMART_THEME_WEIGHTS,
 };
-use lj_smart::chain::library_energy::{apply_library_energy, library_energy_ranks};
 use lj_smart::chain::rerank::{self, COMPANION_POINTS, JUDGED_WEIGHTS, SOUND_FLOOR};
 use lj_smart::chain::transition_fit::{
     closeness_percentile, energy_gap, interquartile_range, transition_cosine,
 };
 use lj_smart::chain::tuning::duration_sanity_multiplier;
 use lj_smart::chain::{ChainTuning, SmartEngineConfig};
-
-fn ranks(scores: &[(&str, f32)]) -> Vec<(String, f32)> {
-    library_energy_ranks(scores)
-}
-
-fn sorted(mut v: Vec<(String, f32)>) -> Vec<(String, f32)> {
-    v.sort_by(|a, b| a.0.cmp(&b.0));
-    v
-}
-
-fn pairs(v: &[(&str, f32)]) -> Vec<(String, f32)> {
-    v.iter().map(|(k, x)| (k.to_string(), *x)).collect()
-}
 
 #[test]
 fn closeness_is_the_share_of_the_library_further_away() {
@@ -66,43 +51,6 @@ fn transition_cosine_is_computed_in_double() {
         transition_cosine(&[1.0, 2.0], &[3.0, 4.0]),
         (11.0f64 / (5.0f64 * 25.0).sqrt()) as f32
     );
-}
-
-#[test]
-fn ranks_span_zero_to_one_in_score_order() {
-    assert_eq!(
-        pairs(&[("b", 0.0), ("a", 0.5), ("c", 1.0)]),
-        ranks(&[("a", 0.4), ("b", -0.2), ("c", 0.9)])
-    );
-}
-
-#[test]
-fn equal_scores_are_ordered_by_track_id_rather_than_by_map_order() {
-    assert_eq!(
-        pairs(&[("a", 0.0), ("b", 0.5), ("c", 1.0)]),
-        sorted(ranks(&[("c", 0.3), ("b", 0.3), ("a", 0.3)]))
-    );
-}
-
-#[test]
-fn unknown_scores_stay_unknown_and_a_lone_track_ranks_at_zero() {
-    assert!(ranks(&[]).is_empty());
-    assert_eq!(pairs(&[("a", 0.0)]), ranks(&[("a", 0.3), ("b", f32::NAN)]));
-}
-
-#[test]
-fn rows_get_their_library_percentile_and_keep_a_known_energy_but_stay_unknown_without_semantics() {
-    let rows = [
-        ("a", f32::NAN, Some(0.9f32 - 0.1f32)),
-        ("b", f32::NAN, Some(0.2f32 - 0.6f32)),
-        ("c", 0.42, Some(0.5f32 - 0.5f32)),
-        ("d", f32::NAN, None),
-    ];
-    let out = apply_library_energy(&rows);
-    assert_eq!(1.0, out[0]); // the most energetic of a, b, c
-    assert_eq!(0.0, out[1]);
-    assert_eq!(0.42, out[2]); // an energy the caller supplied is never overwritten
-    assert!(out[3].is_nan());
 }
 
 #[test]

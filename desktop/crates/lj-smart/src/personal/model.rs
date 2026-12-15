@@ -24,7 +24,7 @@ use lj_history::linked::{LinkedMap, LinkedSet};
 use lj_history::personal::{PersonalListen, PersonalStart};
 use lj_history::types::{PickSurface, TrackId};
 
-use super::kt;
+use crate::kt;
 
 /// A library track as the personal evidence keys it (`PersonalTrack`).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 use lj_history::types::{ListenEvent, ListenOrigin, ListenStart, PickSurface, TrackId};
 
+pub use crate::types::{SmartHistoryEvent, TrackDescriptor};
+
 use super::json::{value, Json, JsonError, Obj};
 use crate::chain::SmartEngineConfig;
 
@@ -745,69 +747,9 @@ impl Trace {
     }
 }
 
-/// One row of `library.jsonl`: the `TrackDescriptor` the engine was given (`TrackTypes.kt`),
-/// every field.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TrackDescriptor {
-    /// `id`.
-    pub id: String,
-    /// `title`.
-    pub title: Option<String>,
-    /// `artist`: the display credit.
-    pub artist: Option<String>,
-    /// `album`.
-    pub album: Option<String>,
-    /// `genre`.
-    pub genre: Option<String>,
-    /// `durationMs`.
-    pub duration_ms: Option<i64>,
-    /// `audioUri`.
-    pub audio_uri: Option<String>,
-    /// `artworkUri`.
-    pub artwork_uri: Option<String>,
-    /// `addedAtMs`.
-    pub added_at_ms: Option<i64>,
-    /// `folderPath`.
-    pub folder_path: Option<String>,
-    /// `year`.
-    pub year: Option<i32>,
-    /// `energy`.
-    pub energy: Option<f32>,
-    /// `sourceRevision`.
-    pub source_revision: Option<String>,
-    /// `artists`: credited individuals from the file's own tags.
-    pub artists: Vec<String>,
-    /// `originalYear`.
-    pub original_year: Option<i32>,
-    /// `sizeBytes`.
-    pub size_bytes: Option<i64>,
-    /// `fileName`.
-    pub file_name: Option<String>,
-    /// `language`.
-    pub language: Option<String>,
-    /// `trackNumber`.
-    pub track_number: Option<i32>,
-    /// `discNumber`.
-    pub disc_number: Option<i32>,
-    /// `albumArtist`.
-    pub album_artist: Option<String>,
-    /// `albumArtworkUri`.
-    pub album_artwork_uri: Option<String>,
-    /// `storageVolume`.
-    pub storage_volume: Option<String>,
-    /// `modifiedAtMs`.
-    pub modified_at_ms: Option<i64>,
-    /// `scannerAlbum`.
-    pub scanner_album: Option<String>,
-}
-
+// One row of `library.jsonl` is the crate's `TrackDescriptor`, every field.
 impl TrackDescriptor {
-    /// `rankingAlbum`: `scannerAlbum ?: album`.
-    pub fn ranking_album(&self) -> Option<&str> {
-        self.scanner_album.as_deref().or(self.album.as_deref())
-    }
-
-    /// Reads one line; the written `rankingAlbum` must equal [`Self::ranking_album`].
+    /// Reads one line of `library.jsonl`; the written `rankingAlbum` must equal [`Self::ranking_album`].
     pub fn read(v: Json) -> Result<TrackDescriptor, JsonError> {
         let mut o = Obj::new(v, "track")?;
         let t = TrackDescriptor {
@@ -852,27 +794,12 @@ impl TrackDescriptor {
     }
 }
 
-/// `SmartHistoryEvent` (`TrackTypes.kt`): one listening observation as the engine sees it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SmartHistoryEvent {
-    /// `trackId`.
-    pub track_id: String,
-    /// `startedAtMs`.
-    pub started_at_ms: i64,
-    /// `playedFraction`.
-    pub played_fraction: f32,
-    /// `completed`.
-    pub completed: bool,
-    /// `skipped`.
-    pub skipped: bool,
-}
-
 impl SmartHistoryEvent {
     /// Reads one line of `smart_history_events.jsonl`.
     pub fn read(v: Json) -> Result<SmartHistoryEvent, JsonError> {
         let mut o = Obj::new(v, "event")?;
         let e = SmartHistoryEvent {
-            track_id: o.string("trackId")?,
+            track_id: TrackId::new(o.string("trackId")?),
             started_at_ms: o.int("startedAtMs")?,
             played_fraction: o.float("playedFraction")?,
             completed: o.boolean("completed")?,

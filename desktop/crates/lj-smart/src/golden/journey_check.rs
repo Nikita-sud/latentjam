@@ -33,7 +33,6 @@ use lj_analysis::index::VectorTable;
 use lj_analysis::store::StoredRow;
 use lj_analysis::text::{foreign_entity, ArtistKnowledge, EntityIndex, KnowledgePack};
 
-use super::artist_adapter::ArtistAdapter;
 use super::inputs::{read_vectors, VectorFile};
 use super::model::{CallKind, TrackDescriptor};
 use super::stream::{Library, ResolvedCall, ScenarioReplay};
@@ -41,6 +40,7 @@ use super::{Golden, Result};
 use crate::chain::journey::WINDOW_SIZE;
 use crate::chain::reference_space::{ReferenceSpace, ReferenceTrack, AUDIO_DIM, TEXT_DIM};
 use crate::chain::{CompanionMembership, CompanionWeights, JourneySequencer};
+use crate::text::ArtistAdapter;
 
 /// How the stand-in decides that two tracks share an artist (`TrackMeta.sharesArtistWith`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

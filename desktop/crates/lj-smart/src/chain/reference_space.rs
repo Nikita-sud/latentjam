@@ -10,7 +10,7 @@
 //! Written for the leaves' tests and the golden check (test support); it should merge into the
 //! snapshot port, which owns `SmartSnapshot`.
 
-use lj_playback::kt::max_f32;
+use crate::kt::max_f32;
 
 use super::space::ChainSpace;
 

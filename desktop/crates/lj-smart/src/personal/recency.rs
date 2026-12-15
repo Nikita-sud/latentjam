@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use lj_history::types::TrackId;
 
-use super::types::SmartHistoryEvent;
+use crate::types::SmartHistoryEvent;
 
 const SESSION_MS: i64 = 30 * 60 * 1_000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;

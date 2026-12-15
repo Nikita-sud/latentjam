@@ -14,8 +14,8 @@ use std::sync::Arc;
 use lj_history::kotlin::java_float_compare;
 use lj_history::types::TrackId;
 
-use super::kt;
 use super::model::{PersonalModel, JAR_MAX};
+use crate::kt;
 
 /// `RecencyMode`: how recency meets a strong habit (the owner's D1 seam). [Novelty](RecencyMode::Novelty),
 /// shipped: a D1-strong habit relieves its recency penalty in proportion to its strength.

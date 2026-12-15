@@ -29,9 +29,9 @@ use lj_smart::text::unicode::{
     UnicodeForm,
 };
 use lj_smart::text::{
-    credit_segments, AlbumGuess, EngineText, KnownArtists, QueueClasses, SmartKnowledge,
-    TrackDescriptor, TrackMeta,
+    credit_segments, AlbumGuess, EngineText, KnownArtists, QueueClasses, SmartKnowledge, TrackMeta,
 };
+use lj_smart::TrackDescriptor;
 use text_support::oracle::{check_strings, esc, shipped_knowledge, unesc};
 use text_support::unescape_field;
 
@@ -50,19 +50,13 @@ fn read_lines(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Every mismatch must be the known one: Kotlin's `lowercase()` decides a final capital sigma
-/// with the JDK's word BreakIterator, `lj_library::kt::lowercase` with Unicode's context rule.
+/// Every value must agree, the final-sigma lowercase included.
 fn report_string_failures(failures: &[(String, String)]) {
-    let unexplained: Vec<&String> = failures
-        .iter()
-        .filter(|(s, _)| !s.contains('\u{3A3}'))
-        .map(|(_, m)| m)
-        .collect();
     assert!(
-        unexplained.is_empty(),
+        failures.is_empty(),
         "{} mismatches, first: {:#?}",
-        unexplained.len(),
-        &unexplained[..unexplained.len().min(20)]
+        failures.len(),
+        &failures[..failures.len().min(20)]
     );
 }
 

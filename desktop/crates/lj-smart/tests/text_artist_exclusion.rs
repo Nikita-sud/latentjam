@@ -5,7 +5,8 @@
 //! artist keys and whole credit segments, through the engine's text state (no knowledge, as the
 //! Kotlin test's engine has none).
 
-use lj_smart::text::{AlbumGuess, EngineText, TrackDescriptor};
+use lj_smart::text::{AlbumGuess, EngineText};
+use lj_smart::TrackDescriptor;
 
 fn track(artist: Option<&str>, title: &str, artists: &[&str]) -> TrackDescriptor {
     let mut t = TrackDescriptor::new(format!("{}|{title}", artist.unwrap_or("null")));

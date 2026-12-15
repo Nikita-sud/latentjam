@@ -307,7 +307,7 @@ fn every_referenced_id_exists_in_its_library() {
                     .for_each(|id| check(id, "personal playlist"));
             }
             for e in c.history_base.iter() {
-                check(&e.track_id, "history event");
+                check(e.track_id.as_str(), "history event");
             }
         }
         for q in &s.queues {

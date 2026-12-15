@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use lj_history::kotlin::cmp_utf16;
 
 use super::build::SmartTrack;
-use super::kt::compare_f32;
+use crate::kt::compare_f32;
 
 /// `libraryEnergyRanks(scores)`: each finite score's rank over `max(count − 1, 1)`, in `[0, 1]`;
 /// equal scores are ordered by id (UTF-16 order), non-finite scores are left out. The input is a

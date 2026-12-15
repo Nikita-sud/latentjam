@@ -283,7 +283,7 @@ impl GoldenStream {
             return Err(fail("the current event is not the seed's".into()));
         }
         let current_event = SmartHistoryEvent {
-            track_id: call.seed.clone(),
+            track_id: lj_history::types::TrackId::new(&call.seed),
             started_at_ms: call.history.current.started_at_ms,
             played_fraction: 1.0,
             completed: true,

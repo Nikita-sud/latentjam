@@ -20,8 +20,8 @@ use lj_history::types::{ListenEvent, TrackId};
 use lj_smart::personal::app::chooser_personal_inputs;
 use lj_smart::personal::{
     smart_companion_memberships, smart_history_for, smart_personal_playlists, PersonalModelCache,
-    SmartPlaylist, TrackDescriptor,
 };
+use lj_smart::{SmartPlaylist, TrackDescriptor};
 use personal_support::berlin_day;
 
 // ---- A small JSON reader (the crate has no JSON dependency) ----
@@ -473,12 +473,6 @@ fn the_personal_layer_reads_what_the_kotlin_golden_run_read() {
                     .unwrap_or_default()
                     .trim()
                     .to_lowercase()])
-            }),
-            Box::new(|t: &TrackDescriptor, artist: &str| {
-                format!(
-                    "{artist}|{}",
-                    t.title.as_deref().unwrap_or_default().trim().to_lowercase()
-                )
             }),
             Box::new(berlin_day),
             Box::new(move || clock),

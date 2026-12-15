@@ -1,22 +1,49 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! `JourneySequencerTest.kt`, case for case, over the stand-in snapshot.
+//! `JourneySequencerTest.kt`, case for case, over the chain snapshot.
 
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
-use lj_smart::chain::reference_space::{ReferenceSpace, ReferenceTrack};
+use lj_smart::chain::snapshot_space::ChainSnapshot;
 use lj_smart::chain::{ChainSpace, CompanionMembership, JourneySequencer};
+use lj_smart::snapshot::{BuildOptions, SmartTrack};
+use lj_smart::text::metadata::TrackMeta;
 
-fn track(row: usize, vector: Vec<f32>) -> ReferenceTrack {
-    let mut t = ReferenceTrack::new(row.to_string(), vector);
-    t.artists = vec![format!("artist {row}")];
-    t
+struct Row {
+    id: String,
+    audio: Vec<f32>,
+    descriptor: Option<Vec<f32>>,
+    meta: TrackMeta,
 }
 
-fn circle(n: usize, partial_descriptors: bool) -> ReferenceSpace {
-    ReferenceSpace::build(
+/// `track(row, vector)`: `TrackMeta("Song $row", "Artist $row", null, null, null)`.
+fn track(row: usize, vector: Vec<f32>) -> Row {
+    let title = format!("Song {row}");
+    let artist = format!("Artist {row}");
+    Row {
+        id: row.to_string(),
+        audio: vector,
+        descriptor: None,
+        meta: TrackMeta::basic(Some(&title), Some(&artist), None, None, None),
+    }
+}
+
+fn build(rows: Vec<Row>) -> Option<ChainSnapshot> {
+    let tracks: Vec<SmartTrack<'_>> = rows
+        .iter()
+        .map(|r| SmartTrack {
+            descriptor: r.descriptor.as_deref(),
+            ..SmartTrack::new(&r.id, &r.audio)
+        })
+        .collect();
+    let meta = rows.iter().map(|r| r.meta.clone()).collect();
+    ChainSnapshot::build::<()>(&tracks, meta, BuildOptions::default())
+}
+
+fn circle(n: usize, partial_descriptors: bool) -> ChainSnapshot {
+    build(
         (0..n)
             .map(|row| {
                 // `2 * PI * row / n` in Double.
@@ -35,7 +62,7 @@ fn circle(n: usize, partial_descriptors: bool) -> ReferenceSpace {
     .expect("a usable circle")
 }
 
-fn distance(space: &ReferenceSpace, rows: &[usize]) -> f32 {
+fn distance(space: &ChainSnapshot, rows: &[usize]) -> f32 {
     rows.windows(2)
         .map(|w| {
             let d = 1.0 - space.centered_cosine(w[0], w[1]);
@@ -88,7 +115,7 @@ fn short_or_indistinguishable_plans_retain_the_original_ranking() {
         let rows: Vec<usize> = (0..n).collect();
         assert_eq!(rows, JourneySequencer::order_plain(&space, &rows));
     }
-    let tied = ReferenceSpace::build(
+    let tied = build(
         (0..8)
             .map(|row| {
                 let mut v = vec![0f32; 960];
@@ -146,7 +173,7 @@ fn a_continued_plan_may_move_its_first_pick_toward_the_track_before_it() {
 #[test]
 fn a_same_artist_neighbour_costs_more_and_a_shared_playlist_less() {
     // Rows 0..8 around a circle; rows 2 and 3 by one artist sit side by side in the plain order.
-    let mut tracks: Vec<ReferenceTrack> = (0..8)
+    let mut tracks: Vec<Row> = (0..8)
         .map(|row| {
             let angle = 2.0 * PI * row as f64 / 8.0;
             let mut v = vec![0f32; 960];
@@ -155,9 +182,9 @@ fn a_same_artist_neighbour_costs_more_and_a_shared_playlist_less() {
             track(row, v)
         })
         .collect();
-    tracks[2].artists = vec!["shared".into()];
-    tracks[3].artists = vec!["shared".into()];
-    let space = ReferenceSpace::build(tracks).expect("usable rows");
+    tracks[2].meta = tracks[2].meta.copy(|f| f.artist = Some("Shared".into()));
+    tracks[3].meta = tracks[3].meta.copy(|f| f.artist = Some("Shared".into()));
+    let space = build(tracks).expect("usable rows");
     let rows = vec![0, 1, 2, 3, 4, 5, 6, 7];
     assert_eq!(rows, JourneySequencer::order_plain(&space, &rows));
     let apart = JourneySequencer::order(&space, &rows, None, 2.0, None, 0.0);
@@ -168,7 +195,9 @@ fn a_same_artist_neighbour_costs_more_and_a_shared_playlist_less() {
     assert_eq!(apart[7], 7);
 
     // A marked playlist holding both pulls them back together.
-    let ids: Vec<String> = space.tracks().iter().map(|t| t.id.clone()).collect();
+    let ids: Vec<&str> = (0..space.size())
+        .map(|r| space.id(r).expect("row"))
+        .collect();
     let companions = CompanionMembership::build(&ids, &[vec!["2", "3"]]);
     let together = JourneySequencer::order(&space, &rows, None, 2.0, Some(&companions), 1.0);
     assert_eq!(
