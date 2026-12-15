@@ -346,7 +346,7 @@ impl App {
             let picture = picture.clone();
             move |s: &PlayerState| {
                 picture.note_position(s.position_ms);
-                match gate.route(s, picture.live()) {
+                match gate.route(s, picture.live_at(s.position_ms)) {
                     Route::Update => {
                         let _ = player_tx.unbounded_send(s.clone());
                     }
@@ -616,16 +616,36 @@ impl App {
     }
 
     /// The seek line and the clock are drawn as a picture of their own in this frame: a mode is
-    /// on, the window is known, and (over the window's drawing) nothing could lie over them.
+    /// on, the window is known, and nothing that would spoil it lies over them. Under the
+    /// window's drawing that is a dialog: its shade over the hole is mixed with the picture by
+    /// the system, in another way than the window mixes it with the surface around, and the
+    /// place showed as a darker block. Over the window's drawing it is anything at all.
     pub fn picture_on(&self) -> bool {
         self.patch.open()
             && match self.patch.mode() {
                 patch::Mode::Off => false,
-                patch::Mode::Under => true,
+                patch::Mode::Under => self.x.dialog.is_none(),
                 patch::Mode::Over => {
                     self.menu.is_none() && self.x.dialog.is_none() && self.x.snack.is_none()
                 }
             }
+    }
+
+    /// The positions between which the window shows the same, the seek line and clock aside:
+    /// with the words of a song that know their times on screen, from the line being sung to
+    /// the next one; else always.
+    pub fn quiet(&self) -> (i64, i64) {
+        let all = (i64::MIN, i64::MAX);
+        if self.panel != Some(Panel::Lyrics) {
+            return all;
+        }
+        let Some((_, Some(l))) = &self.lyrics else {
+            return all;
+        };
+        patch::quiet(
+            l.lines.iter().filter_map(|x| x.time_ms),
+            self.ps.position_ms,
+        )
     }
 
     /// The analysis' card in Settings, or the list of its failures, is on screen.

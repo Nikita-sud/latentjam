@@ -52,6 +52,19 @@ pub fn geometry(kind: Kind, layout: Layout<'_>) -> Option<Geometry> {
         Kind::Narrow => Some(Geometry::Narrow {
             line: layout.bounds(),
         }),
+        Kind::Big => {
+            // A column: the seek line's box, then the row of the position, a gap, the length.
+            let mut parts = layout.children();
+            let (line, times) = (parts.next()?, parts.next()?);
+            let mut clock = times.children().next()?.children();
+            let (left, _, right) = (clock.next()?, clock.next()?, clock.next()?);
+            Some(Geometry::Big {
+                line: leaf(line).bounds(),
+                left_x: leaf(left).bounds().x,
+                right_x: leaf(right).bounds().x,
+                text_y: leaf(left).bounds().y,
+            })
+        }
     }
 }
 
@@ -161,11 +174,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Hole<'_, Message>
         viewport: &Rectangle,
     ) {
         match geometry(self.look.kind, layout) {
-            Some(geometry) if self.shared.open() => self.shared.placed(Placed {
-                area: layout.bounds(),
-                geometry,
-                look: self.look.clone(),
-            }),
+            Some(geometry) if self.shared.open() && layout.bounds().y >= self.look.below => {
+                self.shared.placed(Placed {
+                    area: layout.bounds(),
+                    geometry,
+                    look: self.look.clone(),
+                })
+            }
             // No picture can be laid: the window draws the row itself.
             _ => self.content.as_widget().draw(
                 &tree.children[0],

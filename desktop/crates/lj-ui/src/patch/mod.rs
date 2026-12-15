@@ -1,7 +1,7 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The player bar's seek line and clock drawn by the processor and handed to the system's
+//! The seek line and clock (the player bar's, the big player's) drawn by the processor and handed to the system's
 //! compositor, so that steady playing gives the GPU no work (macOS).
 //!
 //! Apple's graphics driver keeps a block of some 300 MB for about a second after any work it is
@@ -81,6 +81,8 @@ pub enum Kind {
     Wide,
     /// The narrow bar's thin progress line.
     Narrow,
+    /// The big player: the seek line, and under it the position and the length.
+    Big,
 }
 
 /// What the picture shows, as the window last built it (everything but the position).
@@ -102,8 +104,9 @@ pub struct Look {
     pub remaining: bool,
     /// The slider's handle is drawn.
     pub handle: bool,
-    /// Nothing else in the window follows the position (no lyrics): steady reports can skip it.
-    pub alone: bool,
+    /// The picture is only laid when its place starts at or under this height of the window
+    /// (above it the surface is not one colour: the big player's cloud).
+    pub below: f32,
     /// The position the window knows (used until the player reports one).
     pub position_ms: i64,
 }
@@ -122,6 +125,14 @@ pub enum Geometry {
     },
     Narrow {
         line: Rectangle,
+    },
+    Big {
+        /// The slider.
+        line: Rectangle,
+        /// The left edges of the position's text and of the length's, and their top.
+        left_x: f32,
+        right_x: f32,
+        text_y: f32,
     },
 }
 
@@ -188,6 +199,52 @@ pub fn spec(placed: &Placed, position_ms: i64, blend: Blend) -> Spec {
                 blend,
             }
         }
+        Geometry::Big {
+            line,
+            left_x,
+            right_x,
+            text_y,
+        } => {
+            // As `views::big::view` works them out.
+            let pos = look.seeking.map(|v| v as i64).unwrap_or(position_ms);
+            let right = if look.remaining && dur > 0 {
+                format!("\u{2212}{}", s::time(dur - pos))
+            } else {
+                s::time(dur)
+            };
+            let max = dur.max(1) as f32;
+            let value = look.seeking.unwrap_or(position_ms as f32).clamp(0.0, max);
+            let label = |text: String, x: f32| Label {
+                text,
+                x,
+                right: false,
+                y: text_y,
+                color: look.dim,
+                size: look.caption.size,
+                line_height: look.caption.line,
+            };
+            Spec {
+                scale: look.scale,
+                area,
+                fill: look.fill,
+                line: Line::Slider {
+                    rect: line,
+                    value,
+                    max,
+                    on: look.on,
+                    off: look.on22,
+                    rail: crate::views::SEEK_RAIL,
+                    handle: if look.handle {
+                        crate::views::SEEK_HANDLE
+                    } else {
+                        0.0
+                    },
+                    handle_color: look.on,
+                },
+                labels: vec![label(s::time(pos), left_x), label(right, right_x)],
+                blend,
+            }
+        }
         Geometry::Narrow { line } => {
             let done = (position_ms as f32 / dur.max(1) as f32).clamp(0.0, 1.0);
             Spec {
@@ -205,6 +262,18 @@ pub fn spec(placed: &Placed, position_ms: i64, blend: Blend) -> Spec {
             }
         }
     }
+}
+
+/// The positions around `position_ms` between which the line being sung stays the same, for
+/// lines starting at `times` (in any order): from the newest start reached to the next one.
+pub fn quiet(times: impl Iterator<Item = i64>, position_ms: i64) -> (i64, i64) {
+    times.fold((i64::MIN, i64::MAX), |(from, until), t| {
+        if t <= position_ms {
+            (from.max(t), until)
+        } else {
+            (from, until.min(t))
+        }
+    })
 }
 
 /// What happens to one report of the player.
@@ -233,6 +302,10 @@ pub struct Shared {
     live: AtomicBool,
     /// The newest position the player reported (`i64::MIN`: none yet).
     latest: AtomicI64,
+    /// The positions between which nothing in the window but the picture follows the music:
+    /// all of them without lyrics that know their times, else the line being sung.
+    quiet_from: AtomicI64,
+    quiet_until: AtomicI64,
     /// Pictures are numbered as they are drawn; the main thread lays none older than the one on
     /// screen (a picture of the player's thread can arrive after the window moved the hole).
     drawn: AtomicU64,
@@ -254,6 +327,8 @@ impl Shared {
             raw: AtomicU64::new(0),
             live: AtomicBool::new(false),
             latest: AtomicI64::new(i64::MIN),
+            quiet_from: AtomicI64::new(i64::MIN),
+            quiet_until: AtomicI64::new(i64::MAX),
             drawn: AtomicU64::new(0),
             shown: Arc::new(AtomicU64::new(0)),
             frame_hole: Mutex::new(None),
@@ -279,9 +354,18 @@ impl Shared {
         self.raw.store(raw, Ordering::Relaxed);
     }
 
-    /// Whether steady reports may go to the picture alone.
-    pub fn live(&self) -> bool {
+    /// Whether a steady report at `position_ms` may go to the picture alone: the picture is on
+    /// screen, and the window shows nothing else that this position changes.
+    pub fn live_at(&self, position_ms: i64) -> bool {
         self.live.load(Ordering::Relaxed)
+            && position_ms >= self.quiet_from.load(Ordering::Relaxed)
+            && position_ms < self.quiet_until.load(Ordering::Relaxed)
+    }
+
+    /// The window shows the same from `from` up to `until` (the picture aside).
+    pub fn set_quiet(&self, from: i64, until: i64) {
+        self.quiet_from.store(from, Ordering::Relaxed);
+        self.quiet_until.store(until, Ordering::Relaxed);
     }
 
     /// Notes the player's newest position (any report, on the player's thread).
@@ -314,7 +398,6 @@ impl Shared {
         }
         let area = picture::snapped(placed.area, placed.look.scale);
         *lock(&self.frame_hole) = Some(area);
-        let alone = placed.look.alone;
         {
             let mut inner = lock(&self.inner);
             if inner.placed.as_ref() != Some(&placed) {
@@ -322,7 +405,7 @@ impl Shared {
             }
         }
         self.repaint(self.latest());
-        self.live.store(alone, Ordering::Relaxed);
+        self.live.store(true, Ordering::Relaxed);
     }
 
     /// The frame ended without a hole (main thread): the picture goes.
@@ -449,7 +532,7 @@ mod tests {
             seeking: None,
             remaining: false,
             handle: true,
-            alone: true,
+            below: 0.0,
             position_ms: 0,
         }
     }
@@ -535,7 +618,7 @@ mod tests {
         shared.set_window(7);
         shared.frame_begins();
         shared.placed(wide());
-        assert!(shared.live());
+        assert!(shared.live_at(0));
         let first = shared.drawn.load(Ordering::Relaxed);
         assert_eq!(first, 1);
         // The same report again: nothing new.
@@ -547,11 +630,11 @@ mod tests {
         shared.steady(1_400);
         assert_eq!(shared.drawn.load(Ordering::Relaxed), 3);
         shared.frame_ends();
-        assert!(shared.live());
+        assert!(shared.live_at(0));
         // A frame without the hole.
         shared.frame_begins();
         shared.frame_ends();
-        assert!(!shared.live());
+        assert!(!shared.live_at(0));
         shared.steady(2_000);
         assert_eq!(
             shared.drawn.load(Ordering::Relaxed),
@@ -561,14 +644,49 @@ mod tests {
     }
 
     #[test]
-    fn with_lyrics_open_reports_keep_going_to_the_window() {
+    fn with_timed_lyrics_the_window_is_told_when_the_sung_line_changes() {
         let shared = Shared::new(Mode::Under);
         shared.set_window(7);
-        let mut p = wide();
-        p.look.alone = false;
         shared.frame_begins();
-        shared.placed(p);
-        assert!(!shared.live());
+        shared.placed(wide());
+        shared.set_quiet(10_000, 14_000);
+        assert!(!shared.live_at(9_999));
+        assert!(shared.live_at(10_000));
+        assert!(shared.live_at(13_999));
+        assert!(!shared.live_at(14_000));
+        shared.set_quiet(i64::MIN, i64::MAX);
+        assert!(shared.live_at(14_000));
+    }
+
+    #[test]
+    fn the_sung_line_lasts_from_its_start_to_the_next_start() {
+        let times = [30_000, 10_000, 20_000];
+        assert_eq!(quiet(times.into_iter(), 5_000), (i64::MIN, 10_000));
+        assert_eq!(quiet(times.into_iter(), 10_000), (10_000, 20_000));
+        assert_eq!(quiet(times.into_iter(), 29_999), (20_000, 30_000));
+        assert_eq!(quiet(times.into_iter(), 30_000), (30_000, i64::MAX));
+        // Words without times: nothing in the window follows the music.
+        assert_eq!(quiet(std::iter::empty(), 7), (i64::MIN, i64::MAX));
+    }
+
+    #[test]
+    fn the_big_player_has_its_clock_under_the_line() {
+        let p = Placed {
+            area: Rectangle::new(iced::Point::new(60.0, 600.0), iced::Size::new(400.0, 52.0)),
+            geometry: Geometry::Big {
+                line: Rectangle::new(iced::Point::new(60.0, 605.0), iced::Size::new(400.0, 26.0)),
+                left_x: 60.0,
+                right_x: 436.0,
+                text_y: 636.0,
+            },
+            look: look(Kind::Big),
+        };
+        let s = spec(&p, 83_400, Blend::Linear);
+        assert_eq!(s.labels[0].text, "1:23");
+        assert!(!s.labels[0].right && !s.labels[1].right);
+        assert_eq!((s.labels[0].x, s.labels[1].x), (60.0, 436.0));
+        assert_eq!(s.labels[1].y, 636.0);
+        assert!(matches!(s.line, Line::Slider { rect, .. } if rect.height == 26.0));
     }
 
     #[test]
