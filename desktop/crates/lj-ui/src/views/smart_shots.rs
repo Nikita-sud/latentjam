@@ -125,6 +125,10 @@ fn app(root: &Path, dark: bool, width: f32, height: f32) -> App {
     app
 }
 
+/// Where the continuation mark of the queue's ninth row lies in a 1024 × 720 window with the
+/// queue panel open (read off the picture).
+const CONTINUATION_MARK: (f32, f32) = (908.0, 485.0);
+
 fn renderer() -> iced::Renderer {
     iced::advanced::graphics::text::font_system()
         .write()
@@ -307,6 +311,23 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     a.ps.smart_planning = true;
     a.big = true;
     draw(&mut r, &a, "5-big-dark-planning");
+
+    // The queue at its narrowest (the side panel of a wide window, 340 px): a row SMART did not
+    // recommend carries a mark whose tooltip says so in full; the credit stays whole.
+    for (dark, name) in [(true, "10-wide-dark"), (false, "11-wide-light")] {
+        let mut a = app(&root, dark, 1024.0, 720.0);
+        a.panel = Some(Panel::Queue);
+        draw(&mut r, &a, &format!("{name}-queue-continuations"));
+        assert!(
+            draw_hovering(
+                &mut r,
+                &a,
+                &format!("{name}-queue-continuation-tooltip"),
+                Some(Point::new(CONTINUATION_MARK.0, CONTINUATION_MARK.1)),
+            ),
+            "the continuation mark shows its sentence"
+        );
+    }
 
     // Narrow, dark: a queue row's menu has "Don't recommend" as the track's own menu does (the
     // phone's queue row opens the track's sheet).

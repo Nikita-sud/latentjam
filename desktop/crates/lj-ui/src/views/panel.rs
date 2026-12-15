@@ -131,19 +131,11 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
             n: i,
             song,
             title: t.title.clone().unwrap_or_default(),
-            artist: {
-                let artist = t
-                    .artist
-                    .clone()
-                    .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
-                // A track SMART did not choose but that keeps the music going is said so, on
-                // the artist line (the phone gives it a third line; rows here are one height).
-                if app.ps.smart_continuations.contains(&t.id) {
-                    format!("{artist} \u{b7} {}", s::QUEUE_CONTINUATION)
-                } else {
-                    artist
-                }
-            },
+            // The credit whole, as the phone keeps it: the note is a mark of its own.
+            artist: t
+                .artist
+                .clone()
+                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
             album: None,
             duration_ms: t.duration_ms.unwrap_or(0),
             album_w: None,
@@ -153,6 +145,12 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
             playing: current >= 0 && i == current as usize,
             played: current >= 0 && i < current as usize,
             kind: RowKind::Queue,
+            // A track SMART did not choose but that keeps the music going is said so.
+            note: app
+                .ps
+                .smart_continuations
+                .contains(&t.id)
+                .then_some(s::QUEUE_CONTINUATION),
         },
     )
 }
