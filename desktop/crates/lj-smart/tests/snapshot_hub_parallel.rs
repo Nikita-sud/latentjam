@@ -1,9 +1,13 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The parallel hub pass gives the reference pass's penalties bit for bit, on rows built to
-//! expose any change of summation or top-k order (ties, zero rows, duplicated rows) and on stored
-//! halves. It runs on every target CI builds, with the vector kernels this target has.
+//! The desktop's parallel and vector forms of SMART's scans give the plain loops' floats bit for
+//! bit: the hub pass on rows built to expose any change of summation or top-k order (ties, zero
+//! rows, duplicated rows) and on stored halves, and the centred scans (rows centred by the vector
+//! kernels, spread over the workers) against the plain formula summed one row at a time. They run
+//! on every target CI builds, with the vector kernels this target has.
+
+#![allow(clippy::needless_range_loop)]
 
 use std::sync::Arc;
 
@@ -95,4 +99,94 @@ fn the_parallel_hub_pass_gives_the_reference_penalties() {
     let expected = compute_hub_penalty_reference(&rows, HUB_ANCHOR_SAMPLE, &Portable);
     let actual = compute_hub_penalty(&rows, HUB_ANCHOR_SAMPLE, &Portable);
     assert_eq!(bits(&expected), bits(&actual), "recomputed halves");
+}
+
+/// Stored rows recomputed from halves (the snapshot's audio space): `n` rows, a few absent.
+fn recomputed_halves(rng: &mut Rng, n: usize, dim: usize) -> (CentredRows, Vec<Vec<f32>>) {
+    let raw: Vec<Vec<f32>> = (0..n)
+        .map(|_| (0..dim).map(|_| half::round(rng.unit())).collect())
+        .collect();
+    let refs: Vec<Option<&[f32]>> = raw
+        .iter()
+        .enumerate()
+        .map(|(r, v)| (r % 97 != 3).then_some(v.as_slice()))
+        .collect();
+    let scales: Vec<f32> = raw
+        .iter()
+        .map(|r| 1.0 / r.iter().map(|x| x * x).sum::<f32>().sqrt())
+        .collect();
+    let scaled = Arc::new(ScaledRows::new(&refs, &scales, dim));
+    let mean: Vec<f32> = (0..dim).map(|_| rng.unit() * 0.01).collect();
+    let centred_scales: Vec<f32> = (0..n).map(|_| 1.0 + rng.unit() * 0.1).collect();
+    let rows = CentredRows::recomputed(scaled, mean, centred_scales, None);
+    (rows, raw)
+}
+
+#[test]
+fn every_half_widens_as_smart_widens_it() {
+    for h in 0..=u16::MAX {
+        assert_eq!(
+            lj_smart_kernels::plain::half_to_float(h).to_bits(),
+            half::to_float(h).to_bits(),
+            "half {h:#06x}"
+        );
+    }
+}
+
+#[test]
+fn centred_scans_over_the_workers_give_the_plain_sums() {
+    let mut rng = Rng(0x5ca7);
+    let (n, dim) = (5_000, 960);
+    let (rows, _) = recomputed_halves(&mut rng, n, dim);
+    for reference in [0usize, 3, 4_999] {
+        let order: Vec<usize> = (0..n).rev().collect();
+        let mut got = vec![f32::NAN; n];
+        rows.dots(reference, &order, n, &mut got, Some(&Portable));
+        let query = rows.row(reference);
+        for r in 0..n {
+            // `CentredRows.dot`'s sum, one row at a time: d ascending from +0.0.
+            let row = rows.row(r);
+            let mut sum = 0f32;
+            for d in 0..dim {
+                sum += row[d] * query[d];
+            }
+            assert_eq!(
+                sum.to_bits(),
+                got[r].to_bits(),
+                "reference {reference} row {r}"
+            );
+        }
+    }
+}
+
+#[test]
+fn centred_rows_from_halves_are_the_plain_formula() {
+    let mut rng = Rng(0xa11);
+    let (n, dim) = (300, 37);
+    let raw: Vec<Vec<f32>> = (0..n)
+        .map(|_| (0..dim).map(|_| half::round(rng.unit() * 3.0)).collect())
+        .collect();
+    let refs: Vec<Option<&[f32]>> = raw
+        .iter()
+        .enumerate()
+        .map(|(r, v)| (r % 7 != 2).then_some(v.as_slice()))
+        .collect();
+    let scales: Vec<f32> = (0..n).map(|_| rng.unit()).collect();
+    let scaled = Arc::new(ScaledRows::new(&refs, &scales, dim));
+    let mean: Vec<f32> = (0..dim).map(|_| rng.unit()).collect();
+    let centred_scales: Vec<f32> = (0..n).map(|_| rng.unit() * 4.0).collect();
+    let rows = CentredRows::recomputed(scaled.clone(), mean.clone(), centred_scales.clone(), None);
+    for r in 0..n {
+        let got = rows.row(r);
+        for d in 0..dim {
+            // `copy_into` (zeros for an absent row, else value × scale), then centred.
+            let stored = if refs[r].is_some() {
+                raw[r][d] * scales[r]
+            } else {
+                0.0
+            };
+            let want = (stored - mean[d]) * centred_scales[r];
+            assert_eq!(want.to_bits(), got[d].to_bits(), "row {r} d {d}");
+        }
+    }
 }
