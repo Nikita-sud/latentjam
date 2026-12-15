@@ -155,3 +155,48 @@ fn whole_words_look_behind_one_utf16_unit_and_ahead_one_code_point() {
     assert!(kinds("x", "anime ost").contains(&"soundMood"));
     assert!(!kinds("x", "ghost").contains(&"soundMood"));
 }
+
+#[test]
+fn kept_kind_masks_penalise_as_the_metadata_does() {
+    // Every kind the stand knows, alone and mixed, and every row as the seed.
+    let genres = [
+        "Russian Pop",
+        "Children's Music",
+        "Internet Meme",
+        "Russian Chanson",
+        "Soundtrack; Video Game Music",
+        "Ambient; Drone",
+        "Eurodance; Dance-Pop",
+        "Lo-Fi; House",
+        "Spoken Word",
+        "Karaoke",
+        "Political",
+        "Chill; Meme",
+        "",
+    ];
+    let titles = [
+        "t",
+        "Happy Birthday",
+        "Interview",
+        "Radio Edit",
+        "OST theme",
+    ];
+    let metas: Vec<TrackMeta> = genres
+        .iter()
+        .flat_map(|g| titles.iter().map(move |t| (g, t)))
+        .map(|(g, t)| TrackMeta::basic(Some(t), Some("a"), None, Some(g), None))
+        .collect();
+    let refs: Vec<&TrackMeta> = metas.iter().collect();
+    let masks: Vec<u16> = metas
+        .iter()
+        .map(lj_smart::text::queue_classes::kind_mask)
+        .collect();
+    let q = QueueClasses::new(1f32);
+    for seed in 0..=metas.len() {
+        assert_eq!(
+            q.penalised(&refs, seed),
+            q.penalised_by_masks(&masks, seed),
+            "seed {seed}"
+        );
+    }
+}

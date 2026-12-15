@@ -1,0 +1,12 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-smart-kernels"
+description = "LatentJam desktop: SMART's vector kernels (NEON, SSE2) with plain twins that give the same floats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -385,8 +385,8 @@ impl ChooserInputs for Inputs {
         self.personal
     }
 
-    fn library(&self) -> Vec<TrackDescriptor> {
-        self.library.clone()
+    fn library(&self) -> Arc<[TrackDescriptor]> {
+        self.library.clone().into()
     }
 
     fn personal_model(&mut self, library: &[TrackDescriptor]) -> Option<Arc<PersonalModel>> {

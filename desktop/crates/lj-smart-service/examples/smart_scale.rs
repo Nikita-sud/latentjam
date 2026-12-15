@@ -28,6 +28,76 @@ use lj_smart_service::{ServiceConfig, SmartService};
 
 const STAND: &str = "L08_eclectic";
 
+/// The system allocator, counting the bytes live when `HEAP` is set: the heap SMART holds, apart
+/// from what the allocator keeps back (which `ps` counts as resident). Off by default, since the
+/// shared counter slows the threads that allocate at once.
+struct Counting;
+
+static COUNTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+// SAFETY: every call is passed to the system allocator unchanged; only the counters are added.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // SAFETY: the caller's contract is the system allocator's.
+        let p = unsafe { std::alloc::System.alloc(layout) };
+        if !p.is_null() && counting() {
+            grew(layout.size());
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: as above.
+        unsafe { std::alloc::System.dealloc(ptr, layout) };
+        if counting() {
+            LIVE.fetch_sub(layout.size(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: as above.
+        let p = unsafe { std::alloc::System.realloc(ptr, layout, new_size) };
+        if !p.is_null() && counting() {
+            LIVE.fetch_sub(layout.size(), std::sync::atomic::Ordering::Relaxed);
+            grew(new_size);
+        }
+        p
+    }
+}
+
+fn counting() -> bool {
+    COUNTING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn grew(bytes: usize) {
+    let live = LIVE.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed) + bytes;
+    PEAK.fetch_max(live, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The live heap, in bytes.
+fn heap_live() -> usize {
+    LIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Resident memory and the live heap, for the log.
+fn memory() -> String {
+    if !counting() {
+        return format!("{:.0} MB", rss_mb());
+    }
+    format!(
+        "{:.0} MB (heap live {:.0} MB, heap peak {:.0} MB)",
+        rss_mb(),
+        heap_live() as f64 / 1048576.0,
+        PEAK.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1048576.0
+    )
+}
+
 /// The stand's library and the files its scenarios read.
 struct Stand {
     golden: Golden,
@@ -193,7 +263,10 @@ fn rss_mb() -> f64 {
 }
 
 fn plan(stand: &Stand, n: usize, dir: &Path) {
-    eprintln!("resident before the service: {:.0} MB", rss_mb());
+    if counting() {
+        lj_smart::stage::set_heap_probe(heap_live);
+    }
+    eprintln!("resident before the service: {}", memory());
     let tracks = tiled(stand, n);
     let started = Instant::now();
     let service = SmartService::start(ServiceConfig {
@@ -204,6 +277,13 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
     service.connect(tx);
     service.set_library_descriptors(tracks.clone(), HashSet::new(), true);
     let mut planner = service.planner();
+    // `WARM=<seconds>`: the first press comes that long after the library, as in the app, where
+    // the warm-up runs before anyone presses; it is then timed from the request alone.
+    let warm: Option<u64> = std::env::var("WARM").ok().and_then(|v| v.parse().ok());
+    if let Some(secs) = warm {
+        std::thread::sleep(Duration::from_secs(secs));
+        eprintln!("resident after the warm-up: {}", memory());
+    }
     let mut times: Vec<Duration> = Vec::new();
     let seeds = std::env::var("PRESSES")
         .ok()
@@ -220,7 +300,13 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
             pool: None,
             may_continue: false,
         };
-        let at = if s == 0 { started } else { Instant::now() };
+        let at = if s == 0 && warm.is_none() {
+            started
+        } else {
+            Instant::now()
+        };
+        let live_before = heap_live();
+        PEAK.store(live_before, std::sync::atomic::Ordering::Relaxed);
         planner.plan(request);
         loop {
             match rx.recv_timeout(Duration::from_secs(600)) {
@@ -233,15 +319,23 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
             }
         }
         times.push(at.elapsed());
+        if counting() {
+            eprintln!(
+                "press {}: heap {:+.1} MB at most during it, {:+.1} MB after",
+                s + 1,
+                (PEAK.load(std::sync::atomic::Ordering::Relaxed) - live_before) as f64 / 1048576.0,
+                (heap_live() as f64 - live_before as f64) / 1048576.0
+            );
+        }
         if s % 5 == 0 {
-            eprintln!("resident after press {}: {:.0} MB", s + 1, rss_mb());
+            eprintln!("resident after press {}: {}", s + 1, memory());
         }
         if s == 0 {
             // Lets the service's catch-up (the warm-up) finish, as between two real presses.
             std::thread::sleep(Duration::from_millis(200));
         }
     }
-    eprintln!("resident after {seeds} presses: {:.0} MB", rss_mb());
+    eprintln!("resident after {seeds} presses: {}", memory());
     if let Some(secs) = std::env::var("HOLD").ok().and_then(|v| v.parse().ok()) {
         // Time to look at the process from outside (vmmap, heap).
         std::thread::sleep(Duration::from_secs(secs));
@@ -262,6 +356,10 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
 }
 
 fn main() {
+    // Counted from the first allocation on, so every free meets its allocation.
+    if std::env::var_os("HEAP").is_some() {
+        COUNTING.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let args: Vec<String> = std::env::args().collect();
     let (Some(mode), Some(n), Some(dir)) = (args.get(1), args.get(2), args.get(3)) else {
         eprintln!("usage: smart_scale write|plan <tracks> <dir>");

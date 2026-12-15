@@ -280,6 +280,15 @@ pub fn kinds_of(meta: &TrackMeta) -> Vec<&'static str> {
         .collect()
 }
 
+/// The kinds a track is of as bits, bit `i` for the `i`-th kind in the Kotlin's order.
+pub fn kind_mask(meta: &TrackMeta) -> u16 {
+    KINDS
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| k.matches(meta))
+        .fold(0, |m, (i, _)| m | (1 << i))
+}
+
 /// `QueueClasses`: the class penalty of one plan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QueueClasses {
@@ -291,6 +300,33 @@ impl QueueClasses {
     /// With penalty `lambda`.
     pub fn new(lambda: f32) -> QueueClasses {
         QueueClasses { lambda }
+    }
+
+    /// [`Self::penalised`] from each row's [`kind_mask`] (kept per snapshot): the same answer,
+    /// since a row's kinds depend on its metadata alone. `masks[seed_row]` gives the seed's kinds.
+    pub fn penalised_by_masks(&self, masks: &[u16], seed_row: usize) -> Vec<bool> {
+        let seed = masks.get(seed_row).copied().unwrap_or(0);
+        let seed_has = |name: &str| {
+            KINDS
+                .iter()
+                .enumerate()
+                .any(|(i, k)| k.name == name && seed & (1 << i) != 0)
+        };
+        let mut paying = 0u16;
+        for (i, kind) in KINDS.iter().enumerate() {
+            if kind.pays
+                && !seed_has(kind.name)
+                && (kind.seed_in.is_empty() || kind.seed_in.iter().any(|k| seed_has(k)))
+                && !kind.seed_not_in.iter().any(|k| seed_has(k))
+            {
+                paying |= 1 << i;
+            }
+        }
+        masks
+            .iter()
+            .enumerate()
+            .map(|(row, &m)| row != seed_row && m & paying != 0)
+            .collect()
     }
 
     /// `penalised(snapshot, seedRow)`: whether each row pays after `seed_row`'s seed. `metas` are

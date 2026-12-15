@@ -15,9 +15,9 @@
 //! the artist set, then the languages, then the placeholder key, which may build the album guess
 //! over every known track at that moment).
 
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use lj_analysis::text::{foreign_entity, ArtistFacts};
 
@@ -64,7 +64,7 @@ pub struct EngineText {
 /// needs it.
 pub struct AlbumGuess<'a> {
     tracks: &'a [TrackDescriptor],
-    built: OnceCell<HashMap<String, String>>,
+    built: OnceLock<HashMap<String, String>>,
 }
 
 impl<'a> AlbumGuess<'a> {
@@ -72,7 +72,7 @@ impl<'a> AlbumGuess<'a> {
     pub fn new(tracks: &'a [TrackDescriptor]) -> AlbumGuess<'a> {
         AlbumGuess {
             tracks,
-            built: OnceCell::new(),
+            built: OnceLock::new(),
         }
     }
 }

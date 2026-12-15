@@ -30,6 +30,14 @@ impl CompanionMembership {
         row_ids: &[S],
         groups: &[Vec<G>],
     ) -> CompanionMembership {
+        if groups.is_empty() {
+            // No playlist marked: what the loop below gives for no groups, without hashing
+            // every row's id.
+            return CompanionMembership {
+                groups_by_row: vec![Vec::new(); row_ids.len()],
+                rows_by_group: Vec::new(),
+            };
+        }
         let mut row_by_id: HashMap<&str, usize> = HashMap::with_capacity(row_ids.len());
         for (row, id) in row_ids.iter().enumerate() {
             row_by_id.entry(id.as_ref()).or_insert(row);

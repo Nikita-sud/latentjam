@@ -122,7 +122,7 @@ pub struct PressSnapshot {
 
 /// `withEnergy(rows)` then `SmartSnapshot.build(...)` with `hubPenaltyFor` (DefaultSimilarityEngine.kt
 /// 2315-2342): `None` when no row has a usable audio row.
-pub fn build_press_snapshot<K: Eq + Hash>(
+pub fn build_press_snapshot<K: Eq + Hash + Send>(
     mut rows: Vec<SmartTrack<'_>>,
     inputs: PressInputs<'_, K>,
 ) -> Option<PressSnapshot> {

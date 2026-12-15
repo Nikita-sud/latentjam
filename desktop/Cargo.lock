@@ -1655,7 +1655,12 @@ dependencies = [
  "lj-history",
  "lj-library",
  "lj-playback",
+ "lj-smart-kernels",
 ]
+
+[[package]]
+name = "lj-smart-kernels"
+version = "0.1.0"
 
 [[package]]
 name = "lj-smart-service"

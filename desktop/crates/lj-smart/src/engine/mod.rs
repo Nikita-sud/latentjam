@@ -497,6 +497,7 @@ impl SmartEngine {
         if self.ready {
             return;
         }
+        let _st = crate::stage::t("initialize (store load)");
         self.restore_persisted_index();
         self.restore_energies();
         self.text_encoder_loaded = self.text_encoder.as_mut().is_some_and(|e| e.load());
@@ -633,20 +634,27 @@ impl SmartEngine {
 
     /// `textString(includeArtist)`.
     fn text_string(&self, track: &TrackDescriptor, include_artist: bool) -> String {
-        let facts = self.text.trusted_pack_facts(track);
-        metadata_string(
-            track.genre.as_deref(),
-            track.artist.as_deref(),
-            track.title.as_deref(),
-            track.year,
-            track.original_year,
-            track.language.as_deref(),
-            facts.as_ref().and_then(|f| f.language),
-            facts.as_ref().and_then(|f| f.decade),
-            include_artist,
-        )
+        text_string_of(&self.text, track, include_artist)
     }
+}
 
+/// [`SmartEngine::text_string`] from the engine's text state alone.
+fn text_string_of(text: &EngineText, track: &TrackDescriptor, include_artist: bool) -> String {
+    let facts = text.trusted_pack_facts(track);
+    metadata_string(
+        track.genre.as_deref(),
+        track.artist.as_deref(),
+        track.title.as_deref(),
+        track.year,
+        track.original_year,
+        track.language.as_deref(),
+        facts.as_ref().and_then(|f| f.language),
+        facts.as_ref().and_then(|f| f.decade),
+        include_artist,
+    )
+}
+
+impl SmartEngine {
     /// `synchronizeLibrary(library, pruneMissing, notShown)`: drops rows of tracks gone from the
     /// device or changed since, remembers the library; returns the audio rows dropped.
     pub fn synchronize_library(
@@ -658,6 +666,7 @@ impl SmartEngine {
         if !self.ready {
             return 0;
         }
+        let _st = crate::stage::t("synchronize_library");
         let live: HashSet<&str> = library.iter().map(|t| t.id.as_str()).collect();
         let named: HashSet<String> = if not_shown.iter().any(|id| live.contains(id.as_str())) {
             not_shown
@@ -1093,6 +1102,8 @@ impl SmartEngine {
         if !self.ready {
             return Vec::new();
         }
+        let _st = crate::stage::t("plan_audio_queue total");
+        let _st0 = crate::stage::t("  remember+eligible set");
         self.remember_tracks(library);
         self.remember_tracks(std::slice::from_ref(seed));
         self.index_text_vector(seed, false);
@@ -1149,15 +1160,22 @@ impl SmartEngine {
         }
 
         // `library.mapTo(LinkedHashSet()) { it.id }.apply { add(seed.id) }`.
-        let mut eligible: HashSet<String> = library.iter().map(|t| t.id.clone()).collect();
-        eligible.insert(seed.id.clone());
-        let indexed_eligible = eligible.iter().filter(|id| self.index.contains(id)).count();
+        // Borrowed ids: the set is the Kotlin's, without a copy of every id per press.
+        let mut eligible: HashSet<&str> = library.iter().map(|t| t.id.as_str()).collect();
+        eligible.insert(seed.id.as_str());
         let required = required_audio_corpus(eligible.len());
+        // Only whether `required` rows are indexed matters: counting stops there.
+        let indexed_eligible = eligible
+            .iter()
+            .filter(|id| self.index.contains(id))
+            .take(required)
+            .count();
         if indexed_eligible < required {
             self.printed = Some(QueueLabel::Metadata);
             return self.metadata_fallback(seed, library, length, history, companion_groups);
         }
 
+        drop(_st0);
         let Some(snapshot) = self.snapshot_for(history) else {
             return self.metadata_fallback(seed, library, length, history, companion_groups);
         };
@@ -1166,7 +1184,7 @@ impl SmartEngine {
             .snapshot()
             .tracks()
             .iter()
-            .map(|t| eligible.contains(&t.id))
+            .map(|t| eligible.contains(t.id.as_str()))
             .collect();
         self.printed = Some(QueueLabel::AudioGeometry);
         let judged = self.config.judged_scoring && self.config.continue_after_exhaustion;
@@ -1179,13 +1197,7 @@ impl SmartEngine {
             None
         };
         let run_penalty = if judged { self.artist_run_penalty } else { 0.0 };
-        let row_ids: Vec<TrackId> = snapshot
-            .snapshot()
-            .tracks()
-            .iter()
-            .map(|t| TrackId::new(&t.id))
-            .collect();
-        let personal_term = personal.map(|p| PersonalTerm::new(&row_ids, p));
+        let personal_term = personal.map(|p| PersonalTerm::new(snapshot.row_ids(), p));
         let tuning: EngineTuning = if judged {
             ChainTuning {
                 continue_after_exhaustion: true,
@@ -1239,6 +1251,7 @@ impl SmartEngine {
                 None => planner.build(&seed.id, length, history, walk, None),
             }
         };
+        let _st3 = crate::stage::t("  chain build");
         let mut continued = resume;
         let mut chain = plan(continued.as_ref().map(|r| &r.walk), &mut trace);
         if continued.is_some() && chain.rows.is_empty() {
@@ -1246,6 +1259,8 @@ impl SmartEngine {
             chain = plan(None, &mut trace);
         }
         self.trace = trace;
+        drop(_st3);
+        let _st4 = crate::stage::t("  journey+walk");
         let continued_from = if continued.is_some() {
             snapshot.row_of(&seed.id)
         } else {
@@ -1310,6 +1325,8 @@ impl SmartEngine {
             return Some(snapshot);
         }
         self.snapshot_cache = None;
+        let _st = crate::stage::t("snapshot_for (build)");
+        let _st1 = crate::stage::t("  rows+metas");
 
         // The rows' vectors, owned for the build (the Kotlin reads them in place).
         struct Row {
@@ -1323,27 +1340,46 @@ impl SmartEngine {
         let mut rows: Vec<Row> = Vec::new();
         let mut metas: Vec<TrackMeta> = Vec::new();
         {
+            // Each known track's row and metadata depend on that track alone (the album guess is
+            // built once, from all of them, whichever thread asks first), so the tracks are read
+            // on the scan workers in chunks and put back in library order.
             let known = &self.known.tracks;
             let guess = AlbumGuess::new(known);
-            for track in known {
-                let Some(audio) = self.index.vector(&track.id) else {
-                    continue;
-                };
-                let text = self.text_index.vector(&track.id);
-                let sem = if want_engine_b {
-                    self.current_sem_text_row(track)
-                } else {
-                    None
-                };
-                metas.push(self.text.track_meta_of(track, &guess));
-                rows.push(Row {
-                    id: track.id.clone(),
-                    audio,
-                    text,
-                    sem,
-                    energy: track.energy.unwrap_or(f32::NAN),
-                    known: true,
-                });
+            let (index, text_index, text_state) = (&self.index, &self.text_index, &*self.text);
+            let (sem_index, sem_identities) =
+                (self.sem_text_index.as_ref(), &self.sem_text_identities);
+            let read = crate::parallel::map_ranges(known.len(), 512, |part| {
+                known[part]
+                    .iter()
+                    .filter_map(|track| {
+                        let audio = index.vector(&track.id)?;
+                        let text = text_index.vector(&track.id);
+                        let sem = if want_engine_b {
+                            current_sem_text_row_of(text_state, sem_index, sem_identities, track)
+                        } else {
+                            None
+                        };
+                        let meta = text_state.track_meta_of(track, &guess);
+                        Some((
+                            Row {
+                                id: track.id.clone(),
+                                audio,
+                                text,
+                                sem,
+                                energy: track.energy.unwrap_or(f32::NAN),
+                                known: true,
+                            },
+                            meta,
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let count = read.iter().map(Vec::len).sum();
+            rows.reserve(count);
+            metas.reserve(count);
+            for (row, meta) in read.into_iter().flatten() {
+                rows.push(row);
+                metas.push(meta);
             }
         }
         let known_ids: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
@@ -1381,6 +1417,7 @@ impl SmartEngine {
                 sem_text: r.sem.as_deref(),
             })
             .collect();
+        drop(_st1);
         let tracks = snapshot_rows(tracks.into_iter().map(Some), &[], &HashSet::new(), |_| None);
         let known_of: HashMap<&str, &TrackDescriptor> = self
             .known
@@ -1435,6 +1472,7 @@ impl SmartEngine {
             }
         };
         let semantics: HashMap<String, f32> = HashMap::new();
+        let _st2 = crate::stage::t("  build_press_snapshot");
         let built = build_press_snapshot(
             tracks.clone(),
             PressInputs {
@@ -1448,6 +1486,7 @@ impl SmartEngine {
                 hub_cache: self.hub_cache.as_ref(),
             },
         )?;
+        drop(_st2);
         let usable_metas: Vec<TrackMeta> = tracks
             .iter()
             .zip(metas)
@@ -1467,22 +1506,6 @@ impl SmartEngine {
         });
         self.note_snapshot_engine(active_engine_b);
         Some(snapshot)
-    }
-
-    /// `currentSemTextRow(track)`.
-    fn current_sem_text_row(&self, track: &TrackDescriptor) -> Option<Vec<f32>> {
-        let target = self.sem_text_index.as_ref()?;
-        let text = self.text_string(track, false);
-        if text.trim().is_empty() {
-            return None;
-        }
-        if !self
-            .sem_text_identities
-            .matches(&track.id, &semantic_text_vector_identity(&text))
-        {
-            return None;
-        }
-        target.vector(&track.id)
     }
 
     /// `noteSnapshotEngine(engineB)`: switching engines forgets the walks.
@@ -1531,7 +1554,7 @@ impl SmartEngine {
         seed: &str,
         preceding: &[String],
         companion_groups: &[Vec<String>],
-        offered: &HashSet<String>,
+        offered: &HashSet<&str>,
     ) -> Option<ResumedWalk> {
         let cached = self.walks.iter().rev().map(|(_, c)| c).find(|c| {
             match c.order.iter().position(|id| id == seed) {
@@ -1578,4 +1601,22 @@ fn joins_marked_playlist(track: &str, before: &[Vec<String>], after: &[Vec<Strin
     after_sets
         .iter()
         .any(|g| g.iter().any(|id| *id == track) && !held.contains(&g))
+}
+
+/// `currentSemTextRow(track)`: the track's Engine B row, if its text has not changed since.
+fn current_sem_text_row_of(
+    text_state: &EngineText,
+    sem_text_index: Option<&VectorTable>,
+    identities: &IdentityDigests,
+    track: &TrackDescriptor,
+) -> Option<Vec<f32>> {
+    let target = sem_text_index?;
+    let text = text_string_of(text_state, track, false);
+    if text.trim().is_empty() {
+        return None;
+    }
+    if !identities.matches(&track.id, &semantic_text_vector_identity(&text)) {
+        return None;
+    }
+    target.vector(&track.id)
 }

@@ -6,9 +6,9 @@
 
 #![allow(clippy::needless_range_loop)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::centred::CentredRows;
 use super::hub::{compute_hub_penalty, HUB_ANCHOR_SAMPLE};
@@ -74,9 +74,10 @@ pub struct SnapshotTrack {
 }
 
 /// `descriptorKeyOf`: a row's descriptor key (`None`: always read its descriptor).
-pub type DescriptorKeyOf<'f, K> = &'f dyn Fn(&SmartTrack<'_>) -> Option<K>;
-/// `descriptorOf`: a row's descriptor.
-pub type DescriptorOf<'f> = &'f dyn Fn(&SmartTrack<'_>) -> Option<Vec<f32>>;
+/// (`Sync`: the rows' keys are worked out on several threads, each by itself.)
+pub type DescriptorKeyOf<'f, K> = &'f (dyn Fn(&SmartTrack<'_>) -> Option<K> + Sync);
+/// `descriptorOf`: a row's descriptor. (`Sync`: distinct rows are read on several threads.)
+pub type DescriptorOf<'f> = &'f (dyn Fn(&SmartTrack<'_>) -> Option<Vec<f32>> + Sync);
 /// `hubPenaltyOf`: the hub penalty for the usable rows' ids.
 pub type HubPenaltyOf<'f> = &'f mut dyn FnMut(&[String]) -> Option<Vec<f32>>;
 
@@ -120,6 +121,11 @@ struct Shared {
     kernel: Arc<dyn BatchDotProducts>,
     semantic_text: Option<Arc<CentredRows>>,
     row_by_id: HashMap<String, usize>,
+    /// The last [`SmartSnapshot::centered_cosines`] and [`SmartSnapshot::descriptor_cosines`]
+    /// answered, by reference row: a press asks for its seed's twice (the pool's ranking and the
+    /// theme's features). Pure functions of the snapshot, so the kept answer is the computed one.
+    last_cosines: Mutex<Option<(usize, Vec<f32>)>>,
+    last_descriptor_cosines: Mutex<Option<(usize, Option<Vec<f32>>)>>,
 }
 
 /// `SmartSnapshot`: the library prepared for chain building. Rows are the usable input tracks in
@@ -270,6 +276,22 @@ impl SmartSnapshot {
     /// `centeredCosines(reference)`: [`SmartSnapshot::centered_cosine`] of `reference` with every row.
     pub fn centered_cosines(&self, reference: Option<usize>) -> Vec<f32> {
         let n = self.size();
+        let memo = &self.shared.last_cosines;
+        if let Some(r) = reference.filter(|&r| r < n) {
+            let kept = memo.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, v)) = kept.as_ref().filter(|(at, _)| *at == r) {
+                return v.clone();
+            }
+        }
+        let out = self.compute_centered_cosines(reference);
+        if let Some(r) = reference.filter(|&r| r < n) {
+            *memo.lock().unwrap_or_else(PoisonError::into_inner) = Some((r, out.clone()));
+        }
+        out
+    }
+
+    fn compute_centered_cosines(&self, reference: Option<usize>) -> Vec<f32> {
+        let n = self.size();
         let mut out = vec![0f32; n];
         let Some(reference) = reference.filter(|&r| r < n) else {
             return out;
@@ -284,6 +306,20 @@ impl SmartSnapshot {
     /// `descriptorCosines(reference)`: [`SmartSnapshot::descriptor_cosine`] of `reference` with every
     /// row that has a descriptor (0 elsewhere); `None` when `reference` has none.
     pub fn descriptor_cosines(&self, reference: Option<usize>) -> Option<Vec<f32>> {
+        let r = reference?;
+        let memo = &self.shared.last_descriptor_cosines;
+        {
+            let kept = memo.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, v)) = kept.as_ref().filter(|(at, _)| *at == r) {
+                return v.clone();
+            }
+        }
+        let out = self.compute_descriptor_cosines(reference);
+        *memo.lock().unwrap_or_else(PoisonError::into_inner) = Some((r, out.clone()));
+        out
+    }
+
+    fn compute_descriptor_cosines(&self, reference: Option<usize>) -> Option<Vec<f32>> {
         let dc = self.shared.centered_descriptor.as_ref()?;
         let reference = reference?;
         if !dc.present(reference) {
@@ -317,7 +353,7 @@ impl SmartSnapshot {
 
     /// `SmartSnapshot.build(tracks, batchDotProducts, scratch, descriptorKeyOf, hubPenaltyOf,
     /// descriptorOf)`: `None` when no track has a usable audio row (960 wide, norm ≥ 1e-3).
-    pub fn build_with<K: Eq + Hash>(
+    pub fn build_with<K: Eq + Hash + Send>(
         tracks: &[SmartTrack<'_>],
         options: BuildOptions<'_, K>,
     ) -> Option<SmartSnapshot> {
@@ -334,6 +370,7 @@ impl SmartSnapshot {
             return None;
         }
 
+        let _st = crate::stage::t("    raw audio rows");
         let audio_rows: Vec<Option<&[f32]>> = usable.iter().map(|t| Some(t.audio)).collect();
         let audio_scales: Vec<f32> = usable
             .iter()
@@ -342,6 +379,8 @@ impl SmartSnapshot {
         let raw = Arc::new(ScaledRows::new(&audio_rows, &audio_scales, AUDIO_DIM));
         drop(audio_rows);
 
+        drop(_st);
+        let _st = crate::stage::t("    centring+typicality");
         // The corpus mean and one scale per row (`(raw − mean) × scale` read on demand).
         let mut row = vec![0f32; AUDIO_DIM];
         let mut mean = vec![0f32; AUDIO_DIM];
@@ -372,6 +411,8 @@ impl SmartSnapshot {
             None,
         ));
 
+        drop(_st);
+        let _st = crate::stage::t("    text+sem rows");
         // Text: unit rows (rawText), centred through them.
         let mut text_has = vec![false; n];
         let text_vectors: Vec<Option<&[f32]>> = usable
@@ -424,6 +465,8 @@ impl SmartSnapshot {
         };
         drop(sem_vectors);
 
+        drop(_st);
+        let _st = crate::stage::t("    descriptors");
         // One width per snapshot: the first usable descriptor sets it.
         let read_descriptor = |t: &SmartTrack<'_>| -> Option<Vec<f32>> {
             match descriptor_of {
@@ -443,12 +486,15 @@ impl SmartSnapshot {
             centred_distinct(&usable, descriptor_dim, descriptor_key_of, &read_descriptor)
                 .map(Arc::new);
 
+        drop(_st);
+        let _st = crate::stage::t("    hub penalty");
         let ids: Vec<String> = usable.iter().map(|t| t.id.to_string()).collect();
         let hub_penalty = hub_penalty_of
             .and_then(|f| f(&ids))
             .filter(|p| p.len() == n)
             .unwrap_or_else(|| compute_hub_penalty(&centered, HUB_ANCHOR_SAMPLE, &*kernel));
 
+        drop(_st);
         let tracks: Vec<SnapshotTrack> = usable
             .iter()
             .zip(ids)
@@ -475,6 +521,8 @@ impl SmartSnapshot {
                 kernel,
                 semantic_text,
                 row_by_id,
+                last_cosines: Mutex::new(None),
+                last_descriptor_cosines: Mutex::new(None),
             }),
             hub_penalty: Arc::new(hub_penalty),
         })
@@ -556,13 +604,48 @@ fn centred_through(raw: &Arc<ScaledRows>, has: &[bool]) -> CentredRows {
 /// `centredDistinct(tracks, dim, scratch, keyOf, select)` (SmartSnapshot.kt:475): centred rows of a
 /// space stored once per distinct unit vector (compared by bits); the mean still sums every present
 /// row in row order.
-fn centred_distinct<K: Eq + Hash>(
+///
+/// The desktop reads the keys, and then the descriptors of the rows the loop will read (each key's
+/// first row, and every keyless row), on [`crate::parallel`]'s workers before the loop, which then
+/// runs as the Kotlin's over those answers: `key_of` and `select` are pure (`BuildOptions`), so a
+/// row's answer is the same whichever thread computed it, and the loop takes them in row order.
+fn centred_distinct<K: Eq + Hash + Send>(
     tracks: &[&SmartTrack<'_>],
     dim: usize,
     key_of: Option<DescriptorKeyOf<'_, K>>,
-    select: &dyn Fn(&SmartTrack<'_>) -> Option<Vec<f32>>,
+    select: &(dyn Fn(&SmartTrack<'_>) -> Option<Vec<f32>> + Sync),
 ) -> Option<CentredRows> {
     let n = tracks.len();
+    const CHUNK: usize = 256;
+    let mut keys: Vec<Option<K>> = match key_of {
+        Some(f) => crate::parallel::map_ranges(n, CHUNK, |rows| {
+            tracks[rows].iter().map(|t| f(t)).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect(),
+        None => (0..n).map(|_| None).collect(),
+    };
+    // The rows whose descriptor the loop reads: keyless rows, and each key's first row.
+    let mut read = vec![false; n];
+    {
+        let mut first: HashSet<&K> = HashSet::new();
+        for (i, key) in keys.iter().enumerate() {
+            read[i] = key.as_ref().is_none_or(|k| first.insert(k));
+        }
+    }
+    let to_read: Vec<usize> = (0..n).filter(|&i| read[i]).collect();
+    let mut selected: Vec<Option<Vec<f32>>> = vec![None; n];
+    let answers = crate::parallel::map_ranges(to_read.len(), 16, |part| {
+        to_read[part]
+            .iter()
+            .map(|&i| select(tracks[i]))
+            .collect::<Vec<_>>()
+    });
+    for (&i, v) in to_read.iter().zip(answers.into_iter().flatten()) {
+        selected[i] = v;
+    }
+    drop(read);
     let mut has = vec![false; n];
     let mut index: Vec<Option<usize>> = vec![None; n];
     let mut present = 0i32;
@@ -573,7 +656,7 @@ fn centred_distinct<K: Eq + Hash>(
     // A seen key → the stored row its descriptor went to (`None`: it had none).
     let mut by_key: HashMap<K, Option<usize>> = HashMap::new();
     for i in 0..n {
-        let key = key_of.and_then(|f| f(tracks[i]));
+        let key = keys[i].take();
         let key = match key {
             Some(key) => {
                 if let Some(&seen) = by_key.get(&key) {
@@ -588,7 +671,7 @@ fn centred_distinct<K: Eq + Hash>(
             }
             None => None,
         };
-        let v = select(tracks[i]);
+        let v = selected[i].take();
         let found = match v {
             Some(v) if v.len() == dim => {
                 let length = norm(&v);

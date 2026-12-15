@@ -7,9 +7,13 @@
 //! implements [`ChainSpace`].
 
 use std::hash::Hash;
+use std::sync::OnceLock;
+
+use lj_history::types::TrackId;
 
 use crate::snapshot::build::{usable_audio, BuildOptions, SmartSnapshot, SmartTrack};
 use crate::text::metadata::TrackMeta;
+use crate::text::queue_classes::kind_mask;
 
 use super::space::ChainSpace;
 
@@ -18,13 +22,18 @@ use super::space::ChainSpace;
 pub struct ChainSnapshot {
     snapshot: SmartSnapshot,
     meta: Vec<TrackMeta>,
+    /// Each row's queue kinds ([`kind_mask`]), worked out the first time a press asks: they
+    /// depend on the row's metadata alone, so every press over this snapshot shares them.
+    kinds: OnceLock<Vec<u16>>,
+    /// The rows' ids as history ids, made once per snapshot.
+    row_ids: OnceLock<Vec<TrackId>>,
 }
 
 impl ChainSnapshot {
     /// `SmartSnapshot.build(tracks)` where `meta[i]` is `tracks[i].meta`: the rows `build` drops
     /// (no usable audio row) drop their metadata with them. `None` when no row is usable or the
     /// two lists differ in length.
-    pub fn build<K: Eq + Hash>(
+    pub fn build<K: Eq + Hash + Send>(
         tracks: &[SmartTrack<'_>],
         meta: Vec<TrackMeta>,
         options: BuildOptions<'_, K>,
@@ -44,7 +53,33 @@ impl ChainSnapshot {
 
     /// A built snapshot and one `TrackMeta` per row; `None` when the counts differ.
     pub fn from_parts(snapshot: SmartSnapshot, meta: Vec<TrackMeta>) -> Option<ChainSnapshot> {
-        (meta.len() == snapshot.size()).then_some(ChainSnapshot { snapshot, meta })
+        (meta.len() == snapshot.size()).then_some(ChainSnapshot {
+            snapshot,
+            meta,
+            kinds: OnceLock::new(),
+            row_ids: OnceLock::new(),
+        })
+    }
+
+    /// Each row's queue kinds ([`kind_mask`]), in row order.
+    pub fn kind_masks(&self) -> &[u16] {
+        self.kinds.get_or_init(|| {
+            crate::parallel::map_ranges(self.meta.len(), 2_048, |rows| {
+                self.meta[rows].iter().map(kind_mask).collect::<Vec<u16>>()
+            })
+            .concat()
+        })
+    }
+
+    /// Each row's id as a history id (`TrackId(id)`), in row order.
+    pub fn row_ids(&self) -> &[TrackId] {
+        self.row_ids.get_or_init(|| {
+            self.snapshot
+                .tracks()
+                .iter()
+                .map(|t| TrackId::new(&t.id))
+                .collect()
+        })
     }
 
     /// The numeric snapshot.
@@ -77,6 +112,8 @@ impl ChainSnapshot {
         Some(ChainSnapshot {
             snapshot: self.snapshot.with_hub_penalty(penalty)?,
             meta: self.meta.clone(),
+            kinds: self.kinds.clone(),
+            row_ids: self.row_ids.clone(),
         })
     }
 }

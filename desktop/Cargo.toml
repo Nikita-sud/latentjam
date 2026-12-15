@@ -42,6 +42,15 @@ opt-level = 3
 [profile.release.package.lj-map]
 opt-level = 3
 
+# SMART's snapshot and chain scan the library's vectors on every press, and the stored rows are
+# decoded at start. Rust never relaxes float semantics with the level (no fast-math, no fused
+# multiply-add), so the floats are the same; the golden replay proves it.
+[profile.release.package.lj-smart]
+opt-level = 3
+
+[profile.release.package.lj-analysis]
+opt-level = 3
+
 # The software renderer draws every frame on the CPU when there is no GPU: at "s" it spent a
 # quarter more time scrolling a long list (15 % of a core → 11 %).
 [profile.release.package.tiny-skia]

@@ -37,3 +37,9 @@ pub mod engine;
 
 /// Test support: typed readers of the Kotlin engine's golden output and its inputs.
 pub mod golden;
+
+/// Bounded worker threads for the large scans (the desktop's addition).
+pub mod parallel;
+
+/// Stage timings on standard error, for measuring (`LJ_SMART_STAGES=1`).
+pub mod stage;

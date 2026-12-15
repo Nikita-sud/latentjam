@@ -78,8 +78,8 @@ pub trait ChooserInputs {
     fn companion_groups(&self) -> Vec<Vec<String>>;
     /// `learnFromHabits()`.
     fn learn_from_habits(&self) -> bool;
-    /// `library()`: SMART's library.
-    fn library(&self) -> Vec<TrackDescriptor>;
+    /// `library()`: SMART's library (shared: an app keeps it between presses).
+    fn library(&self) -> Arc<[TrackDescriptor]>;
     /// `personalModel(library)`: the listener's evidence over `library`; `None` without one.
     fn personal_model(&mut self, library: &[TrackDescriptor]) -> Option<Arc<PersonalModel>>;
     /// `favourites().keys`: the hearts, in the favourites' order.
@@ -172,12 +172,14 @@ impl EngineNextTrackChooser {
             return Some(choice);
         }
         if !candidates.is_empty() {
+            let _s = crate::stage::t("chooser history+library");
             let events = inputs.smart_history(current);
             let personal = if inputs.learn_from_habits() {
                 let mut library = inputs.library();
                 if library.is_empty() {
-                    library = candidates.to_vec();
-                    library.push(current.clone());
+                    let mut own = candidates.to_vec();
+                    own.push(current.clone());
+                    library = own.into();
                 }
                 inputs.personal_model(&library).map(|model| {
                     let hearts = if inputs.use_favourites() {
@@ -219,6 +221,7 @@ impl EngineNextTrackChooser {
             } else {
                 None
             };
+            drop(_s);
             if let Ok(mut c) = self.personal_changed.lock() {
                 c.clear();
             }
