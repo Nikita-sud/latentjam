@@ -1,0 +1,16 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-foryou"
+description = "LatentJam desktop: the For You page's rules, ported from the app's Kotlin (ForYouSections, ForYouRhythm, ForYouFeedbackRanker, ForYouPlayback)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lj-smart = { path = "../lj-smart" }
+lj-history = { path = "../lj-history" }
+# Kotlin's string order and case rules.
+lj-library = { path = "../lj-library" }
