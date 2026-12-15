@@ -16,6 +16,7 @@ lj-app-analysis.workspace = true
 lj-player.workspace = true
 lj-smart-service.workspace = true
 lj-smart = { path = "../lj-smart" }
+lj-foryou = { path = "../lj-foryou" }
 lj-library = { path = "../lj-library" }
 lj-tags = { path = "../lj-tags" }
 lj-history = { path = "../lj-history" }

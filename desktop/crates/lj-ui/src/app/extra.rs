@@ -1387,6 +1387,7 @@ impl App {
             X::ClearHistory => {
                 self.x.dialog = None;
                 self.send(Command::ClearHistory);
+                self.fy.forget();
                 self.x.plays = Arc::new(Plays::default());
                 self.x.stats = None;
                 // The player empties the log on its own thread; read again after it did.

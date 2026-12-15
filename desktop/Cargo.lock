@@ -1700,6 +1700,7 @@ dependencies = [
  "lj-audio",
  "lj-core",
  "lj-dsp",
+ "lj-foryou",
  "lj-history",
  "lj-library",
  "lj-platform",

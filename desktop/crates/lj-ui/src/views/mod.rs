@@ -8,6 +8,7 @@ mod bar;
 mod big;
 mod dialogs;
 mod folders;
+mod foryou;
 #[cfg(test)]
 mod memory_probe;
 mod pages;

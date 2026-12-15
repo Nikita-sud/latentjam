@@ -63,6 +63,7 @@ impl App {
         let name = began.map(|_| crate::frames::name(&message));
         let task = self.update_inner(message);
         self.sync_smart();
+        let task = Task::batch([task, self.sync_foryou()]);
         crate::frames::step_done(began, || format!("update {}", name.unwrap_or_default()));
         self.catch_up();
         let (from, until) = self.quiet();
@@ -475,6 +476,7 @@ impl App {
                 self.rebuild();
                 self.scroll_top()
             }
+            Message::ForYou(m) => self.update_foryou(m),
             Message::X(x) => self.update_x(x),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
@@ -656,6 +658,10 @@ impl App {
                 Some(g) => one(lib.indices(&g.tracks)),
                 None => Sections::default(),
             },
+            Page::Mix(key) => match &self.fy.mix {
+                Some((k, _, songs)) if k == key => one(songs.to_vec()),
+                _ => Sections::default(),
+            },
             Page::Artists => {
                 library::name_sections(lib.catalog.artists.iter().map(|a| a.name.clone()))
             }
@@ -817,6 +823,13 @@ impl App {
                 .map(|p| p.name.clone())
                 .unwrap_or_default(),
             Page::Playlist(super::extra::PlRef::Auto(k)) => super::extra::auto_name(*k).to_string(),
+            Page::ForYou => s::TAB_FOR_YOU.to_string(),
+            Page::Mix(_) => self
+                .fy
+                .mix
+                .as_ref()
+                .map(|m| m.1.clone())
+                .unwrap_or_else(|| s::TAB_FOR_YOU.to_string()),
             Page::Folders | Page::Folder(_) => self
                 .x
                 .folder
@@ -980,7 +993,7 @@ impl App {
         self.size
     }
 
-    fn open_at(&mut self, entries: Vec<Entry<Act>>, width: f32, at: Point) {
+    pub(super) fn open_at(&mut self, entries: Vec<Entry<Act>>, width: f32, at: Point) {
         if entries.is_empty() {
             return;
         }
@@ -1154,6 +1167,7 @@ impl App {
                 self.list.sel.select_all(n);
             }
             Act::X(x) => return self.update_x(x),
+            Act::ForYou(m) => return self.update_foryou(m),
         }
         Task::none()
     }
@@ -1189,7 +1203,14 @@ impl App {
             Action::Tab(i) => return self.go(Page::SIDEBAR[i].clone()),
             Action::Settings => return self.go(Page::Settings),
             Action::AddFolder => return self.update(Message::AddFolder),
+            // On For You: the page built again (the phone's pull to refresh).
+            Action::Refresh if self.page == Page::ForYou && !self.big => {
+                return self.update(Message::ForYou(super::foryou::Fy::Refresh))
+            }
             Action::Refresh => return self.update(Message::Refresh),
+            Action::Move(step, _) if self.page == Page::ForYou && !self.big => {
+                return self.foryou_move(step);
+            }
             Action::Move(step, extend) => {
                 if !self.page.is_track_list() || self.big {
                     return Task::none();
@@ -1211,6 +1232,8 @@ impl App {
                     if let Some(i) = self.queue_sel {
                         self.send(Command::PlayAt(i));
                     }
+                } else if self.page == Page::ForYou && !self.big {
+                    return self.foryou_enter();
                 } else if self.page.is_track_list() {
                     if let Some(n) = self.list.sel.cursor() {
                         let selected = self.selected_songs();
