@@ -890,8 +890,8 @@ impl<'s> SmartChain<'s> {
 
                 // `SCORER_SQUASH * tanh(logits[i] / SCORER_TEMP)` with no runtime: every logit is 0.
                 let logit = 0f32;
-                let scorer_term =
-                    cfg::SCORER_SQUASH * f64::from(logit / cfg::SCORER_TEMP).tanh() as f32;
+                let scorer_term = cfg::SCORER_SQUASH
+                    * crate::kt::fdlibm::tanh(f64::from(logit / cfg::SCORER_TEMP)) as f32;
                 let mut score = scorer_term;
                 let anchor_cos = anchor_cosines[i];
                 score += cfg::COSINE_BLEND_WEIGHT * anchor_cos;

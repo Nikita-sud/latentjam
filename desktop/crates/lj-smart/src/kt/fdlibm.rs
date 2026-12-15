@@ -10,6 +10,8 @@
 //!   `s_tanh.c` over `s_expm1.c`; HotSpot 21 has no `tanh` intrinsic). Rust's `f64::tanh` calls
 //!   the platform's libm, whose last bit may differ. Android's bionic `tanh` is FreeBSD msun's,
 //!   also fdlibm's.
+//! - [`log`]: `StrictMath.log`, fdlibm's `__ieee754_log` (`e_log.c`), which `Math.log` gave for
+//!   every positive float on the JDK 21 the goldens ran on.
 //!
 //! On `pow`:
 //! Kotlin's `Double.pow` is `Math.pow`. On HotSpot for aarch64 that is the fdlibm algorithm (no
@@ -507,5 +509,89 @@ mod tanh_tests {
         assert_eq!(expm1(-100.0), -1.0);
         assert_eq!(expm1(1000.0), f64::INFINITY);
         assert!((expm1(30.0) - 10686474581523.463).abs() < 1e-2);
+    }
+}
+
+/// fdlibm `__ieee754_log` (`e_log.c`): `StrictMath.log` (also `java.lang.FdLibm.Log`). Rust's
+/// `f64::ln` calls the platform's libm (macOS libm, glibc, the Windows CRT), whose last bit may
+/// differ between them; this gives one answer everywhere. Android's bionic `log` is FreeBSD
+/// msun's `e_log.c`, the same algorithm.
+pub fn log(x: f64) -> f64 {
+    const LN2_HI: f64 = 6.931_471_803_691_238_164_90e-1;
+    const LN2_LO: f64 = 1.908_214_929_270_587_700_02e-10;
+    const TWO54: f64 = 1.801_439_850_948_198_400_00e16;
+    const LG1: f64 = 6.666_666_666_666_735_130e-1;
+    const LG2: f64 = 3.999_999_999_940_941_908e-1;
+    const LG3: f64 = 2.857_142_874_366_239_149e-1;
+    const LG4: f64 = 2.222_219_843_214_978_396e-1;
+    const LG5: f64 = 1.818_357_216_161_805_012e-1;
+    const LG6: f64 = 1.531_383_769_920_937_332e-1;
+    const LG7: f64 = 1.479_819_860_511_658_591e-1;
+    const ZERO: f64 = 0.0;
+
+    let mut x = x;
+    let mut hx = hi(x);
+    let lx = lo(x);
+    let mut k: i32 = 0;
+    if hx < 0x0010_0000 {
+        // x < 2^-1022: zero, negative or subnormal.
+        if ((hx & 0x7fff_ffff) as u32 | lx) == 0 {
+            return -TWO54 / ZERO;
+        }
+        if hx < 0 {
+            // fdlibm's `(x - x) / zero`: log of a negative number is NaN.
+            return f64::NAN;
+        }
+        k -= 54;
+        x *= TWO54;
+        hx = hi(x);
+    }
+    if hx >= 0x7ff0_0000 {
+        return x + x;
+    }
+    k += (hx >> 20) - 1023;
+    hx &= 0x000f_ffff;
+    let i = (hx + 0x95f64) & 0x10_0000;
+    // Normalize x or x/2.
+    x = with_hi(x, hx | (i ^ 0x3ff0_0000));
+    k += i >> 20;
+    let f = x - 1.0;
+    if (0x000f_ffff & (2 + hx)) < 3 {
+        // |f| < 2^-20.
+        if f == ZERO {
+            if k == 0 {
+                return ZERO;
+            }
+            let dk = f64::from(k);
+            return dk * LN2_HI + dk * LN2_LO;
+        }
+        let r = f * f * (0.5 - 0.333_333_333_333_333_33 * f);
+        if k == 0 {
+            return f - r;
+        }
+        let dk = f64::from(k);
+        return dk * LN2_HI - ((r - dk * LN2_LO) - f);
+    }
+    let s = f / (2.0 + f);
+    let dk = f64::from(k);
+    let z = s * s;
+    let mut i = hx - 0x6147a;
+    let w = z * z;
+    let j = 0x6b851 - hx;
+    let t1 = w * (LG2 + w * (LG4 + w * LG6));
+    let t2 = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)));
+    i |= j;
+    let r = t2 + t1;
+    if i > 0 {
+        let hfsq = 0.5 * f * f;
+        if k == 0 {
+            f - (hfsq - s * (hfsq + r))
+        } else {
+            dk * LN2_HI - ((hfsq - (s * (hfsq + r) + dk * LN2_LO)) - f)
+        }
+    } else if k == 0 {
+        f - s * (f - r)
+    } else {
+        dk * LN2_HI - ((s * (f - r) - dk * LN2_LO) - f)
     }
 }

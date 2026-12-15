@@ -75,7 +75,14 @@ fn gelu_matches_the_kotlin_bits() {
     for line in fixture("oracle_gelu.tsv.gz") {
         let (x, want) = line.split_once('\t').expect("pair");
         let x = f32::from_bits(u32::from_str_radix(x, 16).expect("hex"));
-        assert_eq!(format!("{:08x}", gelu(x).to_bits()), want, "gelu({x:e})");
+        let want = f32::from_bits(u32::from_str_radix(want, 16).expect("hex"));
+        let got = gelu(x);
+        assert!(
+            lj_smart::kt::same_bits_f32(got, want),
+            "gelu({x:e}): {:08x} vs {:08x}",
+            got.to_bits(),
+            want.to_bits()
+        );
     }
 }
 

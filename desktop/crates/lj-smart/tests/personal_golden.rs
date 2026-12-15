@@ -83,7 +83,7 @@ fn assert_bits(got: &[f32], golden: &[f32]) {
     assert_eq!(got.len(), golden.len(), "size");
     let mut wrong = Vec::new();
     for (i, (g, e)) in got.iter().zip(golden).enumerate() {
-        if g.to_bits() != e.to_bits() {
+        if !lj_smart::kt::same_bits_f32(*g, *e) {
             wrong.push(format!("value {i}: {g} vs {e}"));
         }
     }

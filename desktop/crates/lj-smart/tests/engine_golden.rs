@@ -256,11 +256,9 @@ fn compare_traces(t: &mut Tally, seq: i64, got: &[TracedPick], replay: &Scenario
                 let mut want_values = vec![wc.score as f32, wc.correction as f32];
                 want_values.extend(wc.features.iter().map(|&x| x as f32));
                 if gc.0 != wc.id
-                    || gc
-                        .1
-                        .iter()
-                        .zip(&want_values)
-                        .any(|(a, b)| a.to_bits() != b.to_bits() && !(*a == 0.0 && *b == 0.0))
+                    || gc.1.iter().zip(&want_values).any(|(a, b)| {
+                        !lj_smart::kt::same_bits_f32(*a, *b) && !(*a == 0.0 && *b == 0.0)
+                    })
                 {
                     same = false;
                     t.note(format!(
