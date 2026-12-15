@@ -1,0 +1,248 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! `ScaledRows` (SmartSnapshot.kt:581-683): unit-normalised rows kept as the vectors they were built
+//! from, each with the scale that normalises it. Element `d` of row `r` is `vectors[r][d] * scales[r]`,
+//! one float multiplication repeated on every read, so every value, copy and sum is the float a
+//! matrix of its own would store.
+//!
+//! The Kotlin reads the index's own arrays in place. Here the snapshot keeps its own copy of the
+//! vectors, as IEEE halves when every value of the space is exactly a half (the phone's audio rows
+//! and Engine B rows are: `HalfRowStore`), else as floats: either way each read gives back exactly
+//! the float that was handed in.
+
+#![allow(clippy::needless_range_loop)]
+
+use lj_analysis::half;
+
+/// The stored vectors of one space, flat (`dim` values per row; an absent row holds zeros).
+#[derive(Debug, Clone)]
+enum Values {
+    Floats(Vec<f32>),
+    /// Halves; every value handed in round-tripped through a half bit for bit.
+    Halves(Vec<u16>),
+}
+
+/// `ScaledRows`: rows `vectors[r] * scales[r]`; an absent row reads as zeros.
+#[derive(Debug, Clone)]
+pub struct ScaledRows {
+    dim: usize,
+    present: Vec<bool>,
+    values: Values,
+    scales: Vec<f32>,
+}
+
+impl ScaledRows {
+    /// `ScaledRows(vectors, scales, dim)`. Rows that are not `dim` wide are kept as absent (the
+    /// Kotlin never builds such rows); `scales` shorter than `vectors` scale the rest by 0.
+    pub fn new(vectors: &[Option<&[f32]>], scales: &[f32], dim: usize) -> ScaledRows {
+        let n = vectors.len();
+        let present: Vec<bool> = vectors
+            .iter()
+            .map(|v| v.is_some_and(|v| v.len() == dim))
+            .collect();
+        let exact_halves = vectors
+            .iter()
+            .zip(&present)
+            .filter(|(_, &p)| p)
+            .flat_map(|(v, _)| v.unwrap_or(&[]).iter())
+            .all(|&x| half::to_float(half::to_half(x)).to_bits() == x.to_bits());
+        let values = if exact_halves {
+            let mut out = vec![0u16; n * dim];
+            for (r, v) in vectors.iter().enumerate() {
+                if let (true, Some(v)) = (present[r], v) {
+                    for (o, &x) in out[r * dim..(r + 1) * dim].iter_mut().zip(v.iter()) {
+                        *o = half::to_half(x);
+                    }
+                }
+            }
+            Values::Halves(out)
+        } else {
+            let mut out = vec![0f32; n * dim];
+            for (r, v) in vectors.iter().enumerate() {
+                if let (true, Some(v)) = (present[r], v) {
+                    out[r * dim..(r + 1) * dim].copy_from_slice(v);
+                }
+            }
+            Values::Floats(out)
+        };
+        let scales = (0..n)
+            .map(|r| scales.get(r).copied().unwrap_or(0.0))
+            .collect();
+        ScaledRows {
+            dim,
+            present,
+            values,
+            scales,
+        }
+    }
+
+    /// Row width.
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Rows.
+    pub fn size(&self) -> usize {
+        self.present.len()
+    }
+
+    /// Whether row `row` has a vector.
+    pub fn present(&self, row: usize) -> bool {
+        self.present.get(row).copied().unwrap_or(false)
+    }
+
+    /// The scale of row `row`.
+    pub fn scale(&self, row: usize) -> f32 {
+        self.scales.get(row).copied().unwrap_or(0.0)
+    }
+
+    /// Bytes the stored vectors take (two per value when kept as halves).
+    pub fn value_bytes(&self) -> usize {
+        match &self.values {
+            Values::Floats(v) => v.len() * 4,
+            Values::Halves(v) => v.len() * 2,
+        }
+    }
+
+    /// The stored (unscaled) floats of row `row` into `out` (`dim` long); zeros for an absent row.
+    fn stored_into(&self, row: usize, out: &mut [f32]) {
+        let range = row * self.dim..(row + 1) * self.dim;
+        match &self.values {
+            Values::Floats(v) => out.copy_from_slice(&v[range]),
+            Values::Halves(v) => {
+                for (o, &h) in out.iter_mut().zip(&v[range]) {
+                    *o = half::to_float(h);
+                }
+            }
+        }
+    }
+
+    /// `get(row, d)`: `vectors[row][d] * scales[row]`, 0 for an absent row (or one out of range).
+    pub fn get(&self, row: usize, d: usize) -> f32 {
+        if !self.present(row) || d >= self.dim {
+            return 0.0;
+        }
+        let i = row * self.dim + d;
+        let v = match &self.values {
+            Values::Floats(v) => v[i],
+            Values::Halves(v) => half::to_float(v[i]),
+        };
+        v * self.scales[row]
+    }
+
+    /// `copyInto(row, out, offset)`: row `row` into `out[offset..offset + dim]`; zeros for an absent
+    /// row. Does nothing when `out` is too short.
+    pub fn copy_into(&self, row: usize, out: &mut [f32], offset: usize) {
+        let Some(slot) = out.get_mut(offset..offset + self.dim) else {
+            return;
+        };
+        if !self.present(row) {
+            slot.fill(0.0);
+            return;
+        }
+        self.stored_into(row, slot);
+        let scale = self.scales[row];
+        for x in slot.iter_mut() {
+            *x *= scale;
+        }
+    }
+
+    /// `row(row)`: a fresh copy of row `row`.
+    pub fn row(&self, row: usize) -> Vec<f32> {
+        let mut out = vec![0f32; self.dim];
+        self.copy_into(row, &mut out, 0);
+        out
+    }
+
+    /// The stored floats of `row` (zeros when absent), for reads that apply the scale themselves.
+    fn values_of(&self, row: usize, scratch: &mut [f32]) {
+        if self.present(row) {
+            self.stored_into(row, scratch);
+        } else {
+            scratch.fill(0.0);
+        }
+    }
+
+    /// `dot(row, query, offset)`: `Σ (v[d] · scale) · query[offset + d]`, `d` ascending. 0 when the
+    /// query is too short.
+    pub fn dot(&self, row: usize, query: &[f32], offset: usize) -> f32 {
+        let Some(q) = query.get(offset..offset + self.dim) else {
+            return 0.0;
+        };
+        let mut v = vec![0f32; self.dim];
+        self.values_of(row, &mut v);
+        let scale = self.scale(row);
+        let mut dot = 0f32;
+        for d in 0..self.dim {
+            dot += v[d] * scale * q[d];
+        }
+        dot
+    }
+
+    /// `dots(query, offset, rows, count, out)`: [`ScaledRows::dot`] for the first `count` of `rows`,
+    /// into `out[rows[i]]`, four rows side by side (the same floats). Does nothing when a row, the
+    /// query or `out` is out of range.
+    pub fn dots(
+        &self,
+        query: &[f32],
+        offset: usize,
+        rows: &[usize],
+        count: usize,
+        out: &mut [f32],
+    ) {
+        let dim = self.dim;
+        if count > rows.len()
+            || query.len() < offset + dim
+            || rows[..count]
+                .iter()
+                .any(|&r| r >= out.len() || r >= self.size())
+        {
+            return;
+        }
+        let q = &query[offset..offset + dim];
+        let mut v0 = vec![0f32; dim];
+        let mut v1 = vec![0f32; dim];
+        let mut v2 = vec![0f32; dim];
+        let mut v3 = vec![0f32; dim];
+        let mut index = 0;
+        while index + 4 <= count {
+            let (row0, row1, row2, row3) = (
+                rows[index],
+                rows[index + 1],
+                rows[index + 2],
+                rows[index + 3],
+            );
+            self.values_of(row0, &mut v0);
+            self.values_of(row1, &mut v1);
+            self.values_of(row2, &mut v2);
+            self.values_of(row3, &mut v3);
+            let (s0, s1, s2, s3) = (
+                self.scales[row0],
+                self.scales[row1],
+                self.scales[row2],
+                self.scales[row3],
+            );
+            let mut dot0 = 0f32;
+            let mut dot1 = 0f32;
+            let mut dot2 = 0f32;
+            let mut dot3 = 0f32;
+            for d in 0..dim {
+                let qd = q[d];
+                dot0 += v0[d] * s0 * qd;
+                dot1 += v1[d] * s1 * qd;
+                dot2 += v2[d] * s2 * qd;
+                dot3 += v3[d] * s3 * qd;
+            }
+            out[row0] = dot0;
+            out[row1] = dot1;
+            out[row2] = dot2;
+            out[row3] = dot3;
+            index += 4;
+        }
+        while index < count {
+            out[rows[index]] = self.dot(rows[index], query, offset);
+            index += 1;
+        }
+    }
+}
