@@ -35,6 +35,22 @@ class MapEmbeddingBackendTest {
         assertEquals(3000, AverageLinkageClustering.MAX_TRACKS)
     }
 
+    @Test fun theExperimentalBackendOnlyTakesTheSizesItsNativeCoreAccepts() {
+        // ljmap.cc refuses n above 3,000: larger libraries keep the ordinary choice instead of getting no map.
+        assertEquals(3000, BarnesHutMapEmbedding.MAX_TRACKS)
+        assertIs<ExactMapEmbedding>(LibraryLayout.backendFor(60, experimental = true))
+        assertIs<BarnesHutMapEmbedding>(LibraryLayout.backendFor(61, experimental = true))
+        assertIs<BarnesHutMapEmbedding>(LibraryLayout.backendFor(3000, experimental = true))
+        assertIs<ApproximateMapEmbedding>(LibraryLayout.backendFor(3001, experimental = true))
+        assertIs<ApproximateMapEmbedding>(LibraryLayout.backendFor(LibraryLayout.MAX_TRACKS, experimental = true))
+        // The memory estimate follows the backend that runs.
+        assertEquals(
+            MapMemoryBudget.projectionBytes(3001, 1344, false),
+            MapMemoryBudget.projectionBytes(3001, 1344, true),
+        )
+        assertTrue(MapMemoryBudget.projectionBytes(3000, 1344, true) != MapMemoryBudget.projectionBytes(3000, 1344, false))
+    }
+
     @Test fun largeLibraryLimitsArePinnedToTheMeasuredSize() {
         // Raised from 3,000 only after a 10,000-track run on a 256 MB-heap device. Raising it again needs a new measurement.
         assertEquals(10_000, LibraryLayout.MAX_TRACKS)

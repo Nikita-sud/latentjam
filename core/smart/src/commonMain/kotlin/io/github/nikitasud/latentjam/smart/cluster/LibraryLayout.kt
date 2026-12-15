@@ -284,8 +284,8 @@ public object LibraryLayout {
         return normalize(ids, embedded, n)
     }
 
-    internal fun backendFor(n: Int): MapEmbeddingBackend = when {
-        experimentalBackend && n >= 61 -> BarnesHutMapEmbedding
+    internal fun backendFor(n: Int, experimental: Boolean = experimentalBackend): MapEmbeddingBackend = when {
+        experimental && n in 61..BarnesHutMapEmbedding.MAX_TRACKS -> BarnesHutMapEmbedding
         n > EXACT_MAX_TRACKS -> ApproximateMapEmbedding
         else -> ExactMapEmbedding
     }

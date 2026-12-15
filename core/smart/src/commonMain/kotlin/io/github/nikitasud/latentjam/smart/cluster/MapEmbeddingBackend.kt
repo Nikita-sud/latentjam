@@ -44,6 +44,8 @@ internal object ApproximateMapEmbedding : MapEmbeddingBackend {
 
 internal object BarnesHutMapEmbedding : MapEmbeddingBackend {
     const val VERSION = "qdtsne-93f184ca-f32-vp60-p20-t0.5-i1000-e800-threads1-pca50-v1"
+    /** The native core (`ljmap.cc`) refuses larger inputs. */
+    const val MAX_TRACKS = 3000
     override fun embed(rows: FloatArray, n: Int, dim: Int, initial: FloatArray?, isActive: () -> Boolean): MapEmbeddingResult {
         if (n < 61) return ExactMapEmbedding.embed(rows, n, dim, initial, isActive)
         if (!isActive()) return MapEmbeddingResult.Cancelled
@@ -80,7 +82,7 @@ public object MapMemoryBudget {
         val pca = 8L * n * 50 + 20L * dim * 50
         val embedding = when {
             // Neighbor lists, symmetric edges, VP-tree, optimizer and JNI/Swift copies.
-            experimental && n >= 61 -> 4L * n * 50 * 3 + 128L * n * 60
+            experimental && n in 61..BarnesHutMapEmbedding.MAX_TRACKS -> 4L * n * 50 * 3 + 128L * n * 60
             n > LibraryLayout.EXACT_MAX_TRACKS -> BarnesHutTsne.workingBytes(n)
             else -> 4L * n * (n - 1) + 64L * n
         }
