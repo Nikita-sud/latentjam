@@ -12,7 +12,7 @@ use crate::app::{App, Message, QueueEvent, RowEvent, ROW_COVER, TILE_COVER};
 use crate::strings;
 use crate::theme::styles;
 use crate::theme::{size, BODY, SECONDARY};
-use crate::ui::components::{cover, label, letter_header, playing_bars};
+use crate::ui::components::{cover, label, letter_header, playing_bars, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::vlist::Offsets;
 use crate::ui::widgets::clip::clip;
@@ -74,6 +74,9 @@ pub struct RowSpec {
     /// A played queue row: its cover at 60 %.
     pub played: bool,
     pub kind: RowKind,
+    /// A note on the row, shown as a mark with its words in a tooltip (a queue row SMART did not
+    /// recommend: rows are one height here, so the phone's third line does not fit).
+    pub note: Option<&'static str>,
 }
 
 pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
@@ -131,6 +134,16 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
         .align_y(Alignment::Center);
     if s.playing {
         base = base.push(playing_bars(paints.ink));
+    }
+    if let Some(words) = s.note {
+        base = base.push(tip(
+            container(icon(Icon::Info, 16.0, p.dim, false))
+                .center_x(Length::Fixed(20.0))
+                .center_y(Length::Fixed(size::ROW)),
+            words,
+            p,
+            iced::widget::tooltip::Position::Top,
+        ));
     }
     if let Some(w) = s.album_w {
         base = base.push(
@@ -256,6 +269,7 @@ pub fn song_row<'a>(
             playing,
             played: false,
             kind: RowKind::Page,
+            note: None,
         },
     )
 }
