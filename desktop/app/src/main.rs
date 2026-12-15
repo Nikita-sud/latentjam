@@ -8,6 +8,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod graphics;
+mod renderer;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -35,6 +36,8 @@ fn main() -> std::process::ExitCode {
     {
         return lj_app_analysis::worker_main();
     }
+    // Which renderer and which graphics card: before the toolkit and before any thread.
+    renderer::settle();
     // Files opened from Finder or the Dock arrive through the application delegate, which must be
     // in place before the window toolkit starts the run loop. They wait here for the player.
     let player_slot: Arc<Mutex<Option<Sender<Command>>>> = Arc::new(Mutex::new(None));
