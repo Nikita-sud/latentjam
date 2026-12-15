@@ -576,6 +576,12 @@ impl SmartEngine {
                 }
             }
         }
+        // Restored row by row, the tables' buffers doubled as they grew: up to twice the rows.
+        self.index.shrink_to_fit();
+        self.text_index.shrink_to_fit();
+        if let Some(table) = self.sem_text_index.as_mut() {
+            table.shrink_to_fit();
+        }
         self.ready = true;
     }
 
