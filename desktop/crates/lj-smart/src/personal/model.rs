@@ -29,6 +29,7 @@ use crate::kt;
 /// A library track as the personal evidence keys it (`PersonalTrack`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersonalTrack {
+    /// `id`.
     pub id: TrackId,
     /// The song's version group (remix, slowed and 8D versions share it), so a re-tag or another
     /// release keeps the evidence.
@@ -37,8 +38,11 @@ pub struct PersonalTrack {
     pub artists: Vec<String>,
     /// The release's key (album and album artist), none when unknown.
     pub album: Option<String>,
+    /// `trackNumber`.
     pub track_number: Option<i32>,
+    /// `discNumber`.
     pub disc_number: Option<i32>,
+    /// `durationMs`.
     pub duration_ms: Option<i64>,
 }
 
@@ -62,64 +66,106 @@ impl PersonalTrack {
 /// bar, so the link stands on SMART's placements too (sessions counts both).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PersonalLink {
+    /// `from`: the song the link starts at.
     pub from: i32,
+    /// `to`: the song that followed.
     pub to: i32,
+    /// `sessions`: distinct sessions that showed the link.
     pub sessions: i32,
+    /// `jar`: the link's jar value.
     pub jar: f32,
+    /// `smartPlaced`: the link needs SMART's placements to reach the bar.
     pub smart_placed: bool,
 }
 
 const DAY_MS_CONST: i64 = 86_400_000;
 
 // PLAN_PERSONAL v2 §2–§4 (the companion object's constants, by their Kotlin names).
+/// `PersonalModel.PICK` (PLAN_PERSONAL v2 §2–§4).
 pub const PICK: f32 = 1.0;
+/// `PersonalModel.PICK_QUEUE` (PLAN_PERSONAL v2 §2–§4).
 pub const PICK_QUEUE: f32 = 0.7;
+/// `PersonalModel.PICK_UNKNOWN` (PLAN_PERSONAL v2 §2–§4).
 pub const PICK_UNKNOWN: f32 = 0.85;
+/// `PersonalModel.FOR_YOU` (PLAN_PERSONAL v2 §2–§4).
 pub const FOR_YOU: f32 = 0.35;
+/// `PersonalModel.ACCEPT` (PLAN_PERSONAL v2 §2–§4).
 pub const ACCEPT: f32 = 0.25;
+/// `PersonalModel.SMART_FACTOR` (PLAN_PERSONAL v2 §2–§4).
 pub const SMART_FACTOR: f32 = 0.5;
+/// `PersonalModel.ALBUM_FACTOR` (PLAN_PERSONAL v2 §2–§4).
 pub const ALBUM_FACTOR: f32 = 0.1;
+/// `PersonalModel.ATTENTION_FREE` (PLAN_PERSONAL v2 §2–§4).
 pub const ATTENTION_FREE: i32 = 5;
+/// `PersonalModel.ATTENTION_DECAY` (PLAN_PERSONAL v2 §2–§4).
 pub const ATTENTION_DECAY: f32 = 0.7;
+/// `PersonalModel.IMPORT` (PLAN_PERSONAL v2 §2–§4).
 pub const IMPORT: f32 = 0.4;
+/// `PersonalModel.REPLAY_FACTOR` (PLAN_PERSONAL v2 §2–§4).
 pub const REPLAY_FACTOR: f32 = 0.2;
+/// `PersonalModel.SKIP_EARLY` (PLAN_PERSONAL v2 §2–§4).
 pub const SKIP_EARLY: f32 = 1.0;
+/// `PersonalModel.SKIP_LATE` (PLAN_PERSONAL v2 §2–§4).
 pub const SKIP_LATE: f32 = 0.5;
+/// `PersonalModel.ACCIDENTAL_SKIP_MS` (PLAN_PERSONAL v2 §2–§4).
 pub const ACCIDENTAL_SKIP_MS: i64 = 2_000;
+/// `PersonalModel.EARLY_SKIP_MS` (PLAN_PERSONAL v2 §2–§4).
 pub const EARLY_SKIP_MS: i64 = 10_000;
+/// `PersonalModel.SHORT_TRACK_MS` (PLAN_PERSONAL v2 §2–§4).
 pub const SHORT_TRACK_MS: i64 = 60_000;
+/// `PersonalModel.LONG_TRACK_MS` (PLAN_PERSONAL v2 §2–§4).
 pub const LONG_TRACK_MS: i64 = 20 * 60_000;
 /// E5: a transition needs B to start within this of A's end.
 pub const TRANSITION_GAP_MS: i64 = 15 * 60_000;
 /// A session: events with end-to-start gaps of at most this.
 pub const SESSION_GAP_MS: i64 = 30 * 60_000;
+/// `PersonalModel.HALF_LIFE_MS` (PLAN_PERSONAL v2 §2–§4).
 pub const HALF_LIFE_MS: i64 = 120 * DAY_MS_CONST;
+/// `PersonalModel.SMART_SHARE` (PLAN_PERSONAL v2 §2–§4).
 pub const SMART_SHARE: f32 = 0.25;
+/// `PersonalModel.FULL_STRENGTH` (PLAN_PERSONAL v2 §2–§4).
 pub const FULL_STRENGTH: f32 = 6.0;
+/// `PersonalModel.FULL_REJECTION` (PLAN_PERSONAL v2 §2–§4).
 pub const FULL_REJECTION: f32 = 2.0;
+/// `PersonalModel.FULL_AFFINITY` (PLAN_PERSONAL v2 §2–§4).
 pub const FULL_AFFINITY: f32 = 3.0;
+/// `PersonalModel.MIN_SESSIONS` (PLAN_PERSONAL v2 §2–§4).
 pub const MIN_SESSIONS: i32 = 2;
+/// `PersonalModel.D1_SESSIONS` (PLAN_PERSONAL v2 §2–§4).
 pub const D1_SESSIONS: i32 = 3;
+/// `PersonalModel.LIFT_FILTER` (PLAN_PERSONAL v2 §2–§4).
 pub const LIFT_FILTER: f32 = 2.0;
+/// `PersonalModel.ALPHA` (PLAN_PERSONAL v2 §2–§4).
 pub const ALPHA: f32 = 4.0;
+/// `PersonalModel.Z` (PLAN_PERSONAL v2 §2–§4).
 pub const Z: f32 = 1.645;
+/// `PersonalModel.IMPORT_ANCHOR_CAP` (PLAN_PERSONAL v2 §2–§4).
 pub const IMPORT_ANCHOR_CAP: f32 = 12.0;
+/// `PersonalModel.E7` (PLAN_PERSONAL v2 §2–§4).
 pub const E7: f32 = 0.1;
+/// `PersonalModel.E7_CAP` (PLAN_PERSONAL v2 §2–§4).
 pub const E7_CAP: f32 = 0.5;
+/// `PersonalModel.TOP_PER_SONG` (PLAN_PERSONAL v2 §2–§4).
 pub const TOP_PER_SONG: usize = 16;
+/// `PersonalModel.TOP_PER_ARTIST` (PLAN_PERSONAL v2 §2–§4).
 pub const TOP_PER_ARTIST: usize = 8;
 // PLAN_PERSONAL v6.
 /// The jar's bounds: b is clamped to these after every step.
 pub const JAR_MIN: f32 = -1.8;
+/// `PersonalModel.JAR_MAX` (PLAN_PERSONAL v6).
 pub const JAR_MAX: f32 = 6.0;
+/// `PersonalModel.TIER2_DAYS` (PLAN_PERSONAL v6).
 pub const TIER2_DAYS: i32 = 2;
 // PLAN_PERSONAL v6.1: the weighted A-day clock.
 /// Weighted A-days per halving.
 pub const CLOCK_A_DAYS: f64 = 20.0;
 /// Calendar days per halving: an untouched habit halves in two years.
 pub const CLOCK_CALENDAR_DAYS: f64 = 730.0;
+/// `PersonalModel.FOLLOW_PICK` (PLAN_PERSONAL v6.1).
 pub const FOLLOW_PICK: f64 = 1.0;
+/// `PersonalModel.FOLLOW_CONTINUATION` (PLAN_PERSONAL v6.1).
 pub const FOLLOW_CONTINUATION: f64 = 0.25;
+/// `PersonalModel.FOLLOW_IMPORT` (PLAN_PERSONAL v6.1).
 pub const FOLLOW_IMPORT: f64 = 0.4;
 /// `PersonalModel.DAY_MS`.
 pub const DAY_MS: i64 = DAY_MS_CONST;
@@ -686,8 +732,11 @@ pub const JAR_HIGH: f64 = 6.0;
 /// session first showed it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JarStep {
+    /// `atMs`: when the session first showed it.
     pub at_ms: i64,
+    /// `value`: the grade, decayed to the reference.
     pub value: f64,
+    /// `kind`: `Jar.OWN`, `Jar.SMART` or `Jar.REJECT`.
     pub kind: i32,
 }
 
