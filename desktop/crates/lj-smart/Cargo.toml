@@ -11,6 +11,8 @@ publish.workspace = true
 
 [dependencies]
 lj-analysis = { path = "../lj-analysis" }
+# The hub pass's vector kernels (the only unsafe code SMART runs, with plain twins).
+lj-smart-kernels = { path = "../lj-smart-kernels" }
 lj-history = { path = "../lj-history" }
 lj-playback = { path = "../lj-playback" }
 # Kotlin's JDK 21 string rules (lowercase, letter classes, trim).

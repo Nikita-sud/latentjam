@@ -166,6 +166,13 @@ impl SmartService {
             revision: AtomicU64::new(1),
         });
         let s = Arc::clone(&shared);
+        // SMART's big scans (the hub pass, the per-row passes) spread over a bounded set of
+        // threads, half the cores at most, each at a lower priority so the sound and the window
+        // keep theirs. The results do not depend on the count (`lj_smart::parallel`).
+        lj_smart::parallel::configure(lj_smart::parallel::Workers {
+            on_start: Some(lj_platform::prio::lower_this_thread),
+            ..lj_smart::parallel::Workers::for_this_machine()
+        });
         let thread = std::thread::Builder::new()
             .name("smart".into())
             .spawn(move || Worker::new(config, s).run(&rx))
@@ -340,7 +347,7 @@ impl QueuePlanner for Labelled<'_> {
 struct Inputs<'a> {
     groups: &'a [Vec<String>],
     learn: bool,
-    eligible: &'a dyn Fn() -> Vec<TrackDescriptor>,
+    eligible: &'a Arc<[TrackDescriptor]>,
     personal: &'a mut Option<PersonalModelCache>,
     history: Option<&'a ListeningHistory<FileHistoryStore>>,
     favourites: &'a [String],
@@ -357,8 +364,8 @@ impl ChooserInputs for Inputs<'_> {
         self.learn
     }
 
-    fn library(&self) -> Vec<TrackDescriptor> {
-        (self.eligible)()
+    fn library(&self) -> Arc<[TrackDescriptor]> {
+        Arc::clone(self.eligible)
     }
 
     fn personal_model(&mut self, library: &[TrackDescriptor]) -> Option<Arc<PersonalModel>> {
@@ -453,12 +460,15 @@ struct Worker {
     personal: Option<PersonalModelCache>,
     tracks: Arc<[lj_core::Track]>,
     /// The library as SMART reads it, in the library's order.
-    all: Vec<TrackDescriptor>,
+    all: Arc<[TrackDescriptor]>,
     by_id: HashMap<String, usize>,
     hidden: HashSet<String>,
     complete: bool,
     library_known: bool,
     eligible: Vec<bool>,
+    /// The eligible tracks themselves, in the library's order, shared with every press (the
+    /// chooser's `library()`), made when the eligibility changes rather than on each press.
+    eligible_tracks: Arc<[TrackDescriptor]>,
     exclusions: SmartExclusionState,
     groups: Vec<Vec<String>>,
     groups_known: bool,
@@ -498,12 +508,13 @@ impl Worker {
             continuations: Continuations::default(),
             personal: None,
             tracks: Arc::from(Vec::new()),
-            all: Vec::new(),
+            all: Arc::from(Vec::new()),
             by_id: HashMap::new(),
             hidden: HashSet::new(),
             complete: false,
             library_known: false,
             eligible: Vec::new(),
+            eligible_tracks: Arc::from(Vec::new()),
             exclusions,
             groups: Vec::new(),
             groups_known: false,
@@ -632,7 +643,7 @@ impl Worker {
         hidden: HashSet<String>,
         complete: bool,
     ) {
-        self.all = all;
+        self.all = all.into();
         self.by_id = self
             .all
             .iter()
@@ -674,6 +685,17 @@ impl Worker {
                 }
             })
             .collect();
+        // Usually every track is eligible: the library itself is shared, not copied.
+        self.eligible_tracks = if self.eligible.iter().all(|e| *e) {
+            Arc::clone(&self.all)
+        } else {
+            self.all
+                .iter()
+                .zip(&self.eligible)
+                .filter(|(_, e)| **e)
+                .map(|(t, _)| t.clone())
+                .collect()
+        };
         self.update_status();
     }
 
@@ -688,24 +710,18 @@ impl Worker {
         self.tell(Command::SetSmartLibrary(Arc::new(ids)));
     }
 
-    fn eligible_tracks(&self) -> impl Iterator<Item = &TrackDescriptor> {
-        self.all
-            .iter()
-            .zip(&self.eligible)
-            .filter(|(_, e)| **e)
-            .map(|(t, _)| t)
-    }
-
     /// Builds the engine over the stored analysis, once.
     fn ensure_engine(&mut self) {
         if self.engine.is_some() {
             return;
         }
+        let _sk = lj_smart::stage::t("knowledge load");
         let knowledge = self
             .models_dir
             .as_deref()
             .and_then(load_knowledge)
             .map(Arc::new);
+        drop(_sk);
         let stores = lj_analysis::library::Stores::in_dir(&self.data_dir);
         let engine_stores = EngineStores {
             audio: stores.audio,
@@ -793,10 +809,12 @@ impl Worker {
         if !self.library_known || !self.settings.enabled {
             return;
         }
+        let _st = lj_smart::stage::t("catch_up total");
         self.ensure_engine();
         self.reload_if_changed();
         self.sync();
         if let Some(e) = self.engine.as_mut() {
+            let _s = lj_smart::stage::t("warm_smart");
             e.warm_smart();
         }
     }
@@ -807,8 +825,10 @@ impl Worker {
         }
         // New stored rows are read after the answer (`catch_up`), never before it: a press does
         // not wait for a reload.
+        let _st = lj_smart::stage::t("press");
         self.ensure_engine();
         self.sync();
+        let _sc = lj_smart::stage::t("candidates");
         let seed = match self.by_id.get(&r.seed.id.0) {
             Some(&i) => self.all[i].clone(),
             None => descriptor_of_row(&r.seed),
@@ -820,7 +840,8 @@ impl Worker {
         // `smartTopUpCandidates(smartCandidatePool(...))`.
         let candidates: Vec<TrackDescriptor> = match &r.pool {
             None => self
-                .eligible_tracks()
+                .eligible_tracks
+                .iter()
                 .filter(|t| wanted(&t.id))
                 .cloned()
                 .collect(),
@@ -835,6 +856,7 @@ impl Worker {
                     .collect()
             }
         };
+        drop(_sc);
         if candidates.is_empty() {
             return SmartAnswer::nothing(r.token);
         }
@@ -842,19 +864,10 @@ impl Worker {
         let Some(engine) = self.engine.as_mut() else {
             return SmartAnswer::nothing(r.token);
         };
-        let all = &self.all;
-        let flags = &self.eligible;
-        let eligible = move || -> Vec<TrackDescriptor> {
-            all.iter()
-                .zip(flags)
-                .filter(|(_, e)| **e)
-                .map(|(t, _)| t.clone())
-                .collect()
-        };
         let mut inputs = Inputs {
             groups: &self.groups,
             learn: self.settings.learn_from_habits,
-            eligible: &eligible,
+            eligible: &self.eligible_tracks,
             personal: &mut self.personal,
             history: self.history.as_deref(),
             favourites: &self.favourites,

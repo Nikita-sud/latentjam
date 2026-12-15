@@ -8,7 +8,7 @@
 
 #![allow(clippy::needless_range_loop, clippy::neg_cmp_op_on_partial_ord)]
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lj_analysis::half;
 use lj_playback::random::KotlinRandom;
@@ -431,10 +431,10 @@ fn half_rows_match_the_dense_build() {
 fn descriptor_keys_skip_repeats_and_change_nothing() {
     let mut f = fixture();
     let ids = ids();
-    let calls = Cell::new(0usize);
+    let calls = AtomicUsize::new(0);
     let key_of = |t: &SmartTrack<'_>| t.descriptor.map(bits);
     let descriptor_of = |t: &SmartTrack<'_>| {
-        calls.set(calls.get() + 1);
+        calls.fetch_add(1, Ordering::Relaxed);
         t.descriptor.map(<[f32]>::to_vec)
     };
     let keyed = SmartSnapshot::build_with(
@@ -451,9 +451,9 @@ fn descriptor_keys_skip_repeats_and_change_nothing() {
     let nulls = f.descriptor.iter().filter(|d| d.is_none()).count();
     // One call per distinct key, plus the width probe's first call and the null-descriptor rows.
     assert!(
-        calls.get() <= distinct.len() + 1 + nulls,
+        calls.load(Ordering::Relaxed) <= distinct.len() + 1 + nulls,
         "calls {}",
-        calls.get()
+        calls.load(Ordering::Relaxed)
     );
     matches_the_dense_build(&keyed, &mut f);
 }

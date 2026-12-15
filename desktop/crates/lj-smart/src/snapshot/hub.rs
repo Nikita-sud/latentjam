@@ -13,6 +13,7 @@ use lj_playback::random::KotlinRandom;
 
 use super::centred::CentredRows;
 use super::kernel::{batch_dots, BatchDotProducts, Portable};
+use lj_smart_kernels as kernels;
 
 /// `SmartSnapshot.HUB_TOPK`: CSLS neighbourhood size.
 pub const HUB_TOPK: usize = 10;
@@ -178,8 +179,130 @@ impl<'k> HubPass<'k> {
 }
 
 /// `computeHubPenalty(centered: CentredRows, anchorLimit, scratch, kernel)`: the anchors centred once,
-/// then [`HUB_ROW_BLOCK`] rows at a time scored against them.
+/// then every row scored against them, rows in blocks spread over [`crate::parallel`]'s workers.
+///
+/// The floats are [`HubPass`]'s (kept as the reference; `tests/snapshot_hub_parallel.rs` compares the two
+/// bit for bit, the golden replay end to end):
+/// - each row's dot product with each anchor is the one `batch_dots` sums ([`kernels::anchor_dots_4`]:
+///   eight anchors side by side, each sum on its own, `d` ascending from `+0.0`);
+/// - each row meets the anchors in candidate order, skipping itself, through the same top-k update
+///   (the first smallest kept value is replaced by a larger dot), and averages its top values in
+///   slot order: a row's penalty depends on that row alone, so the block a row falls in, and the
+///   thread that takes the block, change nothing;
+/// - the zero-meaning runs over the rows in order, as [`HubPass::finish`].
+///
+/// `kernel` is not called: a platform kernel must give `batch_dots`' floats, which this pass gives.
 pub fn compute_hub_penalty(
+    centered: &CentredRows,
+    anchor_limit: usize,
+    kernel: &dyn BatchDotProducts,
+) -> Vec<f32> {
+    let n = centered.size();
+    let dim = centered.dim();
+    let pass = HubPass::new(n, dim, anchor_limit, kernel);
+    let k = pass.k();
+    if k == 0 {
+        return vec![0f32; n];
+    }
+    let candidates = pass.candidates();
+    let anchor_rows: Vec<usize> = (0..candidates).map(|c| pass.anchor_row(c)).collect();
+    drop(pass);
+    let mut anchors = vec![0f32; candidates * dim];
+    for (c, &row) in anchor_rows.iter().enumerate() {
+        centered.copy_row(row, &mut anchors, c * dim);
+    }
+    let groups = kernels::transpose_anchors(&anchors, dim);
+    drop(anchors);
+    let blocks = crate::parallel::map_ranges(n, HUB_BLOCK, |range| {
+        hub_block(centered, range, &groups, &anchor_rows, k)
+    });
+    let mut penalty: Vec<f32> = Vec::with_capacity(n);
+    for b in blocks {
+        penalty.extend(b);
+    }
+    // `finish()`.
+    let mut mean = 0f32;
+    for &v in &penalty {
+        mean += v;
+    }
+    mean /= n as f32;
+    for v in penalty.iter_mut() {
+        *v -= mean;
+    }
+    penalty
+}
+
+/// Rows scored per task of [`compute_hub_penalty`].
+const HUB_BLOCK: usize = 64;
+
+/// The mean of the `k` best dots of each row of `range` against the anchors (`HubPass.score`).
+fn hub_block(
+    centered: &CentredRows,
+    range: std::ops::Range<usize>,
+    groups: &[f32],
+    anchor_rows: &[usize],
+    k: usize,
+) -> Vec<f32> {
+    let dim = centered.dim();
+    let (start, count) = (range.start, range.len());
+    let mut rows = vec![0f32; count * dim];
+    for r in 0..count {
+        centered.copy_row(start + r, &mut rows, r * dim);
+    }
+    let mut top = vec![f32::NEG_INFINITY; count * k];
+    let lanes_per_group = kernels::LANES;
+    let group_len = dim * lanes_per_group;
+    // `HubPass.score`'s update for row `r` meeting anchors `first..` with `dots`.
+    let mut meet = |r: usize, first: usize, dots: &[f32]| {
+        let top = &mut top[r * k..(r + 1) * k];
+        for (l, &dot) in dots.iter().enumerate() {
+            if anchor_rows[first + l] == start + r {
+                continue;
+            }
+            let mut min_idx = 0;
+            for t in 1..k {
+                if top[t] < top[min_idx] {
+                    min_idx = t;
+                }
+            }
+            if dot > top[min_idx] {
+                top[min_idx] = dot;
+            }
+        }
+    };
+    for (g, group) in groups.chunks_exact(group_len).enumerate() {
+        let first = g * lanes_per_group;
+        let live = lanes_per_group.min(anchor_rows.len() - first);
+        let mut r = 0;
+        while r + 4 <= count {
+            let quad: [&[f32]; 4] =
+                std::array::from_fn(|q| &rows[(r + q) * dim..(r + q + 1) * dim]);
+            let dots = kernels::anchor_dots_4(quad, group, dim);
+            for (q, d) in dots.iter().enumerate() {
+                meet(r + q, first, &d[..live]);
+            }
+            r += 4;
+        }
+        while r < count {
+            let dots = kernels::anchor_dots_1(&rows[r * dim..(r + 1) * dim], group, dim);
+            meet(r, first, &dots[..live]);
+            r += 1;
+        }
+    }
+    (0..count)
+        .map(|r| {
+            let mut sum = 0f32;
+            for t in 0..k {
+                sum += top[r * k + t];
+            }
+            sum / k as f32
+        })
+        .collect()
+}
+
+/// The reference form of [`compute_hub_penalty`]: [`HubPass`] fed [`HUB_ROW_BLOCK`] rows at a time,
+/// one anchor at a time through `kernel` (as the Kotlin runs it).
+pub fn compute_hub_penalty_reference(
     centered: &CentredRows,
     anchor_limit: usize,
     kernel: &dyn BatchDotProducts,

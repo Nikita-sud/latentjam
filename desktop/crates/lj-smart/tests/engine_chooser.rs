@@ -83,8 +83,8 @@ impl ChooserInputs for Defaults {
     fn learn_from_habits(&self) -> bool {
         false
     }
-    fn library(&self) -> Vec<TrackDescriptor> {
-        Vec::new()
+    fn library(&self) -> Arc<[TrackDescriptor]> {
+        Arc::from(Vec::new())
     }
     fn personal_model(&mut self, _library: &[TrackDescriptor]) -> Option<Arc<PersonalModel>> {
         None

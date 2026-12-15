@@ -345,7 +345,7 @@ pub struct SmartChain<'s> {
     typicality_weight: f32,
     companions: CompanionMembership,
     tuning: EngineTuning,
-    row_ids: Vec<TrackId>,
+    row_ids: &'s [TrackId],
     theme: RefCell<ThemeCache>,
     guard: RefCell<GuardCache>,
 }
@@ -377,7 +377,7 @@ impl<'s> SmartChain<'s> {
             eligible_rows,
             typicality_weight,
             companions,
-            row_ids: ids.iter().map(TrackId::new).collect(),
+            row_ids: snapshot.row_ids(),
             tuning,
             theme: RefCell::new(ThemeCache::default()),
             guard: RefCell::new(GuardCache::default()),
@@ -427,10 +427,11 @@ impl<'s> SmartChain<'s> {
 
         let session_rows = self.session_rows(seed_row, history_events);
         let excluded_rows = self.session_exclusions(seed_row, &session_rows, length);
-        let class_rows: Option<Vec<bool>> = self.tuning.queue_classes.as_ref().map(|q| {
-            let metas: Vec<&TrackMeta> = self.snapshot.metas().iter().collect();
-            q.penalised(&metas, seed_row)
-        });
+        let class_rows: Option<Vec<bool>> = self
+            .tuning
+            .queue_classes
+            .as_ref()
+            .map(|q| q.penalised_by_masks(self.snapshot.kind_masks(), seed_row));
         let seed_length_ordinary = match self.meta(seed_row).fields().duration_ms {
             None => true,
             Some(d) => d <= 0 || (cfg::HYGIENE_SHORT_MS..=cfg::HYGIENE_LONG_MS).contains(&d),
