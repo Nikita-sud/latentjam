@@ -688,6 +688,9 @@ fn plan_or_refusal(source: &dyn Source, edits: &TagEdits) -> Result<WritePlan, T
     if has_unexpected_chunk_table(&layout.moov, "") {
         return Err(TagRefusal::Mp4UnknownOffsetBox);
     }
+    if !every_sample_table_has_one_chunk_table(&layout.moov, "") {
+        return Err(TagRefusal::Mp4UnknownOffsetBox);
+    }
     let mut shifted = mp4_boxes::parse(&with_spare, false).ok_or(TagRefusal::Mp4MalformedAtoms)?;
     if let Some(refusal) = shift_offsets(
         &mut shifted,
@@ -741,6 +744,32 @@ fn has_unexpected_chunk_table(b: &Mp4Box, parent: &str) -> bool {
     b.children()
         .iter()
         .any(|c| has_unexpected_chunk_table(c, &path))
+}
+
+/// Moving the audio is only safe when every track's sample table says where its chunks are:
+/// exactly one `stco` or `co64` in each `moov/trak/mdia/minf/stbl`. A table without one (or with
+/// an unknown kind) would be moved with nothing to shift.
+fn every_sample_table_has_one_chunk_table(b: &Mp4Box, parent: &str) -> bool {
+    let path = if parent.is_empty() {
+        type_name(&b.kind)
+    } else {
+        format!("{parent}/{}", type_name(&b.kind))
+    };
+    let Some(children) = b.children.as_deref() else {
+        return true;
+    };
+    if path == "moov/trak/mdia/minf/stbl"
+        && children
+            .iter()
+            .filter(|c| &c.kind == b"stco" || &c.kind == b"co64")
+            .count()
+            != 1
+    {
+        return false;
+    }
+    children
+        .iter()
+        .all(|c| every_sample_table_has_one_chunk_table(c, &path))
 }
 
 /// Whether a `stco`/`co64` table is wide, `None` for any other box.
