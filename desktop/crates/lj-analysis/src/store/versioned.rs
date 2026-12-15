@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use super::{IndexStore, LoadResult, RowSink, SaveError, Snapshot};
+use super::{IndexStore, LoadResult, RowSink, RowSource, SaveError, Snapshot};
 use crate::unicode::{category, Category};
 
 /// Opens the store of one file name.
@@ -116,7 +116,16 @@ impl IndexStore for VersionedStore {
     }
 
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
-        self.for_version(version).save_snapshot(version, snapshot)?;
+        self.save_rows(version, &snapshot.rows, &snapshot.failed)
+    }
+
+    fn save_rows(
+        &mut self,
+        version: &str,
+        rows: &dyn RowSource,
+        failed: &[(String, String)],
+    ) -> Result<(), SaveError> {
+        self.for_version(version).save_rows(version, rows, failed)?;
         self.retire_legacy();
         Ok(())
     }

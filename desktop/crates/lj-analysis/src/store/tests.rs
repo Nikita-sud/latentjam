@@ -15,6 +15,7 @@ use super::*;
 use crate::half;
 use crate::kotlin_random::KotlinRandom;
 use crate::testutil::TempDir;
+use crate::text::TEXT_INDEX_VERSION;
 
 fn row(id: &str, vector: &[f32], identity: Option<&str>) -> StoredRow {
     StoredRow {
@@ -1326,4 +1327,301 @@ fn failed_saves_leave_no_unnamed_segment_files() {
             "attempt {attempt} left unnamed segments"
         );
     }
+}
+
+// The text tables past one file (desktop): `SegmentedStore::floats`.
+
+fn float_files(dir: &Path) -> segmented::SegmentFactory {
+    let dir = dir.to_path_buf();
+    Box::new(move |name| Box::new(FileStore::new(&dir, name, false)))
+}
+
+/// `n` rows `dim` wide, each distinct in every component's bits.
+fn wide_rows(n: usize, dim: usize, salt: u32) -> Vec<StoredRow> {
+    (0..n)
+        .map(|i| StoredRow {
+            id: format!("track-{i:06}"),
+            vector: (0..dim)
+                .map(|c| {
+                    let x = (i as u32).wrapping_mul(2_654_435_761) ^ (c as u32 * 40_503) ^ salt;
+                    (x % 20_001) as f32 / 10_000.0 - 1.0 + c as f32 * 1e-7
+                })
+                .collect(),
+            identity: Some(crate::identity::token_of(&format!("file-{i}"))),
+        })
+        .collect()
+}
+
+/// A row as its id, float bits and identity.
+type Bits = (String, Vec<u32>, Option<String>);
+
+/// Every row read back with its float bits, in order.
+fn read_back(store: &mut dyn IndexStore, version: &str) -> Option<Vec<Bits>> {
+    let mut out = Vec::new();
+    store
+        .load_rows(version, &mut |id, v, identity| {
+            out.push((id, v.iter().map(|c| c.to_bits()).collect(), identity))
+        })
+        .unwrap()?;
+    Some(out)
+}
+
+fn bits_of(rows: &[StoredRow]) -> Vec<Bits> {
+    rows.iter()
+        .map(|r| {
+            (
+                r.id.clone(),
+                r.vector.iter().map(|c| c.to_bits()).collect(),
+                r.identity.clone(),
+            )
+        })
+        .collect()
+}
+
+fn narrow_store(dir: &Path) -> SegmentedStore {
+    // A 1 MiB single file, so 300,000 narrow rows go to segments as 300,000 wide ones would.
+    SegmentedStore::floats_with_limits(
+        "smart_text_index.bin",
+        float_files(dir),
+        lister(dir),
+        SEGMENT_ROWS,
+        SEGMENT_BYTES,
+        1024 * 1024,
+    )
+}
+
+#[test]
+fn a_float_store_holds_300000_rows_in_segments_and_reads_them_back_whole() {
+    let dir = TempDir::new("floats300k");
+    let rows = wide_rows(300_000, 6, 0);
+    narrow_store(dir.path())
+        .save_snapshot("text-v", &snap(rows.clone(), &[]))
+        .unwrap();
+    let names = list_bins(dir.path());
+    assert!(names.contains(&"smart_text_index.manifest.bin".to_string()));
+    assert!(!names.contains(&"smart_text_index.bin".to_string()));
+    let segments = names
+        .iter()
+        .filter(|n| n.starts_with("smart_text_index.s"))
+        .count();
+    assert_eq!(segments, 300_000_usize.div_ceil(SEGMENT_ROWS));
+    assert_eq!(
+        read_back(&mut narrow_store(dir.path()), "text-v"),
+        Some(bits_of(&rows)),
+        "every float comes back with its bits"
+    );
+
+    // One changed row and one new row: the store keeps its other segments and reads the change.
+    let mut changed = rows;
+    changed[123_456].vector[2] = 0.123_456_7;
+    changed.push(wide_rows(300_001, 6, 7).pop().unwrap());
+    let mut store = narrow_store(dir.path());
+    assert!(read_back(&mut store, "text-v").is_some());
+    let before = list_bins(dir.path());
+    store
+        .save_snapshot("text-v", &snap(changed.clone(), &[]))
+        .unwrap();
+    let after = list_bins(dir.path());
+    let kept = before.iter().filter(|n| after.contains(n)).count();
+    assert!(
+        kept >= segments - 2,
+        "only the changed segment and the tail are written again: kept {kept} of {segments}"
+    );
+    assert_eq!(
+        read_back(&mut narrow_store(dir.path()), "text-v"),
+        Some(bits_of(&changed))
+    );
+}
+
+#[test]
+fn the_text_table_stays_the_phones_file_until_it_passes_64_mib_then_goes_to_segments() {
+    let dir = TempDir::new("text64");
+    let row_bytes = |r: &StoredRow| 4 + r.id.len() + 4 * r.vector.len() + 4 + 36;
+    // 40,000 rows of the real width fit in the phone's file.
+    let small = wide_rows(40_000, crate::text::TEXT_DIM, 1);
+    let mut stores = crate::library::Stores::in_dir(dir.path());
+    stores
+        .text
+        .save_snapshot(TEXT_INDEX_VERSION, &snap(small.clone(), &[]))
+        .unwrap();
+    assert_eq!(list_bins(dir.path()), ["smart_text_index.bin"]);
+    // The phone's own reader (its single file store) reads it.
+    assert_eq!(
+        read_back(
+            &mut FileStore::new(dir.path(), "smart_text_index.bin", false),
+            TEXT_INDEX_VERSION
+        ),
+        Some(bits_of(&small))
+    );
+
+    // 43,300 rows: just past the old limit.
+    let large = wide_rows(43_300, crate::text::TEXT_DIM, 1);
+    let size: usize = 32 + TEXT_INDEX_VERSION.len() + large.iter().map(row_bytes).sum::<usize>();
+    assert!(
+        size as i64 > MAX_SNAPSHOT_BYTES && (size as i64) < MAX_SNAPSHOT_BYTES + 8 * 1024 * 1024,
+        "{size} bytes is just past one file"
+    );
+    let mut stores = crate::library::Stores::in_dir(dir.path());
+    let _ = read_back(stores.text.as_mut(), TEXT_INDEX_VERSION);
+    stores
+        .text
+        .save_snapshot(TEXT_INDEX_VERSION, &snap(large.clone(), &[]))
+        .unwrap();
+    let names = list_bins(dir.path());
+    assert!(
+        !names.contains(&"smart_text_index.bin".to_string()),
+        "{names:?}"
+    );
+    assert!(names.contains(&"smart_text_index.manifest.bin".to_string()));
+    let mut stores = crate::library::Stores::in_dir(dir.path());
+    assert_eq!(
+        read_back(stores.text.as_mut(), TEXT_INDEX_VERSION),
+        Some(bits_of(&large))
+    );
+}
+
+#[test]
+fn a_float_store_whose_save_fails_midway_still_reads_the_old_table() {
+    let dir = TempDir::new("floatsdying");
+    let budget = Arc::new(Mutex::new(i32::MAX));
+    let make = |dir: &Path, budget: &Arc<Mutex<i32>>| {
+        let dir2 = dir.to_path_buf();
+        let budget = budget.clone();
+        SegmentedStore::floats_with_limits(
+            "smart_text_index.bin",
+            Box::new(move |name| {
+                Box::new(Dying {
+                    inner: FileStore::new(&dir2, name, false),
+                    budget: budget.clone(),
+                })
+            }),
+            lister(dir),
+            100,
+            SEGMENT_BYTES,
+            64 * 1024,
+        )
+    };
+    // Fits: the single file.
+    let small = wide_rows(500, 8, 2);
+    make(dir.path(), &budget)
+        .save_snapshot("t", &snap(small.clone(), &[]))
+        .unwrap();
+    // The move to segments dies after two segments: the single file is what reads.
+    let large = wide_rows(5_000, 8, 3);
+    *budget.lock().unwrap() = 2;
+    let mut store = make(dir.path(), &budget);
+    let _ = read_back(&mut store, "t");
+    assert!(store.save_snapshot("t", &snap(large.clone(), &[])).is_err());
+    *budget.lock().unwrap() = i32::MAX;
+    assert_eq!(
+        read_back(&mut make(dir.path(), &budget), "t"),
+        Some(bits_of(&small))
+    );
+
+    // Now committed in segments; a later save dies midway: the committed table is what reads.
+    let mut store = make(dir.path(), &budget);
+    let _ = read_back(&mut store, "t");
+    store.save_snapshot("t", &snap(large.clone(), &[])).unwrap();
+    let larger = wide_rows(9_000, 8, 4);
+    *budget.lock().unwrap() = 3;
+    let mut store = make(dir.path(), &budget);
+    let _ = read_back(&mut store, "t");
+    assert!(store
+        .save_snapshot("t", &snap(larger.clone(), &[]))
+        .is_err());
+    *budget.lock().unwrap() = i32::MAX;
+    assert_eq!(
+        read_back(&mut make(dir.path(), &budget), "t"),
+        Some(bits_of(&large))
+    );
+
+    // What a crash leaves (a half-written temp file, a segment no manifest names) changes nothing.
+    fs::write(
+        dir.path().join("smart_text_index.s099999.bin"),
+        b"LJIX half",
+    )
+    .unwrap();
+    fs::write(dir.path().join("smart_text_index.s000001.bin.tmp"), b"LJ").unwrap();
+    fs::write(dir.path().join("smart_text_index.manifest.bin.tmp"), b"L").unwrap();
+    assert_eq!(
+        read_back(&mut make(dir.path(), &budget), "t"),
+        Some(bits_of(&large))
+    );
+    let mut store = make(dir.path(), &budget);
+    let _ = read_back(&mut store, "t");
+    store
+        .save_snapshot("t", &snap(larger.clone(), &[]))
+        .unwrap();
+    assert_eq!(
+        read_back(&mut make(dir.path(), &budget), "t"),
+        Some(bits_of(&larger))
+    );
+    assert!(!dir.path().join("smart_text_index.s099999.bin").exists());
+
+    // Shrunk below the single file again, it stays in segments (no two files compete).
+    let mut store = make(dir.path(), &budget);
+    let _ = read_back(&mut store, "t");
+    store.save_snapshot("t", &snap(small.clone(), &[])).unwrap();
+    assert!(!dir.path().join("smart_text_index.bin").exists());
+    assert!(dir.path().join("smart_text_index.manifest.bin").exists());
+    assert_eq!(
+        read_back(&mut make(dir.path(), &budget), "t"),
+        Some(bits_of(&small))
+    );
+}
+
+/// Rows whose first id grows once the save has read every row `reads_before` times.
+struct Shifting {
+    rows: Vec<StoredRow>,
+    reads: std::cell::Cell<usize>,
+    reads_before: usize,
+    longer: String,
+}
+
+impl RowSource for Shifting {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> RowRef<'_> {
+        self.reads.set(self.reads.get() + 1);
+        let mut r = self.rows.row(index);
+        if index == 0 && self.reads.get() > self.reads_before * self.rows.len() {
+            r.id = &self.longer;
+        }
+        r
+    }
+}
+
+#[test]
+fn a_file_save_that_writes_other_bytes_than_it_sized_keeps_the_old_file() {
+    let dir = TempDir::new("shifting");
+    let old = wide_rows(50, 8, 5);
+    let mut store = FileStore::new(dir.path(), "smart_text_index.bin", false);
+    store.save_snapshot("t", &snap(old.clone(), &[])).unwrap();
+    let before = fs::read(dir.path().join("smart_text_index.bin")).unwrap();
+    // Uniqueness, the dimension check and the sizing each read every row once; the write sees
+    // the first id grown.
+    let shifting = Shifting {
+        rows: wide_rows(60, 8, 6),
+        reads: std::cell::Cell::new(0),
+        reads_before: 3,
+        longer: "a-longer-id-than-before".into(),
+    };
+    assert!(matches!(
+        store.save_rows("t", &shifting, &[]),
+        Err(SaveError::Io(_))
+    ));
+    assert_eq!(
+        fs::read(dir.path().join("smart_text_index.bin")).unwrap(),
+        before
+    );
+    assert!(!dir.path().join("smart_text_index.bin.tmp").exists());
+    assert_eq!(
+        read_back(
+            &mut FileStore::new(dir.path(), "smart_text_index.bin", false),
+            "t"
+        ),
+        Some(bits_of(&old))
+    );
 }

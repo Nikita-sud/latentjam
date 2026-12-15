@@ -11,12 +11,18 @@
 //!   the keys `manifest` = `1`, `migrated-from` (the single file's digest, `-` or `cleared`),
 //!   `segment.<position>` = `number:rows:digest` and `failures` = `number:rows:digest`;
 //! * `X.bin`: the single file of earlier builds, read while there is no manifest.
+//!
+//! [`SegmentedStore::floats`] is the desktop's own use of the layout, for the text tables (the
+//! phone keeps them in one float file, `FileIndexStore`, which refuses more than 64 MiB: about
+//! 41,000 tracks of the 384-wide text rows). It writes the phone's single float file while the
+//! table fits in it, so a backup still moves to the phone, and segments of float files once it
+//! does not; its digests mix the floats' own bits, since a float file keeps them whole.
 
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    check_unique_and_disjoint, IndexStore, LoadResult, RestoreFailure, RowSink, SaveError,
-    Snapshot, StoredRow,
+    check_unique_and_disjoint, file, IndexStore, LoadResult, Picked, RestoreFailure, RowRef,
+    RowSink, RowSource, SaveError, Snapshot, MAX_SNAPSHOT_BYTES,
 };
 use crate::half;
 
@@ -79,14 +85,17 @@ struct DigestBuilder {
     a: i64,
     b: i64,
     rows: i64,
+    /// Components as their float bits (a float store's), not as halves.
+    floats: bool,
 }
 
 impl DigestBuilder {
-    fn new(model_version: &str) -> DigestBuilder {
+    fn new(model_version: &str, floats: bool) -> DigestBuilder {
         let mut d = DigestBuilder {
             a: FNV_OFFSET,
             b: LANE_B_OFFSET,
             rows: 0,
+            floats,
         };
         d.mix_string(model_version);
         d
@@ -101,7 +110,11 @@ impl DigestBuilder {
         }
         self.mix(vector.len() as i64);
         for &c in vector {
-            self.mix(i64::from(half::to_half(c) as i16));
+            if self.floats {
+                self.mix(i64::from(c.to_bits() as i32));
+            } else {
+                self.mix(i64::from(half::to_half(c) as i16));
+            }
         }
     }
 
@@ -146,10 +159,11 @@ fn id_hash(id: &str) -> i64 {
     value
 }
 
-/// A row's bytes in an LJIX v4 file, at most: UTF-8 at three bytes a UTF-16 unit.
-fn row_bytes(id: &str, identity: Option<&str>, dim: usize) -> i64 {
+/// A row's bytes in an LJIX file, at most: UTF-8 at three bytes a UTF-16 unit, components of
+/// `component_bytes` (2 for halves, 4 for floats).
+fn row_bytes(id: &str, identity: Option<&str>, dim: usize, component_bytes: i64) -> i64 {
     8 + 3 * id.encode_utf16().count() as i64
-        + 2 * dim as i64
+        + component_bytes * dim as i64
         + 3 * identity.map_or(0, |i| i.encode_utf16().count()) as i64
 }
 
@@ -244,6 +258,10 @@ pub struct SegmentedStore {
     stores: HashMap<i32, Box<dyn IndexStore + Send>>,
     state: Option<State>,
     pending_migration: Option<String>,
+    /// A float store ([`Self::floats`]).
+    floats: bool,
+    /// The single file's envelope while the table still fits in it ([`Self::floats`]).
+    single_limit: Option<i64>,
 }
 
 struct Group {
@@ -255,27 +273,39 @@ struct Group {
 }
 
 impl Group {
-    fn new(source: Option<usize>, previous: Option<Segment>, model_version: &str) -> Group {
+    fn new(
+        source: Option<usize>,
+        previous: Option<Segment>,
+        model_version: &str,
+        floats: bool,
+    ) -> Group {
         Group {
             source,
             previous,
             rows: Vec::new(),
-            digest: DigestBuilder::new(model_version),
+            digest: DigestBuilder::new(model_version, floats),
             bytes: 0,
         }
     }
 
-    fn full(&self, row: &StoredRow, dim: usize, segment_rows: usize, segment_bytes: i64) -> bool {
+    fn full(&self, row: &RowRef<'_>, dim: usize, limits: (usize, i64, i64)) -> bool {
+        let (segment_rows, segment_bytes, component_bytes) = limits;
         self.rows.len() >= segment_rows
             || (!self.rows.is_empty()
-                && self.bytes + row_bytes(&row.id, row.identity.as_deref(), dim) > segment_bytes)
+                && self.bytes + row_bytes(row.id, row.identity.as_deref(), dim, component_bytes)
+                    > segment_bytes)
     }
 
-    fn add(&mut self, index: usize, row: &StoredRow) {
+    fn add(&mut self, index: usize, row: &RowRef<'_>, component_bytes: i64) {
         self.rows.push(index);
         self.digest
-            .add(&row.id, row.identity.as_deref(), &row.vector);
-        self.bytes += row_bytes(&row.id, row.identity.as_deref(), row.vector.len());
+            .add(row.id, row.identity.as_deref(), &row.vector);
+        self.bytes += row_bytes(
+            row.id,
+            row.identity.as_deref(),
+            row.vector.len(),
+            component_bytes,
+        );
     }
 }
 
@@ -318,7 +348,64 @@ impl SegmentedStore {
             stores: HashMap::new(),
             state: None,
             pending_migration: None,
+            floats: false,
+            single_limit: None,
         }
+    }
+
+    /// A store of float files (the text tables): the single file `file_name` while the snapshot
+    /// fits in one file's envelope (64 MiB, as the phone reads it) and no manifest is on disk, else
+    /// segments. Once segmented, it stays so until cleared.
+    pub fn floats(file_name: &str, segment: SegmentFactory, names: NameLister) -> SegmentedStore {
+        Self::floats_with_limits(
+            file_name,
+            segment,
+            names,
+            SEGMENT_ROWS,
+            SEGMENT_BYTES,
+            MAX_SNAPSHOT_BYTES,
+        )
+    }
+
+    /// [`Self::floats`] with other limits (tests).
+    pub fn floats_with_limits(
+        file_name: &str,
+        segment: SegmentFactory,
+        names: NameLister,
+        segment_rows: usize,
+        segment_bytes: i64,
+        single_limit: i64,
+    ) -> SegmentedStore {
+        let mut store = Self::with_limits(file_name, segment, names, segment_rows, segment_bytes);
+        store.floats = true;
+        store.single_limit = Some(single_limit);
+        store
+    }
+
+    fn component_bytes(&self) -> i64 {
+        if self.floats {
+            4
+        } else {
+            2
+        }
+    }
+
+    fn limits(&self) -> (usize, i64, i64) {
+        (
+            self.segment_rows,
+            self.segment_bytes,
+            self.component_bytes(),
+        )
+    }
+
+    fn manifest_name(&self) -> String {
+        format!("{}.manifest.bin", self.stem)
+    }
+
+    /// Whether a manifest (a commit of segments, or of a clear in progress) is on disk.
+    fn manifest_on_disk(&mut self) -> std::io::Result<bool> {
+        let name = self.manifest_name();
+        Ok((self.names)()?.contains(&name))
     }
 
     fn segment_name(&self, number: i32) -> String {
@@ -334,7 +421,7 @@ impl SegmentedStore {
 
     fn manifest_store(&mut self) -> &mut (dyn IndexStore + Send) {
         if self.manifest_store.is_none() {
-            let name = format!("{}.manifest.bin", self.stem);
+            let name = self.manifest_name();
             self.manifest_store = Some((self.segment)(&name));
         }
         self.manifest_store.as_deref_mut().unwrap()
@@ -381,8 +468,9 @@ impl SegmentedStore {
     fn checked_digest(
         store: &mut (dyn IndexStore + Send),
         version: &str,
+        floats: bool,
     ) -> Result<Option<Digest>, RestoreFailure> {
-        let mut digest = DigestBuilder::new(version);
+        let mut digest = DigestBuilder::new(version, floats);
         let failed = store.load_rows(version, &mut |id, vector, identity| {
             digest.add(&id, identity.as_deref(), &vector)
         })?;
@@ -396,10 +484,11 @@ impl SegmentedStore {
     fn deliver_checked(
         store: &mut (dyn IndexStore + Send),
         version: &str,
+        floats: bool,
         expected: Digest,
         row: &mut RowSink<'_>,
     ) -> Result<Vec<(String, String)>, RestoreFailure> {
-        let mut digest = DigestBuilder::new(version);
+        let mut digest = DigestBuilder::new(version, floats);
         let failed = store
             .load_rows(version, &mut |id, vector, identity| {
                 digest.add(&id, identity.as_deref(), &vector);
@@ -491,20 +580,23 @@ impl SegmentedStore {
     fn write_keeping(
         &mut self,
         version: &str,
-        snapshot: &Snapshot,
+        rows: &dyn RowSource,
         dim: usize,
         old: &State,
         first: i32,
     ) -> Result<Option<Written>, SaveError> {
         let mut next = first;
         let mut segments = Vec::new();
-        let mut hashes = Vec::with_capacity(snapshot.rows.len());
-        let mut positions = Vec::with_capacity(snapshot.rows.len());
+        let mut hashes = Vec::with_capacity(rows.len());
+        let mut positions = Vec::with_capacity(rows.len());
         let mut group: Option<Group> = None;
         let mut last_old: Option<usize> = None;
         let mut tail = false;
-        for (index, row) in snapshot.rows.iter().enumerate() {
-            let source = old.position_of(&row.id);
+        let (floats, limits, component_bytes) =
+            (self.floats, self.limits(), self.component_bytes());
+        for index in 0..rows.len() {
+            let row = rows.row(index);
+            let source = old.position_of(row.id);
             match source {
                 Some(s) => {
                     if tail || last_old.is_some_and(|l| s < l) {
@@ -517,25 +609,25 @@ impl SegmentedStore {
             let joins = match &group {
                 Some(g) => match source {
                     Some(_) => g.source == source,
-                    None => !g.full(row, dim, self.segment_rows, self.segment_bytes),
+                    None => !g.full(&row, dim, limits),
                 },
                 None => false,
             };
             if !joins {
                 if let Some(g) = group.take() {
-                    segments.push(self.close(g, snapshot, version, &mut next)?);
+                    segments.push(self.close(g, rows, version, &mut next)?);
                 }
                 group = Some(match source {
-                    Some(s) => Group::new(Some(s), Some(old.segments[s]), version),
-                    None => Group::new(None, None, version),
+                    Some(s) => Group::new(Some(s), Some(old.segments[s]), version, floats),
+                    None => Group::new(None, None, version, floats),
                 });
             }
-            group.as_mut().unwrap().add(index, row);
-            hashes.push(id_hash(&row.id));
+            group.as_mut().unwrap().add(index, &row, component_bytes);
+            hashes.push(id_hash(row.id));
             positions.push(segments.len());
         }
         if let Some(g) = group.take() {
-            segments.push(self.close(g, snapshot, version, &mut next)?);
+            segments.push(self.close(g, rows, version, &mut next)?);
         }
         Ok(Some(Written {
             segments,
@@ -549,32 +641,35 @@ impl SegmentedStore {
     fn write_afresh(
         &mut self,
         version: &str,
-        snapshot: &Snapshot,
+        rows: &dyn RowSource,
         dim: usize,
         first: i32,
     ) -> Result<Written, SaveError> {
         let mut next = first;
         let mut segments = Vec::new();
-        let mut hashes = Vec::with_capacity(snapshot.rows.len());
-        let mut positions = Vec::with_capacity(snapshot.rows.len());
+        let mut hashes = Vec::with_capacity(rows.len());
+        let mut positions = Vec::with_capacity(rows.len());
         let mut group: Option<Group> = None;
-        for (index, row) in snapshot.rows.iter().enumerate() {
+        let (floats, limits, component_bytes) =
+            (self.floats, self.limits(), self.component_bytes());
+        for index in 0..rows.len() {
+            let row = rows.row(index);
             let starts = match &group {
                 None => true,
-                Some(g) => g.full(row, dim, self.segment_rows, self.segment_bytes),
+                Some(g) => g.full(&row, dim, limits),
             };
             if starts {
                 if let Some(g) = group.take() {
-                    segments.push(self.close(g, snapshot, version, &mut next)?);
+                    segments.push(self.close(g, rows, version, &mut next)?);
                 }
-                group = Some(Group::new(None, None, version));
+                group = Some(Group::new(None, None, version, floats));
             }
-            group.as_mut().unwrap().add(index, row);
-            hashes.push(id_hash(&row.id));
+            group.as_mut().unwrap().add(index, &row, component_bytes);
+            hashes.push(id_hash(row.id));
             positions.push(segments.len());
         }
         if let Some(g) = group.take() {
-            segments.push(self.close(g, snapshot, version, &mut next)?);
+            segments.push(self.close(g, rows, version, &mut next)?);
         }
         Ok(Written {
             segments,
@@ -588,7 +683,7 @@ impl SegmentedStore {
     fn close(
         &mut self,
         mut group: Group,
-        snapshot: &Snapshot,
+        rows: &dyn RowSource,
         version: &str,
         next: &mut i32,
     ) -> Result<Segment, SaveError> {
@@ -605,38 +700,35 @@ impl SegmentedStore {
             rows: group.rows.len() as i32,
             digest: value,
         };
-        let part = Snapshot {
-            rows: group
-                .rows
-                .iter()
-                .map(|&i| snapshot.rows[i].clone())
-                .collect(),
-            failed: Vec::new(),
+        let part = Picked {
+            source: rows,
+            indices: &group.rows,
         };
-        self.store(segment.number).save_snapshot(version, &part)?;
+        self.store(segment.number).save_rows(version, &part, &[])?;
         Ok(segment)
     }
 
     fn save_inner(
         &mut self,
         version: &str,
-        snapshot: &Snapshot,
+        rows: &dyn RowSource,
+        failed: &[(String, String)],
         previous: Option<&State>,
         first: i32,
     ) -> Result<(Written, Option<Segment>), SaveError> {
-        let dim = snapshot.rows.first().map_or(0, |r| r.vector.len());
+        let dim = dim_of(rows);
         let written = match previous {
-            Some(old) => match self.write_keeping(version, snapshot, dim, old, first)? {
+            Some(old) => match self.write_keeping(version, rows, dim, old, first)? {
                 Some(w) => w,
-                None => self.write_afresh(version, snapshot, dim, first)?,
+                None => self.write_afresh(version, rows, dim, first)?,
             },
-            None => self.write_afresh(version, snapshot, dim, first)?,
+            None => self.write_afresh(version, rows, dim, first)?,
         };
         let mut next = written.next;
-        let mut failures_digest = DigestBuilder::new(version);
-        failures_digest.add_failures(&snapshot.failed);
+        let mut failures_digest = DigestBuilder::new(version, self.floats);
+        failures_digest.add_failures(failed);
         let failures_digest = failures_digest.build();
-        let failures = if snapshot.failed.is_empty() {
+        let failures = if failed.is_empty() {
             None
         } else if let Some(f) = previous
             .and_then(|p| p.failures)
@@ -650,14 +742,19 @@ impl SegmentedStore {
                 rows: 0,
                 digest: failures_digest,
             };
-            let part = Snapshot {
-                rows: Vec::new(),
-                failed: snapshot.failed.clone(),
-            };
-            self.store(segment.number).save_snapshot(version, &part)?;
+            self.store(segment.number)
+                .save_rows(version, &Vec::new(), failed)?;
             Some(segment)
         };
         Ok((written, failures))
+    }
+}
+
+fn dim_of(rows: &dyn RowSource) -> usize {
+    if rows.is_empty() {
+        0
+    } else {
+        rows.row(0).vector.len()
     }
 }
 
@@ -674,7 +771,8 @@ impl IndexStore for SegmentedStore {
         self.state = None;
         self.pending_migration = None;
         let manifest = self.read_manifest(version)?;
-        let single_digest = Self::checked_digest(self.single(), version)?;
+        let floats = self.floats;
+        let single_digest = Self::checked_digest(self.single(), version, floats)?;
         let downgraded = match (&manifest, &single_digest) {
             (Some(m), Some(d)) => m.migrated_from != CLEARED && d.hex() != m.migrated_from,
             _ => false,
@@ -686,7 +784,7 @@ impl IndexStore for SegmentedStore {
                 let Some(digest) = single_digest else {
                     return Ok(None);
                 };
-                let failed = Self::deliver_checked(self.single(), version, digest, row)?;
+                let failed = Self::deliver_checked(self.single(), version, floats, digest, row)?;
                 self.pending_migration = Some(digest.hex());
                 return Ok(Some(failed));
             }
@@ -697,7 +795,7 @@ impl IndexStore for SegmentedStore {
         let mut segments = Vec::with_capacity(manifest.segments.len());
         for listed in &manifest.segments {
             let store = self.store(listed.number);
-            let digest = Self::checked_digest(store, version)?;
+            let digest = Self::checked_digest(store, version, floats)?;
             if digest != Some(listed.digest) {
                 continue; // damaged: only its rows are analysed again
             }
@@ -706,6 +804,7 @@ impl IndexStore for SegmentedStore {
             Self::deliver_checked(
                 store,
                 version,
+                floats,
                 listed.digest,
                 &mut |id, vector, identity| {
                     if !seen.contains(&id) {
@@ -722,9 +821,15 @@ impl IndexStore for SegmentedStore {
         let mut failures = None;
         if let Some(listed) = manifest.failures {
             let store = self.store(listed.number);
-            if Self::checked_digest(store, version)? == Some(listed.digest) {
+            if Self::checked_digest(store, version, floats)? == Some(listed.digest) {
                 let store = self.store(listed.number);
-                failed = Self::deliver_checked(store, version, listed.digest, &mut |_, _, _| {})?;
+                failed = Self::deliver_checked(
+                    store,
+                    version,
+                    floats,
+                    listed.digest,
+                    &mut |_, _, _| {},
+                )?;
                 failures = Some(listed);
             }
         }
@@ -739,12 +844,39 @@ impl IndexStore for SegmentedStore {
     }
 
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
-        check_unique_and_disjoint(snapshot)?;
-        let dim = snapshot.rows.first().map_or(0, |r| r.vector.len());
-        if !snapshot.rows.iter().all(|r| r.vector.len() == dim) {
+        self.save_rows(version, &snapshot.rows, &snapshot.failed)
+    }
+
+    fn save_rows(
+        &mut self,
+        version: &str,
+        rows: &dyn RowSource,
+        failed: &[(String, String)],
+    ) -> Result<(), SaveError> {
+        check_unique_and_disjoint(rows, failed)?;
+        let dim = dim_of(rows);
+        if !(0..rows.len()).all(|i| rows.row(i).vector.len() == dim) {
             return Err(SaveError::Invalid(
                 "Index vectors must share one dimension".into(),
             ));
+        }
+        if let Some(limit) = self.single_limit {
+            // The phone's single file while the table fits in it (and nothing was segmented yet).
+            let fits = file::encoded_size(version, rows, failed, dim, self.component_bytes())
+                .map_or(true, |size| size <= limit);
+            if fits && !self.manifest_on_disk()? {
+                self.single().save_rows(version, rows, failed)?;
+                // The single file now on disk: a later commit of segments names it as migrated.
+                let mut digest = DigestBuilder::new(version, self.floats);
+                for i in 0..rows.len() {
+                    let r = rows.row(i);
+                    digest.add(r.id, r.identity.as_deref(), &r.vector);
+                }
+                digest.add_failures(failed);
+                self.pending_migration = Some(digest.build().hex());
+                self.state = None;
+                return Ok(());
+            }
         }
         let on_disk = self.numbers_on_disk(false)?.last().copied().unwrap_or(-1);
         let previous = self.state.take();
@@ -763,25 +895,25 @@ impl IndexStore for SegmentedStore {
                     .filter(|m| m != CLEARED)
             })
             .unwrap_or_else(|| NONE.to_string());
-        let (written, failures) = match self.save_inner(version, snapshot, previous.as_ref(), first)
-        {
-            Ok(w) => w,
-            Err(failure) => {
-                // No manifest names them: the segments this attempt wrote are garbage.
-                let committed: HashSet<i32> = previous
-                    .as_ref()
-                    .map(|p| p.numbers().into_iter().collect())
-                    .unwrap_or_default();
-                let created = self.numbers_on_disk(true).unwrap_or_default();
-                for number in created {
-                    if number > first && !committed.contains(&number) {
-                        let _ = self.store(number).clear();
+        let (written, failures) =
+            match self.save_inner(version, rows, failed, previous.as_ref(), first) {
+                Ok(w) => w,
+                Err(failure) => {
+                    // No manifest names them: the segments this attempt wrote are garbage.
+                    let committed: HashSet<i32> = previous
+                        .as_ref()
+                        .map(|p| p.numbers().into_iter().collect())
+                        .unwrap_or_default();
+                    let created = self.numbers_on_disk(true).unwrap_or_default();
+                    for number in created {
+                        if number > first && !committed.contains(&number) {
+                            let _ = self.store(number).clear();
+                        }
                     }
+                    self.state = previous;
+                    return Err(failure);
                 }
-                self.state = previous;
-                return Err(failure);
-            }
-        };
+            };
         if let Err(failure) =
             self.write_manifest(version, &written.segments, failures, &migrated_from)
         {

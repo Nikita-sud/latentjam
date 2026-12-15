@@ -7,8 +7,12 @@
 //!
 //! * [`FileStore`]: one `LJIX` file (big endian; format 1–3 floats, 4 halves), written to a temp
 //!   file, synced and renamed over the old one;
-//! * [`SegmentedStore`]: the audio index as runs of segments committed by a manifest;
+//! * [`SegmentedStore`]: the audio index as runs of segments committed by a manifest (and, on the
+//!   desktop, the text tables once they outgrow one file: [`SegmentedStore::floats`]);
 //! * [`VersionedStore`]: one snapshot per model version beside the legacy single file.
+//!
+//! A save reads the rows in place through a [`RowSource`], so a table is never copied whole to be
+//! written (at 300,000 tracks the text table alone is 460 MB).
 //!
 //! A load answers `Ok(None)` for "no usable snapshot" (none, another version, damage) and
 //! [`RestoreFailure`] when the file could not be read now (an I/O error): the caller must then
@@ -28,6 +32,7 @@ pub(crate) use segmented::parse_hex_u64 as segmented_parse_hex;
 pub use segmented::{NameLister, SegmentFactory, SegmentedStore, SEGMENT_BYTES, SEGMENT_ROWS};
 pub use versioned::{file_name_for, StoreFactory, VersionedStore};
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
@@ -41,6 +46,64 @@ pub struct StoredRow {
     pub vector: Vec<f32>,
     /// The identity the vector was made under (a `#d1:` digest token or a raw identity string).
     pub identity: Option<String>,
+}
+
+/// One row as a save reads it: lent by the table where it can be.
+#[derive(Debug, Clone)]
+pub struct RowRef<'a> {
+    /// The track id.
+    pub id: &'a str,
+    /// The vector.
+    pub vector: Cow<'a, [f32]>,
+    /// The identity the vector was made under.
+    pub identity: Option<Cow<'a, str>>,
+}
+
+/// The rows a save writes, read in place by position. A store may read a row more than once (it
+/// sizes a file before writing it, and digests a segment before deciding to write it), so the rows
+/// must not change while the save runs.
+pub trait RowSource {
+    /// How many rows.
+    fn len(&self) -> usize;
+
+    /// Row `index` (`0..len()`).
+    fn row(&self, index: usize) -> RowRef<'_>;
+
+    /// Whether there are none.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl RowSource for Vec<StoredRow> {
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    fn row(&self, index: usize) -> RowRef<'_> {
+        let r = &self[index];
+        RowRef {
+            id: &r.id,
+            vector: Cow::Borrowed(&r.vector),
+            identity: r.identity.as_deref().map(Cow::Borrowed),
+        }
+    }
+}
+
+/// Some rows of another source, by position (a segment's rows, without copying them).
+pub(crate) struct Picked<'a> {
+    pub(crate) source: &'a dyn RowSource,
+    pub(crate) indices: &'a [usize],
+}
+
+impl RowSource for Picked<'_> {
+    fn len(&self) -> usize {
+        self.indices.len()
+    }
+
+    fn row(&self, index: usize) -> RowRef<'_> {
+        self.source.row(self.indices[index])
+    }
 }
 
 /// A snapshot: rows in their order, and the remembered failures (track id, failure identity).
@@ -136,6 +199,30 @@ pub trait IndexStore {
     /// Atomically replaces the snapshot for `version`.
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError>;
 
+    /// [`Self::save_snapshot`] of rows read in place. The stores of this crate write them without
+    /// a copy; this default (for other stores) gathers them into a snapshot first.
+    fn save_rows(
+        &mut self,
+        version: &str,
+        rows: &dyn RowSource,
+        failed: &[(String, String)],
+    ) -> Result<(), SaveError> {
+        let snapshot = Snapshot {
+            rows: (0..rows.len())
+                .map(|i| {
+                    let r = rows.row(i);
+                    StoredRow {
+                        id: r.id.to_string(),
+                        vector: r.vector.into_owned(),
+                        identity: r.identity.map(Cow::into_owned),
+                    }
+                })
+                .collect(),
+            failed: failed.to_vec(),
+        };
+        self.save_snapshot(version, &snapshot)
+    }
+
     /// Deletes any snapshot.
     fn clear(&mut self) -> std::io::Result<()>;
 
@@ -156,15 +243,19 @@ pub(crate) fn sync_directory(dir: Option<&Path>) {
 }
 
 /// The checks every store makes before writing anything (shared by the file and segmented stores).
-pub(crate) fn check_unique_and_disjoint(snapshot: &Snapshot) -> Result<(), SaveError> {
-    let mut ids = HashSet::with_capacity(snapshot.rows.len());
-    for r in &snapshot.rows {
-        if !ids.insert(r.id.as_str()) {
-            return Err(SaveError::Invalid(format!("Duplicate track id {}", r.id)));
+pub(crate) fn check_unique_and_disjoint(
+    rows: &dyn RowSource,
+    failures: &[(String, String)],
+) -> Result<(), SaveError> {
+    let mut ids = HashSet::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        let id = rows.row(i).id;
+        if !ids.insert(id) {
+            return Err(SaveError::Invalid(format!("Duplicate track id {id}")));
         }
     }
-    let mut failed = HashSet::with_capacity(snapshot.failed.len());
-    for (id, _) in &snapshot.failed {
+    let mut failed = HashSet::with_capacity(failures.len());
+    for (id, _) in failures {
         if ids.contains(id.as_str()) {
             return Err(SaveError::Invalid(
                 "A track cannot have both a vector and a failed identity".into(),

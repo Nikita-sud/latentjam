@@ -259,6 +259,27 @@ impl VectorTable {
             .filter_map(|(s, id)| id.as_deref().map(|id| (id, self.read(s))))
     }
 
+    /// The slots that hold a row, in order: positions for [`Self::slot_row`].
+    pub fn live_slots(&self) -> Vec<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(s, id)| id.as_ref().map(|_| s))
+            .collect()
+    }
+
+    /// The id and vector in `slot` (one of [`Self::live_slots`]): a float table lends its row, a
+    /// half table widens it.
+    pub fn slot_row(&self, slot: usize) -> Option<(&str, std::borrow::Cow<'_, [f32]>)> {
+        let id = self.slots.get(slot)?.as_deref()?;
+        let vector = if self.half {
+            std::borrow::Cow::Owned(self.read(slot))
+        } else {
+            std::borrow::Cow::Borrowed(&self.floats[slot * self.dim..(slot + 1) * self.dim])
+        };
+        Some((id, vector))
+    }
+
     /// The ids in order.
     pub fn ids(&self) -> Vec<String> {
         self.slots.iter().flatten().cloned().collect()
