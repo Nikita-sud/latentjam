@@ -272,6 +272,10 @@ impl Library {
         lib.restore_audio();
         lib.restore_energies();
         lib.restore_text();
+        // Restored row by row, the tables' buffers doubled as they grew.
+        lib.audio.shrink_to_fit();
+        lib.text.shrink_to_fit();
+        lib.sem_text.shrink_to_fit();
         lib
     }
 

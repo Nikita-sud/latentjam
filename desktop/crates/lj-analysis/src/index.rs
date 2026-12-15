@@ -215,6 +215,19 @@ impl VectorTable {
         self.slots.reserve_exact(rows);
     }
 
+    /// Gives back what a table grown row by row holds beyond its rows: a buffer doubles as it
+    /// grows, so a table restored from a store kept up to twice its rows (at 100,000 tracks, some
+    /// 190 MB more over the sound and text tables). A half buffer a snapshot still shares is left
+    /// as it is (shrinking it would copy it).
+    pub fn shrink_to_fit(&mut self) {
+        if let Some(halves) = Arc::get_mut(&mut self.halves) {
+            halves.shrink_to_fit();
+        }
+        self.floats.shrink_to_fit();
+        self.slots.shrink_to_fit();
+        self.by_id.shrink_to_fit();
+    }
+
     /// Removes `id`; whether it had a row.
     pub fn remove(&mut self, id: &str) -> bool {
         let Some(slot) = self.by_id.remove(id) else {
@@ -299,11 +312,43 @@ impl VectorTable {
     pub fn row_bytes(&self) -> usize {
         self.halves.len() * 2 + self.floats.len() * 4
     }
+
+    /// Bytes the row buffers occupy, room to grow included.
+    pub fn buffer_bytes(&self) -> usize {
+        self.halves.capacity() * 2 + self.floats.capacity() * 4
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_table_gives_back_its_room_to_grow_but_never_copies_shared_rows() {
+        for half in [false, true] {
+            let mut t = VectorTable::new(8, half);
+            for i in 0..1000 {
+                t.upsert(
+                    &format!("t{i}"),
+                    &[1.0, i as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+                )
+                .unwrap();
+            }
+            assert!(t.buffer_bytes() > t.row_bytes(), "grown by doubling");
+            let before = t.vector("t500");
+            t.shrink_to_fit();
+            assert_eq!(t.buffer_bytes(), t.row_bytes());
+            assert_eq!(t.vector("t500"), before);
+        }
+        // A half buffer a snapshot shares stays the snapshot's own, uncopied.
+        let mut t = VectorTable::new(8, true);
+        for i in 0..1000 {
+            t.upsert(&format!("t{i}"), &[1.0; 8]).unwrap();
+        }
+        let shared = t.shared_halves().unwrap();
+        t.shrink_to_fit();
+        assert!(Arc::ptr_eq(&shared, &t.shared_halves().unwrap()));
+    }
 
     #[test]
     fn rows_are_normalized_again_and_stored_as_halves() {
