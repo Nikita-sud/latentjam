@@ -32,7 +32,7 @@ pub mod personal;
 /// The chain: the walk, the metadata fallback, the journey order, the queue theme, the configuration.
 pub mod chain;
 
-/// The library's regions (only their value type so far).
+/// The library's regions: clustering, naming, identity and the refresh pipeline.
 pub mod cluster;
 
 /// The engine's planning: restored rows, the press snapshot, the queue and the next-track chooser.
