@@ -107,7 +107,8 @@ fn parse(lines: &[String]) -> SmartExclusionState {
             continue;
         };
         match tag {
-            "T" => {
+            // As `normalized` keeps them: a line with no id ("T" or "T:") names no track.
+            "T" if !kotlin::is_blank(&value) => {
                 state.track_ids.insert(TrackId::new(value));
             }
             "A" if !kotlin::is_blank(&value) => {
