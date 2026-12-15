@@ -320,6 +320,15 @@ pub fn embed(
     Ok(y)
 }
 
+/// The fewest rows [`ljmap_embed`] takes (`ljmap.cc:12`). The app gives smaller libraries to its
+/// exact layout instead (`MapEmbeddingBackend.kt`, `BarnesHutMapEmbedding.embed`).
+pub const MIN_TRACKS: i32 = 61;
+
+/// The most rows [`ljmap_embed`] takes (`ljmap.cc:12`; `BarnesHutMapEmbedding.MAX_TRACKS` in
+/// `MapEmbeddingBackend.kt`). The app sends only `MIN_TRACKS..=MAX_TRACKS` rows to the native core
+/// (`LibraryLayout.backendFor`); larger libraries keep the ordinary layout instead of no map.
+pub const MAX_TRACKS: i32 = 3000;
+
 /// `LjMapEmbed(rows, n, dim, initial, output, is_active, context)`: the app's entry point with
 /// its exact contract. Returns 0 complete, 1 cancelled, 2 invalid input, 3 failed; `output` is
 /// written only on 0. `rows` must hold at least `n * dim` values, `output` at least `n * 2`,
@@ -332,7 +341,7 @@ pub fn ljmap_embed(
     output: &mut [f32],
     is_active: Option<&mut dyn FnMut() -> bool>,
 ) -> i32 {
-    if !(61..=3000).contains(&n) || !(1..=50).contains(&dim) {
+    if !(MIN_TRACKS..=MAX_TRACKS).contains(&n) || !(1..=50).contains(&dim) {
         return 2;
     }
     let (n, dim) = (n as usize, dim as usize);

@@ -225,6 +225,9 @@ fn ljmap_contract_like_the_cpp_test() {
     let mut rows: Vec<f32> = (0..n * dim).map(|i| (i * 19 % 23) as f32 / 23.0).collect();
     let mut a = vec![123f32; n * 2];
     let mut b = vec![0f32; n * 2];
+    // MapEmbeddingBackendTest.kt: the native core takes 61..=3000 rows, the sizes the app's
+    // backend choice now sends it.
+    assert_eq!((MIN_TRACKS, MAX_TRACKS), (61, 3000));
     assert_eq!(ljmap_embed(&rows, 60, dim as i32, None, &mut a, None), 2);
     assert_eq!(ljmap_embed(&rows, 3001, dim as i32, None, &mut a, None), 2);
     assert_eq!(ljmap_embed(&rows, n as i32, 0, None, &mut a, None), 2);

@@ -787,6 +787,41 @@ fn chunk_tables_inside_user_data_are_not_relocated() {
 }
 
 #[test]
+fn a_sample_table_without_a_chunk_offset_table_refuses_the_rewrite() {
+    let mut f = default_file();
+    let at = find(&f, b"stco").unwrap();
+    assert!(at > 0);
+    f[at..at + 4].copy_from_slice(b"co65");
+    let original = f.clone();
+    assert_eq!(
+        TagRefusal::Mp4UnknownOffsetBox,
+        refusal(plan_of(&f, &lyrics(1000, "x")))
+    );
+    assert_eq!(original, f);
+    // An edit that fits where the old tags were moves no audio, so it still goes ahead.
+    let title = TagEdits {
+        title: s("Sing"),
+        ..TagEdits::default()
+    };
+    assert!(matches!(plan_of(&f, &title), WritePlan::InPlacePatch(_)));
+}
+
+#[test]
+fn a_sample_table_with_two_chunk_offset_tables_refuses_the_rewrite() {
+    let f = file(
+        Some(&items()),
+        &Opts {
+            extra_stbl: leaf(b"stco", &[0; 8]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(
+        TagRefusal::Mp4UnknownOffsetBox,
+        refusal(plan_of(&f, &lyrics(1000, "x")))
+    );
+}
+
+#[test]
 fn user_data_inside_a_track_is_pinned_like_everything_else() {
     let make = |name: &str| {
         file(

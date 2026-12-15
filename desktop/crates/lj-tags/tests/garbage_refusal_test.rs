@@ -18,6 +18,7 @@ use lj_tags::write::{
     DurableWriter, FileRecoveryDirectory, FileTargetFile, RecoveryDirectory, WriteResult,
 };
 use lj_tags::write_plan::WritePlan;
+use lj_tags::TagRefusal;
 use support::write_fixtures;
 
 fn edit() -> TagEdits {
@@ -276,27 +277,22 @@ fn a_damaged_chunk_table_is_left_as_it_is_by_a_patch_that_moves_nothing() {
     assert_eq!(out[at..at + 16], m[at..at + 16]);
 }
 
-/// KOTLIN DEFECT, ported as it is (Mp4TagCodec.kt:378-381, hasUnexpectedChunkTable at 408-411):
-/// the guard before moving the audio refuses an `stco`/`co64` found outside a sample table, but
-/// never asks that every sample table HAS one. A track whose table is missing, or is of a type
-/// the writer does not know (here `stco` renamed `co65`), is moved with nothing to follow it. Such
-/// a file did not play before either (the table is mandatory), and the audio bytes are the same,
-/// so verification passes. Proposed fix: refuse case C with MP4_UNKNOWN_OFFSET_BOX unless every
-/// `moov/trak/mdia/minf/stbl` holds exactly one `stco` or `co64`.
+/// Before moving the audio, every `moov/trak/mdia/minf/stbl` must hold exactly one `stco` or
+/// `co64` (Mp4TagCodec.kt, `everySampleTableHasOneChunkTable`). A track whose table is missing,
+/// or is of a type the writer does not know (here `stco` renamed `co65`), would be moved with
+/// nothing to follow it: the rewrite is refused with MP4_UNKNOWN_OFFSET_BOX and nothing is written.
 #[test]
-fn kotlin_defect_a_sample_table_without_a_chunk_offset_table_is_moved_not_refused() {
+fn a_sample_table_without_a_chunk_offset_table_refuses_the_rewrite_that_moves_the_audio() {
     let (mut m, grow) = rewrite_fixture("m4a");
     let at = box_size_at(&m, b"stco");
     m[at + 4..at + 8].copy_from_slice(b"co65");
     let plan = Codec::Mp4.plan_from(&Bytes(&m), &grow);
     assert!(
-        matches!(plan, WritePlan::StreamingRewrite(_)),
+        matches!(plan, WritePlan::Refused(TagRefusal::Mp4UnknownOffsetBox)),
         "{}",
         describe(&plan)
     );
-    let out = lj_tags::write_plan::apply_in_memory(&m, &plan)
+    assert!(lj_tags::write_plan::apply_in_memory(&m, &plan)
         .unwrap()
-        .unwrap();
-    let failures = lj_tags::tag_verification::verify(Codec::Mp4, &Bytes(&m), &Bytes(&out), &grow);
-    assert!(failures.is_empty(), "{failures:?}");
+        .is_none());
 }

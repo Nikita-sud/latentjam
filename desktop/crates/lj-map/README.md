@@ -262,16 +262,17 @@ not change any result (no fast-math in Rust).
 No input made the Rust panic or hang in the tests (all loops are bounded; the perplexity search
 stops at 200 steps, the quadtree at depth 20).
 
-## Defects and remarks found in the C++ (ported as they are)
+## Defects and remarks found in the C++ (ported as they are) and the app
 
-1. App level, not in the core: with the experimental flag, `LibraryLayout.backendFor`
-   (`core/smart/.../cluster/LibraryLayout.kt:287-291`) sends every library of 61+ tracks to the
-   native core, but the core refuses n > 3000 (`ljmap.cc:12`, also `IosMapEmbeddingProvider.swift`),
-   so libraries of 3001..10,000 tracks (`MAX_TRACKS`) get "Native map backend unavailable or failed"
-   instead of a map (`MapEmbeddingBackend.kt:55`). The map-native README says the 3,000 limit is
-   kept, but no caller enforces it. Proposed fix: `experimentalBackend && n in 61..3000 ->
-   BarnesHutMapEmbedding` (Kotlin Barnes-Hut above), or lift the cap in `ljmap.cc` (the core is
-   linear in memory: 91 MB peak at 50k here). Not verified in the app.
+1. App level, not in the core, FIXED in the app: with the experimental flag,
+   `LibraryLayout.backendFor` (`core/smart/.../cluster/LibraryLayout.kt`) used to send every
+   library of 61+ tracks to the native core, which refuses n > 3000 (`ljmap.cc:12`, also
+   `IosMapEmbeddingProvider.swift`), so libraries of 3001..10,000 tracks got "Native map backend
+   unavailable or failed" instead of a map. The app now sends only `n in 61..3000`
+   (`BarnesHutMapEmbedding.MAX_TRACKS`); larger libraries keep the ordinary choice (approximate
+   above `EXACT_MAX_TRACKS`), and `MapMemoryBudget` follows the backend that runs. This crate has
+   no backend choice of its own (nothing in the workspace calls it yet): it names the core's
+   window as `MIN_TRACKS`/`MAX_TRACKS` for the caller that will make that choice.
 2. `ljmap.cc:15-16`: `n * dim` / `n * 2` in `int` cannot overflow within the cap; the Rust uses
    checked sizes anyway.
 3. Warm start scale: the Kotlin warm start passes stored positions in the 0..1 box
