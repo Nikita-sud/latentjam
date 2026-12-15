@@ -72,7 +72,14 @@ fn counting() -> bool {
     COUNTING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Allocations of 32 KB and more by power-of-two size class, counted when `HEAP` is set.
+static LARGE: [std::sync::atomic::AtomicUsize; 32] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 32];
+
 fn grew(bytes: usize) {
+    if bytes >= 32 * 1024 {
+        LARGE[bytes.ilog2() as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let live = LIVE.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed) + bytes;
     PEAK.fetch_max(live, std::sync::atomic::Ordering::Relaxed);
 }
@@ -306,6 +313,9 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
             Instant::now()
         };
         let live_before = heap_live();
+        for c in &LARGE {
+            c.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
         PEAK.store(live_before, std::sync::atomic::Ordering::Relaxed);
         planner.plan(request);
         loop {
@@ -326,6 +336,22 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
                 (PEAK.load(std::sync::atomic::Ordering::Relaxed) - live_before) as f64 / 1048576.0,
                 (heap_live() as f64 - live_before as f64) / 1048576.0
             );
+            let classes: Vec<String> = LARGE
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.load(std::sync::atomic::Ordering::Relaxed) > 0)
+                .map(|(b, c)| {
+                    format!(
+                        "{}K:{}",
+                        (1usize << b) / 1024,
+                        c.load(std::sync::atomic::Ordering::Relaxed)
+                    )
+                })
+                .collect();
+            eprintln!(
+                "  allocations of 32 KB and more by size class: {}",
+                classes.join(" ")
+            );
         }
         if s % 5 == 0 {
             eprintln!("resident after press {}: {}", s + 1, memory());
@@ -336,6 +362,11 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
         }
     }
     eprintln!("resident after {seeds} presses: {}", memory());
+    if std::env::var_os("RELIEF").is_some() {
+        let t = Instant::now();
+        lj_platform::prio::give_back_freed_memory();
+        eprintln!("after give-back ({:?}): {}", t.elapsed(), memory());
+    }
     if let Some(secs) = std::env::var("HOLD").ok().and_then(|v| v.parse().ok()) {
         // Time to look at the process from outside (vmmap, heap).
         std::thread::sleep(Duration::from_secs(secs));

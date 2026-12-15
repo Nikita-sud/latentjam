@@ -839,12 +839,19 @@ impl Worker {
         };
         // `smartTopUpCandidates(smartCandidatePool(...))`.
         let candidates: Vec<TrackDescriptor> = match &r.pool {
-            None => self
-                .eligible_tracks
-                .iter()
-                .filter(|t| wanted(&t.id))
-                .cloned()
-                .collect(),
+            None => {
+                // Room for every eligible track at once: grown by doubling, the list (some 4 MB
+                // at 10,000 tracks) went through blocks of every size on each press, which the
+                // system allocator kept rather than reused.
+                let mut all = Vec::with_capacity(self.eligible_tracks.len());
+                all.extend(
+                    self.eligible_tracks
+                        .iter()
+                        .filter(|t| wanted(&t.id))
+                        .cloned(),
+                );
+                all
+            }
             Some(pool) => {
                 let mut seen = HashSet::new();
                 pool.iter()
