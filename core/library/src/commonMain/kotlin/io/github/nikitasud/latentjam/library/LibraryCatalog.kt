@@ -66,6 +66,13 @@ public data class LibraryCatalog(
     public val genres: List<GenreGroup>,
     public val folders: List<FolderGroup>,
 ) {
+    /**
+     * The album whose [AlbumGroup.key] is [key], or one saved by an earlier build ([currentAlbumKey]): a key kept
+     * with a saved session finds its album after the way titles are read changed.
+     */
+    public fun albumByKey(key: String): AlbumGroup? =
+        albums.firstOrNull { it.key == key } ?: currentAlbumKey(key).let { current -> albums.firstOrNull { it.key == current } }
+
     public companion object {
 
         public fun build(
@@ -277,8 +284,6 @@ public data class LibraryCatalog(
         /** Sorts after every real name; U+FFFF has no assigned character above it. */
         private const val UNKNOWN_LAST = "￿"
 
-        /** Hoisted: `Regex(...)` compiles a pattern, and this runs once per track. */
-        private val WHITESPACE = Regex("\\s+")
 
         /**
          * Builds album groups without treating a cache-file URI as album identity.
@@ -460,8 +465,79 @@ public data class LibraryCatalog(
         private fun String?.normalizedKey(): String? = this
             ?.filterNot { it == '\u200B' || it == '\u200C' || it == '\u200D' || it == '\uFEFF' }
             ?.trim()
-            ?.replace(WHITESPACE, " ")
+            ?.collapseSpaces()
             ?.lowercase()
             ?.takeIf { it.isNotEmpty() }
+
+        /**
+         * Every run of [isKeySpace] as one plain space. Until 0.9.8 this was `Regex("\\s+")`, whose `\s` differs by
+         * platform: ASCII only on the JVM and iOS, ICU's `[\t\n\f\r\p{Z}]` on Android. An album tagged with a no-break
+         * space was then two albums on iOS and one on Android. The set here holds both, so reading a key written
+         * by either rule with this one gives the key this rule gives the title ([currentAlbumKey]).
+         */
+        private fun String.collapseSpaces(): String {
+            if (none(::isKeySpace)) return this
+            val out = StringBuilder(length)
+            var inRun = false
+            for (c in this) {
+                if (isKeySpace(c)) {
+                    if (!inRun) out.append(' ')
+                    inRun = true
+                } else {
+                    out.append(c)
+                    inRun = false
+                }
+            }
+            return out.toString()
+        }
+
+        /** Tab, line feed, vertical tab, form feed, carriage return, and Unicode's separators (Zs, Zl, Zp). */
+        private fun isKeySpace(c: Char): Boolean = when (c) {
+            '\t', '\n', '\u000B', '\u000C', '\r', ' ', '\u00A0', '\u1680', '\u2028', '\u2029', '\u202F', '\u205F', '\u3000' -> true
+            else -> c in '\u2000'..'\u200A'
+        }
+
+        /**
+         * [saved], an album's [AlbumGroup.key] as an earlier build wrote it, as this build writes it: its title and artist
+         * read again by today's rule. A key in no known form comes back as it is. The rule only ever joins spaces the
+         * old one left apart, so a title read again from its old key reads as the title itself does.
+         */
+        public fun currentAlbumKey(saved: String): String {
+            if (!saved.startsWith(KEY_PREFIX)) return saved
+            var at = KEY_PREFIX.length
+            fun component(): String? {
+                if (saved.startsWith("null", at)) {
+                    at += 4
+                    return null
+                }
+                val colon = saved.indexOf(':', at)
+                if (colon < 0) throw IllegalArgumentException()
+                val length = saved.substring(at, colon).toIntOrNull()?.takeIf { it >= 0 } ?: throw IllegalArgumentException()
+                if (colon + 1 + length > saved.length) throw IllegalArgumentException()
+                at = colon + 1 + length
+                return saved.substring(colon + 1, at)
+            }
+            fun expect(text: String): Boolean = saved.startsWith(text, at).also { if (it) at += text.length }
+            return try {
+                val title = component().normalizedKey()
+                val rest = when {
+                    expect(":artist:") -> {
+                        val name = component().normalizedKey()
+                        when {
+                            at == saved.length -> ":artist:${name.stableComponent()}"
+                            expect(":release:") -> ":artist:${name.stableComponent()}:release:${component().stableComponent()}"
+                            else -> return saved
+                        }
+                    }
+                    expect(":artwork:") -> ":artwork:${component().stableComponent()}"
+                    else -> return saved
+                }
+                if (at != saved.length) saved else "$KEY_PREFIX${title.stableComponent()}$rest"
+            } catch (_: IllegalArgumentException) {
+                saved
+            }
+        }
+
+        private const val KEY_PREFIX = "album:v2:"
     }
 }

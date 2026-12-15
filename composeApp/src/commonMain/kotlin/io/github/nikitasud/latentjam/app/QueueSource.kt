@@ -144,7 +144,8 @@ internal fun QueueSource.resolveGroup(catalog: LibraryCatalog?): QueueSourceGrou
     if (kind != QueueSourceKind.LIBRARY_GROUP || catalog == null) return null
     val route = reference ?: return null
     return when (route.substringBefore(':')) {
-        "album" -> catalog.albums.firstOrNull { "album:${it.key}" == route }
+        // A key saved by an earlier build is read again by today's rule ([LibraryCatalog.albumByKey]).
+        "album" -> catalog.albumByKey(route.removePrefix("album:"))
             ?.let(QueueSourceGroup::Album)
         "artist" -> catalog.artists.firstOrNull { "artist:${it.name.orEmpty()}" == route }
             ?.let(QueueSourceGroup::Artist)
