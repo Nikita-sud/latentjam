@@ -33,6 +33,11 @@ mod session;
 
 pub use session::{on_session_end, SESSION_END_WINDOW_CLASS};
 
+#[path = "windows_graphics.rs"]
+mod graphics;
+
+pub use graphics::real_graphics_card;
+
 const APP_FOLDER: &str = "LatentJam";
 
 /// The name Windows knows the program by. The installer writes the same one into the Start menu
