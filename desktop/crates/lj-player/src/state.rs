@@ -3,7 +3,7 @@
 
 //! What the player is asked to do and what it shows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,6 +28,26 @@ pub enum Command {
     PlayInOrder {
         tracks: Vec<TrackDescriptor>,
         index: usize,
+    },
+    /// A start that planned its queue first (`playPlannedFrom`, ForYouPlayback.kt): `tracks` from
+    /// row `index` as [`Command::PlayTracks`] plays them, each SMART row carrying its place in
+    /// the plan (`positions`), then on from `resume_at_ms` when it is an unfinished track's.
+    /// Ignored when the listener started other music since `user_starts` was read (the plan took
+    /// seconds; what they picked meanwhile is the newer wish): `None` plays in any case.
+    PlayPlanned {
+        tracks: Vec<TrackDescriptor>,
+        index: usize,
+        positions: HashMap<TrackId, i32>,
+        resume_at_ms: Option<i64>,
+        unless_started_since: Option<u64>,
+    },
+    /// SMART's continuation after a For You row (`appendSmartPlan`): appended only to the queue
+    /// that row started (exactly the rows of `row`, any order) and not under repeat all, where
+    /// the row itself loops. Each appended track carries its place in the plan.
+    AppendSmartPlan {
+        tracks: Vec<TrackDescriptor>,
+        positions: HashMap<TrackId, i32>,
+        row: Vec<TrackId>,
     },
     /// Plays files opened from outside (the command line, Finder): they replace the queue, and a
     /// file the library does not hold plays as a temporary track (no history, not added).
@@ -124,6 +144,10 @@ pub struct PlayerState {
     /// The last thing that went wrong (a file that would not play, the sound device), for the
     /// window to show. Cleared when a track starts.
     pub last_error: Option<String>,
+    /// Counts the starts the listener asked for (a tapped track, a played list, a planned
+    /// start, opened files, a queue row): a start that plans first reads it when tapped and
+    /// stands down if it moved (`LaterStartWatch`).
+    pub user_starts: u64,
 }
 
 impl Default for PlayerState {
@@ -145,6 +169,7 @@ impl Default for PlayerState {
             equalizer: EqSettings::default(),
             sleep_timer: SleepTimerState::Off,
             last_error: None,
+            user_starts: 0,
         }
     }
 }

@@ -135,6 +135,12 @@ impl SmartQueue {
         self.continuations_dirty = true;
     }
 
+    /// `id` is the plan's row `position` (an appended continuation).
+    pub(super) fn set_plan_position(&mut self, id: TrackId, position: i32) {
+        self.plan_positions.insert(id, position);
+        self.continuations_dirty = true;
+    }
+
     /// The listener removed a row of `id` (`recordSmartRemoval`).
     pub(super) fn removed(&mut self, id: TrackId) {
         record_smart_removal(&mut self.removed_ids, id);
