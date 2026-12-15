@@ -49,6 +49,10 @@ pub enum Command {
         positions: HashMap<TrackId, i32>,
         row: Vec<TrackId>,
     },
+    /// The next start the listener asks for (a played list, a planned start, opened files) comes
+    /// from this collection: its listens log it as their parent (`parentCollectionId`, "foryou"
+    /// for For You). A start without one logs no parent.
+    NextStartFrom(Option<String>),
     /// Plays files opened from outside (the command line, Finder): they replace the queue, and a
     /// file the library does not hold plays as a temporary track (no history, not added).
     OpenFiles(Vec<PathBuf>),

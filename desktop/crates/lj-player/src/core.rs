@@ -169,6 +169,10 @@ pub struct PlayerCore {
     shut: bool,
     /// [`PlayerState::user_starts`].
     user_starts: u64,
+    /// What [`Command::NextStartFrom`] named for the next start, and the parent of the queue
+    /// playing now.
+    next_parent: Option<Arc<str>>,
+    queue_parent: Option<Arc<str>>,
 }
 
 fn system_clock() -> i64 {
@@ -241,6 +245,8 @@ impl PlayerCore {
             media_art_for: None,
             media_art: None,
             user_starts: 0,
+            next_parent: None,
+            queue_parent: None,
             listeners: Vec::new(),
             shut: false,
         };
@@ -466,14 +472,29 @@ impl PlayerCore {
             self.shutdown();
             return;
         }
-        if let Command::PlayPlanned {
-            unless_started_since: Some(seen),
-            ..
-        } = &command
-        {
-            if *seen != self.user_starts {
-                return;
+        if let Command::NextStartFrom(parent) = &command {
+            self.next_parent = parent.as_deref().map(Arc::from);
+            return;
+        }
+        if matches!(
+            command,
+            Command::PlayTracks { .. }
+                | Command::PlayInOrder { .. }
+                | Command::PlayPlanned { .. }
+                | Command::OpenFiles(_)
+        ) {
+            // A start that stands down takes its parent with it.
+            let parent = self.next_parent.take();
+            if let Command::PlayPlanned {
+                unless_started_since: Some(seen),
+                ..
+            } = &command
+            {
+                if *seen != self.user_starts {
+                    return;
+                }
             }
+            self.queue_parent = parent;
         }
         if matches!(
             command,
@@ -646,7 +667,7 @@ impl PlayerCore {
                 MediaButton::Stop => Command::Stop,
                 MediaButton::SeekTo(ms) => Command::SeekTo(ms.min(i64::MAX as u64) as i64),
             }),
-            Command::Shutdown => {}
+            Command::Shutdown | Command::NextStartFrom(_) => {}
         }
         self.smart_top_up();
         self.wake_output();
@@ -1316,6 +1337,7 @@ impl PlayerCore {
                     .track
                     .as_ref()
                     .and_then(|t| self.smart.plan_positions.get(&t.id).copied()),
+                parent_id: self.queue_parent.clone(),
             };
             h.on_state(&view, now);
         }
