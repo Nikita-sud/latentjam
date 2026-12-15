@@ -404,6 +404,9 @@ pub(crate) struct GraphProto {
     pub initializers: Vec<TensorProto>,
     pub inputs: Vec<ValueInfoProto>,
     pub outputs: Vec<ValueInfoProto>,
+    /// Declared types and shapes of intermediate values (ONNX Runtime keeps them; its fusions
+    /// read them).
+    pub value_info: Vec<ValueInfoProto>,
     pub has_sparse: bool,
 }
 
@@ -417,6 +420,7 @@ impl GraphProto {
                 5 => g.initializers.push(TensorProto::parse(as_bytes(&v)?)?),
                 11 => g.inputs.push(ValueInfoProto::parse(as_bytes(&v)?, 1)?),
                 12 => g.outputs.push(ValueInfoProto::parse(as_bytes(&v)?, 1)?),
+                13 => g.value_info.push(ValueInfoProto::parse(as_bytes(&v)?, 1)?),
                 15 => g.has_sparse = true,
                 _ => {}
             }

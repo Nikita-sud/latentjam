@@ -3,14 +3,15 @@
 
 //! The three shipped models on generated inputs, their output bits reduced to one number each.
 //!
-//! The numbers below were taken on aarch64, where every output of the golden set is bit-identical
-//! to ONNX Runtime 1.26. The golden set itself is too large for the repository, so this test is what
-//! tells another processor family (x86-64 with or without AVX2) that its arithmetic gives the same
-//! bits. It needs only the model files of the repository.
+//! The numbers below were taken on aarch64, once per [`Contraction`]: `Gcc`, where every output of
+//! the golden set is bit-identical to ONNX Runtime 1.26's Linux wheel, and `Clang`, the phone's
+//! arithmetic (the app's default). The golden set itself is too large for the repository, so this
+//! test is what tells another processor family (x86-64 with or without AVX2) that its arithmetic
+//! gives the same bits. It needs only the model files of the repository.
 
 mod common;
 
-use lj_infer::{Data, Model, Options, Session, Tensor, TensorView};
+use lj_infer::{Contraction, Data, Model, Options, Session, Tensor, TensorView};
 
 /// xorshift64*: the same stream on every machine.
 struct Rng(u64);
@@ -54,13 +55,13 @@ fn fingerprint(outputs: &[(String, Tensor)]) -> u64 {
     h
 }
 
-fn load(model: &str) -> Model {
+fn load(model: &str, c: Contraction) -> Model {
     let p = common::models_dir().join(format!("{model}.onnx"));
-    Model::load(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    Model::load_with(&p, c).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-fn audio(seed: u64) -> u64 {
-    let m = load("mnv4_audio");
+fn audio(seed: u64, c: Contraction) -> u64 {
+    let m = load("mnv4_audio", c);
     let name = m.inputs()[0].name.clone();
     let mut rng = Rng(seed);
     // Ten seconds at 32 kHz: a 500 Hz triangle wave under noise, at a level music has. Only exact
@@ -85,8 +86,8 @@ fn audio(seed: u64) -> u64 {
     fingerprint(&out)
 }
 
-fn text(batch: usize, len: usize, seed: u64) -> u64 {
-    let m = load("text_encoder");
+fn text(batch: usize, len: usize, seed: u64, c: Contraction) -> u64 {
+    let m = load("text_encoder", c);
     let mut rng = Rng(seed);
     let ids: Vec<i64> = (0..batch * len)
         .map(|_| 5 + (rng.next() % 2000) as i64)
@@ -108,8 +109,8 @@ fn text(batch: usize, len: usize, seed: u64) -> u64 {
     fingerprint(&out)
 }
 
-fn head(batch: usize, seed: u64) -> u64 {
-    let m = load("universal_semantic_head");
+fn head(batch: usize, seed: u64, c: Contraction) -> u64 {
+    let m = load("universal_semantic_head", c);
     let mut rng = Rng(seed);
     let v: Vec<f32> = (0..batch * 960).map(|_| rng.unit() * 0.1).collect();
     let shape = [batch, 960];
@@ -120,24 +121,22 @@ fn head(batch: usize, seed: u64) -> u64 {
     fingerprint(&out)
 }
 
-#[test]
-fn output_bits_are_the_same_on_every_processor() {
+fn check(c: Contraction, want: [u64; 7]) {
     let got = [
-        ("audio seed 1", audio(1)),
-        ("audio seed 2", audio(0x9E37_79B9_7F4A_7C15)),
-        ("text 1x16", text(1, 16, 3)),
-        ("text 1x48", text(1, 48, 4)),
-        ("text 4x64", text(4, 64, 5)),
-        ("head 1", head(1, 6)),
-        ("head 16", head(16, 7)),
+        ("audio seed 1", audio(1, c)),
+        ("audio seed 2", audio(0x9E37_79B9_7F4A_7C15, c)),
+        ("text 1x16", text(1, 16, 3, c)),
+        ("text 1x48", text(1, 48, 4, c)),
+        ("text 4x64", text(4, 64, 5, c)),
+        ("head 1", head(1, 6, c)),
+        ("head 16", head(16, 7, c)),
     ];
-    let want: [u64; 7] = WANT;
     let mut bad = Vec::new();
     for ((name, g), w) in got.iter().zip(want) {
-        println!("{name}: {g:#018x}");
+        println!("{c:?} {name}: {g:#018x}");
         if *g != w {
             bad.push(format!(
-                "{name}: got {g:#018x}, the aarch64 value is {w:#018x}"
+                "{c:?} {name}: got {g:#018x}, the aarch64 value is {w:#018x}"
             ));
         }
     }
@@ -148,7 +147,14 @@ fn output_bits_are_the_same_on_every_processor() {
     );
 }
 
-const WANT: [u64; 7] = [
+#[test]
+fn output_bits_are_the_same_on_every_processor() {
+    check(Contraction::Gcc, WANT_GCC);
+    check(Contraction::Clang, WANT_CLANG);
+}
+
+/// `Gcc`: the values this test held before the phone's arithmetic became the default.
+const WANT_GCC: [u64; 7] = [
     0x542c_ec14_e49d_11ba,
     0x1c6c_778c_aaed_16bd,
     0xf15e_47e9_1bb0_878f,
@@ -156,4 +162,16 @@ const WANT: [u64; 7] = [
     0x43df_a657_d1e1_e3ff,
     0x8f02_0a66_c9d5_c39a,
     0x6950_852f_04e8_0c18,
+];
+
+/// `Clang`, the phone's arithmetic. The two audio inputs happen to give a ReduceL2 sum that both
+/// roundings agree on.
+const WANT_CLANG: [u64; 7] = [
+    0x542c_ec14_e49d_11ba,
+    0x1c6c_778c_aaed_16bd,
+    0x39fa_e0b9_f12f_2775,
+    0xf962_bc25_6ddc_a4f3,
+    0xcf1c_dc3a_d0bd_7b46,
+    0x1d07_6834_6d39_16e0,
+    0x9782_ee69_9783_2e35,
 ];

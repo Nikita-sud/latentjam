@@ -4,6 +4,10 @@
 //! Against ONNX Runtime 1.26 (the golden data of `desktop/tools/infer-golden`, env `LJ_INFER_GOLDEN`):
 //! every model output of every case, every node output of the traced cases (per operator), thread
 //! count independence, and timings. Skips with a note when `LJ_INFER_GOLDEN` is unset.
+//!
+//! The goldens come from the Linux pip wheel (a GCC build), so every model here is loaded with
+//! [`Contraction::Gcc`]; the app's default, [`Contraction::Clang`], is the phone's arithmetic and
+//! differs from these goldens in ReduceL2, MatMulIntegerToFloat and SkipLayerNormalization.
 
 mod common;
 
@@ -11,7 +15,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::{diff, Case, Diff};
-use lj_infer::{Data, Model, Options, Session, Tensor, TensorView};
+use lj_infer::{Contraction, Data, Model, Options, Session, Tensor, TensorView};
 
 const MODELS: [&str; 3] = ["mnv4_audio", "text_encoder", "universal_semantic_head"];
 
@@ -29,7 +33,7 @@ fn view(t: &Tensor) -> TensorView<'_> {
 
 fn load(model: &str) -> Model {
     let p = common::models_dir().join(format!("{model}.onnx"));
-    Model::load(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    Model::load_with(&p, Contraction::Gcc).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
 fn inputs(case: &Case) -> Vec<(String, Tensor)> {

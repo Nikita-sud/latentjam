@@ -9,13 +9,18 @@
 //! multiply-adds starting from zero; block results are combined in order as `acc * alpha` for the
 //! first block and `fma(acc, alpha, C)` after it (with a Gemm bias, C starts as the bias).
 //!
-//! Integer: exact 32-bit accumulation; `MatMulIntegerToFloat` then rounds once with
-//! `fma(float(acc), scale, bias)`.
+//! Integer: exact 32-bit accumulation; `MatMulIntegerToFloat` then applies scale and bias as the
+//! model's [`crate::Contraction`] says: `float(acc) * scale + bias` with two roundings under
+//! `Clang` (Android's ORT, the phone; the same bits as the unfused MatMulInteger, Cast, Mul and Add
+//! nodes), one rounding `fma(float(acc), scale, bias)` under `Gcc` (the Linux wheel). The text
+//! encoder's reference for `Clang` is ORT's macOS arm64 wheel (also a Clang build, KleidiAI off),
+//! 260 of 260 realistic inputs equal; the phone itself was compared only on the audio model.
 
 use super::broadcast::broadcast_shapes;
 use super::igemm::{self, PackedB};
 use super::simd::features;
 use super::Ctx;
+use crate::contraction::Rounding;
 use crate::error::{rt, Error, Result};
 use crate::tensor::{numel, Data, Tensor};
 use crate::workers::Workers;
@@ -1101,11 +1106,16 @@ fn add_scaled(row: &mut [i32], off: i32, colsum: &[i32]) {
 }
 
 /// `out[j] = fma(float(acc[j]), s, bias[j])` (or `float(acc[j]) * s`). The portable twin.
-fn scale_row_plain(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
+/// `out = float(acc) * s (+ bias)`: with a bias, one rounding when `FUSED`, else two.
+fn scale_row_plain<const FUSED: bool>(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
     match bias {
         Some(bv) => {
             for ((o, &a), &b) in out.iter_mut().zip(acc).zip(bv) {
-                *o = (a as f32).mul_add(s, b);
+                *o = if FUSED {
+                    (a as f32).mul_add(s, b)
+                } else {
+                    a as f32 * s + b
+                };
             }
         }
         None => {
@@ -1118,7 +1128,12 @@ fn scale_row_plain(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
-unsafe fn scale_row_neon(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
+unsafe fn scale_row_neon<const FUSED: bool>(
+    acc: &[i32],
+    s: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+) {
     use std::arch::aarch64::*;
     let n = out
         .len()
@@ -1129,23 +1144,24 @@ unsafe fn scale_row_neon(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f
     while j + 4 <= n {
         let x = vcvtq_f32_s32(vld1q_s32(acc.as_ptr().add(j)));
         let r = match bias {
-            Some(bv) => vfmaq_f32(vld1q_f32(bv.as_ptr().add(j)), x, vs),
+            Some(bv) if FUSED => vfmaq_f32(vld1q_f32(bv.as_ptr().add(j)), x, vs),
+            Some(bv) => vaddq_f32(vmulq_f32(x, vs), vld1q_f32(bv.as_ptr().add(j))),
             None => vmulq_f32(x, vs),
         };
         vst1q_f32(out.as_mut_ptr().add(j), r);
         j += 4;
     }
-    scale_row_plain(&acc[j..n], s, bias.map(|b| &b[j..n]), &mut out[j..n]);
+    scale_row_plain::<FUSED>(&acc[j..n], s, bias.map(|b| &b[j..n]), &mut out[j..n]);
 }
 
-fn scale_row(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
+fn scale_row<const FUSED: bool>(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
     #[cfg(target_arch = "aarch64")]
     if features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside every slice.
-        unsafe { scale_row_neon(acc, s, bias, out) };
+        unsafe { scale_row_neon::<FUSED>(acc, s, bias, out) };
         return;
     }
-    scale_row_plain(acc, s, bias, out)
+    scale_row_plain::<FUSED>(acc, s, bias, out)
 }
 
 /// Exact `sum_k (a - za)(b - zb)` for every output, as i32.
@@ -1242,6 +1258,7 @@ pub(crate) fn matmul_integer_to_float(
     ib: Option<&IntB>,
     scale: &Tensor,
     bias: Option<&Tensor>,
+    epilogue: Rounding,
     ctx: &mut Ctx,
 ) -> Result<Tensor> {
     let (shape, acc) = int_gemm(a, b, za, zb, ib, ctx)?;
@@ -1260,7 +1277,11 @@ pub(crate) fn matmul_integer_to_float(
     if sv.len() == 1 {
         let s = sv[0];
         for (row_o, row_a) in out.chunks_mut(n.max(1)).zip(acc.chunks(n.max(1))) {
-            scale_row(row_a, s, bias_v, row_o);
+            if epilogue == Rounding::Fused {
+                scale_row::<true>(row_a, s, bias_v, row_o);
+            } else {
+                scale_row::<false>(row_a, s, bias_v, row_o);
+            }
         }
     } else {
         // Not a fused pattern ORT supports: keep the separate roundings of Cast -> Mul -> Add.
@@ -1366,13 +1387,40 @@ mod tests {
         for bv in [Some(&bias[..]), None] {
             let mut a = vec![0.0f32; 37];
             let mut b = vec![0.0f32; 37];
-            scale_row_plain(&acc, 1.37e-4, bv, &mut a);
-            scale_row(&acc, 1.37e-4, bv, &mut b);
+            scale_row_plain::<true>(&acc, 1.37e-4, bv, &mut a);
+            scale_row::<true>(&acc, 1.37e-4, bv, &mut b);
+            assert_eq!(
+                a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            scale_row_plain::<false>(&acc, 1.37e-4, bv, &mut a);
+            scale_row::<false>(&acc, 1.37e-4, bv, &mut b);
             assert_eq!(
                 a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
                 b.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
             );
         }
+    }
+
+    /// Scale and bias where one and two roundings differ: `s = float(1/3) = 11184811 * 2^-25`, so
+    /// `3 * s = 1 + 2^-25` exactly. Fused with the bias -1 that is `2^-25`; rounded first it is
+    /// 1 (the unit near 1 is 2^-23), and `1 - 1 = 0`. Six columns: the NEON kernel's four and the
+    /// plain tail's two.
+    #[test]
+    fn scale_row_rounds_as_told() {
+        let s = 1.0f32 / 3.0;
+        let acc = [3i32; 6];
+        let bias = [-1.0f32; 6];
+        let tiny = 1.0f32 / 33_554_432.0;
+        let mut out = [9.0f32; 6];
+        scale_row::<true>(&acc, s, Some(&bias), &mut out);
+        assert_eq!(out, [tiny; 6]);
+        scale_row_plain::<true>(&acc, s, Some(&bias), &mut out);
+        assert_eq!(out, [tiny; 6]);
+        scale_row::<false>(&acc, s, Some(&bias), &mut out);
+        assert_eq!(out, [0.0; 6]);
+        scale_row_plain::<false>(&acc, s, Some(&bias), &mut out);
+        assert_eq!(out, [0.0; 6]);
     }
 
     /// The reference: per element, blocked sequential fma chains.
