@@ -1,0 +1,1511 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The planning half of `DefaultSimilarityEngine.kt` (core/smart, `smart`): restoring the stored
+//! rows (`initialize`), reconciling them with the library (`synchronizeLibrary`), the press
+//! snapshot and its caches (`snapshotFor`), and the queue itself (`smartQueue` /
+//! `continueSmartQueue` → `planQueue` → `planAudioQueue` → `SmartChain.build` →
+//! `JourneySequencer.order` → `rememberWalk`), with Engine B's activation, the walk cache, the
+//! metadata fallback and its labels.
+//!
+//! The engine reads its rows through [`IndexStore`]s (the Kotlin `IndexStore`s) and asks an
+//! [`EmbeddingBackend`] only for a seed without an audio row. Not ported here: indexing the
+//! library (`indexLibrary`, `stageLibraryIndex`, energy passes, saving snapshots), the semantic
+//! head (`classify`; the energies come from the stored pass as in a relaunched app), the learned
+//! scorer, the background hub job (a hub penalty is computed inline for the snapshot's own rows
+//! and kept, as `hubPenaltyFor` does), iOS container moves and the restore retries.
+//!
+//! [`chooser`] ports `EngineNextTrackChooser.kt`.
+
+pub mod chooser;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use lj_analysis::identity::{
+    audio_failure_identity, audio_vector_identity, semantic_text_vector_identity,
+    text_vector_identity, IdentityDigests,
+};
+use lj_analysis::index::VectorTable;
+use lj_analysis::store::IndexStore;
+use lj_analysis::text::metadata_string;
+use lj_history::types::TrackId;
+
+use crate::chain::engine_types::EngineError;
+use crate::chain::metadata_fallback::{self, TextRows};
+use crate::chain::rerank::{COMPANION_POINTS, JUDGED_WEIGHTS, SOUND_FLOOR};
+use crate::chain::smart_chain::{
+    ChainResult, ChainWalk, EngineTuning, PickTrace, SmartChain, CANDIDATE_WIDTH, WALK_WINDOW,
+};
+use crate::chain::{
+    ChainSnapshot, ChainTuning, CompanionMembership, CompanionWeights, JourneySequencer,
+    SmartEngineConfig, ThemePool,
+};
+use crate::personal::term::{PersonalInputs, PersonalTerm};
+use crate::snapshot::build::usable_audio;
+use crate::snapshot::engine::{build_press_snapshot, snapshot_rows, HubCache, PressInputs};
+use crate::snapshot::{Portable, SmartTrack, AUDIO_DIM, TEXT_DIM};
+use crate::text::metadata::{TrackMeta, TrackMetaFields};
+use crate::text::queue_classes::QueueClasses;
+use crate::text::{AlbumGuess, EngineText, SmartKnowledge};
+use crate::types::{SmartHistoryEvent, TrackDescriptor};
+
+/// `TEXT_INDEX_VERSION`: the trusted text rows' store version.
+pub const TEXT_INDEX_VERSION: &str = lj_analysis::text::TEXT_INDEX_VERSION;
+/// `MIN_AUDIO_CORPUS`: the warm-up requirement's ceiling.
+pub const MIN_AUDIO_CORPUS: usize = 64;
+/// `MIN_AUDIO_CORPUS_FLOOR`: below this the metadata queue is the more honest one.
+pub const MIN_AUDIO_CORPUS_FLOOR: usize = 24;
+/// `WALKS_KEPT`: continuation walks kept for top-ups.
+pub const WALKS_KEPT: usize = 4;
+/// `TEXT_ENCODE_CACHE`: text-encoder outputs kept by input string.
+pub const TEXT_ENCODE_CACHE: usize = 64;
+
+/// `SEM_TEXT_INDEX_VERSION`: Engine B's artist-free rows' store version.
+pub fn sem_text_index_version() -> String {
+    format!("{TEXT_INDEX_VERSION}-b")
+}
+
+/// `energyVersion(encoder)`: the stored energy pass's version for an audio encoder.
+pub fn energy_version(encoder: &str) -> String {
+    format!("semantic-energy-v1-{encoder}")
+}
+
+/// `requiredAudioCorpus(librarySize)`: audio rows a library needs before SMART plans on audio.
+pub fn required_audio_corpus(library_size: usize) -> usize {
+    let coverage_target = (library_size * 4).div_ceil(5);
+    MIN_AUDIO_CORPUS_FLOOR
+        .max(coverage_target)
+        .min(MIN_AUDIO_CORPUS.min(library_size))
+}
+
+/// `EmbeddingBackend` as planning uses it: the audio encoder, asked only for a seed without a row.
+pub trait EmbeddingBackend {
+    /// `loadModel()`.
+    fn load_model(&mut self) -> Result<(), EngineError>;
+    /// `embed(descriptor)`: the track's raw audio vector.
+    fn embed(&mut self, track: &TrackDescriptor) -> Result<Vec<f32>, EngineError>;
+}
+
+/// `TextEncoder`: the on-device metadata text encoder.
+pub trait TextEncoder {
+    /// `load()`: whether the encoder is usable.
+    fn load(&mut self) -> bool;
+    /// `encode(metadata)`: the vector of one metadata string, `None` when it cannot.
+    fn encode(&mut self, metadata: &str) -> Option<Vec<f32>>;
+}
+
+/// The stores an engine restores from (`IndexStore`s of the Kotlin engine's bindings).
+pub struct EngineStores {
+    /// The audio rows (`store`).
+    pub audio: Box<dyn IndexStore>,
+    /// The trusted text rows (`textStore`).
+    pub text: Option<Box<dyn IndexStore>>,
+    /// The stored energy pass (`energyStore`).
+    pub energy: Option<Box<dyn IndexStore>>,
+    /// Engine B's artist-free text rows (`semTextStore`).
+    pub sem_text: Option<Box<dyn IndexStore>>,
+}
+
+/// How the engine answered a call (the `SMART: queue=...` line it printed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QueueLabel {
+    /// `audio-geometry`: the chain planned (or, when its plan came back empty, the fallback
+    /// answered under this label, as in the Kotlin).
+    AudioGeometry,
+    /// `metadata`: the audio-corpus gate or a memory failure sent the call to the fallback.
+    Metadata,
+    /// `metadata-seed-unanalysed`: no line was printed and the seed's embed was tried (and
+    /// failed), so the fallback answered.
+    MetadataSeedUnanalysed,
+    /// No line and no embed attempt (an engine that is not ready, a seed whose audio is known
+    /// to fail).
+    Unlabelled,
+}
+
+impl QueueLabel {
+    /// The label as written in the logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            QueueLabel::AudioGeometry => "audio-geometry",
+            QueueLabel::Metadata => "metadata",
+            QueueLabel::MetadataSeedUnanalysed => "metadata-seed-unanalysed",
+            QueueLabel::Unlabelled => "none",
+        }
+    }
+}
+
+/// What one `smartQueue` / `continueSmartQueue` call returned and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuePlan {
+    /// The returned ids, in queue order.
+    pub ids: Vec<String>,
+    /// How it was planned.
+    pub label: QueueLabel,
+    /// `snapshotEngineB` after the call: whether the snapshot ran Engine B.
+    pub engine_b: bool,
+    /// The rows the personal term changed, as `onPersonalChanged` last reported them during the
+    /// call; `None` when it never reported (no personal inputs, or nothing changed).
+    pub personal_changed: Option<Vec<String>>,
+    /// Embeds the call attempted for its seed.
+    pub seed_embed_attempts: u32,
+}
+
+/// One traced pick as `SmartTraceHook.line` writes it: the seed, the pick, its chain position
+/// and every scored candidate's id and values, each rounded as the hook rounds
+/// (`round(x * 10000f) / 10000f`, ties to even).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TracedPick {
+    /// `seed`.
+    pub seed: String,
+    /// `pick`.
+    pub pick: String,
+    /// `position`.
+    pub position: usize,
+    /// `candidates`: id and the score, the correction and the 12 `Rerank` features.
+    pub candidates: Vec<(String, [f32; CANDIDATE_WIDTH - 1])>,
+}
+
+/// `round(x * 10000f) / 10000f` with `kotlin.math.round` (ties to even).
+pub fn trace_round(x: f32) -> f32 {
+    (x * 10000.0).round_ties_even() / 10000.0
+}
+
+/// `SmartTraceHook.line(snapshot, seed, t)` as a value.
+pub fn traced_pick(snapshot: &ChainSnapshot, seed: &str, t: &PickTrace) -> TracedPick {
+    let mut candidates = Vec::new();
+    let mut c = 0;
+    while c + CANDIDATE_WIDTH <= t.candidates.len() {
+        let row = t.candidates[c] as usize;
+        let id = snapshot.id(row).unwrap_or_default().to_string();
+        let mut values = [0f32; CANDIDATE_WIDTH - 1];
+        for k in 1..CANDIDATE_WIDTH {
+            values[k - 1] = trace_round(t.candidates[c + k]);
+        }
+        candidates.push((id, values));
+        c += CANDIDATE_WIDTH;
+    }
+    TracedPick {
+        seed: seed.to_string(),
+        pick: snapshot.id(t.row).unwrap_or_default().to_string(),
+        position: t.position,
+        candidates,
+    }
+}
+
+/// Where traced picks go (`SmartTraceHook.sink`).
+pub type TraceSink = Box<dyn FnMut(TracedPick)>;
+
+/// `TrackTable`: the known tracks by id, in insertion order.
+#[derive(Default)]
+struct TrackTable {
+    tracks: Vec<TrackDescriptor>,
+    at: HashMap<String, usize>,
+}
+
+impl TrackTable {
+    fn get(&self, id: &str) -> Option<&TrackDescriptor> {
+        self.at.get(id).map(|&i| &self.tracks[i])
+    }
+
+    /// `set`: replaces in place, or appends.
+    fn set(&mut self, track: &TrackDescriptor) {
+        match self.at.get(&track.id) {
+            Some(&i) => self.tracks[i] = track.clone(),
+            None => {
+                self.at.insert(track.id.clone(), self.tracks.len());
+                self.tracks.push(track.clone());
+            }
+        }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.tracks.retain(|t| keep(&t.id));
+        self.at = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.clone(), i))
+            .collect();
+    }
+}
+
+/// `SemTextCoverage`: how far Engine B's rows cover the shown known tracks at a revision.
+#[derive(Clone, Copy)]
+struct SemTextCoverage {
+    revision: i64,
+    expected: usize,
+    current: usize,
+}
+
+impl SemTextCoverage {
+    fn ready(&self, already_active: bool) -> bool {
+        if self.expected == 0 {
+            return true;
+        }
+        if already_active && self.current >= self.expected.min(MIN_AUDIO_CORPUS_FLOOR) {
+            return true;
+        }
+        self.current * 5 >= self.expected * 4 && self.current >= self.expected.min(2)
+    }
+}
+
+/// `SnapshotCache`.
+struct SnapshotCache {
+    revision: i64,
+    snapshot: Arc<ChainSnapshot>,
+    want_engine_b: bool,
+    engine_b: bool,
+}
+
+/// `CachedWalk`.
+#[derive(Clone)]
+struct CachedWalk {
+    walk: ChainWalk,
+    order: Vec<String>,
+    companion_groups: Vec<Vec<String>>,
+    planned_at: usize,
+}
+
+/// `ResumedWalk`.
+struct ResumedWalk {
+    walk: ChainWalk,
+    through: Vec<String>,
+}
+
+/// The text index as the fallback reads it.
+struct TableRows<'a>(&'a VectorTable);
+
+impl TextRows for TableRows<'_> {
+    fn text_row(&self, id: &str) -> Option<Vec<f32>> {
+        self.0.vector(id)
+    }
+}
+
+/// `continuesSmartPlan(plannedBefore, queuedBefore)` (SimilarityEngine.kt): whether a queue's
+/// tracks before its tail share any track with what a plan saw before its own picks.
+pub fn continues_smart_plan(planned_before: &[String], queued_before: &[String]) -> bool {
+    if planned_before.is_empty() || queued_before.is_empty() {
+        return false;
+    }
+    let planned: HashSet<&String> = planned_before.iter().collect();
+    queued_before.iter().any(|q| planned.contains(q))
+}
+
+/// The engine (`DefaultSimilarityEngine`) with its planning state.
+pub struct SmartEngine {
+    config: SmartEngineConfig,
+    stores: EngineStores,
+    backend: Box<dyn EmbeddingBackend>,
+    text_encoder: Option<Box<dyn TextEncoder>>,
+    text: Arc<EngineText>,
+    knowledge: Option<Arc<SmartKnowledge>>,
+    ready: bool,
+    artist_run_penalty: f32,
+    known: TrackTable,
+    not_shown: HashSet<String>,
+    index: VectorTable,
+    audio_identities: IdentityDigests,
+    audio_failures: IdentityDigests,
+    text_index: VectorTable,
+    text_identities: IdentityDigests,
+    sem_text_index: Option<VectorTable>,
+    sem_text_identities: IdentityDigests,
+    sem_coverage: Option<SemTextCoverage>,
+    snapshot_engine_b: bool,
+    index_revision: i64,
+    audio_revision: i64,
+    snapshot_cache: Option<SnapshotCache>,
+    hub_cache: Option<HubCache>,
+    energies: HashMap<String, f32>,
+    energy_identities: HashMap<String, String>,
+    text_encoder_loaded: bool,
+    audio_model_loaded: bool,
+    text_encode_cache: Vec<(String, Vec<f32>)>,
+    seed_timeouts: HashMap<String, String>,
+    walks: Vec<(String, CachedWalk)>,
+    trace: Option<TraceSink>,
+    printed: Option<QueueLabel>,
+    embed_attempts: u32,
+}
+
+impl SmartEngine {
+    /// `DefaultSimilarityEngine(backend, index, store, config, ..., textEncoder, artistKnowledge,
+    /// textIndex, textStore, energyStore, semTextStore)` with the production row stores: audio and
+    /// Engine B rows kept as halves, text rows as floats.
+    pub fn new(
+        config: SmartEngineConfig,
+        stores: EngineStores,
+        backend: Box<dyn EmbeddingBackend>,
+        text_encoder: Option<Box<dyn TextEncoder>>,
+        knowledge: Option<Arc<SmartKnowledge>>,
+    ) -> SmartEngine {
+        let text = Arc::new(EngineText::new(knowledge.clone(), config.artist_sets));
+        SmartEngine {
+            artist_run_penalty: config.artist_run_penalty.max(0.0),
+            sem_text_index: config.engine_b.then(|| VectorTable::new(TEXT_DIM, true)),
+            config,
+            stores,
+            backend,
+            text_encoder,
+            text,
+            knowledge,
+            ready: false,
+            known: TrackTable::default(),
+            not_shown: HashSet::new(),
+            index: VectorTable::new(AUDIO_DIM, true),
+            audio_identities: IdentityDigests::new(),
+            audio_failures: IdentityDigests::new(),
+            text_index: VectorTable::new(TEXT_DIM, false),
+            text_identities: IdentityDigests::new(),
+            sem_text_identities: IdentityDigests::new(),
+            sem_coverage: None,
+            snapshot_engine_b: false,
+            index_revision: 0,
+            audio_revision: 0,
+            snapshot_cache: None,
+            hub_cache: None,
+            energies: HashMap::new(),
+            energy_identities: HashMap::new(),
+            text_encoder_loaded: false,
+            audio_model_loaded: false,
+            text_encode_cache: Vec::new(),
+            seed_timeouts: HashMap::new(),
+            walks: Vec::new(),
+            trace: None,
+            printed: None,
+            embed_attempts: 0,
+        }
+    }
+
+    /// `SmartTraceHook.sink`: where traced picks go; `None` stops tracing.
+    pub fn set_trace_sink(&mut self, sink: Option<TraceSink>) {
+        self.trace = sink;
+    }
+
+    /// The engine's text state, shared (what `artistKeysOf` reads).
+    pub fn text(&self) -> Arc<EngineText> {
+        Arc::clone(&self.text)
+    }
+
+    /// `artistKeysOf(track)`.
+    pub fn artist_keys_of(&self, track: &TrackDescriptor) -> Vec<String> {
+        self.text.artist_keys_of(track)
+    }
+
+    /// `setArtistRunPenalty(penalty)`.
+    pub fn set_artist_run_penalty(&mut self, penalty: f32) {
+        self.artist_run_penalty = penalty.max(0.0);
+    }
+
+    /// `forgetWalks()`.
+    pub fn forget_walks(&mut self) {
+        self.walks.clear();
+    }
+
+    /// `energyCoverage()`: audio rows and stored energies.
+    pub fn energy_coverage(&self) -> (usize, usize) {
+        (self.index.len(), self.energies.len())
+    }
+
+    /// The rows loaded into the audio, text and Engine B indexes.
+    pub fn loaded_rows(&self) -> (usize, usize, Option<usize>) {
+        (
+            self.index.len(),
+            self.text_index.len(),
+            self.sem_text_index.as_ref().map(VectorTable::len),
+        )
+    }
+
+    /// `snapshotEngineB`.
+    pub fn snapshot_engine_b(&self) -> bool {
+        self.snapshot_engine_b
+    }
+
+    /// `initialize()`: restores the stored rows, energies and text rows; idempotent.
+    pub fn initialize(&mut self) {
+        if self.ready {
+            return;
+        }
+        self.restore_persisted_index();
+        self.restore_energies();
+        self.text_encoder_loaded = self.text_encoder.as_mut().is_some_and(|e| e.load());
+        if let Some(store) = self.stores.text.as_mut() {
+            if self.text_index.is_empty() {
+                let table = &mut self.text_index;
+                let identities = &mut self.text_identities;
+                let restored = store.load_rows(TEXT_INDEX_VERSION, &mut |id, vector, identity| {
+                    if table.upsert(&id, &vector).is_ok() {
+                        if let Some(identity) = identity {
+                            identities.put_persisted(&id, &identity);
+                        }
+                    }
+                });
+                if !matches!(restored, Ok(Some(_))) {
+                    self.text_index.clear();
+                    self.text_identities.clear();
+                }
+            }
+        }
+        if let Some(table) = self.sem_text_index.as_mut() {
+            if table.is_empty() {
+                if let Some(store) = self.stores.sem_text.as_mut() {
+                    let identities = &mut self.sem_text_identities;
+                    let restored =
+                        store.load_rows(&sem_text_index_version(), &mut |id, vector, identity| {
+                            if let Some(identity) = identity {
+                                if table.upsert(&id, &vector).is_ok() {
+                                    identities.put_persisted(&id, &identity);
+                                }
+                            }
+                        });
+                    if !matches!(restored, Ok(Some(_))) {
+                        table.clear();
+                        self.sem_text_identities.clear();
+                    }
+                }
+                if !table.is_empty() {
+                    self.index_revision += 1;
+                    self.snapshot_cache = None;
+                }
+            }
+        }
+        self.ready = true;
+    }
+
+    /// `restorePersistedIndex()`: the stored audio rows and remembered failures.
+    fn restore_persisted_index(&mut self) {
+        if !self.index.is_empty() {
+            return;
+        }
+        let table = &mut self.index;
+        let identities = &mut self.audio_identities;
+        let mut adopted = 0usize;
+        let loaded =
+            self.stores
+                .audio
+                .load_rows(&self.config.model_version, &mut |id, vector, identity| {
+                    if table.contains(&id) {
+                        return;
+                    }
+                    if table.upsert(&id, &vector).is_ok() {
+                        adopted += 1;
+                        if let Some(identity) = identity {
+                            identities.put_persisted(&id, &identity);
+                        }
+                    }
+                });
+        let failed = match loaded {
+            Ok(Some(failed)) => failed,
+            _ => {
+                // No usable snapshot, or a failed read: nothing this load restored stays.
+                self.audio_revision += 1;
+                self.index.clear();
+                self.audio_identities.clear();
+                return;
+            }
+        };
+        for (id, identity) in failed {
+            if !self.index.contains(&id)
+                && !self.audio_failures.contains(&id)
+                && !identity.trim().is_empty()
+            {
+                self.audio_failures.put_persisted(&id, &identity);
+            }
+        }
+        if !self.index.is_empty() {
+            self.index_revision += 1;
+        }
+        if adopted > 0 {
+            self.audio_revision += 1;
+        }
+    }
+
+    /// `restoreEnergies()`: stored energies computed from the vectors the index holds now.
+    fn restore_energies(&mut self) {
+        let Some(store) = self.stores.energy.as_mut() else {
+            return;
+        };
+        let Ok(Some(stored)) = store.load_snapshot(&energy_version(&self.config.model_version))
+        else {
+            return;
+        };
+        for row in stored.rows {
+            let Some(identity) = row.identity else {
+                continue;
+            };
+            if row.vector.len() != 1
+                || !row.vector[0].is_finite()
+                || !self.audio_identities.matches_stored(&row.id, &identity)
+            {
+                continue;
+            }
+            self.energies.insert(row.id.clone(), row.vector[0]);
+            self.energy_identities.insert(row.id, identity);
+        }
+    }
+
+    fn audio_identity(track: &TrackDescriptor) -> String {
+        audio_vector_identity(
+            track.audio_uri.as_deref(),
+            track.duration_ms,
+            track.source_revision.as_deref(),
+        )
+    }
+
+    fn failure_identity(track: &TrackDescriptor) -> String {
+        audio_failure_identity(
+            track.audio_uri.as_deref(),
+            track.duration_ms,
+            track.source_revision.as_deref(),
+        )
+    }
+
+    /// `textString(includeArtist)`.
+    fn text_string(&self, track: &TrackDescriptor, include_artist: bool) -> String {
+        let facts = self.text.trusted_pack_facts(track);
+        metadata_string(
+            track.genre.as_deref(),
+            track.artist.as_deref(),
+            track.title.as_deref(),
+            track.year,
+            track.original_year,
+            track.language.as_deref(),
+            facts.as_ref().and_then(|f| f.language),
+            facts.as_ref().and_then(|f| f.decade),
+            include_artist,
+        )
+    }
+
+    /// `synchronizeLibrary(library, pruneMissing, notShown)`: drops rows of tracks gone from the
+    /// device or changed since, remembers the library; returns the audio rows dropped.
+    pub fn synchronize_library(
+        &mut self,
+        library: &[TrackDescriptor],
+        prune_missing: bool,
+        not_shown: &HashSet<String>,
+    ) -> usize {
+        if !self.ready {
+            return 0;
+        }
+        let live: HashSet<&str> = library.iter().map(|t| t.id.as_str()).collect();
+        let named: HashSet<String> = if not_shown.iter().any(|id| live.contains(id.as_str())) {
+            not_shown
+                .iter()
+                .filter(|id| !live.contains(id.as_str()))
+                .cloned()
+                .collect()
+        } else {
+            not_shown.clone()
+        };
+        let out_of_sight: HashSet<String> = if prune_missing {
+            named
+        } else {
+            self.not_shown
+                .iter()
+                .chain(named.iter())
+                .filter(|id| !live.contains(id.as_str()))
+                .cloned()
+                .collect()
+        };
+        if out_of_sight != self.not_shown {
+            self.not_shown = out_of_sight;
+            self.index_revision += 1;
+            self.snapshot_cache = None;
+        }
+        let on_device =
+            |id: &str, not_shown: &HashSet<String>| live.contains(id) || not_shown.contains(id);
+        let stale = |ids: Vec<String>, not_shown: &HashSet<String>| -> Vec<String> {
+            if prune_missing {
+                ids.into_iter()
+                    .filter(|id| !on_device(id, not_shown))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
+        let stale_audio = stale(self.index.ids(), &self.not_shown);
+        let stale_text = stale(self.text_index.ids(), &self.not_shown);
+        let stale_sem = stale(
+            self.sem_text_index
+                .as_ref()
+                .map(VectorTable::ids)
+                .unwrap_or_default(),
+            &self.not_shown,
+        );
+        let stale_failures = stale(self.audio_failures.ids(), &self.not_shown);
+
+        let changed_text: Vec<String> = library
+            .iter()
+            .filter(|t| {
+                self.text_index.contains(&t.id)
+                    && !self
+                        .text_identities
+                        .matches(&t.id, &text_vector_identity(&self.text_string(t, true)))
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        let changed_sem: Vec<String> = library
+            .iter()
+            .filter(|t| {
+                self.sem_text_index
+                    .as_ref()
+                    .is_some_and(|s| s.contains(&t.id))
+                    && !self.sem_text_identities.matches(
+                        &t.id,
+                        &semantic_text_vector_identity(&self.text_string(t, false)),
+                    )
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        let changed_audio: Vec<String> = library
+            .iter()
+            .filter(|t| {
+                self.index.contains(&t.id)
+                    && !self
+                        .audio_identities
+                        .matches(&t.id, &Self::audio_identity(t))
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        let changed_failures: Vec<String> = library
+            .iter()
+            .filter(|t| {
+                self.audio_failures.contains(&t.id)
+                    && !self
+                        .audio_failures
+                        .matches(&t.id, &Self::failure_identity(t))
+            })
+            .map(|t| t.id.clone())
+            .collect();
+
+        for id in stale_audio.iter().chain(&changed_audio) {
+            self.index.remove(id);
+            self.audio_identities.remove(id);
+            self.energies.remove(id);
+            self.energy_identities.remove(id);
+        }
+        for id in stale_text.iter().chain(&changed_text) {
+            self.text_index.remove(id);
+            self.text_identities.remove(id);
+        }
+        for id in stale_sem.iter().chain(&changed_sem) {
+            if let Some(s) = self.sem_text_index.as_mut() {
+                s.remove(id);
+            }
+            self.sem_text_identities.remove(id);
+        }
+        for id in stale_failures.iter().chain(&changed_failures) {
+            self.audio_failures.remove(id);
+        }
+        if prune_missing {
+            let before = self.known.tracks.len();
+            self.known.retain(|id| live.contains(id));
+            if self.known.tracks.len() != before {
+                self.sem_coverage = None;
+            }
+        }
+        if !stale_audio.is_empty()
+            || !stale_text.is_empty()
+            || !stale_sem.is_empty()
+            || !changed_audio.is_empty()
+            || !changed_text.is_empty()
+            || !changed_sem.is_empty()
+        {
+            self.index_revision += 1;
+            self.snapshot_cache = None;
+        }
+        if !stale_audio.is_empty() || !changed_audio.is_empty() {
+            self.audio_revision += 1;
+        }
+        self.remember_tracks(library);
+        let mut dropped: HashSet<&String> = HashSet::new();
+        dropped.extend(stale_audio.iter());
+        dropped.extend(changed_audio.iter());
+        dropped.len()
+    }
+
+    /// `rememberTracks(tracks)`.
+    fn remember_tracks(&mut self, tracks: &[TrackDescriptor]) {
+        for track in tracks {
+            if self.known.get(&track.id) != Some(track) {
+                self.known.set(track);
+                self.index_revision += 1;
+                self.snapshot_cache = None;
+            }
+        }
+    }
+
+    /// `semTextCoverageLocked()`.
+    fn sem_text_coverage(&mut self) -> SemTextCoverage {
+        if let Some(c) = self
+            .sem_coverage
+            .filter(|c| c.revision == self.index_revision)
+        {
+            return c;
+        }
+        let mut expected = 0;
+        let mut current = 0;
+        for track in &self.known.tracks {
+            if self.not_shown.contains(&track.id) {
+                continue;
+            }
+            let text = self.text_string(track, false);
+            if !text.trim().is_empty() {
+                expected += 1;
+                if self
+                    .sem_text_index
+                    .as_ref()
+                    .is_some_and(|s| s.contains(&track.id))
+                    && self
+                        .sem_text_identities
+                        .matches(&track.id, &semantic_text_vector_identity(&text))
+                {
+                    current += 1;
+                }
+            }
+        }
+        let c = SemTextCoverage {
+            revision: self.index_revision,
+            expected,
+            current,
+        };
+        self.sem_coverage = Some(c);
+        c
+    }
+
+    /// `engineBReadyLocked()`.
+    fn engine_b_ready(&mut self) -> bool {
+        self.config.engine_b
+            && self.sem_text_index.is_some()
+            && self.sem_text_coverage().ready(self.snapshot_engine_b)
+    }
+
+    /// `encodeMetadataEntry` for the trusted text (`semantic` false) or Engine B's rows.
+    fn index_text_vector(&mut self, track: &TrackDescriptor, semantic: bool) -> bool {
+        if self.text_encoder.is_none() {
+            return false;
+        }
+        let present = if semantic {
+            match &self.sem_text_index {
+                None => return false,
+                Some(s) => s.contains(&track.id),
+            }
+        } else {
+            self.text_index.contains(&track.id)
+        };
+        if present {
+            return false;
+        }
+        let metadata = self.text_string(track, !semantic);
+        if metadata.trim().is_empty() {
+            return false;
+        }
+        let cached = match self
+            .text_encode_cache
+            .iter()
+            .position(|(k, _)| *k == metadata)
+        {
+            Some(at) => {
+                let hit = self.text_encode_cache.remove(at);
+                let v = hit.1.clone();
+                self.text_encode_cache.push(hit);
+                Some(v)
+            }
+            None => None,
+        };
+        let vector = match cached {
+            Some(v) => v,
+            None => {
+                let Some(v) = self.text_encoder.as_mut().and_then(|e| e.encode(&metadata)) else {
+                    return false;
+                };
+                if v.len() == TEXT_DIM {
+                    self.text_encode_cache.retain(|(k, _)| *k != metadata);
+                    self.text_encode_cache.push((metadata.clone(), v.clone()));
+                    if self.text_encode_cache.len() > TEXT_ENCODE_CACHE {
+                        self.text_encode_cache.remove(0);
+                    }
+                }
+                v
+            }
+        };
+        if vector.len() != TEXT_DIM {
+            return false;
+        }
+        let (table, identities, identity) = if semantic {
+            let Some(s) = self.sem_text_index.as_mut() else {
+                return false;
+            };
+            (
+                s,
+                &mut self.sem_text_identities,
+                semantic_text_vector_identity(&metadata),
+            )
+        } else {
+            (
+                &mut self.text_index,
+                &mut self.text_identities,
+                text_vector_identity(&metadata),
+            )
+        };
+        if table.upsert(&track.id, &vector).is_err() {
+            return false;
+        }
+        identities.put(&track.id, &identity);
+        self.index_revision += 1;
+        self.snapshot_cache = None;
+        true
+    }
+
+    /// `validateAndUpsert(track, vector)`.
+    fn validate_and_upsert(&mut self, track: &TrackDescriptor, vector: &[f32]) -> bool {
+        if vector.len() as i64 != i64::from(self.config.embedding_dim) {
+            return false;
+        }
+        let mut norm_squared = 0.0f64;
+        for &c in vector {
+            if !c.is_finite() {
+                return false;
+            }
+            norm_squared += f64::from(c) * f64::from(c);
+        }
+        if !norm_squared.is_finite() || norm_squared <= 1e-12 {
+            return false;
+        }
+        if self.index.upsert(&track.id, vector).is_err() {
+            return false;
+        }
+        self.audio_identities
+            .put(&track.id, &Self::audio_identity(track));
+        self.audio_failures.remove(&track.id);
+        self.energies.remove(&track.id);
+        self.energy_identities.remove(&track.id);
+        self.index_revision += 1;
+        self.audio_revision += 1;
+        self.snapshot_cache = None;
+        true
+    }
+
+    /// `smartQueue(seed, library, length, history, companionGroups)`.
+    pub fn smart_queue(
+        &mut self,
+        seed: &TrackDescriptor,
+        library: &[TrackDescriptor],
+        length: i32,
+        history: &[SmartHistoryEvent],
+        companion_groups: &[Vec<String>],
+    ) -> QueuePlan {
+        self.plan_queue(
+            seed,
+            library,
+            length,
+            history,
+            companion_groups,
+            false,
+            &[],
+            None,
+        )
+    }
+
+    /// `continueSmartQueue(seed, library, length, history, companionGroups, precedingTrackIds,
+    /// personal)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn continue_smart_queue(
+        &mut self,
+        seed: &TrackDescriptor,
+        library: &[TrackDescriptor],
+        length: i32,
+        history: &[SmartHistoryEvent],
+        companion_groups: &[Vec<String>],
+        preceding_track_ids: &[String],
+        personal: Option<PersonalInputs>,
+    ) -> QueuePlan {
+        self.plan_queue(
+            seed,
+            library,
+            length,
+            history,
+            companion_groups,
+            true,
+            preceding_track_ids,
+            personal,
+        )
+    }
+
+    /// `planQueue`: [`Self::plan_audio_queue`] with the call's label, Engine B flag and
+    /// personal-changed report.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_queue(
+        &mut self,
+        seed: &TrackDescriptor,
+        library: &[TrackDescriptor],
+        length: i32,
+        history: &[SmartHistoryEvent],
+        companion_groups: &[Vec<String>],
+        continue_walk: bool,
+        preceding: &[String],
+        personal: Option<PersonalInputs>,
+    ) -> QueuePlan {
+        self.printed = None;
+        self.embed_attempts = 0;
+        let reported: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
+        let personal = personal.map(|mut p| {
+            let forward = p.on_personal_changed.clone();
+            let record = Arc::clone(&reported);
+            p.on_personal_changed = Some(Arc::new(move |ids: &[TrackId]| {
+                if let Ok(mut r) = record.lock() {
+                    *r = Some(ids.iter().map(|id| id.0.to_string()).collect());
+                }
+                if let Some(f) = &forward {
+                    f(ids);
+                }
+            }));
+            p
+        });
+        let ids = self.plan_audio_queue(
+            seed,
+            library,
+            length,
+            history,
+            companion_groups,
+            continue_walk,
+            preceding,
+            personal,
+        );
+        let label = match self.printed {
+            Some(l) => l,
+            None if self.embed_attempts > 0 => QueueLabel::MetadataSeedUnanalysed,
+            None => QueueLabel::Unlabelled,
+        };
+        let personal_changed = reported.lock().ok().and_then(|r| r.clone());
+        QueuePlan {
+            ids,
+            label,
+            engine_b: self.snapshot_engine_b,
+            personal_changed,
+            seed_embed_attempts: self.embed_attempts,
+        }
+    }
+
+    fn metadata_fallback(
+        &self,
+        seed: &TrackDescriptor,
+        library: &[TrackDescriptor],
+        length: i32,
+        history: &[SmartHistoryEvent],
+        companion_groups: &[Vec<String>],
+    ) -> Vec<String> {
+        let rows = TableRows(&self.text_index);
+        metadata_fallback::build(
+            seed,
+            library,
+            length,
+            Some(&rows),
+            history,
+            companion_groups,
+        )
+    }
+
+    /// `planAudioQueue`.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_audio_queue(
+        &mut self,
+        seed: &TrackDescriptor,
+        library: &[TrackDescriptor],
+        length: i32,
+        history: &[SmartHistoryEvent],
+        companion_groups: &[Vec<String>],
+        continue_walk: bool,
+        preceding: &[String],
+        personal: Option<PersonalInputs>,
+    ) -> Vec<String> {
+        if !self.ready {
+            return Vec::new();
+        }
+        self.remember_tracks(library);
+        self.remember_tracks(std::slice::from_ref(seed));
+        self.index_text_vector(seed, false);
+        self.index_text_vector(seed, true);
+
+        if !self.index.contains(&seed.id) {
+            if self
+                .audio_failures
+                .matches(&seed.id, &Self::failure_identity(seed))
+            {
+                return self.metadata_fallback(seed, library, length, history, companion_groups);
+            }
+            if seed
+                .audio_uri
+                .as_deref()
+                .is_none_or(|u| u.trim().is_empty())
+            {
+                self.audio_failures
+                    .put(&seed.id, &Self::failure_identity(seed));
+                return self.metadata_fallback(seed, library, length, history, companion_groups);
+            }
+            let timed_out_before =
+                self.seed_timeouts.get(&seed.id) == Some(&Self::audio_identity(seed));
+            let mut vector: Option<Vec<f32>> = None;
+            if !timed_out_before {
+                let loaded = self.audio_model_loaded || {
+                    let ok = self.backend.load_model().is_ok();
+                    self.audio_model_loaded = ok;
+                    ok
+                };
+                if loaded {
+                    self.embed_attempts += 1;
+                    match self.backend.embed(seed) {
+                        Ok(v) => vector = Some(v),
+                        Err(error) => {
+                            if matches!(error, EngineError::InvalidAudio { .. }) {
+                                self.audio_failures
+                                    .put(&seed.id, &Self::failure_identity(seed));
+                            }
+                            if error.is_analysis_timeout() {
+                                self.seed_timeouts
+                                    .insert(seed.id.clone(), Self::audio_identity(seed));
+                            }
+                        }
+                    }
+                }
+            }
+            let Some(vector) = vector else {
+                return self.metadata_fallback(seed, library, length, history, companion_groups);
+            };
+            if !self.validate_and_upsert(seed, &vector) {
+                return self.metadata_fallback(seed, library, length, history, companion_groups);
+            }
+        }
+
+        // `library.mapTo(LinkedHashSet()) { it.id }.apply { add(seed.id) }`.
+        let mut eligible: HashSet<String> = library.iter().map(|t| t.id.clone()).collect();
+        eligible.insert(seed.id.clone());
+        let indexed_eligible = eligible.iter().filter(|id| self.index.contains(id)).count();
+        let required = required_audio_corpus(eligible.len());
+        if indexed_eligible < required {
+            self.printed = Some(QueueLabel::Metadata);
+            return self.metadata_fallback(seed, library, length, history, companion_groups);
+        }
+
+        let Some(snapshot) = self.snapshot_for(history) else {
+            return self.metadata_fallback(seed, library, length, history, companion_groups);
+        };
+        let active_engine_b = self.snapshot_engine_b;
+        let eligible_rows: Vec<bool> = snapshot
+            .snapshot()
+            .tracks()
+            .iter()
+            .map(|t| eligible.contains(&t.id))
+            .collect();
+        self.printed = Some(QueueLabel::AudioGeometry);
+        let judged = self.config.judged_scoring && self.config.continue_after_exhaustion;
+        let resume = if continue_walk
+            && self.config.continue_after_exhaustion
+            && (companion_groups.is_empty() || judged)
+        {
+            self.continued_walk(&seed.id, preceding, companion_groups, &eligible)
+        } else {
+            None
+        };
+        let run_penalty = if judged { self.artist_run_penalty } else { 0.0 };
+        let row_ids: Vec<TrackId> = snapshot
+            .snapshot()
+            .tracks()
+            .iter()
+            .map(|t| TrackId::new(&t.id))
+            .collect();
+        let personal_term = personal.map(|p| PersonalTerm::new(&row_ids, p));
+        let tuning: EngineTuning = if judged {
+            ChainTuning {
+                continue_after_exhaustion: true,
+                neighbourhood_bonus: 0.0,
+                rerank_weights: self.config.judged_correction.then(|| {
+                    self.config
+                        .correction_weights
+                        .clone()
+                        .unwrap_or_else(|| JUDGED_WEIGHTS.to_vec())
+                }),
+                sound_floor: SOUND_FLOOR,
+                artist_run_penalty: run_penalty,
+                artist_queue_cap: run_penalty > 0.0,
+                queue_classes: (self.config.queue_class_penalty > 0.0)
+                    .then(|| QueueClasses::new(self.config.queue_class_penalty)),
+                theme: self.config.theme_weights.as_ref().and_then(|w| {
+                    let base =
+                        ThemePool::new(w, self.config.theme_slots, self.config.theme_bonus).ok()?;
+                    Some(if active_engine_b {
+                        base.without_energy_gap()
+                    } else {
+                        base
+                    })
+                }),
+                companion_points: Some(COMPANION_POINTS),
+                personal: personal_term,
+                engine_b: active_engine_b,
+                ..ChainTuning::default()
+            }
+        } else {
+            ChainTuning {
+                continue_after_exhaustion: self.config.continue_after_exhaustion,
+                personal: personal_term,
+                ..ChainTuning::default()
+            }
+        };
+        let planner = SmartChain::new(
+            &snapshot,
+            Some(eligible_rows),
+            self.config.typicality_weight,
+            companion_groups,
+            tuning,
+        );
+        let mut trace = self.trace.take();
+        let plan = |walk: Option<&ChainWalk>, trace: &mut Option<TraceSink>| -> ChainResult {
+            match trace.as_mut() {
+                Some(sink) => {
+                    let mut hook = |t: PickTrace| sink(traced_pick(&snapshot, &seed.id, &t));
+                    planner.build(&seed.id, length, history, walk, Some(&mut hook))
+                }
+                None => planner.build(&seed.id, length, history, walk, None),
+            }
+        };
+        let mut continued = resume;
+        let mut chain = plan(continued.as_ref().map(|r| &r.walk), &mut trace);
+        if continued.is_some() && chain.rows.is_empty() {
+            continued = None;
+            chain = plan(None, &mut trace);
+        }
+        self.trace = trace;
+        let continued_from = if continued.is_some() {
+            snapshot.row_of(&seed.id)
+        } else {
+            None
+        };
+        let rows = if companion_groups.is_empty() {
+            JourneySequencer::order(
+                &*snapshot,
+                &chain.rows,
+                continued_from,
+                run_penalty,
+                None,
+                0.0,
+            )
+        } else if judged {
+            let ids: Vec<&str> = snapshot
+                .snapshot()
+                .tracks()
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect();
+            let companions = CompanionMembership::build(&ids, companion_groups);
+            JourneySequencer::order(
+                &*snapshot,
+                &chain.rows,
+                continued_from,
+                run_penalty,
+                Some(&companions as &dyn CompanionWeights),
+                COMPANION_POINTS.together,
+            )
+        } else {
+            chain.rows.clone()
+        };
+        let ids: Vec<String> = rows
+            .iter()
+            .filter_map(|&r| snapshot.id(r).map(str::to_string))
+            .collect();
+        if let Some(walk) = chain.walk.as_ref().map(|w| w.following_order(&ids)) {
+            if !ids.is_empty() {
+                let through = continued
+                    .map(|c| c.through)
+                    .unwrap_or_else(|| vec![seed.id.clone()]);
+                self.remember_walk(through, &ids, walk, companion_groups);
+            }
+        }
+        if ids.is_empty() {
+            return self.metadata_fallback(seed, library, length, history, companion_groups);
+        }
+        ids
+    }
+
+    /// `snapshotFor(history)`: the cached snapshot when nothing it read changed, else a new one.
+    fn snapshot_for(&mut self, history: &[SmartHistoryEvent]) -> Option<Arc<ChainSnapshot>> {
+        let want_engine_b = self.engine_b_ready();
+        if let Some(cache) = self
+            .snapshot_cache
+            .as_ref()
+            .filter(|c| c.revision == self.index_revision && c.want_engine_b == want_engine_b)
+        {
+            let (snapshot, engine_b) = (Arc::clone(&cache.snapshot), cache.engine_b);
+            self.note_snapshot_engine(engine_b);
+            return Some(snapshot);
+        }
+        self.snapshot_cache = None;
+
+        // The rows' vectors, owned for the build (the Kotlin reads them in place).
+        struct Row {
+            id: String,
+            audio: Vec<f32>,
+            text: Option<Vec<f32>>,
+            sem: Option<Vec<f32>>,
+            energy: f32,
+            known: bool,
+        }
+        let mut rows: Vec<Row> = Vec::new();
+        let mut metas: Vec<TrackMeta> = Vec::new();
+        {
+            let known = &self.known.tracks;
+            let guess = AlbumGuess::new(known);
+            for track in known {
+                let Some(audio) = self.index.vector(&track.id) else {
+                    continue;
+                };
+                let text = self.text_index.vector(&track.id);
+                let sem = if want_engine_b {
+                    self.current_sem_text_row(track)
+                } else {
+                    None
+                };
+                metas.push(self.text.track_meta_of(track, &guess));
+                rows.push(Row {
+                    id: track.id.clone(),
+                    audio,
+                    text,
+                    sem,
+                    energy: track.energy.unwrap_or(f32::NAN),
+                    known: true,
+                });
+            }
+        }
+        let known_ids: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for event in history {
+            let id: &str = event.track_id.0.as_ref();
+            if !seen.insert(id) || known_ids.contains(id) || self.not_shown.contains(id) {
+                continue;
+            }
+            let Some(audio) = self.index.vector(id) else {
+                continue;
+            };
+            rows.push(Row {
+                id: id.to_string(),
+                audio,
+                text: self.text_index.vector(id),
+                sem: if want_engine_b {
+                    self.sem_text_index.as_ref().and_then(|s| s.vector(id))
+                } else {
+                    None
+                },
+                energy: f32::NAN,
+                known: false,
+            });
+            metas.push(TrackMeta::new(TrackMetaFields::default()));
+        }
+        let tracks: Vec<SmartTrack<'_>> = rows
+            .iter()
+            .map(|r| SmartTrack {
+                id: &r.id,
+                audio: &r.audio,
+                text: r.text.as_deref(),
+                descriptor: None,
+                energy: r.energy,
+                sem_text: r.sem.as_deref(),
+            })
+            .collect();
+        let tracks = snapshot_rows(tracks.into_iter().map(Some), &[], &HashSet::new(), |_| None);
+        let known_of: HashMap<&str, &TrackDescriptor> = self
+            .known
+            .tracks
+            .iter()
+            .map(|t| (t.id.as_str(), t))
+            .collect();
+        let is_known: HashSet<&str> = rows
+            .iter()
+            .filter(|r| r.known)
+            .map(|r| r.id.as_str())
+            .collect();
+        let knowledge = self.knowledge.clone();
+        let foreign = |track: &TrackDescriptor| -> bool {
+            knowledge.as_ref().is_some_and(|k| {
+                k.facts(
+                    track.artist.as_deref(),
+                    track.artists.first().map(String::as_str),
+                )
+                .is_some_and(|f| {
+                    lj_analysis::text::foreign_entity(f.language, track.title.as_deref())
+                })
+            })
+        };
+        type DescriptorKey = (Option<String>, Option<String>, bool, Option<Vec<u32>>);
+        let key_of = |row: &SmartTrack<'_>| -> Option<DescriptorKey> {
+            if !is_known.contains(row.id) {
+                return None;
+            }
+            let track = known_of.get(row.id)?;
+            Some((
+                track.artist.clone(),
+                track.artists.first().cloned(),
+                foreign(track),
+                row.text.map(|t| t.iter().map(|x| x.to_bits()).collect()),
+            ))
+        };
+        let descriptor_of = |row: &SmartTrack<'_>| -> Option<Vec<f32>> {
+            if !is_known.contains(row.id) {
+                return None;
+            }
+            let track = known_of.get(row.id)?;
+            let k = knowledge.as_ref()?;
+            if foreign(track) {
+                k.adapter_descriptor(row.text)
+            } else {
+                k.descriptor(
+                    track.artist.as_deref(),
+                    track.artists.first().map(String::as_str),
+                    row.text,
+                )
+            }
+        };
+        let semantics: HashMap<String, f32> = HashMap::new();
+        let built = build_press_snapshot(
+            tracks.clone(),
+            PressInputs {
+                semantics: &semantics,
+                stored_energies: &self.energies,
+                kernel: Arc::new(Portable),
+                descriptor_key_of: Some(&key_of),
+                descriptor_of: Some(&descriptor_of),
+                background_hub: self.config.background_hub,
+                audio_revision: self.audio_revision,
+                hub_cache: self.hub_cache.as_ref(),
+            },
+        )?;
+        let usable_metas: Vec<TrackMeta> = tracks
+            .iter()
+            .zip(metas)
+            .filter(|(t, _)| usable_audio(t.audio))
+            .map(|(_, m)| m)
+            .collect();
+        if let Some(hub) = built.new_hub_cache {
+            self.hub_cache = Some(hub);
+        }
+        let snapshot = Arc::new(ChainSnapshot::from_parts(built.snapshot, usable_metas)?);
+        let active_engine_b = want_engine_b && snapshot.snapshot().semantic_text().is_some();
+        self.snapshot_cache = Some(SnapshotCache {
+            revision: self.index_revision,
+            snapshot: Arc::clone(&snapshot),
+            want_engine_b,
+            engine_b: active_engine_b,
+        });
+        self.note_snapshot_engine(active_engine_b);
+        Some(snapshot)
+    }
+
+    /// `currentSemTextRow(track)`.
+    fn current_sem_text_row(&self, track: &TrackDescriptor) -> Option<Vec<f32>> {
+        let target = self.sem_text_index.as_ref()?;
+        let text = self.text_string(track, false);
+        if text.trim().is_empty() {
+            return None;
+        }
+        if !self
+            .sem_text_identities
+            .matches(&track.id, &semantic_text_vector_identity(&text))
+        {
+            return None;
+        }
+        target.vector(&track.id)
+    }
+
+    /// `noteSnapshotEngine(engineB)`: switching engines forgets the walks.
+    fn note_snapshot_engine(&mut self, engine_b: bool) {
+        if engine_b != self.snapshot_engine_b {
+            self.walks.clear();
+        }
+        self.snapshot_engine_b = engine_b;
+    }
+
+    /// `rememberWalk(through, ids, walk, companionGroups)`.
+    fn remember_walk(
+        &mut self,
+        through: Vec<String>,
+        ids: &[String],
+        walk: ChainWalk,
+        companion_groups: &[Vec<String>],
+    ) {
+        let Some(last_track) = ids.last().cloned() else {
+            return;
+        };
+        let through_len = through.len();
+        let mut all = through;
+        all.extend(ids.iter().cloned());
+        let start = all.len().saturating_sub(WALK_WINDOW + 1);
+        let order: Vec<String> = all[start..].to_vec();
+        let planned_at = (through_len as i64 - 1 - start as i64).max(0) as usize;
+        self.walks.retain(|(k, _)| *k != last_track);
+        self.walks.push((
+            last_track,
+            CachedWalk {
+                walk,
+                order,
+                companion_groups: companion_groups.to_vec(),
+                planned_at,
+            },
+        ));
+        while self.walks.len() > WALKS_KEPT {
+            self.walks.remove(0);
+        }
+    }
+
+    /// `continuedWalk(seed, precedingTrackIds, companionGroups, offered)`.
+    fn continued_walk(
+        &self,
+        seed: &str,
+        preceding: &[String],
+        companion_groups: &[Vec<String>],
+        offered: &HashSet<String>,
+    ) -> Option<ResumedWalk> {
+        let cached = self.walks.iter().rev().map(|(_, c)| c).find(|c| {
+            match c.order.iter().position(|id| id == seed) {
+                Some(at) => {
+                    at > c.planned_at && continues_smart_plan(&c.order[c.planned_at..at], preceding)
+                }
+                None => false,
+            }
+        })?;
+        let walk = cached
+            .walk
+            .resumed_at(seed, preceding, &|id: &str| offered.contains(id));
+        let marked = joins_marked_playlist(seed, &cached.companion_groups, companion_groups);
+        let at = cached.order.iter().position(|id| id == seed)?;
+        Some(ResumedWalk {
+            walk: if marked {
+                walk.reanchored_at(seed)
+            } else {
+                walk
+            },
+            through: cached.order[..=at].to_vec(),
+        })
+    }
+}
+
+/// `joinsMarkedPlaylist(track, before, after)`: whether `track` is in a marked playlist of
+/// `after` it was not in under `before` (playlists compare as sets).
+fn joins_marked_playlist(track: &str, before: &[Vec<String>], after: &[Vec<String>]) -> bool {
+    fn as_set(g: &[String]) -> Vec<&String> {
+        let mut v: Vec<&String> = g.iter().collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+    let before_sets: Vec<Vec<&String>> = before.iter().map(|g| as_set(g)).collect();
+    let after_sets: Vec<Vec<&String>> = after.iter().map(|g| as_set(g)).collect();
+    if before_sets == after_sets {
+        return false;
+    }
+    let held: Vec<&Vec<&String>> = before_sets
+        .iter()
+        .filter(|g| g.iter().any(|id| *id == track))
+        .collect();
+    after_sets
+        .iter()
+        .any(|g| g.iter().any(|id| *id == track) && !held.contains(&g))
+}

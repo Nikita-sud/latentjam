@@ -29,8 +29,11 @@ pub mod snapshot;
 /// What the listening history says about this listener.
 pub mod personal;
 
-/// The chain's leaves: constants, the journey order, the queue theme, the engine configuration.
+/// The chain: the walk, the metadata fallback, the journey order, the queue theme, the configuration.
 pub mod chain;
+
+/// The engine's planning: restored rows, the press snapshot, the queue and the next-track chooser.
+pub mod engine;
 
 /// Test support: typed readers of the Kotlin engine's golden output and its inputs.
 pub mod golden;
