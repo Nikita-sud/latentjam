@@ -17,8 +17,10 @@ use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::Tree;
 use iced::{mouse, Color, Pixels, Point, Rectangle, Size};
 use lj_core::{AppDirs, Track, TrackId};
+use lj_platform::LocalZone;
 use lj_player::{Player, PlayerConfig, PlayerCore, ShuffleMode, TrackDescriptor};
 
+use crate::app::clock::Clock;
 use crate::app::extra::{Section, X};
 use crate::app::library::Lib;
 use crate::app::{App, MenuKind, Message, Page, Panel, QueueEvent, RowEvent};
@@ -496,11 +498,23 @@ fn foryou_tracks(now: i64) -> Vec<Track> {
 }
 
 /// A listening history over the stand: favourites gone quiet for four months, one artist played
-/// all through the last days, habits at this hour of the day, and the long recording left half
+/// all through the last days, habits in this part of the day, and the long recording left half
 /// way two days ago.
-fn foryou_history(data: &Path, now: i64) {
+///
+/// The habits are heard an hour and a half into the part of the day the clock is in (13:30 for
+/// the afternoon), whatever the minute of the clock, and the favourites twelve hours away from
+/// them: each group stays in its part of the day on the days before, summer time included. So
+/// the part of the day's row holds the habits alone (fewer than it rotates through day by day)
+/// and every favourite is left to be revisited: the page is the same at any hour, on any day.
+fn foryou_history(data: &Path, clock: &Clock) {
     use lj_history::types::{ListenEvent, TrackId as Id};
     const DAY: i64 = 86_400_000;
+    const HOUR: i64 = 3_600_000;
+    let now = clock.now_ms();
+    let offset = clock.zone().offset_ms(now);
+    let local = now + offset;
+    let part_start = local.div_euclid(DAY) * DAY + local.rem_euclid(DAY) / (6 * HOUR) * 6 * HOUR;
+    let anchor = part_start + 90 * 60_000 - offset;
     let listen = |id: &str, at: i64, ms: i64, of: i64| ListenEvent {
         track_id: Id::new(id),
         started_at_ms: at,
@@ -519,7 +533,7 @@ fn foryou_history(data: &Path, now: i64) {
         .enumerate()
     {
         for n in 0..(3 + k % 3) {
-            let at = now - (120 + (k * 4 + n) as i64) * DAY;
+            let at = anchor + 12 * HOUR - (120 + (k * 4 + n) as i64) * DAY;
             events.push(listen(&format!("f{i:02}"), at, 230_000, 230_000));
         }
     }
@@ -530,10 +544,10 @@ fn foryou_history(data: &Path, now: i64) {
             events.push(listen(&format!("f{i:02}"), at, 240_000, 245_000));
         }
     }
-    // At this hour of the day, on the days before.
+    // In this part of the day, on the days before.
     for d in 1..12 {
         for i in [2usize, 7, 12, 22, 27, 32] {
-            let at = now - d * DAY - (i as i64) * 60_000;
+            let at = anchor - d * DAY - (i as i64) * 60_000;
             events.push(listen(&format!("f{i:02}"), at, 220_000, 220_000));
         }
     }
@@ -545,8 +559,16 @@ fn foryou_history(data: &Path, now: i64) {
     history.replace(events).expect("history written");
 }
 
-fn foryou_app(root: &Path, dark: bool, width: f32, height: f32, tracks: Vec<Track>) -> App {
+fn foryou_app(
+    root: &Path,
+    clock: &Clock,
+    dark: bool,
+    width: f32,
+    height: f32,
+    tracks: Vec<Track>,
+) -> App {
     let (mut app, _) = App::boot(deps(root));
+    app.set_clock(clock.clone());
     let lib = Lib::build(Arc::from(tracks));
     let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
     let _ = app.update(Message::SetTheme(if dark {
@@ -560,24 +582,30 @@ fn foryou_app(root: &Path, dark: bool, width: f32, height: f32, tracks: Vec<Trac
     app
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a clock after 1970")
-        .as_millis() as i64
+/// The zone the For You pictures are drawn in: Central European, with its summer time.
+fn cet() -> LocalZone {
+    LocalZone::from_posix_rule("CET-1CEST,M3.5.0,M10.5.0/3").expect("a POSIX rule")
+}
+
+/// The clock the For You pictures are drawn at: 16 December 2026, 13:30 in Central Europe. The
+/// page depends on the hour, the day and the zone (its habits row, its day), so a picture taken
+/// at the machine's own time would change with the hour it runs at.
+fn stand_clock() -> Clock {
+    Clock::pinned(1_797_424_200_000, cet())
 }
 
 #[test]
 fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     use crate::app::foryou::Fy;
     use lj_foryou::ForYouSectionKind as K;
-    let now = now_ms();
+    let clock = stand_clock();
+    let now = clock.now_ms();
     // Each window over its own copy of the stand: what one plays does not change the next.
     let mut roots = Vec::new();
     let mut stand = |name: &str, history: bool| {
         let root = scratch(name);
         if history {
-            foryou_history(&root.join("data"), now);
+            foryou_history(&root.join("data"), &clock);
         }
         roots.push(root.clone());
         root
@@ -585,7 +613,14 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     let mut r = renderer();
 
     // Wide, dark: the half-heard recording leads; the rows under it.
-    let mut a = foryou_app(&stand("fy1", true), true, 1280.0, 800.0, foryou_tracks(now));
+    let mut a = foryou_app(
+        &stand("fy1", true),
+        &clock,
+        true,
+        1280.0,
+        800.0,
+        foryou_tracks(now),
+    );
     let page = &a.fy.shown.as_ref().expect("a page").page;
     let hero = page.hero.as_ref().expect("a hero");
     assert_eq!(hero.track.id, "talk", "the unfinished recording leads");
@@ -621,6 +656,7 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     // Wide, light.
     let a = foryou_app(
         &stand("fy4", true),
+        &clock,
         false,
         1280.0,
         800.0,
@@ -629,13 +665,21 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     draw(&mut r, &a, "fy-4-wide-light");
 
     // Narrow, dark, a tall window: all the rows.
-    let a = foryou_app(&stand("fy5", true), true, 700.0, 1100.0, foryou_tracks(now));
+    let a = foryou_app(
+        &stand("fy5", true),
+        &clock,
+        true,
+        700.0,
+        1100.0,
+        foryou_tracks(now),
+    );
     draw(&mut r, &a, "fy-5-narrow-dark");
 
     // "Use SMART" off: the page stays; a collection's "Play similar" cannot be chosen.
     // A playlist holding four favourites gone quiet stands in their row as one card.
     let mut a = foryou_app(
         &stand("fy6", true),
+        &clock,
         false,
         1280.0,
         800.0,
@@ -679,12 +723,14 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     a.x.stores.delete_playlist(&id).expect("deleted");
     let _ = a.update(Message::ForYou(Fy::OpenCollection(i, j)));
     assert!(matches!(a.page, Page::Mix(_)), "{:?}", a.page);
-    assert_eq!(a.page_songs().len(), 3);
+    // All four of the playlist's favourites, gone quiet, are in the row.
+    assert_eq!(a.page_songs().len(), 4);
     draw(&mut r, &a, "fy-10-wide-light-collection-page");
 
     // A new library, nothing heard yet, the analysis under way: the newest additions.
     let mut a = foryou_app(
         &stand("fy7", false),
+        &clock,
         true,
         1280.0,
         800.0,
@@ -700,13 +746,21 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     draw(&mut r, &a, "fy-7-wide-dark-new-library-analysing");
 
     // No library: the page asks for a folder, as the other library pages do.
-    let a = foryou_app(&stand("fy8", false), false, 1280.0, 800.0, Vec::new());
+    let a = foryou_app(
+        &stand("fy8", false),
+        &clock,
+        false,
+        1280.0,
+        800.0,
+        Vec::new(),
+    );
     draw(&mut r, &a, "fy-8-wide-light-empty-library");
 
     // Names in Cyrillic and Japanese among the cards (the window's own words are English only),
     // a large window: every row whole.
     let a = foryou_app(
         &stand("fy9", true),
+        &clock,
         false,
         1600.0,
         1100.0,
@@ -755,14 +809,85 @@ fn plan_of(app: &App, ids: &[&str]) -> lj_smart_service::PlannedQueue {
     }
 }
 
+/// The page the pictures check is the same at any hour, on the days summer time begins and ends,
+/// and in zones far from Europe: the window reads its clock, not the machine's.
+#[test]
+fn the_for_you_page_is_the_same_at_every_hour_and_in_every_zone() {
+    use lj_foryou::ForYouSectionKind as K;
+    const HOUR: i64 = 3_600_000;
+    let zones = [
+        ("CET", cet()),
+        (
+            "Auckland",
+            LocalZone::from_posix_rule("NZST-12NZDT,M9.5.0,M4.1.0/3").expect("a rule"),
+        ),
+        (
+            "Los Angeles",
+            LocalZone::from_posix_rule("PST8PDT,M3.2.0,M11.1.0").expect("a rule"),
+        ),
+        ("UTC", LocalZone::from_posix_rule("UTC0").expect("a rule")),
+    ];
+    // Midnight UTC of: 16 December 2026; the days summer time began and ended in Europe
+    // (29 March, 25 October 2026), in the US (8 March, 1 November 2026) and in New Zealand
+    // (5 April, 27 September 2026).
+    let days = [
+        1_797_379_200_000i64,
+        1_774_742_400_000,
+        1_792_886_400_000,
+        1_772_928_000_000,
+        1_793_491_200_000,
+        1_775_347_200_000,
+        1_790_467_200_000,
+    ];
+    let root = scratch("fy-hours");
+    let mut failures = Vec::new();
+    let mut runs = 0;
+    for (name, zone) in &zones {
+        for day in days {
+            // Every hour of the day, and the quarter hours around midnight local time.
+            let mut instants: Vec<i64> = (0..24).map(|h| day + h * HOUR).collect();
+            let midnight = day - zone.offset_ms(day);
+            instants.extend((-4..=4).map(|q| midnight + q * HOUR / 4));
+            for now in instants {
+                runs += 1;
+                let _ = std::fs::remove_dir_all(&root);
+                let clock = Clock::pinned(now, zone.clone());
+                foryou_history(&root.join("data"), &clock);
+                let a = foryou_app(&root, &clock, true, 1280.0, 800.0, foryou_tracks(now));
+                let page = &a.fy.shown.as_ref().expect("a page").page;
+                let kinds: Vec<K> = page.sections.iter().map(|s| s.kind).collect();
+                let hero = page
+                    .hero
+                    .as_ref()
+                    .map(|h| (h.track.id.as_str(), h.resume_at_ms));
+                let ok = hero == Some(("talk", Some(17 * 60_000)))
+                    && [K::WorthRevisiting, K::OnARoll, K::NeverPlayed]
+                        .iter()
+                        .all(|k| kinds.contains(k));
+                if !ok {
+                    failures.push(format!("{name} {now}: hero {hero:?}, rows {kinds:?}"));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        failures.is_empty(),
+        "{} of {runs}:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 /// `ForYouPlaybackTest.kt`'s window side: which start owns the queue when plans come back late.
 #[test]
 fn a_for_you_start_keeps_only_its_newest_plan() {
     use crate::app::foryou::Fy;
-    let now = now_ms();
+    let clock = stand_clock();
+    let now = clock.now_ms();
     let root = scratch("foryou-starts");
-    foryou_history(&root.join("data"), now);
-    let mut a = foryou_app(&root, true, 1280.0, 800.0, foryou_tracks(now));
+    foryou_history(&root.join("data"), &clock);
+    let mut a = foryou_app(&root, &clock, true, 1280.0, 800.0, foryou_tracks(now));
     let row: Vec<String> = a
         .foryou_section_songs(0)
         .iter()
@@ -890,7 +1015,7 @@ fn the_for_you_page_cost_on_the_stand() {
             ));
         }
     }
-    let now = now_ms();
+    let now = Clock::system().now_ms();
     const DAY: i64 = 86_400_000;
     let tracks: Vec<Track> = (0..n)
         .map(|i| {

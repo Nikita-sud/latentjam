@@ -4,6 +4,7 @@
 //! The window's state, its messages, start-up and subscriptions. `update.rs` changes the state,
 //! `crate::views` draws it.
 
+pub mod clock;
 pub mod data;
 pub mod extra;
 pub mod foryou;
@@ -352,6 +353,8 @@ pub struct App {
     /// The Map's layout and the library's regions, found on a thread of their own (its inputs
     /// are passed on by `App::sync_map_service`, its snapshots come as `Mp::Snapshot`).
     pub map_service: Arc<lj_smart_service::map_service::MapService>,
+    /// The time and zone For You and Statistics are built for (the machine's; tests pin it).
+    pub clock: clock::Clock,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -375,7 +378,7 @@ impl App {
     pub fn boot(deps: Deps) -> (App, Task<Message>) {
         let library = Library::open(&deps.dirs);
         let x = extra::State::open(&deps.dirs.data);
-        let fy = foryou::ForYou::new(&deps.dirs.data);
+        let fy = foryou::ForYou::new(&deps.dirs.data, lj_platform::LocalZone::system());
         let settings = Settings::load(&deps.dirs.data);
         let (player_tx, player_rx) = mpsc::unbounded();
         // Not every report of the player is drawn: see `gate`. With the seek line a picture of
@@ -478,6 +481,7 @@ impl App {
             fy,
             map: map::MapState::default(),
             map_service,
+            clock: clock::Clock::system(),
         };
         app.sync_smart();
         app.list.height = app.size.height;

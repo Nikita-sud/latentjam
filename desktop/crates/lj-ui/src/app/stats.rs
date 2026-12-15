@@ -141,14 +141,17 @@ pub fn compute(
 }
 
 /// Reads the log and works the page out.
-pub fn load(data: &Path, core: &[lj_core::Track], period: Period) -> Result<StatsData, String> {
+pub fn load(
+    data: &Path,
+    core: &[lj_core::Track],
+    period: Period,
+    clock: &super::clock::Clock,
+) -> Result<StatsData, String> {
     let history =
         lj_history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(data));
     let events = history.all_events().map_err(|e| e.to_string())?;
-    let zone = lj_platform::LocalZone::system();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
+    let zone = clock.zone();
+    let now = clock.now_ms();
     let cat = catalog(core);
     Ok(compute(
         &events,
