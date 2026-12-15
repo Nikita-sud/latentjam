@@ -1647,6 +1647,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lj-smart"
+version = "0.1.0"
+dependencies = [
+ "lj-analysis",
+ "lj-history",
+ "lj-playback",
+]
+
+[[package]]
 name = "lj-tags"
 version = "0.1.0"
 
