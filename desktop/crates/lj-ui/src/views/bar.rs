@@ -108,7 +108,11 @@ fn smart_note(app: &App) -> Option<String> {
     } else if matches!(analysis.state, lj_app_analysis::State::NoModels) {
         Some(s::MODE_SMART_NO_MODELS.to_string())
     } else if analysis.total > 0 && analysis.done < analysis.total {
-        Some(s::mode_smart_learning(analysis.done, analysis.total))
+        Some(s::mode_smart_learning(
+            analysis.done,
+            analysis.total,
+            lj_smart::engine::required_audio_corpus(analysis.total),
+        ))
     } else {
         None
     }

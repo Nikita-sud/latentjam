@@ -140,24 +140,76 @@ fn renderer() -> iced::Renderer {
 
 /// Draws the window and, when asked, writes it to `<LATENTJAM_SMART_SHOTS>/<name>.png`.
 fn draw(renderer: &mut iced::Renderer, app: &App, name: &str) {
+    let _ = draw_hovering(renderer, app, name, None);
+}
+
+/// [`draw`] with the pointer resting at `at` (window coordinates) for longer than a tooltip's
+/// delay; answers whether an overlay (a tooltip) was drawn over the window.
+fn draw_hovering(renderer: &mut iced::Renderer, app: &App, name: &str, at: Option<Point>) -> bool {
+    use iced::advanced::{clipboard, Shell};
     let window = app.size;
+    let viewport = Rectangle::with_size(window);
+    let cursor = at.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
         .as_widget_mut()
         .layout(&mut tree, renderer, &Limits::new(Size::ZERO, window));
-    iced::advanced::Renderer::reset(renderer, Rectangle::with_size(window));
+    if let Some(at) = at {
+        let mut messages = Vec::new();
+        for event in [
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            )),
+        ] {
+            let mut shell = Shell::new(&mut messages);
+            root.as_widget_mut().update(
+                &mut tree,
+                &event,
+                Layout::new(&node),
+                cursor,
+                renderer,
+                &mut clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            // The tooltip opens on the first event after its delay.
+            std::thread::sleep(std::time::Duration::from_millis(
+                crate::theme::motion::TOOLTIP_MS + 50,
+            ));
+        }
+    }
+    iced::advanced::Renderer::reset(renderer, viewport);
+    let style = Style {
+        text_color: Color::WHITE,
+    };
     root.as_widget().draw(
         &tree,
         renderer,
         &iced::Theme::Dark,
-        &Style {
-            text_color: Color::WHITE,
-        },
+        &style,
         Layout::new(&node),
-        mouse::Cursor::Unavailable,
-        &Rectangle::with_size(window),
+        cursor,
+        &viewport,
     );
+    let mut over = false;
+    if let Some(mut overlay) = root.as_widget_mut().overlay(
+        &mut tree,
+        Layout::new(&node),
+        renderer,
+        &viewport,
+        iced::Vector::ZERO,
+    ) {
+        let node = overlay.as_overlay_mut().layout(renderer, window);
+        // Over the window, as the runtime draws an overlay.
+        iced::advanced::Renderer::with_layer(renderer, viewport, |r| {
+            overlay
+                .as_overlay()
+                .draw(r, &iced::Theme::Dark, &style, Layout::new(&node), cursor);
+        });
+        over = true;
+    }
     let physical = Size::new(window.width as u32, window.height as u32);
     let rgba = renderer.screenshot(physical, 1.0, Color::BLACK);
     if let Some(dir) = std::env::var_os("LATENTJAM_SMART_SHOTS") {
@@ -168,6 +220,7 @@ fn draw(renderer: &mut iced::Renderer, app: &App, name: &str) {
             .save(dir.join(format!("{name}.png")))
             .expect("picture written");
     }
+    over
 }
 
 fn labels(app: &App) -> Vec<(String, bool)> {
@@ -264,6 +317,20 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
         Rectangle::new(Point::new(760.0, 744.0), Size::new(36.0, 36.0)),
     ));
     assert!(labels(&a).iter().any(|(l, on)| l == "SMART" && !*on));
+
+    // Wide, dark, the analysis at 812 of 1,200: SMART can be chosen (as on the phone, which
+    // plans with what is analysed) and the mode button's tooltip says how far it is.
+    let a = app(&root, true, 1280.0, 800.0);
+    assert!(a.smart_available());
+    assert!(
+        draw_hovering(
+            &mut r,
+            &a,
+            "6-wide-dark-mode-tooltip",
+            Some(Point::new(733.0, 746.0))
+        ),
+        "the mode button shows its tooltip"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

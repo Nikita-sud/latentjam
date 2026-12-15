@@ -592,10 +592,120 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchor<'_, Messag
             viewport,
         );
     }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    /// The content's own overlay: the tooltip of the button inside (without it, the mode button
+    /// and every ⋮ never showed theirs).
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 impl<'a, Message: 'a> From<Anchor<'a, Message>> for Element<'a, Message> {
     fn from(a: Anchor<'a, Message>) -> Self {
         Element::new(a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::Tree;
+    use iced::advanced::{clipboard, Shell};
+    use iced::widget::{button, text, tooltip, Space};
+    use iced::{mouse, Element, Event, Pixels, Point, Rectangle, Size};
+
+    use super::anchor;
+
+    /// Whether `element`, laid out in 40 × 40 with the pointer moved over its middle, offers an
+    /// overlay (the tooltip's).
+    fn overlay_after_hover(mut element: Element<'_, ()>) -> bool {
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("font system")
+            .load_font(Cow::Borrowed(crate::ROBOTO));
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::theme::REGULAR,
+            Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("the software renderer");
+        let window = Size::new(40.0, 40.0);
+        let mut tree = Tree::new(&element);
+        let node =
+            element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, window));
+        let at = Point::new(20.0, 20.0);
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        element.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            iced::advanced::Layout::new(&node),
+            mouse::Cursor::Available(at),
+            &renderer,
+            &mut clipboard::Null,
+            &mut shell,
+            &Rectangle::with_size(window),
+        );
+        let shown = element
+            .as_widget_mut()
+            .overlay(
+                &mut tree,
+                iced::advanced::Layout::new(&node),
+                &renderer,
+                &Rectangle::with_size(window),
+                iced::Vector::ZERO,
+            )
+            .is_some();
+        shown
+    }
+
+    fn tipped() -> Element<'static, ()> {
+        tooltip(
+            button(Space::new().width(40).height(40)).on_press(()),
+            text("Playback mode"),
+            tooltip::Position::Top,
+        )
+        .into()
+    }
+
+    #[test]
+    fn a_button_in_an_anchor_shows_its_tooltip() {
+        // The check itself: a tooltip alone offers its overlay once hovered.
+        assert!(overlay_after_hover(tipped()));
+        // The mode button and every ⋮ are buttons with a tooltip inside an anchor.
+        assert!(overlay_after_hover(anchor(tipped(), |_| ()).into()));
+        assert!(overlay_after_hover(
+            anchor(tipped(), |_| ()).on_right_click().into()
+        ));
     }
 }
