@@ -23,8 +23,10 @@ use crate::kt;
 /// tie-break credit of at most δ.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RecencyMode {
+    /// `NOVELTY`: a strong habit relieves its recency penalty (shipped).
     #[default]
     Novelty,
+    /// `CREDIT`: recency stays; a strong habit earns a bounded tie-break credit.
     Credit,
 }
 
@@ -46,11 +48,13 @@ pub type PersonalChangedSink = Arc<dyn Fn(&[TrackId]) + Send + Sync>;
 /// and where to report picks the personal term changed.
 #[derive(Clone)]
 pub struct PersonalInputs {
+    /// `model`: the listener's personal evidence.
     pub model: Arc<PersonalModel>,
     /// The hearts, in the favourites' order (a Kotlin `Set`, iterated in insertion order).
     pub hearts: Vec<TrackId>,
     /// The listener's own playlists, each a set of ids (duplicates within one are harmless).
     pub playlists: Vec<Vec<TrackId>>,
+    /// `recency`: how recency meets a strong habit.
     pub recency: RecencyMode,
     /// `onPersonalChanged`; none is Kotlin's no-op default.
     pub on_personal_changed: Option<PersonalChangedSink>,
