@@ -351,7 +351,8 @@ Files embedded in the `lj-ui` crate (and so in the binary), not crates:
   (c) 2011 The Roboto Project Authors: SIL Open Font License 1.1
   (`crates/lj-ui/assets/fonts/OFL.txt`).
 - Material Symbols Rounded, 57 SVG icons from google/material-design-icons (commit 10ecc147,
-  `symbols/web/`), (c) Google: Apache-2.0 (`crates/lj-ui/assets/icons/LICENSE`).
+  `symbols/web/`), (c) Google: Apache-2.0 (`crates/lj-ui/assets/icons/LICENSE`); and
+  `chevron_left.svg`, made here from `chevron_right.svg` by mirroring its path (same licence).
 
 ## Flagged
 

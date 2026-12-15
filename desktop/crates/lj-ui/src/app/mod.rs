@@ -6,6 +6,7 @@
 
 pub mod data;
 pub mod extra;
+pub mod foryou;
 pub mod gate;
 pub mod keys;
 pub mod library;
@@ -62,6 +63,8 @@ pub enum Page {
     Playlist(extra::PlRef),
     /// A folder of the tree, by its key.
     Folder(String),
+    /// A collection opened from a For You card, by its key.
+    Mix(String),
 }
 
 impl Page {
@@ -89,6 +92,7 @@ impl Page {
                 | Page::Playlist(_)
                 | Page::Folder(_)
                 | Page::Folders
+                | Page::Mix(_)
         )
     }
 
@@ -100,6 +104,7 @@ impl Page {
             Page::Genre(_) => Some(Page::Genres),
             Page::Playlist(_) => Some(Page::Playlists),
             Page::Folder(_) => Some(Page::Folders),
+            Page::Mix(_) => Some(Page::ForYou),
             Page::Search => None,
             p => Some(p.clone()),
         }
@@ -158,6 +163,7 @@ pub enum Act {
     /// "SMART from here": SMART mode, then this list played from this track.
     SmartFrom(Arc<[usize]>, usize),
     X(extra::X),
+    ForYou(foryou::Fy),
 }
 
 /// Menus that open under a button.
@@ -248,6 +254,8 @@ pub enum Message {
     Focus(bool),
     /// Round two: favorites, playlists, folders, statistics, settings, dialogs.
     X(extra::X),
+    /// The For You page.
+    ForYou(foryou::Fy),
     /// A press the anchor widget took before the button under it.
     Nothing,
 }
@@ -331,6 +339,8 @@ pub struct App {
     pub x: extra::State,
     /// What SMART and the player were last told of SMART (see [`App::sync_smart`]).
     pub smart_sent: SmartSent,
+    /// The For You page's model and state.
+    pub fy: foryou::ForYou,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -354,6 +364,7 @@ impl App {
     pub fn boot(deps: Deps) -> (App, Task<Message>) {
         let library = Library::open(&deps.dirs);
         let x = extra::State::open(&deps.dirs.data);
+        let fy = foryou::ForYou::new(&deps.dirs.data);
         let settings = Settings::load(&deps.dirs.data);
         let (player_tx, player_rx) = mpsc::unbounded();
         // Not every report of the player is drawn: see `gate`. With the seek line a picture of
@@ -452,6 +463,7 @@ impl App {
             analysis_watched: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             focused: true,
             smart_sent: SmartSent::default(),
+            fy,
         };
         app.sync_smart();
         app.list.height = app.size.height;

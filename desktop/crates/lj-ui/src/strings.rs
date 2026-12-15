@@ -160,11 +160,54 @@ pub const CLOSE_QUEUE: &str = "Close queue";
 
 /// Placeholder pages: what the page will hold, and that it is not here yet.
 pub const SOON: &str = "This page is not in the desktop app yet. It comes in a later version.";
-pub const FOR_YOU_SOON: &str = "Mixes and SMART picks from your own listening.";
 pub const MAP_SOON: &str = "Your library as a map of sound.";
 pub const PLAYLISTS_SOON: &str = "Your playlists and the automatic ones.";
 pub const FOLDERS_SOON: &str = "Your music by the folders it lives in.";
 pub const STATISTICS_SOON: &str = "What you listen to, and when.";
+
+// ----- For You (ForYouTab.kt) -----
+
+pub const FOR_YOU_EMPTY: &str =
+    "Play a few tracks and this page will fill up with things worth returning to.";
+pub const FOR_YOU_CONTINUE: &str = "Still unfinished";
+pub const FOR_YOU_WORTH_REVISITING: &str = "Haven\u{2019}t heard in a while";
+pub const FOR_YOU_WORLDS: &str = "Your mixes";
+pub const FOR_YOU_NEVER_PLAYED: &str = "Never played";
+pub const FOR_YOU_MORNINGS: &str = "Your mornings";
+pub const FOR_YOU_AFTERNOONS: &str = "Your afternoons";
+pub const FOR_YOU_EVENINGS: &str = "Your evenings";
+pub const FOR_YOU_LATE_NIGHTS: &str = "Your late nights";
+pub const FOR_YOU_DISCOVERY_MIX: &str = "Discovery mix";
+pub const FOR_YOU_SHOW_TRACKS: &str = "Show the tracks";
+pub const FOR_YOU_PLAY_SIMILAR: &str = "Play similar";
+pub const FOR_YOU_RESUME: &str = "Pick up where you left off";
+pub const UNTITLED: &str = "Untitled";
+pub const SCROLL_LEFT: &str = "Scroll left";
+pub const SCROLL_RIGHT: &str = "Scroll right";
+
+/// "On repeat: %1$s": the heading's own words in capitals, the artist's name as written.
+pub fn for_you_on_repeat(artist: &str) -> String {
+    format!("ON REPEAT: {artist}")
+}
+
+/// `foryou_kicker_played_times`.
+pub fn for_you_played_times(n: i32) -> String {
+    if n == 1 {
+        "You played this 1 time".to_string()
+    } else {
+        format!("You played this {n} times")
+    }
+}
+
+/// `foryou_caption_played_before`.
+pub fn for_you_played_before(n: i32) -> String {
+    format!("{n}\u{d7} before")
+}
+
+/// `foryou_caption_left_turn`.
+pub fn for_you_if_you_like(title: &str) -> String {
+    format!("If you like {title}")
+}
 
 pub fn tracks(n: usize) -> String {
     if n == 1 {

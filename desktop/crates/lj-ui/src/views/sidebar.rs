@@ -16,7 +16,7 @@ use crate::ui::layout::{Frame, Mode};
 
 pub fn page_icon(p: &Page) -> Icon {
     match p {
-        Page::ForYou => Icon::AutoAwesome,
+        Page::ForYou | Page::Mix(_) => Icon::AutoAwesome,
         Page::Map => Icon::Map,
         Page::Playlists | Page::Playlist(_) => Icon::QueueMusic,
         Page::Tracks => Icon::MusicNote,
@@ -32,7 +32,7 @@ pub fn page_icon(p: &Page) -> Icon {
 
 pub fn page_name(p: &Page) -> &'static str {
     match p {
-        Page::ForYou => s::TAB_FOR_YOU,
+        Page::ForYou | Page::Mix(_) => s::TAB_FOR_YOU,
         Page::Map => s::TAB_MAP,
         Page::Playlists | Page::Playlist(_) => s::TAB_PLAYLISTS,
         Page::Tracks => s::TAB_TRACKS,

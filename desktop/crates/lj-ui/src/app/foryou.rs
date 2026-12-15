@@ -1,0 +1,1089 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The For You page: its model, built off the window's thread from the listening history and the
+//! library (lj-foryou, the phone's `ForYouBuilder`) when its inputs change, as the phone's App.kt
+//! wires it; the offers it records once their cards are on screen (`ForYouTab`); and the starts
+//! its cards make (`ForYouPlayback.kt`).
+//!
+//! When it builds (App.kt's For You effect): only while the page is in view (its page open, the
+//! window on screen). A change of the library, the playlists, what SMART must not suggest, "Use
+//! SMART" or a Refresh builds it again at once; a new listen, a new day or a new part of the day
+//! only the next time the page comes into view, so the page never regroups while it is read. An
+//! empty page is built again whenever the history changed. Nothing runs on a timer: the checks
+//! are a few comparisons after each message.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::Arc;
+
+use iced::widget::{operation, scrollable};
+use iced::{Point, Task};
+use lj_foryou::inputs::{
+    cooled_discoveries, stats_by_id, FOR_YOU_QUEUED_EXCLUSION, RECENT_EVENTS_FOR_YOU,
+};
+use lj_foryou::rhythm::{daypart_of, ForYouDaypart};
+use lj_foryou::{
+    BuildOptions, ForYouCard, ForYouPage, ForYouPlaylist, ForYouSectionKind, ForYouShownHistory,
+};
+use lj_history::files::{names, FileHistoryStore, LinesFile};
+use lj_history::foryou::{ForYouImpression, ForYouImpressions};
+use lj_history::personal::FOR_YOU_PARENT;
+use lj_history::LocalTimePoint;
+use lj_platform::LocalZone;
+use lj_player::{Command, ShuffleMode, TrackDescriptor as Row, TrackId};
+use lj_smart_service::PlannedQueue;
+
+use super::extra::PlRef;
+use super::{Act, App, Message, Page};
+use crate::strings as s;
+use crate::ui::icons::Icon;
+use crate::ui::menu::{Entry, Item};
+
+// ----- geometry: the view lays the page out with these, and the offers are counted with them -----
+
+/// A card's cover (the boards' 148; the phone's 132 dp).
+pub const COVER: f32 = 148.0;
+/// Around a card's cover and words (its hover area).
+pub const CARD_PAD: f32 = 6.0;
+/// A card's width, and the gap between two.
+pub const CARD_W: f32 = COVER + 2.0 * CARD_PAD;
+pub const CARD_GAP: f32 = 2.0;
+/// The rows' padding at both ends.
+pub const ROW_PAD: f32 = 12.0;
+/// A row's cards: cover, 8, title 20, caption 18, padding.
+pub const CARDS_H: f32 = CARD_PAD + COVER + 8.0 + 20.0 + 18.0 + CARD_PAD;
+/// A section's heading: 16 above, the 16 px line, 6 below.
+pub const HEADING_H: f32 = 16.0 + 16.0 + 6.0;
+pub const SECTION_H: f32 = HEADING_H + CARDS_H;
+/// The hero card: 16 + cover 92 + 16, and 4 under it.
+pub const HERO_COVER: f32 = 92.0;
+pub const HERO_H: f32 = 16.0 + HERO_COVER + 16.0;
+pub const HERO_BLOCK: f32 = HERO_H + 4.0;
+/// The hero's widest (the boards' 640).
+pub const HERO_MAX: f32 = 640.0;
+
+/// Where section `i` begins in the page's column.
+pub fn section_top(has_hero: bool, i: usize) -> f32 {
+    (if has_hero { HERO_BLOCK } else { 0.0 }) + i as f32 * SECTION_H
+}
+
+/// The width a row of `n` cards takes.
+pub fn row_width(n: usize) -> f32 {
+    if n == 0 {
+        return 0.0;
+    }
+    2.0 * ROW_PAD + n as f32 * CARD_W + (n - 1) as f32 * CARD_GAP
+}
+
+/// The cards of a row of `n` that show some of themselves in a viewport `width` wide scrolled
+/// `x` across (`LazyRow`'s visible items).
+pub fn cards_in_view(n: usize, x: f32, width: f32) -> std::ops::Range<usize> {
+    let step = CARD_W + CARD_GAP;
+    let first = ((x - ROW_PAD - CARD_W) / step).floor() + 1.0;
+    let first = first.max(0.0) as usize;
+    let end = ((x + width - ROW_PAD) / step).ceil().max(0.0) as usize;
+    first.min(n)..end.min(n)
+}
+
+/// The scrollable of row `i`.
+pub fn row_id(i: usize) -> iced::widget::Id {
+    iced::widget::Id::from(format!("foryou-row-{i}"))
+}
+
+// ----- the model -----
+
+/// A built page and the day it was built for.
+#[derive(Debug)]
+pub struct Shown {
+    pub page: ForYouPage,
+    pub day: i64,
+}
+
+pub type Journal = ForYouImpressions<LinesFile>;
+
+/// What a build reads besides the history (read on the build's thread).
+struct Inputs {
+    data: PathBuf,
+    core: Arc<[lj_core::Track]>,
+    excluded: HashSet<String>,
+    playlists: Vec<ForYouPlaylist>,
+    journal: Arc<Journal>,
+    zone: LocalZone,
+    now: i64,
+}
+
+/// The library's track as the page reads it (the phone's scanned `TrackDescriptor`; its date
+/// added is the file's date, as the Tracks page's "Date added").
+fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
+    let artist = t.artist_line();
+    lj_smart::TrackDescriptor {
+        title: Some(t.title.clone()),
+        artist: (!artist.is_empty()).then_some(artist),
+        artists: t.artists.clone(),
+        album: t.album.clone(),
+        album_artist: t.album_artist.clone(),
+        genre: t.genre.clone(),
+        year: t.year,
+        duration_ms: i64::try_from(t.duration_ms).ok(),
+        track_number: t.track_number.and_then(|n| i32::try_from(n).ok()),
+        disc_number: t.disc_number.and_then(|n| i32::try_from(n).ok()),
+        added_at_ms: Some(t.mtime_ms),
+        modified_at_ms: Some(t.mtime_ms),
+        ..lj_smart::TrackDescriptor::new(t.id.0.clone())
+    }
+}
+
+/// Builds the page (App.kt's For You effect, after its keys): the history's stats, its newest
+/// listens and first listen; the offers that cooled and what each row showed on prior days.
+fn build(i: Inputs) -> Result<Shown, String> {
+    let history = lj_history::ListeningHistory::new(FileHistoryStore::in_directory(&i.data));
+    let stats = stats_by_id(&history.stats().map_err(|e| e.to_string())?);
+    let recent = history
+        .recent_listens(RECENT_EVENTS_FOR_YOU)
+        .map_err(|e| e.to_string())?;
+    let first = history.first_listen_at_ms().map_err(|e| e.to_string())?;
+    drop(history);
+    let zone = &i.zone;
+    let hour_of = |ms: i64| LocalTimePoint::at(ms, zone.offset_ms(ms)).hour_of_day;
+    let day_of = |ms: i64| LocalTimePoint::at(ms, zone.offset_ms(ms)).epoch_day;
+    let today = day_of(i.now);
+    // An optimisation, never a gate: a journal that cannot be read cools and demotes nothing.
+    let cooled = i
+        .journal
+        .last_shown_days(today)
+        .map(|last| cooled_discoveries(&last, &stats, today))
+        .unwrap_or_default();
+    let shown = i
+        .journal
+        .shown_days_by_section(today)
+        .map(|by| ForYouShownHistory::from(&by, &stats, today))
+        .unwrap_or_default();
+    let library: Vec<lj_smart::TrackDescriptor> = i.core.iter().map(descriptor).collect();
+    let mut o = BuildOptions::new(&hour_of, &day_of);
+    o.excluded = i.excluded;
+    o.playlists = i.playlists;
+    o.discovery_mix_label = s::FOR_YOU_DISCOVERY_MIX.to_string();
+    o.cooled_discoveries = cooled;
+    o.revisit_shown_days = shown.revisit;
+    o.daypart_shown_days = shown.daypart;
+    o.retired_discoveries = shown.retired;
+    o.log_start_ms = first;
+    let page = lj_foryou::build(&library, &stats, &recent, i.now, &o);
+    Ok(Shown { page, day: today })
+}
+
+/// What, once changed, builds the page again while it is in view.
+#[derive(Clone, Debug, PartialEq)]
+struct Key {
+    /// The library (a new one comes as a new list).
+    library: usize,
+    lists: u64,
+    not_recommended: u64,
+    smart: bool,
+    refresh: u64,
+}
+
+/// What builds it again only when the page comes back into view.
+#[derive(Clone, Debug, PartialEq)]
+struct Visit {
+    /// The listening log's size and time.
+    history: (u64, i64),
+    day: i64,
+    daypart: ForYouDaypart,
+}
+
+/// The page's state in the window.
+pub struct ForYou {
+    pub shown: Option<Arc<Shown>>,
+    /// The last build failed and there is no page to keep.
+    pub failed: bool,
+    generation: u64,
+    pending: Option<(Key, Visit)>,
+    built: Option<(Key, Visit)>,
+    current_since_shown: bool,
+    was_in_view: bool,
+    refresh: u64,
+    zone: LocalZone,
+    journal: Arc<Journal>,
+    /// Offers already recorded (card key, section, day): each is written once.
+    reported: HashSet<(String, &'static str, i64)>,
+    /// What the last count of the cards on screen saw.
+    seen_at: Option<(usize, i32, i32, i32, u64)>,
+    /// The newest For You start: an older one's plan is dropped (`ForYouPlaybackLauncher`).
+    launch: u64,
+    /// Each row's scroll across, and the row under the pointer (its arrows show).
+    pub row_x: HashMap<usize, f32>,
+    pub hover: Option<usize>,
+    /// The card the keys move over, counted hero first.
+    pub cursor: Option<usize>,
+    /// A collection opened from a card: its key, title and songs.
+    pub mix: Option<(String, String, Arc<[usize]>)>,
+}
+
+impl ForYou {
+    pub fn new(data: &Path) -> ForYou {
+        ForYou {
+            shown: None,
+            failed: false,
+            generation: 0,
+            pending: None,
+            built: None,
+            current_since_shown: false,
+            was_in_view: false,
+            refresh: 0,
+            zone: LocalZone::system(),
+            journal: Arc::new(ForYouImpressions::new(LinesFile::new(
+                data.join(names::FORYOU_IMPRESSIONS),
+            ))),
+            reported: HashSet::new(),
+            seen_at: None,
+            launch: 0,
+            row_x: HashMap::new(),
+            hover: None,
+            cursor: None,
+            mix: None,
+        }
+    }
+
+    /// The listening history was cleared: the offers go too, and the page is built again.
+    pub fn forget(&mut self) {
+        let journal = self.journal.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = journal.clear() {
+                eprintln!("[foryou] the offers could not be cleared: {e}");
+            }
+        });
+        self.reported.clear();
+        self.built = None;
+        self.current_since_shown = false;
+    }
+}
+
+/// What the page's cards and buttons send.
+#[derive(Debug, Clone)]
+pub enum Fy {
+    Built(u64, Result<Arc<Shown>, String>),
+    Refresh,
+    Hero,
+    /// A card: its section and place.
+    Card(usize, usize),
+    Context(usize, usize, Point),
+    PlayCollection(usize, usize),
+    OpenCollection(usize, usize),
+    PlaySimilar(usize, usize),
+    RowScrolled(usize, scrollable::Viewport),
+    Hover(Option<usize>),
+    /// A row's arrow: forward or back by a screen.
+    Step(usize, bool),
+    Planned(Box<Planned>),
+    Continuation(u64, Arc<[TrackId]>, Option<PlannedQueue>),
+}
+
+/// A planned start's plan, back from SMART.
+#[derive(Debug, Clone)]
+pub struct Planned {
+    launch: u64,
+    seen: u64,
+    seed: Row,
+    resume_at_ms: Option<i64>,
+    plan: Option<PlannedQueue>,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn fy(m: Fy) -> Message {
+    Message::ForYou(m)
+}
+
+impl App {
+    /// The page is in view: open, not under the big player, the window on screen.
+    pub fn foryou_in_view(&self) -> bool {
+        self.page == Page::ForYou && !self.big && self.x.window_shown.load(Relaxed)
+    }
+
+    fn foryou_key(&self) -> Key {
+        Key {
+            library: Arc::as_ptr(&self.lib) as *const u8 as usize,
+            lists: self.x.stores.lists_revision,
+            not_recommended: self.deps.smart.not_recommended().0,
+            smart: self.settings.smart_enabled,
+            refresh: self.fy.refresh,
+        }
+    }
+
+    fn foryou_visit(&self) -> Visit {
+        let log = self.deps.dirs.data.join(names::LISTENING_HISTORY);
+        let history = std::fs::metadata(&log).map_or((0, 0), |m| {
+            let at = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as i64);
+            (m.len(), at)
+        });
+        let now = now_ms();
+        let point = LocalTimePoint::at(now, self.fy.zone.offset_ms(now));
+        Visit {
+            history,
+            day: point.epoch_day,
+            daypart: daypart_of(point.hour_of_day),
+        }
+    }
+
+    /// Builds the page when its inputs changed (see the module's notes), and records the offers
+    /// on screen. Called after every message: a few comparisons when nothing changed.
+    pub fn sync_foryou(&mut self) -> Task<Message> {
+        if self.lib.songs.is_empty() {
+            return Task::none();
+        }
+        let in_view = self.foryou_in_view();
+        if !in_view {
+            self.fy.current_since_shown = false;
+            self.fy.was_in_view = false;
+            // Built once ahead, so the first visit opens at once.
+            if self.fy.shown.is_none() && self.fy.pending.is_none() && !self.fy.failed {
+                let want = (self.foryou_key(), self.foryou_visit());
+                return self.start_foryou_build(want);
+            }
+            return Task::none();
+        }
+        if !self.fy.was_in_view {
+            self.fy.was_in_view = true;
+            // The zone may have changed while away (a journey).
+            self.fy.zone = LocalZone::system();
+        }
+        let key = self.foryou_key();
+        let empty = self.fy.shown.as_ref().is_none_or(|s| s.page.is_empty());
+        let built_key = self.fy.built.as_ref().map(|b| &b.0);
+        if !empty && built_key == Some(&key) && self.fy.current_since_shown {
+            return self.note_foryou_shown();
+        }
+        let visit = self.foryou_visit();
+        if let Some((k, v)) = &self.fy.built {
+            if *k == key && (*v == visit || (!empty && self.fy.current_since_shown)) {
+                self.fy.current_since_shown = true;
+                return self.note_foryou_shown();
+            }
+        }
+        let want = (key, visit);
+        if self.fy.pending.as_ref() == Some(&want) {
+            return self.note_foryou_shown();
+        }
+        let build = self.start_foryou_build(want);
+        Task::batch([build, self.note_foryou_shown()])
+    }
+
+    fn start_foryou_build(&mut self, want: (Key, Visit)) -> Task<Message> {
+        self.fy.generation += 1;
+        let g = self.fy.generation;
+        self.fy.pending = Some(want);
+        let inputs = self.foryou_inputs();
+        super::extra::run_blocking(
+            move || {
+                let began = std::time::Instant::now();
+                let r = build(inputs).map(Arc::new);
+                if std::env::var_os("LJ_FORYOU_TIMING").is_some() {
+                    eprintln!("[foryou] built in {} ms", began.elapsed().as_millis());
+                }
+                r
+            },
+            move |r| fy(Fy::Built(g, r)),
+        )
+    }
+
+    /// Builds the page here and now, as the window's own build would (the tests' pictures).
+    #[cfg(test)]
+    pub fn foryou_build_now(&mut self) {
+        let want = (self.foryou_key(), self.foryou_visit());
+        self.fy.generation += 1;
+        self.fy.pending = Some(want);
+        let r = build(self.foryou_inputs()).map(Arc::new);
+        let _ = self.update_foryou(Fy::Built(self.fy.generation, r));
+    }
+
+    fn foryou_inputs(&self) -> Inputs {
+        let hidden = self.deps.smart.not_recommended().1;
+        let mut excluded: HashSet<String> = hidden.iter().cloned().collect();
+        // What plays now and what is queued next is not offered again: only the near part of
+        // the queue, so playing the whole library does not empty the page.
+        if let Some(t) = &self.ps.track {
+            excluded.insert(t.id.0.clone());
+        }
+        let from = (self.ps.queue_index + 1).max(0) as usize;
+        for t in self
+            .ps
+            .queue
+            .iter()
+            .skip(from)
+            .take(FOR_YOU_QUEUED_EXCLUSION)
+        {
+            excluded.insert(t.id.0.clone());
+        }
+        Inputs {
+            data: self.deps.dirs.data.clone(),
+            core: self.lib.core.clone(),
+            excluded,
+            playlists: self
+                .x
+                .stores
+                .playlist_list
+                .iter()
+                .map(|p| ForYouPlaylist {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    track_ids: p.track_ids.clone(),
+                })
+                .collect(),
+            journal: self.fy.journal.clone(),
+            zone: self.fy.zone.clone(),
+            now: now_ms(),
+        }
+    }
+
+    pub(super) fn update_foryou(&mut self, m: Fy) -> Task<Message> {
+        match m {
+            Fy::Built(g, r) => {
+                if g != self.fy.generation {
+                    return Task::none();
+                }
+                let want = self.fy.pending.take();
+                match r {
+                    Ok(shown) => {
+                        // Rows keep their scroll only while they are the same rows.
+                        let same_rows = self.fy.shown.as_ref().is_some_and(|old| {
+                            old.page.sections.len() == shown.page.sections.len()
+                                && old
+                                    .page
+                                    .sections
+                                    .iter()
+                                    .zip(&shown.page.sections)
+                                    .all(|(a, b)| a.kind == b.kind)
+                        });
+                        if !same_rows {
+                            self.fy.row_x.clear();
+                        }
+                        self.fy.shown = Some(shown);
+                        self.fy.failed = false;
+                        self.fy.built = want;
+                        self.fy.seen_at = None;
+                        self.fy.current_since_shown = self.foryou_in_view();
+                        self.fy.cursor = self.fy.cursor.filter(|&c| c < self.foryou_card_count());
+                    }
+                    Err(e) => {
+                        // The last good page stays; a page made of nothing would be a false one.
+                        // Tried again when an input changes, not after every message.
+                        eprintln!("[foryou] the listening history could not be read: {e}");
+                        self.fy.failed = self.fy.shown.is_none();
+                        self.fy.built = want;
+                        self.fy.current_since_shown = self.foryou_in_view();
+                    }
+                }
+                Task::none()
+            }
+            Fy::Refresh => {
+                self.fy.refresh += 1;
+                Task::none()
+            }
+            Fy::Hero => {
+                let Some(hero) = self.fy.shown.as_ref().and_then(|s| s.page.hero.clone()) else {
+                    return Task::none();
+                };
+                self.foryou_planned(&hero.track.id, hero.resume_at_ms)
+            }
+            Fy::Card(i, j) => self.foryou_card(i, j),
+            Fy::Context(i, j, at) => {
+                let entries = self.foryou_card_menu(i, j);
+                self.open_at(entries, 260.0, at);
+                Task::none()
+            }
+            Fy::PlayCollection(i, j) => {
+                let Some(card) = self.foryou_card_at(i, j) else {
+                    return Task::none();
+                };
+                let Some(c) = card.collection else {
+                    return Task::none();
+                };
+                let ids: Vec<&str> = c.tracks.iter().map(|t| t.id.as_str()).collect();
+                let rows = self.rows_of(&ids);
+                self.foryou_play(rows, 0, Some(c.title.clone()))
+            }
+            Fy::OpenCollection(i, j) => self.foryou_open(i, j),
+            Fy::PlaySimilar(i, j) => {
+                let Some(card) = self.foryou_card_at(i, j) else {
+                    return Task::none();
+                };
+                self.foryou_planned(&card.track.id, None)
+            }
+            Fy::RowScrolled(i, v) => {
+                self.fy.row_x.insert(i, v.absolute_offset().x);
+                Task::none()
+            }
+            Fy::Hover(row) => {
+                self.fy.hover = row;
+                Task::none()
+            }
+            Fy::Step(i, forward) => {
+                let width = self.frame().content;
+                let by = (width - 2.0 * CARD_W).max(CARD_W);
+                operation::scroll_by(
+                    row_id(i),
+                    scrollable::AbsoluteOffset {
+                        x: if forward { by } else { -by },
+                        y: 0.0,
+                    },
+                )
+            }
+            Fy::Planned(p) => self.foryou_planned_ready(*p),
+            Fy::Continuation(launch, row, plan) => {
+                // A newer For You start owns the queue; SMART switched off meanwhile plans nothing.
+                if launch != self.fy.launch || !self.settings.smart_enabled {
+                    return Task::none();
+                }
+                let Some(plan) = plan else {
+                    return Task::none();
+                };
+                let in_row: HashSet<&TrackId> = row.iter().collect();
+                let tracks: Vec<Row> = plan
+                    .tracks
+                    .into_iter()
+                    .filter(|t| !in_row.contains(&t.id))
+                    .collect();
+                let positions = plan
+                    .positions
+                    .into_iter()
+                    .filter(|(id, _)| !in_row.contains(id))
+                    .collect();
+                // The player appends only to the queue the row started, and not under repeat all.
+                self.send(Command::AppendSmartPlan {
+                    tracks,
+                    positions,
+                    row: row.to_vec(),
+                });
+                Task::none()
+            }
+        }
+    }
+
+    fn foryou_card_at(&self, i: usize, j: usize) -> Option<ForYouCard> {
+        self.fy
+            .shown
+            .as_ref()?
+            .page
+            .sections
+            .get(i)?
+            .cards
+            .get(j)
+            .cloned()
+    }
+
+    /// Library rows for these ids, in order, the ones the library lost left out.
+    fn rows_of(&self, ids: &[&str]) -> Vec<Row> {
+        ids.iter()
+            .filter_map(|id| self.lib.by_id.get(id))
+            .filter_map(|&i| self.lib.core.get(i))
+            .map(Row::from)
+            .collect()
+    }
+
+    /// The song indices of a section's track cards (collections left out), in order.
+    pub fn foryou_section_songs(&self, i: usize) -> Vec<usize> {
+        let Some(section) = self.fy.shown.as_ref().and_then(|s| s.page.sections.get(i)) else {
+            return Vec::new();
+        };
+        section
+            .cards
+            .iter()
+            .filter(|c| c.collection.is_none())
+            .filter_map(|c| self.lib.by_id.get(c.track.id.as_str()).copied())
+            .collect()
+    }
+
+    /// A card clicked (ForYouTab's `onClick`).
+    fn foryou_card(&mut self, i: usize, j: usize) -> Task<Message> {
+        let Some(shown) = self.fy.shown.clone() else {
+            return Task::none();
+        };
+        let Some(section) = shown.page.sections.get(i) else {
+            return Task::none();
+        };
+        let Some(card) = section.cards.get(j) else {
+            return Task::none();
+        };
+        // A world is two things to choose from, not a guess.
+        if section.kind == ForYouSectionKind::Worlds {
+            let entries = self.foryou_card_menu(i, j);
+            self.open_at(entries, 260.0, crate::ui::widgets::row::pointer());
+            return Task::none();
+        }
+        // Browsing a collection does not replace what plays: its page's Play does.
+        if card.collection.is_some() {
+            return self.foryou_open(i, j);
+        }
+        // An unfinished recording goes on from where it was left, as the hero's does.
+        if let Some(at) = card.resume_at_ms {
+            return self.foryou_planned(&card.track.id, Some(at));
+        }
+        let ids: Vec<&str> = section
+            .cards
+            .iter()
+            .filter(|c| c.collection.is_none())
+            .map(|c| c.track.id.as_str())
+            .collect();
+        let rows = self.rows_of(&ids);
+        let index = rows
+            .iter()
+            .position(|r| r.id.0 == card.track.id)
+            .unwrap_or(0);
+        self.foryou_play(rows, index, None)
+    }
+
+    /// Opens a collection's page: a playlist's own, else the tracks it stands for.
+    fn foryou_open(&mut self, i: usize, j: usize) -> Task<Message> {
+        let Some(card) = self.foryou_card_at(i, j) else {
+            return Task::none();
+        };
+        let Some(c) = card.collection else {
+            return Task::none();
+        };
+        if let Some(id) = c
+            .playlist_id
+            .as_ref()
+            .filter(|id| self.x.stores.playlist(id).is_some())
+        {
+            return self.update(Message::Go(Page::Playlist(PlRef::User(id.clone()))));
+        }
+        let songs: Arc<[usize]> = c
+            .tracks
+            .iter()
+            .filter_map(|t| self.lib.by_id.get(t.id.as_str()).copied())
+            .collect();
+        self.fy.mix = Some((c.key.clone(), c.title.clone(), songs));
+        self.update(Message::Go(Page::Mix(c.key)))
+    }
+
+    /// `playFromForYou`: the rows start at once; in SMART mode in their order with SMART going on
+    /// after them, otherwise one continuation from the last of them is appended when ready.
+    fn foryou_play(
+        &mut self,
+        rows: Vec<Row>,
+        index: usize,
+        title: Option<String>,
+    ) -> Task<Message> {
+        if rows.is_empty() {
+            return Task::none();
+        }
+        let index = index.min(rows.len() - 1);
+        self.fy.launch += 1;
+        let launch = self.fy.launch;
+        self.playing_from = title.unwrap_or_else(|| s::TAB_FOR_YOU.to_string());
+        self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
+        if self.ps.shuffle_mode == ShuffleMode::Smart {
+            self.send(Command::PlayInOrder {
+                tracks: rows,
+                index,
+            });
+            return Task::none();
+        }
+        let seed = rows[rows.len() - 1].id.0.clone();
+        let row: Arc<[TrackId]> = rows.iter().map(|r| r.id.clone()).collect();
+        self.send(Command::PlayTracks {
+            tracks: rows,
+            index,
+        });
+        if !self.settings.smart_enabled {
+            return Task::none();
+        }
+        let smart = self.deps.smart.clone();
+        let length = self.settings.smart_queue_length;
+        super::extra::run_blocking(
+            move || smart.plan_queue(&seed, length),
+            move |plan| fy(Fy::Continuation(launch, row.clone(), plan)),
+        )
+    }
+
+    /// `playSmartFrom` (the hero, a card left unfinished, "Play similar"): SMART plans from the
+    /// seed first, then the seed and the plan play, unless the listener started other music
+    /// meanwhile. With SMART off: the seed and the library on from it in the Tracks page's order.
+    fn foryou_planned(&mut self, seed: &str, resume_at_ms: Option<i64>) -> Task<Message> {
+        let Some(&song) = self.lib.by_id.get(seed) else {
+            return Task::none();
+        };
+        let seed = Row::from(&self.lib.core[song]);
+        self.fy.launch += 1;
+        let launch = self.fy.launch;
+        let seen = self.ps.user_starts;
+        if !self.settings.smart_enabled {
+            self.foryou_without_smart(seed, resume_at_ms);
+            return Task::none();
+        }
+        let smart = self.deps.smart.clone();
+        let length = self.settings.smart_queue_length;
+        let id = seed.id.0.clone();
+        super::extra::run_blocking(
+            move || smart.plan_queue(&id, length),
+            move |plan| {
+                fy(Fy::Planned(Box::new(Planned {
+                    launch,
+                    seen,
+                    seed: seed.clone(),
+                    resume_at_ms,
+                    plan,
+                })))
+            },
+        )
+    }
+
+    fn foryou_planned_ready(&mut self, p: Planned) -> Task<Message> {
+        // A newer For You start, or music the listener started while SMART planned, wins.
+        if p.launch != self.fy.launch || p.seen != self.ps.user_starts {
+            return Task::none();
+        }
+        if !self.settings.smart_enabled {
+            self.foryou_without_smart(p.seed, p.resume_at_ms);
+            return Task::none();
+        }
+        let (rest, positions) = match p.plan {
+            Some(plan) => (plan.tracks, plan.positions),
+            None => (Vec::new(), HashMap::new()),
+        };
+        let mut tracks = Vec::with_capacity(rest.len() + 1);
+        tracks.push(p.seed);
+        tracks.extend(rest);
+        self.playing_from = s::TAB_FOR_YOU.to_string();
+        self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
+        self.send(Command::PlayPlanned {
+            tracks,
+            index: 0,
+            positions,
+            resume_at_ms: p.resume_at_ms,
+            unless_started_since: Some(p.seen),
+        });
+        Task::none()
+    }
+
+    /// `playLibraryFrom`: the track and the library on from it in the Tracks page's order.
+    fn foryou_without_smart(&mut self, seed: Row, resume_at_ms: Option<i64>) {
+        let sections =
+            super::library::track_sections(&self.lib, self.track_sort.0, self.track_sort.1);
+        let songs: Vec<usize> = sections
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                super::library::Item::Row(_, s) => Some(*s),
+                _ => None,
+            })
+            .collect();
+        let index = songs
+            .iter()
+            .position(|&s| self.lib.core[s].id.0 == seed.id.0);
+        let (tracks, index) = match index {
+            Some(i) => (self.descriptors(&songs), i),
+            None => (vec![seed], 0),
+        };
+        self.playing_from = s::TAB_FOR_YOU.to_string();
+        self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
+        self.send(Command::PlayPlanned {
+            tracks,
+            index,
+            positions: HashMap::new(),
+            resume_at_ms,
+            unless_started_since: None,
+        });
+    }
+
+    /// A card's menu: a track's own; for a collection its two actions (the world sheet's), and
+    /// Play.
+    fn foryou_card_menu(&self, i: usize, j: usize) -> Vec<Entry<Act>> {
+        let Some(card) = self.foryou_card_at(i, j) else {
+            return Vec::new();
+        };
+        if card.collection.is_some() {
+            let smart = self
+                .smart_available()
+                .then_some(Act::ForYou(Fy::PlaySimilar(i, j)));
+            return vec![
+                Item::new(
+                    s::FOR_YOU_SHOW_TRACKS,
+                    Icon::QueueMusic,
+                    Some(Act::ForYou(Fy::OpenCollection(i, j))),
+                )
+                .into(),
+                Item::new(
+                    s::PLAY,
+                    Icon::PlayArrow,
+                    Some(Act::ForYou(Fy::PlayCollection(i, j))),
+                )
+                .into(),
+                Item::new(s::FOR_YOU_PLAY_SIMILAR, Icon::Mark, smart).into(),
+            ];
+        }
+        let songs: Arc<[usize]> = self.foryou_section_songs(i).into();
+        let Some(pos) = self
+            .lib
+            .by_id
+            .get(card.track.id.as_str())
+            .and_then(|s| songs.iter().position(|x| x == s))
+        else {
+            return Vec::new();
+        };
+        self.track_menu(songs, pos, Vec::new())
+    }
+
+    // ----- the keys -----
+
+    /// Cards counted hero first, then row by row.
+    pub fn foryou_card_count(&self) -> usize {
+        self.fy.shown.as_ref().map_or(0, |s| {
+            usize::from(s.page.hero.is_some())
+                + s.page.sections.iter().map(|x| x.cards.len()).sum::<usize>()
+        })
+    }
+
+    /// The card at a count: `None` for the hero, else its section and place.
+    pub fn foryou_card_of(&self, n: usize) -> Option<Option<(usize, usize)>> {
+        let shown = self.fy.shown.as_ref()?;
+        let mut n = n;
+        if shown.page.hero.is_some() {
+            if n == 0 {
+                return Some(None);
+            }
+            n -= 1;
+        }
+        for (i, section) in shown.page.sections.iter().enumerate() {
+            if n < section.cards.len() {
+                return Some(Some((i, n)));
+            }
+            n -= section.cards.len();
+        }
+        None
+    }
+
+    fn foryou_count_of(&self, i: usize, j: usize) -> usize {
+        let Some(shown) = self.fy.shown.as_ref() else {
+            return 0;
+        };
+        usize::from(shown.page.hero.is_some())
+            + shown.page.sections[..i]
+                .iter()
+                .map(|x| x.cards.len())
+                .sum::<usize>()
+            + j
+    }
+
+    /// ↑ ↓ move through the cards, Page Up / Down a row at a time; the card comes into view.
+    pub(super) fn foryou_move(&mut self, step: crate::ui::selection::Step) -> Task<Message> {
+        use crate::ui::selection::Step;
+        let count = self.foryou_card_count();
+        if count == 0 {
+            return Task::none();
+        }
+        let next = match (self.fy.cursor, step) {
+            (None, Step::End) => count - 1,
+            (None, _) => 0,
+            (Some(c), Step::Up) => c.saturating_sub(1),
+            (Some(c), Step::Down) => (c + 1).min(count - 1),
+            (Some(_), Step::Home) => 0,
+            (Some(_), Step::End) => count - 1,
+            (Some(c), Step::PageDown | Step::PageUp) => {
+                let forward = step == Step::PageDown;
+                match self.foryou_card_of(c) {
+                    Some(None) if forward => 1.min(count - 1),
+                    Some(None) => 0,
+                    Some(Some((i, _))) => {
+                        let sections = self.fy.shown.as_ref().map_or(0, |s| s.page.sections.len());
+                        if forward && i + 1 < sections {
+                            self.foryou_count_of(i + 1, 0)
+                        } else if !forward && i > 0 {
+                            self.foryou_count_of(i - 1, 0)
+                        } else if !forward {
+                            0
+                        } else {
+                            c
+                        }
+                    }
+                    None => 0,
+                }
+            }
+        };
+        self.fy.cursor = Some(next);
+        self.foryou_reveal(next)
+    }
+
+    /// Scrolls the page and the card's row so card `n` is in view.
+    fn foryou_reveal(&mut self, n: usize) -> Task<Message> {
+        let Some(at) = self.foryou_card_of(n) else {
+            return Task::none();
+        };
+        let has_hero = self
+            .fy
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.page.hero.is_some());
+        let height = self.list_height();
+        let (top, bottom) = match at {
+            None => (0.0, HERO_BLOCK),
+            Some((i, _)) => {
+                let t = section_top(has_hero, i);
+                (t, t + SECTION_H)
+            }
+        };
+        let scroll = self.list.scroll;
+        let y = if top < scroll {
+            Some(top)
+        } else if bottom > scroll + height {
+            Some((bottom - height).max(0.0))
+        } else {
+            None
+        };
+        let mut tasks = Vec::new();
+        if let Some(y) = y {
+            tasks.push(operation::scroll_to(
+                super::MAIN_LIST,
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                },
+            ));
+        }
+        if let Some((i, j)) = at {
+            let width = self.frame().content;
+            let x = self.fy.row_x.get(&i).copied().unwrap_or(0.0);
+            let left = ROW_PAD + j as f32 * (CARD_W + CARD_GAP);
+            let right = left + CARD_W;
+            let to = if left - ROW_PAD < x {
+                Some((left - ROW_PAD).max(0.0))
+            } else if right + ROW_PAD > x + width {
+                Some(right + ROW_PAD - width)
+            } else {
+                None
+            };
+            if let Some(to) = to {
+                tasks.push(operation::scroll_to(
+                    row_id(i),
+                    scrollable::AbsoluteOffset {
+                        x: Some(to),
+                        y: None,
+                    },
+                ));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Enter: the card under the keys does what a click on it does.
+    pub(super) fn foryou_enter(&mut self) -> Task<Message> {
+        match self.fy.cursor.and_then(|c| self.foryou_card_of(c)) {
+            Some(None) => self.update_foryou(Fy::Hero),
+            Some(Some((i, j))) => self.foryou_card(i, j),
+            None => Task::none(),
+        }
+    }
+
+    // ----- offers on screen -----
+
+    /// Records the hero and the cards on screen as offers, each once a day (`onCardShown`).
+    fn note_foryou_shown(&mut self) -> Task<Message> {
+        let Some(shown) = self.fy.shown.clone() else {
+            return Task::none();
+        };
+        let scroll = self.list.scroll;
+        let height = self.list_height();
+        let width = self.frame().content;
+        let rows: u64 = self.fy.row_x.iter().fold(0u64, |h, (i, x)| {
+            h ^ ((*i as u64 + 1) * (x.to_bits() as u64 + 7))
+        });
+        let stamp = (
+            Arc::as_ptr(&shown) as usize,
+            scroll as i32,
+            height as i32,
+            width as i32,
+            rows,
+        );
+        if self.fy.seen_at == Some(stamp) {
+            return Task::none();
+        }
+        self.fy.seen_at = Some(stamp);
+        let page = &shown.page;
+        let day = shown.day;
+        let mut fresh = Vec::new();
+        let mut offer = |key: &str, section: &'static str, fresh: &mut Vec<ForYouImpression>| {
+            if self.fy.reported.insert((key.to_string(), section, day)) {
+                fresh.push(ForYouImpression {
+                    track_id: lj_history::types::TrackId::new(key),
+                    section: section.to_string(),
+                    epoch_day: day,
+                });
+            }
+        };
+        if let Some(hero) = &page.hero {
+            if scroll < HERO_BLOCK && height > 0.0 {
+                offer(
+                    &hero.track.id,
+                    lj_foryou::sections::HERO_SECTION,
+                    &mut fresh,
+                );
+            }
+        }
+        let has_hero = page.hero.is_some();
+        for (i, section) in page.sections.iter().enumerate() {
+            let top = section_top(has_hero, i) - scroll;
+            if !lj_foryou::tab::section_cards_on_screen(
+                top as i32,
+                SECTION_H as i32,
+                0,
+                height as i32,
+            ) {
+                continue;
+            }
+            let x = self.fy.row_x.get(&i).copied().unwrap_or(0.0);
+            for j in cards_in_view(section.cards.len(), x, width) {
+                offer(
+                    section.cards[j].impression_key(),
+                    section.kind.impression_section(),
+                    &mut fresh,
+                );
+            }
+        }
+        if fresh.is_empty() {
+            return Task::none();
+        }
+        // Best effort: the record only shapes later days, and a lost write lets an offer repeat.
+        let journal = self.fy.journal.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = journal.record(&fresh) {
+                eprintln!("[foryou] the offers could not be recorded: {e}");
+            }
+        });
+        Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cards_partly_in_a_row_s_view_count_as_shown() {
+        // 1000 px wide, unscrolled: 12 + 6 cards of 160 and gaps of 2 reach 984; the seventh
+        // starts at 984 and shows 16 px of itself.
+        assert_eq!(cards_in_view(12, 0.0, 1000.0), 0..7);
+        // Scrolled past the first card's right edge: it is gone.
+        assert_eq!(cards_in_view(12, 173.0, 1000.0), 1..8);
+        assert_eq!(cards_in_view(12, 171.0, 1000.0), 0..8);
+        // Never past the row's end.
+        assert_eq!(cards_in_view(3, 0.0, 1000.0), 0..3);
+        assert_eq!(cards_in_view(0, 0.0, 1000.0), 0..0);
+    }
+
+    #[test]
+    fn a_row_is_as_wide_as_its_cards() {
+        assert_eq!(row_width(1), 2.0 * ROW_PAD + CARD_W);
+        assert_eq!(row_width(3), 2.0 * ROW_PAD + 3.0 * CARD_W + 2.0 * CARD_GAP);
+    }
+}

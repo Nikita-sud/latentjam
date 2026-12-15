@@ -218,6 +218,7 @@ impl Accent {
             ink,
             row: alpha(ink, if p.dark { 0.10 } else { 0.08 }),
             cloud: alpha(self.vivid, if p.dark { 0.26 } else { 0.20 }),
+            vivid: self.vivid,
         }
     }
 }
@@ -239,6 +240,8 @@ pub struct Paints {
     pub row: Color,
     /// The top of the page's cloud.
     pub cloud: Color,
+    /// The accent itself (For You's hero is washed with it).
+    pub vivid: Color,
 }
 
 /// Compose's `FastOutSlowInEasing`: cubic-bezier(0.4, 0, 0.2, 1).
