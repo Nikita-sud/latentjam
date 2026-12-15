@@ -409,3 +409,30 @@ fn smart_switched_off_lets_go_of_what_it_read_and_reads_it_again_when_on() {
     assert_eq!(service.status().audio_rows, 100);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_planned_start_queues_the_library_after_its_seed_and_nothing_with_smart_off() {
+    let dir = temp_dir("planned");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(Arc::clone(&tracks), HashSet::from(["t5".to_string()]), true);
+    eligible_of(&rx);
+    let planned = service.plan_queue("t0", 20).expect("a plan");
+    assert_eq!(planned.tracks.len(), 20);
+    assert!(planned.label.is_some());
+    // Never the seed, never a hidden track; every row numbered by its place in the plan.
+    for (i, t) in planned.tracks.iter().enumerate() {
+        assert_ne!(t.id.0, "t0");
+        assert_ne!(t.id.0, "t5");
+        assert_eq!(planned.positions.get(&t.id), Some(&(i as i32 + 1)));
+    }
+    // A seed the library does not hold plans nothing.
+    assert!(service.plan_queue("elsewhere", 20).is_none());
+    service.set_settings(SmartSettings {
+        enabled: false,
+        ..SmartSettings::default()
+    });
+    assert!(service.plan_queue("t0", 20).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

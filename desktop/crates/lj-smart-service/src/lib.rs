@@ -17,4 +17,6 @@ pub mod continuation;
 pub mod descriptor;
 pub mod service;
 
-pub use service::{load_knowledge, ServiceConfig, SmartService, SmartSettings, SmartStatus};
+pub use service::{
+    load_knowledge, PlannedQueue, ServiceConfig, SmartService, SmartSettings, SmartStatus,
+};

@@ -84,9 +84,25 @@ pub struct SmartStatus {
     pub last_label: Option<QueueLabel>,
 }
 
+/// A whole queue SMART planned from a seed (`smartQueue`, as a For You start asks for it).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlannedQueue {
+    /// The planned rows after the seed, in queue order, as the player queues them.
+    pub tracks: Vec<PlaybackTrack>,
+    /// Each row's 1-based position in the plan (`smartPlanPositions`).
+    pub positions: HashMap<TrackId, i32>,
+    /// How it was planned.
+    pub label: Option<QueueLabel>,
+}
+
 enum Input {
     Connect(Sender<Command>),
     Request(Box<SmartRequest>),
+    Plan {
+        seed: String,
+        length: i32,
+        reply: Sender<Option<PlannedQueue>>,
+    },
     Library {
         tracks: Arc<[lj_core::Track]>,
         hidden: HashSet<String>,
@@ -193,6 +209,20 @@ impl SmartService {
     /// The planner to give the player ([`lj_player::PlayerCore::set_smart_planner`]).
     pub fn planner(&self) -> Box<dyn SmartPlanner> {
         Box::new(Planner(self.tx.clone()))
+    }
+
+    /// Plans a whole queue of `length` from the library track `seed` over the tracks SMART may
+    /// recommend, with the seed's listening history and the marked playlists (`smartQueue` as
+    /// `ForYouPlayback` calls it), and waits for it. `None` with SMART switched off, an unknown
+    /// seed or a stopped service. Blocks: call it off the window's thread.
+    pub fn plan_queue(&self, seed: &str, length: i32) -> Option<PlannedQueue> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Input::Plan {
+            seed: seed.to_owned(),
+            length,
+            reply,
+        });
+        answer.recv().ok().flatten()
     }
 
     /// Where answers and SMART's library go: the player's commands.
@@ -576,6 +606,13 @@ impl Worker {
                     let _ = p.send(Command::SmartAnswer(answer));
                 }
             }
+            Input::Plan {
+                seed,
+                length,
+                reply,
+            } => {
+                let _ = reply.send(self.plan_queue(&seed, length));
+            }
             Input::Library {
                 tracks,
                 hidden,
@@ -943,13 +980,63 @@ impl Worker {
         }
     }
 
-    /// The chosen track as the player queues it: the library's track, else the pool's row.
-    fn playback_track(&self, id: &str, r: &SmartRequest) -> PlaybackTrack {
-        if let Some(&i) = self.by_id.get(id) {
-            return match self.tracks.get(i) {
+    /// `smartQueue(seed, library, length, smartHistoryFor(history, seed), companionGroups)`.
+    fn plan_queue(&mut self, seed: &str, length: i32) -> Option<PlannedQueue> {
+        if !self.settings.enabled || length <= 0 {
+            return None;
+        }
+        let _st = lj_smart::stage::t("planned start");
+        self.ensure_engine();
+        self.sync();
+        let seed = self.all.get(*self.by_id.get(seed)?)?.clone();
+        let id = lj_history::types::TrackId::new(&seed.id);
+        let now = (self.clock)();
+        let history = match self.history.as_deref() {
+            Some(h) => smart_history_for(h, &id, now).unwrap_or_else(|e| {
+                eprintln!("[smart] the history could not be read: {e}");
+                smart_history_from_recent(&[], &id, now)
+            }),
+            None => smart_history_from_recent(&[], &id, now),
+        };
+        let engine = self.engine.as_mut()?;
+        let plan = engine.smart_queue(&seed, &self.eligible_tracks, length, &history, &self.groups);
+        if let Some(line) = plan.second_log_line() {
+            eprintln!("[smart] {line}");
+        }
+        self.last_label = Some(plan.label);
+        self.update_status();
+        let mut positions = HashMap::with_capacity(plan.ids.len());
+        for (i, id) in plan.ids.iter().enumerate() {
+            positions.insert(TrackId(id.clone()), i as i32 + 1);
+        }
+        let tracks = plan
+            .ids
+            .iter()
+            .filter(|id| self.by_id.contains_key(id.as_str()))
+            .map(|id| self.library_track(id))
+            .collect();
+        Some(PlannedQueue {
+            tracks,
+            positions,
+            label: Some(plan.label),
+        })
+    }
+
+    /// A library track as the player queues it.
+    fn library_track(&self, id: &str) -> PlaybackTrack {
+        match self.by_id.get(id) {
+            Some(&i) => match self.tracks.get(i) {
                 Some(t) => PlaybackTrack::from(t),
                 None => row_of_descriptor(&self.all[i]),
-            };
+            },
+            None => PlaybackTrack::new(TrackId(id.to_string())),
+        }
+    }
+
+    /// The chosen track as the player queues it: the library's track, else the pool's row.
+    fn playback_track(&self, id: &str, r: &SmartRequest) -> PlaybackTrack {
+        if self.by_id.contains_key(id) {
+            return self.library_track(id);
         }
         r.pool
             .as_ref()
