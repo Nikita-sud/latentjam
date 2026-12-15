@@ -261,7 +261,7 @@ internal fun provablyMissing(
  * deleted since stay on record, and are nothing to show.
  */
 internal fun anyStillOnDevice(ids: Collection<TrackId>, present: Set<TrackId>): Boolean =
-    ids.isNotEmpty() && provablyMissing(ids, present) { true }.size < ids.size
+    ids.isNotEmpty() && provablyMissing(ids, present) { true }.size < ids.toSet().size
 
 /**
  * Koin bindings for [MusicLibrary] on this platform.

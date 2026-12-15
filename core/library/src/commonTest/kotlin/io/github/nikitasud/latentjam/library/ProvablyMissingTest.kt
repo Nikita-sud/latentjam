@@ -62,4 +62,11 @@ class ProvablyMissingTest {
         // A source that answered with nothing proves nothing: the row stays.
         assertEquals(true, anyStillOnDevice(ids("1"), present = emptySet()))
     }
+
+    @Test
+    fun `a gone track named twice is still gone`() {
+        assertEquals(false, anyStillOnDevice(ids("1", "1"), present = ids("3").toSet()))
+        assertEquals(false, anyStillOnDevice(ids("1", "2", "1"), present = ids("3").toSet()))
+        assertEquals(true, anyStillOnDevice(ids("1", "3", "1"), present = ids("3").toSet()))
+    }
 }
