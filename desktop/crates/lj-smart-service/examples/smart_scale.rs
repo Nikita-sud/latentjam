@@ -376,9 +376,13 @@ fn plan(stand: &Stand, n: usize, dir: &Path) {
     let mut later = times[1..].to_vec();
     later.sort();
     println!(
-        "{n} tracks ({} sound rows, label {:?}): first press {:.0} ms (start, read, sync, plan); \
-         later presses median {:.1} ms, worst {:.1} ms",
+        "{n} tracks ({} sound rows, {} text rows, Engine B rows {:?} (ran: {}), label {:?}): \
+         first press {:.0} ms (start, read, sync, plan); later presses median {:.1} ms, worst \
+         {:.1} ms",
         status.audio_rows,
+        status.text_rows,
+        status.engine_b_rows,
+        status.engine_b,
         status.last_label,
         first.as_secs_f64() * 1000.0,
         later[later.len() / 2].as_secs_f64() * 1000.0,

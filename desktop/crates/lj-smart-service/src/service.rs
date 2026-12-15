@@ -72,6 +72,11 @@ pub struct SmartStatus {
     pub loaded: bool,
     /// Sound rows the engine holds.
     pub audio_rows: usize,
+    /// Text rows the engine holds.
+    pub text_rows: usize,
+    /// Engine B's rows (`None` with Engine B off), and whether the latest snapshot ran it.
+    pub engine_b_rows: Option<usize>,
+    pub engine_b: bool,
     /// Library tracks, and those SMART may recommend.
     pub library: usize,
     pub eligible: usize,
@@ -947,6 +952,9 @@ impl Worker {
         let status = SmartStatus {
             loaded: self.engine.is_some(),
             audio_rows: self.engine.as_ref().map_or(0, |e| e.loaded_rows().0),
+            text_rows: self.engine.as_ref().map_or(0, |e| e.loaded_rows().1),
+            engine_b_rows: self.engine.as_ref().and_then(|e| e.loaded_rows().2),
+            engine_b: self.engine.as_ref().is_some_and(|e| e.snapshot_engine_b()),
             library: self.all.len(),
             eligible: self.eligible.iter().filter(|e| **e).count(),
             last_label: self.last_label,
