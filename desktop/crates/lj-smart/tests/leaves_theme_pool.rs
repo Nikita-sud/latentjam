@@ -1,12 +1,12 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! `ThemePoolTest.kt` over the chain snapshot, with the Kotlin test's `TrackMeta`s. The two cases
-//! that build a `SmartChain` are in `smart_chain.rs`.
+//! `ThemePoolTest.kt` over the chain snapshot, with the Kotlin test's `TrackMeta`s, its two
+//! `SmartChain` cases included.
 
 use lj_smart::chain::snapshot_space::ChainSnapshot;
 use lj_smart::chain::theme_pool::{self, ThemePool, FEATURES, FEATURE_NAMES};
-use lj_smart::chain::ChainSpace;
+use lj_smart::chain::{ChainSpace, ChainTuning, SmartChain};
 use lj_smart::snapshot::{BuildOptions, SmartTrack};
 use lj_smart::text::metadata::TrackMeta;
 
@@ -172,4 +172,61 @@ fn ties_in_the_ranking_keep_row_order() {
     let ranking = ThemePool::with_weights([0.0; 8]).ranking(&space, 5, &eligible, None);
     let expected: Vec<usize> = (0..space.size()).filter(|&r| r != 5).collect();
     assert_eq!(ranking, expected);
+}
+
+fn queue(space: &ChainSnapshot, theme: Option<ThemePool>) -> Vec<usize> {
+    let tuning = ChainTuning {
+        continue_after_exhaustion: true,
+        theme,
+        ..ChainTuning::default()
+    };
+    SmartChain::new(space, None, 0.0, &[], tuning)
+        .build("0", 12, &[], None, None)
+        .rows
+        .iter()
+        .map(|&r| {
+            space
+                .id(r)
+                .and_then(|id| id.parse().ok())
+                .unwrap_or(usize::MAX)
+        })
+        .collect()
+}
+
+#[test]
+fn the_theme_channel_brings_far_sounding_kin_into_the_pool_and_the_queue() {
+    let space = library();
+    let metadata_theme = [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0];
+    let plain = queue(&space, None);
+    let themed = queue(
+        &space,
+        Some(ThemePool::new(&metadata_theme, 10, 3.0).expect("eight weights")),
+    );
+    assert!(
+        !plain.iter().any(|r| (31..=36).contains(r)),
+        "sound alone never reaches the kin: {plain:?}"
+    );
+    assert!(
+        themed.iter().filter(|r| (31..=36).contains(*r)).count() >= 3,
+        "the theme brings them in: {themed:?}"
+    );
+}
+
+#[test]
+fn no_theme_changes_nothing() {
+    let space = library();
+    let build = || {
+        SmartChain::new(
+            &space,
+            None,
+            0.0,
+            &[],
+            ChainTuning {
+                continue_after_exhaustion: true,
+                ..ChainTuning::default()
+            },
+        )
+        .build("0", 12, &[], None, None)
+    };
+    assert_eq!(build(), build());
 }
