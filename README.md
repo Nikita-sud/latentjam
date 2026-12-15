@@ -83,8 +83,9 @@ behind, so the newest features may not have arrived there yet. On iPhone, sidelo
   Please stay in the test for at least 14 days: Google requires 12 testers for two weeks before the
   app can be published there. If the Play page says "not found", use the same Google account for the
   group and the Play Store, and give it a few hours after opting in. The Play version is signed with
-  a different key, so uninstall a GitHub or F-Droid copy first (settings and history are lost, your
-  music stays). Details in [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
+  a different key, so a GitHub or F-Droid copy has to be uninstalled first: export your data with
+  Settings → Local backup before that and import it in the Play version (see *Switching* below).
+  Details in [issue #30](https://github.com/Nikita-sud/latentjam/issues/30).
 - **iPhone IPA** — not on the App Store or TestFlight. The IPA (about 42 MB) is **unsigned**: install
   it with AltStore Classic, SideStore or Sideloadly, which re-sign it with your Apple ID; with a free
   Apple ID the install must be refreshed every 7 days. Requires **iOS 15.1+**. To get new versions in
@@ -108,9 +109,9 @@ Classic and SideStore show it as an update). The app never goes online, so it ca
 announce new versions: watch this repository for releases (Watch → Custom → Releases).
 
 <details>
-<summary>Switching between F-Droid and the GitHub APKs</summary>
+<summary>Switching between F-Droid, the GitHub APKs and Google Play</summary>
 
-They are signed with different keys and can't update each other. Export your data (Settings → Local
+All three are signed with different keys and can't update each other. Export your data (Settings → Local
 backup), uninstall, install the other one, then restore. The backup carries your playlists
 (including manual order, addition order and *Keep together in SMART*), your favourites in their order, listening history, recent
 searches, hidden tracks, the tracks and artists you told SMART not to recommend, the duplicate
