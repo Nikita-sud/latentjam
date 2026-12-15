@@ -785,6 +785,30 @@ fn an_unchanged_library_after_a_finished_pass_starts_no_process() {
 }
 
 #[test]
+fn a_watcher_hears_the_status_now_and_each_change_until_done() {
+    let music = Scratch::new("watch-music");
+    let data = Scratch::new("watch-data");
+    let r = rig(&data.0, Duration::from_millis(1));
+    let heard: Arc<Mutex<Vec<State>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let heard = Arc::clone(&heard);
+        r.analysis.watch(Box::new(move |s| {
+            heard.lock().unwrap().push(s.state.clone())
+        }));
+    }
+    assert_eq!(
+        heard.lock().unwrap().first(),
+        Some(&State::WaitingForLibrary)
+    );
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3", "b.mp3"]).into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(heard.last(), Some(&State::Done));
+    assert!(heard.contains(&State::Running), "{heard:?}");
+}
+
+#[test]
 fn a_nearly_empty_battery_waits_and_power_resumes() {
     let music = Scratch::new("battery-music");
     let data = Scratch::new("battery-data");

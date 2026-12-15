@@ -1,0 +1,961 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! SMART on a thread of its own: the engine (`DefaultSimilarityEngine`) over the rows the analysis
+//! process stored, the next-track chooser (`EngineNextTrackChooser`) and what they read (the
+//! listening history, favourites, playlists, exclusions, the settings), answering the player's
+//! requests. It does nothing between requests and inputs: no timer, no polling.
+//!
+//! The analysis runs in another process and writes the phone's store files; the engine reads them
+//! when it is first needed and again when they changed (at most every [`RELOAD_EVERY`] while the
+//! analysis runs, at once after it stops), between requests, never while one waits.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use lj_history::files::{FileHistoryStore, LinesFile};
+use lj_history::history::ListeningHistory;
+use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
+use lj_history::time::LocalOffset;
+use lj_playback::model::TrackDescriptor as PlaybackTrack;
+use lj_playback::temporary::is_temporary_track_id;
+use lj_player::{Command, SmartAnswer, SmartPlanner, SmartRequest, TrackId};
+use lj_smart::chain::engine_config::{SmartEngineConfig, ARTIST_VARIETY_PENALTIES};
+use lj_smart::chain::engine_types::EngineError;
+use lj_smart::engine::chooser::{ChooserInputs, EngineNextTrackChooser, QueuePlanner};
+use lj_smart::engine::{EmbeddingBackend, EngineStores, QueueLabel, QueuePlan, SmartEngine};
+use lj_smart::personal::app::{
+    device_local_day, smart_companion_memberships, smart_history_for, smart_history_from_recent,
+    smart_personal_playlists, ArtistKeysOf, PersonalModelCache,
+};
+use lj_smart::personal::model::PersonalModel;
+use lj_smart::personal::term::PersonalInputs;
+use lj_smart::text::knowledge::SmartKnowledge;
+use lj_smart::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
+
+use crate::continuation::Continuations;
+use crate::descriptor::{descriptor_of_row, smart_descriptor};
+
+/// While the analysis runs, its new rows are read at most this often.
+pub const RELOAD_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// The settings SMART plans with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SmartSettings {
+    /// "Use SMART" (`smartEnabled`, on by default): off, nothing is read or planned.
+    pub enabled: bool,
+    /// "Learn from my habits" (`learnFromHabits`, on by default).
+    pub learn_from_habits: bool,
+    /// "Artist variety", 0..=4 (`artistVariety`, 2 by default).
+    pub artist_variety: i32,
+}
+
+impl Default for SmartSettings {
+    fn default() -> Self {
+        SmartSettings {
+            enabled: true,
+            learn_from_habits: true,
+            artist_variety: 2,
+        }
+    }
+}
+
+/// Where SMART stands, for the window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SmartStatus {
+    /// The engine has read the stored analysis.
+    pub loaded: bool,
+    /// Sound rows the engine holds.
+    pub audio_rows: usize,
+    /// Library tracks, and those SMART may recommend.
+    pub library: usize,
+    pub eligible: usize,
+    /// How the latest plan was made.
+    pub last_label: Option<QueueLabel>,
+}
+
+enum Input {
+    Connect(Sender<Command>),
+    Request(Box<SmartRequest>),
+    Library {
+        tracks: Arc<[lj_core::Track]>,
+        hidden: HashSet<String>,
+        complete: bool,
+    },
+    Descriptors {
+        tracks: Vec<TrackDescriptor>,
+        hidden: HashSet<String>,
+        complete: bool,
+    },
+    ExclusionsChanged,
+    Playlists(Vec<SmartPlaylist>),
+    Favourites(Vec<String>),
+    Settings(SmartSettings),
+    AnalysisRunning(bool),
+    Shutdown,
+}
+
+/// What the service is built with.
+pub struct ServiceConfig {
+    /// The app's data folder: the analysis' store files and the exclusions.
+    pub data_dir: PathBuf,
+    /// The models folder (the artist knowledge); `None` plans without it.
+    pub models_dir: Option<PathBuf>,
+    /// The listening history the player writes, shared.
+    pub history: Option<Arc<ListeningHistory<FileHistoryStore>>>,
+    /// The settings at start.
+    pub settings: SmartSettings,
+    /// Told whenever [`SmartService::status`] changes (the window wakes on it).
+    pub on_status: Option<Box<dyn Fn() + Send>>,
+    /// The clock in epoch milliseconds; `None` is the system's.
+    pub clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// The listener's time zone (the habits' calendar days); `None` is the system's.
+    pub zone: Option<Arc<dyn LocalOffset>>,
+}
+
+impl ServiceConfig {
+    /// A service over `data_dir` with no models, no history and the default settings, on the
+    /// system's clock and zone.
+    pub fn new(data_dir: PathBuf) -> ServiceConfig {
+        ServiceConfig {
+            data_dir,
+            models_dir: None,
+            history: None,
+            settings: SmartSettings::default(),
+            on_status: None,
+            clock: None,
+            zone: None,
+        }
+    }
+}
+
+/// The running service. Dropping it ends the thread.
+pub struct SmartService {
+    tx: Sender<Input>,
+    /// The analysis' last running state passed on (0 no, 1 yes, 2 never told).
+    analysis_running: std::sync::atomic::AtomicU8,
+    shared: Arc<Shared>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct Shared {
+    status: Mutex<SmartStatus>,
+    revision: AtomicU64,
+}
+
+/// The player's [`SmartPlanner`]: requests go to the service's thread.
+struct Planner(Sender<Input>);
+
+impl SmartPlanner for Planner {
+    fn plan(&mut self, request: SmartRequest) {
+        let _ = self.0.send(Input::Request(Box::new(request)));
+    }
+}
+
+impl SmartService {
+    /// Starts the thread. Nothing is read until the library arrives.
+    pub fn start(config: ServiceConfig) -> SmartService {
+        let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            status: Mutex::new(SmartStatus::default()),
+            revision: AtomicU64::new(1),
+        });
+        let s = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("smart".into())
+            .spawn(move || Worker::new(config, s).run(&rx))
+            .expect("the SMART thread starts");
+        SmartService {
+            tx,
+            analysis_running: std::sync::atomic::AtomicU8::new(2),
+            shared,
+            thread: Mutex::new(Some(thread)),
+        }
+    }
+
+    /// The planner to give the player ([`lj_player::PlayerCore::set_smart_planner`]).
+    pub fn planner(&self) -> Box<dyn SmartPlanner> {
+        Box::new(Planner(self.tx.clone()))
+    }
+
+    /// Where answers and SMART's library go: the player's commands.
+    pub fn connect(&self, player: Sender<Command>) {
+        self.send(Input::Connect(player));
+    }
+
+    /// The library after a scan; `hidden` are the tracks the library hides, `complete` that every
+    /// folder could be read.
+    pub fn set_library(
+        &self,
+        tracks: Arc<[lj_core::Track]>,
+        hidden: HashSet<String>,
+        complete: bool,
+    ) {
+        self.send(Input::Library {
+            tracks,
+            hidden,
+            complete,
+        });
+    }
+
+    /// A library SMART takes as given, already in its descriptors (the stand libraries the
+    /// checks replay); the answers' rows are made from them.
+    pub fn set_library_descriptors(
+        &self,
+        tracks: Vec<TrackDescriptor>,
+        hidden: HashSet<String>,
+        complete: bool,
+    ) {
+        self.send(Input::Descriptors {
+            tracks,
+            hidden,
+            complete,
+        });
+    }
+
+    /// The exclusions file changed.
+    pub fn exclusions_changed(&self) {
+        self.send(Input::ExclusionsChanged);
+    }
+
+    /// The playlists (marked ones keep their tracks together, the others feed the habits).
+    pub fn set_playlists(&self, playlists: Vec<SmartPlaylist>) {
+        self.send(Input::Playlists(playlists));
+    }
+
+    /// The hearted tracks, in the favourites' order.
+    pub fn set_favourites(&self, ids: Vec<String>) {
+        self.send(Input::Favourites(ids));
+    }
+
+    pub fn set_settings(&self, settings: SmartSettings) {
+        self.send(Input::Settings(settings));
+    }
+
+    /// The analysis process runs (its new rows are read after a press at most every
+    /// [`RELOAD_EVERY`]) or has stopped (they are read at once).
+    pub fn set_analysis_running(&self, running: bool) {
+        // Cheap: only a change is passed on (called with every status of the analysis).
+        if self
+            .analysis_running
+            .swap(u8::from(running), Ordering::AcqRel)
+            == u8::from(running)
+        {
+            return;
+        }
+        self.send(Input::AnalysisRunning(running));
+    }
+
+    pub fn status(&self) -> SmartStatus {
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Changes whenever the status does.
+    pub fn revision(&self) -> u64 {
+        self.shared.revision.load(Ordering::Acquire)
+    }
+
+    fn send(&self, input: Input) {
+        let _ = self.tx.send(input);
+    }
+
+    /// Ends the thread and waits for it.
+    pub fn shutdown(&self) {
+        self.send(Input::Shutdown);
+        let thread = self
+            .thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(t) = thread {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for SmartService {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// The desktop analyses a seed in its own process, later: a seed not analysed yet plans from its
+/// tags (`queue=metadata-seed-unanalysed`), and is not remembered as failed.
+struct AnalysedElsewhere;
+
+impl EmbeddingBackend for AnalysedElsewhere {
+    fn load_model(&mut self) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn embed(&mut self, _track: &TrackDescriptor) -> Result<Vec<f32>, EngineError> {
+        Err(EngineError::AudioUnavailable {
+            technical_detail: Some("analysed by the analysis process".into()),
+            track_local: false,
+        })
+    }
+}
+
+/// The engine as the chooser's planner, keeping the label of each plan.
+struct Labelled<'a> {
+    engine: &'a mut SmartEngine,
+    label: Option<QueueLabel>,
+}
+
+impl QueuePlanner for Labelled<'_> {
+    fn continue_smart_queue(
+        &mut self,
+        seed: &TrackDescriptor,
+        library: &[TrackDescriptor],
+        length: i32,
+        history: &[SmartHistoryEvent],
+        companion_groups: &[Vec<String>],
+        preceding_track_ids: &[String],
+        personal: Option<PersonalInputs>,
+    ) -> QueuePlan {
+        let plan = self.engine.continue_smart_queue(
+            seed,
+            library,
+            length,
+            history,
+            companion_groups,
+            preceding_track_ids,
+            personal,
+        );
+        self.label = Some(plan.label);
+        plan
+    }
+}
+
+/// The chooser's inputs, read from the service's state.
+struct Inputs<'a> {
+    groups: &'a [Vec<String>],
+    learn: bool,
+    eligible: &'a dyn Fn() -> Vec<TrackDescriptor>,
+    personal: &'a mut Option<PersonalModelCache>,
+    history: Option<&'a ListeningHistory<FileHistoryStore>>,
+    favourites: &'a [String],
+    personal_playlists: &'a [Vec<String>],
+    now_ms: i64,
+}
+
+impl ChooserInputs for Inputs<'_> {
+    fn companion_groups(&self) -> Vec<Vec<String>> {
+        self.groups.to_vec()
+    }
+
+    fn learn_from_habits(&self) -> bool {
+        self.learn
+    }
+
+    fn library(&self) -> Vec<TrackDescriptor> {
+        (self.eligible)()
+    }
+
+    fn personal_model(&mut self, library: &[TrackDescriptor]) -> Option<Arc<PersonalModel>> {
+        let history = self.history?;
+        match self.personal.as_mut()?.model(history, library, false) {
+            Ok(model) => model,
+            Err(e) => {
+                eprintln!("[smart] the habits could not be read: {e}");
+                None
+            }
+        }
+    }
+
+    fn favourites(&self) -> Vec<String> {
+        self.favourites.to_vec()
+    }
+
+    fn use_favourites(&self) -> bool {
+        // The phone's chooser always reads the hearts under "Learn from my habits" (AppGraph.kt).
+        true
+    }
+
+    fn personal_playlists(&self) -> Vec<Vec<String>> {
+        self.personal_playlists.to_vec()
+    }
+
+    fn smart_history(&mut self, current: &TrackDescriptor) -> Vec<SmartHistoryEvent> {
+        let id = lj_history::types::TrackId::new(&current.id);
+        match self.history {
+            Some(h) => match smart_history_for(h, &id, self.now_ms) {
+                Ok(events) => events,
+                Err(e) => {
+                    eprintln!("[smart] the history could not be read: {e}");
+                    smart_history_from_recent(&[], &id, self.now_ms)
+                }
+            },
+            None => smart_history_from_recent(&[], &id, self.now_ms),
+        }
+    }
+}
+
+/// The store files' names, lengths and modification times: a change means new analysis.
+fn stores_signature(dir: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("smart_") || !name.ends_with(".bin") {
+                continue;
+            }
+            if let Ok(m) = e.metadata() {
+                out.push((name, m.len(), m.modified().ok()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The artist knowledge in `dir` (pack, entity list, adapter), as the phone loads it.
+pub fn load_knowledge(dir: &Path) -> Option<SmartKnowledge> {
+    let pack = std::fs::read(dir.join(lj_analysis::assets::ARTIST_KNOWLEDGE)).ok()?;
+    let entities = std::fs::read(dir.join(lj_analysis::assets::MUSIC_ENTITIES))
+        .ok()
+        .and_then(lj_analysis::text::EntityIndex::parse);
+    let adapter = std::fs::read(dir.join("artist_adapter.bin")).ok();
+    Some(SmartKnowledge::new(
+        entities,
+        Some(pack),
+        adapter.as_deref(),
+    ))
+}
+
+struct Worker {
+    data_dir: PathBuf,
+    models_dir: Option<PathBuf>,
+    history: Option<Arc<ListeningHistory<FileHistoryStore>>>,
+    on_status: Option<Box<dyn Fn() + Send>>,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    zone: Option<Arc<dyn LocalOffset>>,
+    shared: Arc<Shared>,
+    player: Option<Sender<Command>>,
+    engine: Option<SmartEngine>,
+    chooser: EngineNextTrackChooser,
+    continuations: Continuations,
+    personal: Option<PersonalModelCache>,
+    tracks: Arc<[lj_core::Track]>,
+    /// The library as SMART reads it, in the library's order.
+    all: Vec<TrackDescriptor>,
+    by_id: HashMap<String, usize>,
+    hidden: HashSet<String>,
+    complete: bool,
+    library_known: bool,
+    eligible: Vec<bool>,
+    exclusions: SmartExclusionState,
+    groups: Vec<Vec<String>>,
+    groups_known: bool,
+    personal_playlists: Vec<Vec<String>>,
+    favourites: Vec<String>,
+    settings: SmartSettings,
+    /// The engine has not been told of the library since it changed.
+    unsynced: bool,
+    signature: Vec<(String, u64, Option<std::time::SystemTime>)>,
+    loaded_at: Option<Instant>,
+    analysis_running: bool,
+    last_label: Option<QueueLabel>,
+}
+
+impl Worker {
+    fn new(config: ServiceConfig, shared: Arc<Shared>) -> Worker {
+        let exclusions = SmartExclusions::new(LinesFile::new(
+            config
+                .data_dir
+                .join(lj_history::files::names::SMART_EXCLUSIONS),
+        ))
+        .load()
+        .unwrap_or_default();
+        Worker {
+            data_dir: config.data_dir,
+            models_dir: config.models_dir,
+            history: config.history,
+            on_status: config.on_status,
+            clock: config.clock.unwrap_or_else(|| Arc::new(now_ms)),
+            zone: config.zone,
+            shared,
+            player: None,
+            engine: None,
+            chooser: EngineNextTrackChooser::new(),
+            continuations: Continuations::default(),
+            personal: None,
+            tracks: Arc::from(Vec::new()),
+            all: Vec::new(),
+            by_id: HashMap::new(),
+            hidden: HashSet::new(),
+            complete: false,
+            library_known: false,
+            eligible: Vec::new(),
+            exclusions,
+            groups: Vec::new(),
+            groups_known: false,
+            personal_playlists: Vec::new(),
+            favourites: Vec::new(),
+            settings: config.settings,
+            unsynced: false,
+            signature: Vec::new(),
+            loaded_at: None,
+            analysis_running: false,
+            last_label: None,
+        }
+    }
+
+    fn run(mut self, rx: &Receiver<Input>) {
+        while let Ok(input) = rx.recv() {
+            if !self.handle(input) {
+                return;
+            }
+            // Inputs that came together are taken together; then, with nothing waiting, the
+            // engine catches up (reads new rows, warms the next press's snapshot).
+            let mut stop = false;
+            while let Ok(input) = rx.try_recv() {
+                if !self.handle(input) {
+                    stop = true;
+                    break;
+                }
+            }
+            if stop {
+                return;
+            }
+            self.catch_up();
+        }
+    }
+
+    /// Handles one input; false ends the thread.
+    fn handle(&mut self, input: Input) -> bool {
+        match input {
+            Input::Shutdown => return false,
+            Input::Connect(player) => {
+                self.player = Some(player);
+                if self.library_known {
+                    self.publish_eligible();
+                }
+            }
+            Input::Request(r) => {
+                let answer = self.answer(&r);
+                if let Some(p) = &self.player {
+                    let _ = p.send(Command::SmartAnswer(answer));
+                }
+            }
+            Input::Library {
+                tracks,
+                hidden,
+                complete,
+            } => {
+                let all = tracks.iter().map(smart_descriptor).collect();
+                self.set_library(tracks, all, hidden, complete);
+            }
+            Input::Descriptors {
+                tracks,
+                hidden,
+                complete,
+            } => self.set_library(Arc::from(Vec::new()), tracks, hidden, complete),
+            Input::ExclusionsChanged => {
+                self.exclusions = SmartExclusions::new(LinesFile::new(
+                    self.data_dir
+                        .join(lj_history::files::names::SMART_EXCLUSIONS),
+                ))
+                .load()
+                .unwrap_or_default();
+                if self.library_known {
+                    self.compute_eligible();
+                    self.publish_eligible();
+                }
+            }
+            Input::Playlists(playlists) => {
+                self.personal_playlists = smart_personal_playlists(&playlists)
+                    .into_iter()
+                    .map(|p| p.into_iter().map(|id| id.0.to_string()).collect())
+                    .collect();
+                let groups: Vec<Vec<String>> = smart_companion_memberships(&playlists)
+                    .into_iter()
+                    .map(|p| p.into_iter().map(|id| id.0.to_string()).collect())
+                    .collect();
+                // A change of the marked playlists after the first replans the SMART rows ahead
+                // (`shouldInvalidateSmartFuture`, AppPageModels.kt).
+                let replan = self.groups_known && groups != self.groups;
+                self.groups = groups;
+                self.groups_known = true;
+                if replan {
+                    self.tell(Command::InvalidateSmartFuture);
+                }
+            }
+            Input::Favourites(ids) => self.favourites = ids,
+            Input::Settings(settings) => {
+                let variety_changed = settings.artist_variety != self.settings.artist_variety;
+                self.settings = settings;
+                if let Some(e) = self.engine.as_mut() {
+                    e.set_artist_run_penalty(penalty_of(settings.artist_variety));
+                }
+                // The SMART rows ahead follow a new level at once (`ArtistVarietyApplier`).
+                if variety_changed {
+                    self.tell(Command::InvalidateSmartFuture);
+                }
+            }
+            Input::AnalysisRunning(running) => self.analysis_running = running,
+        }
+        true
+    }
+
+    fn tell(&self, command: Command) {
+        if let Some(p) = &self.player {
+            let _ = p.send(command);
+        }
+    }
+
+    fn set_library(
+        &mut self,
+        tracks: Arc<[lj_core::Track]>,
+        all: Vec<TrackDescriptor>,
+        hidden: HashSet<String>,
+        complete: bool,
+    ) {
+        self.all = all;
+        self.by_id = self
+            .all
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.clone(), i))
+            .collect();
+        self.tracks = tracks;
+        self.hidden = hidden;
+        self.complete = complete;
+        self.library_known = true;
+        self.unsynced = true;
+        self.compute_eligible();
+        self.publish_eligible();
+    }
+
+    /// The library less hidden tracks and what SMART must not suggest (`hidesFromSmart`: the
+    /// excluded tracks, and the excluded artists by the engine's artist keys and credit segments
+    /// when the engine is built, else by the credit as shown).
+    fn compute_eligible(&mut self) {
+        let names: Vec<&str> = self.exclusions.artists.iter().map(String::as_str).collect();
+        let text = self.engine.as_ref().map(SmartEngine::text);
+        let by_artist = text.as_ref().map(|t| t.artist_exclusion(&names));
+        let excluded_ids = &self.exclusions.track_ids;
+        self.eligible = self
+            .all
+            .iter()
+            .map(|t| {
+                if self.hidden.contains(&t.id)
+                    || excluded_ids.contains(&lj_history::types::TrackId::new(&t.id))
+                {
+                    return false;
+                }
+                if names.is_empty() {
+                    return true;
+                }
+                match &by_artist {
+                    Some(e) => !e.hides(t),
+                    None => !self.exclusions.excludes_artist(t.artist.as_deref()),
+                }
+            })
+            .collect();
+        self.update_status();
+    }
+
+    fn publish_eligible(&self) {
+        let ids: HashSet<TrackId> = self
+            .all
+            .iter()
+            .zip(&self.eligible)
+            .filter(|(_, e)| **e)
+            .map(|(t, _)| TrackId(t.id.clone()))
+            .collect();
+        self.tell(Command::SetSmartLibrary(Arc::new(ids)));
+    }
+
+    fn eligible_tracks(&self) -> impl Iterator<Item = &TrackDescriptor> {
+        self.all
+            .iter()
+            .zip(&self.eligible)
+            .filter(|(_, e)| **e)
+            .map(|(t, _)| t)
+    }
+
+    /// Builds the engine over the stored analysis, once.
+    fn ensure_engine(&mut self) {
+        if self.engine.is_some() {
+            return;
+        }
+        let knowledge = self
+            .models_dir
+            .as_deref()
+            .and_then(load_knowledge)
+            .map(Arc::new);
+        let stores = lj_analysis::library::Stores::in_dir(&self.data_dir);
+        let engine_stores = EngineStores {
+            audio: stores.audio,
+            text: Some(stores.text),
+            energy: Some(stores.energy),
+            sem_text: Some(stores.sem_text),
+        };
+        let config = SmartEngineConfig::production(self.settings.artist_variety);
+        let signature = stores_signature(&self.data_dir);
+        let mut engine = SmartEngine::new(
+            config,
+            engine_stores,
+            Box::new(AnalysedElsewhere),
+            None,
+            knowledge,
+        );
+        engine.initialize();
+        let text = engine.text();
+        let artist_keys_of: ArtistKeysOf = Box::new(move |t| Ok(text.artist_keys_of(t)));
+        let offset: Arc<dyn LocalOffset> = match &self.zone {
+            Some(z) => Arc::clone(z),
+            None => {
+                let zone = lj_platform::LocalZone::system();
+                Arc::new(move |ms: i64| zone.offset_ms(ms))
+            }
+        };
+        let clock = Arc::clone(&self.clock);
+        self.personal = Some(PersonalModelCache::new(
+            artist_keys_of,
+            Box::new(device_local_day(offset)),
+            Box::new(move || clock()),
+        ));
+        self.engine = Some(engine);
+        self.signature = signature;
+        self.loaded_at = Some(Instant::now());
+        self.unsynced = true;
+        // The artist exclusions match by the engine's keys from now on.
+        if !self.exclusions.artists.is_empty() {
+            self.compute_eligible();
+            self.publish_eligible();
+        }
+    }
+
+    /// Reads the stored analysis again when it changed: at once once the analysis has stopped,
+    /// at most every [`RELOAD_EVERY`] while it runs.
+    fn reload_if_changed(&mut self) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        if self.analysis_running && self.loaded_at.is_some_and(|at| at.elapsed() < RELOAD_EVERY) {
+            return;
+        }
+        let signature = stores_signature(&self.data_dir);
+        if signature == self.signature {
+            return;
+        }
+        engine.reload_stored_rows();
+        self.signature = signature;
+        self.loaded_at = Some(Instant::now());
+        self.unsynced = true;
+    }
+
+    /// Tells the engine of the library (`synchronizeLibrary`).
+    fn sync(&mut self) {
+        if !self.unsynced || !self.library_known {
+            return;
+        }
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let visible: Vec<TrackDescriptor> = self
+            .all
+            .iter()
+            .filter(|t| !self.hidden.contains(&t.id))
+            .cloned()
+            .collect();
+        engine.synchronize_library(&visible, self.complete, &self.hidden);
+        self.unsynced = false;
+        self.update_status();
+    }
+
+    /// With nothing waiting: the engine reads what changed and builds the next press's snapshot
+    /// (`warmSmart`), so a press finds it ready.
+    fn catch_up(&mut self) {
+        if !self.library_known || !self.settings.enabled {
+            return;
+        }
+        self.ensure_engine();
+        self.reload_if_changed();
+        self.sync();
+        if let Some(e) = self.engine.as_mut() {
+            e.warm_smart();
+        }
+    }
+
+    fn answer(&mut self, r: &SmartRequest) -> SmartAnswer {
+        if !self.settings.enabled {
+            return SmartAnswer::nothing(r.token);
+        }
+        // New stored rows are read after the answer (`catch_up`), never before it: a press does
+        // not wait for a reload.
+        self.ensure_engine();
+        self.sync();
+        let seed = match self.by_id.get(&r.seed.id.0) {
+            Some(&i) => self.all[i].clone(),
+            None => descriptor_of_row(&r.seed),
+        };
+        let wanted = |id: &str| {
+            let id = TrackId(id.to_string());
+            !r.queued.contains(&id) && !r.removed.contains(&id) && !is_temporary_track_id(&id.0)
+        };
+        // `smartTopUpCandidates(smartCandidatePool(...))`.
+        let candidates: Vec<TrackDescriptor> = match &r.pool {
+            None => self
+                .eligible_tracks()
+                .filter(|t| wanted(&t.id))
+                .cloned()
+                .collect(),
+            Some(pool) => {
+                let mut seen = HashSet::new();
+                pool.iter()
+                    .filter(|row| seen.insert(row.id.clone()) && wanted(&row.id.0))
+                    .map(|row| match self.by_id.get(&row.id.0) {
+                        Some(&i) => self.all[i].clone(),
+                        None => descriptor_of_row(row),
+                    })
+                    .collect()
+            }
+        };
+        if candidates.is_empty() {
+            return SmartAnswer::nothing(r.token);
+        }
+        let recent: Vec<String> = r.recent_ids.iter().map(|id| id.0.clone()).collect();
+        let Some(engine) = self.engine.as_mut() else {
+            return SmartAnswer::nothing(r.token);
+        };
+        let all = &self.all;
+        let flags = &self.eligible;
+        let eligible = move || -> Vec<TrackDescriptor> {
+            all.iter()
+                .zip(flags)
+                .filter(|(_, e)| **e)
+                .map(|(t, _)| t.clone())
+                .collect()
+        };
+        let mut inputs = Inputs {
+            groups: &self.groups,
+            learn: self.settings.learn_from_habits,
+            eligible: &eligible,
+            personal: &mut self.personal,
+            history: self.history.as_deref(),
+            favourites: &self.favourites,
+            personal_playlists: &self.personal_playlists,
+            now_ms: (self.clock)(),
+        };
+        let mut planner = Labelled {
+            engine,
+            label: None,
+        };
+        let choice = self
+            .chooser
+            .choose(&mut planner, &mut inputs, &seed, &recent, &candidates);
+        if let Some(label) = planner.label {
+            self.last_label = Some(label);
+            self.update_status();
+        }
+        if let Some(choice) = choice {
+            return SmartAnswer {
+                token: r.token,
+                track: Some(self.playback_track(&choice.track.id, r)),
+                plan_position: Some(choice.plan_position as i32),
+                continuation: false,
+            };
+        }
+        if !r.may_continue {
+            return SmartAnswer::nothing(r.token);
+        }
+        let last_played: HashMap<String, i64> = self
+            .history
+            .as_ref()
+            .and_then(|h| h.stats().ok())
+            .map(|stats| {
+                stats
+                    .iter()
+                    .map(|(id, s)| (id.as_str().to_string(), s.last_played_at_ms))
+                    .collect()
+            })
+            .unwrap_or_default();
+        match self.continuations.next(&candidates, &last_played) {
+            Some(t) => SmartAnswer {
+                token: r.token,
+                track: Some(self.playback_track(&t.id, r)),
+                plan_position: None,
+                continuation: true,
+            },
+            None => SmartAnswer::nothing(r.token),
+        }
+    }
+
+    /// The chosen track as the player queues it: the library's track, else the pool's row.
+    fn playback_track(&self, id: &str, r: &SmartRequest) -> PlaybackTrack {
+        if let Some(&i) = self.by_id.get(id) {
+            return match self.tracks.get(i) {
+                Some(t) => PlaybackTrack::from(t),
+                None => row_of_descriptor(&self.all[i]),
+            };
+        }
+        r.pool
+            .as_ref()
+            .and_then(|p| p.iter().find(|t| t.id.0 == id).cloned())
+            .unwrap_or_else(|| PlaybackTrack::new(TrackId(id.to_string())))
+    }
+
+    fn update_status(&self) {
+        let status = SmartStatus {
+            loaded: self.engine.is_some(),
+            audio_rows: self.engine.as_ref().map_or(0, |e| e.loaded_rows().0),
+            library: self.all.len(),
+            eligible: self.eligible.iter().filter(|e| **e).count(),
+            last_label: self.last_label,
+        };
+        let mut s = self
+            .shared
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *s != status {
+            *s = status;
+            drop(s);
+            self.shared.revision.fetch_add(1, Ordering::AcqRel);
+            if let Some(f) = &self.on_status {
+                f();
+            }
+        }
+    }
+}
+
+/// A queue row of a library given as descriptors.
+fn row_of_descriptor(t: &TrackDescriptor) -> PlaybackTrack {
+    PlaybackTrack {
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        album_artist: t.album_artist.clone(),
+        genre: t.genre.clone(),
+        year: t.year,
+        duration_ms: t.duration_ms,
+        audio_uri: t.audio_uri.clone(),
+        track_number: t.track_number,
+        disc_number: t.disc_number,
+        ..PlaybackTrack::new(TrackId(t.id.clone()))
+    }
+}
+
+/// The artist-run penalty of an artist-variety level (`ARTIST_VARIETY_PENALTIES`).
+fn penalty_of(level: i32) -> f32 {
+    ARTIST_VARIETY_PENALTIES
+        [lj_smart::chain::engine_config::sanitize_artist_variety(level) as usize]
+}
