@@ -9,12 +9,16 @@
 //! - [`descriptor`]: the library's tracks as SMART reads them, field for field what the analysis
 //!   was given, so its stored rows are recognised.
 //! - [`continuation`]: the track that keeps the music going when SMART abstains.
+//! - [`map`]: the Map's layout and the library's regions, as the window reads them.
+//! - [`map_service`]: the thread that finds the regions and lays the Map out.
 //! - [`service`]: the thread, its inputs and its status.
 
 #![forbid(unsafe_code)]
 
 pub mod continuation;
 pub mod descriptor;
+pub mod map;
+pub mod map_service;
 pub mod service;
 
 pub use service::{

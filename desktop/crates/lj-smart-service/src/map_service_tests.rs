@@ -1,0 +1,536 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The service's thread over a stand library (`LJ_SMART_GOLDEN`, else the stand folder in
+//! `Documents/LJ` of the home folder; without it the stand tests pass without checking anything):
+//! its rows are copied into a temporary data folder in the analysis' own files, never written in
+//! the stand.
+
+use std::sync::OnceLock;
+
+use lj_smart::chain::engine_config::AUDIO_MODEL_VERSION;
+use lj_smart::engine::TEXT_INDEX_VERSION;
+use lj_smart::golden::inputs::read_all;
+use lj_smart::golden::Golden;
+
+use super::*;
+
+const STAND: &str = "L10_jazz-oldtime";
+
+struct Stand {
+    tracks: Vec<TrackDescriptor>,
+    audio: Vec<StoredRow>,
+    text: Vec<StoredRow>,
+}
+
+/// The first `take` tracks of the stand library and their rows; `None` without the stand.
+fn stand(take: usize) -> Option<Stand> {
+    let Some(golden) = Golden::locate() else {
+        eprintln!("note: the stand folder is absent (set LJ_SMART_GOLDEN); skipped");
+        return None;
+    };
+    let tracks: Vec<TrackDescriptor> =
+        read_all(&golden, &format!("inputs/{STAND}/library.jsonl")).ok()?;
+    let tracks: Vec<TrackDescriptor> = tracks.into_iter().take(take).collect();
+    let ids: HashSet<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+    let dir = golden.root().join("inputs").join(STAND);
+    let rows = |file: &str, version: &str| -> Vec<StoredRow> {
+        let mut store = FileStore::new(&dir, file, false);
+        let snapshot = store.load_snapshot(version).unwrap().unwrap();
+        snapshot
+            .rows
+            .into_iter()
+            .filter(|r| ids.contains(r.id.as_str()))
+            .collect()
+    };
+    let audio = rows("audio_index.ljix", AUDIO_MODEL_VERSION);
+    let text = rows("text_index.ljix", TEXT_INDEX_VERSION);
+    Some(Stand {
+        tracks,
+        audio,
+        text,
+    })
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("lj-map-service-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// The rows in the data folder, as the analysis process writes them.
+fn write_rows(dir: &Path, audio: &[StoredRow], text: &[StoredRow]) {
+    let mut stores = lj_analysis::library::Stores::in_dir(dir);
+    stores
+        .audio
+        .save_snapshot(
+            AUDIO_MODEL_VERSION,
+            &Snapshot {
+                rows: audio.to_vec(),
+                failed: Vec::new(),
+            },
+        )
+        .expect("audio rows saved");
+    stores
+        .text
+        .save_snapshot(
+            TEXT_INDEX_VERSION,
+            &Snapshot {
+                rows: text.to_vec(),
+                failed: Vec::new(),
+            },
+        )
+        .expect("text rows saved");
+}
+
+/// Albums by title, members in library order (enough for naming).
+fn albums(tracks: &[TrackDescriptor]) -> Vec<(Option<String>, Vec<String>)> {
+    let mut out: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    for t in tracks {
+        let Some(title) = &t.album else {
+            continue;
+        };
+        match out.iter_mut().find(|(a, _)| a.as_deref() == Some(title)) {
+            Some((_, ids)) => ids.push(t.id.clone()),
+            None => out.push((Some(title.clone()), vec![t.id.clone()])),
+        }
+    }
+    out
+}
+
+type Log = Arc<Mutex<Vec<Arc<MapSnapshot>>>>;
+
+/// A service over `dir` that logs every snapshot it publishes.
+fn start(dir: &Path, tweak: impl FnOnce(&mut MapServiceConfig)) -> (MapService, Log) {
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let slot: Arc<OnceLock<MapReader>> = Arc::new(OnceLock::new());
+    let mut config = MapServiceConfig::new(dir.to_path_buf());
+    config.work_budget_bytes = Some(512 * 1024 * 1024);
+    config.on_mains = Some(Arc::new(|| true));
+    {
+        let (log, slot) = (Arc::clone(&log), Arc::clone(&slot));
+        config.on_change = Some(Box::new(move || {
+            if let Some(r) = slot.get() {
+                log.lock().unwrap().push(r.snapshot());
+            }
+        }));
+    }
+    tweak(&mut config);
+    let service = MapService::start(config);
+    let _ = slot.set(service.reader());
+    (service, log)
+}
+
+fn complete() -> AnalysisProgress {
+    AnalysisProgress {
+        done: 1,
+        total: 1,
+        running: false,
+        complete: true,
+    }
+}
+
+fn wait(
+    service: &MapService,
+    secs: u64,
+    what: &str,
+    done: impl Fn(&MapSnapshot) -> bool,
+) -> Arc<MapSnapshot> {
+    let until = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let s = service.snapshot();
+        if done(&s) {
+            return s;
+        }
+        assert!(Instant::now() < until, "{what}: still {:?}", s.phase);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn ready(s: &MapSnapshot) -> bool {
+    matches!(s.phase, MapPhase::Ready { rebuilding: false }) && s.layout.is_some()
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[test]
+fn a_job_stops_for_a_newer_input_a_shutdown_and_its_page_closing() {
+    let shared = Arc::new(Shared {
+        snapshot: Mutex::new(Arc::new(MapSnapshot::default())),
+        epoch: AtomicU64::new(3),
+        map_active: AtomicBool::new(true),
+        for_you_active: AtomicBool::new(false),
+        stopping: AtomicBool::new(false),
+        library: AtomicU64::new(0),
+        sent: Mutex::new(Sent::default()),
+    });
+    let regions = Alive::new(&shared, Need::Regions);
+    let layout = Alive::new(&shared, Need::Layout);
+    assert!(regions.get() && layout.get());
+    // For You open instead of the Map: the regions go on, the layout stops.
+    shared.map_active.store(false, Ordering::Release);
+    shared.for_you_active.store(true, Ordering::Release);
+    assert!(regions.get() && !layout.get());
+    shared.bump();
+    assert!(!regions.get());
+    let asked = Alive::new(&shared, Need::Asked);
+    shared.for_you_active.store(false, Ordering::Release);
+    assert!(asked.get());
+    shared.stopping.store(true, Ordering::Release);
+    assert!(!asked.get());
+}
+
+#[test]
+fn the_request_time_survives_in_its_file() {
+    let dir = temp_dir("request");
+    let mut f = RequestFile(dir.join(REBUILD_REQUEST_FILE));
+    assert_eq!(0, f.persisted());
+    f.persist(1_797_336_000_000);
+    assert_eq!(1_797_336_000_000, f.persisted());
+    f.persist(0);
+    assert_eq!(0, f.persisted());
+    assert!(!dir.join(REBUILD_REQUEST_FILE).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_empty_library_and_smart_off_need_no_files() {
+    let dir = temp_dir("empty");
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(Vec::new(), Vec::new());
+    service.set_pages(true, true);
+    wait(&service, 10, "no library", |s| {
+        s.phase == MapPhase::NoLibrary && s.revision > 0
+    });
+    service.set_smart_enabled(false);
+    wait(&service, 10, "off", |s| s.phase == MapPhase::SmartOff);
+    drop(service);
+    assert_eq!(
+        0,
+        std::fs::read_dir(&dir).unwrap().count(),
+        "nothing written"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_library_is_laid_out_then_shown_from_its_files_after_a_relaunch() {
+    let Some(s) = stand(160) else { return };
+    let dir = temp_dir("relaunch");
+    write_rows(&dir, &s.audio, &s.text);
+    let (service, _) = start(&dir, |_| {});
+    // Nothing is read before a page opens.
+    let generation = service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(service.snapshot().layout.is_none());
+    assert!(!dir.join(LAYOUT_FILE).exists());
+    service.set_pages(true, false);
+    let first = wait(&service, 120, "first layout", ready);
+    let layout = first.layout.clone().unwrap();
+    assert_eq!(
+        s.audio.len(),
+        layout.ids.len(),
+        "every analysed track is laid out"
+    );
+    assert!(layout
+        .xy
+        .iter()
+        .all(|p| (0.0..=1.0).contains(&p[0]) && (0.0..=1.0).contains(&p[1])));
+    assert!(!first.worlds.is_empty(), "regions were found");
+    assert_eq!(generation, first.worlds_library);
+    assert_eq!(&first.worlds[..], &first.map_regions[..]);
+    assert!(dir.join(LAYOUT_FILE).exists());
+    assert!(
+        dir.join(identity::FILE_NAME).exists(),
+        "identity is on once the sound is analysed"
+    );
+    let written = modified(&dir.join(LAYOUT_FILE));
+    drop(service);
+
+    let (service, log) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(true, false);
+    let again = wait(&service, 60, "relaunch", ready);
+    let again_layout = again.layout.clone().unwrap();
+    assert_eq!(layout.ids, again_layout.ids);
+    let bits = |l: &MapLayout| -> Vec<[u32; 2]> {
+        l.xy.iter()
+            .map(|p| [p[0].to_bits(), p[1].to_bits()])
+            .collect()
+    };
+    assert_eq!(
+        bits(&layout),
+        bits(&again_layout),
+        "the stored layout, bit for bit"
+    );
+    assert_eq!(first.worlds, again.worlds, "the regions joined, unchanged");
+    assert_eq!(
+        written,
+        modified(&dir.join(LAYOUT_FILE)),
+        "nothing was laid out again"
+    );
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|s| s.progress.is_none_or(|p| p == 0.0)),
+        "no layout ran"
+    );
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_map_says_indexing_until_the_rows_cover_the_library() {
+    let Some(s) = stand(120) else { return };
+    let dir = temp_dir("indexing");
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(AnalysisProgress {
+        done: 0,
+        total: s.tracks.len(),
+        running: true,
+        complete: false,
+    });
+    service.set_pages(true, false);
+    let indexing = wait(&service, 10, "indexing", |s| {
+        matches!(s.phase, MapPhase::Indexing { running: true, .. })
+    });
+    assert_eq!(
+        MapPhase::Indexing {
+            analysed: 0,
+            total: s.tracks.len(),
+            running: true
+        },
+        indexing.phase
+    );
+    assert!(indexing.worlds.is_empty() && indexing.layout.is_none());
+    write_rows(&dir, &s.audio, &s.text);
+    service.set_analysis(complete());
+    let done = wait(&service, 120, "after the analysis", ready);
+    assert!(!done.worlds.is_empty());
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn for_you_alone_finds_the_regions_but_lays_nothing_out() {
+    let Some(s) = stand(120) else { return };
+    let dir = temp_dir("for-you");
+    write_rows(&dir, &s.audio, &s.text);
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(false, true);
+    let found = wait(&service, 120, "regions", |s| !s.worlds.is_empty());
+    assert!(found.worlds_revision > 0);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(service.snapshot().layout.is_none());
+    assert!(!dir.join(LAYOUT_FILE).exists());
+    // The same playlists again change nothing; a new one renames (or not) without a new layout.
+    let revision = service.snapshot().worlds_revision;
+    service.set_playlists(Vec::new());
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(revision, service.snapshot().worlds_revision);
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn switching_smart_off_drops_the_map_and_keeps_its_files() {
+    let Some(s) = stand(120) else { return };
+    let dir = temp_dir("smart-off");
+    write_rows(&dir, &s.audio, &s.text);
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(true, true);
+    wait(&service, 120, "layout", ready);
+    service.set_smart_enabled(false);
+    let off = wait(&service, 10, "off", |s| s.phase == MapPhase::SmartOff);
+    assert!(off.layout.is_none() && off.worlds.is_empty() && off.map_regions.is_empty());
+    assert!(dir.join(LAYOUT_FILE).exists() && dir.join(identity::FILE_NAME).exists());
+    // On again: the stored map comes back.
+    service.set_smart_enabled(true);
+    let back = wait(&service, 60, "on again", ready);
+    assert!(!back.worlds.is_empty());
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn corrupt_files_are_ignored_and_written_anew() {
+    let Some(s) = stand(120) else { return };
+    let dir = temp_dir("corrupt");
+    write_rows(&dir, &s.audio, &s.text);
+    for name in [
+        LAYOUT_FILE,
+        identity::FILE_NAME,
+        FileMapRefreshStateStore::FILE_NAME,
+        REBUILD_REQUEST_FILE,
+    ] {
+        std::fs::write(dir.join(name), b"LJIX\x00\x00\x00\x03not a map at all").unwrap();
+    }
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(true, false);
+    let shown = wait(&service, 120, "layout", ready);
+    let stored = load_layout(&dir);
+    let layout = shown.layout.clone().unwrap();
+    assert_eq!(
+        layout.ids.len(),
+        stored.positions.len(),
+        "the layout file was written anew"
+    );
+    assert!(stored.fingerprint.is_some());
+    let bytes = std::fs::read(dir.join(identity::FILE_NAME)).unwrap();
+    assert!(
+        decode_identity(&bytes, &s.tracks).is_some(),
+        "the identity file too"
+    );
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_newer_library_cancels_the_running_layout() {
+    let Some(s) = stand(570) else { return };
+    let dir = temp_dir("cancel");
+    write_rows(&dir, &s.audio, &s.text);
+    let (service, log) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(true, false);
+    wait(&service, 300, "layout under way", |s| {
+        s.progress.is_some_and(|p| p > 0.0)
+    });
+    let small: Vec<TrackDescriptor> = s.tracks[..100].to_vec();
+    let generation = service.set_library_descriptors(small.clone(), albums(&small));
+    let done = wait(&service, 120, "the newer library's layout", |s| {
+        ready(s) && s.worlds_library == generation
+    });
+    let ids: HashSet<&str> = small.iter().map(|t| t.id.as_str()).collect();
+    let layout = done.layout.clone().unwrap();
+    assert!(layout.ids.iter().all(|id| ids.contains(id.as_str())));
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s.layout.as_ref())
+            .all(|l| l.ids.len() <= 100),
+        "the older library's layout was never shown"
+    );
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn leaving_the_map_stops_its_layout() {
+    let Some(s) = stand(570) else { return };
+    let dir = temp_dir("leave");
+    write_rows(&dir, &s.audio, &s.text);
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(true, false);
+    wait(&service, 300, "layout under way", |s| {
+        s.progress.is_some_and(|p| p > 0.0)
+    });
+    let left = Instant::now();
+    service.set_pages(false, false);
+    let stopped = wait(&service, 30, "stopped", |s| {
+        matches!(s.phase, MapPhase::Indexing { .. })
+    });
+    assert!(
+        left.elapsed() < Duration::from_secs(10),
+        "it stopped at a cancellation point"
+    );
+    assert!(stopped.layout.is_none() && stopped.progress.is_none());
+    assert!(
+        !dir.join(LAYOUT_FILE).exists(),
+        "nothing half-done was saved"
+    );
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
+    let Some(mut s) = stand(160) else { return };
+    // The gate wants every track analysed (or failed): tracks whose stand row was made from
+    // another file (its identity) stay out.
+    let analysed: HashMap<String, Option<String>> = s
+        .audio
+        .iter()
+        .map(|r| (r.id.clone(), r.identity.clone()))
+        .collect();
+    s.tracks.retain(|t| {
+        analysed.get(&t.id).is_some_and(|stored| {
+            let mut digests = IdentityDigests::new();
+            stored.as_ref().is_none_or(|stored| {
+                digests.put_persisted(&t.id, stored);
+                digests.matches(
+                    &t.id,
+                    &audio_vector_identity(
+                        t.audio_uri.as_deref(),
+                        t.duration_ms,
+                        t.source_revision.as_deref(),
+                    ),
+                )
+            })
+        })
+    });
+    let dir = temp_dir("rebuild");
+    write_rows(&dir, &s.audio, &s.text);
+    let (service, _) = start(&dir, |_| {});
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(false, true);
+    wait(&service, 120, "regions", |s| !s.worlds.is_empty());
+    drop(service);
+    assert_eq!(
+        0,
+        stored_identity_pending(&FileRegionIdentityStore::new(&dir))
+    );
+
+    // Ten tracks are analysed again (their sound vectors move, their files are the same).
+    let mut audio = s.audio.clone();
+    for row in audio.iter_mut().take(10) {
+        row.vector.reverse();
+    }
+    write_rows(&dir, &audio, &s.text);
+    let (service, _) = start(&dir, |c| c.idle_rebuild_after = Duration::from_millis(200));
+    service.set_library_descriptors(s.tracks.clone(), albums(&s.tracks));
+    service.set_analysis(complete());
+    service.set_pages(false, true);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !dir.join(REBUILD_REQUEST_FILE).exists() {
+        assert!(Instant::now() < until, "the join asked for the rebuild");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stored_identity_pending(&FileRegionIdentityStore::new(&dir)) > 0);
+    // Neither page open, on mains, nothing passed on: the rebuild runs.
+    service.set_pages(false, false);
+    let until = Instant::now() + Duration::from_secs(120);
+    while dir.join(REBUILD_REQUEST_FILE).exists() {
+        assert!(Instant::now() < until, "the rebuild ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        0,
+        stored_identity_pending(&FileRegionIdentityStore::new(&dir))
+    );
+    assert!(
+        dir.join(LAYOUT_FILE).exists(),
+        "the rebuild laid the map out"
+    );
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
