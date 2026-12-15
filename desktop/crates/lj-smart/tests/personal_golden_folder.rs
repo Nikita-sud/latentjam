@@ -407,7 +407,11 @@ fn the_personal_layer_reads_what_the_kotlin_golden_run_read() {
                 assert_eq!(e.get("startedAtMs").i64(), p.started_at_ms);
                 let bits = e.get("playedFraction").get("bits").str();
                 let bits = u32::from_str_radix(bits.trim_start_matches("0x"), 16).unwrap();
-                assert_eq!(bits, p.played_fraction.to_bits(), "{}", p.track_id.as_str());
+                assert!(
+                    lj_smart::kt::same_bits_f32(f32::from_bits(bits), p.played_fraction),
+                    "{}",
+                    p.track_id.as_str()
+                );
                 assert_eq!(e.get("completed").bool(), p.completed);
                 assert_eq!(e.get("skipped").bool(), p.skipped);
             }

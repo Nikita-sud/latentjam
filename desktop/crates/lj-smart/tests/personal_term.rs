@@ -305,7 +305,7 @@ fn jar_golden_pinned_on_the_jvm() {
         .collect();
     // The Kotlin test allows 1e-9; these are the JVM's values to the bit.
     for (i, (g, e)) in got.iter().zip(GOLDEN_JAR).enumerate() {
-        assert_eq!(g.to_bits(), e.to_bits(), "value {i}: {g} vs {e}");
+        assert!(lj_smart::kt::same_bits_f64(*g, e), "value {i}: {g} vs {e}");
     }
 }
 

@@ -105,8 +105,10 @@ fn gelu_matches_the_kotlin_bits() {
     let mut failures = Vec::new();
     for (input, output) in inputs.iter().zip(&outputs) {
         let x = f32::from_bits(u32::from_str_radix(input, 16).expect("hex"));
-        let got = format!("{:08x}", lj_smart::text::adapter::gelu(x).to_bits());
-        if &got != output {
+        let value = lj_smart::text::adapter::gelu(x);
+        let got = format!("{:08x}", value.to_bits());
+        let want = f32::from_bits(u32::from_str_radix(output, 16).expect("hex"));
+        if !lj_smart::kt::same_bits_f32(value, want) {
             failures.push(format!("gelu({x:e} = {input}): kotlin {output} rust {got}"));
         }
     }
@@ -138,9 +140,21 @@ fn the_shipped_adapter_matches_the_kotlin_bits() {
             .descriptor(&x)
             .expect("descriptor")
             .iter()
-            .map(|v| format!("{:08x}", v.to_bits()))
+            .map(|v| {
+                // Any NaN is written as the canonical one: its sign is platform noise.
+                let v = if v.is_nan() { f32::NAN } else { *v };
+                format!("{:08x}", v.to_bits())
+            })
             .collect();
-        assert_eq!(got.join(","), *line, "case {case}");
+        let want: Vec<String> = line
+            .split(',')
+            .map(|h| {
+                let v = f32::from_bits(u32::from_str_radix(h, 16).expect("hex"));
+                let v = if v.is_nan() { f32::NAN } else { v };
+                format!("{:08x}", v.to_bits())
+            })
+            .collect();
+        assert_eq!(got, want, "case {case}");
     }
 }
 
@@ -317,7 +331,13 @@ fn check_library(dir: &Path, name: &str, knowledge: &Arc<SmartKnowledge>) -> Vec
     for line in read_lines(&dir.join(format!("out/pairs_{name}.txt"))) {
         let f: Vec<&str> = line.split('\t').collect();
         let (i, j): (usize, usize) = (f[0].parse().expect("i"), f[1].parse().expect("j"));
-        let m = format!("{:08x}", adjust_multiplier(&metas[i], &metas[j]).to_bits());
+        let multiplier = adjust_multiplier(&metas[i], &metas[j]);
+        let want = f32::from_bits(u32::from_str_radix(f[2], 16).expect("hex"));
+        let m = if lj_smart::kt::same_bits_f32(multiplier, want) {
+            f[2].to_string()
+        } else {
+            format!("{:08x}", multiplier.to_bits())
+        };
         let shares = if metas[i].shares_language_with(&metas[j]) {
             "1"
         } else {

@@ -9,7 +9,8 @@
 //!   double norm `SmartSnapshot.norm`, `Math.floorDiv`, `Double.toInt`, and `ln`/`exp` on `Float`
 //!   (computed in `Double` and rounded back, as the JVM's `kotlin.math` does);
 //! - [`strings`]: `String.lowercase()`, `trim()`, the regex classes the text layer matches by hand;
-//! - [`fdlibm`]: `StrictMath.pow` (Kotlin's `Double.pow` on the JVM), `Math.tanh` and `expm1`.
+//! - [`fdlibm`]: `StrictMath.pow` (Kotlin's `Double.pow` on the JVM), `Math.log`, `Math.tanh`
+//!   and `expm1`: no SMART decision calls the platform's libm.
 //!
 //! Numeric code never uses `mul_add`: `a * b + c` is written as it reads.
 
@@ -127,9 +128,28 @@ pub fn norm(v: &[f32]) -> f32 {
     sum_sq.sqrt() as f32
 }
 
+/// Whether two floats are the same value to the bit, any NaN counting as any other NaN.
+///
+/// A NaN's sign and payload are platform noise: x86-64 makes `-inf * 0` the NaN `ffc00000`,
+/// arm64 (and so the JVM that recorded the Kotlin oracles there) `7fc00000`. Comparisons with
+/// recorded Kotlin values go through this; no production decision reads a NaN's bits.
+pub fn same_bits_f32(a: f32, b: f32) -> bool {
+    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+}
+
+/// [`same_bits_f32`] for doubles.
+pub fn same_bits_f64(a: f64, b: f64) -> bool {
+    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+}
+
 /// `kotlin.math.ln(Float)` on the JVM: `Math.log` of the widened value, rounded to float.
+///
+/// `Math.log` is fdlibm's [`fdlibm::log`] here: on a JDK 21 (HotSpot, arm64) it gave the same
+/// double as `StrictMath.log` for every positive finite float, and so does [`fdlibm::log`]
+/// (tests/kt_strictmath_log.rs). The platform `ln` (macOS libm, glibc, the Windows CRT) would make
+/// a queue depend on the operating system.
 pub fn ln_f32(x: f32) -> f32 {
-    f64::from(x).ln() as f32
+    fdlibm::log(f64::from(x)) as f32
 }
 
 /// Kotlin's `Double.pow(x)` (`Math.pow`), as fdlibm computes it ([`fdlibm::java_pow`]). Rust's
