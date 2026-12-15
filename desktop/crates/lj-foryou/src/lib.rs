@@ -13,6 +13,7 @@ use std::sync::Arc;
 use lj_history::types::TrackStats;
 
 pub mod feedback_ranker;
+pub mod inputs;
 pub mod rhythm;
 pub mod sections;
 pub mod tab;
