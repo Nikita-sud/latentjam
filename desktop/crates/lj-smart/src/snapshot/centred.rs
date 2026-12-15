@@ -146,11 +146,8 @@ impl CentredRows {
                     slot.fill(0.0);
                     return;
                 }
-                raw.copy_into(row, slot, 0);
-                let scale = scales[row];
-                for d in 0..dim {
-                    slot[d] = (slot[d] - mean[d]) * scale;
-                }
+                // `copy_into` then `(slot[d] - mean[d]) * scale`, fused into one pass.
+                raw.centre_into(row, mean, scales[row], slot);
             }
             Kind::Indexed { store, index } => match Self::indexed_row(index, row) {
                 None => slot.fill(0.0),
@@ -270,6 +267,10 @@ impl CentredRows {
         }
         let dim = self.dim;
         let query = self.row(reference);
+        if count >= PARALLEL_MIN_ROWS && crate::parallel::workers().threads > 1 {
+            self.dots_in_parallel(&query, &rows[..count], out);
+            return;
+        }
         let block_rows = BLOCK.min(count);
         let mut buffer = vec![0f32; block_rows * dim];
         let local: Vec<usize> = (0..block_rows).collect();
@@ -295,4 +296,38 @@ impl CentredRows {
             start += n;
         }
     }
+
+    /// [`Self::dots`] over [`crate::parallel`]'s workers, [`PARALLEL_CHUNK`] rows per task: each
+    /// row's dot is still `batch_dots`' sum of its centred values with `query` (`d` ascending
+    /// from `+0.0`), which depends on that row alone, so how the rows are split changes nothing.
+    /// A platform kernel must give `batch_dots`' floats, so it is not asked here (the snapshot's
+    /// is `Portable`, which is `batch_dots`). The golden replay runs through this path from the
+    /// 3,030-track library up.
+    fn dots_in_parallel(&self, query: &[f32], rows: &[usize], out: &mut [f32]) {
+        let dim = self.dim;
+        let parts = crate::parallel::map_ranges(rows.len(), PARALLEL_CHUNK, |part| {
+            let rows = &rows[part];
+            let mut buffer = vec![0f32; BLOCK.min(rows.len()) * dim];
+            let local: Vec<usize> = (0..BLOCK.min(rows.len())).collect();
+            let mut dots = vec![0f32; rows.len()];
+            for (b, block) in rows.chunks(BLOCK).enumerate() {
+                for (j, &row) in block.iter().enumerate() {
+                    self.copy_row(row, &mut buffer, j * dim);
+                }
+                let out = &mut dots[b * BLOCK..b * BLOCK + block.len()];
+                batch_dots(&buffer, dim, query, 0, &local, block.len(), out);
+            }
+            dots
+        });
+        for (&row, dot) in rows.iter().zip(parts.into_iter().flatten()) {
+            out[row] = dot;
+        }
+    }
 }
+
+/// Rows from which [`CentredRows::dots`] spreads over the workers (below, one thread is quicker
+/// than starting them).
+pub const PARALLEL_MIN_ROWS: usize = 2_048;
+
+/// Rows per task of [`CentredRows::dots`] over the workers.
+const PARALLEL_CHUNK: usize = 1_024;

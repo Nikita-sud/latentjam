@@ -1,7 +1,7 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! `lj-smart-kernels`: the vector kernels of SMART's hub pass, with plain twins.
+//! `lj-smart-kernels`: the vector kernels of SMART's hub pass and centred scans, with plain twins.
 //!
 //! SMART (`lj-smart`) must give the phone's floats bit for bit, so a kernel here may only change
 //! how many sums run at once, never how one sum runs: every dot product is one accumulator started
@@ -114,9 +114,139 @@ pub fn anchor_dots_1(row: &[f32], group: &[f32], dim: usize) -> [f32; LANES] {
     plain::anchor_dots_1(row, group, dim)
 }
 
+/// Whether the half-to-float conversion runs as a vector instruction (`FCVTL` on AArch64, F16C's
+/// `VCVTPH2PS` on x86-64, detected once).
+fn vector_halves() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| vector_code() && halves_detected())
+}
+
+#[cfg(target_arch = "aarch64")]
+fn halves_detected() -> bool {
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+fn halves_detected() -> bool {
+    std::arch::is_x86_feature_detected!("f16c") && std::arch::is_x86_feature_detected!("avx")
+}
+
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+fn halves_detected() -> bool {
+    false
+}
+
+/// One stored row centred (SMART's `CentredRows`, recomputed):
+/// `out[d] = ((widen(halves[d]) · raw_scale) − mean[d]) · centred_scale`, each operation rounded on
+/// its own, where `widen` is the exact half-to-float conversion ([`plain::half_to_float`]).
+///
+/// The vector forms do the same three operations per lane. The conversion is exact either way;
+/// the one value it may write differently is a signalling NaN, which the instructions return
+/// quieted where the plain conversion keeps it signalling, and the multiplication by
+/// `raw_scale` that follows quiets it in both (an IEEE operation on a signalling NaN returns it
+/// quieted, payload kept), so the outputs are the same bits for every half. (Stored rows are
+/// finite anyway.)
+///
+/// # Panics
+/// When `halves`, `mean` or `out` differ in length.
+pub fn centre_halves(
+    halves: &[u16],
+    raw_scale: f32,
+    mean: &[f32],
+    centred_scale: f32,
+    out: &mut [f32],
+) {
+    assert!(
+        halves.len() == out.len() && mean.len() == out.len(),
+        "the row, the mean and the output differ in length"
+    );
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_halves() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        unsafe { simd::centre_halves(halves, raw_scale, mean, centred_scale, out) };
+        return;
+    }
+    plain::centre_halves(halves, raw_scale, mean, centred_scale, out);
+}
+
+/// [`centre_halves`] for a row stored as floats:
+/// `out[d] = ((values[d] · raw_scale) − mean[d]) · centred_scale`.
+///
+/// # Panics
+/// When `values`, `mean` or `out` differ in length.
+pub fn centre_floats(
+    values: &[f32],
+    raw_scale: f32,
+    mean: &[f32],
+    centred_scale: f32,
+    out: &mut [f32],
+) {
+    assert!(
+        values.len() == out.len() && mean.len() == out.len(),
+        "the row, the mean and the output differ in length"
+    );
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if vector_code() {
+        // SAFETY: the lengths were checked above; the instructions were detected at run time.
+        unsafe { simd::centre_floats(values, raw_scale, mean, centred_scale, out) };
+        return;
+    }
+    plain::centre_floats(values, raw_scale, mean, centred_scale, out);
+}
+
 /// The reference loops the vector kernels must equal.
 pub mod plain {
     use super::LANES;
+
+    /// The float `half` (IEEE binary16) represents, exactly: SMART's `half::to_float`.
+    pub fn half_to_float(half: u16) -> f32 {
+        let h = u32::from(half);
+        let sign = (h & 0x8000) << 16;
+        let exponent = (h >> 10) & 0x1f;
+        let mantissa = h & 0x3ff;
+        match exponent {
+            0 => {
+                if mantissa == 0 {
+                    return f32::from_bits(sign);
+                }
+                let mut m = mantissa;
+                let mut e: i32 = -14;
+                while m & 0x400 == 0 {
+                    m <<= 1;
+                    e -= 1;
+                }
+                f32::from_bits(sign | (((e + 127) as u32) << 23) | ((m & 0x3ff) << 13))
+            }
+            0x1f => f32::from_bits(sign | 0x7f80_0000 | (mantissa << 13)),
+            _ => f32::from_bits(sign | ((exponent + 127 - 15) << 23) | (mantissa << 13)),
+        }
+    }
+
+    /// [`super::centre_halves`], one value at a time.
+    pub fn centre_halves(
+        halves: &[u16],
+        raw_scale: f32,
+        mean: &[f32],
+        centred_scale: f32,
+        out: &mut [f32],
+    ) {
+        for ((o, &h), &m) in out.iter_mut().zip(halves).zip(mean) {
+            *o = ((half_to_float(h) * raw_scale) - m) * centred_scale;
+        }
+    }
+
+    /// [`super::centre_floats`], one value at a time.
+    pub fn centre_floats(
+        values: &[f32],
+        raw_scale: f32,
+        mean: &[f32],
+        centred_scale: f32,
+        out: &mut [f32],
+    ) {
+        for ((o, &v), &m) in out.iter_mut().zip(values).zip(mean) {
+            *o = ((v * raw_scale) - m) * centred_scale;
+        }
+    }
 
     /// [`super::anchor_dots_4`], one product and one addition at a time.
     pub fn anchor_dots_4(rows: [&[f32]; 4], group: &[f32], dim: usize) -> [[f32; LANES]; 4] {
@@ -150,6 +280,87 @@ pub mod plain {
 mod simd {
     use super::LANES;
     use std::arch::aarch64::*;
+
+    /// `((x · rs) − m) · cs` on four lanes: three instructions, each rounding on its own.
+    #[inline(always)]
+    fn centre4(x: float32x4_t, rs: float32x4_t, m: float32x4_t, cs: float32x4_t) -> float32x4_t {
+        // SAFETY (of the intrinsics): plain register arithmetic; NEON is enabled by the callers.
+        unsafe { vmulq_f32(vsubq_f32(vmulq_f32(x, rs), m), cs) }
+    }
+
+    /// # Safety
+    /// NEON must be available (it is on every AArch64 target) and `halves`, `mean` and `out`
+    /// must have the same length: every load and store below covers indices `< out.len()`.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn centre_halves(
+        halves: &[u16],
+        raw_scale: f32,
+        mean: &[f32],
+        centred_scale: f32,
+        out: &mut [f32],
+    ) {
+        let n = out.len();
+        let (rs, cs) = (vdupq_n_f32(raw_scale), vdupq_n_f32(centred_scale));
+        let (h, m, o) = (halves.as_ptr(), mean.as_ptr(), out.as_mut_ptr());
+        let mut d = 0;
+        while d + 4 <= n {
+            // SAFETY: d + 4 ≤ n, the length of all three slices.
+            unsafe {
+                let raw = vld1_u16(h.add(d));
+                let x: float32x4_t;
+                // FCVTL widens four halves to four floats exactly (`vcvt_f32_f16` needs the
+                // unstable `f16` type, so the instruction is written out).
+                std::arch::asm!(
+                    "fcvtl {x:v}.4s, {raw:v}.4h",
+                    x = out(vreg) x,
+                    raw = in(vreg) raw,
+                    options(pure, nomem, nostack, preserves_flags)
+                );
+                vst1q_f32(o.add(d), centre4(x, rs, vld1q_f32(m.add(d)), cs));
+            }
+            d += 4;
+        }
+        super::plain::centre_halves(
+            &halves[d..],
+            raw_scale,
+            &mean[d..],
+            centred_scale,
+            &mut out[d..],
+        );
+    }
+
+    /// # Safety
+    /// As [`centre_halves`], with `values` for `halves`.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn centre_floats(
+        values: &[f32],
+        raw_scale: f32,
+        mean: &[f32],
+        centred_scale: f32,
+        out: &mut [f32],
+    ) {
+        let n = out.len();
+        let (rs, cs) = (vdupq_n_f32(raw_scale), vdupq_n_f32(centred_scale));
+        let (v, m, o) = (values.as_ptr(), mean.as_ptr(), out.as_mut_ptr());
+        let mut d = 0;
+        while d + 4 <= n {
+            // SAFETY: d + 4 ≤ n, the length of all three slices.
+            unsafe {
+                vst1q_f32(
+                    o.add(d),
+                    centre4(vld1q_f32(v.add(d)), rs, vld1q_f32(m.add(d)), cs),
+                );
+            }
+            d += 4;
+        }
+        super::plain::centre_floats(
+            &values[d..],
+            raw_scale,
+            &mean[d..],
+            centred_scale,
+            &mut out[d..],
+        );
+    }
 
     /// # Safety
     /// NEON must be available; every row must hold at least `dim` floats and `group` at least
@@ -234,11 +445,85 @@ mod simd {
     }
 }
 
-/// SSE2 (every x86-64 processor; `MULPS` and `ADDPS` round each lane as `MULSS` and `ADDSS`).
+/// SSE2 (every x86-64 processor; `MULPS` and `ADDPS` round each lane as `MULSS` and `ADDSS`),
+/// and F16C for the half conversion where the processor has it.
 #[cfg(target_arch = "x86_64")]
 mod simd {
     use super::LANES;
     use std::arch::x86_64::*;
+
+    /// `((x · rs) − m) · cs` on four lanes: three instructions, each rounding on its own.
+    #[inline(always)]
+    fn centre4(x: __m128, rs: __m128, m: __m128, cs: __m128) -> __m128 {
+        // SAFETY (of the intrinsics): plain register arithmetic; SSE2 is part of x86-64.
+        unsafe { _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(x, rs), m), cs) }
+    }
+
+    /// # Safety
+    /// F16C (and AVX, which its encoding needs) must be available, and `halves`, `mean` and `out`
+    /// must have the same length: every load and store below covers indices `< out.len()`.
+    #[target_feature(enable = "sse2,avx,f16c")]
+    pub(super) unsafe fn centre_halves(
+        halves: &[u16],
+        raw_scale: f32,
+        mean: &[f32],
+        centred_scale: f32,
+        out: &mut [f32],
+    ) {
+        let n = out.len();
+        let (rs, cs) = (_mm_set1_ps(raw_scale), _mm_set1_ps(centred_scale));
+        let (h, m, o) = (halves.as_ptr(), mean.as_ptr(), out.as_mut_ptr());
+        let mut d = 0;
+        while d + 4 <= n {
+            // SAFETY: d + 4 ≤ n, the length of all three slices; the 64-bit load reads four halves.
+            unsafe {
+                let raw = _mm_loadl_epi64(h.add(d).cast::<__m128i>());
+                let x = _mm_cvtph_ps(raw);
+                _mm_storeu_ps(o.add(d), centre4(x, rs, _mm_loadu_ps(m.add(d)), cs));
+            }
+            d += 4;
+        }
+        super::plain::centre_halves(
+            &halves[d..],
+            raw_scale,
+            &mean[d..],
+            centred_scale,
+            &mut out[d..],
+        );
+    }
+
+    /// # Safety
+    /// SSE2 must be available, and `values`, `mean` and `out` must have the same length.
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn centre_floats(
+        values: &[f32],
+        raw_scale: f32,
+        mean: &[f32],
+        centred_scale: f32,
+        out: &mut [f32],
+    ) {
+        let n = out.len();
+        let (rs, cs) = (_mm_set1_ps(raw_scale), _mm_set1_ps(centred_scale));
+        let (v, m, o) = (values.as_ptr(), mean.as_ptr(), out.as_mut_ptr());
+        let mut d = 0;
+        while d + 4 <= n {
+            // SAFETY: d + 4 ≤ n, the length of all three slices.
+            unsafe {
+                _mm_storeu_ps(
+                    o.add(d),
+                    centre4(_mm_loadu_ps(v.add(d)), rs, _mm_loadu_ps(m.add(d)), cs),
+                );
+            }
+            d += 4;
+        }
+        super::plain::centre_floats(
+            &values[d..],
+            raw_scale,
+            &mean[d..],
+            centred_scale,
+            &mut out[d..],
+        );
+    }
 
     /// # Safety
     /// SSE2 must be available; every row must hold at least `dim` floats and `group` at least
@@ -411,6 +696,48 @@ mod tests {
                 sum += row[d] * anchors[a * dim + d];
             }
             assert_eq!(sum.to_bits(), got[a].to_bits(), "anchor {a}");
+        }
+    }
+
+    #[test]
+    fn every_half_centres_to_the_plain_floats() {
+        // Every one of the 65,536 halves (zeros, subnormals, infinities and NaNs among them),
+        // at every position of a four-lane step, under several scales and means.
+        let all: Vec<u16> = (0..=u16::MAX).collect();
+        let mut rng = Rng(0xfeed);
+        for &(rs, cs) in &[
+            (1.0f32, 1.0f32),
+            (0.037, 11.5),
+            (-2.5, 0.001),
+            (1e-20, 1e20),
+        ] {
+            for shift in 0..4 {
+                let halves = &all[shift..];
+                let mean: Vec<f32> = (0..halves.len()).map(|_| rng.wild()).collect();
+                let mut fast = vec![0f32; halves.len()];
+                let mut slow = vec![0f32; halves.len()];
+                centre_halves(halves, rs, &mean, cs, &mut fast);
+                plain::centre_halves(halves, rs, &mean, cs, &mut slow);
+                assert_eq!(bits(&fast), bits(&slow), "scales {rs} {cs} shift {shift}");
+            }
+        }
+    }
+
+    #[test]
+    fn float_rows_centre_to_the_plain_floats() {
+        let mut rng = Rng(0xc0de);
+        for &dim in &[0usize, 1, 3, 4, 5, 384, 961] {
+            for wild in [false, true] {
+                let mut value = || if wild { rng.wild() } else { rng.unit() };
+                let values: Vec<f32> = (0..dim + 1).map(|_| value()).collect();
+                let mean: Vec<f32> = (0..dim).map(|_| value()).collect();
+                let (rs, cs) = (value(), value());
+                let mut fast = vec![0f32; dim];
+                let mut slow = vec![0f32; dim];
+                centre_floats(&values[1..], rs, &mean, cs, &mut fast);
+                plain::centre_floats(&values[1..], rs, &mean, cs, &mut slow);
+                assert_eq!(bits(&fast), bits(&slow), "dim {dim} wild {wild}");
+            }
         }
     }
 

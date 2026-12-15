@@ -155,6 +155,34 @@ impl ScaledRows {
         out
     }
 
+    /// Row `row` centred into `out` (`dim` long): `(copy[d] − mean[d]) · centred_scale` where
+    /// `copy` is what [`Self::copy_into`] writes, the same three roundings per value
+    /// (`lj_smart_kernels::centre_halves` / `centre_floats`, vector code with plain twins that
+    /// their tests hold bit for bit; the scans of `CentredRows` read every row this way).
+    pub fn centre_into(&self, row: usize, mean: &[f32], centred_scale: f32, out: &mut [f32]) {
+        let dim = self.dim;
+        if out.len() != dim || mean.len() != dim {
+            return;
+        }
+        if !self.present(row) {
+            // `copy_into` writes zeros without scaling them.
+            for d in 0..dim {
+                out[d] = (0f32 - mean[d]) * centred_scale;
+            }
+            return;
+        }
+        let range = row * dim..(row + 1) * dim;
+        let scale = self.scales[row];
+        match &self.values {
+            Values::Halves(v) => {
+                lj_smart_kernels::centre_halves(&v[range], scale, mean, centred_scale, out)
+            }
+            Values::Floats(v) => {
+                lj_smart_kernels::centre_floats(&v[range], scale, mean, centred_scale, out)
+            }
+        }
+    }
+
     /// The stored floats of `row` (zeros when absent), for reads that apply the scale themselves.
     fn values_of(&self, row: usize, scratch: &mut [f32]) {
         if self.present(row) {
