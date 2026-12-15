@@ -20,6 +20,7 @@ pub mod simd;
 
 use std::sync::Arc;
 
+use crate::contraction::{Contraction, Rounding};
 use crate::error::{Error, Result};
 use crate::proto::{AttrValue, AttributeProto, NodeProto};
 use crate::tensor::{DType, Tensor};
@@ -233,14 +234,20 @@ pub(crate) enum Op {
     Softmax {
         axis: i64,
     },
+    /// `LayerNormalization`; `squares` is how the sum of squares rounds, decided at load: fused,
+    /// except under [`Contraction::Clang`](crate::Contraction) for a node ONNX Runtime runs as
+    /// `SkipLayerNormalization` (see `Model::mark_skip_layer_norms`).
     LayerNorm {
         axis: i64,
         epsilon: f32,
+        squares: Rounding,
     },
+    /// `ReduceL2`; `squares` follows the model's [`Contraction`](crate::Contraction).
     ReduceL2 {
         axes: Option<Vec<i64>>,
         keepdims: bool,
         noop_with_empty_axes: bool,
+        squares: Rounding,
     },
     GlobalAveragePool,
     /// com.microsoft `Gelu` (the erf form), which ORT builds from Div-Erf-Add-Mul-Mul.
@@ -256,10 +263,13 @@ pub(crate) enum Op {
         prepared: Option<Arc<matmul::IntB>>,
     },
     /// `MatMulInteger` + `Cast` + `Mul` by a scale (+ `Add` of a bias), which ORT fuses into
-    /// `MatMulIntegerToFloat`: one rounding, `fma(acc, scale, bias)`.
+    /// `MatMulIntegerToFloat`. `epilogue` follows the model's [`Contraction`](crate::Contraction):
+    /// `float(acc) * scale + bias` with two roundings (Clang, the phone; the same bits as the
+    /// unfused nodes) or one, `fma(float(acc), scale, bias)` (GCC).
     MatMulIntegerToFloat {
         has_bias: bool,
         prepared: Option<Arc<matmul::IntB>>,
+        epilogue: Rounding,
     },
     GatherBlockQuantized {
         bits: i64,
@@ -277,8 +287,9 @@ pub(crate) enum Op {
 }
 
 impl Op {
-    /// Parses and validates one node. `opset` is the default-domain opset version.
-    pub(crate) fn parse(node: &NodeProto, opset: i64) -> Result<Op> {
+    /// Parses and validates one node. `opset` is the default-domain opset version; `contraction`
+    /// the model's float arithmetic (it fixes the rounding of the nodes that depend on it alone).
+    pub(crate) fn parse(node: &NodeProto, opset: i64, contraction: Contraction) -> Result<Op> {
         let d = node.domain.as_str();
         let t = node.op_type.as_str();
         let unknown = || {
@@ -450,6 +461,9 @@ impl Op {
                     Op::LayerNorm {
                         axis: a.int("axis", -1)?,
                         epsilon: a.float("epsilon", 1e-5)?,
+                        // a plain LayerNormalization fuses in both builds; the load marks the
+                        // nodes ORT turns into SkipLayerNormalization
+                        squares: Rounding::Fused,
                     }
                 }
                 "ReduceL2" => {
@@ -458,6 +472,7 @@ impl Op {
                         axes: a.ints("axes")?,
                         keepdims: a.int("keepdims", 1)? != 0,
                         noop_with_empty_axes: a.int("noop_with_empty_axes", 0)? != 0,
+                        squares: contraction.across_statements(),
                     }
                 }
                 "GlobalAveragePool" => {
@@ -804,24 +819,31 @@ impl Op {
             )?),
             Op::Region(r) => r.exec(inputs, nout, ctx),
             Op::Softmax { axis } => one(nn::softmax(get(0)?, *axis, ctx)?),
-            Op::LayerNorm { axis, epsilon } => one(nn::layer_norm(
+            Op::LayerNorm {
+                axis,
+                epsilon,
+                squares,
+            } => one(nn::layer_norm(
                 get(0)?,
                 get(1)?,
                 opt(2),
                 *axis,
                 *epsilon,
+                *squares,
                 ctx,
             )?),
             Op::ReduceL2 {
                 axes,
                 keepdims,
                 noop_with_empty_axes,
+                squares,
             } => one(nn::reduce_l2(
                 get(0)?,
                 axes.as_deref(),
                 opt(1),
                 *keepdims,
                 *noop_with_empty_axes,
+                *squares,
                 ctx,
             )?),
             Op::GlobalAveragePool => one(nn::global_average_pool(get(0)?, ctx)?),
@@ -849,18 +871,21 @@ impl Op {
                 prepared.as_deref(),
                 ctx,
             )?),
-            Op::MatMulIntegerToFloat { has_bias, prepared } => {
-                one(matmul::matmul_integer_to_float(
-                    get(0)?,
-                    get(1)?,
-                    opt(2),
-                    opt(3),
-                    prepared.as_deref(),
-                    get(4)?,
-                    if *has_bias { Some(get(5)?) } else { None },
-                    ctx,
-                )?)
-            }
+            Op::MatMulIntegerToFloat {
+                has_bias,
+                prepared,
+                epilogue,
+            } => one(matmul::matmul_integer_to_float(
+                get(0)?,
+                get(1)?,
+                opt(2),
+                opt(3),
+                prepared.as_deref(),
+                get(4)?,
+                if *has_bias { Some(get(5)?) } else { None },
+                *epilogue,
+                ctx,
+            )?),
             Op::GatherBlockQuantized {
                 bits,
                 block_size,

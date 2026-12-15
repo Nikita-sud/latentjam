@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::contraction::Contraction;
 use crate::error::{Error, Result};
 use crate::ops::pool::Pool;
 use crate::ops::{BinOp, Ctx, Op, UnOp};
@@ -55,6 +56,15 @@ pub struct Model {
     /// Input dimensions the graph cannot go beyond: (input value, dimension, largest size). Found
     /// where a dimension of an input slices a constant table (e.g. the text model's position ids).
     pub(crate) limits: Vec<(usize, usize, usize)>,
+    /// The float arithmetic the nodes were prepared with.
+    pub(crate) contraction: Contraction,
+}
+
+/// What the graph declares about a value (its `value_info`, inputs, outputs, initializers): the
+/// facts ONNX Runtime's fusions check.
+struct Declared {
+    float: bool,
+    shape: Option<Vec<Dim>>,
 }
 
 fn info(v: &crate::proto::ValueInfoProto) -> ValueInfo {
@@ -98,8 +108,13 @@ fn scalar_const(t: Option<&Arc<Tensor>>) -> Option<f32> {
 }
 
 impl Model {
-    /// Reads and loads a model file.
+    /// Reads and loads a model file, with the phone's arithmetic ([`Contraction::Clang`]).
     pub fn load(path: impl AsRef<Path>) -> Result<Model> {
+        Model::load_with(path, Contraction::default())
+    }
+
+    /// Reads and loads a model file with the given float arithmetic.
+    pub fn load_with(path: impl AsRef<Path>, contraction: Contraction) -> Result<Model> {
         let path = path.as_ref();
         let meta =
             std::fs::metadata(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
@@ -111,11 +126,16 @@ impl Model {
         }
         let bytes =
             std::fs::read(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
-        Model::from_bytes(&bytes)
+        Model::from_bytes_with(&bytes, contraction)
     }
 
-    /// Loads a model from its bytes.
+    /// Loads a model from its bytes, with the phone's arithmetic ([`Contraction::Clang`]).
     pub fn from_bytes(bytes: &[u8]) -> Result<Model> {
+        Model::from_bytes_with(bytes, Contraction::default())
+    }
+
+    /// Loads a model from its bytes with the given float arithmetic.
+    pub fn from_bytes_with(bytes: &[u8], contraction: Contraction) -> Result<Model> {
         if bytes.len() > MAX_MODEL_BYTES {
             return Err(Error::Parse("model larger than 1 GiB".into()));
         }
@@ -202,7 +222,7 @@ impl Model {
                 consts[id] = Some(Arc::new(t));
                 continue;
             }
-            let op = Op::parse(n, opset)?;
+            let op = Op::parse(n, opset, contraction)?;
             let mut outs = Vec::with_capacity(n.outputs.len());
             for o in &n.outputs {
                 if o.is_empty() {
@@ -228,6 +248,33 @@ impl Model {
             outputs.push((id, info(v)));
         }
 
+        let mut declared: HashMap<usize, Declared> = HashMap::new();
+        for v in g.value_info.iter().chain(&g.inputs).chain(&g.outputs) {
+            if let Some(&id) = ids.get(&v.name) {
+                declared.insert(
+                    id,
+                    Declared {
+                        float: v.elem_type == 1,
+                        shape: v.shape.clone(),
+                    },
+                );
+            }
+        }
+        for t in &g.initializers {
+            let Some(&id) = ids.get(&t.name) else {
+                continue;
+            };
+            if let Some(c) = consts[id].as_ref() {
+                declared.insert(
+                    id,
+                    Declared {
+                        float: c.dtype() == DType::F32,
+                        shape: Some(c.shape.iter().map(|&d| Dim::Fixed(d)).collect()),
+                    },
+                );
+            }
+        }
+
         let mut m = Model {
             names,
             consts,
@@ -237,10 +284,12 @@ impl Model {
             last_use: Vec::new(),
             original_nodes,
             limits: Vec::new(),
+            contraction,
         };
         m.fold_constants()?;
         m.find_limits();
         m.fuse();
+        m.mark_skip_layer_norms(&declared);
         m.fuse_regions();
         m.remove_dead();
         m.prepare()?;
@@ -410,8 +459,10 @@ impl Model {
     }
 
     /// The same fusions ONNX Runtime applies at `ORT_ENABLE_ALL` on these graphs, where they change
-    /// the arithmetic. Fusions that do not change a single bit (e.g. Add + LayerNormalization into
-    /// SkipLayerNormalization, or a scalar Mul after a one-block MatMul into its alpha) are not needed.
+    /// the arithmetic (under some [`Contraction`]). Fusions that do not change a single bit (e.g. a
+    /// scalar Mul after a one-block MatMul into its alpha) are not needed. Add + LayerNormalization
+    /// into SkipLayerNormalization keeps both nodes but changes how the LayerNorm rounds:
+    /// [`Model::mark_skip_layer_norms`].
     fn fuse(&mut self) {
         let mut alive = vec![true; self.nodes.len()];
         let readers = self.readers();
@@ -493,6 +544,7 @@ impl Model {
                         op: Op::MatMulIntegerToFloat {
                             has_bias: bias.is_some(),
                             prepared: None,
+                            epilogue: self.contraction.across_statements(),
                         },
                         name,
                         inputs: ins,
@@ -637,6 +689,109 @@ impl Model {
             .filter(|(_, a)| *a)
             .map(|(n, _)| n)
             .collect();
+    }
+
+    /// Finds the LayerNormalization nodes ONNX Runtime 1.26.0 runs as `SkipLayerNormalization` and
+    /// gives them that kernel's rounding of the sum of squares (separate under
+    /// [`Contraction::Clang`], fused under [`Contraction::Gcc`]; plain LayerNormalization is fused
+    /// in both). The values are unchanged otherwise: `x + skip` is the same one rounding as the Add.
+    ///
+    /// The condition is ORT's `SkipLayerNormFusion` (onnxruntime/core/optimizer/
+    /// skip_layer_norm_fusion.cc at v1.26.0, MIT licence), which runs after ORT has already folded
+    /// the dense layers' bias Adds into MatMulIntegerToFloat, as [`Model::fuse`] has here. The
+    /// LayerNormalization's input 0 comes from an `Add` that
+    /// * feeds nothing else (one output edge) and is not a graph output;
+    /// * has float inputs whose declared shapes are both 3-D and equal dimension by dimension:
+    ///   the same fixed size, or else the same symbolic name (an unnamed dimension never matches);
+    ///
+    /// and the LayerNormalization's scale and bias are float and 1-D. ORT reads the shapes the
+    /// model file declares (`value_info`); its own shape inference adds nothing to them here.
+    ///
+    /// In the text encoder this picks `layer.N/output/LayerNorm` and leaves
+    /// `layer.N/attention/output/LayerNorm` and the embeddings' LayerNorm plain: the attention
+    /// output reaches its Add through a Reshape whose target shape is computed at run time
+    /// (Shape, Gather, Concat), so the export's shape inference gave its batch and sequence
+    /// dimensions fresh names (`unk__39`, `unk__40` in layer 0) that differ from the residual's
+    /// (`unk__2`, `unk__3`); likewise the position embeddings (`unk__0`, `unk__1`) against the
+    /// word embeddings (`batch`, `seq`). The feed-forward output keeps the names of its input, the
+    /// attention block's LayerNorm, which is its residual. This matches the graph ORT 1.26.0
+    /// writes at `ORT_ENABLE_ALL`: three SkipLayerNormalization and four LayerNormalization nodes.
+    ///
+    /// ORT's two other patterns also fold a second Add of a constant 1-D bias into the fused node
+    /// (`x + skip + bias` in its own order); they need the same first Add, so the node is marked
+    /// here, but that three-way sum's order is not reproduced. None of the app's graphs has such a
+    /// bias Add left at this point.
+    fn mark_skip_layer_norms(&mut self, declared: &HashMap<usize, Declared>) {
+        let mut edges = vec![0usize; self.names.len()];
+        for n in &self.nodes {
+            for v in n.inputs.iter().flatten() {
+                edges[*v] += 1;
+            }
+        }
+        let graph_output = |v: usize| self.outputs.iter().any(|(o, _)| *o == v);
+        let same_dims = |a: &[Dim], b: &[Dim]| {
+            a.len() == 3
+                && b.len() == 3
+                && a.iter().zip(b).all(|(x, y)| match (x, y) {
+                    (Dim::Fixed(p), Dim::Fixed(q)) => p == q,
+                    (Dim::Dynamic(p), Dim::Dynamic(q)) => !p.is_empty() && p == q,
+                    _ => false,
+                })
+        };
+        let float_1d = |v: Option<usize>| {
+            v.and_then(|v| self.consts[v].as_ref())
+                .is_some_and(|t| t.dtype() == DType::F32 && t.shape.len() == 1)
+        };
+        let mut marked = Vec::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !matches!(n.op, Op::LayerNorm { .. }) {
+                continue;
+            }
+            let Some(x) = n.inputs.first().copied().flatten() else {
+                continue;
+            };
+            let Some(add) = self.nodes.iter().find(|p| p.outputs.contains(&Some(x))) else {
+                continue;
+            };
+            if !matches!(add.op, Op::Binary(BinOp::Add))
+                || add
+                    .outputs
+                    .iter()
+                    .flatten()
+                    .any(|&o| edges[o] != 1 || graph_output(o))
+            {
+                continue;
+            }
+            let (Some(a), Some(b)) = (add.inputs[0], add.inputs[1]) else {
+                continue;
+            };
+            let ok_inputs = match (declared.get(&a), declared.get(&b)) {
+                (
+                    Some(Declared {
+                        float: true,
+                        shape: Some(sa),
+                    }),
+                    Some(Declared {
+                        float: true,
+                        shape: Some(sb),
+                    }),
+                ) => same_dims(sa, sb),
+                _ => false,
+            };
+            let beta = n.inputs.get(2).copied().flatten();
+            if ok_inputs
+                && float_1d(n.inputs.get(1).copied().flatten())
+                && (beta.is_none() || float_1d(beta))
+            {
+                marked.push(i);
+            }
+        }
+        let squares = self.contraction.across_statements();
+        for i in marked {
+            if let Op::LayerNorm { squares: s, .. } = &mut self.nodes[i].op {
+                *s = squares;
+            }
+        }
     }
 
     /// A `Split` followed by float element-wise operators on its parts (and constants), ending in
@@ -941,6 +1096,11 @@ impl Model {
     }
 
     /// The graph's inputs (initializers excluded).
+    /// The float arithmetic this model was loaded with.
+    pub fn contraction(&self) -> Contraction {
+        self.contraction
+    }
+
     pub fn inputs(&self) -> Vec<ValueInfo> {
         self.inputs.iter().map(|(_, i)| i.clone()).collect()
     }
@@ -1006,5 +1166,89 @@ impl Model {
             .iter()
             .map(|n| (n.name.clone(), n.op.name(), n.shape_only))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contraction::Rounding;
+
+    fn shipped(name: &str) -> Vec<u8> {
+        let dir = std::env::var_os("LJ_INFER_MODELS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../androidApp/src/main/assets/ml")
+            });
+        std::fs::read(dir.join(format!("{name}.onnx"))).expect("shipped model")
+    }
+
+    /// (node name, sum-of-squares rounding) of every LayerNormalization.
+    fn layer_norms(m: &Model) -> Vec<(String, Rounding)> {
+        m.nodes
+            .iter()
+            .filter_map(|n| match n.op {
+                Op::LayerNorm { squares, .. } => Some((n.name.clone(), squares)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// ORT 1.26.0 at `ORT_ENABLE_ALL` turns exactly the three feed-forward output LayerNorms of the
+    /// text encoder into SkipLayerNormalization (its optimised graph has three of those and four
+    /// LayerNormalization nodes); only those sum their squares separately under Clang.
+    #[test]
+    fn skip_layer_norms_are_the_ones_ort_fuses() {
+        let bytes = shipped("text_encoder");
+        let clang = Model::from_bytes_with(&bytes, Contraction::Clang).unwrap();
+        let lns = layer_norms(&clang);
+        assert_eq!(lns.len(), 7, "{lns:?}");
+        for (name, squares) in &lns {
+            let skip = name.contains("/output/LayerNorm/") && !name.contains("/attention/");
+            let want = if skip {
+                Rounding::Separate
+            } else {
+                Rounding::Fused
+            };
+            assert_eq!(*squares, want, "{name}");
+        }
+        assert_eq!(
+            lns.iter().filter(|(_, s)| *s == Rounding::Separate).count(),
+            3
+        );
+        let gcc = Model::from_bytes_with(&bytes, Contraction::Gcc).unwrap();
+        assert!(layer_norms(&gcc).iter().all(|(_, s)| *s == Rounding::Fused));
+        assert_eq!(gcc.contraction(), Contraction::Gcc);
+        assert_eq!(clang.contraction(), Contraction::Clang);
+    }
+
+    /// The other two switch-dependent operators take the model's arithmetic.
+    #[test]
+    fn reduce_l2_and_matmul_integer_to_float_follow_the_model() {
+        for (c, want) in [
+            (Contraction::Clang, Rounding::Separate),
+            (Contraction::Gcc, Rounding::Fused),
+        ] {
+            let head = Model::from_bytes_with(&shipped("universal_semantic_head"), c).unwrap();
+            let l2: Vec<Rounding> = head
+                .nodes
+                .iter()
+                .filter_map(|n| match n.op {
+                    Op::ReduceL2 { squares, .. } => Some(squares),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(l2, [want]);
+            let text = Model::from_bytes_with(&shipped("text_encoder"), c).unwrap();
+            let epilogues: Vec<Rounding> = text
+                .nodes
+                .iter()
+                .filter_map(|n| match n.op {
+                    Op::MatMulIntegerToFloat { epilogue, .. } => Some(epilogue),
+                    _ => None,
+                })
+                .collect();
+            assert!(!epilogues.is_empty() && epilogues.iter().all(|e| *e == want));
+        }
     }
 }

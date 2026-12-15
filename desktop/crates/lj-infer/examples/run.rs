@@ -4,8 +4,11 @@
 //! Loads a model, runs it and prints timings.
 //!
 //! ```text
-//! cargo run --release -p lj-infer --example run -- MODEL.onnx [--case GOLDEN_CASE_DIR] [--threads N] [--iters N] [--profile]
+//! cargo run --release -p lj-infer --example run -- MODEL.onnx [--case GOLDEN_CASE_DIR] [--threads N] [--iters N] [--profile] [--gcc]
 //! ```
+//!
+//! `--gcc` loads the model with [`Contraction::Gcc`], the arithmetic of the Linux ONNX Runtime the
+//! golden cases come from; the default is the phone's ([`Contraction::Clang`]).
 //!
 //! Without `--case` the inputs are synthetic: a 440 Hz sine for float waveforms, token ids
 //! `[CLS] 100.. [SEP]` (seq 48) for the text encoder, unit vectors for the head.
@@ -17,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use lj_infer::{DType, Dim, Model, Options, Session, Tensor, TensorView};
+use lj_infer::{Contraction, DType, Dim, Model, Options, Session, Tensor, TensorView};
 
 fn view(t: &Tensor) -> TensorView<'_> {
     match &t.data {
@@ -97,6 +100,7 @@ fn main() {
     let mut iters = 20usize;
     let mut profile = false;
     let mut nodes = false;
+    let mut contraction = Contraction::Clang;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -105,15 +109,16 @@ fn main() {
             "--iters" => iters = it.next().and_then(|s| s.parse().ok()).expect("--iters N"),
             "--profile" => profile = true,
             "--nodes" => nodes = true,
+            "--gcc" => contraction = Contraction::Gcc,
             p => model_path = Some(PathBuf::from(p)),
         }
     }
     let model_path = model_path.expect(
-        "usage: run MODEL.onnx [--case DIR] [--threads N] [--iters N] [--profile] [--nodes]",
+        "usage: run MODEL.onnx [--case DIR] [--threads N] [--iters N] [--profile] [--nodes] [--gcc]",
     );
     let t0 = Instant::now();
-    let model =
-        Model::load(&model_path).unwrap_or_else(|e| panic!("{}: {e}", model_path.display()));
+    let model = Model::load_with(&model_path, contraction)
+        .unwrap_or_else(|e| panic!("{}: {e}", model_path.display()));
     let load_ms = t0.elapsed().as_secs_f64() * 1e3;
     let (left, before) = model.node_counts();
     println!("model {}: load {load_ms:.1} ms, {before} nodes -> {left} after folding and fusion, constants {:.2} MB", model_path.display(), model.constant_bytes() as f64 / 1e6);

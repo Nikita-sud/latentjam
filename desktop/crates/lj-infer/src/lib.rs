@@ -15,11 +15,17 @@
 //! # Ok::<(), lj_infer::Error>(())
 //! ```
 //!
+//! The float arithmetic is chosen when a model loads ([`Contraction`]): by default what Android's
+//! ONNX Runtime computes (a Clang build, the phone), or what the Linux pip wheel computes (a GCC
+//! build, [`Model::load_with`] with [`Contraction::Gcc`]), against which the engine was first
+//! proven bit for bit. They differ in the last bit of three operators.
+//!
 //! Only the operators these graphs use are implemented; anything else (an operator, an attribute,
 //! a data type) is rejected when the model loads, with an error that names it.
 
 // Index loops are kept where they follow the formulas of the specification or of the reference code.
 #![allow(clippy::needless_range_loop)]
+mod contraction;
 mod error;
 mod model;
 pub mod ops;
@@ -28,6 +34,7 @@ mod session;
 mod tensor;
 mod workers;
 
+pub use contraction::Contraction;
 pub use error::{Error, Result};
 pub use model::{Dim, Model, ValueInfo};
 pub use ops::simd::{features, Features};

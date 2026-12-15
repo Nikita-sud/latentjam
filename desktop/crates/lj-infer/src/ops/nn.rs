@@ -3,13 +3,24 @@
 
 //! Normalisation, reductions, softmax and GELU, with the summation order of ORT 1.26 on Arm.
 //!
-//! ORT's scalar C++ loops (LayerNorm, the ReduceL2 update) are compiled by GCC with
-//! `-ffp-contract=fast`, so `acc += x * x` becomes one fused multiply-add; the code below does
-//! the same with `f32::mul_add`.
+//! Sums of squares (LayerNorm, ReduceL2) are one sequential float chain per row, as ORT's scalar
+//! loops. Whether each step is `fma(x, x, acc)` or `acc + (x * x)` depends on the compiler that
+//! built ORT and on the node, and is decided when the model loads (a [`Rounding`] per node; see
+//! [`crate::Contraction`]):
+//!
+//! * ReduceL2: separate under `Clang` (the phone), fused under `Gcc`. Measured on the audio model
+//!   against the phone's own analysis golden (96 lossless files): the fused chain put the norm one
+//!   unit in the last place away in 31 of 288 windows of real music, and 30 of 96 track vectors
+//!   off the phone's bits (by at most 2.98e-8 per component); separate, 96 of 96 equal.
+//! * LayerNormalization: fused in both builds, except for a node ORT runs as
+//!   SkipLayerNormalization, whose squares are separate under `Clang`.
+//!
+//! The final `t * scale + bias` of LayerNorm is fused in both builds.
 
 use super::mathfn;
 use super::shape::norm_axis;
 use super::Ctx;
+use crate::contraction::Rounding;
 use crate::error::{rt, Result};
 use crate::tensor::{Data, Tensor};
 
@@ -17,6 +28,16 @@ fn f32s(t: &Tensor, what: &str) -> Result<Vec<f32>> {
     match &t.data {
         Data::F32(v) => Ok(v.clone()),
         _ => rt(format!("{what} must be float")),
+    }
+}
+
+/// One step of a sum of squares: `fma(x, x, acc)` when `FUSED`, else `acc + (x * x)`.
+#[inline(always)]
+fn add_square<const FUSED: bool>(acc: f32, x: f32) -> f32 {
+    if FUSED {
+        x.mul_add(x, acc)
+    } else {
+        acc + x * x
     }
 }
 
@@ -64,9 +85,10 @@ pub(crate) fn softmax(x: &Tensor, axis: i64, ctx: &mut Ctx) -> Result<Tensor> {
     })
 }
 
-/// One LayerNormalization row, as ORT's `ComputeJob` (float accumulators, GCC contraction).
+/// One LayerNormalization row, as ORT's `ComputeJob`: float accumulators, the squares summed
+/// fused or not as `FUSED` says.
 #[inline]
-pub(crate) fn layer_norm_row(
+pub(crate) fn layer_norm_row<const FUSED: bool>(
     x: &[f32],
     out: &mut [f32],
     scale: &[f32],
@@ -77,7 +99,7 @@ pub(crate) fn layer_norm_row(
     let mut ms = 0.0f32;
     for &v in x {
         mean += v;
-        ms = v.mul_add(v, ms);
+        ms = add_square::<FUSED>(ms, v);
     }
     layer_norm_finish(x, out, scale, bias, eps, mean, ms);
 }
@@ -85,7 +107,13 @@ pub(crate) fn layer_norm_row(
 /// Eight rows of [`layer_norm_row`] at once: the same sequential sums per row, interleaved so the
 /// eight dependency chains overlap.
 #[allow(clippy::needless_range_loop)]
-fn layer_norm_rows8(x: &[f32], out: &mut [f32], scale: &[f32], bias: Option<&[f32]>, eps: f32) {
+fn layer_norm_rows8<const FUSED: bool>(
+    x: &[f32],
+    out: &mut [f32],
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    eps: f32,
+) {
     const R: usize = 8;
     let n = x.len() / R;
     let rows: [&[f32]; R] = std::array::from_fn(|r| &x[r * n..(r + 1) * n]);
@@ -95,7 +123,7 @@ fn layer_norm_rows8(x: &[f32], out: &mut [f32], scale: &[f32], bias: Option<&[f3
         for r in 0..R {
             let v = rows[r][i];
             mean[r] += v;
-            ms[r] = v.mul_add(v, ms[r]);
+            ms[r] = add_square::<FUSED>(ms[r], v);
         }
     }
     for (r, o) in out.chunks_exact_mut(n).enumerate() {
@@ -190,6 +218,7 @@ pub(crate) fn layer_norm(
     bias: Option<&Tensor>,
     axis: i64,
     eps: f32,
+    squares: Rounding,
     ctx: &mut Ctx,
 ) -> Result<Tensor> {
     let Data::F32(v) = &x.data else {
@@ -209,15 +238,24 @@ pub(crate) fn layer_norm(
     if n > 0 {
         let mut xc = v.chunks_exact(8 * n);
         let mut oc = out.chunks_exact_mut(8 * n);
+        let fused = squares == Rounding::Fused;
         for (xr, or) in (&mut xc).zip(&mut oc) {
-            layer_norm_rows8(xr, or, &sv, bv.as_deref(), eps);
+            if fused {
+                layer_norm_rows8::<true>(xr, or, &sv, bv.as_deref(), eps);
+            } else {
+                layer_norm_rows8::<false>(xr, or, &sv, bv.as_deref(), eps);
+            }
         }
         for (xr, or) in xc
             .remainder()
             .chunks(n)
             .zip(oc.into_remainder().chunks_mut(n))
         {
-            layer_norm_row(xr, or, &sv, bv.as_deref(), eps);
+            if fused {
+                layer_norm_row::<true>(xr, or, &sv, bv.as_deref(), eps);
+            } else {
+                layer_norm_row::<false>(xr, or, &sv, bv.as_deref(), eps);
+            }
         }
     }
     Ok(Tensor {
@@ -233,12 +271,46 @@ pub(crate) fn reduce_l2(
     axes_in: Option<&Tensor>,
     keepdims: bool,
     noop_with_empty_axes: bool,
+    squares: Rounding,
     ctx: &mut Ctx,
 ) -> Result<Tensor> {
     let Data::F32(v) = &x.data else {
         return rt("ReduceL2 needs float input");
     };
-    let rank = x.shape.len();
+    if squares == Rounding::Fused {
+        reduce_l2_with::<true>(
+            v,
+            &x.shape,
+            axes_attr,
+            axes_in,
+            keepdims,
+            noop_with_empty_axes,
+            ctx,
+        )
+    } else {
+        reduce_l2_with::<false>(
+            v,
+            &x.shape,
+            axes_attr,
+            axes_in,
+            keepdims,
+            noop_with_empty_axes,
+            ctx,
+        )
+    }
+}
+
+#[allow(clippy::needless_range_loop)]
+fn reduce_l2_with<const FUSED: bool>(
+    v: &[f32],
+    xshape: &[usize],
+    axes_attr: Option<&[i64]>,
+    axes_in: Option<&Tensor>,
+    keepdims: bool,
+    noop_with_empty_axes: bool,
+    ctx: &mut Ctx,
+) -> Result<Tensor> {
+    let rank = xshape.len();
     let axes: Vec<i64> = match (axes_attr, axes_in) {
         (Some(a), _) => a.to_vec(),
         (None, Some(t)) => t.to_i64_vec()?,
@@ -248,7 +320,7 @@ pub(crate) fn reduce_l2(
         let mut out = ctx.pool.f32(v.len());
         out.copy_from_slice(v);
         return Ok(Tensor {
-            shape: x.shape.clone(),
+            shape: xshape.to_vec(),
             data: Data::F32(out),
         });
     }
@@ -260,17 +332,18 @@ pub(crate) fn reduce_l2(
     let mut shape = Vec::new();
     for d in 0..rank {
         if !red[d] {
-            shape.push(x.shape[d]);
+            shape.push(xshape[d]);
         } else if keepdims {
             shape.push(1);
         }
     }
     let trailing = (0..rank).all(|d| !red[d] || (d..rank).all(|e| red[e]));
-    let kept: usize = (0..rank).filter(|&d| !red[d]).map(|d| x.shape[d]).product();
+    let kept: usize = (0..rank).filter(|&d| !red[d]).map(|d| xshape[d]).product();
     let mut out = ctx.pool.f32(kept);
     if trailing {
-        let n: usize = (0..rank).filter(|&d| red[d]).map(|d| x.shape[d]).product();
-        // one sequential fma chain per row; eight rows side by side so the chains overlap
+        let n: usize = (0..rank).filter(|&d| red[d]).map(|d| xshape[d]).product();
+        // one sequential chain per row (see the module's notes); eight rows side by side so the
+        // chains overlap
         const R: usize = 8;
         let mut o0 = 0;
         while o0 + R <= kept {
@@ -279,7 +352,7 @@ pub(crate) fn reduce_l2(
             for i in 0..n {
                 for r in 0..R {
                     let e = rows[r][i];
-                    acc[r] = e.mul_add(e, acc[r]);
+                    acc[r] = add_square::<FUSED>(acc[r], e);
                 }
             }
             for r in 0..R {
@@ -290,7 +363,7 @@ pub(crate) fn reduce_l2(
         for (o, r) in out.iter_mut().enumerate().skip(o0) {
             let mut acc = 0.0f32;
             for &e in &v[o * n..(o + 1) * n] {
-                acc = e.mul_add(e, acc);
+                acc = add_square::<FUSED>(acc, e);
             }
             *r = acc.sqrt();
         }
@@ -302,13 +375,13 @@ pub(crate) fn reduce_l2(
             let mut o = 0usize;
             for d in 0..rank {
                 if !red[d] {
-                    o = o * x.shape[d] + idx[d];
+                    o = o * xshape[d] + idx[d];
                 }
             }
-            acc[o] = e.mul_add(e, acc[o]);
+            acc[o] = add_square::<FUSED>(acc[o], e);
             for d in (0..rank).rev() {
                 idx[d] += 1;
-                if idx[d] < x.shape[d] {
+                if idx[d] < xshape[d] {
                     break;
                 }
                 idx[d] = 0;
@@ -447,25 +520,31 @@ mod gelu_tests {
             .collect();
         let sc: Vec<f32> = (0..259).map(|i| 0.5 + i as f32 * 0.003).collect();
         let b: Vec<f32> = (0..259).map(|i| i as f32 * -0.01).collect();
-        for bias in [Some(&b[..]), None] {
-            let mut q = vec![0.0f32; 259];
-            layer_norm_row(&x, &mut q, &sc, bias, 1e-12);
-            let mut r = vec![0.0f32; 259];
-            let (mean, denom) = {
-                let mut mean = 0.0f32;
-                let mut ms = 0.0f32;
-                for &v in &x {
-                    mean += v;
-                    ms = v.mul_add(v, ms);
+        for fused in [true, false] {
+            for bias in [Some(&b[..]), None] {
+                let mut q = vec![0.0f32; 259];
+                if fused {
+                    layer_norm_row::<true>(&x, &mut q, &sc, bias, 1e-12);
+                } else {
+                    layer_norm_row::<false>(&x, &mut q, &sc, bias, 1e-12);
                 }
-                mean /= 259.0;
-                (mean, ((-mean).mul_add(mean, ms / 259.0) + 1e-12).sqrt())
-            };
-            layer_norm_tail(&x, &mut r, &sc, bias, mean, denom);
-            assert_eq!(
-                q.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                r.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
-            );
+                let mut r = vec![0.0f32; 259];
+                let (mean, denom) = {
+                    let mut mean = 0.0f32;
+                    let mut ms = 0.0f32;
+                    for &v in &x {
+                        mean += v;
+                        ms = if fused { v.mul_add(v, ms) } else { ms + v * v };
+                    }
+                    mean /= 259.0;
+                    (mean, ((-mean).mul_add(mean, ms / 259.0) + 1e-12).sqrt())
+                };
+                layer_norm_tail(&x, &mut r, &sc, bias, mean, denom);
+                assert_eq!(
+                    q.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    r.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+                );
+            }
         }
     }
 
@@ -492,5 +571,94 @@ mod gelu_tests {
         for i in 0..v.len() {
             assert_eq!(a[i].to_bits(), b[i].to_bits(), "x = {}", v[i]);
         }
+    }
+}
+
+/// One small case per rounding where a fused and a separate sum of squares differ.
+///
+/// `x = 1 + 3 * 2^-12`, so `x * x = 1 + 6 * 2^-12 + 9 * 2^-24` exactly. Rounded to float (unit
+/// 2^-23 near 1) the tail `9 * 2^-24` is 4.5 units and goes to 4 (ties to even). After `3 * 3`:
+///
+/// * fused: `9 + x * x = 10 + 3 * 2^-11 + 9 * 2^-24`; near 10 the unit is 2^-20 = 16 * 2^-24, so
+///   the tail is 9/16 of a unit and rounds up: `10 + 3 * 2^-11 + 2^-20`;
+/// * separate: `9 + (1 + 6 * 2^-12 + 8 * 2^-24)`; the tail is exactly half a unit and goes to the
+///   even neighbour: `10 + 3 * 2^-11`.
+#[cfg(test)]
+mod rounding_tests {
+    use super::*;
+    use crate::ops::pool::Pool;
+
+    const X: f32 = 1.0 + 3.0 / 4096.0;
+    const FUSED_SUM: f32 = 10.0 + 3.0 / 2048.0 + 1.0 / 1_048_576.0;
+    const SEPARATE_SUM: f32 = 10.0 + 3.0 / 2048.0;
+
+    fn l2(v: &[f32], rows: usize, squares: Rounding) -> Vec<f32> {
+        let mut pool = Pool::default();
+        let mut ctx = Ctx {
+            pool: &mut pool,
+            threads: 1,
+            workers: &mut crate::workers::Workers::new(1),
+        };
+        let x = Tensor::from_f32(vec![rows, v.len() / rows], v.to_vec()).unwrap();
+        let out = reduce_l2(&x, Some(&[1]), None, false, false, squares, &mut ctx).unwrap();
+        out.as_f32().unwrap().to_vec()
+    }
+
+    #[test]
+    fn reduce_l2_rounds_as_told() {
+        assert_ne!(FUSED_SUM, SEPARATE_SUM);
+        // one row (the scalar tail) and nine rows (the eight-row kernel plus the tail)
+        for rows in [1, 9] {
+            let v: Vec<f32> = (0..rows).flat_map(|_| [3.0, X]).collect();
+            for (squares, sum) in [
+                (Rounding::Fused, FUSED_SUM),
+                (Rounding::Separate, SEPARATE_SUM),
+            ] {
+                let got = l2(&v, rows, squares);
+                assert!(
+                    got.iter().all(|g| g.to_bits() == sum.sqrt().to_bits()),
+                    "{squares:?} rows {rows}: {got:?}"
+                );
+            }
+        }
+        // the general (non-trailing) path: reduce axis 0 of a 2 x 1 column
+        let mut pool = Pool::default();
+        let mut ctx = Ctx {
+            pool: &mut pool,
+            threads: 1,
+            workers: &mut crate::workers::Workers::new(1),
+        };
+        let col = Tensor::from_f32(vec![2, 1], vec![3.0, X]).unwrap();
+        for (squares, sum) in [
+            (Rounding::Fused, FUSED_SUM),
+            (Rounding::Separate, SEPARATE_SUM),
+        ] {
+            let out = reduce_l2(&col, Some(&[0]), None, false, false, squares, &mut ctx).unwrap();
+            assert_eq!(out.as_f32().unwrap()[0].to_bits(), sum.sqrt().to_bits());
+        }
+    }
+
+    /// The row `[3, x]` normalised (scale 1, bias 0): the variance `ms / 2 - mean^2` is about
+    /// 0.99854 either way, but the two sums of squares put the outputs on either side of +-1:
+    /// fused `+-(1 - 2^-23)`, separate `+-(1 + 2^-23)`.
+    #[test]
+    fn layer_norm_rounds_as_told() {
+        let row = [3.0f32, X];
+        let (sc, b) = ([1.0f32; 2], [0.0f32; 2]);
+        let below = 1.0 - 1.0 / 8_388_608.0;
+        let above = 1.0 + 1.0 / 8_388_608.0;
+        let mut fused = [0.0f32; 2];
+        let mut separate = [0.0f32; 2];
+        layer_norm_row::<true>(&row, &mut fused, &sc, Some(&b), 1e-12);
+        layer_norm_row::<false>(&row, &mut separate, &sc, Some(&b), 1e-12);
+        assert_eq!(fused, [below, -below]);
+        assert_eq!(separate, [above, -above]);
+        // the eight-row kernel gives the same per row
+        let rows8: Vec<f32> = (0..8).flat_map(|_| row).collect();
+        let mut out = vec![0.0f32; 16];
+        layer_norm_rows8::<true>(&rows8, &mut out, &sc, Some(&b), 1e-12);
+        assert!(out.chunks(2).all(|r| r == fused));
+        layer_norm_rows8::<false>(&rows8, &mut out, &sc, Some(&b), 1e-12);
+        assert!(out.chunks(2).all(|r| r == separate));
     }
 }
