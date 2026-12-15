@@ -17,3 +17,5 @@ lj-history = { path = "../lj-history" }
 lj-playback = { path = "../lj-playback" }
 # Kotlin's JDK 21 string rules (lowercase, letter classes, trim).
 lj-library = { path = "../lj-library" }
+# The library's fused vector space, which region discovery clusters.
+lj-map = { path = "../lj-map" }
