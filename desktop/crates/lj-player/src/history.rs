@@ -36,6 +36,8 @@ pub struct HistoryView {
     /// The playing track's position in the SMART plan that chose it, when SMART recommended it
     /// (`smartPlanPositions[trackId]`, PlaybackHistoryRecorder.kt:230).
     pub smart_plan_position: Option<i32>,
+    /// The collection the queue was started from (`parentCollectionId`): "foryou", or none.
+    pub parent_id: Option<Arc<str>>,
 }
 
 /// Turns player states into listens and writes them.
@@ -181,6 +183,9 @@ impl HistoryRecorder {
         .playing(view.playing);
         if let Some(position) = view.smart_plan_position {
             snapshot = snapshot.plan(position);
+        }
+        if let Some(parent) = view.parent_id.as_deref() {
+            snapshot = snapshot.parent(parent);
         }
         if let Some(signal) = signal.as_ref() {
             snapshot = snapshot.start(signal);

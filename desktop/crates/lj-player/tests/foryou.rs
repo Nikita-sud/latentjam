@@ -186,3 +186,55 @@ fn a_row_gets_its_continuation_only_while_the_queue_is_still_the_row_and_repeat_
     rig.send(Command::Shutdown);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A start from For You logs "foryou" as its listens' parent (`parentCollectionId`); a start
+/// without one logs none, and a planned start that stands down leaves no parent for the next.
+#[test]
+fn listens_of_a_for_you_start_log_it_as_their_parent() {
+    let dir = temp_dir("foryou-parent");
+    let data = dir.join("data");
+    let all = tracks(&dir, 4, 1.0);
+    let mut rig = Rig::new(config(Some(data)));
+    rig.send(Command::NextStartFrom(Some("foryou".into())));
+    rig.send(Command::PlayTracks {
+        tracks: all[..2].to_vec(),
+        index: 0,
+    });
+    rig.run_ms(1_300);
+    // A planned start that stood down: its parent is not the next start's.
+    let seen = state(&mut rig).user_starts;
+    rig.send(Command::PlayAt(1));
+    rig.send(Command::NextStartFrom(Some("foryou".into())));
+    rig.send(planned(&all, None, Some(seen)));
+    rig.send(Command::PlayTracks {
+        tracks: all[3..].to_vec(),
+        index: 0,
+    });
+    rig.run_ms(1_300);
+    rig.send(Command::Pause);
+    rig.run_ms(1_200);
+    let events = rig.core.history().unwrap().history().all_events().unwrap();
+    let parents: Vec<(String, Option<String>)> = events
+        .iter()
+        .map(|e| {
+            (
+                e.track_id.as_str().to_string(),
+                e.origin
+                    .as_ref()
+                    .and_then(|o| o.parent_id.as_deref())
+                    .map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        parents[0],
+        ("id:t0".to_string(), Some("foryou".to_string()))
+    );
+    assert_eq!(
+        parents.last().unwrap(),
+        &("id:t3".to_string(), None),
+        "{parents:#?}"
+    );
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
