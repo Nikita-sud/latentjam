@@ -322,6 +322,21 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     }
     draw(&mut r, &a, "7-narrow-dark-queue-row-menu");
 
+    // "SMART from here" says where the queue was started, as the phone's queue source does: the
+    // Tracks page on Tracks, the album on an album's page.
+    let mut a = app(&root, false, 1280.0, 800.0);
+    let _ = a.update(Message::Go(Page::Tracks));
+    let all: Arc<[usize]> = (0..24).collect();
+    let _ = a.update(Message::Act(crate::app::Act::SmartFrom(all, 4)));
+    assert_eq!(a.playing_from, crate::strings::TAB_TRACKS);
+    let key = a.lib.album_key(0).expect("an album");
+    let _ = a.update(Message::Go(Page::Album(key)));
+    let album: Arc<[usize]> = (0..6).collect();
+    let _ = a.update(Message::Act(crate::app::Act::SmartFrom(album, 0)));
+    assert_eq!(a.playing_from, "Album 1");
+    a.big = true;
+    draw(&mut r, &a, "8-big-light-smart-from-an-album");
+
     // Wide, dark, the analysis at 812 of 1,200: SMART can be chosen (as on the phone, which
     // plans with what is analysed) and the mode button's tooltip says how far it is.
     let a = app(&root, true, 1280.0, 800.0);
