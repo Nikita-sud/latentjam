@@ -400,3 +400,320 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ----- For You -----
+
+/// The For You stand: twelve artists (two written in Cyrillic and Japanese), five tracks each,
+/// North Atlas's five rarities and one 40-minute recording; the newest twenty added this month.
+fn foryou_tracks(now: i64) -> Vec<Track> {
+    const NAMES: [&str; 12] = [
+        "Ada Lumen",
+        "The Quiet Hours",
+        "Mirelle",
+        "North Atlas",
+        "Paper Kites Ensemble",
+        "Vey",
+        "Кино Севера",
+        "夜の灯台",
+        "Halden",
+        "Iris Vale",
+        "Low Orchard",
+        "Sun Choir",
+    ];
+    const TITLES: [&str; 12] = [
+        "Glass Harbour",
+        "Late Bloom",
+        "Ferris Light",
+        "Northbound",
+        "Paper Moon",
+        "Velvet Hours",
+        "Звезда над рекой",
+        "灯りの歌",
+        "Cold Water",
+        "Iris",
+        "Orchard Road",
+        "Morning Choir",
+    ];
+    const DAY: i64 = 86_400_000;
+    let mut out: Vec<Track> = (0..60)
+        .map(|i| {
+            let a = i / 5;
+            Track {
+                id: TrackId(format!("f{i:02}")),
+                path: PathBuf::from(format!("/music/f{i:02}.flac")),
+                title: format!("{} {}", TITLES[a], i % 5 + 1),
+                artists: vec![NAMES[a].to_string()],
+                album: Some(format!("{} — {}", NAMES[a], TITLES[a])),
+                album_artist: None,
+                track_number: Some(i as u32 % 5 + 1),
+                disc_number: None,
+                year: Some(2015 + (i as i32 % 9)),
+                genre: None,
+                duration_ms: 200_000 + i as u64 * 3_000,
+                file_size: 1,
+                mtime_ms: if i >= 40 {
+                    now - (i as i64 - 39) * DAY
+                } else {
+                    now - 400 * DAY
+                },
+            }
+        })
+        .collect();
+    // North Atlas's deeper cuts, never played.
+    for k in 0..5 {
+        out.push(Track {
+            id: TrackId(format!("na{k}")),
+            path: PathBuf::from(format!("/music/na{k}.flac")),
+            title: format!("Northbound B-side {}", k + 1),
+            artists: vec!["North Atlas".to_string()],
+            album: Some("North Atlas — Rarities".to_string()),
+            album_artist: None,
+            track_number: Some(k + 1),
+            disc_number: None,
+            year: Some(2012),
+            genre: None,
+            duration_ms: 210_000,
+            file_size: 1,
+            mtime_ms: now - 400 * DAY,
+        });
+    }
+    out.push(Track {
+        id: TrackId("talk".to_string()),
+        path: PathBuf::from("/music/talk.mp3"),
+        title: "A Long Conversation, Part 3".to_string(),
+        artists: vec!["Halden".to_string()],
+        album: Some("Conversations".to_string()),
+        album_artist: None,
+        track_number: Some(3),
+        disc_number: None,
+        year: Some(2024),
+        genre: None,
+        duration_ms: 40 * 60_000,
+        file_size: 1,
+        mtime_ms: now - 400 * DAY,
+    });
+    out
+}
+
+/// A listening history over the stand: favourites gone quiet for four months, one artist played
+/// all through the last days, habits at this hour of the day, and the long recording left half
+/// way two days ago.
+fn foryou_history(data: &Path, now: i64) {
+    use lj_history::types::{ListenEvent, TrackId as Id};
+    const DAY: i64 = 86_400_000;
+    let listen = |id: &str, at: i64, ms: i64, of: i64| ListenEvent {
+        track_id: Id::new(id),
+        started_at_ms: at,
+        played_ms: ms,
+        track_duration_ms: Some(of),
+        completed: ms * 100 >= of * 85,
+        skipped: false,
+        shuffle_mode: Some(Arc::from("OFF")),
+        listened_ms: Some(ms),
+        origin: None,
+    };
+    let mut events = Vec::new();
+    // Loved long ago: three to five finished plays each, 120 to 160 days back.
+    for (k, i) in [0usize, 5, 10, 15, 20, 25, 30, 36, 45]
+        .into_iter()
+        .enumerate()
+    {
+        for n in 0..(3 + k % 3) {
+            let at = now - (120 + (k * 4 + n) as i64) * DAY;
+            events.push(listen(&format!("f{i:02}"), at, 230_000, 230_000));
+        }
+    }
+    // On repeat: North Atlas (tracks 15–19) through the last three days.
+    for d in 0..3 {
+        for i in 15..20 {
+            let at = now - d * DAY - (i as i64) * 300_000 - 3_600_000;
+            events.push(listen(&format!("f{i:02}"), at, 240_000, 245_000));
+        }
+    }
+    // At this hour of the day, on the days before.
+    for d in 1..12 {
+        for i in [2usize, 7, 12, 22, 27, 32] {
+            let at = now - d * DAY - (i as i64) * 60_000;
+            events.push(listen(&format!("f{i:02}"), at, 220_000, 220_000));
+        }
+    }
+    // The long recording, left at 17 minutes two days ago.
+    events.push(listen("talk", now - 2 * DAY, 17 * 60_000, 40 * 60_000));
+    events.sort_by_key(|e| e.started_at_ms);
+    let history =
+        lj_history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(data));
+    history.replace(events).expect("history written");
+}
+
+fn foryou_app(root: &Path, dark: bool, width: f32, height: f32, tracks: Vec<Track>) -> App {
+    let (mut app, _) = App::boot(deps(root));
+    let lib = Lib::build(Arc::from(tracks));
+    let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
+    let _ = app.update(Message::SetTheme(if dark {
+        ThemePref::Dark
+    } else {
+        ThemePref::Light
+    }));
+    app.size = Size::new(width, height);
+    let _ = app.update(Message::Go(Page::ForYou));
+    app.foryou_build_now();
+    app
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after 1970")
+        .as_millis() as i64
+}
+
+#[test]
+fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
+    use crate::app::foryou::Fy;
+    use lj_foryou::ForYouSectionKind as K;
+    let now = now_ms();
+    // Each window over its own copy of the stand: what one plays does not change the next.
+    let mut roots = Vec::new();
+    let mut stand = |name: &str, history: bool| {
+        let root = scratch(name);
+        if history {
+            foryou_history(&root.join("data"), now);
+        }
+        roots.push(root.clone());
+        root
+    };
+    let mut r = renderer();
+
+    // Wide, dark: the half-heard recording leads; the rows under it.
+    let mut a = foryou_app(&stand("fy1", true), true, 1280.0, 800.0, foryou_tracks(now));
+    let page = &a.fy.shown.as_ref().expect("a page").page;
+    let hero = page.hero.as_ref().expect("a hero");
+    assert_eq!(hero.track.id, "talk", "the unfinished recording leads");
+    assert_eq!(hero.resume_at_ms, Some(17 * 60_000));
+    let kinds: Vec<K> = page.sections.iter().map(|s| s.kind).collect();
+    for k in [K::WorthRevisiting, K::OnARoll, K::NeverPlayed] {
+        assert!(kinds.contains(&k), "{k:?} in {kinds:?}");
+    }
+    draw(&mut r, &a, "fy-1-wide-dark");
+    // The pointer over the first row: its arrows.
+    a.fy.hover = Some(0);
+    draw(&mut r, &a, "fy-2-wide-dark-row-arrows");
+    a.fy.hover = None;
+    // The keys move over the cards: the hero, then the first row's first card.
+    let down = iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown);
+    let _ = a.update(Message::Key(
+        down.clone(),
+        iced::keyboard::Modifiers::empty(),
+    ));
+    let _ = a.update(Message::Key(down, iced::keyboard::Modifiers::empty()));
+    assert_eq!(a.fy.cursor, Some(1));
+    draw(&mut r, &a, "fy-3-wide-dark-keys");
+    // A card starts its row from itself, captioned For You.
+    let _ = a.update(Message::ForYou(Fy::Card(0, 1)));
+    assert_eq!(a.playing_from, crate::strings::TAB_FOR_YOU);
+    // A track card's menu is a track's menu.
+    let _ = a.update(Message::ForYou(Fy::Context(0, 0, Point::new(300.0, 300.0))));
+    assert!(labels(&a)
+        .iter()
+        .any(|(l, on)| l == crate::strings::PLAY_NEXT && *on));
+    a.menu = None;
+
+    // Wide, light.
+    let a = foryou_app(
+        &stand("fy4", true),
+        false,
+        1280.0,
+        800.0,
+        foryou_tracks(now),
+    );
+    draw(&mut r, &a, "fy-4-wide-light");
+
+    // Narrow, dark, a tall window: all the rows.
+    let a = foryou_app(&stand("fy5", true), true, 700.0, 1100.0, foryou_tracks(now));
+    draw(&mut r, &a, "fy-5-narrow-dark");
+
+    // "Use SMART" off: the page stays; a collection's "Play similar" cannot be chosen.
+    // A playlist holding four favourites gone quiet stands in their row as one card.
+    let mut a = foryou_app(
+        &stand("fy6", true),
+        false,
+        1280.0,
+        800.0,
+        foryou_tracks(now),
+    );
+    let ids: Vec<String> = ["f00", "f05", "f10", "f20"].map(String::from).to_vec();
+    a.x.stores
+        .create_playlist("Old favourites", &ids)
+        .expect("a playlist");
+    let _ = a.update(Message::X(X::SmartEnabled(false)));
+    a.foryou_build_now();
+    let collection = a.fy.shown.as_ref().and_then(|s| {
+        s.page.sections.iter().enumerate().find_map(|(i, x)| {
+            x.cards
+                .iter()
+                .position(|c| c.collection.is_some())
+                .map(|j| (i, j))
+        })
+    });
+    let (i, j) = collection.expect("the playlist's card");
+    let _ = a.update(Message::ForYou(Fy::Context(i, j, Point::new(400.0, 400.0))));
+    let menu = labels(&a);
+    assert!(
+        menu.iter()
+            .any(|(l, on)| l == crate::strings::FOR_YOU_PLAY_SIMILAR && !*on),
+        "{menu:?}"
+    );
+    assert!(menu
+        .iter()
+        .any(|(l, on)| l == crate::strings::FOR_YOU_SHOW_TRACKS && *on));
+    draw(&mut r, &a, "fy-6-wide-light-smart-off");
+    a.menu = None;
+    // Its Play button plays the playlist, captioned with its name.
+    let _ = a.update(Message::ForYou(Fy::PlayCollection(i, j)));
+    assert_eq!(a.playing_from, "Old favourites");
+    // The card opens the playlist's own page.
+    let _ = a.update(Message::ForYou(Fy::Card(i, j)));
+    assert!(matches!(a.page, Page::Playlist(_)), "{:?}", a.page);
+    // A collection whose playlist is gone opens as a list of its own tracks.
+    let id = a.x.stores.playlist_list[0].id.clone();
+    a.x.stores.delete_playlist(&id).expect("deleted");
+    let _ = a.update(Message::ForYou(Fy::OpenCollection(i, j)));
+    assert!(matches!(a.page, Page::Mix(_)), "{:?}", a.page);
+    assert_eq!(a.page_songs().len(), 3);
+    draw(&mut r, &a, "fy-10-wide-light-collection-page");
+
+    // A new library, nothing heard yet, the analysis under way: the newest additions.
+    let mut a = foryou_app(
+        &stand("fy7", false),
+        true,
+        1280.0,
+        800.0,
+        foryou_tracks(now),
+    );
+    a.x.analysis.state = lj_app_analysis::State::Running;
+    a.x.analysis.total = 66;
+    a.x.analysis.done = 18;
+    a.x.analysis.eta_minutes = Some(3);
+    let page = &a.fy.shown.as_ref().expect("a page").page;
+    assert!(page.hero.is_some(), "the newest unheard track leads");
+    assert!(page.sections.iter().any(|s| s.kind == K::NeverPlayed));
+    draw(&mut r, &a, "fy-7-wide-dark-new-library-analysing");
+
+    // No library: the page asks for a folder, as the other library pages do.
+    let a = foryou_app(&stand("fy8", false), false, 1280.0, 800.0, Vec::new());
+    draw(&mut r, &a, "fy-8-wide-light-empty-library");
+
+    // Names in Cyrillic and Japanese (the window's words are English only).
+    let a = foryou_app(
+        &stand("fy9", true),
+        false,
+        700.0,
+        1100.0,
+        foryou_tracks(now),
+    );
+    draw(&mut r, &a, "fy-9-narrow-light-names");
+
+    for dir in roots {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
