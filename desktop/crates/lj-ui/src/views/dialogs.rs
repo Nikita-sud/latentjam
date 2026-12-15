@@ -555,6 +555,25 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .into(),
         ),
         Dialog::AnalysisFailures => failures_dialog(app, f),
+        Dialog::HowSmart => modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, s::HOW_SMART_WORKS),
+                para(s::HOW_SMART_WORKS_BODY, BODY, p.dim),
+                buttons(vec![kind_button(
+                    look,
+                    Kind::Filled,
+                    s::CLOSE,
+                    None,
+                    40.0,
+                    Some(x(X::Cancel))
+                )]),
+            ]
+            .spacing(20)
+            .into(),
+        ),
         Dialog::ClearHistory => modal(
             app,
             f,

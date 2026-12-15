@@ -62,6 +62,7 @@ impl App {
         let began = crate::frames::step();
         let name = began.map(|_| crate::frames::name(&message));
         let task = self.update_inner(message);
+        self.sync_smart();
         crate::frames::step_done(began, || format!("update {}", name.unwrap_or_default()));
         self.catch_up();
         let (from, until) = self.quiet();
@@ -1025,6 +1026,10 @@ impl App {
                 let entries = self.player_menu();
                 self.open_under(entries, 260.0, anchor, true);
             }
+            MenuKind::Mode => {
+                let entries = self.mode_entries();
+                self.open_under(entries, 220.0, anchor, true);
+            }
             MenuKind::Album => {
                 let songs = self.page_songs();
                 let entries = self.album_menu(songs);
@@ -1097,6 +1102,17 @@ impl App {
                 self.queue_sel = Some(to);
             }
             Act::Sleep(r) => self.send(Command::SleepTimer(r)),
+            Act::Mode(mode) => self.send(Command::SetShuffleMode(mode)),
+            Act::SmartQueueLength(n) => {
+                self.settings.smart_queue_length = n;
+                self.settings.save(&self.deps.dirs.data);
+                // `sync_smart` passes it on.
+            }
+            Act::SmartFrom(songs, i) => {
+                // As the phone's Collection and Folders do: the mode first, then the list.
+                self.send(Command::SetShuffleMode(lj_player::ShuffleMode::Smart));
+                self.play(songs, i);
+            }
             Act::SortTracks(by) => {
                 self.track_sort = if self.track_sort.0 == by {
                     (by, self.track_sort.1.toggled())

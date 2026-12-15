@@ -669,24 +669,161 @@ fn about<'a>(app: &'a App) -> El<'a> {
     )
 }
 
+/// SMART, as the phone's Intelligence settings: Use SMART, the queue length, artist variety,
+/// Learn from my habits, the exclusions, then the analysis.
 fn smart<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
-    column![
-        card(
-            app,
-            s::SET_SMART,
+    let look = app.look;
+    let on = app.settings.smart_enabled;
+    let mut col = column![card(
+        app,
+        s::SET_SMART,
+        column![
             row![
                 icon(Icon::Mark, 24.0, alpha(p.smart, 0.6), true),
                 para(s::SET_SMART_BODY, BODY, p.dim)
             ]
             .spacing(14)
-            .align_y(Alignment::Center)
+            .align_y(Alignment::Center),
+            setting_row(
+                app,
+                s::USE_SMART,
+                s::USE_SMART_BODY,
+                switch(look, on, Message::X(X::SmartEnabled(!on)))
+            ),
+        ]
+        .spacing(12)
+        .into(),
+    ),]
+    .spacing(12);
+    if on {
+        let length = app.settings.smart_queue_length;
+        let variety = app.x.variety.unwrap_or(app.settings.artist_variety);
+        let habits = app.settings.learn_from_habits;
+        col = col.push(card(
+            app,
+            "",
+            column![
+                label(s::QUEUE_LENGTH, BODY, p.on),
+                para(s::QUEUE_LENGTH_BODY, SECONDARY, p.dim),
+                chips_row(
+                    lj_player::smart::SMART_QUEUE_LENGTH_OPTIONS
+                        .into_iter()
+                        .map(|n| chip(
+                            look,
+                            &n.to_string(),
+                            length == n,
+                            Message::Act(crate::app::Act::SmartQueueLength(n))
+                        ))
+                        .collect()
+                ),
+                Space::new().height(4),
+                label(s::ARTIST_VARIETY, BODY, p.on),
+                para(s::ARTIST_VARIETY_BODY, SECONDARY, p.dim),
+                chips_row(
+                    s::ARTIST_VARIETY_LEVELS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, words)| chip(
+                            look,
+                            words,
+                            variety == i as i32,
+                            Message::X(X::ArtistVariety(i as i32))
+                        ))
+                        .collect()
+                ),
+                Space::new().height(4),
+                setting_row(
+                    app,
+                    s::LEARN_HABITS,
+                    s::LEARN_HABITS_BODY,
+                    switch(look, habits, Message::X(X::LearnHabits(!habits)))
+                ),
+            ]
+            .spacing(10)
             .into(),
-        ),
-        analysis(app),
-    ]
-    .spacing(12)
-    .into()
+        ));
+        col = col.push(exclusions(app));
+    }
+    col.push(analysis(app)).into()
+}
+
+/// "Recommendation exclusions": each excluded track and artist with a way back, and Clear all.
+fn exclusions<'a>(app: &'a App) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let ex = &app.x.stores.exclusions;
+    let mut list = column![].spacing(4);
+    let back = |words: String, kind: Icon, tip_words: &'static str, m: Message| {
+        row![
+            icon(kind, 20.0, p.dim, false),
+            clip(words, BODY).color(p.on),
+            icon_button(
+                Icon::Close,
+                32.0,
+                18.0,
+                p.dim,
+                None,
+                true,
+                Some(m),
+                tip_words,
+                p
+            )
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+    };
+    for id in ex.track_ids.iter() {
+        let words = app
+            .lib
+            .by_id
+            .get(id.as_str())
+            .and_then(|&i| app.lib.core.get(i))
+            .map_or_else(
+                || id.as_str().to_string(),
+                |t| match t.artists.is_empty() {
+                    true => t.title.clone(),
+                    false => format!("{} \u{2014} {}", t.title, t.artists.join(", ")),
+                },
+            );
+        list = list.push(back(
+            words,
+            Icon::Block,
+            s::INCLUDE_TRACK,
+            Message::X(X::IncludeTrackId(id.as_str().to_string())),
+        ));
+    }
+    for artist in ex.artists.iter() {
+        list = list.push(back(
+            artist.clone(),
+            Icon::PersonOff,
+            s::INCLUDE_ARTIST,
+            Message::X(X::IncludeArtist(artist.clone())),
+        ));
+    }
+    let empty = ex.track_ids.is_empty() && ex.artists.is_empty();
+    card(
+        app,
+        s::EXCLUSIONS,
+        column![
+            para(s::EXCLUSIONS_BODY, SECONDARY, p.dim),
+            if empty {
+                El::from(label(s::EXCLUSIONS_EMPTY, BODY, p.dim))
+            } else {
+                list.into()
+            },
+            kind_button(
+                look,
+                Kind::Text,
+                s::EXCLUSIONS_CLEAR,
+                None,
+                36.0,
+                (!empty).then_some(Message::X(X::ClearExclusions))
+            ),
+        ]
+        .spacing(12)
+        .into(),
+    )
 }
 
 /// What the analysis is doing: a line (and a bar), a second line when there is more to say,

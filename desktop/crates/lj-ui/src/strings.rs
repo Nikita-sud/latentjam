@@ -67,9 +67,42 @@ pub const QUEUE_EMPTY: &str = "The queue is empty.";
 
 pub const MODE_IN_ORDER: &str = "In order";
 pub const MODE_SHUFFLE: &str = "Shuffle";
-pub const MODE_SMART_LATER: &str = "SMART comes to the desktop app later.";
+pub const MODE_SMART: &str = "SMART";
+pub const MODE_TITLE: &str = "Playback mode";
+pub const MODE_SMART_PLANNING: &str = "SMART is choosing the next track\u{2026}";
+pub const MODE_SMART_OFF: &str = "SMART is off in Settings";
+pub const MODE_SMART_NO_MODELS: &str =
+    "SMART needs the analysis models, which this copy came without";
+pub const QUEUE_LENGTH: &str = "SMART queue length";
+pub const QUEUE_LENGTH_BODY: &str = "Choose how many tracks SMART adds when it builds a queue.";
+pub const HOW_SMART_WORKS: &str = "How SMART works";
+pub const HOW_SMART_WORKS_BODY: &str = "SMART compares sound fingerprints on this device, then combines musical similarity with your listening history. It works without an account or internet connection.";
+pub const SMART_FROM_HERE: &str = "SMART from here";
+pub const QUEUE_CONTINUATION: &str = "Not a recommendation \u{2014} keeping the music going";
+pub const USE_SMART: &str = "Use SMART";
+pub const USE_SMART_BODY: &str = "When off, LatentJam is a plain player: there is no SMART mode.";
+pub const ARTIST_VARIETY: &str = "Artist variety";
+pub const ARTIST_VARIETY_BODY: &str = "How much SMART spreads out songs by the same artist. A song that clearly fits better still plays, even right after the same artist.";
+pub const ARTIST_VARIETY_LEVELS: [&str; 5] = ["Off", "Low", "Balanced", "High", "Maximum"];
+pub const LEARN_HABITS: &str = "Learn from my habits";
+pub const LEARN_HABITS_BODY: &str = "SMART also learns from your own listening: what you play often and what you usually play next. Stays on this device.";
+pub const EXCLUSIONS: &str = "Recommendation exclusions";
+pub const EXCLUSIONS_BODY: &str = "Tracks and artists SMART should never recommend";
+pub const EXCLUSIONS_EMPTY: &str = "No recommendation exclusions";
+pub const EXCLUSIONS_CLEAR: &str = "Clear all exclusions";
+pub const INCLUDE_TRACK: &str = "Recommend this track again";
+pub const INCLUDE_ARTIST: &str = "Recommend this artist again";
+pub const TRACK_EXCLUDED: &str = "Track removed from SMART recommendations";
+pub const ARTIST_EXCLUDED: &str = "Artist removed from SMART recommendations";
+pub const TRACK_INCLUDED: &str = "Track restored to SMART recommendations";
+pub const ARTIST_INCLUDED: &str = "Artist restored to SMART recommendations";
+pub const EXCLUSION_FAILED: &str = "Could not update SMART recommendations. Try again.";
+
+/// While the analysis is not done: SMART plans with what it has.
+pub fn mode_smart_learning(done: usize, total: usize) -> String {
+    format!("{done} of {total} tracks analysed; until all are, SMART also picks by their tags")
+}
 pub const TIME_TOGGLE: &str = "Show length or time left";
-pub const MODE_SMART_SOON: &str = "SMART is not in the desktop app yet";
 
 pub const REPEAT_OFF: &str = "Repeat off. Click to repeat the queue.";
 pub const REPEAT_ALL: &str = "Repeating the queue. Click to repeat one track.";
@@ -192,7 +225,7 @@ pub fn scan_progress(done: usize, found: usize) -> String {
 }
 
 pub fn mode_tooltip(mode: &str) -> String {
-    format!("Playback mode: {mode}. Click to change.")
+    format!("Playback mode: {mode}. Click to change, right-click to choose.")
 }
 
 /// "m:ss", or "h:mm:ss" past an hour.
@@ -222,8 +255,7 @@ pub const UNDO: &str = "Undo";
 pub const REMOVE_FROM_PLAYLIST: &str = "Remove from this playlist";
 pub const ADD_ALL_FAVORITES: &str = "Add all to favorites";
 pub const KEEP_TOGETHER: &str = "Keep together in SMART";
-pub const KEEP_TOGETHER_NOTE: &str =
-    "Kept for SMART: it takes effect once SMART is in the desktop app.";
+pub const KEEP_TOGETHER_NOTE: &str = "SMART keeps this playlist\u{2019}s tracks together.";
 pub const EXPORT_M3U: &str = "Export as M3U";
 pub const M3U_SOON: &str = "M3U files are not in the desktop app yet";
 pub const CHANGE_COVER: &str = "Change cover";
@@ -244,7 +276,6 @@ pub const FOLDERS_TREE: &str = "Tree";
 pub const FOLDERS_LIST: &str = "List";
 pub const SHOW_AS_ALBUM: &str = "Show as an album";
 pub const STOP_AS_ALBUM: &str = "Stop showing as an album";
-pub const SMART_FROM_HERE_SOON: &str = "SMART from here comes with SMART";
 
 pub const RECENT_SEARCHES: &str = "RECENT SEARCHES";
 pub const CLEAR: &str = "Clear";
@@ -344,7 +375,7 @@ pub const SET_SOUND_SUB: &str = "Equalizer, output level and transitions";
 pub const SET_LIBRARY_SUB: &str = "Folders, refresh and hidden tracks";
 pub const SET_SMART: &str = "SMART engine";
 pub const SET_SMART_SUB: &str = "Library analysis";
-pub const SET_SMART_BODY: &str = "SMART and the Map are not in the desktop app yet. The analysis they use runs now: each track is listened to once, on this computer.";
+pub const SET_SMART_BODY: &str = "SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.";
 pub const ANALYSIS: &str = "Library analysis";
 pub const ANALYSIS_NO_MODELS: &str = "This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.";
 pub const ANALYSIS_WAITING_LIBRARY: &str = "Starts when the library has been read";

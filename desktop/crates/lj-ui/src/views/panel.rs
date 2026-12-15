@@ -131,10 +131,19 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
             n: i,
             song,
             title: t.title.clone().unwrap_or_default(),
-            artist: t
-                .artist
-                .clone()
-                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+            artist: {
+                let artist = t
+                    .artist
+                    .clone()
+                    .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+                // A track SMART did not choose but that keeps the music going is said so, on
+                // the artist line (the phone gives it a third line; rows here are one height).
+                if app.ps.smart_continuations.contains(&t.id) {
+                    format!("{artist} \u{b7} {}", s::QUEUE_CONTINUATION)
+                } else {
+                    artist
+                }
+            },
             album: None,
             duration_ms: t.duration_ms.unwrap_or(0),
             album_w: None,

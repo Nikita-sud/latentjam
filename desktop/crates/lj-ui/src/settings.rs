@@ -47,6 +47,14 @@ pub struct Settings {
     /// A playlist page's order: "custom", "recent", "title", "artist", "album", "duration", "plays".
     pub playlist_sort: String,
     pub playlist_desc: bool,
+    /// The phone's "Use SMART" (`smartEnabled`): off, there is no SMART mode.
+    pub smart_enabled: bool,
+    /// Tracks SMART keeps queued ahead (10, 20 or 40; the phone's `smartQueueLength`).
+    pub smart_queue_length: i32,
+    /// "Artist variety", 0..=4 (the phone's `artistVariety`).
+    pub artist_variety: i32,
+    /// "Learn from my habits" (the phone's `learnFromHabits`).
+    pub learn_from_habits: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +76,10 @@ impl Default for Settings {
             album_folders: Vec::new(),
             playlist_sort: "custom".to_string(),
             playlist_desc: false,
+            smart_enabled: true,
+            smart_queue_length: lj_player::smart::DEFAULT_SMART_LOOKAHEAD,
+            artist_variety: 2,
+            learn_from_habits: true,
         }
     }
 }

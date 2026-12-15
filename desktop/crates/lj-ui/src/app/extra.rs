@@ -78,6 +78,15 @@ pub struct Info {
     pub loading: bool,
 }
 
+/// How a folder's tracks start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderPlay {
+    Play,
+    Shuffle,
+    /// SMART mode, then the tracks from the first (the phone's `onStartSmart`).
+    Smart,
+}
+
 pub enum Dialog {
     /// New playlist (with these songs) or Rename (that playlist).
     Name {
@@ -105,6 +114,8 @@ pub enum Dialog {
     ClearHistory,
     /// The tracks the analysis could not analyse.
     AnalysisFailures,
+    /// "How SMART works".
+    HowSmart,
 }
 
 impl Dialog {
@@ -156,9 +167,9 @@ pub enum X {
     PlDrag(PlDrag),
     PlaysReady(Arc<Plays>),
     FolderView(bool),
-    /// Play (or shuffle, `true`) everything in the open folder and below it: worked out on the
+    /// Play, shuffle or SMART everything in the open folder and below it: worked out on the
     /// click, not with every frame of the page.
-    PlayFolder(bool),
+    PlayFolder(FolderPlay),
     SortFolders(FolderSort),
     MarkAlbum(String, bool),
     Period(Period),
@@ -205,6 +216,25 @@ pub enum X {
     AnalysisFailures,
     /// Settings, at the analysis.
     OpenAnalysis,
+    /// "Don't recommend this track" / "Recommend this track again".
+    ExcludeTrack(usize),
+    /// "Don't recommend this artist" / "Recommend this artist again", for this credit.
+    ExcludeArtist(String),
+    /// Settings' exclusions list: let this track (by id) back in.
+    IncludeTrackId(String),
+    /// Settings' exclusions list: let this artist back in.
+    IncludeArtist(String),
+    ClearExclusions,
+    /// "How SMART works".
+    HowSmart,
+    /// "Use SMART".
+    SmartEnabled(bool),
+    /// "Learn from my habits".
+    LearnHabits(bool),
+    /// An "Artist variety" chip: shown at once, passed on once it settles.
+    ArtistVariety(i32),
+    /// The variety chosen at this count has stayed for the phone's 400 ms.
+    VarietySettled(u64),
 }
 
 pub struct State {
@@ -215,6 +245,9 @@ pub struct State {
     pub autos: Vec<AutoPlaylist>,
     pub dialog: Option<Dialog>,
     pub snack: Option<Snack>,
+    /// An "Artist variety" chosen but not settled yet (shown at once).
+    pub variety: Option<i32>,
+    variety_id: u64,
     next: u64,
     pub stats: Option<Result<Arc<StatsData>, String>>,
     pub period: Period,
@@ -251,6 +284,8 @@ impl State {
             autos: Vec::new(),
             dialog: None,
             snack: None,
+            variety: None,
+            variety_id: 0,
             next: 1,
             stats: None,
             period: Period::Month,
@@ -497,6 +532,16 @@ impl App {
             self.deps.analysis.set_library(
                 self.x.scanned.clone(),
                 self.x.stores.hidden_set.iter().cloned(),
+                complete,
+            );
+        }
+        // SMART reads the same list (shared, not copied) as soon as there is one: before the
+        // first scan of this session it is the one remembered from the last.
+        if !self.x.scanned.is_empty() || self.x.scanned_once {
+            let complete = self.x.scanned_once && self.library.folders().iter().all(|f| f.is_dir());
+            self.deps.smart.set_library(
+                self.x.scanned.clone(),
+                self.x.stores.hidden_set.iter().cloned().collect(),
                 complete,
             );
         }
@@ -778,8 +823,13 @@ impl App {
                 let mut v = self.play_shuffle_all(songs);
                 v.truncate(2);
                 v.push(
-                    MenuItem::new(s::SMART_FROM_HERE_SOON, crate::ui::icons::Icon::Mark, None)
-                        .into(),
+                    MenuItem::new(
+                        s::SMART_FROM_HERE,
+                        crate::ui::icons::Icon::Mark,
+                        self.smart_available()
+                            .then_some(Act::X(X::PlayFolder(FolderPlay::Smart))),
+                    )
+                    .into(),
                 );
                 v.push(Entry::Divider);
                 v.push(
@@ -1180,16 +1230,16 @@ impl App {
                 }
                 Task::none()
             }
-            X::PlayFolder(shuffle) => {
+            X::PlayFolder(how) => {
                 let Some(node) = self.x.folder.clone() else {
                     return Task::none();
                 };
                 let (_, dir) = self.folder_sort();
                 let songs: Arc<[usize]> = self.lib.indices(&node.all_tracks(dir)).into();
-                Task::done(Message::Act(if shuffle {
-                    Act::Shuffle(songs)
-                } else {
-                    Act::Play(songs, 0)
+                Task::done(Message::Act(match how {
+                    FolderPlay::Shuffle => Act::Shuffle(songs),
+                    FolderPlay::Play => Act::Play(songs, 0),
+                    FolderPlay::Smart => Act::SmartFrom(songs, 0),
                 }))
             }
             X::FolderView(list) => {
@@ -1641,6 +1691,79 @@ impl App {
                     self.x.snack = None;
                 }
                 Task::none()
+            }
+            X::ExcludeTrack(song) => {
+                let Some(id) = self.lib.core.get(song).map(|t| t.id.0.to_string()) else {
+                    return Task::none();
+                };
+                match self.x.stores.toggle_track_exclusion(&[id]) {
+                    Ok(true) => self.snack(s::TRACK_EXCLUDED.to_string(), None),
+                    Ok(false) => self.snack(s::TRACK_INCLUDED.to_string(), None),
+                    Err(e) => {
+                        eprintln!("[ui] SMART exclusions not saved: {e}");
+                        self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                    }
+                }
+            }
+            X::ExcludeArtist(credit) => match self.x.stores.toggle_artist_exclusion(&credit) {
+                Ok(true) => self.snack(s::ARTIST_EXCLUDED.to_string(), None),
+                Ok(false) => self.snack(s::ARTIST_INCLUDED.to_string(), None),
+                Err(e) => {
+                    eprintln!("[ui] SMART exclusions not saved: {e}");
+                    self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                }
+            },
+            X::IncludeTrackId(id) => self.include(Some(&id), None),
+            X::IncludeArtist(name) => self.include(None, Some(&name)),
+            X::ClearExclusions => match self.x.stores.clear_exclusions() {
+                Ok(()) => Task::none(),
+                Err(e) => {
+                    eprintln!("[ui] SMART exclusions not cleared: {e}");
+                    self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                }
+            },
+            X::HowSmart => {
+                self.x.dialog = Some(Dialog::HowSmart);
+                Task::none()
+            }
+            X::SmartEnabled(on) => {
+                self.settings.smart_enabled = on;
+                self.settings.save(&self.deps.dirs.data);
+                Task::none()
+            }
+            X::LearnHabits(on) => {
+                self.settings.learn_from_habits = on;
+                self.settings.save(&self.deps.dirs.data);
+                Task::none()
+            }
+            X::ArtistVariety(level) => {
+                self.x.variety = Some(level.clamp(0, 4));
+                let id = self.x.id();
+                self.x.variety_id = id;
+                blocking(
+                    move || std::thread::sleep(std::time::Duration::from_millis(400)),
+                    move |_| xm(X::VarietySettled(id)),
+                )
+            }
+            X::VarietySettled(id) => {
+                if self.x.variety_id == id {
+                    if let Some(level) = self.x.variety.take() {
+                        self.settings.artist_variety = level;
+                        self.settings.save(&self.deps.dirs.data);
+                    }
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// Lets one excluded track or artist back in, from Settings' list.
+    fn include(&mut self, track: Option<&str>, artist: Option<&str>) -> Task<Message> {
+        match self.x.stores.include(track, artist) {
+            Ok(()) => Task::none(),
+            Err(e) => {
+                eprintln!("[ui] SMART exclusions not saved: {e}");
+                self.snack(s::EXCLUSION_FAILED.to_string(), None)
             }
         }
     }

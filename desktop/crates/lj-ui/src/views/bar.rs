@@ -97,6 +97,23 @@ pub fn play_button<'a>(app: &'a App, side: f32, ink: Ink) -> El<'a> {
     )
 }
 
+/// What the mode button says of SMART besides the mode: that it is choosing, why it cannot be
+/// chosen, or how much of the library it knows yet.
+fn smart_note(app: &App) -> Option<String> {
+    let analysis = &app.x.analysis;
+    if app.ps.shuffle_mode == lj_player::ShuffleMode::Smart && app.ps.smart_planning {
+        Some(s::MODE_SMART_PLANNING.to_string())
+    } else if !app.settings.smart_enabled {
+        Some(s::MODE_SMART_OFF.to_string())
+    } else if matches!(analysis.state, lj_app_analysis::State::NoModels) {
+        Some(s::MODE_SMART_NO_MODELS.to_string())
+    } else if analysis.total > 0 && analysis.done < analysis.total {
+        Some(s::mode_smart_learning(analysis.done, analysis.total))
+    } else {
+        None
+    }
+}
+
 /// Repeat, previous, play, next, mode.
 pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
     let p = app.look.p;
@@ -106,16 +123,20 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
         RepeatMode::All => (Icon::Repeat, s::REPEAT_ALL, true),
         RepeatMode::One => (Icon::RepeatOne, s::REPEAT_ONE, true),
     };
-    let shuffle = app.ps.shuffle_mode != lj_player::ShuffleMode::Off && live;
-    let mode_words = format!(
-        "{} {}",
-        s::mode_tooltip(if shuffle {
-            s::MODE_SHUFFLE
-        } else {
-            s::MODE_IN_ORDER
-        }),
-        s::MODE_SMART_LATER
-    );
+    let (mode_icon, mode_name, mode_ink) = match app.ps.shuffle_mode {
+        _ if !live => (Icon::Straight, s::MODE_IN_ORDER, ink.dim),
+        lj_player::ShuffleMode::Off => (Icon::Straight, s::MODE_IN_ORDER, ink.dim),
+        lj_player::ShuffleMode::On => (Icon::Shuffle, s::MODE_SHUFFLE, ink.on),
+        // Planning is shown still (dimmed), not animated: no frames while SMART thinks.
+        lj_player::ShuffleMode::Smart if app.ps.smart_planning => {
+            (Icon::Mark, s::MODE_SMART, ink.dim)
+        }
+        lj_player::ShuffleMode::Smart => (Icon::Mark, s::MODE_SMART, ink.on),
+    };
+    let mode_words = match smart_note(app) {
+        Some(note) => format!("{}\n{note}", s::mode_tooltip(mode_name)),
+        None => s::mode_tooltip(mode_name),
+    };
     let big = play > 50.0;
     let (skip, skip_icon) = if big { (48.0, 32.0) } else { (40.0, 28.0) };
     let (small, small_icon) = if big { (44.0, 24.0) } else { (36.0, 20.0) };
@@ -155,21 +176,21 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
             s::NEXT,
             p
         ),
-        icon_button(
-            if shuffle {
-                Icon::Shuffle
-            } else {
-                Icon::Straight
-            },
-            small,
-            small_icon,
-            if shuffle { ink.on } else { ink.dim },
-            None,
-            true,
-            off(Message::CycleMode),
-            &mode_words,
-            p
-        ),
+        anchor(
+            icon_button(
+                mode_icon,
+                small,
+                small_icon,
+                mode_ink,
+                None,
+                true,
+                off(Message::CycleMode),
+                &mode_words,
+                p
+            ),
+            |r| Message::Menu(MenuKind::Mode, r),
+        )
+        .on_right_click(),
     ]
     .spacing(gap)
     .align_y(Alignment::Center)

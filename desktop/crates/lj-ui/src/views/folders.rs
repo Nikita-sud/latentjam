@@ -10,7 +10,7 @@ use iced::{Alignment, Length, Padding};
 use super::pages::{hero_buttons, hero_buttons_with, list_body, main_area, sort_pill, Head};
 use super::rows::{item, song_row, virtual_list};
 use super::El;
-use crate::app::extra::X;
+use crate::app::extra::{FolderPlay, X};
 use crate::app::{App, Message, Page, TILE_COVER};
 use crate::strings as s;
 use crate::theme::styles;
@@ -253,8 +253,9 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             node.is_some_and(|n| n.track_count > 0).then(|| {
                 hero_buttons_with(
                     app,
-                    Message::X(X::PlayFolder(true)),
-                    Message::X(X::PlayFolder(false)),
+                    Message::X(X::PlayFolder(FolderPlay::Shuffle)),
+                    Message::X(X::PlayFolder(FolderPlay::Play)),
+                    Message::X(X::PlayFolder(FolderPlay::Smart)),
                 )
             })
         } else {

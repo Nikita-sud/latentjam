@@ -253,7 +253,16 @@ fn a_new_artist_variety_or_marked_playlist_replans_the_smart_rows_ahead() {
         n
     };
     service.set_settings(SmartSettings {
-        artist_variety: 2,
+        artist_variety: 3,
+        ..SmartSettings::default()
+    });
+    assert_eq!(
+        replans(&rx),
+        0,
+        "the window's first settings replan nothing"
+    );
+    service.set_settings(SmartSettings {
+        artist_variety: 3,
         ..SmartSettings::default()
     });
     assert_eq!(replans(&rx), 0, "the same level changes nothing");

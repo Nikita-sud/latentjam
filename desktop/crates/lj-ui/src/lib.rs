@@ -32,6 +32,8 @@ pub struct Deps {
     pub player: Arc<Player>,
     /// The library analysis (its process starts after the first scan).
     pub analysis: Arc<lj_app_analysis::Analysis>,
+    /// SMART: the engine answering the player's top-ups.
+    pub smart: Arc<lj_smart_service::SmartService>,
 }
 
 /// Roboto 3.015 (variable: weights 100–900, widths 75–100), Open Font License 1.1.
