@@ -8,6 +8,7 @@
 //! bottom edge. Releasing drops the row there; Esc, or letting go beside the list, puts it back.
 
 use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay;
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::{Clipboard, Renderer as _, Shell};
@@ -451,6 +452,29 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Reorder<'_
                 });
             }
         }
+    }
+
+    /// The rows' own overlays (their tooltips); none while a row is lifted.
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        if !matches!(tree.state.downcast_ref::<State>().drag, Drag::Idle) {
+            return None;
+        }
+        // The rows come first in the tree and the layout; the ghost, last, is left out.
+        overlay::from_children(
+            &mut self.rows,
+            tree,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

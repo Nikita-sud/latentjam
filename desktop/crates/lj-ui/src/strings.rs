@@ -98,9 +98,17 @@ pub const TRACK_INCLUDED: &str = "Track restored to SMART recommendations";
 pub const ARTIST_INCLUDED: &str = "Artist restored to SMART recommendations";
 pub const EXCLUSION_FAILED: &str = "Could not update SMART recommendations. Try again.";
 
-/// While the analysis is not done: SMART plans with what it has.
-pub fn mode_smart_learning(done: usize, total: usize) -> String {
-    format!("{done} of {total} tracks analysed; until all are, SMART also picks by their tags")
+/// While the analysis is not done: SMART plans with what it has. Below `required` analysed
+/// tracks every queue is planned from tags (the engine's corpus gate); above, from the analysed
+/// tracks, and from tags when the starting track is not analysed yet.
+pub fn mode_smart_learning(done: usize, total: usize, required: usize) -> String {
+    if done < required {
+        format!("{done} of {total} tracks analysed; SMART picks by tags until {required} are")
+    } else {
+        format!(
+            "{done} of {total} tracks analysed; SMART picks among them, and by tags from a track not analysed yet"
+        )
+    }
 }
 pub const TIME_TOGGLE: &str = "Show length or time left";
 
