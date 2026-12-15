@@ -1,0 +1,924 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The Map page drawn offscreen: every state the page can be in, the map wide and narrow, light
+//! and dark, a lens, the region list, a hovered track, a zoomed view, a small library and a large
+//! one; and what a frame of it costs on each renderer.
+//!
+//! The window is the real one over a player that plays into nothing (no sound device is opened)
+//! and an empty data folder; the map is a synthetic library unless the SMART stand folder is
+//! there, whose eclectic library is then laid out as the map service lays a library out (the
+//! layout is kept beside the pictures, so it is computed once). The tests check what the page
+//! offers and that a still map does no work; with `LATENTJAM_MAP_SHOTS=<folder>` they also
+//! write each picture there as a PNG, and measure frames.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::renderer::{Headless, Style};
+use iced::advanced::widget::Tree;
+use iced::{mouse, Color, Pixels, Point, Rectangle, Size};
+use lj_core::{AppDirs, Track, TrackId};
+use lj_history::files::FileHistoryStore;
+use lj_history::types::{ListenEvent, TrackId as HistoryId};
+use lj_player::{Player, PlayerConfig, PlayerCore};
+use lj_smart::cluster::{LibraryWorld, LibraryWorldNameSource};
+use lj_smart::TrackDescriptor;
+use lj_smart_service::map::{MapLayout, MapPhase, MapSnapshot};
+
+use crate::app::library::Lib;
+use crate::app::map::lens::MapLens;
+use crate::app::map::raster;
+use crate::app::map::view::Viewport;
+use crate::app::map::{mp, Mp};
+use crate::app::{App, Message, Page};
+use crate::settings::ThemePref;
+use crate::ui::menu::Entry;
+use crate::Deps;
+
+const ENV: &str = "LATENTJAM_MAP_SHOTS";
+
+fn out_dir() -> Option<PathBuf> {
+    std::env::var_os(ENV).map(PathBuf::from)
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lj-map-shots-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).expect("data folder");
+    std::fs::create_dir_all(dir.join("cache")).expect("cache folder");
+    dir
+}
+
+/// The program's parts as `main` joins them, over a silent output and no analysis models.
+fn deps(root: &Path) -> Deps {
+    let dirs = AppDirs {
+        data: root.join("data"),
+        cache: root.join("cache"),
+    };
+    let mut core = PlayerCore::new(
+        PlayerConfig {
+            data_dir: Some(dirs.data.clone()),
+            ..PlayerConfig::default()
+        },
+        Arc::new(lj_audio::AppDecoders),
+        Box::new(lj_audio::NullOutput::new(None)),
+    );
+    let smart = Arc::new(lj_smart_service::SmartService::start(
+        lj_smart_service::ServiceConfig::new(dirs.data.clone()),
+    ));
+    core.set_smart_planner(smart.planner());
+    let player = Arc::new(Player::start(core));
+    smart.connect(player.sender());
+    let mut config = lj_app_analysis::Config::for_app(dirs.data.clone());
+    config.models_dir = Some(root.join("models"));
+    let analysis = Arc::new(lj_app_analysis::Analysis::start(config));
+    Deps {
+        dirs,
+        tag_reader: Arc::new(lj_audio::OwnTagReader),
+        player,
+        analysis,
+        smart,
+    }
+}
+
+// ----- the libraries -----
+
+/// A library laid out: its tracks, the layout's points, the regions.
+#[derive(Clone)]
+struct Stand {
+    tracks: Vec<TrackDescriptor>,
+    ids: Vec<String>,
+    xy: Vec<[f32; 2]>,
+    worlds: Vec<LibraryWorld>,
+}
+
+/// xorshift64*: deterministic, no crate.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn unit(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn gauss(&mut self) -> f32 {
+        let u = self.unit().max(1e-7);
+        let v = self.unit();
+        (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
+    }
+}
+
+const GENRES: [&str; 14] = [
+    "Ambient",
+    "Indie Rock",
+    "Jazz",
+    "Techno",
+    "Hip Hop",
+    "Folk",
+    "Classical",
+    "Synth-pop",
+    "Metal",
+    "Soul",
+    "Reggae",
+    "Lo-fi",
+    "House",
+    "Blues",
+];
+
+const ARTISTS: [&str; 9] = [
+    "Ada Lumen",
+    "The Quiet Hours",
+    "Mirelle",
+    "North Atlas",
+    "Paper Kites Ensemble",
+    "Vey",
+    "Halcyon Drift",
+    "Oro & the Tides",
+    "Kestrel",
+];
+
+/// `n` tracks in clusters of different spread and weight, a few left outside every region.
+fn synthetic(n: usize, regions: usize, seed: u64) -> Stand {
+    let mut rng = Rng(seed);
+    let k = regions.min(GENRES.len());
+    let centres: Vec<(f32, f32, f32)> = (0..k)
+        .map(|_| {
+            (
+                0.08 + rng.unit() * 0.84,
+                0.08 + rng.unit() * 0.84,
+                0.025 + rng.unit() * 0.06,
+            )
+        })
+        .collect();
+    let weights: Vec<f32> = (0..k).map(|_| 0.3 + rng.unit()).collect();
+    let total: f32 = weights.iter().sum();
+    let mut tracks = Vec::with_capacity(n);
+    let mut xy = Vec::with_capacity(n);
+    let mut members: Vec<Vec<TrackDescriptor>> = vec![Vec::new(); k];
+    for i in 0..n {
+        let mut pick = rng.unit() * total;
+        let mut c = 0;
+        while c + 1 < k && pick > weights[c] {
+            pick -= weights[c];
+            c += 1;
+        }
+        let (cx, cy, spread) = centres[c];
+        let x = (cx + rng.gauss() * spread).clamp(0.0, 1.0);
+        let y = (cy + rng.gauss() * spread).clamp(0.0, 1.0);
+        let t = TrackDescriptor {
+            title: Some(format!("{} study no. {}", GENRES[c], i + 1)),
+            artist: Some(ARTISTS[(i * 7 + c) % ARTISTS.len()].to_string()),
+            album: Some(format!("{} sessions", GENRES[c])),
+            genre: Some(GENRES[c].to_string()),
+            duration_ms: Some(150_000 + (i as i64 % 90) * 2_000),
+            ..TrackDescriptor::new(format!("s{i:05}"))
+        };
+        // One in twenty-five is left to no region (the phone's unclaimed dots).
+        if rng.unit() > 0.04 {
+            members[c].push(t.clone());
+        }
+        xy.push([x, y]);
+        tracks.push(t);
+    }
+    let worlds = members
+        .into_iter()
+        .enumerate()
+        .filter(|(_, m)| !m.is_empty())
+        .map(|(c, m)| LibraryWorld::new(GENRES[c], m).with_source(LibraryWorldNameSource::Genre))
+        .collect();
+    Stand {
+        ids: tracks.iter().map(|t| t.id.clone()).collect(),
+        tracks,
+        xy,
+        worlds,
+    }
+}
+
+/// The stand's eclectic library (3,030 tracks), laid out and grouped as the map service does;
+/// `None` without the stand folder. The layout is kept in `cache` once computed.
+fn eclectic(cache: Option<&Path>) -> Option<Stand> {
+    use lj_analysis::index::VectorTable;
+    use lj_analysis::store::{FileStore, IndexStore};
+    use lj_map::kt::layout_progress::Control;
+    use lj_map::kt::library_layout;
+    use lj_map::kt::library_vector_fusion as fusion;
+    use lj_smart::cluster::library_worlds;
+    use lj_smart::golden::inputs::read_all;
+    use lj_smart::golden::Golden;
+
+    let golden = Golden::locate()?;
+    let lib = "L08_eclectic";
+    let tracks: Vec<TrackDescriptor> =
+        read_all(&golden, &format!("inputs/{lib}/library.jsonl")).ok()?;
+    let dir = golden.root().join("inputs").join(lib);
+    let load = |file: &str, version: &str, dim: usize, half: bool| {
+        let mut store = FileStore::new(&dir, file, false);
+        let rows = store.load_snapshot(version).ok()??.rows;
+        let mut t = VectorTable::new(dim, half);
+        for r in &rows {
+            let _ = t.upsert(&r.id, &r.vector);
+        }
+        Some(
+            t.entries()
+                .map(|(id, v)| (id.to_string(), v))
+                .collect::<HashMap<String, Vec<f32>>>(),
+        )
+    };
+    let audio = load(
+        "audio_index.ljix",
+        "mnv4-960-clean-a0-fma-v1-p50q4aq",
+        lj_smart::snapshot::AUDIO_DIM,
+        true,
+    )?;
+    let text = load(
+        "text_index.ljix",
+        "student-s256x3m-emb4-int8-trusted-v1",
+        lj_smart::snapshot::TEXT_DIM,
+        false,
+    )?;
+    let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+    let space = || {
+        fusion::build(
+            &ids,
+            &audio,
+            Some(&text),
+            lj_smart::snapshot::AUDIO_DIM,
+            lj_smart::snapshot::TEXT_DIM,
+        )
+    };
+    let worlds =
+        library_worlds::discover(&tracks, &mut space()?, &HashMap::new(), &|| true, i64::MAX)
+            .ok()?;
+    let kept = cache.map(|c| c.join("L08_eclectic.layout.tsv"));
+    let read_kept = kept.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+    let points: Vec<(String, [f32; 2])> = match read_kept {
+        Some(text) => text
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let id = f.next()?.to_string();
+                let x = f.next()?.parse().ok()?;
+                let y = f.next()?.parse().ok()?;
+                Some((id, [x, y]))
+            })
+            .collect(),
+        None => {
+            let t = Instant::now();
+            let mut active = || true;
+            let mut progress = |_| {};
+            let mut control = Control::new(&mut active, &mut progress);
+            let laid = library_layout::compute_space(
+                &mut space()?,
+                &HashMap::new(),
+                &mut control,
+                i64::MAX,
+            )
+            .ok()?;
+            eprintln!(
+                "[map shots] {lib}: {} points laid out in {:.1} s",
+                laid.len(),
+                t.elapsed().as_secs_f32()
+            );
+            let points: Vec<(String, [f32; 2])> =
+                laid.into_iter().map(|p| (p.track_id, [p.x, p.y])).collect();
+            if let Some(p) = &kept {
+                let text: String = points
+                    .iter()
+                    .map(|(id, [x, y])| format!("{id}\t{x}\t{y}\n"))
+                    .collect();
+                let _ = std::fs::create_dir_all(p.parent()?);
+                let _ = std::fs::write(p, text);
+            }
+            points
+        }
+    };
+    Some(Stand {
+        ids: points.iter().map(|(id, _)| id.clone()).collect(),
+        xy: points.iter().map(|(_, p)| *p).collect(),
+        tracks,
+        worlds,
+    })
+}
+
+/// `copies` of a library side by side (a 4-wide grid), each its own tracks and regions.
+fn tiled(s: &Stand, copies: usize) -> Stand {
+    let cols = copies.min(4);
+    let mut out = Stand {
+        tracks: Vec::new(),
+        ids: Vec::new(),
+        xy: Vec::new(),
+        worlds: Vec::new(),
+    };
+    let rename = |t: &TrackDescriptor, k: usize| TrackDescriptor {
+        id: format!("{}#{k}", t.id),
+        ..t.clone()
+    };
+    for k in 0..copies {
+        let (c, r) = ((k % cols) as f32, (k / cols) as f32);
+        out.tracks.extend(s.tracks.iter().map(|t| rename(t, k)));
+        out.ids.extend(s.ids.iter().map(|id| format!("{id}#{k}")));
+        out.xy.extend(
+            s.xy.iter()
+                .map(|[x, y]| [c + 0.06 + x * 0.88, r + 0.06 + y * 0.88]),
+        );
+        out.worlds.extend(s.worlds.iter().map(|w| LibraryWorld {
+            tracks: w.tracks.iter().map(|t| rename(t, k)).collect(),
+            ..w.clone()
+        }));
+    }
+    out
+}
+
+fn core_tracks(s: &Stand) -> Vec<Track> {
+    s.tracks
+        .iter()
+        .map(|t| Track {
+            id: TrackId(t.id.clone()),
+            path: PathBuf::from(format!("/music/{}.flac", t.id.replace('#', "-"))),
+            title: t.title.clone().unwrap_or_else(|| t.id.clone()),
+            artists: t.artist.iter().cloned().collect(),
+            album: t.album.clone(),
+            album_artist: None,
+            track_number: None,
+            disc_number: None,
+            year: t.year,
+            genre: t.genre.clone(),
+            duration_ms: t.duration_ms.unwrap_or(180_000).max(0) as u64,
+            file_size: 1,
+            mtime_ms: 0,
+        })
+        .collect()
+}
+
+/// Listening for the lenses: about a third of the library played, some much, some skipped.
+fn listen(root: &Path, s: &Stand) {
+    let mut rng = Rng(0xA5A5_1234);
+    let mut events = Vec::new();
+    let mut at = 1_790_000_000_000i64;
+    for id in &s.ids {
+        if rng.unit() > 0.35 {
+            continue;
+        }
+        let plays = 1 + (rng.unit().powi(3) * 30.0) as usize;
+        let skippy = rng.unit() < 0.2;
+        for _ in 0..plays {
+            at += 200_000;
+            let skipped = skippy && rng.unit() < 0.8;
+            let played = if skipped { 12_000 } else { 175_000 };
+            events.push(ListenEvent {
+                track_id: HistoryId::new(id),
+                started_at_ms: at,
+                played_ms: played,
+                track_duration_ms: Some(180_000),
+                completed: !skipped,
+                skipped,
+                shuffle_mode: None,
+                listened_ms: Some(played),
+                origin: None,
+            });
+        }
+    }
+    lj_history::ListeningHistory::new(FileHistoryStore::in_directory(&root.join("data")))
+        .replace(events)
+        .expect("history written");
+}
+
+// ----- the window -----
+
+fn app(root: &Path, dark: bool, width: f32, height: f32, s: &Stand) -> App {
+    let (mut app, _) = App::boot(deps(root));
+    let lib = Lib::build(Arc::from(core_tracks(s)));
+    let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
+    let _ = app.update(Message::SetTheme(if dark {
+        ThemePref::Dark
+    } else {
+        ThemePref::Light
+    }));
+    app.size = Size::new(width, height);
+    app.x.analysis.state = lj_app_analysis::State::Running;
+    app.x.analysis.done = s.ids.len();
+    app.x.analysis.total = s.ids.len();
+    let _ = app.update(Message::Go(Page::Map));
+    app
+}
+
+fn snapshot(s: &Stand, phase: MapPhase) -> Arc<MapSnapshot> {
+    let worlds: Arc<[LibraryWorld]> = Arc::from(s.worlds.clone());
+    Arc::new(MapSnapshot {
+        revision: 1,
+        phase,
+        layout: Some(Arc::new(MapLayout {
+            ids: s.ids.iter().cloned().collect(),
+            xy: s.xy.iter().copied().collect(),
+            source: lj_map::kt::library_vector_fusion::LibraryVectorSource::AudioAndMetadata,
+        })),
+        worlds: worlds.clone(),
+        worlds_library: 1,
+        worlds_revision: 1,
+        map_regions: worlds,
+        progress: None,
+    })
+}
+
+/// The window with the map of `s` shown.
+fn ready(root: &Path, dark: bool, width: f32, height: f32, s: &Stand) -> App {
+    let mut a = app(root, dark, width, height, s);
+    let _ = a.update(mp(Mp::Snapshot(snapshot(
+        s,
+        MapPhase::Ready { rebuilding: false },
+    ))));
+    a.map_build_now();
+    a
+}
+
+fn renderer(backend: &str) -> Option<iced::Renderer> {
+    iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("font system")
+        .load_font(std::borrow::Cow::Borrowed(crate::ROBOTO));
+    iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::theme::REGULAR,
+        Pixels(14.0),
+        Some(backend),
+    ))
+}
+
+/// Lays the window out and passes it one event, so the canvas tells the page its size; the
+/// messages are handled; twice, as a window does over its first frames.
+fn settle(r: &mut iced::Renderer, app: &mut App) {
+    use iced::advanced::{clipboard, Shell};
+    for _ in 0..2 {
+        let window = app.size;
+        let viewport = Rectangle::with_size(window);
+        let mut messages = Vec::new();
+        {
+            let mut root = app.view();
+            let mut tree = Tree::new(&root);
+            let node = root
+                .as_widget_mut()
+                .layout(&mut tree, r, &Limits::new(Size::ZERO, window));
+            let mut shell = Shell::new(&mut messages);
+            root.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(iced::window::Event::RedrawRequested(Instant::now())),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                r,
+                &mut clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+        }
+        for m in messages {
+            let _ = app.update(m);
+        }
+    }
+}
+
+/// One frame: view, layout, draw, the pixels; written to `<LATENTJAM_MAP_SHOTS>/<name>.png`
+/// when a name is given and the folder is set.
+fn frame(r: &mut iced::Renderer, app: &App, name: Option<&str>) -> Vec<u8> {
+    let window = app.size;
+    let viewport = Rectangle::with_size(window);
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, window));
+    iced::advanced::Renderer::reset(r, viewport);
+    let style = Style {
+        text_color: Color::WHITE,
+    };
+    root.as_widget().draw(
+        &tree,
+        r,
+        &iced::Theme::Dark,
+        &style,
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &viewport,
+    );
+    let physical = Size::new(window.width as u32, window.height as u32);
+    let rgba = r.screenshot(physical, 1.0, Color::BLACK);
+    if let (Some(dir), Some(name)) = (out_dir(), name) {
+        std::fs::create_dir_all(&dir).expect("pictures folder");
+        image::RgbaImage::from_raw(physical.width, physical.height, rgba.clone())
+            .expect("a whole picture")
+            .save(dir.join(format!("{name}.png")))
+            .expect("picture written");
+    }
+    rgba
+}
+
+fn shot(r: &mut iced::Renderer, app: &mut App, name: &str) {
+    settle(r, app);
+    let _ = frame(r, app, Some(name));
+}
+
+fn menu_labels(app: &App) -> Vec<String> {
+    app.menu
+        .as_ref()
+        .map(|m| {
+            m.entries
+                .iter()
+                .filter_map(|e| match e {
+                    Entry::Item(i) => Some(i.label.clone()),
+                    Entry::Divider => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The dot nearest the middle of the canvas.
+fn middle_dot(app: &App) -> u32 {
+    let m = app.map.model.as_ref().expect("a page");
+    let plot = app.map.plot().expect("a canvas");
+    let (cx, cy) = plot.to_map(app.map.view, plot.width / 2.0, plot.height / 2.0);
+    (0..m.dots.len())
+        .filter(|&i| m.dots[i].song().is_some())
+        .min_by(|&a, &b| {
+            let d = |i: usize| (m.dots[i].x - cx).powi(2) + (m.dots[i].y - cy).powi(2);
+            d(a).total_cmp(&d(b))
+        })
+        .expect("a dot") as u32
+}
+
+// ----- the tests -----
+
+#[test]
+fn the_map_page_shows_every_state_and_its_map() {
+    let root = scratch("states");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let small = synthetic(1_200, 12, 7);
+    let stand = match out_dir() {
+        Some(dir) => eclectic(Some(&dir)).unwrap_or_else(|| synthetic(3_030, 14, 11)),
+        None => small.clone(),
+    };
+    listen(&root, &stand);
+
+    // The states before a map, wide and dark.
+    let states: [(&str, MapPhase); 8] = [
+        ("state-no-library", MapPhase::NoLibrary),
+        (
+            "state-indexing",
+            MapPhase::Indexing {
+                analysed: 812,
+                total: 1_200,
+                running: true,
+            },
+        ),
+        (
+            "computing",
+            MapPhase::Building {
+                fraction: 0.42,
+                since_ms: 0,
+            },
+        ),
+        ("state-too-large", MapPhase::TooLarge { tracks: 12_480 }),
+        ("state-memory-limited", MapPhase::MemoryLimited),
+        (
+            "state-unavailable",
+            MapPhase::Unavailable {
+                reason: "test".to_string(),
+            },
+        ),
+        ("state-smart-off", MapPhase::SmartOff),
+        (
+            "state-ready-not-built",
+            MapPhase::Ready { rebuilding: false },
+        ),
+    ];
+    for (name, phase) in states {
+        let mut a = app(&root, true, 1280.0, 800.0, &stand);
+        if name == "state-indexing" {
+            a.x.analysis.done = 812;
+            a.x.analysis.total = 1_200;
+            a.x.analysis.eta_minutes = Some(14);
+        }
+        let _ = a.update(mp(Mp::Snapshot(Arc::new(MapSnapshot {
+            phase: phase.clone(),
+            ..MapSnapshot::default()
+        }))));
+        if name == "state-smart-off" {
+            a.settings.smart_enabled = false;
+        }
+        assert!(a.map.model.is_none());
+        shot(&mut r, &mut a, name);
+    }
+    // Paused: Continue, in light.
+    let mut a = app(&root, false, 1280.0, 800.0, &stand);
+    a.x.analysis.state = lj_app_analysis::State::Paused;
+    a.x.analysis.done = 400;
+    a.x.analysis.total = 1_200;
+    let _ = a.update(mp(Mp::Snapshot(Arc::new(MapSnapshot {
+        phase: MapPhase::Indexing {
+            analysed: 400,
+            total: 1_200,
+            running: false,
+        },
+        ..MapSnapshot::default()
+    }))));
+    shot(&mut r, &mut a, "state-indexing-paused");
+
+    // The map: wide dark and light, narrow dark.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    assert!(a.map.model.is_some(), "the page is built");
+    shot(&mut r, &mut a, "wide-dark");
+    assert!(a.map.picture.is_some(), "the dots are drawn");
+    let m = a.map.model.clone().unwrap();
+    assert_eq!(m.dots.len(), stand.ids.len());
+    assert!(
+        !a.map.placements().is_empty(),
+        "regions are named on the map"
+    );
+
+    let mut a = ready(&root, false, 1280.0, 800.0, &stand);
+    shot(&mut r, &mut a, "wide-light");
+    let mut a = ready(&root, true, 700.0, 860.0, &stand);
+    shot(&mut r, &mut a, "narrow-dark");
+    let mut a = ready(&root, false, 700.0, 860.0, &stand);
+    shot(&mut r, &mut a, "narrow-light");
+
+    // Updating behind a shown map.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let snap = snapshot(&stand, MapPhase::Ready { rebuilding: true });
+    let _ = a.update(mp(Mp::Snapshot(snap)));
+    shot(&mut r, &mut a, "rebuilding");
+
+    // Lenses.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let lenses = crate::app::map::lens::available_lenses(
+        &a.map.model.as_ref().unwrap().listening,
+        crate::app::map::lens::MIN_EVENTS_FOR_STATS,
+    );
+    assert!(lenses.contains(&MapLens::Plays), "{lenses:?}");
+    for (lens, name) in [
+        (MapLens::Plays, "lens-plays"),
+        (MapLens::NeverPlayed, "lens-never-played"),
+        (MapLens::Skips, "lens-skips"),
+    ] {
+        if lenses.contains(&lens) {
+            let _ = a.update(mp(Mp::Lens(lens)));
+            assert_eq!(a.map.lens(), lens);
+            shot(&mut r, &mut a, name);
+        }
+    }
+
+    // The region list, under its button.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let _ = a.update(mp(Mp::RegionMenu(Rectangle::new(
+        Point::new(1000.0, 260.0),
+        Size::new(200.0, 32.0),
+    ))));
+    let regions = menu_labels(&a);
+    assert_eq!(
+        regions.len(),
+        a.map.model.as_ref().unwrap().listening.regions.len()
+    );
+    shot(&mut r, &mut a, "region-menu");
+
+    // Zoomed in, a track under the pointer.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let plot = a.map.plot().unwrap();
+    let _ = a.update(mp(Mp::Zoom(
+        Point::new(plot.width * 0.45, plot.height * 0.5),
+        3.0,
+    )));
+    let _ = a.update(mp(Mp::Settle));
+    let dot = middle_dot(&a);
+    let _ = a.update(mp(Mp::Hover(Some(dot))));
+    shot(&mut r, &mut a, "zoomed-hover");
+    assert!((a.map.view.zoom - 3.0).abs() < 1e-3);
+
+    // Worlds labelled closer in: the fine labels under the families.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let overview = a.map.placements().len();
+    let _ = a.update(mp(Mp::ZoomBy(2.2)));
+    shot(&mut r, &mut a, "worlds-labelled");
+    assert!(a.map.placements().len() >= overview.min(1));
+
+    // "Show on the Map": the track's region chosen, its dot ringed and in the middle.
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let target = a.map.model.as_ref().unwrap().dots[middle_dot(&a) as usize]
+        .id
+        .clone();
+    let _ = a.update(mp(Mp::Focus(target.clone())));
+    assert_eq!(a.map.focus.as_deref(), Some(&*target));
+    shot(&mut r, &mut a, "show-on-map");
+
+    // A small library: larger dots.
+    let few = synthetic(40, 4, 3);
+    let mut a = ready(&root, true, 1280.0, 800.0, &few);
+    shot(&mut r, &mut a, "too-few");
+
+    // A large one: ten copies of the stand.
+    let big = tiled(&stand, if out_dir().is_some() { 10 } else { 2 });
+    let mut a = ready(&root, true, 1280.0, 800.0, &big);
+    shot(&mut r, &mut a, "30k");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The phone's MapTab actions through the page: a click selects a dot's region, Play region
+/// plays its members in order, Tab walks the regions, a label click selects its region.
+#[test]
+fn clicks_keys_and_buttons_act_on_the_regions() {
+    let root = scratch("actions");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let stand = synthetic(600, 8, 5);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let m = a.map.model.clone().unwrap();
+    let claimed = m
+        .dots
+        .iter()
+        .position(|d| d.claimed() && d.region != a.map.selected())
+        .unwrap();
+    let _ = a.update(mp(Mp::Click(claimed as u32)));
+    assert_eq!(a.map.selected(), m.dots[claimed].region);
+    assert_eq!(a.map.outside_hint, None);
+
+    // An unclaimed dot selects the nearest region and says so.
+    if let Some(loose) = m.dots.iter().position(|d| !d.claimed()) {
+        let _ = a.update(mp(Mp::Click(loose as u32)));
+        assert!(a.map.outside_hint.is_some());
+        assert_eq!(a.map.outside_hint, Some(a.map.selected()));
+    }
+
+    // Tab walks the region list; Shift+Tab back.
+    let choices = a.map.choices();
+    let before = a.map.selected();
+    let _ = a.update(mp(Mp::Key(crate::app::map::Key::Region(false))));
+    let after = a.map.selected();
+    let i = choices.iter().position(|&c| c == before).unwrap();
+    assert_eq!(after, choices[(i + 1) % choices.len()]);
+    let _ = a.update(mp(Mp::Key(crate::app::map::Key::Region(true))));
+    assert_eq!(a.map.selected(), before);
+
+    // Keys zoom and reset.
+    let _ = a.update(mp(Mp::Key(crate::app::map::Key::ZoomIn)));
+    assert!(a.map.view.zoom > 1.0);
+    let _ = a.update(mp(Mp::Key(crate::app::map::Key::Pan(1.0, 0.0))));
+    let _ = a.update(mp(Mp::Key(crate::app::map::Key::Reset)));
+    assert_eq!(a.map.view, Viewport::HOME);
+
+    // A label click selects its region.
+    if let Some(l) = a.map.placements().first().cloned() {
+        let _ = a.update(mp(Mp::Label(l.region)));
+        assert_eq!(a.map.selected(), l.region);
+    }
+
+    // Play region: the region's members, in the world's order.
+    let region = a.map.selected();
+    let _ = a.update(mp(Mp::PlayRegion));
+    assert_eq!(a.playing_from, a.map.model.as_ref().unwrap().name(region));
+
+    // Show the tracks opens the region as a collection.
+    let _ = a.update(mp(Mp::OpenRegion));
+    assert!(matches!(&a.page, Page::Mix(k) if k.starts_with("map:")));
+    assert_eq!(a.page.section(), Some(Page::Map));
+
+    // The track menu of a dot has "SMART from here".
+    let _ = a.update(Message::Go(Page::Map));
+    let _ = a.update(mp(Mp::Context(0, Point::new(300.0, 300.0))));
+    assert!(menu_labels(&a)
+        .iter()
+        .any(|l| l == crate::strings::SMART_FROM_HERE));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A still map does no work: messages that change nothing the page shows build nothing and
+/// draw no picture, and there is nothing in the page that wakes the window by itself.
+#[test]
+fn a_still_map_builds_and_draws_nothing() {
+    let root = scratch("idle");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let stand = synthetic(800, 8, 9);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    let _ = frame(&mut r, &a, None);
+    let before = a.map.counters;
+    assert!(before.pictures_drawn >= 1);
+    let ps = a.ps.clone();
+    for _ in 0..50 {
+        let _ = a.update(Message::Player(Box::new(ps.clone())));
+        let _ = a.update(Message::Nothing);
+        let _ = a.update(mp(Mp::Hover(None)));
+        let _ = a.update(mp(Mp::Canvas(a.map.canvas)));
+    }
+    settle(&mut r, &mut a);
+    let _ = frame(&mut r, &a, None);
+    assert_eq!(
+        a.map.counters, before,
+        "no build and no picture while still"
+    );
+
+    // A hovered dot changes the rings, not the picture.
+    let _ = a.update(mp(Mp::Hover(Some(3))));
+    assert_eq!(a.map.counters.pictures_asked, before.pictures_asked);
+    // A lens does.
+    let _ = a.update(mp(Mp::Lens(MapLens::NeverPlayed)));
+    let _ = a.update(mp(Mp::Lens(MapLens::Worlds)));
+    let _ = a.update(Message::Nothing);
+    assert!(a.map.counters.pictures_asked <= before.pictures_asked + 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What a frame costs at 3k, 10k and 30k dots on each renderer: a still frame (the picture
+/// shown as drawn), a frame while the view moves (the last picture moved and scaled; the
+/// picture itself is drawn on its worker, measured apart). Only with `LATENTJAM_MAP_SHOTS`.
+#[test]
+fn frame_costs() {
+    let Some(dir) = out_dir() else {
+        return;
+    };
+    let root = scratch("frames");
+    let three = eclectic(Some(&dir)).unwrap_or_else(|| synthetic(3_030, 14, 11));
+    let sets = [
+        ("3k", three.clone()),
+        ("10k", synthetic(10_000, 14, 13)),
+        ("30k", tiled(&three, 10)),
+    ];
+    let mut table = String::from(
+        "renderer\tdots\tstill frame ms (median)\tmoving frame ms (median)\tpicture ms (zoom 1)\tpicture ms (zoom 3)\n",
+    );
+    for backend in ["tiny-skia", "wgpu"] {
+        let Some(mut r) = renderer(backend) else {
+            table.push_str(&format!("{backend}\t-\tnot available headless\n"));
+            continue;
+        };
+        for (name, s) in &sets {
+            let mut a = ready(&root, true, 1280.0, 800.0, s);
+            settle(&mut r, &mut a);
+            let median = |v: &mut Vec<f32>| {
+                v.sort_by(f32::total_cmp);
+                v[v.len() / 2]
+            };
+            let mut still = Vec::new();
+            for _ in 0..15 {
+                let t = Instant::now();
+                let _ = frame(&mut r, &a, None);
+                still.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+            let job = |a: &App, zoom: f32| {
+                let model = a.map.model.clone().unwrap();
+                let look = raster::Look {
+                    model: model.serial,
+                    lens: a.map.lens(),
+                    selected: a.map.selected(),
+                    palette: a.map_palette(),
+                    plot: a.map.plot().unwrap(),
+                    scale: 2.0,
+                };
+                let view = look.plot.zoom_at(
+                    Viewport::HOME,
+                    (look.plot.width / 2.0, look.plot.height / 2.0),
+                    zoom,
+                );
+                raster::draw(&raster::Job {
+                    id: 0,
+                    model,
+                    look,
+                    view,
+                    settle: std::time::Duration::ZERO,
+                })
+                .ms
+            };
+            let p1 = median(&mut (0..5).map(|_| job(&a, 1.0)).collect());
+            let p3 = median(&mut (0..5).map(|_| job(&a, 3.0)).collect());
+            // Moving: the picture stays, the view pans; no picture is drawn on this thread.
+            a.map.draw_here = false;
+            let _ = a.update(mp(Mp::ZoomBy(2.0)));
+            let mut moving = Vec::new();
+            for i in 0..15 {
+                let _ = a.update(mp(Mp::Pan(if i % 2 == 0 { 9.0 } else { -7.0 }, 3.0)));
+                let t = Instant::now();
+                let _ = frame(&mut r, &a, None);
+                moving.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+            table.push_str(&format!(
+                "{backend}\t{name}\t{:.2}\t{:.2}\t{:.1}\t{:.1}\n",
+                median(&mut still),
+                median(&mut moving),
+                p1,
+                p3
+            ));
+        }
+    }
+    eprintln!("{table}");
+    std::fs::write(dir.join("frames.tsv"), table).expect("table written");
+    let _ = std::fs::remove_dir_all(&root);
+}

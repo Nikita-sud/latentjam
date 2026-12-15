@@ -12,6 +12,11 @@
 //! only the next time the page comes into view, so the page never regroups while it is read. An
 //! empty page is built again whenever the history changed. Nothing runs on a timer: the checks
 //! are a few comparisons after each message.
+//!
+//! The library's regions ("worlds") come from the map service, which this page and the Map feed
+//! ([`App::sync_map_service`]): a change of the regions found for the loaded library builds the
+//! page again while it is in view, as App.kt's effect keyed on `worlds` does; they are used only
+//! for the library they were found for and while "Use SMART" is on (`requestedWorlds`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -33,6 +38,9 @@ use lj_history::personal::FOR_YOU_PARENT;
 use lj_history::LocalTimePoint;
 use lj_platform::LocalZone;
 use lj_player::{Command, ShuffleMode, TrackDescriptor as Row, TrackId};
+use lj_smart::cluster::regions::PlaylistIdentity;
+use lj_smart::cluster::LibraryWorld;
+use lj_smart_service::map_service::AnalysisProgress;
 use lj_smart_service::PlannedQueue;
 
 use super::extra::PlRef;
@@ -109,6 +117,8 @@ struct Inputs {
     core: Arc<[lj_core::Track]>,
     excluded: HashSet<String>,
     playlists: Vec<ForYouPlaylist>,
+    /// The regions found for this library (`requestedWorlds`): empty while none apply.
+    worlds: Arc<[LibraryWorld]>,
     journal: Arc<Journal>,
     zone: LocalZone,
     now: i64,
@@ -161,7 +171,9 @@ fn build(i: Inputs) -> Result<Shown, String> {
         .map(|by| ForYouShownHistory::from(&by, &stats, today))
         .unwrap_or_default();
     let library: Vec<lj_smart::TrackDescriptor> = i.core.iter().map(descriptor).collect();
+    let worlds = i.worlds.clone();
     let mut o = BuildOptions::new(&hour_of, &day_of);
+    o.worlds = &worlds;
     o.excluded = i.excluded;
     o.playlists = i.playlists;
     o.discovery_mix_label = s::FOR_YOU_DISCOVERY_MIX.to_string();
@@ -183,6 +195,8 @@ struct Key {
     not_recommended: u64,
     smart: bool,
     refresh: u64,
+    /// The regions' revision while they apply to this library, else none.
+    worlds: Option<u64>,
 }
 
 /// What builds it again only when the page comes back into view.
@@ -220,6 +234,16 @@ pub struct ForYou {
     pub cursor: Option<usize>,
     /// A collection opened from a card: its key, title and songs.
     pub mix: Option<(String, String, Arc<[usize]>)>,
+    /// What the map service was last told.
+    map_sent: MapSent,
+}
+
+/// What the window last passed on to the map service, so only a change goes on.
+#[derive(Default)]
+struct MapSent {
+    /// The library (its list's address) and the generation the service gave it.
+    library: Option<(usize, u64)>,
+    lists: Option<u64>,
 }
 
 impl ForYou {
@@ -244,6 +268,7 @@ impl ForYou {
             hover: None,
             cursor: None,
             mix: None,
+            map_sent: MapSent::default(),
         }
     }
 
@@ -307,6 +332,59 @@ impl App {
         self.page == Page::ForYou && !self.big && self.x.window_shown.load(Relaxed)
     }
 
+    /// The regions that apply to the loaded library (`requestedWorlds`): found for this very
+    /// library, and "Use SMART" on.
+    fn foryou_worlds(&self) -> Option<Arc<[LibraryWorld]>> {
+        let snapshot = &self.map.snapshot;
+        let library = self.fy.map_sent.library.map(|(_, g)| g);
+        (self.settings.smart_enabled
+            && library == Some(snapshot.worlds_library)
+            && !snapshot.worlds.is_empty())
+        .then(|| snapshot.worlds.clone())
+    }
+
+    /// Passes on to the map service what changed: the library, the analysis' progress, "Use
+    /// SMART", the playlists (they name regions) and which of its two pages is in view. A few
+    /// comparisons when nothing changed; the service drops repeats itself too.
+    pub fn sync_map_service(&mut self) {
+        let service = self.map_service.clone();
+        let library = Arc::as_ptr(&self.lib) as *const u8 as usize;
+        if self.fy.map_sent.library.map(|(l, _)| l) != Some(library) {
+            let albums = self
+                .lib
+                .catalog
+                .albums
+                .iter()
+                .map(|a| {
+                    (
+                        a.title.clone(),
+                        a.tracks.iter().map(|t| t.id.0.clone()).collect(),
+                    )
+                })
+                .collect();
+            let generation = service.set_library(self.lib.core.clone(), albums);
+            self.fy.map_sent.library = Some((library, generation));
+        }
+        let stores = &self.x.stores;
+        if self.fy.map_sent.lists != Some(stores.lists_revision) {
+            self.fy.map_sent.lists = Some(stores.lists_revision);
+            service.set_playlists(
+                stores
+                    .playlist_list
+                    .iter()
+                    .map(|p| PlaylistIdentity {
+                        id: p.id.clone(),
+                        name: p.name.clone(),
+                        track_ids: p.track_ids.clone(),
+                    })
+                    .collect(),
+            );
+        }
+        service.set_analysis(AnalysisProgress::of(&self.x.analysis));
+        service.set_smart_enabled(self.settings.smart_enabled);
+        service.set_pages(self.map_in_view(), self.foryou_in_view());
+    }
+
     fn foryou_key(&self) -> Key {
         Key {
             library: Arc::as_ptr(&self.lib) as *const u8 as usize,
@@ -314,6 +392,9 @@ impl App {
             not_recommended: self.deps.smart.not_recommended().0,
             smart: self.settings.smart_enabled,
             refresh: self.fy.refresh,
+            worlds: self
+                .foryou_worlds()
+                .map(|_| self.map.snapshot.worlds_revision),
         }
     }
 
@@ -339,6 +420,7 @@ impl App {
     /// Builds the page when its inputs changed (see the module's notes), and records the offers
     /// on screen. Called after every message: a few comparisons when nothing changed.
     pub fn sync_foryou(&mut self) -> Task<Message> {
+        self.sync_map_service();
         if self.lib.songs.is_empty() {
             return Task::none();
         }
@@ -465,6 +547,9 @@ impl App {
                     track_ids: p.track_ids.clone(),
                 })
                 .collect(),
+            worlds: self
+                .foryou_worlds()
+                .unwrap_or_else(|| Arc::from(Vec::new())),
             journal: self.fy.journal.clone(),
             zone: self.fy.zone.clone(),
             now: now_ms(),

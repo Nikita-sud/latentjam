@@ -264,7 +264,7 @@ impl App {
         .chain([
             item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
             item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
-            item(s::SHOW_ON_MAP, Icon::Map, None).into(),
+            item(s::SHOW_ON_MAP, Icon::Map, self.show_on_map(song)).into(),
             item(s::INFORMATION, Icon::Info, x(X::Info(song)))
                 .hint("Ctrl I")
                 .into(),
@@ -284,6 +284,21 @@ impl App {
                 .into(),
         ])
         .collect()
+    }
+
+    /// "Show on the Map": with SMART on, for a track the map has (any track before a map is
+    /// known: the page then says why it has none).
+    fn show_on_map(&self, song: usize) -> Option<Act> {
+        if !self.smart_available() {
+            return None;
+        }
+        let id = &self.lib.core.get(song)?.id.0;
+        let known = match (&self.map.model, &self.map.snapshot.layout) {
+            (Some(m), _) => m.dot_of(id).is_some(),
+            (None, Some(l)) => l.ids.iter().any(|x| x == id),
+            (None, None) => true,
+        };
+        known.then(|| Act::Map(super::map::Mp::Focus(std::sync::Arc::from(id.as_str()))))
     }
 
     pub(super) fn queue_menu(&self, i: usize) -> Vec<Entry<Act>> {
@@ -409,7 +424,12 @@ impl App {
             self.add_to_playlist(one.clone()).into(),
             item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
             item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
-            item(s::SHOW_ON_MAP, Icon::Map, None).into(),
+            item(
+                s::SHOW_ON_MAP,
+                Icon::Map,
+                song.and_then(|s| self.show_on_map(s)),
+            )
+            .into(),
             item(s::INFORMATION, Icon::Info, song.and_then(|s| x(X::Info(s))))
                 .hint("Ctrl I")
                 .into(),

@@ -10,6 +10,7 @@ pub mod foryou;
 pub mod gate;
 pub mod keys;
 pub mod library;
+pub mod map;
 mod menus;
 pub mod pace;
 pub mod release;
@@ -104,6 +105,8 @@ impl Page {
             Page::Genre(_) => Some(Page::Genres),
             Page::Playlist(_) => Some(Page::Playlists),
             Page::Folder(_) => Some(Page::Folders),
+            // A region's tracks, opened from the Map.
+            Page::Mix(k) if k.starts_with("map:") => Some(Page::Map),
             Page::Mix(_) => Some(Page::ForYou),
             Page::Search => None,
             p => Some(p.clone()),
@@ -164,6 +167,7 @@ pub enum Act {
     SmartFrom(Arc<[usize]>, usize),
     X(extra::X),
     ForYou(foryou::Fy),
+    Map(map::Mp),
 }
 
 /// Menus that open under a button.
@@ -256,6 +260,8 @@ pub enum Message {
     X(extra::X),
     /// The For You page.
     ForYou(foryou::Fy),
+    /// The Map page.
+    Map(map::Mp),
     /// A press the anchor widget took before the button under it.
     Nothing,
 }
@@ -341,6 +347,11 @@ pub struct App {
     pub smart_sent: SmartSent,
     /// The For You page's model and state.
     pub fy: foryou::ForYou,
+    /// The Map page's state.
+    pub map: map::MapState,
+    /// The Map's layout and the library's regions, found on a thread of their own (its inputs
+    /// are passed on by `App::sync_map_service`, its snapshots come as `Mp::Snapshot`).
+    pub map_service: Arc<lj_smart_service::map_service::MapService>,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -416,6 +427,7 @@ impl App {
                 SongSortDirection::Ascending
             },
         );
+        let (map_service, map_updates) = start_map_service(&deps.dirs.data);
         let mut app = App {
             ps: deps.player.state(),
             deps,
@@ -464,11 +476,13 @@ impl App {
             focused: true,
             smart_sent: SmartSent::default(),
             fy,
+            map: map::MapState::default(),
+            map_service,
         };
         app.sync_smart();
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
-        let analysis_updates = analysis_updates(&app);
+        let analysis_updates = Task::batch([analysis_updates(&app), map_updates]);
         let cover_results = Task::run(done_rx.ready_chunks(64), Message::Covers);
         #[cfg(target_os = "macos")]
         let menu = {
@@ -750,6 +764,7 @@ impl App {
         let card =
             !self.big && self.page == Page::Settings && self.x.section == extra::Section::Smart;
         card || matches!(self.x.dialog, Some(extra::Dialog::AnalysisFailures))
+            || self.map_indexing()
     }
 
     pub fn frame(&self) -> Frame {
@@ -967,6 +982,29 @@ impl App {
 /// changed and the window is on screen: at most two updates a second while its card is shown,
 /// one in four seconds otherwise (the sidebar's line; a change of state comes at once), none
 /// while idle or hidden. See `pace`.
+/// Starts the map service over the data folder, and the task that brings its snapshots in as
+/// `Mp::Snapshot` (the service tells at most four times a second while a layout runs; a burst of
+/// tellings comes in as one snapshot, the newest).
+fn start_map_service(
+    data: &std::path::Path,
+) -> (
+    Arc<lj_smart_service::map_service::MapService>,
+    Task<Message>,
+) {
+    use lj_smart_service::map_service::{MapService, MapServiceConfig};
+    let (tx, rx) = mpsc::unbounded::<()>();
+    let mut config = MapServiceConfig::new(data.to_path_buf());
+    config.on_change = Some(Box::new(move || {
+        let _ = tx.unbounded_send(());
+    }));
+    let service = Arc::new(MapService::start(config));
+    let reader = service.reader();
+    let updates = Task::run(rx.ready_chunks(16), move |_| {
+        Message::Map(map::Mp::Snapshot(reader.snapshot()))
+    });
+    (service, updates)
+}
+
 fn analysis_updates(app: &App) -> Task<Message> {
     use std::sync::atomic::Ordering::Relaxed;
     let (tx, rx) = mpsc::unbounded();

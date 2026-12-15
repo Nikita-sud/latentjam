@@ -9,6 +9,9 @@ mod big;
 mod dialogs;
 mod folders;
 mod foryou;
+mod map;
+#[cfg(test)]
+mod map_shots;
 #[cfg(test)]
 mod memory_probe;
 mod pages;
