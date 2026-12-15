@@ -365,6 +365,28 @@ internal class Mp4TagCodecTest {
     }
 
     @Test
+    fun aSampleTableWithoutAChunkOffsetTableRefusesTheRewrite() {
+        val file = Mp4Fixtures.file(items)
+        val at = file.asList().windowed(4).indexOf("stco".encodeToByteArray().asList())
+        assertTrue(at > 0)
+        "co65".encodeToByteArray().copyInto(file, at)
+        val original = file.copyOf()
+        val plan = codec.plan(ByteArraySource(file), TagEdits(lyrics = "x".repeat(1000)))
+        assertEquals(TagRefusal.MP4_UNKNOWN_OFFSET_BOX, (plan as WritePlan.Refused).reason)
+        assertTrue(file.contentEquals(original))
+        // An edit that fits where the old tags were moves no audio, so it still goes ahead.
+        assertIs<WritePlan.InPlacePatch>(codec.plan(ByteArraySource(file), TagEdits(title = "Sing")))
+    }
+
+    @Test
+    fun aSampleTableWithTwoChunkOffsetTablesRefusesTheRewrite() {
+        val stco = Mp4Fixtures.leaf("stco", byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0))
+        val file = Mp4Fixtures.file(items, extraStbl = stco)
+        val plan = codec.plan(ByteArraySource(file), TagEdits(lyrics = "x".repeat(1000)))
+        assertEquals(TagRefusal.MP4_UNKNOWN_OFFSET_BOX, (plan as WritePlan.Refused).reason)
+    }
+
+    @Test
     fun userDataInsideATrackIsPinnedLikeEverythingElse() {
         fun file(name: String) = Mp4Fixtures.file(
             items,

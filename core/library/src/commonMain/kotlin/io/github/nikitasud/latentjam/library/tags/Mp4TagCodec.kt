@@ -378,6 +378,7 @@ internal object Mp4TagCodec : TagCodec {
         // C: moov changes size where it is; everything after it moves, and so must its chunk offsets.
         if (layout.atoms.any { it.type !in MOVABLE_TOP_LEVEL }) return WritePlan.Refused(TagRefusal.MP4_UNKNOWN_OFFSET_BOX)
         if (hasUnexpectedChunkTable(moov)) return WritePlan.Refused(TagRefusal.MP4_UNKNOWN_OFFSET_BOX)
+        if (!everySampleTableHasOneChunkTable(moov)) return WritePlan.Refused(TagRefusal.MP4_UNKNOWN_OFFSET_BOX)
         val shifted = Mp4Boxes.parse(withSpare) ?: return WritePlan.Refused(TagRefusal.MP4_MALFORMED_ATOMS)
         shiftOffsets(shifted, atom.offset, atom.end, withSpare.size - atom.size)?.let { return WritePlan.Refused(it) }
         // A malformed table can point beyond EOF or into padding. Shifting such a pointer
@@ -409,6 +410,18 @@ internal object Mp4TagCodec : TagCodec {
         if (box.type == "stco" || box.type == "co64") return parent != "moov/trak/mdia/minf/stbl"
         val path = if (parent.isEmpty()) box.type else "$parent/${box.type}"
         return box.children?.any { hasUnexpectedChunkTable(it, path) } == true
+    }
+
+    /**
+     * Moving the audio is only safe when every track's sample table says where its chunks are: exactly one
+     * `stco` or `co64` in each `moov/trak/mdia/minf/stbl`. A table without one (or with an unknown kind)
+     * would be moved with nothing to shift.
+     */
+    private fun everySampleTableHasOneChunkTable(box: Mp4Box, parent: String = ""): Boolean {
+        val path = if (parent.isEmpty()) box.type else "$parent/${box.type}"
+        val children = box.children ?: return true
+        if (path == "moov/trak/mdia/minf/stbl" && children.count { it.type == "stco" || it.type == "co64" } != 1) return false
+        return children.all { everySampleTableHasOneChunkTable(it, path) }
     }
 
     /** Every chunk offset of every `stco`/`co64` in [moov]; null when a table does not add up. */
