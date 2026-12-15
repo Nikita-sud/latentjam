@@ -35,6 +35,20 @@ pub enum EngineError {
     },
 }
 
+/// `ANALYSIS_TIMED_OUT` (TrackDeadline.kt): how a timed-out analysis's detail begins.
+pub const ANALYSIS_TIMED_OUT: &str = "Analysis timed out after";
+
+impl EngineError {
+    /// `EngineError.isAnalysisTimeout()` (TrackDeadline.kt): a track's analysis ran out of its budget.
+    pub fn is_analysis_timeout(&self) -> bool {
+        matches!(
+            self,
+            EngineError::AudioUnavailable { technical_detail, .. }
+                if technical_detail.as_deref().unwrap_or("").starts_with(ANALYSIS_TIMED_OUT)
+        )
+    }
+}
+
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
