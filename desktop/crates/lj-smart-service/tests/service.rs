@@ -223,6 +223,12 @@ fn smart_may_recommend_the_library_less_hidden_and_excluded_tracks() {
         want.remove(gone);
     }
     assert_eq!(eligible, want);
+    // Other surfaces that suggest leave out the same tracks; hidden ones are not in the library.
+    let (first, not_recommended) = service.not_recommended();
+    assert_eq!(
+        *not_recommended,
+        HashSet::from(["t2".to_string(), "t3".to_string()])
+    );
     // A track let back in is eligible again at the next change of the exclusions.
     exclusions
         .include_track(&lj_history::types::TrackId::new("t2"))
@@ -234,6 +240,9 @@ fn smart_may_recommend_the_library_less_hidden_and_excluded_tracks() {
     }
     want.insert("t2".to_string());
     assert_eq!(eligible, want);
+    let (second, not_recommended) = service.not_recommended();
+    assert!(second > first);
+    assert_eq!(*not_recommended, HashSet::from(["t3".to_string()]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
