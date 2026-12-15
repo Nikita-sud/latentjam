@@ -371,3 +371,19 @@ fn a_failed_write_of_any_edit_leaves_the_list_as_it_was() {
         assert_eq!(vec![a(), x()], favorites.all().unwrap(), "{name}");
     }
 }
+
+#[test]
+fn a_heart_stored_twice_is_read_once_and_the_file_is_left_alone() {
+    let store = FakeStore::new(&["b", "a", "b", "c", "a"]);
+    let favorites = Favorites::new(store.clone());
+
+    assert_eq!(
+        vec![TrackId::new("b"), TrackId::new("a"), TrackId::new("c")],
+        favorites.all().unwrap()
+    );
+    // Reading writes nothing; the next edit writes the list as it is held.
+    assert_eq!(0, store.writes());
+    assert_eq!(strings(&["b", "a", "b", "c", "a"]), store.stored());
+    favorites.toggle(&TrackId::new("d")).unwrap();
+    assert_eq!(strings(&["d", "b", "a", "c"]), store.stored());
+}
