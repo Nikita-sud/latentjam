@@ -1652,6 +1652,7 @@ version = "0.1.0"
 dependencies = [
  "lj-analysis",
  "lj-history",
+ "lj-library",
  "lj-playback",
 ]
 

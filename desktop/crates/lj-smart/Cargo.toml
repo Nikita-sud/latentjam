@@ -13,3 +13,5 @@ publish.workspace = true
 lj-analysis = { path = "../lj-analysis" }
 lj-history = { path = "../lj-history" }
 lj-playback = { path = "../lj-playback" }
+# Kotlin's JDK 21 string rules (lowercase, letter classes, trim).
+lj-library = { path = "../lj-library" }
