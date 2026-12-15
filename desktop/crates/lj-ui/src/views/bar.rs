@@ -106,7 +106,7 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
         RepeatMode::All => (Icon::Repeat, s::REPEAT_ALL, true),
         RepeatMode::One => (Icon::RepeatOne, s::REPEAT_ONE, true),
     };
-    let shuffle = app.ps.shuffle && live;
+    let shuffle = app.ps.shuffle_mode != lj_player::ShuffleMode::Off && live;
     let mode_words = format!(
         "{} {}",
         s::mode_tooltip(if shuffle {

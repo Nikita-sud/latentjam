@@ -1,0 +1,469 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! SMART's queue in the player, with a planner the test answers by hand: the phone's rules for
+//! the shuffle modes, the top-up, its guards, the labels, the history's SMART origins and the
+//! saved state (PlaybackController.ios.kt; ForYouPlayback.kt for the curated start). No sound
+//! device is opened.
+
+mod common;
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use common::*;
+use lj_player::{
+    Command, PlayerState, ShuffleMode, SmartAnswer, SmartPlanner, SmartRequest, TrackDescriptor,
+    TrackId,
+};
+
+/// The planner: keeps every request for the test to answer.
+#[derive(Clone, Default)]
+struct Requests(Arc<Mutex<Vec<SmartRequest>>>);
+
+impl SmartPlanner for Requests {
+    fn plan(&mut self, request: SmartRequest) {
+        self.0.lock().unwrap().push(request);
+    }
+}
+
+impl Requests {
+    fn take(&self) -> Vec<SmartRequest> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+
+    fn only(&self) -> SmartRequest {
+        let mut all = self.take();
+        assert_eq!(all.len(), 1, "one request at a time: {all:#?}");
+        all.remove(0)
+    }
+}
+
+const L1: i16 = 3277;
+
+/// `n` tracks of `seconds` each, ids "id:t0".."id:t{n-1}".
+fn tracks(dir: &std::path::Path, n: usize, seconds: f64) -> Vec<TrackDescriptor> {
+    (0..n)
+        .map(|i| {
+            let path = dir.join(format!("t{i}.flac"));
+            write_flac(&path, RATE, &level(L1, seconds, RATE));
+            track(&path, &format!("t{i}"), (seconds * 1000.0) as i64)
+        })
+        .collect()
+}
+
+fn smart_rig(data: Option<std::path::PathBuf>) -> (Rig, Requests) {
+    let mut rig = Rig::new(config(data));
+    let requests = Requests::default();
+    rig.core.set_smart_planner(Box::new(requests.clone()));
+    rig.send(Command::SetSmartAvailable(true));
+    (rig, requests)
+}
+
+fn state(rig: &mut Rig) -> PlayerState {
+    rig.core.publish_now().clone()
+}
+
+fn ids(s: &PlayerState) -> Vec<String> {
+    s.queue.iter().map(|t| t.id.0.clone()).collect()
+}
+
+fn id(name: &str) -> TrackId {
+    TrackId(format!("id:{name}"))
+}
+
+fn answer(request: &SmartRequest, track: &TrackDescriptor, position: i32) -> Command {
+    Command::SmartAnswer(SmartAnswer {
+        token: request.token,
+        track: Some(track.clone()),
+        plan_position: Some(position),
+        continuation: false,
+    })
+}
+
+/// A tapped track in SMART plays alone; SMART is asked for the track after it with the queue's
+/// tail, the window before it, everything queued, and the started list as the pool while no
+/// eligible library was supplied. Each answer joins the queue and the next pass asks again,
+/// until the queue holds its length ahead.
+#[test]
+fn smart_plays_the_tapped_track_and_tops_up_one_track_at_a_time() {
+    let dir = temp_dir("smart-topup");
+    let all = tracks(&dir, 6, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(2));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 2,
+    });
+    let s = state(&mut rig);
+    assert_eq!(ids(&s), vec!["id:t2"]);
+    assert_eq!(s.shuffle_mode, ShuffleMode::Smart);
+    assert!(s.smart_planning, "nothing after the playing track yet");
+    let first = requests.only();
+    assert_eq!(first.seed.id, id("t2"));
+    assert!(first.recent_ids.is_empty());
+    assert_eq!(first.queued, HashSet::from([id("t2")]));
+    assert_eq!(first.pool.as_ref().map(|p| p.len()), Some(6));
+    assert!(first.may_continue);
+
+    rig.send(answer(&first, &all[4], 1));
+    let second = requests.only();
+    assert_eq!(second.seed.id, id("t4"));
+    assert_eq!(second.recent_ids, vec![id("t2")]);
+    assert!(
+        !state(&mut rig).smart_planning,
+        "a track is queued after the playing one"
+    );
+    rig.send(answer(&second, &all[0], 2));
+    assert!(requests.take().is_empty(), "two ahead: full");
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t2", "id:t4", "id:t0"]);
+
+    // Playing on to the next row makes room for one more.
+    rig.send(Command::Next);
+    let third = requests.only();
+    assert_eq!(third.seed.id, id("t0"));
+    assert_eq!(third.recent_ids, vec![id("t2"), id("t4")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An answer for a queue that changed meanwhile is dropped (`canCommitSmartAppend`), and so is
+/// one with a stale token; a chosen track already queued is never appended.
+#[test]
+fn an_answer_for_a_queue_that_changed_is_dropped() {
+    let dir = temp_dir("smart-guard");
+    let all = tracks(&dir, 5, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let first = requests.only();
+    // The listener adds a track by hand while SMART chooses.
+    rig.send(Command::AddToQueue(all[3].clone()));
+    rig.send(answer(&first, &all[1], 1));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t3"]);
+    // The pass after it plans from the new tail.
+    let second = requests.only();
+    assert_eq!(second.seed.id, id("t3"));
+    // An old token changes nothing; a track already queued is not appended.
+    rig.send(answer(&first, &all[2], 1));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t3"]);
+    rig.send(answer(&second, &all[0], 1));
+    assert_eq!(ids(&state(&mut rig)), vec!["id:t0", "id:t3"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SMART with nothing to add is not asked again for the same tail until something changes.
+#[test]
+fn nothing_to_add_is_not_asked_again_until_the_queue_changes() {
+    let dir = temp_dir("smart-stall");
+    let all = tracks(&dir, 4, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let first = requests.only();
+    rig.send(Command::SmartAnswer(SmartAnswer::nothing(first.token)));
+    rig.run_ms(300);
+    assert!(requests.take().is_empty());
+    // A new eligible library is a reason to ask again.
+    let eligible: HashSet<TrackId> = all.iter().map(|t| t.id.clone()).collect();
+    rig.send(Command::SetSmartLibrary(Arc::new(eligible)));
+    let again = requests.only();
+    assert_eq!(again.seed.id, id("t0"));
+    assert!(
+        again.pool.is_none(),
+        "the eligible library is SMART's pool now"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The mode button: off → shuffle → SMART → off, SMART left out while it is not available; a
+/// SMART queue whose SMART is switched off goes on in plain order with what it holds.
+#[test]
+fn the_mode_button_cycles_through_smart_only_while_it_is_available() {
+    let dir = temp_dir("smart-cycle");
+    let all = tracks(&dir, 4, 2.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 1,
+    });
+    rig.send(Command::ToggleShuffle);
+    assert_eq!(state(&mut rig).shuffle_mode, ShuffleMode::On);
+    rig.send(Command::ToggleShuffle);
+    assert_eq!(state(&mut rig).shuffle_mode, ShuffleMode::Off);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    assert_eq!(
+        state(&mut rig).shuffle_mode,
+        ShuffleMode::Off,
+        "not available"
+    );
+
+    rig.send(Command::SetSmartAvailable(true));
+    rig.send(Command::ToggleShuffle);
+    rig.send(Command::ToggleShuffle);
+    let s = state(&mut rig);
+    assert_eq!(s.shuffle_mode, ShuffleMode::Smart);
+    assert!(s.smart_available);
+    rig.send(Command::SetSmartAvailable(false));
+    let s = state(&mut rig);
+    assert_eq!(s.shuffle_mode, ShuffleMode::Off);
+    assert_eq!(
+        s.track.as_ref().unwrap().id,
+        id("t1"),
+        "the current track goes on"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Entering SMART keeps of the queue only the playing row and up to ten before it; the rows
+/// ahead go, and SMART plans on from the playing track.
+#[test]
+fn entering_smart_keeps_the_last_ten_rows_and_drops_the_rows_ahead() {
+    let dir = temp_dir("smart-enter");
+    let all = tracks(&dir, 16, 1.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 13,
+    });
+    assert!(requests.take().is_empty(), "plain order asks nothing");
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    let s = state(&mut rig);
+    let expected: Vec<String> = (2..=13).map(|i| format!("id:t{i}")).collect();
+    assert_eq!(ids(&s), expected[1..].to_vec());
+    assert_eq!(s.queue_index, 10);
+    let request = requests.only();
+    assert_eq!(request.seed.id, id("t13"));
+    assert_eq!(request.recent_ids.len(), 10);
+    // Back to plain order: the started list around the playing track.
+    rig.send(Command::SetShuffleMode(ShuffleMode::Off));
+    let s = state(&mut rig);
+    assert_eq!(s.queue.len(), 16);
+    assert_eq!(s.queue_index, 13);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A curated start (`playInOrder`) keeps its rows in SMART and SMART continues after the last;
+/// a policy change keeps the rest of it and the rows queued by hand, and drops SMART's own rows
+/// (`invalidateSmartFuture`).
+#[test]
+fn a_curated_start_keeps_its_rows_and_a_policy_change_drops_only_smart_rows() {
+    let dir = temp_dir("smart-curated");
+    let all = tracks(&dir, 8, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(4));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayInOrder {
+        tracks: all[..3].to_vec(),
+        index: 0,
+    });
+    let first = requests.only();
+    assert_eq!(
+        first.seed.id,
+        id("t2"),
+        "SMART continues after the last row"
+    );
+    rig.send(answer(&first, &all[5], 1));
+    let second = requests.only();
+    rig.send(Command::AddToQueue(all[7].clone()));
+    rig.send(answer(&second, &all[6], 2));
+    let _ = requests.take();
+    assert_eq!(
+        ids(&state(&mut rig)),
+        vec!["id:t0", "id:t1", "id:t2", "id:t5", "id:t7"]
+    );
+    rig.send(Command::InvalidateSmartFuture);
+    assert_eq!(
+        ids(&state(&mut rig)),
+        vec!["id:t0", "id:t1", "id:t2", "id:t7"],
+        "the curated rows and the row queued by hand stay"
+    );
+    assert_eq!(requests.only().seed.id, id("t7"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A new eligible library drops SMART's rows ahead that left it; rows the listener chose stay.
+#[test]
+fn smart_rows_that_left_the_eligible_library_go() {
+    let dir = temp_dir("smart-eligible");
+    let all = tracks(&dir, 6, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(3));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    for pick in [1, 2] {
+        let r = requests.only();
+        rig.send(answer(&r, &all[pick], pick as i32));
+    }
+    rig.send(Command::AddToQueue(all[5].clone()));
+    let _ = requests.take();
+    // t1 is excluded now; t5 too, but the listener queued it.
+    let eligible: HashSet<TrackId> = [0, 2, 3, 4].iter().map(|i| all[*i].id.clone()).collect();
+    rig.send(Command::SetSmartLibrary(Arc::new(eligible)));
+    assert_eq!(
+        ids(&state(&mut rig)),
+        vec!["id:t0", "id:t2", "id:t5"],
+        "{:?}",
+        requests.take()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A removed track stays out of this queue's top-ups; queueing it by hand takes that back.
+#[test]
+fn a_removed_track_stays_out_until_it_is_queued_by_hand() {
+    let dir = temp_dir("smart-removed");
+    let all = tracks(&dir, 5, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(2));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let r = requests.only();
+    rig.send(answer(&r, &all[1], 1));
+    let r = requests.only();
+    rig.send(Command::RemoveQueueItem(1));
+    rig.send(answer(&r, &all[2], 2));
+    let r = requests.only();
+    assert!(r.removed.contains(&id("t1")), "{r:?}");
+    // Queued by hand while SMART chooses: the answer is for another queue, and the next request
+    // no longer holds the track out.
+    rig.send(Command::AddToQueue(all[1].clone()));
+    assert!(requests.take().is_empty());
+    rig.send(answer(&r, &all[3], 3));
+    let r = requests.only();
+    assert_eq!(r.seed.id, id("t1"));
+    assert!(r.removed.is_empty(), "{r:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A SMART queue that ran out while playing starts the track SMART adds at once; Next pressed at
+/// the end moves on as soon as SMART adds one.
+#[test]
+fn a_queue_that_ran_out_resumes_with_the_track_smart_adds() {
+    let dir = temp_dir("smart-resume");
+    let all = tracks(&dir, 4, 0.5);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(1));
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::PlayTracks {
+        tracks: all.clone(),
+        index: 0,
+    });
+    let r = requests.only();
+    rig.run_ms(1_500);
+    let s = state(&mut rig);
+    assert!(!s.playing, "the queue ran out");
+    rig.send(answer(&r, &all[2], 1));
+    let s = state(&mut rig);
+    assert_eq!(s.track.as_ref().unwrap().id, id("t2"));
+    assert!(s.playing);
+
+    // Next at the end waits for SMART.
+    let r = requests.only();
+    rig.send(Command::Next);
+    assert_eq!(state(&mut rig).track.as_ref().unwrap().id, id("t2"));
+    rig.send(answer(&r, &all[3], 1));
+    let s = state(&mut rig);
+    assert_eq!(s.track.as_ref().unwrap().id, id("t3"));
+    // A paused queue that ran out stays where it is.
+    let r = requests.only();
+    rig.send(Command::Pause);
+    rig.run_ms(1_000);
+    rig.send(answer(&r, &all[1], 1));
+    let s = state(&mut rig);
+    assert_eq!(s.track.as_ref().unwrap().id, id("t3"));
+    assert!(!s.playing);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file opened from outside the library is a queue of its own in SMART: SMART does not plan on
+/// from it.
+#[test]
+fn smart_does_not_plan_from_a_file_opened_from_outside() {
+    let dir = temp_dir("smart-outside");
+    let outside = dir.join("outside.flac");
+    write_flac(&outside, RATE, &level(L1, 1.0, RATE));
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+    rig.send(Command::OpenFiles(vec![outside]));
+    assert!(state(&mut rig).track.unwrap().id.0.starts_with("ext:"));
+    assert!(requests.take().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A continuation is labelled; listens record SMART's mode and the plan position of a
+/// recommendation (the phone's v4 history origin); the mode and the labels survive a restart,
+/// and a saved SMART mode turns to plain order when SMART is not available after it.
+#[test]
+fn labels_history_origins_and_the_saved_mode_follow_smart() {
+    let dir = temp_dir("smart-history");
+    let data = dir.join("data");
+    let all = tracks(&dir, 4, 1.0);
+    {
+        let (mut rig, requests) = smart_rig(Some(data.clone()));
+        rig.send(Command::SetSmartQueueLength(2));
+        rig.send(Command::SetShuffleMode(ShuffleMode::Smart));
+        rig.send(Command::PlayTracks {
+            tracks: all.clone(),
+            index: 0,
+        });
+        let r = requests.only();
+        rig.send(answer(&r, &all[1], 3));
+        let r = requests.only();
+        rig.send(Command::SmartAnswer(SmartAnswer {
+            token: r.token,
+            track: Some(all[2].clone()),
+            plan_position: None,
+            continuation: true,
+        }));
+        let s = state(&mut rig);
+        assert_eq!(s.smart_continuations.to_vec(), vec![id("t2")]);
+        // t0 and t1 play through; t2 is left playing.
+        rig.run_ms(2_300);
+        rig.send(Command::Pause);
+        rig.run_ms(1_200);
+        let events = rig.core.history().unwrap().history().all_events().unwrap();
+        let lines: Vec<(String, Option<String>, Option<i32>)> = events
+            .iter()
+            .map(|e| {
+                (
+                    e.track_id.as_str().to_string(),
+                    e.shuffle_mode.as_deref().map(str::to_string),
+                    e.origin.as_ref().and_then(|o| o.smart_plan_position),
+                )
+            })
+            .collect();
+        assert_eq!(
+            lines[..2].to_vec(),
+            vec![
+                ("id:t0".to_string(), Some("SMART".to_string()), None),
+                ("id:t1".to_string(), Some("SMART".to_string()), Some(3)),
+            ],
+            "{events:#?}"
+        );
+        rig.send(Command::Shutdown);
+    }
+    let mut rig = Rig::new(config(Some(data.clone())));
+    let s = state(&mut rig);
+    assert_eq!(
+        s.shuffle_mode,
+        ShuffleMode::Smart,
+        "waits for word of SMART"
+    );
+    assert_eq!(s.smart_continuations.to_vec(), vec![id("t2")]);
+    rig.send(Command::SetSmartAvailable(false));
+    assert_eq!(state(&mut rig).shuffle_mode, ShuffleMode::Off);
+    let _ = std::fs::remove_dir_all(&dir);
+}

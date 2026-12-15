@@ -166,7 +166,7 @@ fn seeded_shuffle_plays_the_shown_order() {
     };
     let mut rig = play();
     let s = state(&mut rig);
-    assert!(s.shuffle);
+    assert_eq!(s.shuffle_mode, lj_player::ShuffleMode::On);
     let order: Vec<String> = s.queue.iter().map(|t| t.title.clone().unwrap()).collect();
     assert_eq!(order[0], "two");
     let mut sorted = order.clone();

@@ -466,6 +466,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
         self.index
     }
 
+    /// How each playback instance began, and which rows the listener queued by hand.
+    pub fn ledger(&self) -> &PlaybackStartLedger {
+        &self.ledger
+    }
+
     /// How each playback instance began; the player marks rows queued by hand here.
     pub fn ledger_mut(&mut self) -> &mut PlaybackStartLedger {
         &mut self.ledger

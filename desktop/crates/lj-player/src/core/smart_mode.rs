@@ -1,0 +1,524 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The shuffle modes and SMART's queue, as the phone's playback controller keeps them
+//! (PlaybackController.ios.kt: `applyShuffleMode` 1516-1564, `appendSmartNext` 1570-1635,
+//! `startQueue` 866-957, `setSmartLibrary` / `setSmartQueueLength` / `invalidateSmartFuture`
+//! 803-851, `setSmartAvailable` 1433-1439). The phone runs the chooser inside its top-up loop and
+//! suspends; here each pass is a [`SmartRequest`] answered on SMART's own thread, and the player
+//! goes on playing until the answer comes back as a command. Playback never waits for SMART.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use lj_playback::model::{ShuffleMode, SmartChoice, StartCause, TrackDescriptor, TrackId};
+use lj_playback::queue_transitions::{
+    can_commit_smart_append, smart_future_keep_through, smart_future_rows_to_drop,
+    smart_queue_needs_top_up, smart_retained_history, source_order_keeping_current,
+    SmartAppendGuard,
+};
+use lj_playback::random::shuffle;
+use lj_playback::smart_queue::{
+    record_smart_removal, retain_eligible_smart_tail, smart_may_continue, smart_may_plan_from,
+    smart_resume_index_after_exhaustion,
+};
+use lj_playback::starts::{record_smart_plan_position, release_smart_provenance};
+
+use super::PlayerCore;
+use crate::smart::{
+    SmartAnswer, SmartPlanner, SmartRequest, DEFAULT_SMART_LOOKAHEAD, MAX_SMART_LOOKAHEAD,
+    RECENT_WINDOW,
+};
+
+/// The request SMART is answering, with what the queue looked like when it was asked.
+struct InFlight {
+    token: u64,
+    guard: SmartAppendGuard,
+}
+
+/// SMART's part of the player's state.
+pub(super) struct SmartQueue {
+    /// SMART can be a mode (`smartAvailable`).
+    pub(super) available: bool,
+    /// Tracks kept ahead of the playing one (`smartLookahead`).
+    pub(super) lookahead: i32,
+    /// Rows added only to keep the music going (`smartContinuationIds`).
+    pub(super) continuation_ids: HashSet<TrackId>,
+    /// Each SMART-recommended track's plan position (`smartPlanPositions`).
+    pub(super) plan_positions: HashMap<TrackId, i32>,
+    /// Tracks the listener removed from this queue (`smartRemovedIds`).
+    removed_ids: HashSet<TrackId>,
+    /// The last row of a start that keeps its order in SMART (`curatedTailId`).
+    curated_tail_id: Option<String>,
+    /// The tracks SMART may recommend, once supplied (`smartLibrary`).
+    eligible: Option<Arc<HashSet<TrackId>>>,
+    /// Moves with every change of SMART's inputs that is not a queue change (the phone bumps
+    /// `queueGeneration` for those too).
+    epoch: u64,
+    in_flight: Option<InFlight>,
+    next_token: u64,
+    /// SMART had nothing to add after this tail at this generation: not asked again until either
+    /// moves.
+    stalled: Option<(i64, TrackId)>,
+    /// Next was pressed at the end of the queue while SMART was choosing (`pendingAdvance`).
+    advance_after_planning: bool,
+    /// The queue ran out while playing: a track SMART adds next starts at once
+    /// (`resumeExhaustedSmartQueue`).
+    ended_while_playing: bool,
+    /// A policy change found no SMART queue to prune (`smartFutureInvalidationPending`).
+    future_invalidation_pending: bool,
+    /// [`continuation_ids`](Self::continuation_ids) as the state shows them.
+    continuations_shown: Arc<[TrackId]>,
+    continuations_dirty: bool,
+}
+
+impl SmartQueue {
+    pub(super) fn new() -> SmartQueue {
+        SmartQueue {
+            available: false,
+            lookahead: DEFAULT_SMART_LOOKAHEAD,
+            continuation_ids: HashSet::new(),
+            plan_positions: HashMap::new(),
+            removed_ids: HashSet::new(),
+            curated_tail_id: None,
+            eligible: None,
+            epoch: 0,
+            in_flight: None,
+            next_token: 1,
+            stalled: None,
+            advance_after_planning: false,
+            ended_while_playing: false,
+            future_invalidation_pending: false,
+            continuations_shown: Arc::from(Vec::new()),
+            continuations_dirty: false,
+        }
+    }
+
+    /// Only the current track keeps its SMART labels (a mode change: the rows ahead are no
+    /// longer SMART's).
+    fn keep_labels_of(&mut self, current: &TrackId) {
+        self.continuation_ids.retain(|id| id == current);
+        self.plan_positions.retain(|id, _| id == current);
+        self.continuations_dirty = true;
+    }
+
+    /// The continuation rows, sorted, for the state (rebuilt only after a change).
+    pub(super) fn continuations(&mut self) -> Arc<[TrackId]> {
+        if self.continuations_dirty {
+            let mut ids: Vec<TrackId> = self.continuation_ids.iter().cloned().collect();
+            ids.sort_by(|a, b| a.0.cmp(&b.0));
+            self.continuations_shown = Arc::from(ids);
+            self.continuations_dirty = false;
+        }
+        Arc::clone(&self.continuations_shown)
+    }
+
+    /// Restores the labels a saved queue carried.
+    pub(super) fn restore_labels(
+        &mut self,
+        continuations: impl IntoIterator<Item = TrackId>,
+        positions: impl IntoIterator<Item = (TrackId, i32)>,
+    ) {
+        self.continuation_ids = continuations.into_iter().collect();
+        self.plan_positions = positions.into_iter().filter(|(_, p)| *p >= 1).collect();
+        self.continuations_dirty = true;
+    }
+
+    /// The listener queued `id` by hand (`releaseSmartProvenance`).
+    pub(super) fn release(&mut self, id: &TrackId) {
+        release_smart_provenance(
+            &mut self.plan_positions,
+            &mut self.continuation_ids,
+            &mut self.removed_ids,
+            id,
+        );
+        self.continuations_dirty = true;
+    }
+
+    /// The listener removed a row of `id` (`recordSmartRemoval`).
+    pub(super) fn removed(&mut self, id: TrackId) {
+        record_smart_removal(&mut self.removed_ids, id);
+    }
+
+    /// The listener did something to playback: a queue that ran out stays where it is.
+    pub(super) fn listener_acted(&mut self) {
+        self.ended_while_playing = false;
+        self.advance_after_planning = false;
+    }
+
+    /// SMART is choosing.
+    pub(super) fn planning(&self) -> bool {
+        self.in_flight.is_some()
+    }
+}
+
+impl PlayerCore {
+    /// Where SMART's requests go. Without a planner a SMART queue simply ends with its last row.
+    pub fn set_smart_planner(&mut self, planner: Box<dyn SmartPlanner>) {
+        self.planner = Some(planner);
+        self.smart_top_up();
+    }
+
+    /// The queue as it is now, without copying it.
+    fn queue_view(&self) -> (&[TrackDescriptor], i32) {
+        match (&self.session, &self.pending) {
+            (Some(s), _) => (s.queue(), s.index()),
+            (None, Some(p)) => (p.queue.as_slice(), p.index as i32),
+            (None, None) => (&[], -1),
+        }
+    }
+
+    /// The phone's `queueGeneration`: moves with every queue change and every change of what
+    /// SMART plans with.
+    fn smart_generation(&self) -> i64 {
+        self.queue_generation.wrapping_add(self.smart.epoch) as i64
+    }
+
+    /// `applyShuffleMode(requested)`.
+    pub(super) fn apply_shuffle_mode(&mut self, requested: ShuffleMode) {
+        if self.mode == requested {
+            return;
+        }
+        // An answer chosen under the old mode cannot land now.
+        self.smart.epoch += 1;
+        self.smart.advance_after_planning = false;
+        self.smart.stalled = None;
+        self.mode = requested;
+        let (queue, index) = self.queue_and_index();
+        let current = usize::try_from(index)
+            .ok()
+            .and_then(|i| queue.get(i))
+            .cloned();
+        match requested {
+            ShuffleMode::Off => {
+                if let Some(current) = current {
+                    // Back to source order without changing the current row; a row the source
+                    // does not hold stays at the playhead.
+                    let order = source_order_keeping_current(&self.source_queue, &current);
+                    self.smart.keep_labels_of(&current.id);
+                    self.apply_queue(order.tracks, order.current_index);
+                }
+            }
+            ShuffleMode::On => {
+                if let Some(current) = current {
+                    if self.source_queue.is_empty() {
+                        self.source_queue = queue.clone();
+                    }
+                    if !self.source_queue.is_empty() {
+                        self.smart.keep_labels_of(&current.id);
+                        let mut rest: Vec<TrackDescriptor> = self
+                            .source_queue
+                            .iter()
+                            .filter(|t| t.id != current.id)
+                            .cloned()
+                            .collect();
+                        shuffle(&mut rest, &mut self.random);
+                        let mut shuffled = Vec::with_capacity(rest.len() + 1);
+                        shuffled.push(current);
+                        shuffled.extend(rest);
+                        self.apply_queue(shuffled, 0);
+                    }
+                }
+            }
+            ShuffleMode::Smart => {
+                // The planned tail goes; of the rows above the playhead only the last few can
+                // have just played (`smartRetainedHistory`).
+                let history = smart_retained_history(&queue, index, RECENT_WINDOW as i32);
+                if !history.is_empty() && history.len() != queue.len() {
+                    let last = history.len() as i32 - 1;
+                    self.apply_queue(history, last);
+                }
+                // The rows ahead are gone, and with them what the listener queued there.
+                if let Some(s) = self.session.as_mut() {
+                    s.ledger_mut().forget_queued();
+                }
+                self.smart.future_invalidation_pending = false;
+            }
+        }
+    }
+
+    /// `startQueue(tracks, startIndex, smartPlanPositions, keepOrderInSmart)`.
+    pub(super) fn start_queue(
+        &mut self,
+        tracks: Vec<TrackDescriptor>,
+        index: usize,
+        positions: HashMap<TrackId, i32>,
+        keep_order: bool,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
+        let index = index.min(tracks.len() - 1);
+        self.last_error = None;
+        self.source_queue = tracks.clone();
+        // New rows the listener chose, even if their ids were in the queue before.
+        self.smart.continuation_ids.clear();
+        self.smart.plan_positions = positions;
+        self.smart.removed_ids.clear();
+        self.smart.continuations_dirty = true;
+        self.smart.curated_tail_id = if keep_order {
+            tracks.last().map(|t| t.id.0.clone())
+        } else {
+            None
+        };
+        self.smart.stalled = None;
+        self.smart.listener_acted();
+        let (queue, start) = match self.mode {
+            // A curated start keeps its rows in order; SMART continues after the last one.
+            ShuffleMode::Smart if keep_order => (tracks, index),
+            // SMART owns its queue: the tapped track alone, the chooser builds the path on.
+            ShuffleMode::Smart => (vec![tracks[index].clone()], 0),
+            ShuffleMode::On => (self.shuffled_from(&tracks, index), 0),
+            ShuffleMode::Off => (tracks, index),
+        };
+        if self.mode == ShuffleMode::Smart {
+            self.smart.future_invalidation_pending = false;
+        }
+        self.queue_generation += 1;
+        if self.session.is_none() {
+            self.pending = Some(super::Pending {
+                queue: queue.clone(),
+                index: start,
+                position_ms: 0,
+                play: true,
+                ledger: None,
+                start: None,
+            });
+        }
+        if self.ensure_session() {
+            self.pending = None;
+            if let Some(s) = self.session.as_mut() {
+                s.play(queue, start);
+            }
+        }
+    }
+
+    /// `setSmartAvailable(available)`: off, a SMART queue goes on in plain order.
+    pub(super) fn set_smart_available(&mut self, available: bool) {
+        self.smart.available = available;
+        if !available && self.mode == ShuffleMode::Smart {
+            self.apply_shuffle_mode(ShuffleMode::Off);
+        }
+    }
+
+    /// `setSmartQueueLength(length)`, brought into 1..=[`MAX_SMART_LOOKAHEAD`].
+    pub(super) fn set_smart_queue_length(&mut self, length: i32) {
+        let sanitized = length.clamp(1, MAX_SMART_LOOKAHEAD);
+        if self.smart.lookahead != sanitized {
+            self.smart.lookahead = sanitized;
+            self.smart.epoch += 1;
+        }
+    }
+
+    /// `setSmartLibrary(tracks)`: SMART rows ahead that left the eligible tracks go.
+    pub(super) fn set_smart_library(&mut self, eligible: Arc<HashSet<TrackId>>) {
+        self.smart.epoch += 1;
+        self.smart.stalled = None;
+        self.smart.eligible = Some(Arc::clone(&eligible));
+        if self.mode != ShuffleMode::Smart {
+            return;
+        }
+        let (queue, index) = self.queue_view();
+        if queue.is_empty() {
+            return;
+        }
+        let smart = &self.smart;
+        let kept = retain_eligible_smart_tail(queue, index, &eligible, |id| {
+            smart.plan_positions.contains_key(id) || smart.continuation_ids.contains(id)
+        });
+        if kept.len() != queue.len() {
+            self.apply_queue(kept, index);
+        }
+    }
+
+    /// `invalidateSmartFuture()`: the SMART rows ahead go, except those the listener queued by
+    /// hand and the rest of a curated start; SMART plans them again.
+    pub(super) fn invalidate_smart_future(&mut self) {
+        self.smart.epoch += 1;
+        self.smart.stalled = None;
+        self.smart.future_invalidation_pending = true;
+        if self.mode != ShuffleMode::Smart {
+            return;
+        }
+        let (queue, index) = self.queue_and_index();
+        if queue.is_empty() {
+            return;
+        }
+        let ids: Vec<&str> = queue.iter().map(|t| t.id.0.as_str()).collect();
+        let keep_through = smart_future_keep_through(
+            ids.len() as i32,
+            index,
+            self.smart.curated_tail_id.as_deref(),
+            |i| ids[i as usize],
+        );
+        let by_hand = |id: &str| {
+            self.session
+                .as_ref()
+                .is_some_and(|s| s.ledger().is_queued_by_hand(&TrackId(id.to_string())))
+        };
+        let dropped: HashSet<i32> = smart_future_rows_to_drop(&ids, keep_through, by_hand)
+            .into_iter()
+            .collect();
+        self.smart.future_invalidation_pending = false;
+        if dropped.is_empty() {
+            return;
+        }
+        let kept: Vec<TrackDescriptor> = queue
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !dropped.contains(&(*i as i32)))
+            .map(|(_, t)| t)
+            .collect();
+        let index = if (0..kept.len() as i32).contains(&index) {
+            index
+        } else {
+            0
+        };
+        self.apply_queue(kept, index);
+    }
+
+    /// One pass of `appendSmartNext`: asks SMART for the track after the queue's last row when a
+    /// SMART queue has fewer than its length ahead and nothing is being chosen. Cheap when there
+    /// is nothing to do (it runs after every command and tick).
+    pub(super) fn smart_top_up(&mut self) {
+        if self.mode != ShuffleMode::Smart
+            || self.smart.in_flight.is_some()
+            || self.planner.is_none()
+        {
+            return;
+        }
+        let generation = self.smart_generation();
+        let (queue, index) = self.queue_view();
+        let size = queue.len() as i32;
+        if !smart_queue_needs_top_up(size, index, self.smart.lookahead) {
+            return;
+        }
+        let Some(tail) = queue.last() else {
+            return;
+        };
+        // A file opened from outside the library is a queue of its own: it ends with it.
+        if !smart_may_plan_from(&tail.id) {
+            return;
+        }
+        if self
+            .smart
+            .stalled
+            .as_ref()
+            .is_some_and(|(g, id)| *g == generation && *id == tail.id)
+        {
+            return;
+        }
+        let tail_index = queue.len() - 1;
+        let recent_ids: Vec<TrackId> = queue[tail_index.saturating_sub(RECENT_WINDOW)..tail_index]
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        let queued: HashSet<TrackId> = queue.iter().map(|t| t.id.clone()).collect();
+        let continuation_ids = &self.smart.continuation_ids;
+        let may_continue = smart_may_continue(size, index, |i| {
+            queue
+                .get(i as usize)
+                .is_some_and(|t| continuation_ids.contains(&t.id))
+        });
+        let seed = tail.clone();
+        let pool = if self.smart.eligible.is_some() {
+            None
+        } else {
+            Some(Arc::from(self.source_queue.as_slice()))
+        };
+        let token = self.smart.next_token;
+        self.smart.next_token += 1;
+        self.smart.in_flight = Some(InFlight {
+            token,
+            guard: SmartAppendGuard {
+                queue_generation: generation,
+                queue_size: size,
+                tail_id: seed.id.clone(),
+            },
+        });
+        let request = SmartRequest {
+            token,
+            seed,
+            recent_ids,
+            queued,
+            removed: self.smart.removed_ids.clone(),
+            pool,
+            may_continue,
+        };
+        if let Some(planner) = self.planner.as_mut() {
+            planner.plan(request);
+        }
+    }
+
+    /// SMART answered: the track joins the queue if the queue is still the one it was chosen for
+    /// (`canCommitSmartAppend`); a queue that had run out starts it at once.
+    pub(super) fn on_smart_answer(&mut self, answer: SmartAnswer) {
+        let Some(flight) = self.smart.in_flight.take_if(|f| f.token == answer.token) else {
+            return;
+        };
+        let advance = std::mem::take(&mut self.smart.advance_after_planning);
+        let Some(track) = answer.track else {
+            self.smart.stalled = Some((flight.guard.queue_generation, flight.guard.tail_id));
+            return;
+        };
+        let (queue, index) = self.queue_view();
+        if !can_commit_smart_append(
+            self.mode,
+            self.smart_generation(),
+            queue,
+            &flight.guard,
+            &track.id,
+        ) {
+            return;
+        }
+        let before = queue.len() as i32;
+        let mut grown = queue.to_vec();
+        let id = track.id.clone();
+        grown.push(track.clone());
+        self.apply_queue(grown, index);
+        if answer.continuation {
+            self.smart.continuation_ids.insert(id.clone());
+            self.smart.continuations_dirty = true;
+        }
+        let choice = (!answer.continuation).then_some(SmartChoice {
+            track,
+            plan_position: answer.plan_position,
+        });
+        record_smart_plan_position(&mut self.smart.plan_positions, id, choice.as_ref());
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let ended = s.now_playing_without_queue().paused_at_item_end;
+        if let Some(row) = smart_resume_index_after_exhaustion(
+            before,
+            before + 1,
+            ended,
+            self.smart.ended_while_playing,
+        ) {
+            self.smart.ended_while_playing = false;
+            s.play_row(row as usize, Some(StartCause::AutoAdvance), true);
+        } else if advance {
+            s.skip_next();
+        }
+    }
+
+    /// Next at the end of a SMART queue: moves on as soon as SMART adds the next track.
+    pub(super) fn smart_next_at_end(&mut self) {
+        if self.mode == ShuffleMode::Smart {
+            self.smart.advance_after_planning = true;
+        }
+    }
+
+    /// Called after the session's news: a SMART queue that ran out while playing resumes with
+    /// the next track SMART adds.
+    pub(super) fn note_smart_queue_end(&mut self) {
+        if self.mode != ShuffleMode::Smart || !self.state.playing {
+            return;
+        }
+        if let Some(s) = self.session.as_ref() {
+            if !s.is_playing() && s.now_playing_without_queue().paused_at_item_end {
+                self.smart.ended_while_playing = true;
+            }
+        }
+    }
+}
