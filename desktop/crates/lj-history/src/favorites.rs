@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The listener's favourites, newest first (port of `Favorites.kt`). File: `favorites.txt`, one
-//! track id per line, joined by `\n` without a final line feed; blank lines are ignored on load.
+//! track id per line, joined by `\n` without a final line feed; blank lines are ignored on load,
+//! and an id stored twice is read once (the first kept).
 
 use std::collections::HashSet;
 use std::io;
@@ -73,12 +74,15 @@ impl<S: LinesStore> Favorites<S> {
     fn loaded(&self) -> io::Result<MutexGuard<'_, Inner<S>>> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !inner.loaded {
+            // Every write keeps one heart a track; a file that holds one twice (an edit by hand)
+            // is read the same way, the first kept. Reading writes nothing back.
             let read = inner.store.read()?;
-            inner.ids.extend(
-                read.into_iter()
-                    .filter(|l| !kotlin::is_blank(l))
-                    .map(TrackId::new),
-            );
+            let ids: Vec<TrackId> = read
+                .into_iter()
+                .filter(|l| !kotlin::is_blank(l))
+                .map(TrackId::new)
+                .collect();
+            inner.ids.extend(distinct(&ids));
             inner.loaded = true;
         }
         Ok(inner)

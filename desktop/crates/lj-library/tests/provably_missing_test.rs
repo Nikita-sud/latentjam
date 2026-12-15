@@ -90,6 +90,22 @@ fn hidden_tracks_whose_files_are_all_gone_are_no_hidden_tracks_to_show() {
     assert!(any_still_on_device(&track_ids(&["1"]), &present(&[])));
 }
 
+#[test]
+fn a_gone_track_named_twice_is_still_gone() {
+    assert!(!any_still_on_device(
+        &track_ids(&["1", "1"]),
+        &present(&["3"])
+    ));
+    assert!(!any_still_on_device(
+        &track_ids(&["1", "2", "1"]),
+        &present(&["3"])
+    ));
+    assert!(any_still_on_device(
+        &track_ids(&["1", "3", "1"]),
+        &present(&["3"])
+    ));
+}
+
 // LibraryScanTest.kt
 
 #[test]

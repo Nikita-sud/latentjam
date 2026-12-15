@@ -91,12 +91,12 @@ pub fn provably_missing(
 }
 
 /// Whether any of `ids` is still a file on the device, as far as `present` can say: false only
-/// when every one of them is provably gone.
-///
-/// Kotlin compares the size of the missing SET with the size of the `ids` collection, so a
-/// repeated id that is gone still leaves the answer true (see the crate report).
+/// when every one of them is provably gone. The missing ids come without repeats, so they are
+/// counted against the distinct ids: a gone track named twice is still gone.
 pub fn any_still_on_device(ids: &[TrackId], present: &HashSet<TrackId>) -> bool {
-    !ids.is_empty() && provably_missing(ids, present, &|_| true).len() < ids.len()
+    !ids.is_empty()
+        && provably_missing(ids, present, &|_| true).len()
+            < ids.iter().collect::<HashSet<_>>().len()
 }
 
 /// Read-only port onto the device's music collection (Kotlin's `MusicLibrary`, synchronous).
