@@ -87,9 +87,41 @@ pub struct Status {
     pub total: usize,
     /// "About N min left", once there is evidence.
     pub eta_minutes: Option<u32>,
-    /// Slower: music plays, or the computer runs on its battery.
-    pub throttled: bool,
+    /// Slower, and why: music plays, or the computer runs on its battery (`None`: full speed,
+    /// or not at work).
+    pub slower: Option<Slower>,
     pub failures: Vec<Failure>,
+}
+
+/// Why the analysis runs slower: the sound and the window come first while music plays, and a
+/// battery lasts longer (the phone slows down in Battery Saver only; a computer's battery is
+/// its nearest match).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slower {
+    Playing,
+    OnBattery,
+    PlayingOnBattery,
+}
+
+impl Slower {
+    /// The reason for these two conditions, `None` when neither holds.
+    pub fn of(playing: bool, on_battery: bool) -> Option<Slower> {
+        match (playing, on_battery) {
+            (true, true) => Some(Slower::PlayingOnBattery),
+            (true, false) => Some(Slower::Playing),
+            (false, true) => Some(Slower::OnBattery),
+            (false, false) => None,
+        }
+    }
+
+    /// As the app's log says it.
+    pub fn log_words(self) -> &'static str {
+        match self {
+            Slower::Playing => "slower while music plays",
+            Slower::OnBattery => "slower on battery",
+            Slower::PlayingOnBattery => "slower while music plays on battery",
+        }
+    }
 }
 
 impl Status {
@@ -273,7 +305,7 @@ impl Analysis {
             done: 0,
             total: 0,
             eta_minutes: None,
-            throttled: false,
+            slower: None,
             failures: Vec::new(),
         };
         let shared = Arc::new(Shared {
@@ -710,11 +742,15 @@ impl Scheduler {
     }
 
     fn wanted_controls(&self) -> (bool, bool) {
-        let on_battery = self.power.is_some_and(|p| p.on_battery);
         (
             self.user_paused || self.battery_wait,
-            self.playing || on_battery,
+            self.slower().is_some(),
         )
+    }
+
+    /// Why the pass runs slower now, if it does.
+    fn slower(&self) -> Option<Slower> {
+        Slower::of(self.playing, self.power.is_some_and(|p| p.on_battery))
     }
 
     fn apply_controls(&mut self) {
@@ -910,17 +946,14 @@ impl Scheduler {
                 .is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_secs(30))
         {
             self.logged_at = Some(now);
-            let (paused, throttled) = self.wanted_controls();
+            let (paused, _) = self.wanted_controls();
+            let slower = self.slower().filter(|_| !paused);
             eprintln!(
                 "[analysis] {} of {}{}{}",
                 self.analysed + self.indexed,
                 self.total,
                 if paused { ", paused" } else { "" },
-                if throttled {
-                    ", slower (playing or on battery)"
-                } else {
-                    ""
-                }
+                slower.map_or(String::new(), |w| format!(", {}", w.log_words()))
             );
         }
         if now >= self.next_power {
@@ -961,7 +994,7 @@ impl Scheduler {
     }
 
     fn status(&self) -> Status {
-        let (paused, throttled) = self.wanted_controls();
+        let (paused, _) = self.wanted_controls();
         let running = self.job_running();
         let state = match &self.state {
             State::Running | State::Loading | State::Syncing if running && paused => {
@@ -1001,7 +1034,7 @@ impl Scheduler {
             done,
             total: self.total,
             eta_minutes,
-            throttled: throttled && running && !paused,
+            slower: self.slower().filter(|_| running && !paused),
             failures,
         }
     }
