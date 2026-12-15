@@ -902,8 +902,15 @@ fn draws_in(said: &str) -> u32 {
 
 /// One start for measuring: `backend` as the toolkit's switch takes it (none: its own choice),
 /// `song` to play into nothing from the start. Waits for the first drawn frame, then until
-/// `until` after the start, and writes what the program cost to `drawing.log`.
-fn measure(what: &str, backend: Option<&str>, home: &Path, song: Option<&Path>, until: Duration) {
+/// `until` after the start, and writes what the program cost to `drawing.log`. Says whether a
+/// graphics card drew the window (the program's own line about it).
+fn measure(
+    what: &str,
+    backend: Option<&str>,
+    home: &Path,
+    song: Option<&Path>,
+    until: Duration,
+) -> bool {
     let shots = shots_dir();
     let log_path = shots.join(format!(
         "drawing-{}.log",
@@ -919,6 +926,7 @@ fn measure(what: &str, backend: Option<&str>, home: &Path, song: Option<&Path>, 
         .env("LATENTJAM_GRAPHICS", "1")
         .env("LATENTJAM_FRAMES", "1")
         .env_remove("ICED_BACKEND")
+        .env_remove("WGPU_POWER_PREF")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log);
@@ -968,10 +976,8 @@ fn measure(what: &str, backend: Option<&str>, home: &Path, song: Option<&Path>, 
     let at_end = cost_of(&running.0);
     let graphics = graphics_memory_of(running.0.id());
     let text = said();
-    let card = text
-        .lines()
-        .find(|l| l.starts_with("[graphics] card:"))
-        .unwrap_or("[graphics] no card taken: the processor draws (tiny-skia)");
+    let card_line = text.lines().find(|l| l.starts_with("[graphics] card:"));
+    let card = card_line.unwrap_or("[graphics] no card taken: the processor draws (tiny-skia)");
     assert!(
         text.contains("[audio] output: null"),
         "{what}: a song would have been heard:\n{text}"
@@ -1016,10 +1022,12 @@ fn measure(what: &str, backend: Option<&str>, home: &Path, song: Option<&Path>, 
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "{what}: ended with {status}:\n{}", said());
+    card_line.is_some()
 }
 
-/// Nothing is judged here but that the program starts, draws, plays into nothing and closes in
-/// both ways of drawing; the numbers are for a person (`drawing.log`).
+/// The program starts, draws, plays into nothing and closes in each way of drawing, and its own
+/// choice is the right one: the processor when Windows has no real graphics card (a GitHub
+/// runner), a card when it has one. The numbers are for a person (`drawing.log`).
 #[test]
 fn what_drawing_costs_is_written_down() {
     /// At rest the program has settled long before this; playing, this is where the other
@@ -1045,14 +1053,31 @@ fn what_drawing_costs_is_written_down() {
     let home = scratch("drawing");
     let song = home.join("A minute of silence.wav");
     std::fs::write(&song, silence(60)).unwrap();
+    let real = lj_platform::real_graphics_card();
+    // "wgpu" by name is what the toolkit took by itself before the program chose: on a machine
+    // without a card, Windows' stand-in for one.
     for (name, backend) in [
-        ("the toolkit's choice", None),
+        ("the program's choice", None),
+        ("wgpu", Some("wgpu")),
         ("tiny-skia", Some("tiny-skia")),
     ] {
         let at_rest = format!("{name}, at rest");
-        measure(&at_rest, backend, &home, None, AT_REST);
+        let card_at_rest = measure(&at_rest, backend, &home, None, AT_REST);
         let playing = format!("{name}, playing");
-        measure(&playing, backend, &home, Some(&song), PLAYING);
+        let card_playing = measure(&playing, backend, &home, Some(&song), PLAYING);
+        let expected = match (backend, real) {
+            (None, Some(real)) => Some(real),
+            (None, None) => None,
+            (Some("tiny-skia"), _) => Some(false),
+            (Some(_), _) => Some(true),
+        };
+        if let Some(expected) = expected {
+            assert_eq!(
+                (card_at_rest, card_playing),
+                (expected, expected),
+                "{name}: a card drew the window (at rest, playing), with a real card: {real:?}"
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&home);
 }
