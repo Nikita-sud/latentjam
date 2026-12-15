@@ -29,6 +29,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod knn;
+pub mod kt;
 pub mod math;
 pub mod mt19937;
 pub mod nth_element;
