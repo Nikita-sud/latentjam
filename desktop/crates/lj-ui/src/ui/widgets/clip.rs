@@ -59,7 +59,7 @@ pub fn ellipsize<'a>(
     }
 }
 
-type Para = <iced::Renderer as text::Renderer>::Paragraph;
+pub(crate) type Para = <iced::Renderer as text::Renderer>::Paragraph;
 
 thread_local! {
     /// Shaped lines, ready to draw, by (text, size, font, room). A paragraph is a shared pointer:
@@ -105,7 +105,7 @@ fn shape(text: &str, ty: Type) -> Para {
 
 /// `text` shaped and, when wider than `width`, cut with "…"; from the cache when it was made
 /// before.
-fn line(text: &str, ty: Type, width: f32) -> Para {
+pub(crate) fn line(text: &str, ty: Type, width: f32) -> Para {
     let k = key(text, ty, width);
     if let Some(hit) = LINES.with(|c| c.borrow().get(&k).cloned()) {
         return hit;

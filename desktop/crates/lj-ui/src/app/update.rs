@@ -63,7 +63,7 @@ impl App {
         let name = began.map(|_| crate::frames::name(&message));
         let task = self.update_inner(message);
         self.sync_smart();
-        let task = Task::batch([task, self.sync_foryou()]);
+        let task = Task::batch([task, self.sync_foryou(), self.sync_map()]);
         crate::frames::step_done(began, || format!("update {}", name.unwrap_or_default()));
         self.catch_up();
         let (from, until) = self.quiet();
@@ -477,6 +477,7 @@ impl App {
                 self.scroll_top()
             }
             Message::ForYou(m) => self.update_foryou(m),
+            Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
@@ -490,6 +491,9 @@ impl App {
             }
             Message::MenuAction(a) => self.routed(Some(a)),
             Message::Key(key, mods) => {
+                if let Some(k) = self.map_key_for(&key, mods) {
+                    return self.update_map(super::map::Mp::Key(k));
+                }
                 self.routed(keys::action(&key, mods, cfg!(target_os = "macos")))
             }
         }
@@ -1007,7 +1011,13 @@ impl App {
         });
     }
 
-    fn open_under(&mut self, entries: Vec<Entry<Act>>, width: f32, anchor: Rectangle, end: bool) {
+    pub(super) fn open_under(
+        &mut self,
+        entries: Vec<Entry<Act>>,
+        width: f32,
+        anchor: Rectangle,
+        end: bool,
+    ) {
         if entries.is_empty() {
             return;
         }
@@ -1168,6 +1178,7 @@ impl App {
             }
             Act::X(x) => return self.update_x(x),
             Act::ForYou(m) => return self.update_foryou(m),
+            Act::Map(m) => return self.update_map(m),
         }
         Task::none()
     }

@@ -347,7 +347,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         Page::ForYou if empty_library => library_empty(app, f),
         Page::ForYou => super::foryou::view(app, f),
         Page::Mix(_) => super::foryou::mix(app, f),
-        other => placeholder(app, other),
+        Page::Map if empty_library => library_empty(app, f),
+        Page::Map => super::map::view(app, f),
     };
     container(body)
         .width(Length::Fill)
@@ -982,7 +983,6 @@ pub(super) fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
     let p = app.look.p;
     let head = header(app, Head::new(page_name(page)));
     let line = match page {
-        Page::Map => s::MAP_SOON,
         Page::Playlists => s::PLAYLISTS_SOON,
         Page::Folders => s::FOLDERS_SOON,
         Page::Statistics => s::STATISTICS_SOON,

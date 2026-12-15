@@ -183,6 +183,34 @@ fn named(n: Named, m: Modifiers, primary: bool, plain: bool, mac: bool) -> Optio
     }
 }
 
+/// The Map's own keys (the desktop design's "+ / − / 0, arrows"), taken before the table
+/// above while the Map is the page in front: plain arrows move the map (elsewhere they seek),
+/// "+" and "−" zoom, 0 resets the view, Tab and Shift+Tab walk the regions, Enter plays the
+/// selected one. Keys with Ctrl, ⌘ or Alt stay the window's.
+pub fn map_key(key: &Key, m: Modifiers, mac: bool) -> Option<crate::app::map::Key> {
+    use crate::app::map::Key as K;
+    let primary = if mac { m.logo() } else { m.control() };
+    let other = if mac { m.control() } else { m.logo() };
+    if primary || other || m.alt() {
+        return None;
+    }
+    match key {
+        Key::Named(Named::ArrowLeft) => Some(K::Pan(-1.0, 0.0)),
+        Key::Named(Named::ArrowRight) => Some(K::Pan(1.0, 0.0)),
+        Key::Named(Named::ArrowUp) => Some(K::Pan(0.0, -1.0)),
+        Key::Named(Named::ArrowDown) => Some(K::Pan(0.0, 1.0)),
+        Key::Named(Named::Tab) => Some(K::Region(m.shift())),
+        Key::Named(Named::Enter) if !m.shift() => Some(K::Enter),
+        Key::Character(c) => match c.as_str() {
+            "+" | "=" => Some(K::ZoomIn),
+            "-" | "_" | "\u{2212}" => Some(K::ZoomOut),
+            "0" if !m.shift() => Some(K::Reset),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +383,40 @@ mod tests {
             Some(Action::Fullscreen)
         );
         assert_eq!(action(&named_key(Named::F11), NONE, true), None);
+    }
+
+    #[test]
+    fn the_map_takes_arrows_zoom_keys_tab_and_enter() {
+        use crate::app::map::Key as K;
+        let arrow = |n| map_key(&named_key(n), NONE, false);
+        assert_eq!(arrow(Named::ArrowLeft), Some(K::Pan(-1.0, 0.0)));
+        assert_eq!(arrow(Named::ArrowDown), Some(K::Pan(0.0, 1.0)));
+        assert_eq!(map_key(&ch("+"), Modifiers::SHIFT, false), Some(K::ZoomIn));
+        assert_eq!(map_key(&ch("="), NONE, true), Some(K::ZoomIn));
+        assert_eq!(map_key(&ch("-"), NONE, false), Some(K::ZoomOut));
+        assert_eq!(map_key(&ch("0"), NONE, false), Some(K::Reset));
+        assert_eq!(
+            map_key(&named_key(Named::Tab), NONE, false),
+            Some(K::Region(false))
+        );
+        assert_eq!(
+            map_key(&named_key(Named::Tab), Modifiers::SHIFT, false),
+            Some(K::Region(true))
+        );
+        assert_eq!(
+            map_key(&named_key(Named::Enter), NONE, false),
+            Some(K::Enter)
+        );
+        // The window's own shortcuts stay the window's: Ctrl+0…, Ctrl/⌘+arrows, Alt+arrows.
+        assert_eq!(map_key(&ch("0"), Modifiers::CTRL, false), None);
+        assert_eq!(
+            map_key(&named_key(Named::ArrowRight), Modifiers::LOGO, true),
+            None
+        );
+        assert_eq!(
+            map_key(&named_key(Named::ArrowLeft), Modifiers::ALT, false),
+            None
+        );
+        assert_eq!(map_key(&ch("s"), NONE, false), None);
     }
 }

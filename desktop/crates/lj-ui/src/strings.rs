@@ -160,10 +160,102 @@ pub const CLOSE_QUEUE: &str = "Close queue";
 
 /// Placeholder pages: what the page will hold, and that it is not here yet.
 pub const SOON: &str = "This page is not in the desktop app yet. It comes in a later version.";
-pub const MAP_SOON: &str = "Your library as a map of sound.";
 pub const PLAYLISTS_SOON: &str = "Your playlists and the automatic ones.";
 pub const FOLDERS_SOON: &str = "Your music by the folders it lives in.";
 pub const STATISTICS_SOON: &str = "What you listen to, and when.";
+
+// ----- Map (MapTab.kt) -----
+
+pub const MAP_LENS_WORLDS: &str = "Worlds";
+pub const MAP_LENS_PLAYS: &str = "Plays";
+pub const MAP_LENS_NEVER_PLAYED: &str = "Never played";
+pub const MAP_LENS_SKIPS: &str = "Skips";
+pub const MAP_SELECT_REGION: &str = "Choose region";
+pub const MAP_RESET_VIEW: &str = "Reset map view";
+/// The desktop design's hint under the region card (the phone's speaks of two fingers).
+pub const MAP_HINT: &str = "Scroll to zoom, drag to move.";
+pub const MAP_ZOOM_IN: &str = "Zoom in";
+pub const MAP_ZOOM_OUT: &str = "Zoom out";
+/// The zoom buttons' faces (their names are the tooltips).
+pub const MAP_ZOOM_IN_GLYPH: &str = "+";
+pub const MAP_ZOOM_OUT_GLYPH: &str = "\u{2212}";
+pub const MAP_PLAY_UNHEARD: &str = "Play unheard";
+pub const MAP_PLAY_REGION: &str = "Play region";
+pub const MAP_EMPTY_INDEXING: &str =
+    "Still reading your library. The map appears when indexing finishes.";
+pub const MAP_EMPTY_BUILDING: &str = "Working out the shape of your library. This can take a little while, especially on a large one.";
+pub const MAP_MEMORY_LIMITED: &str =
+    "Not enough free memory to calculate the map. Close other apps and reopen the map.";
+pub const MAP_UNAVAILABLE: &str = "The map could not be calculated. Reopen it to try again.";
+/// Desktop: "Use SMART" switched off (the phone's map has no such state).
+pub const MAP_SMART_OFF: &str =
+    "The map is drawn from SMART\u{2019}s analysis. Turn on Use SMART in Settings to see it.";
+/// Desktop: the phone's small spinner beside the reset button, in words.
+pub const MAP_UPDATING: &str = "Updating\u{2026}";
+pub const MAP_LEGEND_SELECTED: &str = "selected region";
+pub const MAP_LEGEND_REST: &str = "rest of the library";
+pub const MAP_LEGEND_NEVER: &str = "never played";
+pub const MAP_LEGEND_PLAYED: &str = "played at least once";
+pub const MAP_LEGEND_NEVER_SKIPS: &str = "never skipped";
+pub const MAP_LEGEND_ALWAYS_SKIPS: &str = "always skipped";
+/// Desktop: the ends of the Plays lens' ramp (the phone draws the ramp alone).
+pub const MAP_LEGEND_FEW_PLAYS: &str = "fewer plays";
+pub const MAP_LEGEND_MANY_PLAYS: &str = "more plays";
+
+/// `count_regions`.
+pub fn regions(n: usize) -> String {
+    if n == 1 {
+        "1 region".to_string()
+    } else {
+        format!("{n} regions")
+    }
+}
+
+/// `map_headline_worlds_partial`, "Click" for "Tap".
+pub fn map_headline_worlds_partial(claimed: usize, drawn: &str, regions: &str) -> String {
+    format!("{claimed} of {drawn} across {regions}. Click one to hear what\u{2019}s in it.")
+}
+
+/// `map_headline_plays`.
+pub fn map_headline_plays(tracks: &str, percent: i32) -> String {
+    format!("Within mapped regions, half of all plays come from {tracks} \u{2014} {percent}% of their tracks.")
+}
+
+/// `map_headline_never_played`.
+pub fn map_headline_never_played(n: i32, total: &str, region: &str, percent: i32) -> String {
+    format!("In mapped regions, {n} of {total} have never been played. {region} is {percent}% untouched.")
+}
+
+/// `map_headline_skips`.
+pub fn map_headline_skips(region: &str, percent: i32) -> String {
+    format!("You bail out of {region} more than anywhere else \u{2014} {percent}% of starts.")
+}
+
+/// `map_headline_unplayed_total`.
+pub fn map_headline_unplayed_total(n: i32, total: &str) -> String {
+    format!("Mapped regions: {total} \u{b7} No recorded plays: {n}.")
+}
+
+/// `map_region_unplayed`.
+pub fn map_region_unplayed(n: i32) -> String {
+    format!("Not played here: {n}")
+}
+
+/// A region's size in the region list (`count_tracks`, kept in one piece: the list's hint
+/// column splits key names at spaces).
+pub fn map_region_size(n: usize) -> String {
+    tracks(n).replace(' ', "\u{a0}")
+}
+
+/// `map_dot_outside_hint`.
+pub fn map_dot_outside_hint(region: &str) -> String {
+    format!("Closest region: {region}")
+}
+
+/// `map_empty_too_large`.
+pub fn map_too_large(tracks: &str, cap: &str) -> String {
+    format!("Your library has {tracks} \u{2014} more than the {cap} the map can currently draw.")
+}
 
 // ----- For You (ForYouTab.kt) -----
 
