@@ -144,7 +144,8 @@ public class SmartExclusions(
         lines.forEach { line ->
             val value = line.substringAfter(':', "").decodeHex() ?: return@forEach
             when (line.substringBefore(':')) {
-                "T" -> tracks += TrackId(value)
+                // As [normalized] keeps them: a line with no id ("T" or "T:") names no track.
+                "T" -> value.takeIf(String::isNotBlank)?.let { tracks += TrackId(it) }
                 "A" -> value.takeIf(String::isNotBlank)?.let(artists::add)
             }
         }

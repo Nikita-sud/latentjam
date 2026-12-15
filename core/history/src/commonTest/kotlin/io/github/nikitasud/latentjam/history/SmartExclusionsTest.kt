@@ -103,6 +103,13 @@ class SmartExclusionsTest {
         assertEquals(setOf("Muse"), exclusions.state.value.artists)
     }
 
+    @Test
+    fun aTrackLineWithNoIdExcludesNoTrack() = runTest {
+        // "20" is a lone space, "7431" is "t1".
+        val store = FakeStore(lines = listOf("T", "T:", "T:20", "T:7431"))
+        assertEquals(setOf(TrackId("t1")), SmartExclusions(store).load().trackIds)
+    }
+
     private class FakeStore(
         private var lines: List<String> = emptyList(),
         private val failWrites: Boolean = false,
