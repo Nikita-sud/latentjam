@@ -12,6 +12,7 @@
 //! order is an error naming the file and line, so a change of the export's format is noticed.
 //! `out/calls.jsonl` and the other outputs are streamed scenario by scenario ([`GoldenStream`]).
 
+pub mod artist_adapter;
 pub mod inputs;
 pub mod journey_check;
 pub mod json;

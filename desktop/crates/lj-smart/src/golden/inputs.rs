@@ -434,9 +434,9 @@ impl TextEncoderData {
     /// The encoder's output width.
     pub const DIM: usize = 384;
 
-    /// The vector of string `i`.
-    pub fn vector(&self, i: usize) -> &[f32] {
-        &self.vectors[i * Self::DIM..(i + 1) * Self::DIM]
+    /// The vector of string `i`; `None` past the end.
+    pub fn vector(&self, i: usize) -> Option<&[f32]> {
+        self.vectors.get(i * Self::DIM..(i + 1) * Self::DIM)
     }
 }
 
