@@ -3,19 +3,29 @@
 
 //! What the player is asked to do and what it shows.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use lj_core::{MediaButton, Track};
 use lj_dsp::EqSettings;
-use lj_playback::model::{RepeatMode, TrackDescriptor};
+use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 use lj_playback::sleep_timer::SleepTimerState;
+
+use crate::smart::SmartAnswer;
 
 /// A request to the player. Rows are indices into the queue as [`PlayerState::queue`] shows it.
 #[derive(Clone, Debug)]
 pub enum Command {
-    /// Plays `tracks` from row `index` (with shuffle on, that track first and the rest shuffled).
+    /// Plays `tracks` from row `index` (`play`, PlaybackController.ios.kt:853): with shuffle on,
+    /// that track first and the rest shuffled; in SMART, that track alone, SMART adding the rest.
     PlayTracks {
+        tracks: Vec<TrackDescriptor>,
+        index: usize,
+    },
+    /// As [`Command::PlayTracks`], except that in SMART the rows keep their order and SMART
+    /// continues after the last one (`playInOrder`): a For You mix.
+    PlayInOrder {
         tracks: Vec<TrackDescriptor>,
         index: usize,
     },
@@ -35,8 +45,27 @@ pub enum Command {
     SetRepeat(RepeatMode),
     /// Off → all → one → off.
     CycleRepeat,
+    /// Shuffle on (`ShuffleMode::On`) or off (`ShuffleMode::Off`).
     SetShuffle(bool),
+    /// The mode button: off → shuffle → SMART → off, SMART left out while it is not available
+    /// (`cycleShuffleMode`).
     ToggleShuffle,
+    /// A mode asked for by name; SMART becomes plain order while it is not available
+    /// (`setShuffleMode`).
+    SetShuffleMode(ShuffleMode),
+    /// Whether SMART can be a mode ("Use SMART" in Settings, and an engine to plan with). Off, a
+    /// SMART queue goes on in plain order with what it holds (`setSmartAvailable`).
+    SetSmartAvailable(bool),
+    /// How many tracks SMART keeps ahead of the playing one (`setSmartQueueLength`).
+    SetSmartQueueLength(i32),
+    /// The tracks SMART may recommend (the library less hidden and excluded tracks): SMART rows
+    /// ahead that left it go (`setSmartLibrary`).
+    SetSmartLibrary(Arc<HashSet<TrackId>>),
+    /// A SMART setting changed (artist variety, a playlist marked "keep together"): the SMART rows
+    /// ahead are planned again (`invalidateSmartFuture`).
+    InvalidateSmartFuture,
+    /// SMART's answer to the player's request.
+    SmartAnswer(SmartAnswer),
     /// 0..=1.
     SetVolume(f32),
     SetCrossfadeSeconds(i32),
@@ -80,7 +109,14 @@ pub struct PlayerState {
     /// -1: no row.
     pub queue_index: i32,
     pub repeat: RepeatMode,
-    pub shuffle: bool,
+    pub shuffle_mode: ShuffleMode,
+    /// SMART can be chosen as a mode.
+    pub smart_available: bool,
+    /// SMART is choosing the next track and nothing is queued after the playing one.
+    pub smart_planning: bool,
+    /// Rows SMART added only to keep the music going, not as recommendations
+    /// (`smartContinuationIds`); the queue labels them.
+    pub smart_continuations: Arc<[TrackId]>,
     pub volume: f32,
     pub crossfade_seconds: i32,
     pub equalizer: EqSettings,
@@ -100,7 +136,10 @@ impl Default for PlayerState {
             queue: Arc::from(Vec::new()),
             queue_index: -1,
             repeat: RepeatMode::Off,
-            shuffle: false,
+            shuffle_mode: ShuffleMode::Off,
+            smart_available: false,
+            smart_planning: false,
+            smart_continuations: Arc::from(Vec::new()),
             volume: 1.0,
             crossfade_seconds: 0,
             equalizer: EqSettings::default(),

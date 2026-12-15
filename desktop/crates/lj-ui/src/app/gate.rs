@@ -36,7 +36,7 @@ pub struct Rest(String);
 impl Rest {
     pub fn of(s: &PlayerState) -> Rest {
         Rest(format!(
-            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}",
+            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{:?}",
             s.track.as_ref().map(|t| &t.id),
             s.playing,
             s.duration_ms,
@@ -44,7 +44,10 @@ impl Rest {
             s.queue.len(),
             s.queue_index,
             s.repeat,
-            s.shuffle,
+            s.shuffle_mode,
+            s.smart_available,
+            s.smart_planning,
+            Arc::as_ptr(&s.smart_continuations),
             s.volume.to_bits(),
             s.crossfade_seconds,
             s.equalizer,

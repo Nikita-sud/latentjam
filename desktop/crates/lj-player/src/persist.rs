@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What the player remembers across restarts: the queue and its row, the place in the track, the
-//! repeat and shuffle modes, the volume, the crossfade and the equalizer. The phone saves the queue
+//! repeat and shuffle modes (SMART's labels with them), the volume, the crossfade and the equalizer. The phone saves the queue
 //! as track ids it looks up in its library again (`ResumePlayback`, AppGraph.kt); the desktop keeps
 //! each row whole (file, title, length), so a queue plays at launch before the library is scanned,
 //! and a file opened from outside the library comes back too.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use lj_core::TrackId;
 use lj_dsp::equalizer::{BANDS, BAND_LEVEL_RANGE, BASS_RANGE, PREAMP_RANGE};
 use lj_dsp::EqSettings;
 use lj_playback::crossfade::sanitize_crossfade_seconds;
-use lj_playback::model::{RepeatMode, TrackDescriptor};
+use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor};
 use serde::{Deserialize, Serialize};
 
 /// The file's name in the data folder.
@@ -134,7 +135,16 @@ pub struct SavedPlayback {
     pub source_queue: Vec<SavedTrack>,
     /// "OFF", "ALL" or "ONE".
     pub repeat: String,
+    /// Shuffle on or SMART (what files written before SMART said).
     pub shuffle: bool,
+    /// "OFF", "ON" or "SMART" (`ShuffleMode.name`); empty in files written before SMART, which
+    /// [`shuffle`](Self::shuffle) then decides.
+    pub shuffle_mode: String,
+    /// Queued rows SMART added only to keep the music going (`smartContinuationIds`).
+    pub smart_continuation_ids: Vec<String>,
+    /// SMART's plan position of each queued track it recommended (`smartPlanPositions`), so a
+    /// recommendation heard after a restart still reaches the history as SMART's.
+    pub smart_plan_positions: BTreeMap<String, i32>,
     pub volume: f32,
     pub crossfade_seconds: i32,
     pub equalizer: SavedEqualizer,
@@ -150,10 +160,23 @@ impl Default for SavedPlayback {
             source_queue: Vec::new(),
             repeat: "OFF".into(),
             shuffle: false,
+            shuffle_mode: String::new(),
+            smart_continuation_ids: Vec::new(),
+            smart_plan_positions: BTreeMap::new(),
             volume: 1.0,
             crossfade_seconds: 0,
             equalizer: SavedEqualizer::default(),
         }
+    }
+}
+
+/// The phone's name of a shuffle mode (`ShuffleMode.name`), as the history and the saved file
+/// write it.
+pub fn shuffle_mode_name(mode: ShuffleMode) -> &'static str {
+    match mode {
+        ShuffleMode::Off => "OFF",
+        ShuffleMode::On => "ON",
+        ShuffleMode::Smart => "SMART",
     }
 }
 
@@ -174,6 +197,17 @@ pub fn repeat_from_name(name: &str) -> RepeatMode {
 }
 
 impl SavedPlayback {
+    /// The saved shuffle mode; a file from before SMART says only whether shuffle was on.
+    pub fn mode(&self) -> ShuffleMode {
+        match self.shuffle_mode.as_str() {
+            "SMART" => ShuffleMode::Smart,
+            "ON" => ShuffleMode::On,
+            "OFF" => ShuffleMode::Off,
+            _ if self.shuffle => ShuffleMode::On,
+            _ => ShuffleMode::Off,
+        }
+    }
+
     /// The queue as playback takes it back.
     pub fn tracks(&self) -> Vec<TrackDescriptor> {
         self.queue.iter().map(TrackDescriptor::from).collect()
@@ -226,6 +260,14 @@ impl SavedPlayback {
         }
         self.queue.retain(|t| !t.id.is_empty());
         self.source_queue.retain(|t| !t.id.is_empty());
+        // SMART's labels belong to rows of this queue only, and a plan position is at least 1
+        // (`decodeResumeQueueState`, AppSettings.kt).
+        let queued: std::collections::HashSet<&str> =
+            self.queue.iter().map(|t| t.id.as_str()).collect();
+        self.smart_continuation_ids
+            .retain(|id| queued.contains(id.as_str()));
+        self.smart_plan_positions
+            .retain(|id, position| *position >= 1 && queued.contains(id.as_str()));
         if self.queue.is_empty() {
             self.index = -1;
             self.position_ms = 0;

@@ -17,7 +17,7 @@ use lj_dsp::EqSettings;
 use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::model::{NowPlaying, PlaybackStart, RepeatMode, TrackDescriptor, TrackId};
 use lj_playback::queue_transitions::{
-    row_after_removing_current, source_order_keeping_current, source_queue_after_manual_insert,
+    row_after_removing_current, source_queue_after_manual_insert,
     source_queue_after_visible_reorder, SourceQueueInsertion,
 };
 use lj_playback::random::{shuffle, KotlinRandom};
@@ -29,8 +29,14 @@ use lj_playback::ShuffleMode;
 
 use crate::history::{HistoryRecorder, HistoryView};
 use crate::opener::{probe_format, AppOpener};
-use crate::persist::{self, repeat_from_name, repeat_name, resume_position_ms, SavedPlayback};
+use crate::persist::{
+    self, repeat_from_name, repeat_name, resume_position_ms, shuffle_mode_name, SavedPlayback,
+};
+use crate::smart::SmartPlanner;
 use crate::state::{Command, PlayerState, SleepRequest};
+
+mod smart_mode;
+use smart_mode::SmartQueue;
 
 /// Milliseconds since the Unix epoch.
 pub type Clock = Box<dyn FnMut() -> i64 + Send>;
@@ -112,7 +118,7 @@ struct SaveKey {
     index: i32,
     position_ms: i64,
     repeat: RepeatMode,
-    shuffle: bool,
+    mode: ShuffleMode,
     volume: f32,
     crossfade: i32,
     equalizer: EqSettings,
@@ -130,7 +136,10 @@ pub struct PlayerCore {
     retry_at: Option<i64>,
     pending: Option<Pending>,
     repeat: RepeatMode,
-    shuffle: bool,
+    /// Off, shuffle or SMART.
+    mode: ShuffleMode,
+    smart: SmartQueue,
+    planner: Option<Box<dyn SmartPlanner>>,
     volume: f32,
     crossfade_seconds: i32,
     equalizer: EqSettings,
@@ -204,7 +213,9 @@ impl PlayerCore {
             retry_at: None,
             pending: None,
             repeat: RepeatMode::Off,
-            shuffle: false,
+            mode: ShuffleMode::Off,
+            smart: SmartQueue::new(),
+            planner: None,
             volume: 1.0,
             crossfade_seconds: 0,
             equalizer: EqSettings::default(),
@@ -282,7 +293,19 @@ impl PlayerCore {
             return;
         };
         self.repeat = repeat_from_name(&saved.repeat);
-        self.shuffle = saved.shuffle;
+        // A saved SMART mode waits for word of whether SMART is available
+        // (`Command::SetSmartAvailable`), which turns it to plain order if not.
+        self.mode = saved.mode();
+        self.smart.restore_labels(
+            saved
+                .smart_continuation_ids
+                .iter()
+                .map(|id| TrackId(id.clone())),
+            saved
+                .smart_plan_positions
+                .iter()
+                .map(|(id, p)| (TrackId(id.clone()), *p)),
+        );
         self.volume = saved.volume;
         self.crossfade_seconds = saved.crossfade_seconds;
         self.equalizer = saved.equalizer.settings();
@@ -440,8 +463,29 @@ impl PlayerCore {
             self.shutdown();
             return;
         }
+        if matches!(
+            command,
+            Command::PlayTracks { .. }
+                | Command::PlayInOrder { .. }
+                | Command::OpenFiles(_)
+                | Command::PlayAt(_)
+                | Command::Toggle
+                | Command::Play
+                | Command::Pause
+                | Command::Next
+                | Command::Previous
+                | Command::SeekTo(_)
+                | Command::Stop
+        ) {
+            self.smart.listener_acted();
+        }
         match command {
-            Command::PlayTracks { tracks, index } => self.play_tracks(tracks, index),
+            Command::PlayTracks { tracks, index } => {
+                self.start_queue(tracks, index, HashMap::new(), false)
+            }
+            Command::PlayInOrder { tracks, index } => {
+                self.start_queue(tracks, index, HashMap::new(), true)
+            }
             Command::OpenFiles(paths) => self.open_files(&paths),
             Command::SetLibrary(tracks) => {
                 self.library = tracks;
@@ -469,8 +513,10 @@ impl PlayerCore {
             Command::Pause => self.pause(),
             Command::Next => {
                 if self.ensure_session() {
-                    if let Some(s) = self.session.as_mut() {
-                        s.skip_next();
+                    let moved = self.session.as_mut().is_some_and(|s| s.skip_next());
+                    if !moved {
+                        // SMART may be choosing the track after this one.
+                        self.smart_next_at_end();
                     }
                 }
             }
@@ -498,8 +544,20 @@ impl PlayerCore {
                 RepeatMode::All => RepeatMode::One,
                 RepeatMode::One => RepeatMode::Off,
             }),
-            Command::SetShuffle(on) => self.set_shuffle(on),
-            Command::ToggleShuffle => self.set_shuffle(!self.shuffle),
+            Command::SetShuffle(on) => self.apply_shuffle_mode(if on {
+                ShuffleMode::On
+            } else {
+                ShuffleMode::Off
+            }),
+            Command::ToggleShuffle => self.apply_shuffle_mode(self.mode.next(self.smart.available)),
+            Command::SetShuffleMode(mode) => {
+                self.apply_shuffle_mode(mode.allowed(self.smart.available))
+            }
+            Command::SetSmartAvailable(on) => self.set_smart_available(on),
+            Command::SetSmartQueueLength(length) => self.set_smart_queue_length(length),
+            Command::SetSmartLibrary(eligible) => self.set_smart_library(eligible),
+            Command::InvalidateSmartFuture => self.invalidate_smart_future(),
+            Command::SmartAnswer(answer) => self.on_smart_answer(answer),
             Command::SetVolume(v) => {
                 self.volume = if v.is_finite() {
                     v.clamp(0.0, 1.0)
@@ -550,6 +608,7 @@ impl PlayerCore {
             }),
             Command::Shutdown => {}
         }
+        self.smart_top_up();
         self.wake_output();
         self.apply_sleep_requests();
         let now = (self.clock)();
@@ -640,70 +699,6 @@ impl PlayerCore {
         out
     }
 
-    fn play_tracks(&mut self, tracks: Vec<TrackDescriptor>, index: usize) {
-        if tracks.is_empty() {
-            return;
-        }
-        let index = index.min(tracks.len() - 1);
-        self.last_error = None;
-        self.source_queue = tracks.clone();
-        let (queue, start) = if self.shuffle {
-            (self.shuffled_from(&tracks, index), 0)
-        } else {
-            (tracks, index)
-        };
-        self.queue_generation += 1;
-        if self.session.is_none() {
-            self.pending = Some(Pending {
-                queue: queue.clone(),
-                index: start,
-                position_ms: 0,
-                play: true,
-                ledger: None,
-                start: None,
-            });
-        }
-        if self.ensure_session() {
-            self.pending = None;
-            if let Some(s) = self.session.as_mut() {
-                s.play(queue, start);
-            }
-        }
-    }
-
-    fn set_shuffle(&mut self, on: bool) {
-        if self.shuffle == on {
-            return;
-        }
-        self.shuffle = on;
-        let (queue, index) = self.queue_and_index();
-        if queue.is_empty() || index < 0 || index as usize >= queue.len() {
-            return;
-        }
-        let index = index as usize;
-        if on {
-            // ShuffleMode ON: the playing track stays, the rest follow in a random order; the
-            // source queue keeps the order shuffle off returns to (applyShuffleMode,
-            // PlaybackController.ios.kt).
-            if self.source_queue.is_empty() {
-                self.source_queue = queue.clone();
-            }
-            let shuffled = self.shuffled_from(&queue, index);
-            self.apply_queue(shuffled, 0);
-        } else {
-            let order = source_order_keeping_current(&self.source_queue, &queue[index]);
-            self.apply_queue(order.tracks, order.current_index);
-        }
-    }
-
-    fn shuffle_mode(&self) -> ShuffleMode {
-        if self.shuffle {
-            ShuffleMode::On
-        } else {
-            ShuffleMode::Off
-        }
-    }
-
     /// Play next / Add to queue (playNext / addToQueue, PlaybackController.ios.kt).
     fn insert(&mut self, track: TrackDescriptor, insertion: SourceQueueInsertion) {
         let (mut queue, index) = self.queue_and_index();
@@ -745,6 +740,7 @@ impl PlayerCore {
             let index = index.max(0);
             self.apply_queue(queue, index);
         }
+        self.smart.release(&track.id);
         if let Some(s) = self.session.as_mut() {
             s.ledger_mut().queued_by_hand(track.id);
         }
@@ -770,7 +766,7 @@ impl PlayerCore {
         // A row moved ahead of the playhead was queued by hand (moved_toward_playhead).
         let toward = moved_toward_playhead(from_i, to_i, (index >= 0).then_some(new_index));
         self.source_queue =
-            source_queue_after_visible_reorder(&self.source_queue, &queue, self.shuffle_mode());
+            source_queue_after_visible_reorder(&self.source_queue, &queue, self.mode);
         self.apply_queue(queue, new_index);
         if toward {
             if let Some(s) = self.session.as_mut() {
@@ -785,6 +781,8 @@ impl PlayerCore {
             return;
         }
         let removed = queue.remove(row);
+        // The track stays out of SMART's top-ups for the rest of this queue.
+        self.smart.removed(removed.id.clone());
         if !queue.iter().any(|t| t.id == removed.id) {
             // No copy of it is left: it leaves the order shuffle off returns to as well, and a
             // later row of it is not the one the listener queued.
@@ -948,7 +946,7 @@ impl PlayerCore {
             self.last_error = Some(failed.join("; "));
         }
         if !tracks.is_empty() {
-            self.play_tracks(tracks, 0);
+            self.start_queue(tracks, 0, HashMap::new(), false);
             if !failed.is_empty() {
                 self.last_error = Some(failed.join("; "));
             }
@@ -1116,7 +1114,12 @@ impl PlayerCore {
         }
         if let Some(s) = self.session.as_mut() {
             s.poll();
-            for failure in s.take_failures() {
+            let failures = s.take_failures();
+            self.note_smart_queue_end();
+            let Some(s) = self.session.as_mut() else {
+                return;
+            };
+            for failure in failures {
                 let name = failure
                     .title
                     .clone()
@@ -1150,6 +1153,7 @@ impl PlayerCore {
         if let Some(h) = self.history.as_mut() {
             h.tick(now);
         }
+        self.smart_top_up();
         self.publish(now, false);
         // A cover read for the media controls may be ready while nothing else changed (paused).
         if self.media_art.is_some() {
@@ -1193,7 +1197,11 @@ impl PlayerCore {
             queue: self.queue_arc.clone(),
             queue_index: np.queue_index,
             repeat: self.repeat,
-            shuffle: self.shuffle,
+            shuffle_mode: self.mode,
+            smart_available: self.smart.available,
+            smart_planning: self.smart.planning()
+                && np.queue_index + 1 >= self.queue_arc.len() as i32,
+            smart_continuations: self.smart.continuations(),
             volume: self.volume,
             crossfade_seconds: self.crossfade_seconds,
             equalizer: self.equalizer,
@@ -1222,7 +1230,12 @@ impl PlayerCore {
                 duration_ms: self.state.duration_ms,
                 playing: self.state.playing,
                 start,
-                shuffle_mode: if self.shuffle { "ON" } else { "OFF" },
+                shuffle_mode: shuffle_mode_name(self.mode),
+                smart_plan_position: self
+                    .state
+                    .track
+                    .as_ref()
+                    .and_then(|t| self.smart.plan_positions.get(&t.id).copied()),
             };
             h.on_state(&view, now);
         }
@@ -1281,7 +1294,7 @@ impl PlayerCore {
             index: self.state.queue_index,
             position_ms: resume_position_ms(self.state.position_ms, self.state.playing),
             repeat: self.repeat,
-            shuffle: self.shuffle,
+            mode: self.mode,
             volume: self.volume,
             crossfade: self.crossfade_seconds,
             equalizer: self.equalizer,
@@ -1316,7 +1329,26 @@ impl PlayerCore {
                 Vec::new()
             },
             repeat: repeat_name(self.repeat).into(),
-            shuffle: self.shuffle,
+            shuffle: self.mode != ShuffleMode::Off,
+            shuffle_mode: shuffle_mode_name(self.mode).into(),
+            smart_continuation_ids: {
+                let mut ids: Vec<String> = self
+                    .smart
+                    .continuation_ids
+                    .iter()
+                    .filter(|id| queue.iter().any(|t| &t.id == *id))
+                    .map(|id| id.0.clone())
+                    .collect();
+                ids.sort();
+                ids
+            },
+            smart_plan_positions: self
+                .smart
+                .plan_positions
+                .iter()
+                .filter(|(id, p)| **p >= 1 && queue.iter().any(|t| &t.id == *id))
+                .map(|(id, p)| (id.0.clone(), *p))
+                .collect(),
             volume: self.volume,
             crossfade_seconds: self.crossfade_seconds,
             equalizer: (&self.equalizer).into(),
@@ -1337,7 +1369,10 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && Arc::ptr_eq(&a.queue, &b.queue)
         && a.queue_index == b.queue_index
         && a.repeat == b.repeat
-        && a.shuffle == b.shuffle
+        && a.shuffle_mode == b.shuffle_mode
+        && a.smart_available == b.smart_available
+        && a.smart_planning == b.smart_planning
+        && Arc::ptr_eq(&a.smart_continuations, &b.smart_continuations)
         && a.volume == b.volume
         && a.crossfade_seconds == b.crossfade_seconds
         && a.equalizer == b.equalizer

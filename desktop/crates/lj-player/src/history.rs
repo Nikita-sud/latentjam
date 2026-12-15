@@ -12,6 +12,7 @@
 //! phone when the app is not on screen, and so do Stop and quitting.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use lj_history::files::FileHistoryStore;
 use lj_history::types::{ListenEvent, ListenStart};
@@ -30,14 +31,17 @@ pub struct HistoryView {
     pub duration_ms: i64,
     pub playing: bool,
     pub start: Option<PlaybackStart>,
-    /// "OFF" or "ON" (the phone writes its shuffle mode's name).
+    /// "OFF", "ON" or "SMART" (the phone writes its shuffle mode's name).
     pub shuffle_mode: &'static str,
+    /// The playing track's position in the SMART plan that chose it, when SMART recommended it
+    /// (`smartPlanPositions[trackId]`, PlaybackHistoryRecorder.kt:230).
+    pub smart_plan_position: Option<i32>,
 }
 
 /// Turns player states into listens and writes them.
 pub struct HistoryRecorder {
     tracker: HistorySessionTracker,
-    history: ListeningHistory<FileHistoryStore>,
+    history: Arc<ListeningHistory<FileHistoryStore>>,
     paused_since: Option<i64>,
     settled: bool,
     last: Option<HistoryView>,
@@ -65,7 +69,9 @@ impl HistoryRecorder {
     pub fn in_directory(data_dir: &Path) -> HistoryRecorder {
         HistoryRecorder {
             tracker: HistorySessionTracker::default(),
-            history: ListeningHistory::new(FileHistoryStore::in_directory(data_dir)),
+            history: Arc::new(ListeningHistory::new(FileHistoryStore::in_directory(
+                data_dir,
+            ))),
             paused_since: None,
             settled: false,
             last: None,
@@ -120,6 +126,12 @@ impl HistoryRecorder {
         &self.history
     }
 
+    /// The log, shared: SMART reads the listens this recorder writes from the same copy, so it
+    /// never plans with a log older than the one on disk.
+    pub fn shared_history(&self) -> Arc<ListeningHistory<FileHistoryStore>> {
+        Arc::clone(&self.history)
+    }
+
     /// One player state, at `now_ms`. Equal states in a row are one.
     pub fn on_state(&mut self, view: &HistoryView, now_ms: i64) {
         if self.last.as_ref() == Some(view) {
@@ -167,6 +179,9 @@ impl HistoryRecorder {
             now_ms,
         )
         .playing(view.playing);
+        if let Some(position) = view.smart_plan_position {
+            snapshot = snapshot.plan(position);
+        }
         if let Some(signal) = signal.as_ref() {
             snapshot = snapshot.start(signal);
         }
