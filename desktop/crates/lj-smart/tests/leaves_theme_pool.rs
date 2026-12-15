@@ -1,18 +1,14 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! `ThemePoolTest.kt` over the stand-in snapshot.
-//!
-//! The track facts the Kotlin test gets from `TrackMeta` (genre families from `Genres.families`,
-//! the script language of title and artist, the era) are written out directly, since `TrackMeta`
-//! is ported with the text code: "Russian Pop" is the family set {pop}, "Metal" {metal}, "Jazz"
-//! {jazz}; Cyrillic titles are one language and Latin ones another. The two cases that build a
-//! `SmartChain` ("the theme channel brings far-sounding kin into the pool and the queue", "no
-//! theme changes nothing") wait for the chain's port.
+//! `ThemePoolTest.kt` over the chain snapshot, with the Kotlin test's `TrackMeta`s. The two cases
+//! that build a `SmartChain` are in `smart_chain.rs`.
 
-use lj_smart::chain::reference_space::{ReferenceSpace, ReferenceTrack};
+use lj_smart::chain::snapshot_space::ChainSnapshot;
 use lj_smart::chain::theme_pool::{self, ThemePool, FEATURES, FEATURE_NAMES};
 use lj_smart::chain::ChainSpace;
+use lj_smart::snapshot::{BuildOptions, SmartTrack};
+use lj_smart::text::metadata::TrackMeta;
 
 fn unit(parts: &[(usize, f32)]) -> Vec<f32> {
     let mut v = vec![0f32; 960];
@@ -26,25 +22,47 @@ fn unit(parts: &[(usize, f32)]) -> Vec<f32> {
     v
 }
 
-fn track(id: usize, audio: Vec<f32>, family: &str, language: &str, year: i32) -> ReferenceTrack {
-    let mut t = ReferenceTrack::new(id.to_string(), audio);
-    t.artists = vec![format!("artist {id}")];
-    t.genre_families = vec![family.to_string()];
-    t.language = Some(language.to_string());
-    t.era_year = Some(year);
-    t
+struct Row {
+    id: String,
+    audio: Vec<f32>,
+    meta: TrackMeta,
+}
+
+fn track(id: usize, audio: Vec<f32>, title: &str, artist: &str, genre: &str, year: i32) -> Row {
+    Row {
+        id: id.to_string(),
+        audio,
+        meta: TrackMeta::basic(Some(title), Some(artist), None, Some(genre), Some(year)),
+    }
+}
+
+fn build(rows: &[Row]) -> ChainSnapshot {
+    let tracks: Vec<SmartTrack<'_>> = rows
+        .iter()
+        .map(|r| SmartTrack::new(&r.id, &r.audio))
+        .collect();
+    let meta = rows.iter().map(|r| r.meta.clone()).collect();
+    ChainSnapshot::build::<()>(&tracks, meta, BuildOptions::default()).expect("usable rows")
 }
 
 /// Row 0 the seed (Russian pop, 2005); rows 1-30 sound like it (other genre, era, script); rows
 /// 31-36 sound far but share its genre, era and language; rows 37+ filler.
-fn library() -> ReferenceSpace {
-    let mut tracks = vec![track(0, unit(&[(0, 1.0)]), "pop", "cyrillic", 2005)];
+fn library() -> ChainSnapshot {
+    let mut tracks = vec![track(
+        0,
+        unit(&[(0, 1.0)]),
+        "Звезда",
+        "Певица",
+        "Russian Pop",
+        2005,
+    )];
     for i in 1..=30 {
         tracks.push(track(
             i,
             unit(&[(0, 1.0), (10 + i, 0.3)]),
-            "metal",
-            "latin",
+            &format!("Song {i}"),
+            &format!("Band {i}"),
+            "Metal",
             1985,
         ));
     }
@@ -52,8 +70,9 @@ fn library() -> ReferenceSpace {
         tracks.push(track(
             j,
             unit(&[(0, 0.1), (100 + j, 1.0)]),
-            "pop",
-            "cyrillic",
+            &format!("Песня {j}"),
+            &format!("Артист {j}"),
+            "Russian Pop",
             2007,
         ));
     }
@@ -61,12 +80,13 @@ fn library() -> ReferenceSpace {
         tracks.push(track(
             k,
             unit(&[(0, -1.0), (200 + k, 1.0)]),
-            "jazz",
-            "latin",
+            &format!("Filler {k}"),
+            &format!("F{k}"),
+            "Jazz",
             1950,
         ));
     }
-    ReferenceSpace::build(tracks).expect("usable rows")
+    build(&tracks)
 }
 
 const METADATA_THEME: [f32; 8] = [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0];
@@ -114,7 +134,7 @@ fn the_ranking_follows_the_weights() {
     let ranking = ThemePool::with_weights(METADATA_THEME).ranking(&space, 0, &eligible, None);
     let mut top: Vec<usize> = ranking[..6]
         .iter()
-        .map(|&r| space.tracks()[r].id.parse().expect("number"))
+        .map(|&r| space.id(r).expect("row").parse().expect("number"))
         .collect();
     top.sort();
     assert_eq!((31..=36).collect::<Vec<usize>>(), top);

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use lj_analysis::index::VectorTable;
 use lj_analysis::text::entities::fnv1a64;
-use lj_analysis::text::knowledge::{fingerprint, half_to_float, LANGUAGES};
+use lj_analysis::text::knowledge::{fingerprint, LANGUAGES};
 use lj_analysis::text::{
     foreign_entity, metadata_string, ArtistKnowledge, EntityIndex, KnowledgePack,
 };
@@ -28,6 +28,7 @@ use lj_smart::snapshot::engine::{build_press_snapshot, snapshot_rows, PressInput
 use lj_smart::snapshot::{
     CentredRows, Portable, ScaledRows, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM,
 };
+use lj_smart::text::ArtistAdapter;
 
 // ------------------------------------------------------------------------------ the fixture
 
@@ -258,89 +259,27 @@ fn pack_bytes(known: &[String]) -> Vec<u8> {
     out
 }
 
-/// `adapterBytes()` decoded: version 1, input 384, hidden 8, the first layer zero.
-struct Adapter {
-    width: usize,
-    hidden: usize,
-    w1: Vec<f32>,
-    b1: Vec<f32>,
-    w2: Vec<f32>,
-    b2: Vec<f32>,
-}
-
-impl Adapter {
-    fn fixture() -> Adapter {
-        let mut stream = Stream::new(0xADA97);
-        let (width, hidden) = (TEXT_DIM, 8);
-        let w1 = vec![half_to_float(0); hidden * width];
-        let b1 = vec![half_to_float(0); hidden];
-        let mut draw = |n: usize| -> Vec<f32> {
-            (0..n)
-                .map(|_| {
-                    half_to_float(u32::from(
-                        HALVES[stream.next_int(HALVES.len() as i32) as usize],
-                    ))
-                })
-                .collect()
-        };
-        let w2 = draw(width * hidden);
-        let b2 = draw(width);
-        Adapter {
-            width,
-            hidden,
-            w1,
-            b1,
-            w2,
-            b2,
-        }
+/// `adapterBytes()`: an ArtistAdapter v1 asset, input 384, hidden 8, the first layer zero, the
+/// second layer and its bias drawn from [`HALVES`].
+fn adapter_fixture() -> ArtistAdapter {
+    let mut stream = Stream::new(0xADA97);
+    let (width, hidden) = (TEXT_DIM, 8);
+    let mut out = b"LJADPT1\0".to_vec();
+    for v in [1u16, 0, width as u16, hidden as u16] {
+        out.extend_from_slice(&v.to_le_bytes());
     }
-
-    fn gelu(x: f32) -> f32 {
-        const SQRT_2_OVER_PI: f32 = 0.797_884_6;
-        0.5 * x * (1.0 + (f64::from(SQRT_2_OVER_PI * (x + 0.044715 * x * x * x))).tanh() as f32)
+    let zeros = hidden * width + hidden;
+    out.extend(std::iter::repeat_n(0u8, 2 * zeros));
+    for _ in 0..width * hidden + width {
+        let half = HALVES[stream.next_int(HALVES.len() as i32) as usize];
+        out.extend_from_slice(&half.to_le_bytes());
     }
-
-    /// `ArtistAdapter.descriptor(text)` (DenseWeights): `normalize(text + W2 · gelu(W1 · text + b1) + b2)`.
-    fn descriptor(&self, text: &[f32]) -> Option<Vec<f32>> {
-        if text.len() != self.width {
-            return None;
-        }
-        let h: Vec<f32> = (0..self.hidden)
-            .map(|j| {
-                let mut sum = self.b1[j];
-                for i in 0..self.width {
-                    sum += self.w1[j * self.width + i] * text[i];
-                }
-                Self::gelu(sum)
-            })
-            .collect();
-        let mut out: Vec<f32> = (0..self.width)
-            .map(|i| {
-                let mut sum = self.b2[i] + text[i];
-                for j in 0..self.hidden {
-                    sum += self.w2[i * self.hidden + j] * h[j];
-                }
-                sum
-            })
-            .collect();
-        let mut norm = 0f64;
-        for &v in &out {
-            norm += f64::from(v) * f64::from(v);
-        }
-        if norm <= 0.0 {
-            return None;
-        }
-        let scale = (1.0 / norm.sqrt()) as f32;
-        for v in out.iter_mut() {
-            *v *= scale;
-        }
-        Some(out)
-    }
+    ArtistAdapter::parse(&out).expect("adapter fixture")
 }
 
 struct Knowledge {
     pack: ArtistKnowledge,
-    adapter: Adapter,
+    adapter: ArtistAdapter,
 }
 
 impl Knowledge {
@@ -355,7 +294,7 @@ impl Knowledge {
         let pack = KnowledgePack::parse(pack_bytes(known)).unwrap();
         Knowledge {
             pack: ArtistKnowledge::new(Some(entities), Some(pack)),
-            adapter: Adapter::fixture(),
+            adapter: adapter_fixture(),
         }
     }
 

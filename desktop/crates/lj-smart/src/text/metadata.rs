@@ -10,12 +10,12 @@
 //! `VERSION_SUFFIX`, `WHITESPACE`) are matched by hand-written code; each function quotes its
 //! pattern. The shared-set caches of `TrackMeta`'s companion only save memory and are not ported.
 
-use super::descriptor::TrackDescriptor;
 use super::genres;
-use super::jvm::{
+use crate::kt::strings::{
     char_at_is, find_all, is_letter_or_number, is_python_space, is_regex_space, lowercase,
     run_length, slice, starts_with_at, trim, unit_before_is, word_boundary,
 };
+use crate::types::TrackDescriptor;
 
 /// `SAME_GENRE_BONUS`.
 pub const SAME_GENRE_BONUS: f32 = 1.20;
@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(c("song - remix - x"), None);
         assert_eq!(c("song - éremix"), Some(4));
         assert_eq!(c("- remix"), None);
-        assert!(!super::super::jvm::is_ascii_word('é'));
+        assert!(!crate::kt::strings::is_ascii_word('é'));
     }
 
     #[test]

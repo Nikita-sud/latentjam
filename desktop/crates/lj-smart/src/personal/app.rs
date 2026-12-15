@@ -25,7 +25,7 @@ use lj_history::types::{ListenEvent, TrackId};
 use super::evidence::personal_track;
 use super::model::{PersonalModel, PersonalTrack};
 use super::term::{PersonalChangedSink, PersonalInputs, RecencyMode};
-use super::types::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
+use crate::types::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
 
 /// `SMART_HISTORY_LIMIT`: how many recent listens [smart_history_for] projects.
 pub const SMART_HISTORY_LIMIT: usize = 10_000;
@@ -67,7 +67,7 @@ pub fn played_fraction(event: &ListenEvent) -> f32 {
     match event.track_duration_ms {
         Some(duration) if duration > 0 => {
             let f = (event.played_ms as f64 / duration as f64) as f32;
-            super::kt::coerce_in_f32(f, 0.0, 1.0)
+            crate::kt::coerce_in_f32(f, 0.0, 1.0)
         }
         _ => {
             if event.completed {
@@ -246,8 +246,6 @@ impl std::error::Error for CacheError {}
 /// A track's artist keys as SMART's chain reads them (`artistKeysOf`), or why it could not say.
 pub type ArtistKeysOf =
     Box<dyn Fn(&TrackDescriptor) -> Result<Vec<String>, BuildFailure> + Send + Sync>;
-/// `songVersionKey(track, artistKey, v2 = true)` (see [super::evidence::SongVersionKey]).
-pub type SongVersionKeyFn = Box<dyn Fn(&TrackDescriptor, &str) -> String + Send + Sync>;
 
 /// `PersonalModelCache`: SMART's personal evidence as a cache of the listening history, rebuilt
 /// when the log, the library or the local day changes, never stored. A build that did not fit in
@@ -256,7 +254,6 @@ pub type SongVersionKeyFn = Box<dyn Fn(&TrackDescriptor, &str) -> String + Send 
 /// stands for the Kotlin mutex).
 pub struct PersonalModelCache {
     artist_keys_of: ArtistKeysOf,
-    song_version_key: SongVersionKeyFn,
     local_day: Box<dyn Fn(i64) -> i64 + Send + Sync>,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     stamp: Option<[i64; 5]>,
@@ -269,16 +266,14 @@ pub struct PersonalModelCache {
 
 impl PersonalModelCache {
     /// `PersonalModelCache(history, artistKeysOf, localDay, clock)`; the history is passed to
-    /// [model](Self::model), the version key is the text module's.
+    /// [model](Self::model). `artistKeysOf` is the engine's (`SimilarityEngine.artistKeysOf`).
     pub fn new(
         artist_keys_of: ArtistKeysOf,
-        song_version_key: SongVersionKeyFn,
         local_day: Box<dyn Fn(i64) -> i64 + Send + Sync>,
         clock: Box<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
         PersonalModelCache {
             artist_keys_of,
-            song_version_key,
             local_day,
             clock,
             stamp: None,
@@ -362,7 +357,7 @@ impl PersonalModelCache {
         let mut tracks: Vec<PersonalTrack> = Vec::with_capacity(library.len());
         for t in library {
             let artists = (self.artist_keys_of)(t)?;
-            tracks.push(personal_track(t, artists, &*self.song_version_key));
+            tracks.push(personal_track(t, artists));
         }
         Ok(PersonalModel::build(
             &listens,

@@ -7,7 +7,7 @@
 //! Sets are `Vec<String>` in first-seen order, as the Kotlin's `LinkedHashSet`s iterate, without
 //! duplicates.
 
-use super::jvm::{is_blank, is_letter_or_digit_unit, lowercase, split_chars, trim};
+use crate::kt::strings::{is_blank, is_letter_or_digit_unit, lowercase, split_chars, trim};
 
 /// Token/phrase → family; the first alias found wins (`Genres.ALIASES`).
 const ALIASES: [(&str, &str); 25] = [

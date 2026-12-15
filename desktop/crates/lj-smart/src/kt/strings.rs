@@ -14,7 +14,7 @@
 //! `\s` and `\b` without `UNICODE_CHARACTER_CLASS` are ASCII on JDK 19 and later (JDK-8264160);
 //! on JDK 17 `\b` used `Character.isLetterOrDigit`. The JVM the app's tests run on is JDK 21.
 
-use super::unicode::{is_letter, is_number};
+use crate::text::unicode::{is_letter, is_number};
 
 /// Kotlin's `String.lowercase()` (`toLowerCase(Locale.ROOT)`, JDK 21 tables).
 pub fn lowercase(s: &str) -> String {

@@ -5,8 +5,8 @@
 //! pre-registered unit cases, with branch tests of the hand-written `SEP`, `CLAUSE` and
 //! `BY_CLAUSE` matchers.
 
+use lj_smart::kt::strings::lowercase;
 use lj_smart::text::credit_segments;
-use lj_smart::text::jvm::lowercase;
 
 const WHOLE: [&str; 2] = ["simon & garfunkel", "earth, wind & fire"];
 

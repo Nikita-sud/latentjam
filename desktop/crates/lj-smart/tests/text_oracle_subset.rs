@@ -39,26 +39,13 @@ fn strings_match_the_kotlin_outputs() {
         })
         .unzip();
     let failures = check_strings(&inputs, &outputs);
-    // The one known difference: Kotlin's lowercase() decides a final capital sigma with the JDK's
-    // word BreakIterator, lj_library::kt::lowercase with Unicode's Final_Sigma context. They
-    // disagree next to digits, dashes, apostrophes and periods inside a word, or marks.
-    let unexplained: Vec<&String> = failures
-        .iter()
-        .filter(|(s, _)| !s.contains('\u{3A3}'))
-        .map(|(_, m)| m)
-        .collect();
+    // Every value agrees, the final-sigma lowercase included (`lj_library::kt::lowercase` follows
+    // the JDK's word BreakIterator, as `ConditionalSpecialCasing` does).
     assert!(
-        unexplained.is_empty(),
+        failures.is_empty(),
         "{} mismatches, first: {:#?}",
-        unexplained.len(),
-        &unexplained[..unexplained.len().min(20)]
-    );
-    let mut sigma: Vec<&String> = failures.iter().map(|(s, _)| s).collect();
-    sigma.dedup();
-    assert!(
-        sigma.len() <= 12,
-        "sigma strings that differ: {}",
-        sigma.len()
+        failures.len(),
+        &failures[..failures.len().min(20)]
     );
 }
 

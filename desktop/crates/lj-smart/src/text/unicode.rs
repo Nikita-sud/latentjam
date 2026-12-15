@@ -13,8 +13,11 @@
 //! and run `python3 gen.py > src/text/unicode/tables.rs` from `desktop/crates/lj-smart`. The
 //! tests in `tests/text_unicode.rs` compare every code point with a JDK 21's answers.
 //!
-//! Should merge later with `lj-analysis`'s private `unicode` module (canonical decomposition and
-//! categories) and `lj-playback`'s search-fold tables: the same Unicode facts in three crates.
+//! `lj-analysis` has a private `unicode` module of the same Unicode version, but it holds less
+//! than this layer needs: general categories, canonical decompositions and combining classes, and
+//! no compatibility decompositions or primary composites, so it cannot give NFC, NFKD or NFKC.
+//! These tables are kept rather than widening that module's public surface; both are generated
+//! from Python's `unicodedata` 15.0, so where they overlap they hold the same facts.
 
 // BEGIN gen_text_unicode.py
 // import sys, unicodedata as u

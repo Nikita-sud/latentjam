@@ -4,7 +4,7 @@
 //! `Reanchor` (Reanchor.kt): the fused audio+descriptor cosine the chain's neighbourhood test reads,
 //! and the tail re-anchor's pure pieces (switched off in the app: [`ENABLED`] is false).
 
-use super::kt::norm;
+use crate::kt::norm;
 
 /// `Reanchor.ENABLED`.
 pub const ENABLED: bool = false;
@@ -17,9 +17,7 @@ pub const NICHE_MIN: usize = 3;
 /// `Reanchor.SEED_KEEP`.
 pub const SEED_KEEP: f32 = 0.4;
 
-/// `ChainConfig.SEM_SOUND_GATE_HIGH` (SmartChain.kt:104): the audio cosine from which a semantic
-/// match counts in full. Belongs to the chain; here because [`is_close_continuation`] reads it.
-pub const SEM_SOUND_GATE_HIGH: f32 = 0.2;
+pub use crate::chain::chain_config::SEM_SOUND_GATE_HIGH;
 
 /// `Reanchor.fusedCos(audioCos, descCos)`: the mean of the two, or the audio cosine alone.
 pub fn fused_cos(audio_cos: f32, desc_cos: Option<f32>) -> f32 {

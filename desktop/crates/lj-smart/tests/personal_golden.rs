@@ -11,7 +11,7 @@ use lj_history::types::TrackId;
 use lj_playback::random::KotlinRandom;
 use lj_smart::personal::model::utc_day;
 use lj_smart::personal::{PersonalListen, PersonalModel, PersonalStart, PersonalTrack};
-use personal_support::{sorted, KotlinRandomExt, STARTS, SURFACES};
+use personal_support::{sorted, STARTS, SURFACES};
 
 const T0: i64 = 1_700_000_000_000;
 
@@ -32,19 +32,19 @@ fn fixture() -> PersonalModel {
     let mut listens: Vec<PersonalListen> = Vec::new();
     let mut at = T0;
     for i in 0..1500 {
-        let start = STARTS[random.next_int_below(STARTS.len() as i32) as usize];
-        let skipped = start != PersonalStart::Imported && random.next_int_below(6) == 0;
+        let start = STARTS[random.next_int_until(STARTS.len() as i32) as usize];
+        let skipped = start != PersonalStart::Imported && random.next_int_until(6) == 0;
         let heard = if skipped {
             1_000 + random.next_long_until(25_000)
         } else {
             150_000
         };
-        let id = format!("g{}", random.next_int_below(12));
+        let id = format!("g{}", random.next_int_until(12));
         let surface = SURFACES
-            .get(random.next_int_below(SURFACES.len() as i32 + 1) as usize)
+            .get(random.next_int_until(SURFACES.len() as i32 + 1) as usize)
             .copied();
         let smart_sourced = random.next_boolean();
-        let for_you = random.next_int_below(10) == 0;
+        let for_you = random.next_int_until(10) == 0;
         let album_parent = random.next_boolean();
         let shuffle_off = random.next_boolean();
         let mut l = personal_support::listen(

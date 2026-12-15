@@ -4,8 +4,8 @@
 //! Port of ChainArtistSetsTest.kt (core/smart commonTest, `smart.chain`): the chain's artist
 //! identity from the artist list.
 
+use lj_smart::kt::strings::ulong_to_base36;
 use lj_smart::text::artist_sets::{self, KnownArtists};
-use lj_smart::text::jvm::ulong_to_base36;
 use lj_smart::text::{TrackMeta, TrackMetaFields};
 
 /// A name list in place of the pack: a credit part is known when it is one of these names, keyed

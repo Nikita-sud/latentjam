@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lj_analysis::semantic::{energy, OUTPUT_SIZE};
+use lj_smart::chain::rerank;
+use lj_smart::chain::ChainSnapshot;
 use lj_smart::snapshot::energy::{apply_library_energy, library_energy_ranks};
 use lj_smart::snapshot::engine::{
     build_press_snapshot, hub_key_of, snapshot_rows, HubCache, PressInputs,
@@ -21,8 +23,9 @@ use lj_smart::snapshot::reanchor::{
 };
 use lj_smart::snapshot::semantic_z::{combine, pool_z, MIN_VALID, STD_FLOOR, Z_CLIP};
 use lj_smart::snapshot::{
-    rerank, CentredRows, Portable, SmartSnapshot, SmartTrack, AUDIO_DIM, DESCRIPTOR_DIM,
+    CentredRows, Portable, SmartSnapshot, SmartTrack, AUDIO_DIM, DESCRIPTOR_DIM,
 };
+use lj_smart::text::metadata::TrackMeta;
 
 // ------------------------------------------------------------------------------- typicality
 
@@ -563,21 +566,11 @@ fn rerank_features_read_the_snapshot_and_the_term_sums_in_order() {
             ..SmartTrack::new(ids[i], &audio[i])
         })
         .collect();
-    let snapshot = SmartSnapshot::build(&tracks).unwrap();
+    let meta = vec![TrackMeta::basic(None, None, None, None, None); 4];
+    let chain = ChainSnapshot::build::<()>(&tracks, meta, Default::default()).unwrap();
+    let snapshot = chain.snapshot();
     let mut out = [9f32; rerank::FEATURES];
-    rerank::features(
-        &snapshot,
-        &mut out,
-        Some(2),
-        Some(1),
-        Some(3),
-        Some(0),
-        0.25,
-        -0.5,
-        0.75,
-        true,
-        false,
-    );
+    rerank::features(&chain, &mut out, 2, 1, 3, 0, 0.25, -0.5, 0.75, true, false);
     assert_eq!(out[rerank::AUDIO_PREVIOUS], 0.25);
     assert_eq!(out[rerank::AUDIO_REFERENCE], -0.5);
     assert_eq!(

@@ -23,11 +23,13 @@ use lj_analysis::text::{foreign_entity, ArtistFacts};
 
 use super::artist_sets::{self, is_placeholder, KnownArtists, NoKnownArtists};
 use super::credit_segments;
-use super::descriptor::TrackDescriptor;
 use super::entity_aliases::EntityAliases;
-use super::jvm::{equals_ignore_case, is_blank, substring_before_last, trim, ulong_to_base36};
 use super::knowledge::SmartKnowledge;
 use super::metadata::{habit_artist_key, normalize_title, TrackMeta, TrackMetaFields};
+use crate::kt::strings::{
+    equals_ignore_case, is_blank, substring_before_last, trim, ulong_to_base36,
+};
+use crate::types::TrackDescriptor;
 
 /// `knownArtists`: the pack's named entities ([`SmartKnowledge::known_artists`]), or nothing
 /// without the knowledge.

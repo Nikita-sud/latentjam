@@ -14,12 +14,12 @@
 use std::collections::HashSet;
 
 use super::html_entities;
-use super::jvm::{
-    find_all, is_letter_or_number, is_python_space, lowercase, run_length, slice, split_at_matches,
-    starts_with_at, trim, unit_before_is,
-};
 use super::unicode::{
     is_letter_number_or_mark, is_nonspacing_mark, normalize_unicode, UnicodeForm,
+};
+use crate::kt::strings::{
+    find_all, is_letter_or_number, is_python_space, lowercase, run_length, slice, split_at_matches,
+    starts_with_at, trim, unit_before_is,
 };
 
 /// A credit as an ordered set of artists (`ArtistSet`, ArtistSets.kt).

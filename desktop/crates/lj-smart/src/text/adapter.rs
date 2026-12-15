@@ -18,8 +18,6 @@
 
 use lj_analysis::text::knowledge::half_to_float;
 
-use super::fdlibm;
-
 const MAGIC: &[u8; 8] = b"LJADPT1\0";
 const VERSION: i64 = 1;
 const VERSION_CQ: i64 = 2;
@@ -123,7 +121,7 @@ pub struct ArtistAdapter {
 /// widened to a double.
 pub fn gelu(x: f32) -> f32 {
     let inner = SQRT_2_OVER_PI * (x + 0.044715f32 * x * x * x);
-    0.5f32 * x * (1f32 + fdlibm::tanh(f64::from(inner)) as f32)
+    0.5f32 * x * (1f32 + crate::kt::fdlibm::tanh(f64::from(inner)) as f32)
 }
 
 /// Each run of `group` values times the normalised Sylvester-Hadamard matrix, in place

@@ -7,7 +7,6 @@
 #![allow(dead_code)]
 
 use lj_history::types::{PickSurface, TrackId};
-use lj_playback::random::KotlinRandom;
 use lj_smart::personal::{PersonalListen, PersonalStart};
 
 pub const DAY: i64 = 86_400_000;
@@ -27,60 +26,6 @@ pub const STARTS: [PersonalStart; 8] = [
 
 /// `PersonalSurface.entries`.
 pub const SURFACES: [PickSurface; 5] = PickSurface::ALL;
-
-/// The `kotlin.random.Random` methods the Kotlin tests call beyond `nextInt(until)`.
-pub trait KotlinRandomExt {
-    fn next_long_raw(&mut self) -> i64;
-    fn next_long_until(&mut self, until: i64) -> i64;
-    fn next_boolean(&mut self) -> bool;
-    fn next_int_below(&mut self, until: i32) -> i32;
-}
-
-impl KotlinRandomExt for KotlinRandom {
-    /// `nextLong()`.
-    fn next_long_raw(&mut self) -> i64 {
-        let high = i64::from(self.next_int()) << 32;
-        high.wrapping_add(i64::from(self.next_int()))
-    }
-
-    /// `nextLong(until)` = `nextLong(0, until)`.
-    fn next_long_until(&mut self, until: i64) -> i64 {
-        let n = until;
-        assert!(n > 0);
-        if n.count_ones() == 1 {
-            let n_low = n as i32;
-            let n_high = ((n as u64) >> 32) as i32;
-            if n_low != 0 {
-                let bit_count = 31 - n_low.leading_zeros() as i32;
-                i64::from(self.next_bits(bit_count)) & 0xffff_ffff
-            } else if n_high == 1 {
-                i64::from(self.next_int()) & 0xffff_ffff
-            } else {
-                let bit_count = 31 - n_high.leading_zeros() as i32;
-                (i64::from(self.next_bits(bit_count)) << 32)
-                    .wrapping_add(i64::from(self.next_int()) & 0xffff_ffff)
-            }
-        } else {
-            loop {
-                let bits = ((self.next_long_raw() as u64) >> 1) as i64;
-                let v = bits % n;
-                if bits - v + (n - 1) >= 0 {
-                    return v;
-                }
-            }
-        }
-    }
-
-    /// `nextBoolean()`.
-    fn next_boolean(&mut self) -> bool {
-        self.next_bits(1) != 0
-    }
-
-    /// `nextInt(until)`.
-    fn next_int_below(&mut self, until: i32) -> i32 {
-        self.next_int_until(until)
-    }
-}
 
 /// `PersonalListen(trackId, startedAtMs, listenedMs, completed, skipped, start)` with the Kotlin
 /// defaults for the rest.
@@ -128,7 +73,7 @@ pub fn kotlin_test_pow_f64(base: f64, x: f64) -> f64 {
 
 /// `kotlin.math.pow` on doubles (`Math.pow`, fdlibm on the JVM the goldens ran on).
 pub fn pow(base: f64, x: f64) -> f64 {
-    lj_smart::personal::fdlibm::java_pow(base, x)
+    lj_smart::kt::fdlibm::java_pow(base, x)
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date.

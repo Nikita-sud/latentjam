@@ -16,7 +16,7 @@ use lj_smart::personal::model::{jar_fold, utc_day, JarStep, HALF_LIFE_MS, JAR_RE
 use lj_smart::personal::{
     PersonalInputs, PersonalListen, PersonalModel, PersonalStart, PersonalTerm, PersonalTrack,
 };
-use personal_support::{pow, sorted, KotlinRandomExt, DAY, HOUR};
+use personal_support::{pow, sorted, DAY, HOUR};
 
 const T0: i64 = 1_700_000_000_000;
 /// 00:13 UTC: a day's worth of hourly sessions from here stays on one calendar day.
@@ -70,9 +70,9 @@ fn background(days: i64, end: i64) -> Vec<PersonalListen> {
     for d in 0..days {
         for s in 0..3 {
             let at = end - (days - d) * DAY + s * 4 * HOUR + 4_380_000;
-            out.push(own_listen(&(1 + random.next_int_below(60)).to_string(), at));
+            out.push(own_listen(&(1 + random.next_int_until(60)).to_string(), at));
             out.push(own_listen(
-                &(1 + random.next_int_below(60)).to_string(),
+                &(1 + random.next_int_until(60)).to_string(),
                 at + 200_000,
             ));
         }
@@ -221,19 +221,19 @@ fn jar_the_fold_over_decayed_values_is_the_natural_fold_at_1e_9() {
     let half = HALF_LIFE_MS as f64;
     for _ in 0..200 {
         let reference = T0 + 400 * DAY;
-        let count = 1 + random.next_int_below(25);
+        let count = 1 + random.next_int_until(25);
         let mut times: Vec<i64> = (0..count)
             .map(|_| reference - random.next_long_until(300 * DAY))
             .collect();
         times.sort_unstable();
-        let kinds: Vec<i32> = times.iter().map(|_| random.next_int_below(3)).collect();
+        let kinds: Vec<i32> = times.iter().map(|_| random.next_int_until(3)).collect();
         let grades: Vec<f64> = kinds
             .iter()
             .map(|&k| {
                 if k == JAR_REJECT {
-                    [1.0, 0.5][random.next_int_below(2) as usize]
+                    [1.0, 0.5][random.next_int_until(2) as usize]
                 } else {
-                    [1.0, 0.85, 0.7, 0.35, 0.25][random.next_int_below(5) as usize]
+                    [1.0, 0.85, 0.7, 0.35, 0.25][random.next_int_until(5) as usize]
                 }
             })
             .collect();
@@ -291,7 +291,7 @@ fn jar_golden_pinned_on_the_jvm() {
             let steps: Vec<JarStep> = (0..12)
                 .map(|_| {
                     let at = reference - random.next_long_until(200 * DAY);
-                    let kind = random.next_int_below(3);
+                    let kind = random.next_int_until(3);
                     JarStep {
                         at_ms: at,
                         value: (if kind == JAR_REJECT { 1.0 } else { 0.85 })

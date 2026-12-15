@@ -15,7 +15,7 @@ use lj_analysis::text::{ArtistFacts, ArtistKnowledge, EntityIndex, KnowledgePack
 
 use super::adapter::ArtistAdapter;
 use super::artist_sets::KnownArtists;
-use super::jvm::is_blank;
+use crate::kt::strings::is_blank;
 
 /// Marks an artist key that names a pack entity, so it never equals a name hash (`ENTITY_KEY`).
 pub const ENTITY_KEY: i64 = 0x4000_0000_0000_0000;

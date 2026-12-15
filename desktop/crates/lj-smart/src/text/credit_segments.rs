@@ -12,11 +12,11 @@
 //! A name of several artists needs all of its segments. The Kotlin's regular expressions (`SEP`,
 //! `CLAUSE`, `BY_CLAUSE`) are matched by hand-written code that quotes them.
 
-use super::jvm::{
+use super::unicode::{is_nonspacing_mark, normalize_unicode, UnicodeForm};
+use crate::kt::strings::{
     find_all, is_blank, is_letter_or_number, is_regex_space, lowercase, run_length, slice,
     split_at_matches, starts_with_at, trim, unit_before_is, word_boundary,
 };
-use super::unicode::{is_nonspacing_mark, normalize_unicode, UnicodeForm};
 
 /// Words a title's " - " part or clause uses for a version of the song (`VERSION_WORDS`).
 const VERSION_WORDS: [&str; 27] = [

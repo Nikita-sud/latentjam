@@ -8,11 +8,11 @@
 //!
 //! `WHOLE_WORDS`' regular expressions are matched by [`whole_word`], which quotes them.
 
-use super::jvm::{
+use super::metadata::TrackMeta;
+use crate::kt::strings::{
     is_letter_or_number, is_regex_space, lowercase, run_length, starts_with_at, trim,
     unit_before_is,
 };
-use super::metadata::TrackMeta;
 
 /// One kind (`Kind`, QueueClasses.kt).
 struct Kind {

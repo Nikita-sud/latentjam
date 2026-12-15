@@ -10,7 +10,8 @@ use lj_smart::text::metadata::{
     song_version_key, CROSS_GENRE_MALUS, SAME_ARTIST_BONUS, SAME_GENRE_BONUS,
     SEED_CROSS_GENRE_PENALTY, SEED_GENRE_PREFIX_TARGET,
 };
-use lj_smart::text::{TrackDescriptor, TrackMeta, TrackMetaFields};
+use lj_smart::text::{TrackMeta, TrackMetaFields};
+use lj_smart::TrackDescriptor;
 
 fn meta_titled(title: &str, genre: Option<&str>) -> TrackMeta {
     TrackMeta::basic(Some(title), Some("Artist"), None, genre, None)

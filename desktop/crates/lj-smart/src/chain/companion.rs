@@ -6,11 +6,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use lj_playback::kt::coerce_in_f32;
+use crate::kt::coerce_in_f32;
 
 use super::chain_config::{COMPANION_NESTING_CONTAINMENT, COMPANION_SPECIFICITY_FLOOR};
-use super::kt::compare_int_lists;
 use super::space::CompanionWeights;
+use crate::kt::compare_int_lists;
 
 /// `CompanionMembership`: each row's groups (ascending) and each group's rows (ascending).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,19 +72,19 @@ impl CompanionMembership {
 
     /// `groupsOf(row)`.
     pub fn groups_of(&self, row: usize) -> &[usize] {
-        &self.groups_by_row[row]
+        self.groups_by_row.get(row).map_or(&[], Vec::as_slice)
     }
 
     /// `rowsOf(group)`.
     pub fn rows_of(&self, group: usize) -> &[usize] {
-        &self.rows_by_group[group]
+        self.rows_by_group.get(group).map_or(&[], Vec::as_slice)
     }
 
     /// `quotaGroupsOf(row)`: the row's groups minus those another of its groups is nested in.
     pub fn quota_groups_of(&self, row: usize) -> Vec<usize> {
-        let groups = &self.groups_by_row[row];
+        let groups = self.groups_of(row);
         if groups.len() <= 1 {
-            return groups.clone();
+            return groups.to_vec();
         }
         groups
             .iter()
@@ -98,8 +98,8 @@ impl CompanionMembership {
     }
 
     fn absorbs_quota_of(&self, inner: usize, outer: usize) -> bool {
-        let inner_rows = &self.rows_by_group[inner];
-        let outer_rows = &self.rows_by_group[outer];
+        let inner_rows = self.rows_of(inner);
+        let outer_rows = self.rows_of(outer);
         if inner_rows.len() >= outer_rows.len() {
             return false;
         }
@@ -114,7 +114,7 @@ impl CompanionMembership {
 
     /// `contains(group, row)`.
     pub fn contains(&self, group: usize, row: usize) -> bool {
-        self.groups_by_row[row].binary_search(&group).is_ok()
+        self.groups_of(row).binary_search(&group).is_ok()
     }
 
     /// `specificity(group)`: `1 - size/population`, within `[floor, 1]`.
@@ -122,7 +122,7 @@ impl CompanionMembership {
         if self.population_size() == 0 {
             return 0.0;
         }
-        let size = self.rows_by_group[group].len() as f32;
+        let size = self.rows_of(group).len() as f32;
         coerce_in_f32(
             1.0 - size / self.population_size() as f32,
             COMPANION_SPECIFICITY_FLOOR,
@@ -132,8 +132,8 @@ impl CompanionMembership {
 
     /// `weight(rowA, rowB)`: the specificity of the smallest group both rows are in, 0 for none.
     pub fn weight(&self, row_a: usize, row_b: usize) -> f32 {
-        let left = &self.groups_by_row[row_a];
-        let right = &self.groups_by_row[row_b];
+        let left = self.groups_of(row_a);
+        let right = self.groups_of(row_b);
         let (mut l, mut r) = (0, 0);
         let mut smallest: Option<usize> = None;
         while l < left.len() && r < right.len() {
@@ -142,7 +142,7 @@ impl CompanionMembership {
             } else if left[l] > right[r] {
                 r += 1;
             } else {
-                let size = self.rows_by_group[left[l]].len();
+                let size = self.rows_of(left[l]).len();
                 smallest = Some(smallest.map_or(size, |s| s.min(size)));
                 l += 1;
                 r += 1;
@@ -159,8 +159,8 @@ impl CompanionMembership {
     }
 
     fn first_shared_group(&self, row_a: usize, row_b: usize) -> Option<usize> {
-        let left = &self.groups_by_row[row_a];
-        let right = &self.groups_by_row[row_b];
+        let left = self.groups_of(row_a);
+        let right = self.groups_of(row_b);
         let (mut l, mut r) = (0, 0);
         while l < left.len() && r < right.len() {
             if left[l] < right[r] {

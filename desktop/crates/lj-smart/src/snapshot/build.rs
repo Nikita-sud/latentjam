@@ -13,8 +13,8 @@ use std::sync::Arc;
 use super::centred::CentredRows;
 use super::hub::{compute_hub_penalty, HUB_ANCHOR_SAMPLE};
 use super::kernel::{batch_dots, BatchDotProducts, Portable};
-use super::kt::{coerce_at_least, norm};
 use super::rows::ScaledRows;
+use crate::kt::{coerce_at_least_f32 as coerce_at_least, norm};
 
 /// `SmartSnapshot.AUDIO_DIM`.
 pub const AUDIO_DIM: usize = 960;
@@ -24,6 +24,12 @@ pub const TEXT_DIM: usize = 384;
 pub const DESCRIPTOR_DIM: usize = 768;
 /// `SmartSnapshot.DEGENERATE_NORM_EPS`: audio rows shorter than this are dropped.
 pub const DEGENERATE_NORM_EPS: f32 = 1e-3;
+
+/// Whether `SmartSnapshot.build` keeps a row with this audio vector: 960 wide and a norm of at
+/// least [`DEGENERATE_NORM_EPS`] (`usable` in `SmartSnapshot.build`).
+pub fn usable_audio(audio: &[f32]) -> bool {
+    audio.len() == AUDIO_DIM && norm(audio) >= DEGENERATE_NORM_EPS
+}
 
 /// `SmartTrack` (SmartSnapshot.kt:18): one track's inputs. Only the audio row is required. The
 /// Kotlin's `meta` (`TrackMeta`) is not carried: the snapshot's rows are in input order, so a caller
@@ -321,10 +327,8 @@ impl SmartSnapshot {
             descriptor_of,
             hub_penalty_of,
         } = options;
-        let usable: Vec<&SmartTrack<'_>> = tracks
-            .iter()
-            .filter(|t| t.audio.len() == AUDIO_DIM && norm(t.audio) >= DEGENERATE_NORM_EPS)
-            .collect();
+        let usable: Vec<&SmartTrack<'_>> =
+            tracks.iter().filter(|t| usable_audio(t.audio)).collect();
         let n = usable.len();
         if n == 0 {
             return None;

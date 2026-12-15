@@ -11,27 +11,21 @@ use std::sync::Arc;
 
 use lj_history::history::{ListeningHistory, MemoryHistoryStore};
 use lj_history::types::{ListenEvent, TrackId};
+use lj_smart::chain::CompanionMembership;
 use lj_smart::personal::app::{
     chooser_personal_inputs, library_hash, played_fraction, smart_user_playlists, ArtistKeysOf,
-    SongVersionKeyFn,
 };
 use lj_smart::personal::{
     personal_track, smart_companion_memberships, smart_history_for, smart_history_from_recent,
-    smart_personal_playlists, BuildFailure, CacheError, CompanionMembership, PersonalModel,
-    PersonalModelCache, RecencyMode, RecencyRerank, SmartHistoryEvent, SmartPlaylist,
-    TrackDescriptor,
+    smart_personal_playlists, BuildFailure, CacheError, PersonalModel, PersonalModelCache,
+    RecencyMode, RecencyRerank,
 };
+use lj_smart::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
 
 const DAY: i64 = 86_400_000;
 const MINUTE: i64 = 60_000;
 
 /// A stand-in for the text module's `songVersionKey`: the cache tests do not depend on it.
-fn version_key() -> SongVersionKeyFn {
-    Box::new(|t: &TrackDescriptor, artist: &str| {
-        format!("{artist}|{}", t.title.as_deref().unwrap_or_default())
-    })
-}
-
 fn descriptor(id: &str) -> TrackDescriptor {
     TrackDescriptor {
         artist: Some("Artist".into()),
@@ -61,7 +55,6 @@ fn listen(history: &ListeningHistory<MemoryHistoryStore>, at: i64) {
 fn cache(artist_keys_of: ArtistKeysOf) -> PersonalModelCache {
     PersonalModelCache::new(
         artist_keys_of,
-        version_key(),
         Box::new(|ms: i64| ms.div_euclid(DAY)),
         Box::new(|| 1_000_000_000_000),
     )
@@ -229,26 +222,29 @@ fn the_personal_evidence_keys_a_song_by_the_album_the_scanner_reported() {
         ..scanned.clone()
     };
     assert!(shown.album.is_none());
-    let key = version_key();
-    let from_scan = personal_track(&scanned, vec!["a reader".into()], &*key);
-    let from_shown = personal_track(&shown, vec!["a reader".into()], &*key);
+    let from_scan = personal_track(&scanned, vec!["a reader".into()]);
+    let from_shown = personal_track(&shown, vec!["a reader".into()]);
     assert_eq!(Some("audiobooks|a reader"), from_shown.album.as_deref());
     assert_eq!(from_scan, from_shown);
     assert_eq!(
         Some("audiobooks|a reader"),
-        personal_track(&scanned, Vec::new(), &*key).album.as_deref()
+        personal_track(&scanned, Vec::new()).album.as_deref()
     );
     let no_album = TrackDescriptor {
         album: None,
         ..scanned.clone()
     };
-    assert!(personal_track(&no_album, Vec::new(), &*key).album.is_none());
+    assert!(personal_track(&no_album, Vec::new()).album.is_none());
 }
 
 // ---- NestedCompanionGroupsTest ----
 
 fn membership(rows: usize, groups: Vec<Vec<TrackId>>) -> CompanionMembership {
-    let row_ids: Vec<TrackId> = (0..rows).map(|i| TrackId::new(i.to_string())).collect();
+    let row_ids: Vec<String> = (0..rows).map(|i| i.to_string()).collect();
+    let groups: Vec<Vec<&str>> = groups
+        .iter()
+        .map(|g| g.iter().map(TrackId::as_str).collect())
+        .collect();
     CompanionMembership::build(&row_ids, &groups)
 }
 
@@ -256,9 +252,9 @@ fn ids(values: std::ops::RangeInclusive<i32>) -> Vec<TrackId> {
     values.map(|i| TrackId::new(i.to_string())).collect()
 }
 
-fn single(groups: Vec<i32>) -> usize {
+fn single(groups: Vec<usize>) -> usize {
     assert_eq!(1, groups.len(), "{groups:?}");
-    groups[0] as usize
+    groups[0]
 }
 
 #[test]

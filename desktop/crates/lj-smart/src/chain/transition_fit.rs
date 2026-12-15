@@ -5,9 +5,9 @@
 //! library (the player sizes the crossfade with it, issue #25). The engine's `transitionFit`
 //! that samples the library is not ported here; these are its pure parts.
 
-use lj_playback::kt::coerce_in_f32;
+use crate::kt::coerce_in_f32;
 
-use super::kt::{double_to_int, sort_doubles};
+use crate::kt::{double_to_int, sort_doubles};
 
 /// `data class TransitionFit`.
 #[derive(Debug, Clone, Copy, PartialEq)]

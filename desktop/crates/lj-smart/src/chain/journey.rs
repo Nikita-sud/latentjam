@@ -11,7 +11,7 @@
 //! [`SEMANTIC_WEIGHT`]. Same-artist neighbours cost more, and neighbours of one marked playlist
 //! less, in spreads of the window's costs.
 
-use lj_playback::kt::coerce_in_f32;
+use crate::kt::coerce_in_f32;
 
 use super::space::{ChainSpace, CompanionWeights};
 

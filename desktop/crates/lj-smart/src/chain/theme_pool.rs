@@ -5,8 +5,8 @@
 //! [`FEATURES`] seed-relative features, fitted to a teacher's queues, ranks the library; its top
 //! rows take up to `slots` of the chain's pool.
 
-use super::kt::{sort_by_descending_f32, sorted_descending_f32};
 use super::space::ChainSpace;
+use crate::kt::{sort_by_descending_f32, sorted_descending_f32};
 
 /// `FEATURES`.
 pub const FEATURES: usize = 8;
