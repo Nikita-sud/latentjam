@@ -6,6 +6,8 @@
 
 #![allow(dead_code)]
 
+pub mod oracle;
+
 use std::path::PathBuf;
 
 /// The repository root (the Kotlin sources and their test resources live there).
