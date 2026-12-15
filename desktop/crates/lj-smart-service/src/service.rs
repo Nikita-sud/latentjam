@@ -623,6 +623,15 @@ impl Worker {
             Input::Settings(settings) => {
                 let variety_changed = settings.artist_variety != self.settings.artist_variety;
                 self.settings = settings;
+                if !settings.enabled && self.engine.is_some() {
+                    // A plain player holds no SMART: the tables, the snapshot and the knowledge
+                    // pack go (some 47 MB at 3,000 tracks); switched on, they are read again.
+                    self.engine = None;
+                    self.personal = None;
+                    self.signature = Vec::new();
+                    self.loaded_at = None;
+                    self.update_status();
+                }
                 if let Some(e) = self.engine.as_mut() {
                     e.set_artist_run_penalty(penalty_of(settings.artist_variety));
                 }

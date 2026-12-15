@@ -385,3 +385,27 @@ fn smart_switched_off_reads_nothing_and_answers_nothing() {
     assert!(!service.status().loaded, "the stored analysis was not read");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn smart_switched_off_lets_go_of_what_it_read_and_reads_it_again_when_on() {
+    let dir = temp_dir("off-later");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(tracks, HashSet::new(), true);
+    eligible_of(&rx);
+    wait_for(&service, |s| s.loaded && s.audio_rows == 100);
+    service.set_settings(SmartSettings {
+        enabled: false,
+        ..SmartSettings::default()
+    });
+    wait_for(&service, |s| !s.loaded && s.audio_rows == 0);
+    assert!(ask(&service, &rx, request(1, "t5", &["t5"]))
+        .track
+        .is_none());
+    service.set_settings(SmartSettings::default());
+    let a = ask(&service, &rx, request(2, "t5", &["t5"]));
+    assert!(a.track.is_some());
+    assert_eq!(service.status().audio_rows, 100);
+    let _ = std::fs::remove_dir_all(&dir);
+}
