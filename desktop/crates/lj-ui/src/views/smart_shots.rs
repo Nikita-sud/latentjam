@@ -718,6 +718,126 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     }
 }
 
+/// The player's state once `ok` holds of it (two seconds at most).
+fn player_until(app: &App, ok: impl Fn(&lj_player::PlayerState) -> bool) -> lj_player::PlayerState {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let s = app.deps.player.state();
+        if ok(&s) || std::time::Instant::now() > until {
+            return s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn queue_ids(s: &lj_player::PlayerState) -> Vec<String> {
+    s.queue.iter().map(|t| t.id.0.clone()).collect()
+}
+
+/// The plan SMART would send back: these library tracks, numbered.
+fn plan_of(app: &App, ids: &[&str]) -> lj_smart_service::PlannedQueue {
+    let tracks: Vec<TrackDescriptor> = ids
+        .iter()
+        .map(|id| {
+            TrackDescriptor::from(&app.lib.core[*app.lib.by_id.get(id).expect("a library track")])
+        })
+        .collect();
+    let positions = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.clone(), i as i32 + 1))
+        .collect();
+    lj_smart_service::PlannedQueue {
+        tracks,
+        positions,
+        label: None,
+    }
+}
+
+/// `ForYouPlaybackTest.kt`'s window side: which start owns the queue when plans come back late.
+#[test]
+fn a_for_you_start_keeps_only_its_newest_plan() {
+    use crate::app::foryou::Fy;
+    let now = now_ms();
+    let root = scratch("foryou-starts");
+    foryou_history(&root.join("data"), now);
+    let mut a = foryou_app(&root, true, 1280.0, 800.0, foryou_tracks(now));
+    let row: Vec<String> = a
+        .foryou_section_songs(0)
+        .iter()
+        .map(|&s| a.lib.core[s].id.0.clone())
+        .collect();
+    assert!(row.len() >= 3);
+    let extra = ["na0", "na1"];
+
+    // Two quick taps on the same row: the first tap's plan comes back last and is dropped; the
+    // second's is appended once.
+    let _ = a.update(Message::ForYou(Fy::Card(0, 0)));
+    let first = a.foryou_launch();
+    let _ = a.update(Message::ForYou(Fy::Card(0, 1)));
+    let second = a.foryou_launch();
+    let s = player_until(&a, |s| queue_ids(s) == row && s.queue_index == 1);
+    assert_eq!(queue_ids(&s), row);
+    let ids: Arc<[lj_core::TrackId]> = row.iter().map(|i| lj_core::TrackId(i.clone())).collect();
+    let _ = a.update(Message::ForYou(Fy::Continuation(
+        first,
+        ids.clone(),
+        Some(plan_of(&a, &["na2", "na3"])),
+    )));
+    let _ = a.update(Message::ForYou(Fy::Continuation(
+        second,
+        ids.clone(),
+        Some(plan_of(&a, &extra)),
+    )));
+    let mut want = row.clone();
+    want.extend(extra.map(String::from));
+    let s = player_until(&a, |s| queue_ids(s) == want);
+    assert_eq!(queue_ids(&s), want, "the newest tap's continuation, once");
+    let _ = a.update(Message::ForYou(Fy::Continuation(
+        second,
+        ids.clone(),
+        Some(plan_of(&a, &extra)),
+    )));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_eq!(queue_ids(&a.deps.player.state()), want);
+    assert_eq!(a.playing_from, crate::strings::TAB_FOR_YOU);
+
+    // SMART switched off while the continuation plans: nothing is appended.
+    let _ = a.update(Message::ForYou(Fy::Card(0, 0)));
+    let launch = a.foryou_launch();
+    let _ = player_until(&a, |s| queue_ids(s) == row);
+    let _ = a.update(Message::X(X::SmartEnabled(false)));
+    let _ = a.update(Message::ForYou(Fy::Continuation(
+        launch,
+        ids,
+        Some(plan_of(&a, &extra)),
+    )));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_eq!(queue_ids(&a.deps.player.state()), row);
+    let _ = a.update(Message::X(X::SmartEnabled(true)));
+
+    // A planned start whose plan comes back after a newer For You start, or after the listener
+    // started other music, plays nothing; the one still current plays its seed and its plan.
+    let seen = a.deps.player.state().user_starts;
+    a.ps.user_starts = seen;
+    let stale = a.foryou_test_planned(a.foryou_launch(), seen.wrapping_sub(1), "f40", None);
+    let _ = a.update(Message::ForYou(stale));
+    let old = a.foryou_test_planned(a.foryou_launch().wrapping_sub(1), seen, "f40", None);
+    let _ = a.update(Message::ForYou(old));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_eq!(queue_ids(&a.deps.player.state()), row);
+    let current = a.foryou_test_planned(a.foryou_launch(), seen, "f40", Some(plan_of(&a, &extra)));
+    let _ = a.update(Message::ForYou(current));
+    let s = player_until(&a, |s| queue_ids(s) == ["f40", "na0", "na1"]);
+    assert_eq!(queue_ids(&s), ["f40", "na0", "na1"]);
+    // A planned start the player sees after another start of the listener's is refused there.
+    let late = a.foryou_test_planned(a.foryou_launch(), seen, "f41", None);
+    let _ = a.update(Message::ForYou(late));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_eq!(queue_ids(&a.deps.player.state()), ["f40", "na0", "na1"]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The page's cost on the SMART golden stand's libraries (synthetic, licence-clean) with a long
 /// synthetic history: `LJ_FORYOU_COST=<stand inputs folder> LJ_FORYOU_TRACKS=<n>` builds a
 /// library of `n` tracks (the stand's libraries in turn, repeated under new ids past their
