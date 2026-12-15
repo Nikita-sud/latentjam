@@ -339,6 +339,10 @@ impl App {
             item(s::INFORMATION, Icon::Info, song.and_then(|s| x(X::Info(s))))
                 .hint("Ctrl I")
                 .into(),
+            // The phone's queue row opens the track's own sheet, with these in it.
+            Entry::Divider,
+            self.no_rec_track(song).into(),
+            self.no_rec_artist(song).into(),
         ]
     }
 

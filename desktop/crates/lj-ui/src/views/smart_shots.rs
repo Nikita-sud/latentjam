@@ -21,7 +21,7 @@ use lj_player::{Player, PlayerConfig, PlayerCore, ShuffleMode, TrackDescriptor};
 
 use crate::app::extra::{Section, X};
 use crate::app::library::Lib;
-use crate::app::{App, MenuKind, Message, Page, Panel, RowEvent};
+use crate::app::{App, MenuKind, Message, Page, Panel, QueueEvent, RowEvent};
 use crate::settings::ThemePref;
 use crate::ui::menu::Entry;
 use crate::Deps;
@@ -308,15 +308,19 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     a.big = true;
     draw(&mut r, &a, "5-big-dark-planning");
 
-    // "Use SMART" off: SMART can no longer be chosen anywhere.
-    let mut a = app(&root, true, 1280.0, 800.0);
-    let _ = a.update(Message::X(X::SmartEnabled(false)));
-    assert!(!a.smart_available());
-    let _ = a.update(Message::Menu(
-        MenuKind::Mode,
-        Rectangle::new(Point::new(760.0, 744.0), Size::new(36.0, 36.0)),
-    ));
-    assert!(labels(&a).iter().any(|(l, on)| l == "SMART" && !*on));
+    // Narrow, dark: a queue row's menu has "Don't recommend" as the track's own menu does (the
+    // phone's queue row opens the track's sheet).
+    let mut a = app(&root, true, 700.0, 760.0);
+    a.panel = Some(Panel::Queue);
+    let _ = a.update(Message::Queue(QueueEvent::Context(
+        3,
+        Point::new(300.0, 240.0),
+    )));
+    let menu = labels(&a);
+    for words in [crate::strings::NO_REC_TRACK, crate::strings::NO_REC_ARTIST] {
+        assert!(menu.iter().any(|(l, on)| l == words && *on), "{menu:?}");
+    }
+    draw(&mut r, &a, "7-narrow-dark-queue-row-menu");
 
     // Wide, dark, the analysis at 812 of 1,200: SMART can be chosen (as on the phone, which
     // plans with what is analysed) and the mode button's tooltip says how far it is.
@@ -331,6 +335,16 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
         ),
         "the mode button shows its tooltip"
     );
+
+    // "Use SMART" off: SMART can no longer be chosen anywhere.
+    let mut a = app(&root, true, 1280.0, 800.0);
+    let _ = a.update(Message::X(X::SmartEnabled(false)));
+    assert!(!a.smart_available());
+    let _ = a.update(Message::Menu(
+        MenuKind::Mode,
+        Rectangle::new(Point::new(760.0, 744.0), Size::new(36.0, 36.0)),
+    ));
+    assert!(labels(&a).iter().any(|(l, on)| l == "SMART" && !*on));
 
     let _ = std::fs::remove_dir_all(&root);
 }
