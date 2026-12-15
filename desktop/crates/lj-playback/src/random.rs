@@ -115,6 +115,63 @@ impl KotlinRandom {
     pub fn next_int_until(&mut self, until: i32) -> i32 {
         self.next_int_in(0, until)
     }
+
+    /// `nextLong()`: `nextInt().toLong().shl(32) + nextInt()` (`kotlin.random.Random.nextLong`).
+    pub fn next_long(&mut self) -> i64 {
+        let high = i64::from(self.next_int()) << 32;
+        high.wrapping_add(i64::from(self.next_int()))
+    }
+
+    /// `nextLong(from, until)` (`kotlin.random.Random.nextLong`). Kotlin throws on an empty range;
+    /// this returns `from` without drawing instead.
+    pub fn next_long_in(&mut self, from: i64, until: i64) -> i64 {
+        if until <= from {
+            return from;
+        }
+        let n = until.wrapping_sub(from);
+        if n > 0 {
+            let rnd = if (n as u64).is_power_of_two() {
+                let n_low = n as i32;
+                let n_high = ((n as u64) >> 32) as i32;
+                if n_low != 0 {
+                    let bit_count = 31 - n_low.leading_zeros() as i32;
+                    i64::from(self.next_bits(bit_count)) & 0xffff_ffff
+                } else if n_high == 1 {
+                    i64::from(self.next_int()) & 0xffff_ffff
+                } else {
+                    let bit_count = 31 - n_high.leading_zeros() as i32;
+                    (i64::from(self.next_bits(bit_count)) << 32)
+                        .wrapping_add(i64::from(self.next_int()) & 0xffff_ffff)
+                }
+            } else {
+                loop {
+                    let bits = ((self.next_long() as u64) >> 1) as i64;
+                    let v = bits % n;
+                    if bits.wrapping_sub(v).wrapping_add(n - 1) >= 0 {
+                        break v;
+                    }
+                }
+            };
+            from.wrapping_add(rnd)
+        } else {
+            loop {
+                let rnd = self.next_long();
+                if (from..until).contains(&rnd) {
+                    return rnd;
+                }
+            }
+        }
+    }
+
+    /// `nextLong(until)`: `nextLong(0, until)`.
+    pub fn next_long_until(&mut self, until: i64) -> i64 {
+        self.next_long_in(0, until)
+    }
+
+    /// `nextBoolean()`: `nextBits(1) != 0`.
+    pub fn next_boolean(&mut self) -> bool {
+        self.next_bits(1) != 0
+    }
 }
 
 impl RandomSource for KotlinRandom {
