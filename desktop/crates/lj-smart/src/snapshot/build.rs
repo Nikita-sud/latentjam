@@ -36,21 +36,41 @@ pub fn usable_audio(audio: &[f32]) -> bool {
 /// A track's audio row: floats, or the IEEE halves a half table stores, each standing for the
 /// float it represents exactly ([`half::to_float`]). The desktop hands the sound table's halves
 /// over in place, so a snapshot build no longer widens every row into a float copy first (384 MB
-/// at 100,000 tracks); every value read is the float the copy held.
+/// at 100,000 tracks); every value read is the float the copy held. When every row lies in one
+/// shared buffer ([`AudioRow::Shared`]) the snapshot reads that buffer instead of keeping a copy
+/// of its own (192 MB at 100,000 tracks), as the Kotlin reads the index's arrays.
 #[derive(Debug, Clone, Copy)]
 pub enum AudioRow<'a> {
     /// The row as floats.
     Floats(&'a [f32]),
     /// The row as halves.
     Halves(&'a [u16]),
+    /// The row as halves, `AUDIO_DIM` of them from `start` in a shared buffer.
+    Shared {
+        /// The buffer (a sound table's).
+        buffer: &'a Arc<Vec<u16>>,
+        /// Where the row starts.
+        start: usize,
+    },
 }
 
-impl AudioRow<'_> {
+impl<'a> AudioRow<'a> {
+    /// The row's halves, for a half row (a shared row past the buffer's end reads as empty).
+    pub fn halves(&self) -> Option<&'a [u16]> {
+        match *self {
+            AudioRow::Floats(_) => None,
+            AudioRow::Halves(h) => Some(h),
+            AudioRow::Shared { buffer, start } => {
+                Some(buffer.get(start..start + AUDIO_DIM).unwrap_or(&[]))
+            }
+        }
+    }
+
     /// Values in the row.
     pub fn len(&self) -> usize {
         match self {
             AudioRow::Floats(v) => v.len(),
-            AudioRow::Halves(h) => h.len(),
+            _ => self.halves().map_or(0, <[u16]>::len),
         }
     }
 
@@ -61,11 +81,14 @@ impl AudioRow<'_> {
 
     /// `norm` of the row's floats: the same squares summed in the same order.
     pub fn norm(&self) -> f32 {
-        match self {
-            AudioRow::Floats(v) => norm(v),
-            AudioRow::Halves(h) => {
+        match self.halves() {
+            None => match self {
+                AudioRow::Floats(v) => norm(v),
+                _ => 0.0,
+            },
+            Some(h) => {
                 let mut sum_sq = 0f64;
-                for &b in *h {
+                for &b in h {
                     let x = half::to_float(b);
                     sum_sq += f64::from(x) * f64::from(x);
                 }

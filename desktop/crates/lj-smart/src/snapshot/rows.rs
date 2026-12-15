@@ -13,6 +13,8 @@
 
 #![allow(clippy::needless_range_loop)]
 
+use std::sync::Arc;
+
 use lj_analysis::half;
 
 use super::build::AudioRow;
@@ -23,6 +25,12 @@ enum Values {
     Floats(Vec<f32>),
     /// Halves; every value handed in round-tripped through a half bit for bit.
     Halves(Vec<u16>),
+    /// Halves read in place from a shared buffer (a sound table's): row `r` is `dim` values
+    /// from `starts[r]` (0 for an absent row, which is never read).
+    Shared {
+        buffer: Arc<Vec<u16>>,
+        starts: Vec<usize>,
+    },
 }
 
 /// `ScaledRows`: rows `vectors[r] * scales[r]`; an absent row reads as zeros.
@@ -85,20 +93,60 @@ impl ScaledRows {
     /// every half), so it passes `new`'s exactness test and is stored as the same half; an
     /// infinite or NaN half (stored rows are finite, so never in practice; `to_half` saturates an
     /// infinity) is tested and stored exactly as `new` does it.
+    ///
+    /// When every present row is [`AudioRow::Shared`] in one buffer and no value is infinite or
+    /// a NaN, the rows are read from that buffer in place: the same halves a copy would hold.
     pub fn from_audio_rows(rows: &[AudioRow<'_>], scales: &[f32], dim: usize) -> ScaledRows {
         let n = rows.len();
         let present: Vec<bool> = rows.iter().map(|r| r.len() == dim).collect();
         let special = |h: u16| h & 0x7c00 == 0x7c00;
         let exact = |x: f32| half::to_float(half::to_half(x)).to_bits() == x.to_bits();
+        let mut finite = true;
         let exact_halves = rows
             .iter()
             .zip(&present)
             .filter(|(_, &p)| p)
             .all(|(r, _)| match r {
                 AudioRow::Floats(v) => v.iter().all(|&x| exact(x)),
-                AudioRow::Halves(h) => h.iter().all(|&b| !special(b) || exact(half::to_float(b))),
+                _ => r.halves().unwrap_or(&[]).iter().all(|&b| {
+                    if special(b) {
+                        finite = false;
+                        exact(half::to_float(b))
+                    } else {
+                        true
+                    }
+                }),
             });
-        let values = if exact_halves {
+        let shared = if exact_halves && finite {
+            let mut buffer: Option<&Arc<Vec<u16>>> = None;
+            let mut starts = vec![0usize; n];
+            let all = rows.iter().zip(&present).enumerate().all(|(r, (row, &p))| {
+                if !p {
+                    return true;
+                }
+                let AudioRow::Shared { buffer: b, start } = *row else {
+                    return false;
+                };
+                if buffer.is_some_and(|first| !Arc::ptr_eq(first, b)) {
+                    return false;
+                }
+                buffer = Some(b);
+                starts[r] = start;
+                true
+            });
+            match buffer {
+                Some(b) if all => Some(Values::Shared {
+                    buffer: Arc::clone(b),
+                    starts,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let values = if let Some(values) = shared {
+            values
+        } else if exact_halves {
             let mut out = vec![0u16; n * dim];
             for (r, row) in rows.iter().enumerate() {
                 if !present[r] {
@@ -111,7 +159,8 @@ impl ScaledRows {
                             *o = half::to_half(x);
                         }
                     }
-                    AudioRow::Halves(h) => {
+                    _ => {
+                        let h = row.halves().unwrap_or(&[]);
                         for (o, &b) in slot.iter_mut().zip(h.iter()) {
                             *o = if special(b) {
                                 half::to_half(half::to_float(b))
@@ -132,7 +181,8 @@ impl ScaledRows {
                 let slot = &mut out[r * dim..(r + 1) * dim];
                 match row {
                     AudioRow::Floats(v) => slot.copy_from_slice(v),
-                    AudioRow::Halves(h) => {
+                    _ => {
+                        let h = row.halves().unwrap_or(&[]);
                         for (o, &b) in slot.iter_mut().zip(h.iter()) {
                             *o = half::to_float(b);
                         }
@@ -177,16 +227,33 @@ impl ScaledRows {
         match &self.values {
             Values::Floats(v) => v.len() * 4,
             Values::Halves(v) => v.len() * 2,
+            // Read in place: the rows are the sound table's.
+            Values::Shared { .. } => 0,
+        }
+    }
+
+    /// Whether the rows are read in place from a shared buffer.
+    pub fn shares_rows(&self) -> bool {
+        matches!(self.values, Values::Shared { .. })
+    }
+
+    /// Row `row`'s stored halves, for half values (`None` for floats).
+    fn halves_of(&self, row: usize) -> Option<&[u16]> {
+        let dim = self.dim;
+        match &self.values {
+            Values::Floats(_) => None,
+            Values::Halves(v) => Some(&v[row * dim..(row + 1) * dim]),
+            Values::Shared { buffer, starts } => Some(&buffer[starts[row]..starts[row] + dim]),
         }
     }
 
     /// The stored (unscaled) floats of row `row` into `out` (`dim` long); zeros for an absent row.
     fn stored_into(&self, row: usize, out: &mut [f32]) {
         let range = row * self.dim..(row + 1) * self.dim;
-        match &self.values {
-            Values::Floats(v) => out.copy_from_slice(&v[range]),
-            Values::Halves(v) => {
-                for (o, &h) in out.iter_mut().zip(&v[range]) {
+        match (&self.values, self.halves_of(row)) {
+            (Values::Floats(v), _) => out.copy_from_slice(&v[range]),
+            (_, h) => {
+                for (o, &h) in out.iter_mut().zip(h.unwrap_or(&[])) {
                     *o = half::to_float(h);
                 }
             }
@@ -202,6 +269,7 @@ impl ScaledRows {
         let v = match &self.values {
             Values::Floats(v) => v[i],
             Values::Halves(v) => half::to_float(v[i]),
+            Values::Shared { buffer, starts } => half::to_float(buffer[starts[row] + d]),
         };
         v * self.scales[row]
     }
@@ -248,12 +316,12 @@ impl ScaledRows {
         }
         let range = row * dim..(row + 1) * dim;
         let scale = self.scales[row];
-        match &self.values {
-            Values::Halves(v) => {
-                lj_smart_kernels::centre_halves(&v[range], scale, mean, centred_scale, out)
-            }
-            Values::Floats(v) => {
+        match (&self.values, self.halves_of(row)) {
+            (Values::Floats(v), _) => {
                 lj_smart_kernels::centre_floats(&v[range], scale, mean, centred_scale, out)
+            }
+            (_, h) => {
+                lj_smart_kernels::centre_halves(h.unwrap_or(&[]), scale, mean, centred_scale, out)
             }
         }
     }

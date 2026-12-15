@@ -970,6 +970,11 @@ impl SmartEngine {
         if !norm_squared.is_finite() || norm_squared <= 1e-12 {
             return false;
         }
+        // A kept snapshot reads the sound table's rows in place: let it go before the write,
+        // which would otherwise copy the whole table to leave the snapshot its rows.
+        if self.index.accepts(vector) {
+            self.snapshot_cache = None;
+        }
         if self.index.upsert(&track.id, vector).is_err() {
             return false;
         }
@@ -1367,12 +1372,18 @@ impl SmartEngine {
         let present: Vec<&TrackDescriptor> =
             known.iter().filter(|t| index.contains(&t.id)).collect();
         let count = present.len();
-        // A half table's rows are handed over as its halves, in place (`AudioRow::Halves`);
-        // only a float table's are copied out.
-        let halves = present
-            .first()
-            .is_none_or(|t| index.halves_of(&t.id).is_some());
-        let mut audio_rows = vec![0f32; if halves { 0 } else { count * AUDIO_DIM }];
+        // A half table's rows are handed over in place, in its shared buffer
+        // (`AudioRow::Shared`: the snapshot keeps reading them there); only a float table's are
+        // copied out.
+        let shared = index.shared_halves();
+        let mut audio_rows = vec![
+            0f32;
+            if shared.is_some() {
+                0
+            } else {
+                count * AUDIO_DIM
+            }
+        ];
         crate::parallel::fill_chunks(&mut audio_rows, 256 * AUDIO_DIM, |start, chunk| {
             for (j, out) in chunk.as_chunks_mut::<AUDIO_DIM>().0.iter_mut().enumerate() {
                 index.copy_into(&present[start / AUDIO_DIM + j].id, out);
@@ -1434,12 +1445,16 @@ impl SmartEngine {
             if !seen.insert(id) || known_ids.contains(id) || self.not_shown.contains(id) {
                 continue;
             }
-            let Some(audio) = self.index.vector(id) else {
+            if !self.index.contains(id) {
                 continue;
-            };
+            }
             extras.push(Extra {
                 id: id.to_string(),
-                audio,
+                audio: if shared.is_some() {
+                    Vec::new()
+                } else {
+                    self.index.vector(id).unwrap_or_default()
+                },
                 text: self.text_index.vector(id),
                 sem: if want_engine_b {
                     self.sem_text_index.as_ref().and_then(|s| s.vector(id))
@@ -1453,8 +1468,8 @@ impl SmartEngine {
         for (i, track) in present.iter().enumerate() {
             tracks.push(SmartTrack {
                 id: &track.id,
-                audio: match index.halves_of(&track.id) {
-                    Some(h) if halves => AudioRow::Halves(h),
+                audio: match (&shared, index.half_row_start(&track.id)) {
+                    (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
                     _ => AudioRow::Floats(&audio_rows[i * AUDIO_DIM..(i + 1) * AUDIO_DIM]),
                 },
                 text: text_at[i].map(|k| &text_rows[k * TEXT_DIM..(k + 1) * TEXT_DIM]),
@@ -1466,7 +1481,10 @@ impl SmartEngine {
         for extra in &extras {
             tracks.push(SmartTrack {
                 id: &extra.id,
-                audio: AudioRow::Floats(&extra.audio),
+                audio: match (&shared, index.half_row_start(&extra.id)) {
+                    (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
+                    _ => AudioRow::Floats(&extra.audio),
+                },
                 text: extra.text.as_deref(),
                 descriptor: None,
                 energy: f32::NAN,
