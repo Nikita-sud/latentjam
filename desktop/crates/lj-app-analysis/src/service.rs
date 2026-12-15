@@ -66,6 +66,9 @@ pub enum State {
     Done,
     /// The analysis cannot go on in this session (the reason).
     Stopped(String),
+    /// "Use SMART" is off: nothing is analysed (the phone's master switch); what is analysed
+    /// stays on disk, and switching it on goes on from there.
+    Off,
 }
 
 /// A track that could not be analysed.
@@ -272,6 +275,7 @@ enum Input {
     Library(Arc<[lj_core::Track]>, HashSet<String>, bool),
     Pause(bool),
     Playing(bool),
+    Enabled(bool),
     Worker(u64, WorkerEvent),
     Shutdown(Sender<()>),
 }
@@ -353,6 +357,13 @@ impl Analysis {
     /// Pauses (kept across restarts) or resumes.
     pub fn set_paused(&self, paused: bool) {
         self.send(Input::Pause(paused));
+    }
+
+    /// "Use SMART" on or off. Off cancels a pass under way as quitting does (the process saves
+    /// what it did and ends) and starts none until it is on again, which goes on from the
+    /// library last given (the phone's `setSmartEnabled`). On at start.
+    pub fn set_enabled(&self, on: bool) {
+        self.send(Input::Enabled(on));
     }
 
     /// Music plays or not. Cheap: only a change is passed on (called with every player state).
@@ -440,6 +451,10 @@ struct Scheduler {
     jobs_done: u64,
     give_up_sent: Vec<String>,
     in_flight: HashSet<String>,
+    /// "Use SMART" is on.
+    enabled: bool,
+    /// The process was told to save and end ("Use SMART" off); nothing starts until it has.
+    stopping: bool,
     user_paused: bool,
     playing: bool,
     power: Option<Power>,
@@ -493,6 +508,8 @@ impl Scheduler {
             jobs_done: 0,
             give_up_sent: Vec::new(),
             in_flight: HashSet::new(),
+            enabled: true,
+            stopping: false,
             playing: false,
             power: None,
             battery_wait: false,
@@ -576,6 +593,22 @@ impl Scheduler {
                     self.start_job();
                 }
             }
+            Input::Enabled(on) => {
+                if on == self.enabled {
+                    return;
+                }
+                self.enabled = on;
+                if on {
+                    self.state = State::WaitingForLibrary;
+                    // A process still saving after the switch went off ends first; its end
+                    // starts the pass again.
+                    if !self.stopping {
+                        self.start_job();
+                    }
+                } else {
+                    self.switch_off();
+                }
+            }
             Input::Playing(on) => {
                 self.playing = on;
                 self.apply_controls();
@@ -634,6 +667,13 @@ impl Scheduler {
             self.state = State::NoModels;
             return;
         };
+        if !self.enabled {
+            self.state = State::Off;
+            return;
+        }
+        if self.stopping {
+            return;
+        }
         if let Some(error) = &self.models_failed {
             self.state = State::Stopped(error.clone());
             return;
@@ -907,6 +947,18 @@ impl Scheduler {
             },
             WorkerEvent::Exited { clean } => {
                 self.worker = None;
+                if std::mem::take(&mut self.stopping) {
+                    // Ended because SMART was switched off: nothing to charge. Switched on again
+                    // meanwhile: the pass goes on.
+                    self.jobs_sent = 0;
+                    self.jobs_done = 0;
+                    self.linger_until = None;
+                    self.in_flight.clear();
+                    if self.enabled {
+                        self.start_job();
+                    }
+                    return;
+                }
                 let interrupted = self.job_running() || !clean;
                 self.jobs_sent = 0;
                 self.jobs_done = 0;
@@ -935,6 +987,23 @@ impl Scheduler {
                 }
             }
         }
+    }
+
+    /// "Use SMART" went off: the pass under way is cancelled and its process told to save and
+    /// end, without waiting here (its end arrives as an event); no restart is planned.
+    fn switch_off(&mut self) {
+        self.restart_at = None;
+        self.linger_until = None;
+        self.in_flight.clear();
+        if let Some(w) = self.worker.as_mut() {
+            let _ = w.send(&ToWorker::Cancel);
+            w.close();
+            self.stopping = true;
+        }
+        if self.job_running() {
+            eprintln!("[analysis] SMART switched off: the pass stops, what is analysed is kept");
+        }
+        self.state = State::Off;
     }
 
     fn tick(&mut self) {
@@ -997,6 +1066,9 @@ impl Scheduler {
         let (paused, _) = self.wanted_controls();
         let running = self.job_running();
         let state = match &self.state {
+            // Whatever the ending process still reports.
+            State::NoModels => State::NoModels,
+            _ if !self.enabled => State::Off,
             State::Running | State::Loading | State::Syncing if running && paused => {
                 if self.user_paused {
                     State::Paused
@@ -1034,7 +1106,7 @@ impl Scheduler {
             done,
             total: self.total,
             eta_minutes,
-            slower: self.slower().filter(|_| running && !paused),
+            slower: self.slower().filter(|_| running && !paused && self.enabled),
             failures,
         }
     }

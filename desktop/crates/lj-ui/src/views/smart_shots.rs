@@ -360,6 +360,22 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
         Rectangle::new(Point::new(760.0, 744.0), Size::new(36.0, 36.0)),
     ));
     assert!(labels(&a).iter().any(|(l, on)| l == "SMART" && !*on));
+    // …and, as on the phone, the library is not analysed: the pass is told to stop.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while a.deps.analysis.status().state != lj_app_analysis::State::Off {
+        assert!(
+            std::time::Instant::now() < until,
+            "the analysis was not switched off"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    a.menu = None;
+    a.size = Size::new(700.0, 760.0);
+    let _ = a.update(Message::SetTheme(ThemePref::Light));
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Smart)));
+    draw(&mut r, &a, "9-narrow-light-settings-smart-off");
+    let _ = a.update(Message::X(X::SmartEnabled(true)));
 
     let _ = std::fs::remove_dir_all(&root);
 }

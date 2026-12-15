@@ -744,8 +744,10 @@ fn smart<'a>(app: &'a App) -> El<'a> {
             .into(),
         ));
         col = col.push(exclusions(app));
+        // Off, the library is not analysed (as on the phone, whose switch hides all below it).
+        col = col.push(analysis(app));
     }
-    col.push(analysis(app)).into()
+    col.into()
 }
 
 /// "Recommendation exclusions": each excluded track and artist with a way back, and Clear all.
@@ -852,6 +854,8 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         A::Done if total == 0 => (s::ANALYSIS_NO_TRACKS.to_string(), None),
         A::Done => (s::analysis_done(done, total), None),
         A::Stopped(why) => (s::ANALYSIS_STOPPED.to_string(), Some(why.clone())),
+        // Not shown: the card goes with the switch.
+        A::Off => (s::USE_SMART_BODY.to_string(), None),
     };
     let sub = sub.or_else(|| st.slower.map(|why| s::analysis_slower(why).to_string()));
     let control = match st.state {
@@ -878,8 +882,11 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         head = head.push(kind_button(look, Kind::Tonal, t, Some(ic), 36.0, Some(m)));
     }
     let mut col = column![head].spacing(12);
-    let shows_bar =
-        total > 0 && !matches!(st.state, A::NoModels | A::WaitingForLibrary | A::Stopped(_));
+    let shows_bar = total > 0
+        && !matches!(
+            st.state,
+            A::NoModels | A::WaitingForLibrary | A::Stopped(_) | A::Off
+        );
     if shows_bar {
         col = col.push(bar(app, done as f32 / total as f32));
     }
