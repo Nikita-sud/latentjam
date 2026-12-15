@@ -8,9 +8,8 @@
 //! the Kotlin chooser served (`out/queues.jsonl`, the `topup/empty` scenarios). The player's own
 //! side of the request is checked in lj-player's tests.
 //!
-//! The planned starts (`start/empty`) are direct `smartQueue` calls (For You); the desktop's
-//! SMART starts from a tapped track and tops up, so it has no such call; engine_golden replays
-//! them against the engine.
+//! The planned starts (`start/empty`, `start/history`) are direct `smartQueue` calls (For You);
+//! they go through [`SmartService::plan_queue`] in the second test.
 //!
 //! Skipped when the golden folder (`LJ_SMART_GOLDEN`) or the artist assets are absent. Release
 //! only: the debug build plans a 3,030-track library too slowly.
@@ -246,4 +245,121 @@ fn the_service_tops_up_the_stand_libraries_as_the_kotlin_chooser() {
         eprintln!("  {m}");
     }
     assert!(mismatches.is_empty(), "{} queues differ", mismatches.len());
+}
+
+/// The planned starts (`start/...`: direct `smartQueue` calls, as a For You start makes them)
+/// through [`SmartService::plan_queue`], over the same data folder the top-ups use, with the
+/// scenario's history log as the service's listening history.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: run with --release")]
+fn the_service_plans_the_stand_starts_as_the_kotlin_engine() {
+    let Some(golden) = Golden::locate() else {
+        eprintln!("skipped: no golden folder (set LJ_SMART_GOLDEN)");
+        return;
+    };
+    let models = lj_analysis::assets::models_dir();
+    if !models.join(lj_analysis::assets::ARTIST_KNOWLEDGE).is_file() {
+        eprintln!("skipped: the artist assets are missing");
+        return;
+    }
+    let mut scenarios = 0;
+    let mut calls = 0;
+    let mut exact = 0;
+    let mut mismatches: Vec<String> = Vec::new();
+    for replay in golden.stream().expect("golden stream") {
+        let replay = replay.expect("scenario");
+        let s = &replay.scenario;
+        if !(s.scenario.starts_with("start/empty/") || s.scenario.starts_with("start/history/")) {
+            continue;
+        }
+        if !matches!(s.settings.kind, ScenarioKind::SmartQueue { .. }) {
+            continue;
+        }
+        scenarios += 1;
+        let dir = temp_dir(&format!("start-{}", s.library));
+        let mut stores = lj_analysis::library::Stores::in_dir(&dir);
+        let f = &s.files;
+        copy_rows(
+            &golden,
+            &f.audio.path,
+            &f.audio.version,
+            stores.audio.as_mut(),
+        );
+        copy_rows(
+            &golden,
+            &f.energy.path,
+            &f.energy.version,
+            stores.energy.as_mut(),
+        );
+        copy_rows(&golden, &f.text.path, &f.text.version, stores.text.as_mut());
+        if let Some(b) = &f.engine_b_text {
+            copy_rows(&golden, &b.path, &b.version, stores.sem_text.as_mut());
+        }
+        drop(stores);
+        let log = dir.join("listening_history.log");
+        if let Some(path) = &s.history.log {
+            std::fs::copy(golden.root().join(path), &log).expect("history log");
+        }
+        let now = Arc::new(AtomicI64::new(s.clock_ms));
+        let clock = Arc::clone(&now);
+        let service = SmartService::start(ServiceConfig {
+            models_dir: Some(models.clone()),
+            history: Some(Arc::new(ListeningHistory::new(FileHistoryStore::new(log)))),
+            settings: SmartSettings {
+                enabled: true,
+                learn_from_habits: true,
+                artist_variety: s.settings.artist_variety_level,
+            },
+            clock: Some(Arc::new(move || clock.load(Ordering::SeqCst))),
+            zone: Some(Arc::new(|_ms: i64| 3_600_000)),
+            ..ServiceConfig::new(dir.clone())
+        });
+        service.set_playlists(
+            s.playlists
+                .iter()
+                .map(|p| SmartPlaylist {
+                    track_ids: p.track_ids.clone(),
+                    include_in_smart: p.include_in_smart,
+                })
+                .collect(),
+        );
+        service.set_library_descriptors(replay.library.tracks.clone(), HashSet::new(), true);
+        for resolved in &replay.calls {
+            let call = &resolved.call;
+            calls += 1;
+            now.store(call.clock_ms, Ordering::SeqCst);
+            let planned = service.plan_queue(&call.seed, call.length).expect("a plan");
+            let ids: Vec<&str> = planned.tracks.iter().map(|t| t.id.0.as_str()).collect();
+            let want: Vec<&str> = call.out.ids.iter().map(String::as_str).collect();
+            let positions_ok = want.iter().enumerate().all(|(i, id)| {
+                planned.positions.get(&TrackId((*id).to_owned())) == Some(&(i as i32 + 1))
+            });
+            if ids == want && positions_ok {
+                exact += 1;
+            } else {
+                let first = ids.iter().zip(&want).position(|(a, b)| a != b);
+                mismatches.push(format!(
+                    "{} seed {} length {}: first difference at {first:?}, {} vs {} ids",
+                    s.scenario,
+                    call.seed,
+                    call.length,
+                    ids.len(),
+                    want.len()
+                ));
+            }
+        }
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    if scenarios == 0 {
+        eprintln!("skipped: the golden folder has no start scenario");
+        return;
+    }
+    eprintln!(
+        "planned starts through the service: {scenarios} scenarios, {exact}/{calls} plans exact"
+    );
+    for m in &mismatches {
+        eprintln!("  {m}");
+    }
+    assert!(mismatches.is_empty(), "{} plans differ", mismatches.len());
 }
