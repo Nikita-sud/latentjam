@@ -306,7 +306,7 @@ impl State {
                 done: 0,
                 total: 0,
                 eta_minutes: None,
-                throttled: false,
+                slower: None,
                 failures: Vec::new(),
             },
             window_shown: Arc::new(std::sync::atomic::AtomicBool::new(true)),

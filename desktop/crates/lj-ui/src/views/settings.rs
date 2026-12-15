@@ -853,7 +853,7 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
         A::Done => (s::analysis_done(done, total), None),
         A::Stopped(why) => (s::ANALYSIS_STOPPED.to_string(), Some(why.clone())),
     };
-    let sub = sub.or_else(|| st.throttled.then(|| s::ANALYSIS_SLOWER.to_string()));
+    let sub = sub.or_else(|| st.slower.map(|why| s::analysis_slower(why).to_string()));
     let control = match st.state {
         A::Syncing | A::Loading | A::Running | A::Finishing | A::WaitingBattery => Some((
             s::ANALYSIS_PAUSE,

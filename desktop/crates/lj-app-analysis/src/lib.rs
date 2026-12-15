@@ -17,7 +17,8 @@
 //! [`service::Analysis`] is the scheduler in the app ([`service`]): it starts the process after a
 //! scan with the library, passes on the pause (kept across restarts), whether music plays
 //! (lj-analysis narrows to one worker with a rest between windows then) and the battery (the
-//! phone's rule: wait at 15 % unplugged until 20 % or power; slower on any battery), restarts it
+//! phone's rule: wait at 15 % unplugged until 20 % or power; slower on any battery, where the phone
+//! slows in Battery Saver), restarts it
 //! after a crash, and on exit tells it to cancel, which saves what is done (lj-analysis writes
 //! every file to a temporary file, synced, then renamed over the old one, so a process ended at
 //! any moment leaves the previous or the new file, never half of one).
@@ -35,7 +36,7 @@ pub mod protocol;
 pub mod service;
 pub mod worker;
 
-pub use service::{locate_models, Analysis, Config, Failure, State, Status};
+pub use service::{locate_models, Analysis, Config, Failure, Slower, State, Status};
 pub use worker::{worker_main, WORKER_ARG};
 
 #[cfg(test)]

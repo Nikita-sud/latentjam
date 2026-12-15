@@ -672,12 +672,12 @@ fn playback_narrows_to_one_worker_and_widens_again() {
     let s = wait_for(&r.analysis, "running", |s| {
         s.state == State::Running && s.done >= 2
     });
-    assert!(s.throttled);
+    assert_eq!(s.slower, Some(crate::Slower::Playing));
     assert!(r.seen.throttle_seen.load(Ordering::SeqCst));
     assert_eq!(r.seen.max_busy_throttled.load(Ordering::SeqCst), 1);
     r.analysis.set_playing(false);
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
-    assert!(!s.throttled);
+    assert_eq!(s.slower, None);
     assert_eq!(*r.seen.pass_workers.lock().unwrap(), vec![3]);
 }
 
@@ -872,4 +872,52 @@ fn the_power_line_names_the_supply() {
         })),
         "battery"
     );
+}
+
+#[test]
+fn slower_names_its_reason() {
+    use crate::Slower;
+    assert_eq!(Slower::of(false, false), None);
+    assert_eq!(Slower::of(true, false), Some(Slower::Playing));
+    assert_eq!(Slower::of(false, true), Some(Slower::OnBattery));
+    assert_eq!(Slower::of(true, true), Some(Slower::PlayingOnBattery));
+    // On mains while music plays the log says so, not "playing or on battery".
+    assert_eq!(Slower::Playing.log_words(), "slower while music plays");
+}
+
+#[test]
+fn on_battery_the_pass_is_slower_for_the_battery() {
+    let music = Scratch::new("onbat-music");
+    let data = Scratch::new("onbat-data");
+    let names: Vec<String> = (0..30).map(|i| format!("o{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let power = Arc::new(Mutex::new(Some(Power {
+        on_battery: true,
+        percent: Some(80),
+    })));
+    let r = rig_with(
+        &data.0,
+        Duration::from_millis(30),
+        true,
+        Arc::clone(&power),
+        Arc::new(Seen::default()),
+    );
+    std::thread::sleep(Duration::from_millis(60));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "running on battery", |s| {
+        s.state == State::Running && s.done >= 1
+    });
+    assert_eq!(s.slower, Some(crate::Slower::OnBattery));
+    r.analysis.set_playing(true);
+    wait_for(&r.analysis, "playing on battery", |s| {
+        s.slower == Some(crate::Slower::PlayingOnBattery) || s.state == State::Done
+    });
+    *power.lock().unwrap() = Some(Power {
+        on_battery: false,
+        percent: Some(80),
+    });
+    wait_for(&r.analysis, "playing on mains", |s| {
+        s.slower == Some(crate::Slower::Playing) || s.state == State::Done
+    });
 }

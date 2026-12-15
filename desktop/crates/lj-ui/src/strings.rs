@@ -391,7 +391,14 @@ pub const ANALYSIS_NO_TRACKS: &str = "Add a music folder to analyse its tracks";
 pub const ANALYSIS_SYNCING: &str = "Syncing library\u{2026}";
 pub const ANALYSIS_STARTING: &str = "Starting\u{2026}";
 pub const ANALYSIS_WAITING_BATTERY: &str = "Waiting: continues when charging";
-pub const ANALYSIS_SLOWER: &str = "Slower while music plays or on battery";
+/// Why the analysis runs slower now.
+pub fn analysis_slower(why: lj_app_analysis::Slower) -> &'static str {
+    match why {
+        lj_app_analysis::Slower::Playing => "Slower while music plays",
+        lj_app_analysis::Slower::OnBattery => "Slower on battery",
+        lj_app_analysis::Slower::PlayingOnBattery => "Slower while music plays on battery",
+    }
+}
 pub const ANALYSIS_STOPPED: &str = "Analysis stopped";
 pub const ANALYSIS_PAUSE: &str = "Pause";
 pub const ANALYSIS_CONTINUE: &str = "Continue";
