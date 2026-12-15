@@ -104,6 +104,9 @@ struct Shared {
     files: HashMap<String, Arc<VectorFile>>,
     encoders: HashMap<String, Arc<HashMap<String, Vec<f32>>>>,
     histories: HashMap<String, Vec<String>>,
+    /// The desktop's warm-up (`warm_smart`, under `backgroundHub`) runs before every press, as
+    /// the service runs it whenever it is idle: the outputs must not change.
+    warm: bool,
 }
 
 impl Shared {
@@ -313,8 +316,13 @@ fn engine_for(
         vectors: shared.encoder(&s.library),
         misses,
     };
+    let mut config = s.engine_config.clone();
+    if shared.warm {
+        // The warm-up runs only under `backgroundHub`, whose kept hub is the computed one.
+        config.background_hub = true;
+    }
     let mut engine = SmartEngine::new(
-        s.engine_config.clone(),
+        config,
         stores,
         Box::new(NoAudio(embeds)),
         Some(Box::new(encoder)),
@@ -443,6 +451,9 @@ fn replay_start(shared: &mut Shared, replay: &ScenarioReplay, t: &mut Tally) {
         } else {
             engine.set_trace_sink(None);
         }
+        if shared.warm {
+            engine.warm_smart();
+        }
         let started = Instant::now();
         let plan = engine.smart_queue(
             seed,
@@ -538,6 +549,9 @@ fn replay_chooser(shared: &mut Shared, replay: &ScenarioReplay, t: &mut Tally) {
             let start = before.saturating_sub(recent_window as usize);
             let recent: Vec<String> = played[start..before].iter().map(|t| t.id.clone()).collect();
             let current = played[before].clone();
+            if shared.warm {
+                engine.warm_smart();
+            }
             let mut recorder = Recorder {
                 engine: &mut engine,
                 made: Vec::new(),
@@ -644,6 +658,19 @@ fn knowledge() -> Option<SmartKnowledge> {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: run with --release")]
 fn every_golden_call_queue_and_trace_matches_the_kotlin_engine() {
+    replay_every_scenario(false);
+}
+
+/// The desktop keeps the snapshot its warm-up builds and hands it to the next press when that
+/// press's history adds no row to it: every call, plan, queue and trace stays the Kotlin's with
+/// the warm-up run before every press (and `backgroundHub` on in every scenario).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: run with --release")]
+fn the_warm_up_before_every_press_changes_no_output() {
+    replay_every_scenario(true);
+}
+
+fn replay_every_scenario(warm: bool) {
     let Some(golden) = Golden::locate() else {
         eprintln!("skipped: no golden folder (set LJ_SMART_GOLDEN)");
         return;
@@ -658,6 +685,7 @@ fn every_golden_call_queue_and_trace_matches_the_kotlin_engine() {
         files: HashMap::new(),
         encoders: HashMap::new(),
         histories: HashMap::new(),
+        warm,
     };
     let started = Instant::now();
     let mut t = Tally::default();
@@ -682,9 +710,10 @@ fn every_golden_call_queue_and_trace_matches_the_kotlin_engine() {
     let median = big.get(big.len() / 2).copied().unwrap_or_default();
     let worst = big.last().copied().unwrap_or_default();
     eprintln!(
-        "golden replay: {scenarios} scenarios, calls {}/{} exact ({recorded_calls} recorded), chooser plans {}/{}, \
+        "golden replay{}: {scenarios} scenarios, calls {}/{} exact ({recorded_calls} recorded), chooser plans {}/{}, \
          queues {}/{} ({recorded_queues} recorded), traced picks {}/{} ({recorded_traces} recorded), \
          embeds {}, encoder misses {}, {:.1} s; 3,030-track library: {} plans, median {:.1} ms, worst {:.1} ms",
+        if warm { " (warm-up before every press)" } else { "" },
         t.exact,
         t.calls,
         t.plans_exact,
