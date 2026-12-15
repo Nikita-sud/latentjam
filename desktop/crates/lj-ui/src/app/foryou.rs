@@ -407,6 +407,31 @@ impl App {
         let _ = self.update_foryou(Fy::Built(self.fy.generation, r));
     }
 
+    /// A planned start's plan as SMART would send it back (the tests).
+    #[cfg(test)]
+    pub fn foryou_test_planned(
+        &self,
+        launch: u64,
+        seen: u64,
+        seed: &str,
+        plan: Option<PlannedQueue>,
+    ) -> Fy {
+        let song = *self.lib.by_id.get(seed).expect("a library track");
+        Fy::Planned(Box::new(Planned {
+            launch,
+            seen,
+            seed: Row::from(&self.lib.core[song]),
+            resume_at_ms: None,
+            plan,
+        }))
+    }
+
+    /// The newest For You start's number (the tests).
+    #[cfg(test)]
+    pub fn foryou_launch(&self) -> u64 {
+        self.fy.launch
+    }
+
     fn foryou_inputs(&self) -> Inputs {
         let hidden = self.deps.smart.not_recommended().1;
         let mut excluded: HashSet<String> = hidden.iter().cloned().collect();
