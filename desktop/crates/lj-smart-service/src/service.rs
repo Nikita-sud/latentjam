@@ -167,6 +167,9 @@ pub struct SmartService {
 struct Shared {
     status: Mutex<SmartStatus>,
     revision: AtomicU64,
+    /// The library tracks SMART must not suggest (`hidesFromSmart`), as last worked out, and a
+    /// number that changes with them.
+    not_recommended: Mutex<(u64, Arc<HashSet<String>>)>,
 }
 
 /// The player's [`SmartPlanner`]: requests go to the service's thread.
@@ -185,6 +188,7 @@ impl SmartService {
         let shared = Arc::new(Shared {
             status: Mutex::new(SmartStatus::default()),
             revision: AtomicU64::new(1),
+            not_recommended: Mutex::new((0, Arc::new(HashSet::new()))),
         });
         let s = Arc::clone(&shared);
         // SMART's big scans (the hub pass, the per-row passes) spread over a bounded set of
@@ -299,6 +303,20 @@ impl SmartService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The library's tracks SMART must not suggest: the excluded tracks, and the tracks of the
+    /// excluded artists by the engine's artist keys and credit segments once the engine is
+    /// built, else by the credit as shown (`hidesFromSmart`). Other surfaces that suggest (For
+    /// You) leave them out too, with a number that changes whenever they do. Empty until the
+    /// library arrives.
+    pub fn not_recommended(&self) -> (u64, Arc<HashSet<String>>) {
+        let n = self
+            .shared
+            .not_recommended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (n.0, Arc::clone(&n.1))
     }
 
     /// Changes whenever the status does.
@@ -740,6 +758,23 @@ impl Worker {
                 }
             })
             .collect();
+        let not_recommended: HashSet<String> = self
+            .all
+            .iter()
+            .zip(&self.eligible)
+            .filter(|(t, e)| !**e && !self.hidden.contains(&t.id))
+            .map(|(t, _)| t.id.clone())
+            .collect();
+        {
+            let mut n = self
+                .shared
+                .not_recommended
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *n.1 != not_recommended {
+                *n = (n.0 + 1, Arc::new(not_recommended));
+            }
+        }
         // Usually every track is eligible: the library itself is shared, not copied.
         self.eligible_tracks = if self.eligible.iter().all(|e| *e) {
             Arc::clone(&self.all)
