@@ -754,8 +754,9 @@ impl App {
         let dir = self.deps.dirs.data.clone();
         let core = self.lib.core.clone();
         let period = self.x.period;
+        let clock = self.clock.clone();
         blocking(
-            move || super::stats::load(&dir, &core, period).map(Arc::new),
+            move || super::stats::load(&dir, &core, period, &clock).map(Arc::new),
             move |r| xm(X::StatsReady(g, r)),
         )
     }

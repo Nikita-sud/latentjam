@@ -247,7 +247,7 @@ struct MapSent {
 }
 
 impl ForYou {
-    pub fn new(data: &Path) -> ForYou {
+    pub fn new(data: &Path, zone: LocalZone) -> ForYou {
         ForYou {
             shown: None,
             failed: false,
@@ -257,7 +257,7 @@ impl ForYou {
             current_since_shown: false,
             was_in_view: false,
             refresh: 0,
-            zone: LocalZone::system(),
+            zone,
             journal: Arc::new(ForYouImpressions::new(LinesFile::new(
                 data.join(names::FORYOU_IMPRESSIONS),
             ))),
@@ -316,17 +316,18 @@ pub struct Planned {
     plan: Option<PlannedQueue>,
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
 fn fy(m: Fy) -> Message {
     Message::ForYou(m)
 }
 
 impl App {
+    /// Builds the pages for this time and zone from now on (tests pin them).
+    #[cfg(test)]
+    pub fn set_clock(&mut self, clock: super::clock::Clock) {
+        self.fy.zone = clock.zone();
+        self.clock = clock;
+    }
+
     /// The page is in view: open, not under the big player, the window on screen.
     pub fn foryou_in_view(&self) -> bool {
         self.page == Page::ForYou && !self.big && self.x.window_shown.load(Relaxed)
@@ -408,7 +409,7 @@ impl App {
                 .map_or(0, |d| d.as_millis() as i64);
             (m.len(), at)
         });
-        let now = now_ms();
+        let now = self.clock.now_ms();
         let point = LocalTimePoint::at(now, self.fy.zone.offset_ms(now));
         Visit {
             history,
@@ -438,7 +439,7 @@ impl App {
         if !self.fy.was_in_view {
             self.fy.was_in_view = true;
             // The zone may have changed while away (a journey).
-            self.fy.zone = LocalZone::system();
+            self.fy.zone = self.clock.zone();
         }
         let key = self.foryou_key();
         let empty = self.fy.shown.as_ref().is_none_or(|s| s.page.is_empty());
@@ -552,7 +553,7 @@ impl App {
                 .unwrap_or_else(|| Arc::from(Vec::new())),
             journal: self.fy.journal.clone(),
             zone: self.fy.zone.clone(),
-            now: now_ms(),
+            now: self.clock.now_ms(),
         }
     }
 
