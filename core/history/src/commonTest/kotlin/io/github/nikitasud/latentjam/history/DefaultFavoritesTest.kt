@@ -343,4 +343,17 @@ internal class DefaultFavoritesTest {
             assertEquals(listOf(a, x), favorites.all(), name)
         }
     }
+
+    @Test
+    fun aHeartStoredTwiceIsReadOnceAndTheFileIsLeftAlone() = runTest {
+        val store = FakeStore(listOf("b", "a", "b", "c", "a"))
+        val favorites = DefaultFavorites(store)
+
+        assertEquals(listOf(TrackId("b"), TrackId("a"), TrackId("c")), favorites.all())
+        // Reading writes nothing; the next edit writes the list as it is held.
+        assertEquals(0, store.writes)
+        assertEquals(listOf("b", "a", "b", "c", "a"), store.stored)
+        favorites.toggle(TrackId("d"))
+        assertEquals(listOf("d", "b", "a", "c"), store.stored)
+    }
 }
