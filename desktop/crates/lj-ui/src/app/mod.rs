@@ -676,6 +676,15 @@ impl App {
             artist_variety: self.settings.artist_variety,
         };
         if self.smart_sent.settings != Some(settings) {
+            // "Use SMART" off stops the analysis too, as on the phone (AppGraph.setSmartEnabled):
+            // it is SMART's, and nothing else of the desktop app uses it yet.
+            if self
+                .smart_sent
+                .settings
+                .is_none_or(|s| s.enabled != settings.enabled)
+            {
+                self.deps.analysis.set_enabled(settings.enabled);
+            }
             self.smart_sent.settings = Some(settings);
             smart.set_settings(settings);
         }

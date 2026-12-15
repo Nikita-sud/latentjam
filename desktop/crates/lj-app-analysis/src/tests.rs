@@ -921,3 +921,58 @@ fn on_battery_the_pass_is_slower_for_the_battery() {
         s.slower == Some(crate::Slower::Playing) || s.state == State::Done
     });
 }
+
+#[test]
+fn smart_off_stops_the_pass_keeps_its_work_and_on_goes_on() {
+    let music = Scratch::new("off-music");
+    let data = Scratch::new("off-data");
+    let names: Vec<String> = (0..50).map(|i| format!("f{i:02}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tracks = library(&music.0, &names);
+    let r = rig(&data.0, Duration::from_millis(30));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done >= 4);
+    r.analysis.set_enabled(false);
+    wait_for(&r.analysis, "off", |s| s.state == State::Off);
+    assert!(r.seen.cancels.load(Ordering::SeqCst) >= 1);
+    // The process saved what it did and ended; nothing more is analysed while off.
+    let until = Instant::now() + Duration::from_secs(5);
+    while Library::open_dir(&r.data).counts()[0] == 0 {
+        assert!(Instant::now() < until, "nothing was saved");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let stored = Library::open_dir(&r.data).counts()[0];
+    let started = r.seen.started.lock().unwrap().len();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.seen.started.lock().unwrap().len(), started);
+    assert!((4..50).contains(&stored), "{stored}");
+    // A new library while off starts nothing either.
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(r.analysis.status().state, State::Off);
+    assert_eq!(r.seen.started.lock().unwrap().len(), started);
+    // On: the pass goes on from what is stored.
+    r.analysis.set_enabled(true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (50, 50));
+}
+
+#[test]
+fn smart_off_from_the_start_analyses_nothing() {
+    let music = Scratch::new("off0-music");
+    let data = Scratch::new("off0-data");
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    let r = rig(&data.0, Duration::from_millis(5));
+    r.analysis.set_enabled(false);
+    r.analysis.set_library(tracks.into(), [], true);
+    wait_for(&r.analysis, "off", |s| s.state == State::Off);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(r.spawned.load(Ordering::SeqCst), 0);
+    // Switched on and off quickly: what runs in the end follows the last word.
+    r.analysis.set_enabled(true);
+    r.analysis.set_enabled(false);
+    r.analysis.set_enabled(true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(s.done, 2);
+}

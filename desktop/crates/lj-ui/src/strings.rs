@@ -80,7 +80,10 @@ pub const HOW_SMART_WORKS_BODY: &str = "SMART compares sound fingerprints on thi
 pub const SMART_FROM_HERE: &str = "SMART from here";
 pub const QUEUE_CONTINUATION: &str = "Not a recommendation \u{2014} keeping the music going";
 pub const USE_SMART: &str = "Use SMART";
-pub const USE_SMART_BODY: &str = "When off, LatentJam is a plain player: there is no SMART mode.";
+/// The phone's `settings_smart_enabled_body` up to its sentence on the Map and the duplicates
+/// finder, which the desktop app does not have yet.
+pub const USE_SMART_BODY: &str =
+    "When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.";
 pub const ARTIST_VARIETY: &str = "Artist variety";
 pub const ARTIST_VARIETY_BODY: &str = "How much SMART spreads out songs by the same artist. A song that clearly fits better still plays, even right after the same artist.";
 pub const ARTIST_VARIETY_LEVELS: [&str; 5] = ["Off", "Low", "Balanced", "High", "Maximum"];
