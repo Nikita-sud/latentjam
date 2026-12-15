@@ -167,6 +167,8 @@ pub struct PlayerCore {
     listeners: Vec<Listener>,
     /// Shut down: commands and ticks do nothing more.
     shut: bool,
+    /// [`PlayerState::user_starts`].
+    user_starts: u64,
 }
 
 fn system_clock() -> i64 {
@@ -238,6 +240,7 @@ impl PlayerCore {
             media_published: None,
             media_art_for: None,
             media_art: None,
+            user_starts: 0,
             listeners: Vec::new(),
             shut: false,
         };
@@ -463,10 +466,30 @@ impl PlayerCore {
             self.shutdown();
             return;
         }
+        if let Command::PlayPlanned {
+            unless_started_since: Some(seen),
+            ..
+        } = &command
+        {
+            if *seen != self.user_starts {
+                return;
+            }
+        }
         if matches!(
             command,
             Command::PlayTracks { .. }
                 | Command::PlayInOrder { .. }
+                | Command::PlayPlanned { .. }
+                | Command::OpenFiles(_)
+                | Command::PlayAt(_)
+        ) {
+            self.user_starts += 1;
+        }
+        if matches!(
+            command,
+            Command::PlayTracks { .. }
+                | Command::PlayInOrder { .. }
+                | Command::PlayPlanned { .. }
                 | Command::OpenFiles(_)
                 | Command::PlayAt(_)
                 | Command::Toggle
@@ -486,6 +509,23 @@ impl PlayerCore {
             Command::PlayInOrder { tracks, index } => {
                 self.start_queue(tracks, index, HashMap::new(), true)
             }
+            Command::PlayPlanned {
+                tracks,
+                index,
+                positions,
+                resume_at_ms,
+                ..
+            } => {
+                self.start_queue(tracks, index, positions, false);
+                if let Some(at) = resume_at_ms {
+                    self.seek(at);
+                }
+            }
+            Command::AppendSmartPlan {
+                tracks,
+                positions,
+                row,
+            } => self.append_smart_plan(tracks, positions, &row),
             Command::OpenFiles(paths) => self.open_files(&paths),
             Command::SetLibrary(tracks) => {
                 self.library = tracks;
@@ -744,6 +784,45 @@ impl PlayerCore {
         if let Some(s) = self.session.as_mut() {
             s.ledger_mut().queued_by_hand(track.id);
         }
+    }
+
+    /// `appendSmartPlan(tracks, positions)` behind the guards `playFromForYou` reads at the last
+    /// moment: the queue is still the row's, and repeat is not all.
+    fn append_smart_plan(
+        &mut self,
+        tracks: Vec<TrackDescriptor>,
+        positions: HashMap<TrackId, i32>,
+        row: &[TrackId],
+    ) {
+        if tracks.is_empty() || self.repeat == RepeatMode::All {
+            return;
+        }
+        let (mut queue, index) = self.queue_and_index();
+        let row_ids: std::collections::HashSet<&TrackId> = row.iter().collect();
+        if queue.is_empty()
+            || queue.len() != row.len()
+            || queue.iter().any(|t| !row_ids.contains(&t.id))
+        {
+            return;
+        }
+        for track in tracks {
+            queue.push(track.clone());
+            let current_id = (index >= 0)
+                .then(|| queue.get(index as usize))
+                .flatten()
+                .map(|t| t.id.clone());
+            self.source_queue = source_queue_after_manual_insert(
+                &self.source_queue,
+                current_id.as_ref(),
+                &track,
+                SourceQueueInsertion::Append,
+            );
+            self.smart.release(&track.id);
+            if let Some(&p) = positions.get(&track.id) {
+                self.smart.set_plan_position(track.id.clone(), p);
+            }
+        }
+        self.apply_queue(queue, index.max(0));
     }
 
     fn move_row(&mut self, from: usize, to: usize) {
@@ -1207,6 +1286,7 @@ impl PlayerCore {
             equalizer: self.equalizer,
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
+            user_starts: self.user_starts,
         }
     }
 
@@ -1378,6 +1458,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.equalizer == b.equalizer
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
+        && a.user_starts == b.user_starts
 }
 
 /// A file's content as a short name (FNV-1a, 64 bits, hex): a temporary track's id.
