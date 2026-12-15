@@ -26,6 +26,8 @@ pub mod hidden_tracks;
 pub mod import_scan_cache;
 pub mod kt;
 mod kt_chars_table;
+mod kt_sigma;
+mod kt_sigma_table;
 pub mod music_library;
 pub mod natural_order;
 pub mod playlist;
