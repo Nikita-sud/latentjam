@@ -717,3 +717,172 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// The page's cost on the SMART golden stand's libraries (synthetic, licence-clean) with a long
+/// synthetic history: `LJ_FORYOU_COST=<stand inputs folder> LJ_FORYOU_TRACKS=<n>` builds a
+/// library of `n` tracks (the stand's libraries in turn, repeated under new ids past their
+/// 22,669), writes three years of listens, and prints the build's time, the memory it held and
+/// the first frame's time (view, layout and the software renderer's drawing). With
+/// `LJ_FORYOU_NO_BUILD` it stops before the page is built (the process's peak without it).
+#[test]
+#[ignore = "a measurement over the stand; run by hand"]
+fn the_for_you_page_cost_on_the_stand() {
+    use std::time::Instant;
+    let Some(stand) = std::env::var_os("LJ_FORYOU_COST").map(PathBuf::from) else {
+        return;
+    };
+    let n: usize = std::env::var("LJ_FORYOU_TRACKS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3_000);
+    let rss_kb = || -> u64 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .expect("ps");
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0)
+    };
+    // The stand's tracks, as the scanner would give them.
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&stand)
+        .expect("the stand")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("library.jsonl").is_file())
+        .collect();
+    dirs.sort();
+    let mut base = Vec::new();
+    for d in &dirs {
+        let text = std::fs::read_to_string(d.join("library.jsonl")).expect("library");
+        for line in text.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).expect("a track");
+            let s = |k: &str| v[k].as_str().map(str::to_string);
+            base.push((
+                s("id").expect("an id"),
+                s("title").unwrap_or_default(),
+                s("artist"),
+                s("album"),
+                s("genre"),
+                v["durationMs"].as_u64().unwrap_or(200_000),
+                v["year"].as_i64().map(|y| y as i32),
+            ));
+        }
+    }
+    let now = now_ms();
+    const DAY: i64 = 86_400_000;
+    let tracks: Vec<Track> = (0..n)
+        .map(|i| {
+            let (id, title, artist, album, genre, dur, year) = &base[i % base.len()];
+            let round = i / base.len();
+            Track {
+                id: TrackId(if round == 0 {
+                    id.clone()
+                } else {
+                    format!("{id}-{round}")
+                }),
+                path: PathBuf::from(format!("/stand/{i}.mp3")),
+                title: title.clone(),
+                artists: artist.iter().cloned().collect(),
+                album: album.clone(),
+                album_artist: None,
+                track_number: None,
+                disc_number: None,
+                year: *year,
+                genre: genre.clone(),
+                duration_ms: *dur,
+                file_size: 1,
+                // Added over three years, a few each day.
+                mtime_ms: now - (i as i64 * 1_097 % 1_095) * DAY,
+            }
+        })
+        .collect();
+    // Three years of listening: 40 a day, a few hundred favourites most of the time, at the
+    // hours of a day, some skipped.
+    let root = scratch("foryou-cost");
+    let mut seed: u64 = 0x5eed;
+    let mut next = move || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        seed >> 33
+    };
+    let mut events = Vec::new();
+    for day in (0..1_095i64).rev() {
+        for k in 0..40 {
+            let r = next();
+            let pick = if r % 10 < 7 {
+                (next() % 400.min(n as u64)) as usize
+            } else {
+                (next() % n as u64) as usize
+            };
+            let t = &tracks[pick];
+            let at = now - day * DAY - (k * 1_500_000) as i64 - 3_600_000;
+            let dur = t.duration_ms as i64;
+            let skipped = next() % 8 == 0;
+            let played = if skipped { 12_000 } else { dur };
+            events.push(lj_history::types::ListenEvent {
+                track_id: lj_history::types::TrackId::new(&t.id.0),
+                started_at_ms: at,
+                played_ms: played,
+                track_duration_ms: Some(dur),
+                completed: !skipped,
+                skipped,
+                shuffle_mode: Some(Arc::from("OFF")),
+                listened_ms: Some(played),
+                origin: None,
+            });
+        }
+    }
+    events.sort_by_key(|e| e.started_at_ms);
+    let listens = events.len();
+    lj_history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(
+        &root.join("data"),
+    ))
+    .replace(events)
+    .expect("history written");
+    let log = std::fs::metadata(
+        root.join("data")
+            .join(lj_history::files::names::LISTENING_HISTORY),
+    )
+    .map_or(0, |m| m.len());
+
+    let (mut app, _) = App::boot(deps(&root));
+    let lib = Lib::build(Arc::from(tracks));
+    let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
+    app.size = Size::new(1280.0, 800.0);
+    let _ = app.update(Message::Go(Page::ForYou));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let before = rss_kb();
+    // The process's peak without the page, to tell the build's own share by difference.
+    if std::env::var_os("LJ_FORYOU_NO_BUILD").is_some() {
+        println!("FORYOU_COST tracks={n} no build rss_kb={before}");
+        return;
+    }
+    let mut times = Vec::new();
+    for _ in 0..3 {
+        let t = Instant::now();
+        app.foryou_build_now();
+        times.push(t.elapsed().as_secs_f64() * 1_000.0);
+    }
+    let after = rss_kb();
+    let page = &app.fy.shown.as_ref().expect("a page").page;
+    let cards: usize = page.sections.iter().map(|s| s.cards.len()).sum();
+    let mut r = renderer();
+    let t = Instant::now();
+    draw(&mut r, &app, "cost-first-frame");
+    let first = t.elapsed().as_secs_f64() * 1_000.0;
+    let t = Instant::now();
+    draw(&mut r, &app, "cost-second-frame");
+    let second = t.elapsed().as_secs_f64() * 1_000.0;
+    println!(
+        "FORYOU_COST tracks={n} listens={listens} log_bytes={log} rows={} cards={cards} \
+         build_ms first={:.0} then={:.0},{:.0} rss_before_kb={before} rss_after_kb={after} \
+         frame_ms first={first:.0} second={second:.0}",
+        page.sections.len(),
+        times[0],
+        times[1],
+        times[2],
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
