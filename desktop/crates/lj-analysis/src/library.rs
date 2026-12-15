@@ -21,7 +21,8 @@ use crate::identity::{
 use crate::index::VectorTable;
 use crate::semantic::{energy, energy_version, SemanticSession, BATCH_SIZE};
 use crate::store::{
-    FileStore, IndexStore, SaveError, SegmentedStore, Snapshot, StoredRow, VersionedStore,
+    FileStore, IndexStore, RowRef, RowSource, SaveError, SegmentedStore, Snapshot, StoredRow,
+    VersionedStore,
 };
 use crate::text::{
     foreign_entity, metadata_string, ArtistKnowledge, TextSession, TEXT_DIM, TEXT_INDEX_VERSION,
@@ -114,17 +115,19 @@ impl Track {
 pub struct Stores {
     /// `smart_index-<encoder>.bin` segmented, halves (`smart_index.bin` is the legacy file).
     pub audio: Box<dyn IndexStore + Send>,
-    /// `smart_text_index.bin`, floats.
+    /// `smart_text_index.bin`, floats; segments of it past one file's 64 MiB.
     pub text: Box<dyn IndexStore + Send>,
     /// `smart_energy-<encoder>.bin`, floats.
     pub energy: Box<dyn IndexStore + Send>,
-    /// `smart_semantic_text-<version>.bin`, floats.
+    /// `smart_semantic_text-<version>.bin`, floats; segments of it past one file's 64 MiB.
     pub sem_text: Box<dyn IndexStore + Send>,
 }
 
 impl Stores {
     /// The four stores in `dir`, wired as `smartEngineBackendModule` wires them
-    /// (EmbeddingBackend.android.kt:588-639).
+    /// (EmbeddingBackend.android.kt:588-639), except that the two text tables go on in segments
+    /// where the phone's single file ends (64 MiB, about 41,000 tracks):
+    /// [`SegmentedStore::floats`].
     pub fn in_dir(dir: &Path) -> Stores {
         let d = dir.to_path_buf();
         let audio_dir = d.clone();
@@ -150,7 +153,7 @@ impl Stores {
         let sem_dir = d.clone();
         Stores {
             audio: Box::new(audio),
-            text: Box::new(FileStore::new(&d, "smart_text_index.bin", false)),
+            text: Box::new(float_segments(&d, "smart_text_index.bin")),
             energy: Box::new(VersionedStore::new(
                 "smart_energy",
                 Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
@@ -160,11 +163,28 @@ impl Stores {
             sem_text: Box::new(VersionedStore::new(
                 "smart_semantic_text",
                 Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
-                    Box::new(FileStore::new(&sem_dir, name, false))
+                    if name == "smart_semantic_text.bin" {
+                        Box::new(FileStore::new(&sem_dir, name, false))
+                    } else {
+                        Box::new(float_segments(&sem_dir, name))
+                    }
                 }),
             )),
         }
     }
+}
+
+/// `file_name` in `dir` as one float file while it fits, else float segments.
+fn float_segments(dir: &Path, file_name: &str) -> SegmentedStore {
+    let seg_dir = dir.to_path_buf();
+    let list_dir = dir.to_path_buf();
+    SegmentedStore::floats(
+        file_name,
+        Box::new(move |file: &str| -> Box<dyn IndexStore + Send> {
+            Box::new(FileStore::new(&seg_dir, file, false))
+        }),
+        Box::new(move || list_names(&list_dir)),
+    )
 }
 
 fn list_names(dir: &Path) -> std::io::Result<Vec<String>> {
@@ -801,33 +821,30 @@ impl Library {
     pub fn persist(&mut self) -> Result<(), SaveError> {
         let mut first_error = None;
         if self.audio_dirty && !self.audio_restore_failed {
-            let snapshot = self.audio_snapshot();
+            let failed = self.failures.persisted(|id| !self.audio.contains(id));
+            let rows = TableRows::new(&self.audio, &self.audio_identities);
             match self
                 .stores
                 .audio
-                .save_snapshot(AUDIO_MODEL_VERSION, &snapshot)
+                .save_rows(AUDIO_MODEL_VERSION, &rows, &failed)
             {
                 Ok(()) => self.audio_dirty = false,
                 Err(e) => first_error = first_error.or(Some(e)),
             }
         }
         if self.text_dirty {
-            let snapshot = table_snapshot(&self.text, &self.text_identities);
-            match self
-                .stores
-                .text
-                .save_snapshot(TEXT_INDEX_VERSION, &snapshot)
-            {
+            let rows = TableRows::new(&self.text, &self.text_identities);
+            match self.stores.text.save_rows(TEXT_INDEX_VERSION, &rows, &[]) {
                 Ok(()) => self.text_dirty = false,
                 Err(e) => first_error = first_error.or(Some(e)),
             }
         }
         if self.sem_text_dirty {
-            let snapshot = table_snapshot(&self.sem_text, &self.sem_text_identities);
+            let rows = TableRows::new(&self.sem_text, &self.sem_text_identities);
             match self
                 .stores
                 .sem_text
-                .save_snapshot(SEM_TEXT_INDEX_VERSION, &snapshot)
+                .save_rows(SEM_TEXT_INDEX_VERSION, &rows, &[])
             {
                 Ok(()) => self.sem_text_dirty = false,
                 Err(e) => first_error = first_error.or(Some(e)),
@@ -837,12 +854,6 @@ impl Library {
             first_error = first_error.or(Some(e));
         }
         first_error.map_or(Ok(()), Err)
-    }
-
-    fn audio_snapshot(&self) -> Snapshot {
-        let mut s = table_snapshot(&self.audio, &self.audio_identities);
-        s.failed = self.failures.persisted(|id| !self.audio.contains(id));
-        s
     }
 
     /// Deletes every stored table and empties memory (`clearAnalysis`).
@@ -942,21 +953,39 @@ struct Changes {
     changed_failures: Vec<String>,
 }
 
-fn table_snapshot(table: &VectorTable, identities: &IdentityDigests) -> Snapshot {
-    let tokens: HashMap<String, String> = identities
-        .persisted(|id| table.contains(id))
-        .into_iter()
-        .collect();
-    Snapshot {
-        rows: table
-            .entries()
-            .map(|(id, vector)| StoredRow {
-                identity: tokens.get(id).cloned(),
-                id: id.to_string(),
-                vector,
-            })
-            .collect(),
-        failed: Vec::new(),
+/// A table's rows as a save reads them, in place: only the positions of its rows are gathered
+/// (eight bytes a row), not the rows.
+struct TableRows<'a> {
+    table: &'a VectorTable,
+    identities: &'a IdentityDigests,
+    slots: Vec<usize>,
+}
+
+impl<'a> TableRows<'a> {
+    fn new(table: &'a VectorTable, identities: &'a IdentityDigests) -> TableRows<'a> {
+        TableRows {
+            slots: table.live_slots(),
+            table,
+            identities,
+        }
+    }
+}
+
+impl RowSource for TableRows<'_> {
+    fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    fn row(&self, index: usize) -> RowRef<'_> {
+        let (id, vector) = self
+            .table
+            .slot_row(self.slots[index])
+            .expect("a live slot of a table borrowed for the save");
+        RowRef {
+            id,
+            vector,
+            identity: self.identities.token_for(id).map(std::borrow::Cow::Owned),
+        }
     }
 }
 

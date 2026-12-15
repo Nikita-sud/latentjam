@@ -12,12 +12,12 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::{
     check_unique_and_disjoint, sync_directory, IndexStore, LoadResult, RestoreFailure, RowSink,
-    SaveError, Snapshot,
+    RowSource, SaveError, Snapshot,
 };
 use crate::half;
 
@@ -241,24 +241,66 @@ fn decode_rows(
     Ok(failed)
 }
 
-fn put_sized_utf8(out: &mut Vec<u8>, value: &str) -> Result<(), SaveError> {
-    let bytes = value.as_bytes();
-    if bytes.len() > MAX_STRING_BYTES as usize {
-        return Err(SaveError::Invalid("Index string is too large".into()));
-    }
-    out.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
-    out.extend_from_slice(bytes);
-    Ok(())
+fn put_sized_utf8(out: &mut impl Write, value: &str) -> std::io::Result<()> {
+    // The sizes were checked by `encoded_size` before anything was written.
+    out.write_all(&(value.len() as i32).to_be_bytes())?;
+    out.write_all(value.as_bytes())
 }
 
-fn put_nullable_sized_utf8(out: &mut Vec<u8>, value: Option<&str>) -> Result<(), SaveError> {
+fn put_nullable_sized_utf8(out: &mut impl Write, value: Option<&str>) -> std::io::Result<()> {
     match value {
-        None => {
-            out.extend_from_slice(&(-1i32).to_be_bytes());
-            Ok(())
-        }
+        None => out.write_all(&(-1i32).to_be_bytes()),
         Some(v) => put_sized_utf8(out, v),
     }
+}
+
+/// The file's bytes in format 3 (floats) or 4 (halves), row by row into `out`. The rows were
+/// checked (`encoded_size`, dimensions, finite values) before.
+fn write_encoded(
+    out: &mut impl Write,
+    model_version: &str,
+    rows: &dyn RowSource,
+    failed: &[(String, String)],
+    halves: bool,
+) -> std::io::Result<()> {
+    let dim = if rows.is_empty() {
+        0
+    } else {
+        rows.row(0).vector.len()
+    };
+    out.write_all(&FILE_MAGIC.to_be_bytes())?;
+    out.write_all(
+        &(if halves {
+            HALF_FORMAT_VERSION
+        } else {
+            FORMAT_VERSION
+        })
+        .to_be_bytes(),
+    )?;
+    put_sized_utf8(out, model_version)?;
+    out.write_all(&(dim as i32).to_be_bytes())?;
+    out.write_all(&(rows.len() as i32).to_be_bytes())?;
+    let mut components: Vec<u8> = Vec::with_capacity(dim * 4);
+    for i in 0..rows.len() {
+        let r = rows.row(i);
+        put_sized_utf8(out, r.id)?;
+        components.clear();
+        for &c in r.vector.iter() {
+            if halves {
+                components.extend_from_slice(&half::to_half(c).to_be_bytes());
+            } else {
+                components.extend_from_slice(&c.to_bits().to_be_bytes());
+            }
+        }
+        out.write_all(&components)?;
+        put_nullable_sized_utf8(out, r.identity.as_deref())?;
+    }
+    out.write_all(&(failed.len() as i32).to_be_bytes())?;
+    for (id, identity) in failed {
+        put_sized_utf8(out, id)?;
+        put_sized_utf8(out, identity)?;
+    }
+    Ok(())
 }
 
 /// The file's bytes in format 3 (floats) or 4 (halves).
@@ -268,42 +310,47 @@ pub(crate) fn encode(
     halves: bool,
 ) -> Result<Vec<u8>, SaveError> {
     let dim = snapshot.rows.first().map_or(0, |r| r.vector.len());
+    encoded_size(
+        model_version,
+        &snapshot.rows,
+        &snapshot.failed,
+        dim,
+        if halves { 2 } else { 4 },
+    )?;
     let mut out = Vec::new();
-    out.extend_from_slice(&FILE_MAGIC.to_be_bytes());
-    out.extend_from_slice(
-        &(if halves {
-            HALF_FORMAT_VERSION
-        } else {
-            FORMAT_VERSION
-        })
-        .to_be_bytes(),
-    );
-    put_sized_utf8(&mut out, model_version)?;
-    out.extend_from_slice(&(dim as i32).to_be_bytes());
-    out.extend_from_slice(&(snapshot.rows.len() as i32).to_be_bytes());
-    for r in &snapshot.rows {
-        put_sized_utf8(&mut out, &r.id)?;
-        for &c in &r.vector {
-            if halves {
-                out.extend_from_slice(&half::to_half(c).to_be_bytes());
-            } else {
-                out.extend_from_slice(&c.to_bits().to_be_bytes());
-            }
-        }
-        put_nullable_sized_utf8(&mut out, r.identity.as_deref())?;
-    }
-    out.extend_from_slice(&(snapshot.failed.len() as i32).to_be_bytes());
-    for (id, identity) in &snapshot.failed {
-        put_sized_utf8(&mut out, id)?;
-        put_sized_utf8(&mut out, identity)?;
-    }
+    write_encoded(
+        &mut out,
+        model_version,
+        &snapshot.rows,
+        &snapshot.failed,
+        halves,
+    )?;
     Ok(out)
 }
 
+/// Counts what passes through, so a save can check it wrote the size it announced.
+struct Counted<W> {
+    inner: W,
+    written: i64,
+}
+
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.written += n as i64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// `encodedV3SnapshotSize`: the size the save will write, checked before anything is written.
-fn encoded_size(
+pub(crate) fn encoded_size(
     model_version: &str,
-    snapshot: &Snapshot,
+    rows: &dyn RowSource,
+    failed: &[(String, String)],
     dim: usize,
     component_bytes: i64,
 ) -> Result<i64, SaveError> {
@@ -314,7 +361,8 @@ fn encoded_size(
     }
     let mut total = HEADER_BYTES + model_version.len() as i64 + 4;
     let vector_bytes = dim as i64 * component_bytes;
-    for r in &snapshot.rows {
+    for i in 0..rows.len() {
+        let r = rows.row(i);
         if r.id.len() > max {
             return Err(too_large("Track id"));
         }
@@ -324,7 +372,7 @@ fn encoded_size(
         }
         total += 4 + r.id.len() as i64 + vector_bytes + 4 + identity as i64;
     }
-    for (id, identity) in &snapshot.failed {
+    for (id, identity) in failed {
         if id.len() > max {
             return Err(too_large("Track id"));
         }
@@ -509,52 +557,78 @@ impl IndexStore for FileStore {
     }
 
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
+        self.save_rows(version, &snapshot.rows, &snapshot.failed)
+    }
+
+    fn save_rows(
+        &mut self,
+        version: &str,
+        rows: &dyn RowSource,
+        failed: &[(String, String)],
+    ) -> Result<(), SaveError> {
         let max = MAX_ENTRIES as usize;
-        let dim = snapshot.rows.first().map_or(0, |r| r.vector.len());
-        if snapshot.rows.len() > max {
+        let dim = if rows.is_empty() {
+            0
+        } else {
+            rows.row(0).vector.len()
+        };
+        if rows.len() > max {
             return Err(SaveError::Invalid(format!(
                 "Index has too many entries: {}",
-                snapshot.rows.len()
+                rows.len()
             )));
         }
-        if snapshot.failed.len() > max {
+        if failed.len() > max {
             return Err(SaveError::Invalid(format!(
                 "Index has too many failure entries: {}",
-                snapshot.failed.len()
+                failed.len()
             )));
         }
-        if snapshot.rows.len() + snapshot.failed.len() > max {
+        if rows.len() + failed.len() > max {
             return Err(SaveError::Invalid(
                 "Index has too many vector and failure entries".into(),
             ));
         }
-        check_unique_and_disjoint(snapshot)?;
-        if !snapshot.rows.is_empty() && !(1..=MAX_DIMENSION as usize).contains(&dim) {
+        check_unique_and_disjoint(rows, failed)?;
+        if !rows.is_empty() && !(1..=MAX_DIMENSION as usize).contains(&dim) {
             return Err(SaveError::Invalid(format!(
                 "Index dimension must be in 1..{MAX_DIMENSION}, got {dim}"
             )));
         }
-        if !snapshot
-            .rows
-            .iter()
-            .all(|r| r.vector.len() == dim && r.vector.iter().all(|v| v.is_finite()))
-        {
+        if !(0..rows.len()).all(|i| {
+            let v = rows.row(i).vector;
+            v.len() == dim && v.iter().all(|c| c.is_finite())
+        }) {
             return Err(SaveError::Invalid(
                 "Index vectors must have one finite, consistent dimension".into(),
             ));
         }
-        let size = encoded_size(version, snapshot, dim, if self.half { 2 } else { 4 })?;
+        let size = encoded_size(version, rows, failed, dim, if self.half { 2 } else { 4 })?;
         if !is_loadable_size(size, self.maximum_snapshot_bytes) {
             return Err(SaveError::Invalid(format!(
                 "Index snapshot is too large: {size} bytes (limit {})",
                 self.maximum_snapshot_bytes
             )));
         }
-        let bytes = encode(version, snapshot, self.half)?;
-        debug_assert_eq!(bytes.len() as i64, size);
-        // Temp file `<name>.tmp`, synced, renamed over the old one; then the directory synced, so a
-        // power loss cannot bring the old file (or none) back after this save reported success.
-        let result = lj_core::atomic_file::write(&self.file, &bytes);
+        // Temp file `<name>.tmp`, written row by row (never the whole file in memory), synced,
+        // renamed over the old one; then the directory synced, so a power loss cannot bring the
+        // old file (or none) back after this save reported success.
+        let half = self.half;
+        let result = lj_core::atomic_file::write_with(&self.file, |f| {
+            let mut out = Counted {
+                inner: BufWriter::with_capacity(1 << 20, f),
+                written: 0,
+            };
+            write_encoded(&mut out, version, rows, failed, half)?;
+            out.flush()?;
+            if out.written != size {
+                return Err(std::io::Error::other(format!(
+                    "the rows changed while they were written: {} bytes, not {size}",
+                    out.written
+                )));
+            }
+            Ok(())
+        });
         if self.temp_file.exists() {
             let _ = fs::remove_file(&self.temp_file);
         }

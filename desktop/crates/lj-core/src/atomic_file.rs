@@ -11,13 +11,22 @@ use std::time::Duration;
 
 /// Replaces `path` with `bytes`. On any failure the old file stays as it was.
 pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_with(path, |f| f.write_all(bytes))
+}
+
+/// Replaces `path` with what `fill` writes into the new file (for content too large to build in
+/// memory first). On any failure, `fill`'s own included, the old file stays as it was.
+pub fn write_with(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = temp_path(path);
     let result = (|| {
         let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
+        fill(&mut f)?;
         // The data must be on disk before the rename makes it the real file.
         f.sync_all()?;
         drop(f);
