@@ -741,21 +741,31 @@ pub(super) fn hero_buttons<'a>(app: &'a App, songs: std::sync::Arc<[usize]>) -> 
     hero_buttons_with(
         app,
         Message::Act(crate::app::Act::Shuffle(songs.clone())),
-        Message::Act(crate::app::Act::Play(songs, 0)),
+        Message::Act(crate::app::Act::Play(songs.clone(), 0)),
+        Message::Act(crate::app::Act::SmartFrom(songs, 0)),
     )
 }
 
-/// Shuffle, Play and the SMART mark, with what Shuffle and Play send.
-pub(super) fn hero_buttons_with<'a>(app: &'a App, shuffle: Message, play: Message) -> El<'a> {
+/// Shuffle, Play and SMART, with what each sends. SMART (the phone's Collection hero: SMART
+/// mode, then the list from its start) is disabled while SMART cannot be chosen.
+pub(super) fn hero_buttons_with<'a>(
+    app: &'a App,
+    shuffle: Message,
+    play: Message,
+    smart: Message,
+) -> El<'a> {
     let p = app.look.p;
-    let smart = tip(
-        container(icon(Icon::Mark, 24.0, alpha(p.smart, 0.38), true))
-            .center_x(Length::Fixed(44.0))
-            .center_y(Length::Fixed(44.0))
-            .style(styles::rounded(p.highest, 22.0)),
-        s::MODE_SMART_SOON,
+    let can = app.smart_available();
+    let smart = icon_button(
+        Icon::Mark,
+        44.0,
+        24.0,
+        if can { p.smart } else { alpha(p.smart, 0.38) },
+        Some(p.highest),
+        true,
+        can.then_some(smart),
+        s::SMART_FROM_HERE,
         p,
-        tooltip::Position::Bottom,
     );
     row![
         icon_button(

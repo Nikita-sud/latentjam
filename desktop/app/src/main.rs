@@ -89,7 +89,19 @@ fn main() -> std::process::ExitCode {
         }));
         core.set_media_controls(media);
     }
+    // SMART: the engine over the stored analysis, on a thread of its own; it reads the listens
+    // the player writes from the player's own copy of the log, and nothing until the library
+    // arrives.
+    let smart = Arc::new(lj_smart_service::SmartService::start(
+        lj_smart_service::ServiceConfig {
+            models_dir: lj_app_analysis::locate_models(),
+            history: core.history().map(|h| h.shared_history()),
+            ..lj_smart_service::ServiceConfig::new(dirs.data.clone())
+        },
+    ));
+    core.set_smart_planner(smart.planner());
     let player = Arc::new(Player::start(core));
+    smart.connect(player.sender());
     {
         let mut slot = player_slot.lock().unwrap_or_else(PoisonError::into_inner);
         *slot = Some(player.sender());
@@ -109,6 +121,11 @@ fn main() -> std::process::ExitCode {
         let analysis = analysis.clone();
         player.subscribe(Box::new(move |s| analysis.set_playing(s.playing)));
     }
+    // New analysis is read by SMART when the analysis stops (now and then while it runs).
+    {
+        let smart = smart.clone();
+        analysis.watch(Box::new(move |s| smart.set_analysis_running(s.active())));
+    }
     // Quit on macOS (the menu, ⌘Q, the Dock, logging out) ends the program without coming back
     // from the window's loop, so the lines after it never run: the save is done here. A second
     // call of `shutdown` does nothing.
@@ -116,9 +133,11 @@ fn main() -> std::process::ExitCode {
     {
         let player = player.clone();
         let analysis = analysis.clone();
+        let smart = smart.clone();
         lj_platform::on_will_terminate(move || {
             player.shutdown();
             analysis.shutdown();
+            smart.shutdown();
         });
     }
     // Signing out of Windows, restarting or shutting down stops the program without closing its
@@ -127,9 +146,11 @@ fn main() -> std::process::ExitCode {
     {
         let player = player.clone();
         let analysis = analysis.clone();
+        let smart = smart.clone();
         lj_platform::on_session_end(move || {
             player.shutdown();
             analysis.shutdown();
+            smart.shutdown();
         });
     }
     let deps = lj_ui::Deps {
@@ -137,12 +158,14 @@ fn main() -> std::process::ExitCode {
         tag_reader,
         player: player.clone(),
         analysis: analysis.clone(),
+        smart: smart.clone(),
     };
     let result = lj_ui::run(deps);
     // Saves the queue and writes the listen in progress.
     player.shutdown();
     // Tells the analysis process to stop; what it did is saved.
     analysis.shutdown();
+    smart.shutdown();
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

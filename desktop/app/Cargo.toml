@@ -20,6 +20,7 @@ lj-platform.workspace = true
 lj-app-analysis.workspace = true
 lj-player.workspace = true
 lj-ui.workspace = true
+lj-smart-service.workspace = true
 # Already in the build (the window toolkit writes its notes through it); used to hear which
 # graphics card the toolkit took (src/graphics.rs).
 log = "0.4"

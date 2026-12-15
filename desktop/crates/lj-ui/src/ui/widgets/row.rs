@@ -468,6 +468,17 @@ impl<'a, Message: Clone + 'a> From<Row<'a, Message>> for Element<'a, Message> {
 pub struct Anchor<'a, Message> {
     content: Element<'a, Message>,
     on_press: Box<dyn Fn(Rectangle) -> Message + 'a>,
+    /// The button that opens it; others go to the content.
+    button: mouse::Button,
+}
+
+impl<'a, Message> Anchor<'a, Message> {
+    /// Opens on a right-click instead (a left click goes to the content: the mode button cycles
+    /// on a click and offers its menu on a right-click, the phone's hold).
+    pub fn on_right_click(mut self) -> Self {
+        self.button = mouse::Button::Right;
+        self
+    }
 }
 
 pub fn anchor<'a, Message: 'a>(
@@ -477,6 +488,7 @@ pub fn anchor<'a, Message: 'a>(
     Anchor {
         content: content.into(),
         on_press: Box::new(on_press),
+        button: mouse::Button::Left,
     }
 }
 
@@ -515,7 +527,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchor<'_, Messag
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+        // Another button goes to the content.
+        let opens =
+            matches!(event, Event::Mouse(mouse::Event::ButtonPressed(b)) if *b == self.button);
+        if opens {
             if let Some(local) = cursor.position_over(layout.bounds()) {
                 // Window position = local position moved by what the scrollables moved it.
                 let offset = pointer() - local;

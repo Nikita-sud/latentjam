@@ -31,6 +31,92 @@ fn x(a: X) -> Option<Act> {
 }
 
 impl App {
+    /// "Don't recommend this track", or "Recommend this track again" when it is excluded.
+    fn no_rec_track(&self, song: Option<usize>) -> Item<Act> {
+        let id = song
+            .and_then(|s| self.lib.core.get(s))
+            .map(|t| t.id.0.as_str());
+        let excluded = id.is_some_and(|i| self.x.stores.track_excluded(i));
+        item(
+            if excluded {
+                s::INCLUDE_TRACK
+            } else {
+                s::NO_REC_TRACK
+            },
+            Icon::Block,
+            song.and_then(|s| x(X::ExcludeTrack(s))),
+        )
+    }
+
+    /// "Don't recommend this artist", or "Recommend this artist again" when the track's credit
+    /// is excluded; disabled for a track with no artist.
+    fn no_rec_artist(&self, song: Option<usize>) -> Item<Act> {
+        let credit = song
+            .and_then(|s| self.lib.core.get(s))
+            .filter(|t| !t.artists.is_empty())
+            .map(|t| t.artists.join(", "));
+        let excluded = credit
+            .as_deref()
+            .is_some_and(|a| self.x.stores.artist_excluded(a));
+        item(
+            if excluded {
+                s::INCLUDE_ARTIST
+            } else {
+                s::NO_REC_ARTIST
+            },
+            Icon::PersonOff,
+            credit.and_then(|a| x(X::ExcludeArtist(a))),
+        )
+    }
+
+    /// The playback modes; SMART only when it can be chosen.
+    fn mode_items(&self) -> Vec<Entry<Act>> {
+        use lj_player::ShuffleMode;
+        let now = self.ps.shuffle_mode;
+        [
+            (ShuffleMode::Off, s::MODE_IN_ORDER, Icon::Straight),
+            (ShuffleMode::On, s::MODE_SHUFFLE, Icon::Shuffle),
+            (ShuffleMode::Smart, s::MODE_SMART, Icon::Mark),
+        ]
+        .into_iter()
+        .map(|(mode, words, icon)| {
+            let can = mode != ShuffleMode::Smart || self.smart_available();
+            item(words, icon, can.then_some(Act::Mode(mode)))
+                .checked(now == mode)
+                .into()
+        })
+        .collect()
+    }
+
+    /// "SMART queue length ▸" with the phone's three lengths.
+    fn queue_length_item(&self) -> Item<Act> {
+        let lengths: Vec<Entry<Act>> = lj_player::smart::SMART_QUEUE_LENGTH_OPTIONS
+            .into_iter()
+            .map(|n| {
+                item(
+                    &n.to_string(),
+                    Icon::QueueMusic,
+                    Some(Act::SmartQueueLength(n)),
+                )
+                .checked(self.settings.smart_queue_length == n)
+                .into()
+            })
+            .collect();
+        item(s::QUEUE_LENGTH, Icon::QueueMusic, None).submenu(lengths)
+    }
+
+    /// The mode button's menu, as the phone's hold opens it: the modes, then (with SMART) the
+    /// queue length and "How SMART works".
+    pub(super) fn mode_entries(&self) -> Vec<Entry<Act>> {
+        let mut entries = self.mode_items();
+        if self.smart_available() {
+            entries.push(Entry::Divider);
+            entries.push(self.queue_length_item().into());
+            entries.push(item(s::HOW_SMART_WORKS, Icon::Info, x(X::HowSmart)).into());
+        }
+        entries
+    }
+
     /// "Add to playlist ▸": New playlist, then the listener's playlists.
     pub(super) fn add_to_playlist(&self, songs: Option<Arc<[usize]>>) -> Item<Act> {
         let Some(songs) = songs.filter(|s| !s.is_empty()) else {
@@ -149,10 +235,14 @@ impl App {
         let one: Arc<[usize]> = Arc::from([song]);
         let album = self.lib.album_key(song);
         let artist = self.lib.artist_of(song);
+        let smart_from = self
+            .smart_available()
+            .then(|| Act::SmartFrom(list.clone(), pos));
         vec![
             item(s::PLAY, Icon::PlayArrow, Some(Act::Play(list, pos)))
                 .hint("Enter")
                 .into(),
+            item(s::SMART_FROM_HERE, Icon::Mark, smart_from).into(),
             item(
                 s::PLAY_NEXT,
                 Icon::PlaylistPlay,
@@ -182,8 +272,8 @@ impl App {
                 .hint("Ctrl E")
                 .into(),
             Entry::Divider,
-            item(s::NO_REC_TRACK, Icon::Block, None).into(),
-            item(s::NO_REC_ARTIST, Icon::PersonOff, None).into(),
+            self.no_rec_track(Some(song)).into(),
+            self.no_rec_artist(Some(song)).into(),
             Entry::Divider,
             item(s::REMOVE_FROM_APP, Icon::VisibilityOff, x(X::Hide(one)))
                 .hint(self.hide_hint())
@@ -330,8 +420,17 @@ impl App {
                 .submenu(sleep)
                 .into(),
             Entry::Divider,
-            item(s::NO_REC_TRACK, Icon::Block, None).into(),
-            item(s::NO_REC_ARTIST, Icon::PersonOff, None).into(),
+            item(s::MODE_TITLE, Icon::Mark, None)
+                .submenu(self.mode_items())
+                .into(),
+            if self.smart_available() {
+                self.queue_length_item().into()
+            } else {
+                item(s::QUEUE_LENGTH, Icon::QueueMusic, None).into()
+            },
+            Entry::Divider,
+            self.no_rec_track(song).into(),
+            self.no_rec_artist(song).into(),
             Entry::Divider,
             item(
                 s::REMOVE_FROM_APP,

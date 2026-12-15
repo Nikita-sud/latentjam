@@ -15,6 +15,7 @@ use std::sync::Arc;
 use lj_history::favorites::Favorites;
 use lj_history::files::{names, LinesFile};
 use lj_history::recent_searches::{RecentSearchFile, RecentSearches};
+use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
 use lj_history::types::TrackId as HistoryId;
 use lj_library::hidden_tracks::HiddenTracks;
 use lj_library::{DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistTrackChange, TrackId};
@@ -27,6 +28,13 @@ pub struct Stores {
     playlists: DefaultPlaylists<FilePlaylistStore>,
     hidden: HiddenTracks,
     recent: RecentSearches<RecentSearchFile>,
+    exclusions_file: SmartExclusions<LinesFile>,
+    /// What SMART must not recommend (the phone's `smart_exclusions.txt`).
+    pub exclusions: SmartExclusionState,
+    /// Changes whenever the favorites or the playlists do (SMART reads both).
+    pub lists_revision: u64,
+    /// Changes whenever the exclusions do.
+    pub exclusions_revision: u64,
     /// Newest first, as the file.
     pub favorite_list: Vec<String>,
     pub favorite_set: HashSet<String>,
@@ -42,6 +50,12 @@ impl Stores {
             playlists: DefaultPlaylists::new(FilePlaylistStore::in_dir(dir)),
             hidden: HiddenTracks::in_dir(dir),
             recent: RecentSearches::new(RecentSearchFile::new(dir.join(names::RECENT_SEARCHES))),
+            exclusions_file: SmartExclusions::new(LinesFile::new(
+                dir.join(names::SMART_EXCLUSIONS),
+            )),
+            exclusions: SmartExclusionState::default(),
+            lists_revision: 0,
+            exclusions_revision: 0,
             favorite_list: Vec::new(),
             favorite_set: HashSet::new(),
             playlist_list: Vec::new(),
@@ -61,6 +75,79 @@ impl Stores {
             Err(e) => eprintln!("[stores] hidden tracks: {e}"),
         }
         self.reload_recent();
+        self.reload_exclusions();
+    }
+
+    fn reload_exclusions(&mut self) {
+        match self.exclusions_file.load() {
+            Ok(e) => self.exclusions = e,
+            Err(e) => eprintln!("[stores] SMART exclusions: {e}"),
+        }
+        self.exclusions_revision += 1;
+    }
+
+    // ----- SMART exclusions -----
+
+    /// Whether SMART leaves the track out by its id.
+    pub fn track_excluded(&self, id: &str) -> bool {
+        self.exclusions.track_ids.contains(&HistoryId::new(id))
+    }
+
+    /// Whether SMART leaves the artist (a credit as shown) out.
+    pub fn artist_excluded(&self, artist: &str) -> bool {
+        self.exclusions.excludes_artist(Some(artist))
+    }
+
+    /// "Don't recommend this track" for every id, or, when all already are, "Recommend this
+    /// track again". Returns whether they are excluded now.
+    pub fn toggle_track_exclusion(&mut self, ids: &[String]) -> io::Result<bool> {
+        let exclude = !ids.iter().all(|i| self.track_excluded(i));
+        let mut r = Ok(());
+        for id in ids {
+            let id = HistoryId::new(id);
+            let done = if exclude {
+                self.exclusions_file.exclude_track(&id)
+            } else {
+                self.exclusions_file.include_track(&id)
+            };
+            if done.is_err() {
+                r = done;
+                break;
+            }
+        }
+        self.reload_exclusions();
+        r.map(|()| exclude)
+    }
+
+    /// "Don't recommend this artist", or "Recommend this artist again" when it is excluded.
+    /// Returns whether it is excluded now.
+    pub fn toggle_artist_exclusion(&mut self, artist: &str) -> io::Result<bool> {
+        let exclude = !self.artist_excluded(artist);
+        let r = if exclude {
+            self.exclusions_file.exclude_artist(artist)
+        } else {
+            self.exclusions_file.include_artist(artist)
+        };
+        self.reload_exclusions();
+        r.map(|()| exclude)
+    }
+
+    /// Lets one excluded track (by id) or artist back in.
+    pub fn include(&mut self, track: Option<&str>, artist: Option<&str>) -> io::Result<()> {
+        let r = match (track, artist) {
+            (Some(id), _) => self.exclusions_file.include_track(&HistoryId::new(id)),
+            (None, Some(a)) => self.exclusions_file.include_artist(a),
+            (None, None) => Ok(()),
+        };
+        self.reload_exclusions();
+        r
+    }
+
+    /// "Clear all exclusions".
+    pub fn clear_exclusions(&mut self) -> io::Result<()> {
+        let r = self.exclusions_file.clear();
+        self.reload_exclusions();
+        r
     }
 
     fn reload_favorites(&mut self) {
@@ -71,6 +158,7 @@ impl Stores {
             }
             Err(e) => eprintln!("[stores] favorites: {e}"),
         }
+        self.lists_revision += 1;
     }
 
     fn reload_playlists(&mut self) {
@@ -78,6 +166,7 @@ impl Stores {
             Ok(all) => self.playlist_list = all,
             Err(e) => eprintln!("[stores] playlists: {e}"),
         }
+        self.lists_revision += 1;
     }
 
     fn reload_recent(&mut self) {

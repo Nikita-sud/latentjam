@@ -151,6 +151,12 @@ pub enum Act {
     SortTracks(SongSort),
     SortAlbums(AlbumSort),
     SelectAll,
+    /// The playback mode, from the mode button's menu.
+    Mode(lj_player::ShuffleMode),
+    /// How many tracks SMART keeps queued ahead.
+    SmartQueueLength(i32),
+    /// "SMART from here": SMART mode, then this list played from this track.
+    SmartFrom(Arc<[usize]>, usize),
     X(extra::X),
 }
 
@@ -163,6 +169,8 @@ pub enum MenuKind {
     Selection,
     /// The ⋮ of the page that is open (a playlist, a folder).
     Page,
+    /// The mode button's own menu (a right-click: the phone's hold).
+    Mode,
 }
 
 #[derive(Debug, Clone)]
@@ -321,6 +329,18 @@ pub struct App {
     pub accent_for: Option<(String, bool)>,
     /// Round two's state: lists, dialogs, pages.
     pub x: extra::State,
+    /// What SMART and the player were last told of SMART (see [`App::sync_smart`]).
+    pub smart_sent: SmartSent,
+}
+
+/// What the window last passed on about SMART, so only a change is passed on.
+#[derive(Debug, Default)]
+pub struct SmartSent {
+    pub lists: Option<u64>,
+    pub exclusions: Option<u64>,
+    pub available: Option<bool>,
+    pub settings: Option<lj_smart_service::SmartSettings>,
+    pub queue_length: Option<i32>,
 }
 
 /// Thumbnail sizes (logical px) and their designed radius.
@@ -431,7 +451,9 @@ impl App {
             patch: picture,
             analysis_watched: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             focused: true,
+            smart_sent: SmartSent::default(),
         };
+        app.sync_smart();
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
         let analysis_updates = analysis_updates(&app);
@@ -613,6 +635,60 @@ impl App {
 
     pub fn send(&self, c: Command) {
         self.deps.player.send(c);
+    }
+
+    /// SMART can be chosen: "Use SMART" is on and this copy has the analysis models.
+    pub fn smart_available(&self) -> bool {
+        self.settings.smart_enabled
+            && !matches!(self.x.analysis.state, lj_app_analysis::State::NoModels)
+    }
+
+    /// Passes on to SMART and the player what changed of SMART's inputs since the last time:
+    /// the hearts and playlists, the exclusions, the settings, whether SMART can be chosen.
+    /// Called after every message; a comparison of a few numbers when nothing changed.
+    pub fn sync_smart(&mut self) {
+        let smart = self.deps.smart.clone();
+        let stores = &self.x.stores;
+        if self.smart_sent.lists != Some(stores.lists_revision) {
+            self.smart_sent.lists = Some(stores.lists_revision);
+            smart.set_favourites(stores.favorite_list.clone());
+            smart.set_playlists(
+                stores
+                    .playlist_list
+                    .iter()
+                    .map(|p| lj_smart::SmartPlaylist {
+                        track_ids: p.track_ids.clone(),
+                        include_in_smart: p.include_in_smart,
+                    })
+                    .collect(),
+            );
+        }
+        if self.smart_sent.exclusions != Some(stores.exclusions_revision) {
+            // The first time the service read the file itself.
+            if self.smart_sent.exclusions.is_some() {
+                smart.exclusions_changed();
+            }
+            self.smart_sent.exclusions = Some(stores.exclusions_revision);
+        }
+        let settings = lj_smart_service::SmartSettings {
+            enabled: self.settings.smart_enabled,
+            learn_from_habits: self.settings.learn_from_habits,
+            artist_variety: self.settings.artist_variety,
+        };
+        if self.smart_sent.settings != Some(settings) {
+            self.smart_sent.settings = Some(settings);
+            smart.set_settings(settings);
+        }
+        let available = self.smart_available();
+        if self.smart_sent.available != Some(available) {
+            self.smart_sent.available = Some(available);
+            self.send(Command::SetSmartAvailable(available));
+        }
+        let length = self.settings.smart_queue_length;
+        if self.smart_sent.queue_length != Some(length) {
+            self.smart_sent.queue_length = Some(length);
+            self.send(Command::SetSmartQueueLength(length));
+        }
     }
 
     /// The seek line and the clock are drawn as a picture of their own in this frame: a mode is

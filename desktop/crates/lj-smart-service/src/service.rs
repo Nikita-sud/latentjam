@@ -465,6 +465,8 @@ struct Worker {
     personal_playlists: Vec<Vec<String>>,
     favourites: Vec<String>,
     settings: SmartSettings,
+    /// The window has passed on its settings once.
+    settings_told: bool,
     /// The engine has not been told of the library since it changed.
     unsynced: bool,
     signature: Vec<(String, u64, Option<std::time::SystemTime>)>,
@@ -508,6 +510,7 @@ impl Worker {
             personal_playlists: Vec::new(),
             favourites: Vec::new(),
             settings: config.settings,
+            settings_told: false,
             unsynced: false,
             signature: Vec::new(),
             loaded_at: None,
@@ -603,8 +606,11 @@ impl Worker {
                 if let Some(e) = self.engine.as_mut() {
                     e.set_artist_run_penalty(penalty_of(settings.artist_variety));
                 }
-                // The SMART rows ahead follow a new level at once (`ArtistVarietyApplier`).
-                if variety_changed {
+                // The SMART rows ahead follow a new level at once (`ArtistVarietyApplier`), but not
+                // the level the window starts with.
+                let first = !self.settings_told;
+                self.settings_told = true;
+                if variety_changed && !first {
                     self.tell(Command::InvalidateSmartFuture);
                 }
             }
