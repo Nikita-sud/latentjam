@@ -1029,6 +1029,19 @@ fn what_drawing_costs_is_written_down() {
     let _one = one_at_a_time();
     see_real_dots();
     let _ = std::fs::remove_file(shots_dir().join("drawing.log"));
+    {
+        use std::io::Write;
+        let asked = Instant::now();
+        let real = lj_platform::real_graphics_card();
+        let took = asked.elapsed();
+        let mut table = std::fs::File::create(shots_dir().join("drawing.log")).unwrap();
+        writeln!(
+            table,
+            "a real graphics card: {real:?}, found out in {:.1} ms",
+            took.as_secs_f64() * 1000.0
+        )
+        .unwrap();
+    }
     let home = scratch("drawing");
     let song = home.join("A minute of silence.wav");
     std::fs::write(&song, silence(60)).unwrap();
