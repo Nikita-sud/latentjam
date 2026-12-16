@@ -39,14 +39,12 @@ Padé [3/3] form of log(1 + t), and measurements: three coefficients were fitted
 removed implementation's outputs, run as a black box, and then searched over neighbouring f32 values until
 the results agreed on all 2^32 inputs. The zlib notice is kept in the module header.
 
-`lj-library`'s final-sigma rule (`kt_sigma.rs`, `kt_sigma_table.rs`) reproduces the word
-`BreakIterator` of a JDK 21. Its category table is read from a running JDK by `oracle/SigmaCasing.java`
-(reflection on `lookupCategory`), but the eight word rules and the iterator's internals it reproduces
-(`handleNext`, `handlePrevious`, the cache in `following`) are written in the shape of the JDK's own
-`BreakIteratorRules` and `RuleBasedBreakIterator` sources, which are GPL-2.0 with the Classpath
-exception. Whether they were taken from those sources or worked out by testing is not recorded; until
-that is settled, or the rule is rewritten from tests alone, this module is an open question for the
-project's licence rule.
+`lj-library`'s final-sigma rule (`kt_sigma.rs`, `kt_sigma_table.rs`) gives a capital sigma the
+lowercase `String.toLowerCase(Locale.ROOT)` gives it on a JDK 21. It is derived from observed behaviour
+only: `oracle/FinalSigma.java` runs the JDK as a black box through public API (`String.toLowerCase`), sorts
+every code point into classes by its answers, and learns the rule as a minimal automaton over those classes
+(Angluin's L*), checked against tens of millions of strings. No JDK source, internal class or reflection
+into the JDK was read or used; the earlier implementation, which was, has been removed.
 
 `THIRD-PARTY-LICENSES.md` carries the full text of every notice above, and the app's packages ship it.
 

@@ -19,7 +19,7 @@ use std::cmp::Ordering;
 pub use lj_tags::kt::{is_blank, is_whitespace, trim};
 
 use crate::kt_chars_table::{DIGIT, LETTER, LOWER, UPPER};
-use crate::kt_sigma::is_final_cased;
+use crate::kt_sigma::is_final_sigma;
 
 /// Kotlin's `String.compareTo`: UTF-16 code unit order.
 pub fn compare_utf16(a: &str, b: &str) -> Ordering {
@@ -96,18 +96,17 @@ pub fn is_letter_or_digit(c: char) -> bool {
 /// Kotlin's `String.lowercase()`: `toLowerCase(Locale.ROOT)`. On the JVM that is
 /// `Character.toLowerCase(int)` for each code point (the JDK 21 table in `kt_chars_table`, so the
 /// answer does not move with the Rust toolchain's Unicode version), but for U+0130, which becomes
-/// "i\u{307}", and a capital sigma, which becomes the final U+03C2 when
-/// `ConditionalSpecialCasing.isFinalCased` says so (a cased letter before it and none after it
-/// within its word, by the JDK's word `BreakIterator`; see `kt_sigma.rs`) and U+03C3 otherwise.
+/// "i\u{307}", and a capital sigma, which becomes the final U+03C2 or U+03C3 as
+/// `String.toLowerCase` answers on a JDK 21 (a cased letter before it and none after it within its
+/// word; see `kt_sigma.rs`).
 pub fn lowercase(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
     let mut out = String::with_capacity(s.len());
-    let mut offset = 0;
-    for c in s.chars() {
+    for (at, c) in s.char_indices() {
         match c {
-            '\u{03A3}' => out.push(if is_final_cased(s, offset) {
+            '\u{03A3}' => out.push(if is_final_sigma(s, at) {
                 '\u{03C2}'
             } else {
                 '\u{03C3}'
@@ -118,7 +117,6 @@ pub fn lowercase(s: &str) -> String {
             }
             _ => out.push(jdk_lower(c)),
         }
-        offset += c.len_utf16();
     }
     out
 }

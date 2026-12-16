@@ -39,8 +39,8 @@ fn strings_match_the_kotlin_outputs() {
         })
         .unzip();
     let failures = check_strings(&inputs, &outputs);
-    // Every value agrees, the final-sigma lowercase included (`lj_library::kt::lowercase` follows
-    // the JDK's word BreakIterator, as `ConditionalSpecialCasing` does).
+    // Every value agrees, the final-sigma lowercase included (`lj_library::kt::lowercase` gives a
+    // capital sigma the form `String.toLowerCase` gives it on a JDK 21).
     assert!(
         failures.is_empty(),
         "{} mismatches, first: {:#?}",
