@@ -756,6 +756,19 @@ impl App {
         }
     }
 
+    /// Reads the statistics for the period here and now (the tests).
+    #[cfg(test)]
+    pub fn load_stats_now(&mut self) {
+        let r = super::stats::load(
+            &self.deps.dirs.data,
+            &self.lib.core,
+            self.x.period,
+            &self.clock,
+        )
+        .map(Arc::new);
+        self.x.stats = Some(r);
+    }
+
     /// Starts reading the statistics for the period.
     pub(super) fn load_stats(&mut self) -> Task<Message> {
         self.x.stats_for += 1;

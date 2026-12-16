@@ -129,6 +129,13 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Turns the pseudo-locale on or off on this thread: every text in the window's language made
+/// longer by half, its placeholders kept, so a layout that cuts or overflows shows.
+#[cfg(test)]
+pub(crate) fn set_pseudo(on: bool) {
+    PSEUDO.with(|p| *p.borrow_mut() = on.then(Default::default));
+}
+
 /// `t` made at least 40 % longer: "⟦Play·····⟧".
 #[cfg(test)]
 pub(crate) fn pseudo(t: &str) -> String {
