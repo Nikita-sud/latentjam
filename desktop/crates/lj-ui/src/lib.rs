@@ -6,6 +6,7 @@
 
 mod app;
 mod covers;
+mod fonts;
 mod frames;
 mod i18n;
 mod patch;

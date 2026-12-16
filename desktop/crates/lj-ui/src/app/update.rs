@@ -472,6 +472,9 @@ impl App {
                     &self.settings.language,
                     &self.system_languages,
                 ));
+                if !cfg!(test) {
+                    crate::fonts::install(crate::i18n::lang(), &self.system_languages);
+                }
                 // The next view is built in it; the menu bar and the For You page (its mixes'
                 // titles are made with the page) follow.
                 #[cfg(target_os = "macos")]

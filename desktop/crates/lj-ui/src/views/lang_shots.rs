@@ -308,6 +308,7 @@ fn draw_languages(n: usize, langs: Vec<(String, crate::i18n::Lang, bool)>) {
             assert_eq!(i18n::lang() == *l, l.shipped(), "{code}");
             i18n::set(*l);
             i18n::set_pseudo(*pseudo);
+            crate::fonts::install(*l, &[]);
             for (w, h) in [(1280.0, 800.0), (900.0, 640.0)] {
                 a.size = Size::new(w, h);
                 let size = if w > 1000.0 { "" } else { "-narrow" };
