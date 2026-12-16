@@ -31,6 +31,41 @@ enum Values {
         buffer: Arc<Vec<u16>>,
         starts: Vec<usize>,
     },
+    /// Floats read in place from a shared buffer (a float table's: the trusted text's), as
+    /// [`Values::Shared`] does for halves.
+    SharedFloats {
+        buffer: Arc<Vec<f32>>,
+        starts: Vec<usize>,
+    },
+}
+
+/// Where each present row of `vectors` starts in `buffer`, when every one of them is a `dim`-long
+/// slice of it starting at a multiple of `dim`; `None` otherwise.
+fn starts_in(
+    buffer: &[f32],
+    vectors: &[Option<&[f32]>],
+    present: &[bool],
+    dim: usize,
+) -> Option<Vec<usize>> {
+    let base = buffer.as_ptr() as usize;
+    let size = std::mem::size_of::<f32>();
+    let mut starts = vec![0usize; vectors.len()];
+    for (r, (v, &p)) in vectors.iter().zip(present).enumerate() {
+        if !p {
+            continue;
+        }
+        let at = (*v)?.as_ptr() as usize;
+        let offset = at.checked_sub(base)?;
+        if !offset.is_multiple_of(size) {
+            return None;
+        }
+        let start = offset / size;
+        if !start.is_multiple_of(dim) || start + dim > buffer.len() {
+            return None;
+        }
+        starts[r] = start;
+    }
+    Some(starts)
 }
 
 /// `ScaledRows`: rows `vectors[r] * scales[r]`; an absent row reads as zeros.
@@ -46,11 +81,39 @@ impl ScaledRows {
     /// `ScaledRows(vectors, scales, dim)`. Rows that are not `dim` wide are kept as absent (the
     /// Kotlin never builds such rows); `scales` shorter than `vectors` scale the rest by 0.
     pub fn new(vectors: &[Option<&[f32]>], scales: &[f32], dim: usize) -> ScaledRows {
+        ScaledRows::new_in(vectors, scales, dim, None)
+    }
+
+    /// [`Self::new`] over rows that may all be rows of `lent` (a float table's buffer, each row
+    /// starting at a multiple of `dim`): then they are read there in place, the same floats a
+    /// copy would hold, and the snapshot keeps no copy of its own (the trusted text's rows:
+    /// 1.5 KB a track). Rows from anywhere else are copied as `new` copies them.
+    pub fn new_in(
+        vectors: &[Option<&[f32]>],
+        scales: &[f32],
+        dim: usize,
+        lent: Option<&Arc<Vec<f32>>>,
+    ) -> ScaledRows {
         let n = vectors.len();
         let present: Vec<bool> = vectors
             .iter()
             .map(|v| v.is_some_and(|v| v.len() == dim))
             .collect();
+        if let Some(buffer) = lent {
+            if let Some(starts) = starts_in(buffer, vectors, &present, dim) {
+                return ScaledRows {
+                    dim,
+                    present,
+                    values: Values::SharedFloats {
+                        buffer: Arc::clone(buffer),
+                        starts,
+                    },
+                    scales: (0..n)
+                        .map(|r| scales.get(r).copied().unwrap_or(0.0))
+                        .collect(),
+                };
+            }
+        }
         let exact_halves = vectors
             .iter()
             .zip(&present)
@@ -228,30 +291,44 @@ impl ScaledRows {
             Values::Floats(v) => v.len() * 4,
             Values::Halves(v) => v.len() * 2,
             // Read in place: the rows are the sound table's.
-            Values::Shared { .. } => 0,
+            Values::Shared { .. } | Values::SharedFloats { .. } => 0,
         }
     }
 
     /// Whether the rows are read in place from a shared buffer.
     pub fn shares_rows(&self) -> bool {
-        matches!(self.values, Values::Shared { .. })
+        matches!(
+            self.values,
+            Values::Shared { .. } | Values::SharedFloats { .. }
+        )
     }
 
     /// Row `row`'s stored halves, for half values (`None` for floats).
     fn halves_of(&self, row: usize) -> Option<&[u16]> {
         let dim = self.dim;
         match &self.values {
-            Values::Floats(_) => None,
+            Values::Floats(_) | Values::SharedFloats { .. } => None,
             Values::Halves(v) => Some(&v[row * dim..(row + 1) * dim]),
             Values::Shared { buffer, starts } => Some(&buffer[starts[row]..starts[row] + dim]),
         }
     }
 
+    /// Row `row`'s stored floats, for float values (`None` for halves).
+    fn floats_of(&self, row: usize) -> Option<&[f32]> {
+        let dim = self.dim;
+        match &self.values {
+            Values::Floats(v) => Some(&v[row * dim..(row + 1) * dim]),
+            Values::SharedFloats { buffer, starts } => {
+                Some(&buffer[starts[row]..starts[row] + dim])
+            }
+            Values::Halves(_) | Values::Shared { .. } => None,
+        }
+    }
+
     /// The stored (unscaled) floats of row `row` into `out` (`dim` long); zeros for an absent row.
     fn stored_into(&self, row: usize, out: &mut [f32]) {
-        let range = row * self.dim..(row + 1) * self.dim;
-        match (&self.values, self.halves_of(row)) {
-            (Values::Floats(v), _) => out.copy_from_slice(&v[range]),
+        match (self.floats_of(row), self.halves_of(row)) {
+            (Some(v), _) => out.copy_from_slice(v),
             (_, h) => {
                 for (o, &h) in out.iter_mut().zip(h.unwrap_or(&[])) {
                     *o = half::to_float(h);
@@ -270,6 +347,7 @@ impl ScaledRows {
             Values::Floats(v) => v[i],
             Values::Halves(v) => half::to_float(v[i]),
             Values::Shared { buffer, starts } => half::to_float(buffer[starts[row] + d]),
+            Values::SharedFloats { buffer, starts } => buffer[starts[row] + d],
         };
         v * self.scales[row]
     }
@@ -314,12 +392,9 @@ impl ScaledRows {
             }
             return;
         }
-        let range = row * dim..(row + 1) * dim;
         let scale = self.scales[row];
-        match (&self.values, self.halves_of(row)) {
-            (Values::Floats(v), _) => {
-                lj_smart_kernels::centre_floats(&v[range], scale, mean, centred_scale, out)
-            }
+        match (self.floats_of(row), self.halves_of(row)) {
+            (Some(v), _) => lj_smart_kernels::centre_floats(v, scale, mean, centred_scale, out),
             (_, h) => {
                 lj_smart_kernels::centre_halves(h.unwrap_or(&[]), scale, mean, centred_scale, out)
             }
@@ -415,5 +490,50 @@ impl ScaledRows {
             out[rows[index]] = self.dot(rows[index], query, offset);
             index += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_lent_by_a_table_read_as_the_copied_rows_without_a_copy() {
+        let dim = 6;
+        // Some values that are not halves, so a copy keeps floats.
+        let buffer: Arc<Vec<f32>> =
+            Arc::new((0..dim * 5).map(|i| (i as f32 * 0.37).sin()).collect());
+        let row = |r: usize| Some(&buffer[r * dim..(r + 1) * dim]);
+        let vectors = vec![row(3), None, row(0), row(4)];
+        let scales = [0.5, 0.0, 2.0, 1.25];
+        let copied = ScaledRows::new(&vectors, &scales, dim);
+        let lent = ScaledRows::new_in(&vectors, &scales, dim, Some(&buffer));
+        assert!(lent.shares_rows() && !copied.shares_rows());
+        assert_eq!(lent.value_bytes(), 0);
+        assert_eq!(copied.value_bytes(), 4 * dim * 4);
+        let mean: Vec<f32> = (0..dim).map(|d| d as f32 * 0.01).collect();
+        let query: Vec<f32> = (0..dim).map(|d| 1.0 - d as f32 * 0.1).collect();
+        for r in 0..vectors.len() {
+            for d in 0..dim {
+                assert_eq!(lent.get(r, d).to_bits(), copied.get(r, d).to_bits());
+            }
+            let (a, b) = (lent.row(r), copied.row(r));
+            assert_eq!(a, b);
+            let (mut a, mut b) = (vec![0f32; dim], vec![0f32; dim]);
+            lent.centre_into(r, &mean, 0.7, &mut a);
+            copied.centre_into(r, &mean, 0.7, &mut b);
+            assert_eq!(a, b);
+            assert_eq!(
+                lent.dot(r, &query, 0).to_bits(),
+                copied.dot(r, &query, 0).to_bits()
+            );
+        }
+        // A row from elsewhere: the rows are copied as `new` does.
+        let other = vec![0.25f32; dim];
+        let mixed = vec![row(1), Some(&other[..])];
+        assert!(!ScaledRows::new_in(&mixed, &[1.0, 1.0], dim, Some(&buffer)).shares_rows());
+        // A slice that does not start on a row: copied as well.
+        let off = vec![Some(&buffer[1..1 + dim])];
+        assert!(!ScaledRows::new_in(&off, &[1.0], dim, Some(&buffer)).shares_rows());
     }
 }

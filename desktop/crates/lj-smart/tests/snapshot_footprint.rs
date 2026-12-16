@@ -543,6 +543,7 @@ fn snapshot_for(
             background_hub: false,
             audio_revision: 0,
             hub_cache: None,
+            text_rows: None,
         },
     )
     .unwrap()

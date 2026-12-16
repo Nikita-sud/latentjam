@@ -368,6 +368,7 @@ fn press(rows: Vec<SmartTrack<'_>>, stored: &HashMap<String, f32>) -> SmartSnaps
             background_hub: false,
             audio_revision: 0,
             hub_cache: None,
+            text_rows: None,
         },
     )
     .unwrap()
@@ -497,6 +498,7 @@ fn a_kept_hub_is_used_for_exactly_its_rows_and_a_computed_one_is_kept() {
         background_hub,
         audio_revision: 7,
         hub_cache: cache,
+        text_rows: None,
     };
     // Off: computed inline, nothing kept.
     let off = build_press_snapshot(rows(), inputs(None, false)).unwrap();
