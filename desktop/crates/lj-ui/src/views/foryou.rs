@@ -251,7 +251,7 @@ fn hero_card<'a>(
         .radius(radius)
         .background(selected.then_some(p.sel))
         .on_press(|_| fy(Fy::Hero));
-    container(card)
+    container(ring(card.into(), selected, p.primary, radius))
         .padding(Padding {
             top: 0.0,
             right: 18.0,
@@ -391,13 +391,36 @@ fn card_view<'a>(
     )
     .padding(CARD_PAD)
     .width(Length::Fixed(CARD_W));
-    row_area(body)
+    let area = row_area(body)
         .hover(p.hover)
         .radius(radius)
         .background(selected.then_some(p.sel))
         .on_press(move |_| fy(Fy::Card(i, j)))
-        .on_context(move |at| fy(Fy::Context(i, j, at)))
-        .into()
+        .on_context(move |at| fy(Fy::Context(i, j, at)));
+    ring(area.into(), selected, p.primary, radius)
+}
+
+/// The card under the keys: a ring in the accent around it, drawn over its edge so nothing moves
+/// (the selection's wash alone hardly shows on the hero's own wash, nor on a cover).
+fn ring<'a>(el: El<'a>, selected: bool, color: iced::Color, radius: f32) -> El<'a> {
+    if !selected {
+        return el;
+    }
+    stack![
+        el,
+        container(Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                border: Border {
+                    color,
+                    width: 2.0,
+                    radius: radius.into(),
+                },
+                ..container::Style::default()
+            })
+    ]
+    .into()
 }
 
 /// A collection opened from a card: its tracks, as an album's page lists them.
