@@ -53,12 +53,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let phase = app.map_phase();
     let showing = app.map.model.is_some() && shows_map(&phase);
-    let mut h = Head::new(s::TAB_MAP);
+    let mut h = Head::new(s::tab_map());
     if showing {
         let updating = !matches!(phase, MapPhase::Ready { rebuilding: false });
         let mut right: Vec<El<'a>> = Vec::new();
         if updating {
-            right.push(label(s::MAP_UPDATING, CAPTION, p.dim));
+            right.push(label(s::map_updating(), CAPTION, p.dim));
         }
         let view = app.map.view;
         let zoom = |words: &'static str, glyph: &'static str, f: f32, on: bool| {
@@ -77,13 +77,13 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             )
         };
         right.push(zoom(
-            s::MAP_ZOOM_OUT,
+            s::map_zoom_out(),
             s::MAP_ZOOM_OUT_GLYPH,
             1.0 / 1.5,
             view.zoom > crate::app::map::page::MIN_ZOOM,
         ));
         right.push(zoom(
-            s::MAP_ZOOM_IN,
+            s::map_zoom_in(),
             s::MAP_ZOOM_IN_GLYPH,
             1.5,
             view.zoom < crate::app::map::page::MAX_ZOOM,
@@ -91,7 +91,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         right.push(kind_button(
             app.look,
             Kind::Text,
-            s::MAP_RESET_VIEW,
+            s::map_reset_view(),
             None,
             36.0,
             (view != crate::app::map::view::Viewport::HOME).then(|| mp(Mp::Reset)),
@@ -111,8 +111,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
 fn waiting<'a>(app: &'a App, phase: &MapPhase) -> El<'a> {
     let p = app.look.p;
     match phase {
-        MapPhase::SmartOff => empty_state(p, s::MAP_SMART_OFF, "", None),
-        MapPhase::NoLibrary => empty_state(p, s::MAP_EMPTY_INDEXING, "", None),
+        MapPhase::SmartOff => empty_state(p, s::map_smart_off(), "", None),
+        MapPhase::NoLibrary => empty_state(p, s::map_empty_indexing(), "", None),
         MapPhase::Indexing { .. } => indexing(app),
         MapPhase::Building { fraction, since_ms } => {
             let now = std::time::SystemTime::now()
@@ -123,7 +123,7 @@ fn waiting<'a>(app: &'a App, phase: &MapPhase) -> El<'a> {
                     .width(Length::Fixed(280.0))
                     .into()
             });
-            empty_state(p, s::MAP_EMPTY_BUILDING, "", action)
+            empty_state(p, s::map_empty_building(), "", action)
         }
         // Ready, the page not built yet: a moment; the frame where the map will be.
         MapPhase::Ready { .. } => container(Space::new())
@@ -137,8 +137,8 @@ fn waiting<'a>(app: &'a App, phase: &MapPhase) -> El<'a> {
             "",
             None,
         ),
-        MapPhase::MemoryLimited => empty_state(p, s::MAP_MEMORY_LIMITED, "", None),
-        MapPhase::Unavailable { .. } => empty_state(p, s::MAP_UNAVAILABLE, "", None),
+        MapPhase::MemoryLimited => empty_state(p, s::map_memory_limited(), "", None),
+        MapPhase::Unavailable { .. } => empty_state(p, s::map_unavailable(), "", None),
     }
 }
 
@@ -162,7 +162,7 @@ fn indexing<'a>(app: &'a App) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Tonal,
-                    s::ANALYSIS_PAUSE,
+                    s::analysis_pause(),
                     Some(Icon::Pause),
                     36.0,
                     Some(mp(Mp::Analysis(true))),
@@ -170,26 +170,26 @@ fn indexing<'a>(app: &'a App) -> El<'a> {
             ]
             .spacing(12)
             .align_x(Alignment::Center);
-            empty_state(p, s::MAP_EMPTY_INDEXING, "", Some(action.into()))
+            empty_state(p, s::map_empty_indexing(), "", Some(action.into()))
         }
         IndexingHelp::Paused { done, total } => {
             let action = kind_button(
                 look,
                 Kind::Tonal,
-                s::ANALYSIS_CONTINUE,
+                s::analysis_continue(),
                 Some(Icon::PlayArrow),
                 36.0,
                 Some(mp(Mp::Analysis(false))),
             );
             empty_state(
                 p,
-                s::MAP_EMPTY_INDEXING,
+                s::map_empty_indexing(),
                 &s::analysis_paused(done, total),
                 Some(action),
             )
         }
-        IndexingHelp::Stopped(why) => empty_state(p, s::ANALYSIS_STOPPED, &why, None),
-        IndexingHelp::Waiting => empty_state(p, s::MAP_EMPTY_INDEXING, "", None),
+        IndexingHelp::Stopped(why) => empty_state(p, s::analysis_stopped(), &why, None),
+        IndexingHelp::Waiting => empty_state(p, s::map_empty_indexing(), "", None),
     }
 }
 
@@ -283,7 +283,7 @@ fn hover_card<'a>(app: &'a App) -> Option<El<'a>> {
     let song = dot.song()?;
     let artist = app.lib.artist(song);
     let artist = if artist.is_empty() {
-        s::UNKNOWN_ARTIST
+        s::unknown_artist()
     } else {
         artist
     };
@@ -346,7 +346,7 @@ fn panel<'a>(app: &'a App) -> El<'a> {
     }
     col = col.push(legend(app, current));
     col = col.push(region_card(app));
-    col = col.push(para(s::MAP_HINT, CAPTION, p.dim));
+    col = col.push(para(s::map_hint(), CAPTION, p.dim));
     col.into()
 }
 
@@ -407,18 +407,22 @@ fn legend<'a>(app: &'a App, l: MapLens) -> El<'a> {
     match lens::legend(l) {
         MapLegend::RegionSelection => pair(
             MapInk::Accent,
-            s::MAP_LEGEND_SELECTED,
+            s::map_legend_selected(),
             MapInk::Neutral,
-            s::MAP_LEGEND_REST,
+            s::map_legend_rest(),
         ),
         MapLegend::NeverPlayedKey => pair(
             MapInk::Accent,
-            s::MAP_LEGEND_NEVER,
+            s::map_legend_never(),
             MapInk::Neutral,
-            s::MAP_LEGEND_PLAYED,
+            s::map_legend_played(),
         ),
-        MapLegend::PlayRamp => ramp(false, s::MAP_LEGEND_FEW_PLAYS, s::MAP_LEGEND_MANY_PLAYS),
-        MapLegend::SkipRamp => ramp(true, s::MAP_LEGEND_NEVER_SKIPS, s::MAP_LEGEND_ALWAYS_SKIPS),
+        MapLegend::PlayRamp => ramp(false, s::map_legend_few_plays(), s::map_legend_many_plays()),
+        MapLegend::SkipRamp => ramp(
+            true,
+            s::map_legend_never_skips(),
+            s::map_legend_always_skips(),
+        ),
     }
 }
 
@@ -450,7 +454,7 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
     );
     let picker = tip(
         picker,
-        s::MAP_SELECT_REGION,
+        s::map_select_region(),
         p,
         iced::widget::tooltip::Position::Top,
     );
@@ -476,7 +480,7 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
         kind_button(
             look,
             Kind::Filled,
-            s::MAP_PLAY_UNHEARD,
+            s::map_play_unheard(),
             Some(Icon::PlayArrow),
             40.0,
             unheard.then(|| mp(Mp::PlayUnheard)),
@@ -485,7 +489,7 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
         kind_button(
             look,
             Kind::Filled,
-            s::MAP_PLAY_REGION,
+            s::map_play_region(),
             Some(Icon::PlayArrow),
             40.0,
             Some(mp(Mp::PlayRegion)),
@@ -497,7 +501,7 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 look,
                 Kind::Tonal,
-                s::FOR_YOU_SHOW_TRACKS,
+                s::for_you_show_tracks(),
                 None,
                 36.0,
                 Some(mp(Mp::OpenRegion)),
@@ -505,7 +509,7 @@ fn region_card<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 look,
                 Kind::Tonal,
-                s::SMART_FROM_HERE,
+                s::smart_from_here(),
                 Some(Icon::Mark),
                 36.0,
                 app.smart_available().then(|| mp(Mp::SmartRegion)),

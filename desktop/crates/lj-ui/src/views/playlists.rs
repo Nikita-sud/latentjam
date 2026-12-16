@@ -97,7 +97,7 @@ fn playlist_row<'a>(app: &'a App, id: &str) -> El<'a> {
     if pl.include_in_smart {
         name = name.push(tip(
             icon(Icon::Mark, 15.0, p.smart, true),
-            s::KEEP_TOGETHER,
+            s::keep_together(),
             p,
             tooltip::Position::Bottom,
         ));
@@ -129,7 +129,7 @@ fn playlist_row<'a>(app: &'a App, id: &str) -> El<'a> {
 /// The Playlists page.
 pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
-    let head = super::pages::header(app, Head::new(s::TAB_PLAYLISTS));
+    let head = super::pages::header(app, Head::new(s::tab_playlists()));
     // Four cards on one line where they fit: smaller ones in a narrow window.
     let side = if f.mode == Mode::Narrow {
         CARD_NARROW
@@ -146,7 +146,7 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .width(Length::Fill);
     let section = container(
         row![
-            label(s::YOUR_PLAYLISTS, Type::new(12.0, 16.0, MEDIUM), p.dim),
+            label(s::your_playlists(), Type::new(12.0, 16.0, MEDIUM), p.dim),
             Space::new().width(Length::Fill),
             icon_button::<Message>(
                 Icon::PlaylistAdd,
@@ -156,7 +156,7 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 None,
                 true,
                 None,
-                s::M3U_SOON,
+                s::m3u_soon(),
                 p
             ),
         ]
@@ -178,7 +178,7 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                         if p.dark { p.cont } else { p.highest },
                         app.look.r(12.0)
                     )),
-                label(s::NEW_PLAYLIST, BODY, p.on),
+                label(s::new_playlist(), BODY, p.on),
             ]
             .spacing(12)
             .align_y(Alignment::Center),
@@ -193,7 +193,7 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let mut col = column![cards, section, new_row].spacing(0);
     if app.x.stores.playlist_list.is_empty() {
         col = col.push(
-            container(empty_state(p, s::PLAYLISTS_EMPTY, "", None))
+            container(empty_state(p, s::playlists_empty(), "", None))
                 .height(Length::Fixed(200.0))
                 .width(Length::Fill),
         );
@@ -244,7 +244,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
                 None,
                 true,
                 Some(Message::Nothing),
-                s::MORE,
+                s::more(),
                 p,
             ),
             App::page_menu_message,
@@ -286,7 +286,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             info = info.push(
                 row![
                     icon(Icon::Mark, 15.0, p.smart, true),
-                    label(s::KEEP_TOGETHER_NOTE, CAPTION, p.dim)
+                    label(s::keep_together_note(), CAPTION, p.dim)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -313,7 +313,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     if songs.is_empty() {
         let body = column![
             hero,
-            container(empty_state(p, s::PLAYLISTS_EMPTY, "", None)).height(Length::Fixed(160.0))
+            container(empty_state(p, s::playlists_empty(), "", None)).height(Length::Fixed(160.0))
         ];
         return main_area(
             app,

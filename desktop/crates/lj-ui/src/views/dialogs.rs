@@ -138,26 +138,33 @@ fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<
         title(
             app,
             if rename {
-                s::RENAME_PLAYLIST
+                s::rename_playlist()
             } else {
-                s::NEW_PLAYLIST
+                s::new_playlist()
             }
         ),
         field(
             app,
-            s::PLAYLIST_NAME,
+            s::playlist_name(),
             value,
             None,
             Some(DIALOG_FIELD),
             Some(Box::new(|v| x(X::Name(v)))),
-            s::UNTITLED_PLAYLIST,
+            s::untitled_playlist(),
         ),
         buttons(vec![
-            kind_button(look, Kind::Text, s::CANCEL, None, 40.0, Some(x(X::Cancel))),
+            kind_button(
+                look,
+                Kind::Text,
+                s::cancel(),
+                None,
+                40.0,
+                Some(x(X::Cancel))
+            ),
             kind_button(
                 look,
                 Kind::Filled,
-                if rename { s::SAVE } else { s::CREATE },
+                if rename { s::save() } else { s::create() },
                 None,
                 40.0,
                 ok.then(|| x(X::Submit))
@@ -194,7 +201,7 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
     .align_y(Alignment::Center);
     let mut rows = column![].spacing(10);
     if info.loading {
-        rows = rows.push(label(s::READING_FILE, BODY, p.dim));
+        rows = rows.push(label(s::reading_file(), BODY, p.dim));
     }
     for (k, v) in &info.rows {
         rows = rows.push(
@@ -215,12 +222,19 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
             kind_button(
                 look,
                 Kind::Text,
-                s::EDIT_TAGS,
+                s::edit_tags(),
                 None,
                 40.0,
                 can_edit.then(|| x(X::EditTags(std::sync::Arc::from([info.song]))))
             ),
-            kind_button(look, Kind::Filled, s::CLOSE, None, 40.0, Some(x(X::Cancel))),
+            kind_button(
+                look,
+                Kind::Filled,
+                s::close(),
+                None,
+                40.0,
+                Some(x(X::Cancel))
+            ),
         ])
     ]
     .spacing(20);
@@ -230,12 +244,12 @@ fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -
 fn discard_box<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let look = app.look;
     let body = column![
-        title(app, s::DISCARD_TITLE),
+        title(app, s::discard_title()),
         buttons(vec![
             kind_button(
                 look,
                 Kind::Text,
-                s::KEEP_EDITING,
+                s::keep_editing(),
                 None,
                 40.0,
                 Some(x(X::KeepEditing))
@@ -243,7 +257,7 @@ fn discard_box<'a>(app: &'a App, f: &Frame) -> El<'a> {
             kind_button(
                 look,
                 Kind::Filled,
-                s::DISCARD,
+                s::discard(),
                 None,
                 40.0,
                 Some(x(X::Discard))
@@ -318,10 +332,10 @@ fn tags_dialog<'a>(
     let head = row![
         cover(p, picture, 72.0, app.look.r(10.0), 1.0),
         column![
-            title(app, s::EDIT_TAGS),
+            title(app, s::edit_tags()),
             clip(app.lib.title(song).to_string(), BODY).color(p.dim),
             clip(path, CAPTION).color(p.dim),
-            clip(s::EDIT_NOTE, CAPTION).color(p.dim)
+            clip(s::edit_note(), CAPTION).color(p.dim)
         ]
         .spacing(2)
         .width(Length::Fill)
@@ -332,7 +346,7 @@ fn tags_dialog<'a>(
     let wide = width >= 520.0;
     let mut body = column![head].spacing(18);
     match form {
-        None if error.is_none() => body = body.push(label(s::READING_FILE, BODY, p.dim)),
+        None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
         Some(form) => {
             body = body.push(
@@ -360,7 +374,7 @@ fn tags_dialog<'a>(
         kind_button(
             look,
             Kind::Text,
-            s::CANCEL,
+            s::cancel(),
             None,
             40.0,
             (!saving).then(|| x(X::Cancel)),
@@ -368,7 +382,7 @@ fn tags_dialog<'a>(
         kind_button(
             look,
             Kind::Filled,
-            if saving { s::SAVING } else { s::SAVE },
+            if saving { s::saving() } else { s::save() },
             None,
             40.0,
             can.then(|| x(X::Submit)),
@@ -388,12 +402,12 @@ fn bulk_dialog<'a>(
     let p = app.look.p;
     let look = app.look;
     let mut body = column![
-        title(app, s::EDIT_TAGS),
+        title(app, s::edit_tags()),
         label(s::bulk_files(count), SECONDARY, p.dim)
     ]
     .spacing(14);
     match form {
-        None if error.is_none() => body = body.push(label(s::READING_FILE, BODY, p.dim)),
+        None if error.is_none() => body = body.push(label(s::reading_file(), BODY, p.dim)),
         None => {}
         Some(form) => {
             if form.refused > 0 {
@@ -403,7 +417,7 @@ fn bulk_dialog<'a>(
             for (fl, b) in &form.fields {
                 let fl = *fl;
                 let placeholder = if b.common.is_none() && !b.removed {
-                    s::BULK_DIFFERENT
+                    s::bulk_different()
                 } else {
                     ""
                 };
@@ -413,7 +427,7 @@ fn bulk_dialog<'a>(
                     Some(Box::new(move |v| x(X::Input(fl, v))))
                 };
                 let caption = if b.removed {
-                    format!("{} \u{b7} {}", fl.label(), s::BULK_WILL_REMOVE)
+                    format!("{} \u{b7} {}", fl.label(), s::bulk_will_remove())
                 } else {
                     fl.label().to_string()
                 };
@@ -430,7 +444,7 @@ fn bulk_dialog<'a>(
                     kind_button(
                         look,
                         Kind::Text,
-                        s::BULK_KEEP_FIELD,
+                        s::bulk_keep_field(),
                         None,
                         32.0,
                         (!saving).then(|| x(X::BulkKeep(fl))),
@@ -439,7 +453,7 @@ fn bulk_dialog<'a>(
                     kind_button(
                         look,
                         Kind::Text,
-                        s::BULK_REMOVE_FIELD,
+                        s::bulk_remove_field(),
                         None,
                         32.0,
                         (!saving).then(|| x(X::BulkRemove(fl))),
@@ -484,7 +498,7 @@ fn bulk_dialog<'a>(
         kind_button(
             look,
             Kind::Text,
-            s::CANCEL,
+            s::cancel(),
             None,
             40.0,
             (!saving).then(|| x(X::Cancel)),
@@ -492,7 +506,7 @@ fn bulk_dialog<'a>(
         kind_button(
             look,
             Kind::Filled,
-            if saving { s::SAVING } else { s::SAVE },
+            if saving { s::saving() } else { s::save() },
             None,
             40.0,
             can.then(|| x(X::Submit)),
@@ -529,14 +543,21 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             f,
             440.0,
             column![
-                title(app, s::LISTENING_HISTORY),
-                para(s::HISTORY_OFF_BODY, BODY, p.dim),
+                title(app, s::listening_history()),
+                para(s::history_off_body(), BODY, p.dim),
                 buttons(vec![
-                    kind_button(look, Kind::Text, s::CANCEL, None, 40.0, Some(x(X::Cancel))),
                     kind_button(
                         look,
                         Kind::Text,
-                        s::DELETE_EXISTING,
+                        s::cancel(),
+                        None,
+                        40.0,
+                        Some(x(X::Cancel))
+                    ),
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::delete_existing(),
                         None,
                         40.0,
                         Some(x(X::HistoryChoice(HistoryChoice::Delete)))
@@ -544,7 +565,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
                     kind_button(
                         look,
                         Kind::Filled,
-                        s::KEEP_EXISTING,
+                        s::keep_existing(),
                         None,
                         40.0,
                         Some(x(X::HistoryChoice(HistoryChoice::Keep)))
@@ -560,12 +581,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             f,
             440.0,
             column![
-                title(app, s::HOW_SMART_WORKS),
-                para(s::HOW_SMART_WORKS_BODY, BODY, p.dim),
+                title(app, s::how_smart_works()),
+                para(s::how_smart_works_body(), BODY, p.dim),
                 buttons(vec![kind_button(
                     look,
                     Kind::Filled,
-                    s::CLOSE,
+                    s::close(),
                     None,
                     40.0,
                     Some(x(X::Cancel))
@@ -579,14 +600,21 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             f,
             440.0,
             column![
-                title(app, s::CLEAR_HISTORY),
-                para(s::CLEAR_HISTORY_CONFIRM, BODY, p.dim),
+                title(app, s::clear_history()),
+                para(s::clear_history_confirm(), BODY, p.dim),
                 buttons(vec![
-                    kind_button(look, Kind::Text, s::CANCEL, None, 40.0, Some(x(X::Cancel))),
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::cancel(),
+                        None,
+                        40.0,
+                        Some(x(X::Cancel))
+                    ),
                     kind_button(
                         look,
                         Kind::Filled,
-                        s::CLEAR,
+                        s::clear(),
                         None,
                         40.0,
                         Some(x(X::ClearHistory))
@@ -614,8 +642,8 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
         );
     }
     let body = column![
-        title(app, s::ANALYSIS_PROBLEMS),
-        para(s::ANALYSIS_PROBLEMS_BODY, BODY, p.dim),
+        title(app, s::analysis_problems()),
+        para(s::analysis_problems_body(), BODY, p.dim),
         container(
             scrollable(container(rows).padding(Padding {
                 top: 0.0,
@@ -630,7 +658,7 @@ fn failures_dialog<'a>(app: &'a App, f: &Frame) -> El<'a> {
         buttons(vec![kind_button(
             look,
             Kind::Filled,
-            s::CLOSE,
+            s::close(),
             None,
             40.0,
             Some(x(X::Cancel))
@@ -662,7 +690,7 @@ pub fn snackbar<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
     .spacing(12)
     .align_y(Alignment::Center);
     if snack.undo.is_some() {
-        let action = s::UNDO;
+        let action = s::undo();
         r = r.push(
             iced::widget::button(text(action).size(14).font(MEDIUM).color(if p.dark {
                 Color::from_rgb8(0x67, 0x50, 0xA4)

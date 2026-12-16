@@ -7,6 +7,7 @@
 mod app;
 mod covers;
 mod frames;
+mod i18n;
 mod patch;
 mod place;
 mod prio;

@@ -511,7 +511,7 @@ fn menu_item<'a, A: Clone + 'a, M: Clone + 'a>(
     if enabled {
         b.into()
     } else {
-        tip(b, crate::strings::NOT_YET, p, tooltip::Position::Right)
+        tip(b, crate::strings::not_yet(), p, tooltip::Position::Right)
     }
 }
 

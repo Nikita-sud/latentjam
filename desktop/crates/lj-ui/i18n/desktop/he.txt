@@ -1,0 +1,524 @@
+# LatentJam desktop: the window's own words in Hebrew (he).
+# Translated for the desktop, not reviewed by a native speaker.
+#
+# Each entry: [key], notes (##), the English (en:), then the translation; a plural
+# gives each form the language needs (one, two, other).
+# Placeholders (%1$s, %1$d) stay as they are. Regenerate with
+# `python3 tools/i18n_strings.py` in desktop/.
+
+[search]
+## The sidebar search field's name and the menu item that focuses it.
+en: Search
+he: חיפוש
+
+[move_up]
+## A queue row's menu: move the track one place up.
+en: Move up
+he: הזזה למעלה
+
+[move_down]
+en: Move down
+he: הזזה למטה
+
+[queue_empty]
+en: The queue is empty.
+he: התור ריק.
+
+[mode_smart_planning]
+## Tooltip while SMART picks the next track.
+en: SMART is choosing the next track…
+he: מנוע SMART בוחר את השיר הבא…
+
+[mode_smart_off]
+en: SMART is off in Settings
+he: מנוע SMART כבוי בהגדרות
+
+[mode_smart_no_models]
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+en: SMART needs the analysis models, which this copy came without
+he: מנוע SMART זקוק למודלי הניתוח, והעותק הזה הגיע בלעדיהם
+
+[use_smart_body]
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+en: When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+he: כשהאפשרות כבויה, LatentJam הוא נגן רגיל: אין מצב SMART, והמוזיקה שלך לא מנותחת.
+
+[time_toggle]
+## Tooltip of the player's time, which switches between the track's length and the time left.
+en: Show length or time left
+he: הצגת האורך או הזמן שנותר
+
+[mute]
+## Tooltip of the volume button.
+en: Mute
+he: השתקה
+
+[unmute]
+en: Unmute
+he: ביטול השתקה
+
+[open_player]
+## Tooltip: open the big full-window player.
+en: Open player
+he: פתיחת הנגן
+
+[close_player]
+en: Close player
+he: סגירת הנגן
+
+[not_yet]
+## Tooltip of a control whose feature the desktop app does not have yet.
+en: Not in the desktop app yet
+he: עדיין לא זמין באפליקציה למחשב
+
+[add_folder]
+## Button: add a folder of music files to the library (title case in English).
+en: Add Music Folder
+he: הוספת תיקיית מוזיקה
+
+[add_folder_hint]
+en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+he: אפשר להוסיף תיקייה עם המוזיקה שלך. היא נקראת במקומה, ושום דבר בה לא משתנה.
+
+[refresh]
+## Button: read the music folders again.
+en: Refresh
+he: רענון
+
+[remaining_time]
+## A settings switch: the player shows the time left instead of the length.
+en: Show remaining time
+he: הצגת הזמן שנותר
+
+[theme_system_unknown]
+en: This system does not say whether it is light or dark, so LatentJam stays dark.
+he: המערכת הזו לא מציינת אם היא בהירה או כהה, ולכן LatentJam נשאר כהה.
+
+[shape_note]
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+en: Corners of menus, buttons, chips and covers across the app.
+he: פינות של תפריטים, כפתורים, צ׳יפים ועטיפות בכל האפליקציה.
+
+[reverse_order]
+## A sort menu item: sort the other way round.
+en: Reverse order
+he: סדר הפוך
+
+[reading_library]
+en: Reading your music…
+he: המוזיקה שלך נקראת…
+
+[add_to_playlist_soon]
+en: Playlists are not in the desktop app yet
+he: פלייליסטים עדיין לא זמינים באפליקציה למחשב
+
+[close_queue]
+en: Close queue
+he: סגירת התור
+
+[soon]
+en: This page is not in the desktop app yet. It comes in a later version.
+he: העמוד הזה עדיין לא זמין באפליקציה למחשב. הוא יגיע בגרסה מאוחרת יותר.
+
+[playlists_soon]
+en: Your playlists and the automatic ones.
+he: הפלייליסטים שלך והפלייליסטים האוטומטיים.
+
+[folders_soon]
+en: Your music by the folders it lives in.
+he: המוזיקה שלך לפי התיקיות שבהן היא נמצאת.
+
+[statistics_soon]
+en: What you listen to, and when.
+he: מה מושמע אצלך, ומתי.
+
+[map_hint]
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+en: Scroll to zoom, drag to move.
+he: גלילה לזום, גרירה להזזה.
+
+[map_zoom_in]
+en: Zoom in
+he: הגדלה
+
+[map_zoom_out]
+en: Zoom out
+he: הקטנה
+
+[map_smart_off]
+en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+he: המפה נבנית מהניתוח של SMART. כדי לראות אותה, יש להפעיל את "שימוש ב־SMART" בהגדרות.
+
+[map_updating]
+en: Updating…
+he: מתעדכן…
+
+[map_legend_few_plays]
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+en: fewer plays
+he: פחות השמעות
+
+[map_legend_many_plays]
+en: more plays
+he: יותר השמעות
+
+[scroll_left]
+## Tooltips of the arrows that scroll a row of For You cards.
+en: Scroll left
+he: גלילה שמאלה
+
+[scroll_right]
+en: Scroll right
+he: גלילה ימינה
+
+[keep_together_note]
+en: SMART keeps this playlist’s tracks together.
+he: מנוע SMART שומר את השירים בפלייליסט הזה יחד.
+
+[m3u_soon]
+en: M3U files are not in the desktop app yet
+he: קובצי M3U עדיין לא זמינים באפליקציה למחשב
+
+[playlists_empty]
+en: Create a playlist to keep your music together.
+he: אפשר ליצור פלייליסט כדי לשמור את המוזיקה יחד.
+
+[untitled_playlist]
+en: Untitled playlist
+he: פלייליסט ללא שם
+
+[edit_note]
+## In the tag editor: changes are written into the music file itself.
+en: Saved into the file itself, so every app sees the correction.
+he: השינוי נשמר בתוך הקובץ עצמו, כך שכל אפליקציה תראה את התיקון.
+
+[bulk_will_remove]
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+en: will be removed
+he: יוסר
+
+[tags_saved]
+## A snack after the tags were written.
+en: Tags saved
+he: התגיות נשמרו
+
+[stats_note]
+## Statistics' footnote.
+en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+he: מבוסס על ההיסטוריה השמורה, באזור הזמן של המכשיר הזה; מתעדכן כששיר מסתיים או מתחלף. ברשימות מופיעים רק שירים שעדיין נמצאים בספרייה.
+
+[stats_note_utc]
+en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+he: מבוסס על ההיסטוריה השמורה. הימים והשעות נספרים לפי UTC: לא ניתן לקרוא את אזור הזמן של המחשב הזה.
+
+[stats_loading]
+en: Reading your listening history…
+he: היסטוריית ההאזנה נקראת…
+
+[set_appearance_sub]
+## Settings list: what the Appearance section holds.
+en: Theme, shape and language
+he: עיצוב, צורה ושפה
+
+[set_library_sub]
+en: Folders, refresh and hidden tracks
+he: תיקיות, רענון ושירים מוסתרים
+
+[set_smart_sub]
+## Settings list: what the SMART engine section holds.
+en: Library analysis
+he: ניתוח הספרייה
+
+[set_smart_body]
+en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+he: מנוע SMART בונה את התור לפי הצליל של השירים. כל שיר נשמע לניתוח פעם אחת, במחשב הזה; שום דבר לא יוצא ממנו.
+
+[analysis]
+## The card about analysing the library's sound.
+en: Library analysis
+he: ניתוח הספרייה
+
+[analysis_no_models]
+en: This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+he: העותק הזה של LatentJam הגיע בלי מודלי הניתוח, ולכן שום דבר לא מנותח. המוזיקה מתנגנת כרגיל.
+
+[analysis_waiting_library]
+en: Starts when the library has been read
+he: יתחיל אחרי שהספרייה תיקרא
+
+[analysis_no_tracks]
+en: Add a music folder to analyse its tracks
+he: אפשר להוסיף תיקיית מוזיקה כדי לנתח את השירים שבה
+
+[analysis_show]
+## Button: show the list of tracks the analysis could not read.
+en: Show
+he: הצגה
+
+[analysis_sidebar_paused]
+## The sidebar's short line while the analysis is paused.
+en: Analysis paused
+he: הניתוח מושהה
+
+[set_about_sub]
+## Settings list: what the About section holds.
+en: License and source code
+he: רישיון וקוד מקור
+
+[freq_note]
+## Under the equalizer's graph.
+en: Frequency in Hz · gain in dB
+he: תדר ב־Hz · הגבר ב־dB
+
+[output_level_note]
+## Under the output level slider (a pre-amplifier before the equalizer).
+en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+he: מנמיך את כל מה שמתנגן, לפני האקולייזר: מקום להגברת תחומי תדר בלי עיוות.
+
+[gapless_note]
+## Under the smooth transitions (crossfade) setting.
+en: With transitions off, albums made to play without gaps play without gaps.
+he: כשהמעברים כבויים, אלבומים שנועדו להתנגן ברצף מתנגנים בלי הפסקות.
+
+[folders_in_library]
+en: Music folders
+he: תיקיות מוזיקה
+
+[remove_folder]
+en: Remove folder
+he: הסרת התיקייה
+
+[folder_remove_note]
+en: Removing a folder only stops LatentJam reading it; its files stay where they are.
+he: הסרת תיקייה רק מפסיקה את הקריאה שלה ב־LatentJam; הקבצים נשארים במקומם.
+
+[remember_searches_body]
+en: Show what you searched for before you type.
+he: הצגת החיפושים הקודמים לפני ההקלדה.
+
+[about_body]
+## About: what the app is.
+en: An on-device music player. Free software under the Apache License 2.0.
+he: נגן מוזיקה שפועל במכשיר. תוכנה חופשית ברישיון Apache License 2.0.
+
+[about_licenses]
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+en: The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+he: הסמלים הם Material Symbols ברישיון Apache-2.0, והגופן הוא Roboto ברישיון SIL Open Font License 1.1. כל רכיב והרישיון שלו מופיעים תחת "רישיונות צד שלישי".
+
+[doc_third_party]
+## About: buttons that open a licence file in the system's app.
+en: Third-party licenses
+he: רישיונות צד שלישי
+
+[doc_texts]
+en: License texts
+he: נוסחי הרישיונות
+
+[doc_rust]
+en: Rust standard library notices
+he: הודעות הספרייה הסטנדרטית של Rust
+
+[doc_model]
+en: Model license
+he: רישיון המודל
+
+[doc_missing]
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+en: This copy of LatentJam was installed without this file.
+he: העותק הזה של LatentJam הותקן בלי הקובץ הזה.
+
+[doc_open_failed]
+en: Could not open the file.
+he: לא ניתן לפתוח את הקובץ.
+
+[kilobytes]
+## %1$s: a size such as 512, in kilobytes.
+en: %1$s KB
+he: %1$s KB
+
+[source_line]
+## The source code's address follows (%1$s).
+en: Source code: %1$s
+he: קוד מקור: %1$s
+
+[mode_tooltip]
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+en: Playback mode: %1$s. Click to change, right-click to choose.
+he: מצב ניגון: %1$s. לחיצה לשינוי, לחיצה ימנית לבחירה.
+
+[mode_smart_learning_tags]
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+he: נותחו %1$d מתוך %2$d שירים; מנוע SMART בוחר לפי תגיות עד שינותחו %3$d
+
+[mode_smart_learning_mixed]
+en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+he: נותחו %1$d מתוך %2$d שירים; מנוע SMART בוחר מתוכם, ולפי תגיות כשמתחילים משיר שעדיין לא נותח
+
+[scan_looking]
+en: Looking for music files…
+he: חיפוש קובצי מוזיקה…
+
+[scan_progress]
+en: %1$d of %2$d files read
+he: נקראו %1$d מתוך %2$d קבצים
+
+[analysis_sidebar]
+## The sidebar's line while the library is analysed.
+en: Analysing · %1$d of %2$d
+he: ניתוח · %1$d מתוך %2$d
+
+[analysis_slower_playing]
+en: Slower while music plays
+he: איטי יותר בזמן ניגון
+
+[analysis_slower_battery]
+en: Slower on battery
+he: איטי יותר על סוללה
+
+[analysis_slower_playing_battery]
+en: Slower while music plays on battery
+he: איטי יותר בזמן ניגון על סוללה
+
+[hidden]
+## A snack after tracks were hidden from LatentJam (their files stay).
+en.one: Removed from LatentJam
+en.other: %1$d tracks removed from LatentJam
+he.one: הוסר מ־LatentJam
+he.two: %1$d שירים הוסרו מ־LatentJam
+he.other: %1$d שירים הוסרו מ־LatentJam
+
+[hidden_count]
+en.one: %1$d hidden track
+en.other: %1$d hidden tracks
+he.one: %1$d שיר מוסתר
+he.two: %1$d שירים מוסתרים
+he.other: %1$d שירים מוסתרים
+
+[playlist_missing]
+en.one: %1$d track in this playlist is not on this computer.
+en.other: %1$d tracks in this playlist are not on this computer.
+he.one: %1$d שיר בפלייליסט הזה לא נמצא במחשב הזה.
+he.two: %1$d שירים בפלייליסט הזה לא נמצאים במחשב הזה.
+he.other: %1$d שירים בפלייליסט הזה לא נמצאים במחשב הזה.
+
+[bulk_refused]
+en.one: %1$d file can't be edited and is left as it is.
+en.other: %1$d files can't be edited and are left as they are.
+he.one: אי אפשר לערוך %1$d קובץ, והוא נשאר כפי שהוא.
+he.two: אי אפשר לערוך %1$d קבצים, והם נשארים כפי שהם.
+he.other: אי אפשר לערוך %1$d קבצים, והם נשארים כפי שהם.
+
+[language_system]
+## The choice that follows the computer's own language list.
+en: System default
+he: ברירת המחדל של המערכת
+
+[language_note]
+## Under the language choices.
+en: LatentJam follows your system's language unless you choose one here.
+he: השפה של LatentJam היא שפת המערכת, אלא אם בוחרים כאן שפה אחרת.
+
+[menu_about]
+## %1$s is the app's name, LatentJam.
+en: About %1$s
+he: אודות %1$s
+
+[menu_settings]
+en: Settings…
+he: הגדרות…
+
+[menu_services]
+en: Services
+he: שירותים
+
+[menu_hide]
+en: Hide %1$s
+he: הסתר את %1$s
+
+[menu_hide_others]
+en: Hide Others
+he: הסתר אחרים
+
+[menu_show_all]
+en: Show All
+he: הצג הכל
+
+[menu_quit]
+en: Quit %1$s
+he: צא מ־%1$s
+
+[menu_file]
+en: File
+he: קובץ
+
+[menu_add_folder]
+en: Add Music Folder…
+he: הוספת תיקיית מוזיקה…
+
+[menu_close_window]
+en: Close Window
+he: סגור חלון
+
+[menu_view]
+en: View
+he: תצוגה
+
+[menu_search]
+en: Search
+he: חיפוש
+
+[menu_player]
+## The big full-window player.
+en: Player
+he: נגן
+
+[menu_full_screen]
+en: Enter Full Screen
+he: היכנס למסך מלא
+
+[menu_controls]
+## The menu of the playback controls.
+en: Controls
+he: פקדים
+
+[menu_play_pause]
+en: Play/Pause
+he: הפעלה/השהיה
+
+[menu_volume_up]
+en: Volume Up
+he: הגברת עוצמה
+
+[menu_volume_down]
+en: Volume Down
+he: הנמכת עוצמה
+
+[menu_mute]
+en: Mute
+he: השתקה
+
+[menu_repeat]
+en: Repeat
+he: חזרה
+
+[menu_edit_tags]
+en: Edit Tags…
+he: עריכת תגיות…
+
+[menu_window]
+en: Window
+he: חלון
+
+[menu_minimize]
+en: Minimize
+he: מזער
+
+[menu_zoom]
+en: Zoom
+he: הגדל/הקטן
+
+[menu_bring_all_to_front]
+en: Bring All to Front
+he: הבא הכל לחזית

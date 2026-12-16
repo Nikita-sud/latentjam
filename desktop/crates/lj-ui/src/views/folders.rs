@@ -116,8 +116,8 @@ fn view_switch<'a>(app: &'a App) -> El<'a> {
     };
     container(
         row![
-            seg(Icon::Folder, !list, s::FOLDERS_TREE, false),
-            seg(Icon::QueueMusic, list, s::FOLDERS_LIST, true)
+            seg(Icon::Folder, !list, s::folders_tree(), false),
+            seg(Icon::QueueMusic, list, s::folders_list(), true)
         ]
         .align_y(Alignment::Center),
     )
@@ -138,7 +138,7 @@ fn crumb<'a>(app: &'a App) -> El<'a> {
         None,
         true,
         Some(Message::Back),
-        s::BACK,
+        s::back(),
         p
     )]
     .spacing(4)
@@ -150,7 +150,7 @@ fn crumb<'a>(app: &'a App) -> El<'a> {
             .on_press(Message::Go(to))
             .into()
     };
-    r = r.push(link(s::TAB_FOLDERS.to_string(), Page::Folders));
+    r = r.push(link(s::tab_folders().to_string(), Page::Folders));
     if let Some(node) = &app.x.folder {
         let tree = app.x.folder_tree.as_ref().map(|t| t.2.clone());
         let tree = tree.unwrap_or_else(|| app.lib.tree.clone());
@@ -190,9 +190,9 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let (by, dir) = app.folder_sort();
     let sort_label = match by {
-        lj_library::FolderSort::Name => s::SORT_NAME,
-        lj_library::FolderSort::Recent => s::SORT_DATE_ADDED,
-        lj_library::FolderSort::Modified => s::SORT_DATE_MODIFIED,
+        lj_library::FolderSort::Name => s::sort_name(),
+        lj_library::FolderSort::Recent => s::sort_date_added(),
+        lj_library::FolderSort::Modified => s::sort_date_modified(),
     };
     let head: El<'a> = if app.list.sel.len() > 1 {
         super::pages::selection_header(app)
@@ -204,7 +204,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 .as_ref()
                 .map(|n| n.name().to_string())
                 .unwrap_or_default(),
-            _ => s::TAB_FOLDERS.to_string(),
+            _ => s::tab_folders().to_string(),
         });
         h.mid = Some(sort_pill(
             app,
@@ -225,7 +225,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                         None,
                         true,
                         Some(Message::Nothing),
-                        s::MORE,
+                        s::more(),
                         p,
                     ),
                     App::page_menu_message,

@@ -256,7 +256,7 @@ pub fn song_row<'a>(
             song: Some(song),
             title: app.lib.title(song).to_string(),
             artist: if artist.is_empty() {
-                strings::UNKNOWN_ARTIST.to_string()
+                strings::unknown_artist().to_string()
             } else {
                 artist.to_string()
             },

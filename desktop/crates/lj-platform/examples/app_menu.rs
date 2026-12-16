@@ -49,7 +49,9 @@ fn main() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-    lj_platform::install_app_menu(|command| println!("command {command:?}"));
+    lj_platform::install_app_menu(lj_platform::MenuTitles::default(), |command| {
+        println!("command {command:?}")
+    });
     // The menu is built on the main thread a moment after the call.
     let later = DispatchTime::try_from(std::time::Duration::from_millis(500)).expect("time");
     let _ = DispatchQueue::main().after(later, move || {

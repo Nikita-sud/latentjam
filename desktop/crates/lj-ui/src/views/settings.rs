@@ -28,20 +28,20 @@ const NAV: f32 = 300.0;
 
 fn meta(sec: Section) -> (&'static str, &'static str, Icon) {
     match sec {
-        Section::Appearance => (s::APPEARANCE, s::SET_APPEARANCE_SUB, Icon::Settings),
-        Section::Sound => (s::SET_SOUND, s::SET_SOUND_SUB, Icon::VolumeUp),
-        Section::Library => (s::LIBRARY, s::SET_LIBRARY_SUB, Icon::Folder),
-        Section::Smart => (s::SET_SMART, s::SET_SMART_SUB, Icon::Mark),
-        Section::Privacy => (s::SET_PRIVACY, s::SET_PRIVACY_SUB, Icon::VisibilityOff),
-        Section::About => (s::SET_ABOUT, s::SET_ABOUT_SUB, Icon::Info),
+        Section::Appearance => (s::appearance(), s::set_appearance_sub(), Icon::Settings),
+        Section::Sound => (s::set_sound(), s::set_sound_sub(), Icon::VolumeUp),
+        Section::Library => (s::library(), s::set_library_sub(), Icon::Folder),
+        Section::Smart => (s::set_smart(), s::set_smart_sub(), Icon::Mark),
+        Section::Privacy => (s::set_privacy(), s::set_privacy_sub(), Icon::VisibilityOff),
+        Section::About => (s::set_about(), s::set_about_sub(), Icon::Info),
     }
 }
 
 fn group_of(sec: Section) -> &'static str {
     match sec {
-        Section::Appearance | Section::Sound => s::SET_PREFERENCES,
-        Section::Library | Section::Smart => s::SET_MUSIC,
-        Section::Privacy | Section::About => s::SET_DATA,
+        Section::Appearance | Section::Sound => s::set_preferences(),
+        Section::Library | Section::Smart => s::set_music(),
+        Section::Privacy | Section::About => s::set_data(),
     }
 }
 
@@ -110,23 +110,23 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
     let theme = app.settings.theme;
     let shape = Shape::from_name(&app.settings.shape).unwrap_or_default();
     let mut theme_col = column![
-        label(s::THEME, SECONDARY, p.on),
+        label(s::theme(), SECONDARY, p.on),
         chips_row(vec![
             chip(
                 look,
-                s::THEME_SYSTEM,
+                s::theme_system(),
                 theme == ThemePref::System,
                 Message::SetTheme(ThemePref::System)
             ),
             chip(
                 look,
-                s::THEME_LIGHT,
+                s::theme_light(),
                 theme == ThemePref::Light,
                 Message::SetTheme(ThemePref::Light)
             ),
             chip(
                 look,
-                s::THEME_DARK,
+                s::theme_dark(),
                 theme == ThemePref::Dark,
                 Message::SetTheme(ThemePref::Dark)
             ),
@@ -134,35 +134,36 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
     ]
     .spacing(10);
     if theme == ThemePref::System && app.system_dark.is_none() {
-        theme_col = theme_col.push(para(s::THEME_SYSTEM_UNKNOWN, SECONDARY, p.dim));
+        theme_col = theme_col.push(para(s::theme_system_unknown(), SECONDARY, p.dim));
     }
     column![
-        card(app, s::APPEARANCE, theme_col.into()),
+        card(app, s::appearance(), theme_col.into()),
+        language(app),
         card(
             app,
-            s::SHAPE,
+            s::shape(),
             column![
                 chips_row(vec![
                     chip(
                         look,
-                        s::SHAPE_ROUND,
+                        s::shape_round(),
                         shape == Shape::Round,
                         Message::SetShape(Shape::Round)
                     ),
                     chip(
                         look,
-                        s::SHAPE_SOFT,
+                        s::shape_soft(),
                         shape == Shape::Soft,
                         Message::SetShape(Shape::Soft)
                     ),
                     chip(
                         look,
-                        s::SHAPE_SHARP,
+                        s::shape_sharp(),
                         shape == Shape::Sharp,
                         Message::SetShape(Shape::Sharp)
                     ),
                 ]),
-                para(s::SHAPE_NOTE, SECONDARY, p.dim)
+                para(s::shape_note(), SECONDARY, p.dim)
             ]
             .spacing(10)
             .into()
@@ -172,7 +173,7 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
             "",
             setting_row(
                 app,
-                s::REMAINING_TIME,
+                s::remaining_time(),
                 "",
                 switch(look, app.settings.time_remaining, Message::ToggleRemaining)
             )
@@ -180,6 +181,38 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
     ]
     .spacing(12)
     .into()
+}
+
+/// "Language": the system's, or one of the phone's in its own name. Right-to-left languages are
+/// not offered until the window can be mirrored (see `i18n::Lang::shipped`).
+fn language<'a>(app: &'a App) -> El<'a> {
+    use crate::i18n::Lang;
+    let look = app.look;
+    let chosen = Lang::from_code(&app.settings.language).filter(|l| l.shipped());
+    let mut chips = vec![chip(
+        look,
+        s::language_system(),
+        chosen.is_none(),
+        Message::SetLanguage(None),
+    )];
+    for l in Lang::ALL.into_iter().filter(|l| l.shipped()) {
+        chips.push(chip(
+            look,
+            l.native_name(),
+            chosen == Some(l),
+            Message::SetLanguage(Some(l)),
+        ));
+    }
+    card(
+        app,
+        s::language(),
+        column![
+            chips_row(chips),
+            para(s::language_note(), SECONDARY, app.look.p.dim)
+        ]
+        .spacing(10)
+        .into(),
+    )
 }
 
 thread_local! {
@@ -309,7 +342,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let presets = lj_playback::software_equalizer::SoftwareEqualizerSettings::PRESETS;
     let current = presets.iter().position(|l| *l == eq.levels && eq.enabled);
     let mut chips = Vec::new();
-    for (i, name) in s::PRESET_NAMES.iter().enumerate() {
+    for (i, name) in s::preset_names().iter().enumerate() {
         chips.push(chip(
             look,
             name,
@@ -330,11 +363,11 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         column![
             setting_row(
                 app,
-                s::EQUALIZER,
+                s::equalizer(),
                 "",
                 switch(look, eq.enabled, Message::X(X::EqEnabled(!eq.enabled)))
             ),
-            para(s::EQ_NOTE, SECONDARY, p.dim)
+            para(s::eq_note(), SECONDARY, p.dim)
         ]
         .spacing(4),
     )
@@ -381,7 +414,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     }
     let bass = column![
         row![
-            label(s::BASS, BODY, p.on),
+            label(s::bass(), BODY, p.on),
             Space::new().width(Length::Fill),
             label(format!("{}%", eq.bass / 10), SECONDARY, p.dim)
         ],
@@ -394,11 +427,11 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     .spacing(6);
     let presets_card = card(
         app,
-        s::PRESETS,
+        s::presets(),
         column![
             chips_row(chips),
             row![
-                label(s::FREQ_RESPONSE, BODY, p.on),
+                label(s::freq_response(), BODY, p.on),
                 Space::new().width(Length::Fill),
                 label(s::level_reserve(-headroom), SECONDARY, p.dim)
             ],
@@ -406,7 +439,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
                 .width(Length::Fixed(curve_w))
                 .height(Length::Fixed(90.0)),
             bands,
-            para(s::FREQ_NOTE, CAPTION, p.dim),
+            para(s::freq_note(), CAPTION, p.dim),
             bass,
         ]
         .spacing(12)
@@ -415,10 +448,10 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let pre = eq.preamp;
     let level = card(
         app,
-        s::OUTPUT_LEVEL,
+        s::output_level(),
         column![
             row![
-                para(s::OUTPUT_LEVEL_NOTE, SECONDARY, p.dim).width(Length::Fill),
+                para(s::output_level_note(), SECONDARY, p.dim).width(Length::Fill),
                 label(s::db_words(pre as f32 / 100.0), BODY.weight(SEMIBOLD), p.on)
             ]
             .spacing(12),
@@ -454,13 +487,13 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let xf = app.ps.crossfade_seconds;
     let transitions = card(
         app,
-        s::TRANSITIONS,
+        s::transitions(),
         column![
             row![
-                para(s::TRANSITIONS_NOTE, SECONDARY, p.dim).width(Length::Fill),
+                para(s::transitions_note(), SECONDARY, p.dim).width(Length::Fill),
                 label(
                     if xf == 0 {
-                        s::TRANSITIONS_OFF.to_string()
+                        s::transitions_off().to_string()
                     } else {
                         s::seconds(xf)
                     },
@@ -474,7 +507,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             })
             .step(1.0_f32)
             .style(handle(true)),
-            para(s::GAPLESS_NOTE, CAPTION, p.dim),
+            para(s::gapless_note(), CAPTION, p.dim),
         ]
         .spacing(12)
         .into(),
@@ -503,7 +536,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
                     app.scanning
                         .is_none()
                         .then(|| Message::X(X::RemoveFolder(folder.clone()))),
-                    s::REMOVE_FOLDER,
+                    s::remove_folder(),
                     p
                 )
             ]
@@ -519,7 +552,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
     column![
         card(
             app,
-            s::FOLDERS_IN_LIBRARY,
+            s::folders_in_library(),
             column![
                 folders,
                 label(scan_words, SECONDARY, p.dim),
@@ -527,7 +560,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
                     kind_button(
                         look,
                         Kind::Tonal,
-                        s::ADD_FOLDER,
+                        s::add_folder(),
                         Some(Icon::CreateNewFolder),
                         36.0,
                         Some(Message::AddFolder)
@@ -536,9 +569,9 @@ fn library<'a>(app: &'a App) -> El<'a> {
                         look,
                         Kind::Text,
                         if app.scanning.is_some() {
-                            s::REFRESHING
+                            s::refreshing()
                         } else {
-                            s::REFRESH
+                            s::refresh()
                         },
                         None,
                         36.0,
@@ -547,19 +580,19 @@ fn library<'a>(app: &'a App) -> El<'a> {
                     ),
                 ]
                 .spacing(8),
-                para(s::FOLDER_REMOVE_NOTE, CAPTION, p.dim),
+                para(s::folder_remove_note(), CAPTION, p.dim),
             ]
             .spacing(12)
             .into()
         ),
         card(
             app,
-            s::HIDDEN_TRACKS,
+            s::hidden_tracks(),
             column![
-                para(s::HIDDEN_TRACKS_BODY, SECONDARY, p.dim),
+                para(s::hidden_tracks_body(), SECONDARY, p.dim),
                 label(
                     if hidden == 0 {
-                        s::HIDDEN_TRACKS_EMPTY.to_string()
+                        s::hidden_tracks_empty().to_string()
                     } else {
                         s::hidden_count(hidden)
                     },
@@ -569,7 +602,7 @@ fn library<'a>(app: &'a App) -> El<'a> {
                 kind_button(
                     look,
                     Kind::Tonal,
-                    s::RESTORE_HIDDEN,
+                    s::restore_hidden(),
                     Some(Icon::VisibilityOff),
                     36.0,
                     (hidden > 0).then_some(Message::X(X::RestoreHidden))
@@ -590,17 +623,17 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
     column![
         card(
             app,
-            s::ON_DEVICE,
-            para(s::ON_DEVICE_BODY, SECONDARY, p.dim).into()
+            s::on_device(),
+            para(s::on_device_body(), SECONDARY, p.dim).into()
         ),
         card(
             app,
-            s::LISTENING_HISTORY,
+            s::listening_history(),
             column![
                 setting_row(
                     app,
-                    s::LISTENING_HISTORY,
-                    s::HISTORY_BODY,
+                    s::listening_history(),
+                    s::history_body(),
                     switch(
                         look,
                         app.settings.save_history,
@@ -609,7 +642,7 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                 ),
                 label(
                     if n == 0 {
-                        s::HISTORY_EMPTY.to_string()
+                        s::history_empty().to_string()
                     } else {
                         s::listens(n)
                     },
@@ -618,12 +651,12 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
                 ),
                 setting_row(
                     app,
-                    s::CLEAR_HISTORY,
-                    s::CLEAR_HISTORY_BODY,
+                    s::clear_history(),
+                    s::clear_history_body(),
                     kind_button(
                         look,
                         Kind::Text,
-                        s::CLEAR,
+                        s::clear(),
                         None,
                         36.0,
                         (n > 0).then_some(Message::X(X::AskClearHistory))
@@ -635,11 +668,11 @@ fn privacy<'a>(app: &'a App) -> El<'a> {
         ),
         card(
             app,
-            s::REMEMBER_SEARCHES,
+            s::remember_searches(),
             setting_row(
                 app,
-                s::REMEMBER_SEARCHES,
-                s::REMEMBER_SEARCHES_BODY,
+                s::remember_searches(),
+                s::remember_searches_body(),
                 switch(
                     look,
                     app.settings.remember_searches,
@@ -656,14 +689,14 @@ fn about<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
     card(
         app,
-        s::SET_ABOUT,
+        s::set_about(),
         column![
             label(s::APP, Type::new(18.0, 24.0, SEMIBOLD), p.on),
             label(s::version_line(env!("CARGO_PKG_VERSION")), SECONDARY, p.dim),
-            para(s::ABOUT_BODY, BODY, p.on),
-            para(s::ABOUT_LICENSES, SECONDARY, p.dim),
+            para(s::about_body(), BODY, p.on),
+            para(s::about_licenses(), SECONDARY, p.dim),
             docs(app),
-            text(s::SOURCE).size(13).color(p.dim),
+            text(s::source()).size(13).color(p.dim),
         ]
         .spacing(10)
         .into(),
@@ -676,11 +709,11 @@ fn docs<'a>(app: &'a App) -> El<'a> {
     use iced::widget::tooltip::Position;
     let look = app.look;
     let names = [
-        s::DOC_LICENSE,
-        s::DOC_THIRD_PARTY,
-        s::DOC_TEXTS,
-        s::DOC_RUST,
-        s::DOC_MODEL,
+        s::doc_license(),
+        s::doc_third_party(),
+        s::doc_texts(),
+        s::doc_rust(),
+        s::doc_model(),
     ];
     let buttons = names
         .into_iter()
@@ -689,7 +722,7 @@ fn docs<'a>(app: &'a App) -> El<'a> {
             let path = app.x.docs[i].as_ref();
             let words = match path.and_then(|p| p.file_name()) {
                 Some(file) => file.to_string_lossy().into_owned(),
-                None => s::DOC_MISSING.to_string(),
+                None => s::doc_missing().to_string(),
             };
             let b = kind_button(
                 look,
@@ -713,18 +746,18 @@ fn smart<'a>(app: &'a App) -> El<'a> {
     let on = app.settings.smart_enabled;
     let mut col = column![card(
         app,
-        s::SET_SMART,
+        s::set_smart(),
         column![
             row![
                 icon(Icon::Mark, 24.0, alpha(p.smart, 0.6), true),
-                para(s::SET_SMART_BODY, BODY, p.dim)
+                para(s::set_smart_body(), BODY, p.dim)
             ]
             .spacing(14)
             .align_y(Alignment::Center),
             setting_row(
                 app,
-                s::USE_SMART,
-                s::USE_SMART_BODY,
+                s::use_smart(),
+                s::use_smart_body(),
                 switch(look, on, Message::X(X::SmartEnabled(!on)))
             ),
         ]
@@ -740,8 +773,8 @@ fn smart<'a>(app: &'a App) -> El<'a> {
             app,
             "",
             column![
-                label(s::QUEUE_LENGTH, BODY, p.on),
-                para(s::QUEUE_LENGTH_BODY, SECONDARY, p.dim),
+                label(s::queue_length(), BODY, p.on),
+                para(s::queue_length_body(), SECONDARY, p.dim),
                 chips_row(
                     lj_player::smart::SMART_QUEUE_LENGTH_OPTIONS
                         .into_iter()
@@ -754,10 +787,10 @@ fn smart<'a>(app: &'a App) -> El<'a> {
                         .collect()
                 ),
                 Space::new().height(4),
-                label(s::ARTIST_VARIETY, BODY, p.on),
-                para(s::ARTIST_VARIETY_BODY, SECONDARY, p.dim),
+                label(s::artist_variety(), BODY, p.on),
+                para(s::artist_variety_body(), SECONDARY, p.dim),
                 chips_row(
-                    s::ARTIST_VARIETY_LEVELS
+                    s::artist_variety_levels()
                         .iter()
                         .enumerate()
                         .map(|(i, words)| chip(
@@ -771,8 +804,8 @@ fn smart<'a>(app: &'a App) -> El<'a> {
                 Space::new().height(4),
                 setting_row(
                     app,
-                    s::LEARN_HABITS,
-                    s::LEARN_HABITS_BODY,
+                    s::learn_habits(),
+                    s::learn_habits_body(),
                     switch(look, habits, Message::X(X::LearnHabits(!habits)))
                 ),
             ]
@@ -827,7 +860,7 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
         list = list.push(back(
             words,
             Icon::Block,
-            s::INCLUDE_TRACK,
+            s::include_track(),
             Message::X(X::IncludeTrackId(id.as_str().to_string())),
         ));
     }
@@ -835,25 +868,25 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
         list = list.push(back(
             artist.clone(),
             Icon::PersonOff,
-            s::INCLUDE_ARTIST,
+            s::include_artist(),
             Message::X(X::IncludeArtist(artist.clone())),
         ));
     }
     let empty = ex.track_ids.is_empty() && ex.artists.is_empty();
     card(
         app,
-        s::EXCLUSIONS,
+        s::exclusions(),
         column![
-            para(s::EXCLUSIONS_BODY, SECONDARY, p.dim),
+            para(s::exclusions_body(), SECONDARY, p.dim),
             if empty {
-                El::from(label(s::EXCLUSIONS_EMPTY, BODY, p.dim))
+                El::from(label(s::exclusions_empty(), BODY, p.dim))
             } else {
                 list.into()
             },
             kind_button(
                 look,
                 Kind::Text,
-                s::EXCLUSIONS_CLEAR,
+                s::exclusions_clear(),
                 None,
                 36.0,
                 (!empty).then_some(Message::X(X::ClearExclusions))
@@ -873,35 +906,35 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
     let st = &app.x.analysis;
     let (done, total) = (st.done, st.total);
     let (line, sub): (String, Option<String>) = match &st.state {
-        A::NoModels => (s::ANALYSIS_NO_MODELS.to_string(), None),
-        A::WaitingForLibrary => (s::ANALYSIS_WAITING_LIBRARY.to_string(), None),
-        A::Syncing => (s::ANALYSIS_SYNCING.to_string(), None),
+        A::NoModels => (s::analysis_no_models().to_string(), None),
+        A::WaitingForLibrary => (s::analysis_waiting_library().to_string(), None),
+        A::Syncing => (s::analysis_syncing().to_string(), None),
         A::Loading => (
             s::analysis_progress(done, total, None),
-            Some(s::ANALYSIS_STARTING.to_string()),
+            Some(s::analysis_starting().to_string()),
         ),
         A::Running => (s::analysis_progress(done, total, st.eta_minutes), None),
         A::Finishing => (s::analysis_progress(done, total, None), None),
         A::Paused => (s::analysis_paused(done, total), None),
         A::WaitingBattery => (
             s::analysis_progress(done, total, None),
-            Some(s::ANALYSIS_WAITING_BATTERY.to_string()),
+            Some(s::analysis_waiting_battery().to_string()),
         ),
-        A::Done if total == 0 => (s::ANALYSIS_NO_TRACKS.to_string(), None),
+        A::Done if total == 0 => (s::analysis_no_tracks().to_string(), None),
         A::Done => (s::analysis_done(done, total), None),
-        A::Stopped(why) => (s::ANALYSIS_STOPPED.to_string(), Some(why.clone())),
+        A::Stopped(why) => (s::analysis_stopped().to_string(), Some(why.clone())),
         // Not shown: the card goes with the switch.
-        A::Off => (s::USE_SMART_BODY.to_string(), None),
+        A::Off => (s::use_smart_body().to_string(), None),
     };
     let sub = sub.or_else(|| st.slower.map(|why| s::analysis_slower(why).to_string()));
     let control = match st.state {
         A::Syncing | A::Loading | A::Running | A::Finishing | A::WaitingBattery => Some((
-            s::ANALYSIS_PAUSE,
+            s::analysis_pause(),
             Icon::Pause,
             Message::X(X::AnalysisPause(true)),
         )),
         A::Paused => Some((
-            s::ANALYSIS_CONTINUE,
+            s::analysis_continue(),
             Icon::PlayArrow,
             Message::X(X::AnalysisPause(false)),
         )),
@@ -934,14 +967,14 @@ fn analysis<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 look,
                 Kind::Text,
-                s::ANALYSIS_SHOW,
+                s::analysis_show(),
                 None,
                 36.0,
                 Some(Message::X(X::AnalysisFailures)),
             ),
         ));
     }
-    card(app, s::ANALYSIS, col.into())
+    card(app, s::analysis(), col.into())
 }
 
 /// A bar 6 high, `share` 0..1 filled (as the Statistics page's).
@@ -998,7 +1031,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let name = meta(app.x.section).0;
     if narrow {
         if !app.x.section_open {
-            let head = super::pages::header(app, Head::new(s::TAB_SETTINGS));
+            let head = super::pages::header(app, Head::new(s::tab_settings()));
             return main_area(app, head, scroll(app, nav(app, Length::Fill, false)), false);
         }
         let mut h = Head::new(name);
@@ -1013,7 +1046,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                     None,
                     true,
                     Some(Message::X(X::SectionBack)),
-                    s::BACK,
+                    s::back(),
                     p
                 ),
                 clip(name, crate::theme::PAGE_TITLE).color(p.on)
@@ -1033,7 +1066,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         let width = f.list_width(false) - 32.0;
         return main_area(app, head.into(), scroll(app, section(app, width)), false);
     }
-    let head = super::pages::header(app, Head::new(s::TAB_SETTINGS));
+    let head = super::pages::header(app, Head::new(s::tab_settings()));
     let width = (f.list_width(false) - NAV - 48.0).min(720.0);
     let right = column![
         label(name, Type::new(22.0, 28.0, SEMIBOLD), p.on),

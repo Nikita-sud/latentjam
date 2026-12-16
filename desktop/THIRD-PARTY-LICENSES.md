@@ -377,6 +377,10 @@ authors. Their notices travel with the binary; the full texts are in `THIRD-PART
 `unicodedata`, a JDK 21's `java.lang.Character`, or, for `kt_sigma_table.rs`, the answers of a JDK 21's
 `String.toLowerCase`), (c) Unicode, Inc.: Unicode License V3 (text in `THIRD-PARTY-NOTICES.txt`).
 
+`lj-ui` (`i18n/mod.rs`) writes the window's numbers and picks its plural forms by rules of the Unicode
+Common Locale Data Repository (CLDR: `supplemental/plurals.xml`, and each language's grouping separator,
+minimum grouping digits and percent pattern), (c) Unicode, Inc.: Unicode License V3 (same text).
+
 ## Bundled assets
 
 Files embedded in the `lj-ui` crate (and so in the binary), not crates:

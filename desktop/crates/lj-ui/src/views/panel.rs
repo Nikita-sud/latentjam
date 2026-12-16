@@ -47,7 +47,7 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
     let p = app.look.p;
     let n = app.ps.queue.len();
     let title = if n == 0 {
-        s::QUEUE.to_string()
+        s::queue().to_string()
     } else {
         s::queue_count(n)
     };
@@ -63,7 +63,7 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
         None,
         true,
         None::<Message>,
-        s::ADD_TO_PLAYLIST_SOON,
+        s::add_to_playlist_soon(),
         p,
     ));
     if close {
@@ -75,7 +75,7 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
             None,
             true,
             Some(Message::ClosePanel),
-            s::CLOSE_QUEUE,
+            s::close_queue(),
             p,
         ));
     }
@@ -93,9 +93,10 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
 
 fn lyrics_head<'a>(app: &'a App, close: bool) -> El<'a> {
     let p = app.look.p;
-    let mut r =
-        row![container(label(s::LYRICS, Type::new(14.0, 20.0, MEDIUM), p.on)).width(Length::Fill)]
-            .align_y(Alignment::Center);
+    let mut r = row![
+        container(label(s::lyrics(), Type::new(14.0, 20.0, MEDIUM), p.on)).width(Length::Fill)
+    ]
+    .align_y(Alignment::Center);
     if close {
         r = r.push(icon_button(
             Icon::Close,
@@ -105,7 +106,7 @@ fn lyrics_head<'a>(app: &'a App, close: bool) -> El<'a> {
             None,
             true,
             Some(Message::ClosePanel),
-            s::CLOSE,
+            s::close(),
             p,
         ));
     }
@@ -135,7 +136,7 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
             artist: t
                 .artist
                 .clone()
-                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+                .unwrap_or_else(|| s::unknown_artist().to_string()),
             album: None,
             duration_ms: t.duration_ms.unwrap_or(0),
             album_w: None,
@@ -150,7 +151,7 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
                 .ps
                 .smart_continuations
                 .contains(&t.id)
-                .then_some(s::QUEUE_CONTINUATION),
+                .then_some(s::queue_continuation()),
         },
     )
 }
@@ -161,9 +162,9 @@ pub fn queue_list<'a>(app: &'a App, pad_x: f32, height: f32) -> El<'a> {
     let count = app.ps.queue.len();
     if count == 0 {
         let words = if app.ps.track.is_none() {
-            s::NOTHING_PLAYING
+            s::nothing_playing()
         } else {
-            s::QUEUE_EMPTY
+            s::queue_empty()
         };
         return container(label(words, BODY, p.dim))
             .center(Length::Fill)
@@ -217,7 +218,7 @@ pub fn queue_list<'a>(app: &'a App, pad_x: f32, height: f32) -> El<'a> {
 pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
     let p = app.look.p;
     if app.ps.track.is_none() {
-        return container(label(s::NOTHING_PLAYING, BODY, p.dim))
+        return container(label(s::nothing_playing(), BODY, p.dim))
             .center(Length::Fill)
             .into();
     }
@@ -225,7 +226,7 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
         return Space::new().width(Length::Fill).height(Length::Fill).into();
     };
     let Some(l) = found else {
-        return container(text(s::LYRICS_NOT_FOUND).size(14).color(p.dim).center())
+        return container(text(s::lyrics_not_found()).size(14).color(p.dim).center())
             .padding(24)
             .center(Length::Fill)
             .into();

@@ -1,0 +1,551 @@
+# The window's words: which of the phone's strings each one is, or its English when the phone has
+# none. desktop/tools/i18n_strings.py turns this, the phone's values*/ files and the desktop's own
+# translations (i18n/desktop/<language>.txt) into src/i18n/table.rs.
+#
+#   key = phone_name            the phone's string, in every language as the phone has it
+#   key = phone_name upper      ... in capitals (section captions)
+#   key = phone_name click      ... with the touch words made pointer words ("Tap" -> "Click"),
+#                               by the table of adaptations in the generator
+#   key = phone_name en=Text    ... but the English is written as Text (macOS menu title case)
+#   key : English               the desktop's own words; every language has them in
+#                               i18n/desktop/<language>.txt
+#   key :one English            a desktop plural: one line per English form (one, other)
+#   key :other English
+#
+# A phone_name may be a plural (<plurals>): its key then takes a count. Placeholders are the
+# phone's: %1$s (words), %1$d (a whole number), numbered from 1.
+# A line starting with "#" is a comment; "## " lines are notes the translators see.
+
+tab_for_you = tab_for_you
+tab_map = tab_map
+tab_playlists = tab_playlists
+tab_tracks = tab_tracks
+tab_albums = tab_albums
+tab_artists = tab_artists
+tab_genres = tab_genres
+tab_folders = tab_folders
+tab_statistics = settings_stats
+tab_settings = settings_title
+## The sidebar search field's name and the menu item that focuses it.
+search : Search
+search_placeholder = cd_search_library
+play = action_play
+pause = action_pause
+next = action_next
+previous = action_previous
+shuffle = action_shuffle
+shuffle_all = action_shuffle_all
+select_all = action_select_all
+close = action_close
+back = action_back
+more = cd_more_options
+play_next = action_play_next
+add_to_queue = action_add_to_queue
+add_to_playlist = action_add_to_playlist
+add_favorite = action_add_favorite
+go_to_album = action_go_to_album
+go_to_artist = action_go_to_artist
+show_on_map = action_show_on_map
+information = action_information
+edit_tags = info_edit
+edit_album = action_edit_album
+no_rec_track = action_exclude_track_from_smart
+no_rec_artist = action_exclude_artist_from_smart
+remove_from_app = action_remove_from_latentjam
+delete_from_device = action_delete_from_device
+remove = info_cover_remove
+## A queue row's menu: move the track one place up.
+move_up : Move up
+move_down : Move down
+favorite = action_favorite_short
+sleep_timer = sleep_timer
+sleep_off = sleep_timer_off
+sleep_end_of_track = sleep_timer_end_of_track
+unknown_artist = track_unknown_artist
+unknown_album = track_unknown_album
+unknown_genre = track_unknown_genre
+nothing_playing = now_playing_nothing
+queue = queue_title
+lyrics = info_lyrics
+lyrics_not_found = lyrics_not_found
+queue_empty : The queue is empty.
+mode_in_order = player_mode_off
+mode_shuffle = player_mode_shuffle
+mode_smart = player_mode_smart
+mode_title = player_mode_title
+## Tooltip while SMART picks the next track.
+mode_smart_planning : SMART is choosing the next track…
+mode_smart_off : SMART is off in Settings
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+mode_smart_no_models : SMART needs the analysis models, which this copy came without
+queue_length = intelligence_queue_length
+queue_length_body = intelligence_queue_length_body
+how_smart_works = intelligence_how_title
+how_smart_works_body = intelligence_how_it_works
+smart_from_here = map_action_smart_here
+queue_continuation = queue_row_continuation
+use_smart = settings_smart_enabled
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+use_smart_body : When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+artist_variety = intelligence_artist_variety
+artist_variety_body = intelligence_artist_variety_body
+learn_habits = intelligence_learn_from_habits
+learn_habits_body = intelligence_learn_from_habits_body
+exclusions = intelligence_manage_exclusions
+exclusions_body = intelligence_manage_exclusions_body
+exclusions_empty = intelligence_exclusions_empty
+exclusions_clear = intelligence_exclusions_clear
+include_track = action_include_track_in_smart
+include_artist = action_include_artist_in_smart
+track_excluded = snack_track_excluded_from_smart
+artist_excluded = snack_artist_excluded_from_smart
+track_included = snack_track_included_in_smart
+artist_included = snack_artist_included_in_smart
+exclusion_failed = snack_smart_exclusion_failed
+## Tooltip of the player's time, which switches between the track's length and the time left.
+time_toggle : Show length or time left
+repeat_off = cd_repeat_off click
+repeat_all = cd_repeat_all click
+repeat_one = cd_repeat_one click
+## Tooltip of the volume button.
+mute : Mute
+unmute : Unmute
+## Tooltip: open the big full-window player.
+open_player : Open player
+close_player : Close player
+## Tooltip of a control whose feature the desktop app does not have yet.
+not_yet : Not in the desktop app yet
+sort_title = info_title
+sort_artist = info_artist
+sort_year = info_year
+sort_date_added = sort_date_added
+sort_date_modified = sort_date_modified
+sort_recent = sort_recently_added
+library_empty = library_empty
+## Button: add a folder of music files to the library (title case in English).
+add_folder : Add Music Folder
+add_folder_hint : Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+## Button: read the music folders again.
+refresh : Refresh
+refreshing = settings_library_refreshing
+theme = settings_theme
+theme_system = theme_system
+theme_light = theme_light
+theme_dark = theme_dark
+shape = settings_shape
+shape_round = settings_shape_round
+shape_soft = settings_shape_soft
+shape_sharp = settings_shape_sharp
+appearance = settings_appearance
+## A settings switch: the player shows the time left instead of the length.
+remaining_time : Show remaining time
+library = settings_library
+theme_system_unknown : This system does not say whether it is light or dark, so LatentJam stays dark.
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+shape_note : Corners of menus, buttons, chips and covers across the app.
+## A sort menu item: sort the other way round.
+reverse_order : Reverse order
+name = sort_name
+reading_library : Reading your music…
+add_to_playlist_soon : Playlists are not in the desktop app yet
+close_queue : Close queue
+soon : This page is not in the desktop app yet. It comes in a later version.
+playlists_soon : Your playlists and the automatic ones.
+folders_soon : Your music by the folders it lives in.
+statistics_soon : What you listen to, and when.
+map_lens_worlds = map_lens_worlds
+map_lens_plays = map_lens_plays
+map_lens_never_played = map_lens_never_played
+map_lens_skips = map_lens_skips
+map_select_region = map_select_region
+map_reset_view = map_reset_view
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+map_hint : Scroll to zoom, drag to move.
+map_zoom_in : Zoom in
+map_zoom_out : Zoom out
+map_play_unheard = map_action_play_unheard
+map_play_region = map_action_play_region
+map_empty_indexing = map_empty_indexing
+map_empty_building = map_empty_building
+map_memory_limited = map_memory_limited
+map_unavailable = map_unavailable
+map_smart_off : The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+map_updating : Updating…
+map_legend_selected = map_legend_selected
+map_legend_rest = map_legend_rest
+map_legend_never = map_legend_never
+map_legend_played = map_legend_played
+map_legend_never_skips = map_legend_never_skips
+map_legend_always_skips = map_legend_always_skips
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+map_legend_few_plays : fewer plays
+map_legend_many_plays : more plays
+for_you_empty = foryou_empty
+for_you_continue = foryou_section_continue
+for_you_worth_revisiting = foryou_section_worth_revisiting
+for_you_worlds = foryou_section_worlds
+for_you_never_played = foryou_section_never_played
+for_you_mornings = foryou_section_daypart_morning
+for_you_afternoons = foryou_section_daypart_day
+for_you_evenings = foryou_section_daypart_evening
+for_you_late_nights = foryou_section_daypart_night
+for_you_discovery_mix = foryou_mix_discovery
+for_you_mix_meme_viral = foryou_mix_meme_viral
+for_you_mix_sound_effects = foryou_mix_sound_effects
+for_you_mix_spoken_audio = foryou_mix_spoken_audio
+for_you_mix_instrumental = foryou_mix_instrumental
+for_you_show_tracks = foryou_world_open
+for_you_play_similar = foryou_world_smart
+for_you_resume = foryou_kicker_resume
+untitled = track_untitled
+## Tooltips of the arrows that scroll a row of For You cards.
+scroll_left : Scroll left
+scroll_right : Scroll right
+remove_favorite = action_remove_favorite
+unfavorite = action_unfavorite_short
+new_playlist = playlist_new
+playlist_name = playlist_name_placeholder
+rename_playlist = playlist_rename_title
+rename = action_rename
+delete = action_delete
+create = action_create
+save = info_save
+cancel = action_cancel
+undo = action_undo
+remove_from_playlist = action_remove_from_playlist
+add_all_favorites = action_add_all_favorites
+keep_together = action_smart_keep_together
+keep_together_note : SMART keeps this playlist’s tracks together.
+export_m3u = action_export_m3u
+m3u_soon : M3U files are not in the desktop app yet
+change_cover = action_change_playlist_cover
+your_playlists = playlists_yours upper
+playlists_empty : Create a playlist to keep your music together.
+auto_favorites = auto_playlist_favorites
+auto_recently_added = auto_playlist_recently_added
+auto_most_played = auto_playlist_most_played
+auto_recently_played = auto_playlist_recently_played
+untitled_playlist : Untitled playlist
+sort_custom = sort_custom_order
+sort_album = info_album
+sort_duration = info_duration
+sort_plays = details_plays
+sort_name = sort_name
+folders_tree = folder_view_tree
+folders_list = folder_view_list
+show_as_album = folder_album_mark
+stop_as_album = folder_album_unmark
+recent_searches = search_recent_title upper
+clear = action_clear
+forget = settings_interrupted_forget
+info_title = info_title
+info_artist = info_artist
+info_album = info_album
+info_album_artist = info_album_artist
+info_genre = info_genre
+info_year = info_year
+info_track = info_track_number
+info_track_total = info_track_total
+info_disc = info_disc_number
+info_disc_total = info_disc_total
+info_lyrics = info_lyrics
+info_duration = info_duration
+info_format = details_format
+info_file = details_file
+info_plays = details_plays
+info_first_released = details_original_year
+info_not_played = details_plays_none
+reading_file = info_reading_file
+saving = info_saving
+## In the tag editor: changes are written into the music file itself.
+edit_note : Saved into the file itself, so every app sees the correction.
+discard_title = editor_discard_title
+discard = editor_discard
+keep_editing = editor_keep_editing
+bulk_different = bulk_different
+bulk_remove_field = bulk_remove_field
+bulk_keep_field = bulk_keep_field
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+bulk_will_remove : will be removed
+bulk_nothing = bulk_nothing_editable
+tag_bad_number = tag_problem_bad_number
+tag_bad_year = tag_problem_bad_year
+tag_unsupported = tag_problem_unsupported_format
+tag_damaged = tag_problem_damaged
+tag_unreadable = tag_problem_unreadable
+tag_missing = tag_problem_missing
+tag_read_only = tag_problem_read_only_storage
+tag_failed = info_edit_failed
+tag_no_space = info_edit_no_space
+tag_recovery_pending = info_edit_recovery_pending
+## A snack after the tags were written.
+tags_saved : Tags saved
+stats_lately = stats_section_lately
+stats_numbers = stats_section_numbers
+stats_week = stats_period_week
+stats_month = stats_period_month
+stats_all = stats_period_all
+stats_empty = stats_empty
+stats_on_repeat = stats_on_repeat
+stats_rhythm = stats_activity
+stats_when = stats_when_you_listen
+stats_top = stats_your_top
+stats_how = stats_listening_style
+stats_plays = stats_plays
+stats_tracks = stats_distinct_tracks
+stats_artists = tab_artists
+stats_albums = tab_albums
+stats_genres = tab_genres
+stats_streak = stats_streak_current
+stats_record = stats_streak_longest
+stats_finished = stats_finished_share
+stats_partly = stats_partly_share
+stats_skipped = stats_skipped_share
+stats_smart_mode = stats_smart_mode_share
+stats_finish_note = stats_finish_note
+stats_night = stats_night
+stats_morning = stats_morning
+stats_afternoon = stats_afternoon
+stats_evening = stats_evening
+stats_typical = stats_typical_session
+stats_longest = stats_longest_session
+stats_show_10 = stats_show_more
+stats_show_5 = stats_show_less
+stats_today = stats_today
+stats_paused = stats_recording_off
+## Statistics' footnote.
+stats_note : Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+stats_note_utc : Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+stats_loading : Reading your listening history…
+stats_load_failed = stats_load_failed
+stats_artists_on_repeat = stats_artists_on_repeat
+stats_playlist = stats_playlist_row
+stats_more_appears = stats_more_appears
+stats_unlock_on_repeat = stats_unlock_on_repeat
+set_preferences = settings_section_preferences upper
+set_music = settings_section_music upper
+set_data = settings_section_data_support upper
+## Settings list: what the Appearance section holds.
+set_appearance_sub : Theme, shape and language
+set_sound = settings_sound
+set_sound_sub = settings_sound_subtitle
+set_library_sub : Folders, refresh and hidden tracks
+set_smart = settings_smart_engine
+## Settings list: what the SMART engine section holds.
+set_smart_sub : Library analysis
+set_smart_body : SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+## The card about analysing the library's sound.
+analysis : Library analysis
+analysis_no_models : This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+analysis_waiting_library : Starts when the library has been read
+analysis_no_tracks : Add a music folder to analyse its tracks
+analysis_syncing = intelligence_syncing
+analysis_starting = engine_state_starting
+analysis_waiting_battery = analysis_waiting_battery
+analysis_stopped = analysis_stopped
+analysis_pause = analysis_action_pause
+analysis_continue = analysis_action_continue
+## Button: show the list of tracks the analysis could not read.
+analysis_show : Show
+analysis_problems = intelligence_problems
+analysis_problems_body = intelligence_problems_body
+## The sidebar's short line while the analysis is paused.
+analysis_sidebar_paused : Analysis paused
+set_privacy = settings_privacy
+set_privacy_sub = settings_privacy_subtitle
+set_about = settings_about
+## Settings list: what the About section holds.
+set_about_sub : License and source code
+equalizer = settings_equalizer
+eq_note = equalizer_hint
+presets = equalizer_presets
+freq_response = equalizer_response
+## Under the equalizer's graph.
+freq_note : Frequency in Hz · gain in dB
+bass = equalizer_preset_bass
+output_level = equalizer_preamp
+## Under the output level slider (a pre-amplifier before the equalizer).
+output_level_note : Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+transitions = settings_crossfade
+transitions_note = settings_crossfade_subtitle
+transitions_off = state_off
+## Under the smooth transitions (crossfade) setting.
+gapless_note : With transitions off, albums made to play without gaps play without gaps.
+folders_in_library : Music folders
+remove_folder : Remove folder
+folder_remove_note : Removing a folder only stops LatentJam reading it; its files stay where they are.
+hidden_tracks = settings_hidden_tracks
+hidden_tracks_body = settings_hidden_tracks_body
+hidden_tracks_empty = settings_hidden_tracks_empty
+restore_hidden = action_restore_hidden_tracks
+listening_history = privacy_listening_history
+history_body = privacy_save_history_body
+history_off_body = privacy_disable_history_body
+keep_existing = privacy_keep_existing
+delete_existing = privacy_delete_existing
+clear_history = privacy_clear_history
+clear_history_body = privacy_clear_history_body
+clear_history_confirm = privacy_clear_history_confirm
+history_empty = privacy_history_empty
+remember_searches = privacy_recent_searches
+remember_searches_body : Show what you searched for before you type.
+on_device = settings_section_privacy
+on_device_body = privacy_local_body
+## About: what the app is.
+about_body : An on-device music player. Free software under the Apache License 2.0.
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+about_licenses : The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+doc_license = settings_license
+## About: buttons that open a licence file in the system's app.
+doc_third_party : Third-party licenses
+doc_texts : License texts
+doc_rust : Rust standard library notices
+doc_model : Model license
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+doc_missing : This copy of LatentJam was installed without this file.
+doc_open_failed : Could not open the file.
+
+# ----- formatted words (the functions of strings.rs) -----
+
+regions = count_regions
+map_headline_worlds_partial = map_headline_worlds_partial click
+map_headline_plays = map_headline_plays
+map_headline_never_played = map_headline_never_played
+map_headline_skips = map_headline_skips
+map_headline_unplayed_total = map_headline_unplayed_total
+map_region_unplayed = map_region_unplayed
+map_dot_outside_hint = map_dot_outside_hint
+map_too_large = map_empty_too_large
+for_you_on_repeat = foryou_section_on_a_roll upper
+for_you_played_times = foryou_kicker_played_times
+for_you_played_before = foryou_caption_played_before
+for_you_if_you_like = foryou_caption_left_turn
+count_tracks = count_tracks
+count_albums = count_albums
+count_artists = count_artists
+count_genres = count_genres
+count_folders = count_folders
+count_files = count_files
+playing_from = now_playing_source
+sleep_minutes = sleep_timer_minutes
+sleep_remaining = sleep_timer_active_minutes
+search_hint = search_hint_count
+search_none = search_no_matches
+listens = privacy_history_listens
+favorites_added = snack_favorites_added
+favorites_removed = snack_favorites_removed
+playlist_created = snack_playlist_created
+playlist_deleted = snack_playlist_deleted
+added_to_playlist = snack_added_to_playlist
+removed_from_playlist = snack_playlist_track_removed
+bulk_result = bulk_result
+analysis_progress_eta = indexing_notification_progress_eta
+analysis_progress = intelligence_indexed_of
+analysis_done = intelligence_analysis_progress
+analysis_paused = analysis_paused_by_you
+analysis_failed = intelligence_analysis_failed
+comparison_more = stats_comparison_more
+comparison_less = stats_comparison_less
+comparison_same = stats_comparison_same
+comparison_first = stats_comparison_first
+under_minute = stats_under_minute
+hours_short = stats_hours_short
+minutes_short = stats_minutes_short
+days_short = stats_days_short
+on_days = stats_on_days
+week_days = stats_week_days
+yesterday = stats_yesterday
+days_ago = stats_days_ago
+listened = stats_time_listened upper
+level_reserve = equalizer_response_headroom
+db_value = equalizer_preamp_value
+seconds = settings_crossfade_value
+version = settings_version
+megabytes = unit_megabytes
+kbps = duplicates_kbps
+variety_off = intelligence_artist_variety_free
+variety_low = intelligence_artist_variety_low
+variety_balanced = intelligence_artist_variety_balanced
+variety_high = intelligence_artist_variety_high
+variety_max = intelligence_artist_variety_max
+preset_flat = equalizer_preset_flat
+preset_bass = equalizer_preset_bass
+preset_treble = equalizer_preset_treble
+preset_vocal = equalizer_preset_vocal
+preset_electronic = equalizer_preset_electronic
+language = settings_language
+
+## %1$s: a size such as 512, in kilobytes.
+kilobytes : %1$s KB
+## The source code's address follows (%1$s).
+source_line : Source code: %1$s
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+mode_tooltip : Playback mode: %1$s. Click to change, right-click to choose.
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+mode_smart_learning_tags : %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+mode_smart_learning_mixed : %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+scan_looking : Looking for music files…
+scan_progress : %1$d of %2$d files read
+## The sidebar's line while the library is analysed.
+analysis_sidebar : Analysing · %1$d of %2$d
+analysis_slower_playing : Slower while music plays
+analysis_slower_battery : Slower on battery
+analysis_slower_playing_battery : Slower while music plays on battery
+## A snack after tracks were hidden from LatentJam (their files stay).
+hidden :one Removed from LatentJam
+hidden :other %1$d tracks removed from LatentJam
+hidden_count :one %1$d hidden track
+hidden_count :other %1$d hidden tracks
+playlist_missing :one %1$d track in this playlist is not on this computer.
+playlist_missing :other %1$d tracks in this playlist are not on this computer.
+bulk_refused :one %1$d file can't be edited and is left as it is.
+bulk_refused :other %1$d files can't be edited and are left as they are.
+
+# ----- Settings: the window's language -----
+
+## The choice that follows the computer's own language list.
+language_system : System default
+## Under the language choices.
+language_note : LatentJam follows your system's language unless you choose one here.
+
+# ----- the macOS menu bar (Apple's own words for the standard items in each language) -----
+
+## %1$s is the app's name, LatentJam.
+menu_about : About %1$s
+menu_settings : Settings…
+menu_services : Services
+menu_hide : Hide %1$s
+menu_hide_others : Hide Others
+menu_show_all : Show All
+menu_quit : Quit %1$s
+menu_file : File
+menu_add_folder : Add Music Folder…
+menu_refresh = action_rescan_library en=Refresh Library
+menu_close_window : Close Window
+menu_view : View
+menu_search : Search
+menu_queue = queue_title
+menu_lyrics = info_lyrics
+## The big full-window player.
+menu_player : Player
+menu_back = action_back
+menu_full_screen : Enter Full Screen
+## The menu of the playback controls.
+menu_controls : Controls
+menu_play_pause : Play/Pause
+menu_next = action_next
+menu_previous = action_previous
+menu_volume_up : Volume Up
+menu_volume_down : Volume Down
+menu_mute : Mute
+menu_shuffle = action_shuffle
+menu_repeat : Repeat
+## The menu of the playing or selected track.
+menu_track = label_track
+menu_favorite = action_favorite_short
+menu_information = action_information
+menu_edit_tags : Edit Tags…
+menu_window : Window
+menu_minimize : Minimize
+menu_zoom : Zoom
+menu_bring_all_to_front : Bring All to Front

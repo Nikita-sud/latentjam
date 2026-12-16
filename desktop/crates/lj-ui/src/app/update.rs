@@ -159,7 +159,7 @@ impl App {
                 Task::none()
             }
             Message::AddFolder => Task::perform(
-                lj_platform::pick_folder(crate::strings::ADD_FOLDER),
+                lj_platform::pick_folder(crate::strings::add_folder()),
                 Message::FolderPicked,
             ),
             Message::FolderPicked(None) => Task::none(),
@@ -464,6 +464,19 @@ impl App {
                 self.settings.save(&self.deps.dirs.data);
                 self.apply_look();
                 Task::none()
+            }
+            Message::SetLanguage(l) => {
+                self.settings.language = l.map_or("system", |l| l.code()).to_string();
+                self.settings.save(&self.deps.dirs.data);
+                crate::i18n::set(crate::i18n::choose(
+                    &self.settings.language,
+                    &self.system_languages,
+                ));
+                // The next view is built in it; the menu bar and the For You page (its mixes'
+                // titles are made with the page) follow.
+                #[cfg(target_os = "macos")]
+                lj_platform::relabel_app_menu(crate::strings::menu_titles());
+                self.sync_foryou()
             }
             Message::ToggleRemaining => self.update(Message::ToggleTime),
             Message::SearchInput(q) => {
@@ -800,29 +813,29 @@ impl App {
     fn source_name(&self) -> String {
         use crate::strings as s;
         match &self.page {
-            Page::Tracks => s::TAB_TRACKS.to_string(),
-            Page::Albums => s::TAB_ALBUMS.to_string(),
-            Page::Search => s::SEARCH.to_string(),
+            Page::Tracks => s::tab_tracks().to_string(),
+            Page::Albums => s::tab_albums().to_string(),
+            Page::Search => s::search().to_string(),
             Page::Album(k) => self
                 .lib
                 .album_index
                 .get(k)
                 .and_then(|&i| self.lib.catalog.albums[i].title.clone())
-                .unwrap_or_else(|| s::UNKNOWN_ALBUM.to_string()),
+                .unwrap_or_else(|| s::unknown_album().to_string()),
             Page::Artist(i) => self
                 .lib
                 .catalog
                 .artists
                 .get(*i)
                 .and_then(|a| a.name.clone())
-                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+                .unwrap_or_else(|| s::unknown_artist().to_string()),
             Page::Genre(i) => self
                 .lib
                 .catalog
                 .genres
                 .get(*i)
                 .and_then(|g| g.name.clone())
-                .unwrap_or_else(|| s::UNKNOWN_GENRE.to_string()),
+                .unwrap_or_else(|| s::unknown_genre().to_string()),
             Page::Playlist(super::extra::PlRef::User(id)) => self
                 .x
                 .stores
@@ -830,21 +843,21 @@ impl App {
                 .map(|p| p.name.clone())
                 .unwrap_or_default(),
             Page::Playlist(super::extra::PlRef::Auto(k)) => super::extra::auto_name(*k).to_string(),
-            Page::ForYou => s::TAB_FOR_YOU.to_string(),
+            Page::ForYou => s::tab_for_you().to_string(),
             Page::Mix(_) => self
                 .fy
                 .mix
                 .as_ref()
                 .map(|m| m.1.clone())
-                .unwrap_or_else(|| s::TAB_FOR_YOU.to_string()),
+                .unwrap_or_else(|| s::tab_for_you().to_string()),
             Page::Folders | Page::Folder(_) => self
                 .x
                 .folder
                 .as_ref()
                 .map(|n| n.name().to_string())
                 .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| s::TAB_FOLDERS.to_string()),
-            _ => s::TAB_TRACKS.to_string(),
+                .unwrap_or_else(|| s::tab_folders().to_string()),
+            _ => s::tab_tracks().to_string(),
         }
     }
 

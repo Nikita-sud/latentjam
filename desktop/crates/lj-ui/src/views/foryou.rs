@@ -35,28 +35,28 @@ fn fy(m: Fy) -> Message {
 /// A row's heading (`ForYouSection.title()`): the words in capitals, an artist's name as written.
 fn heading(section: &ForYouSection) -> String {
     match section.kind {
-        ForYouSectionKind::Continue => s::FOR_YOU_CONTINUE.to_uppercase(),
+        ForYouSectionKind::Continue => s::for_you_continue().to_uppercase(),
         ForYouSectionKind::Daypart => match section.daypart {
-            Some(ForYouDaypart::Morning) => s::FOR_YOU_MORNINGS,
-            Some(ForYouDaypart::Day) => s::FOR_YOU_AFTERNOONS,
-            Some(ForYouDaypart::Evening) => s::FOR_YOU_EVENINGS,
-            Some(ForYouDaypart::Night) | None => s::FOR_YOU_LATE_NIGHTS,
+            Some(ForYouDaypart::Morning) => s::for_you_mornings(),
+            Some(ForYouDaypart::Day) => s::for_you_afternoons(),
+            Some(ForYouDaypart::Evening) => s::for_you_evenings(),
+            Some(ForYouDaypart::Night) | None => s::for_you_late_nights(),
         }
         .to_uppercase(),
-        ForYouSectionKind::WorthRevisiting => s::FOR_YOU_WORTH_REVISITING.to_uppercase(),
+        ForYouSectionKind::WorthRevisiting => s::for_you_worth_revisiting().to_uppercase(),
         ForYouSectionKind::OnARoll => {
             s::for_you_on_repeat(section.subject.as_deref().unwrap_or_default())
         }
-        ForYouSectionKind::Worlds => s::FOR_YOU_WORLDS.to_uppercase(),
-        ForYouSectionKind::NeverPlayed => s::FOR_YOU_NEVER_PLAYED.to_uppercase(),
+        ForYouSectionKind::Worlds => s::for_you_worlds().to_uppercase(),
+        ForYouSectionKind::NeverPlayed => s::for_you_never_played().to_uppercase(),
     }
 }
 
 fn kicker(k: &ForYouKicker) -> String {
     match k {
-        ForYouKicker::Resume => s::FOR_YOU_RESUME.to_string(),
+        ForYouKicker::Resume => s::for_you_resume().to_string(),
         ForYouKicker::PlayedTimes(n) => s::for_you_played_times(*n),
-        ForYouKicker::NeverPlayed => s::FOR_YOU_NEVER_PLAYED.to_string(),
+        ForYouKicker::NeverPlayed => s::for_you_never_played().to_string(),
     }
     .to_uppercase()
 }
@@ -91,7 +91,7 @@ fn caption(card: &ForYouCard) -> String {
                 .artist
                 .clone()
                 .filter(|a| !a.trim().is_empty())
-                .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+                .unwrap_or_else(|| s::unknown_artist().to_string()),
         ),
     };
     let reason = match (&card.caption, &card.collection) {
@@ -111,11 +111,11 @@ fn caption(card: &ForYouCard) -> String {
 /// The For You page.
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
-    let mut h = Head::new(s::TAB_FOR_YOU);
+    let mut h = Head::new(s::tab_for_you());
     h.right = vec![kind_button(
         app.look,
         Kind::Text,
-        s::REFRESH,
+        s::refresh(),
         None,
         36.0,
         Some(fy(Fy::Refresh)),
@@ -128,7 +128,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     };
     let page = &shown.page;
     if page.is_empty() {
-        return main_area(app, head, empty_state(p, s::FOR_YOU_EMPTY, "", None), false);
+        return main_area(
+            app,
+            head,
+            empty_state(p, s::for_you_empty(), "", None),
+            false,
+        );
     }
     let scroll = app.list.scroll;
     let height = app.list_height();
@@ -196,12 +201,12 @@ fn hero_card<'a>(
         .track
         .title
         .clone()
-        .unwrap_or_else(|| s::UNTITLED.to_string());
+        .unwrap_or_else(|| s::untitled().to_string());
     let artist = hero
         .track
         .artist
         .clone()
-        .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+        .unwrap_or_else(|| s::unknown_artist().to_string());
     let words = column![
         clip(kicker(&hero.kicker), Type::new(12.0, 16.0, MEDIUM)).color(paints.ink),
         Space::new().height(4),
@@ -217,7 +222,7 @@ fn hero_card<'a>(
         Some(p.primary),
         true,
         Some(fy(Fy::Hero)),
-        s::PLAY,
+        s::play(),
         p,
     );
     let radius = app.look.r(24.0);
@@ -318,11 +323,11 @@ fn shelf<'a>(
         };
         let mut arrows = row![].width(Length::Fill);
         if x > 0.5 {
-            arrows = arrows.push(arrow(Icon::ChevronLeft, s::SCROLL_LEFT, false));
+            arrows = arrows.push(arrow(Icon::ChevronLeft, s::scroll_left(), false));
         }
         arrows = arrows.push(Space::new().width(Length::Fill));
         if x + width < full - 0.5 {
-            arrows = arrows.push(arrow(Icon::ChevronRight, s::SCROLL_RIGHT, true));
+            arrows = arrows.push(arrow(Icon::ChevronRight, s::scroll_right(), true));
         }
         layers = layers.push(arrows);
     }
@@ -359,7 +364,7 @@ fn card_view<'a>(
                 Some(p.primary),
                 true,
                 Some(fy(Fy::PlayCollection(i, j))),
-                s::PLAY,
+                s::play(),
                 p,
             ))
             .padding(8)
@@ -378,7 +383,7 @@ fn card_view<'a>(
             .track
             .title
             .clone()
-            .unwrap_or_else(|| s::UNTITLED.to_string()),
+            .unwrap_or_else(|| s::untitled().to_string()),
     };
     let body = container(
         column![
@@ -427,7 +432,7 @@ fn ring<'a>(el: El<'a>, selected: bool, color: iced::Color, radius: f32) -> El<'
 pub fn mix<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let (title, count) = match &app.fy.mix {
         Some((_, t, songs)) => (t.clone(), songs.len()),
-        None => (s::TAB_FOR_YOU.to_string(), 0),
+        None => (s::tab_for_you().to_string(), 0),
     };
     let head = track_head(app, title, s::tracks(count), true, false);
     let album_w = f
