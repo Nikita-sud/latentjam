@@ -9,6 +9,8 @@ mod big;
 mod dialogs;
 mod folders;
 mod foryou;
+#[cfg(test)]
+mod lang_shots;
 mod map;
 #[cfg(test)]
 mod map_shots;

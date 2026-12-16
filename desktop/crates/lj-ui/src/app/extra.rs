@@ -235,6 +235,10 @@ pub enum X {
     ArtistVariety(i32),
     /// The variety chosen at this count has stayed for the phone's 400 ms.
     VarietySettled(u64),
+    /// About: open one of the licence files (`lj_platform::docs::Doc::ALL[i]`).
+    OpenDoc(usize),
+    /// The system could not open it.
+    DocFailed,
 }
 
 pub struct State {
@@ -273,6 +277,9 @@ pub struct State {
     /// The window is on screen (macOS hides it on close): the analysis line is refreshed only
     /// then.
     pub window_shown: Arc<std::sync::atomic::AtomicBool>,
+    /// About's licence files where this copy has them (`lj_platform::docs::Doc::ALL` order);
+    /// looked up once: a few file checks.
+    pub docs: [Option<PathBuf>; 5],
 }
 
 impl State {
@@ -310,6 +317,10 @@ impl State {
                 failures: Vec::new(),
             },
             window_shown: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            docs: {
+                let models = lj_app_analysis::locate_models();
+                lj_platform::docs::Doc::ALL.map(|d| lj_platform::docs::find(d, models.as_deref()))
+            },
         }
     }
 
@@ -1420,6 +1431,24 @@ impl App {
                     Task::none()
                 }
             },
+            X::OpenDoc(i) => {
+                let Some(path) = self.x.docs.get(i).cloned().flatten() else {
+                    return Task::none();
+                };
+                // The system's opener can take a moment (it starts another app): not on the
+                // window's thread.
+                blocking(
+                    move || lj_platform::docs::open_with_default_app(&path).is_ok(),
+                    |ok| {
+                        if ok {
+                            Message::Nothing
+                        } else {
+                            xm(X::DocFailed)
+                        }
+                    },
+                )
+            }
+            X::DocFailed => self.snack(s::DOC_OPEN_FAILED.to_string(), None),
             X::RestoreHidden => {
                 let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
                 if let Err(e) = self.x.stores.unhide(&all) {

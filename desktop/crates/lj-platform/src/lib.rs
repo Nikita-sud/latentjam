@@ -30,6 +30,9 @@ pub mod prio;
 /// Whether the computer runs on its battery and how full it is.
 pub mod power;
 
+/// The licence files installed with the program, and opening a file in the system's app for it.
+pub mod docs;
+
 /// How much memory the program may use (physical memory, or a container's limit).
 pub mod memory;
 
