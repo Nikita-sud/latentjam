@@ -196,6 +196,8 @@ pub enum Message {
     FolderPicked(Option<PathBuf>),
     Refresh,
     Go(Page),
+    /// The album at this place in the Albums page's order (the tour, which knows no keys).
+    GoAlbumAt(usize),
     Back,
     Scrolled(scrollable::Viewport),
     QueueScrolled(scrollable::Viewport),
