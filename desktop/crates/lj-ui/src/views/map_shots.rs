@@ -924,3 +924,154 @@ fn frame_costs() {
     std::fs::write(dir.join("frames.tsv"), table).expect("table written");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// For You with the regions as the window gets them: the stand's eclectic library (3,030 tracks)
+/// with its sound and text rows copied into the data folder in the analysis' own files, the
+/// analysis finished, and the map service (the window's own, on its own thread) finding the
+/// regions while only For You is open; the page is built again when they come, and shows them
+/// as "Your mixes". Without the stand folder it passes without checking anything.
+#[test]
+fn for_you_shows_the_regions_the_map_service_finds() {
+    use lj_analysis::store::{FileStore, IndexStore, Snapshot};
+    use lj_foryou::ForYouSectionKind as K;
+    use lj_smart::chain::engine_config::AUDIO_MODEL_VERSION;
+    use lj_smart::engine::TEXT_INDEX_VERSION;
+    use lj_smart::golden::inputs::read_all;
+    use lj_smart::golden::Golden;
+    use std::time::Duration;
+
+    let Some(golden) = Golden::locate() else {
+        eprintln!("note: the stand folder is absent (set LJ_SMART_GOLDEN); skipped");
+        return;
+    };
+    let lib = "L08_eclectic";
+    let tracks: Vec<TrackDescriptor> =
+        read_all(&golden, &format!("inputs/{lib}/library.jsonl")).expect("the stand's library");
+    let root = scratch("foryou-regions");
+    let stand_dir = golden.root().join("inputs").join(lib);
+    let mut stores = lj_analysis::library::Stores::in_dir(&root.join("data"));
+    for (file, version, store) in [
+        ("audio_index.ljix", AUDIO_MODEL_VERSION, &mut stores.audio),
+        ("text_index.ljix", TEXT_INDEX_VERSION, &mut stores.text),
+    ] {
+        let rows = FileStore::new(&stand_dir, file, false)
+            .load_snapshot(version)
+            .expect("the stand's rows read")
+            .expect("the stand's rows")
+            .rows;
+        store
+            .save_snapshot(
+                version,
+                &Snapshot {
+                    rows,
+                    failed: Vec::new(),
+                },
+            )
+            .expect("rows written");
+    }
+    let s = Stand {
+        ids: tracks.iter().map(|t| t.id.clone()).collect(),
+        tracks,
+        xy: Vec::new(),
+        worlds: Vec::new(),
+    };
+    let n = s.tracks.len();
+    let (mut a, _) = App::boot(deps(&root));
+    let lib = Lib::build(Arc::from(core_tracks(&s)));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    let _ = a.update(Message::SetTheme(ThemePref::Dark));
+    a.size = Size::new(1280.0, 800.0);
+    a.x.analysis.state = lj_app_analysis::State::Done;
+    a.x.analysis.done = n;
+    a.x.analysis.total = n;
+    let _ = a.update(Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    let kinds = |a: &App| -> Vec<K> {
+        a.fy.shown
+            .as_ref()
+            .map(|x| x.page.sections.iter().map(|s| s.kind).collect())
+            .unwrap_or_default()
+    };
+    assert!(
+        !kinds(&a).contains(&K::Worlds),
+        "no regions before the service finds them"
+    );
+    // The service publishes; the window reads each snapshot as its updates would bring it.
+    let until = Instant::now() + Duration::from_secs(300);
+    loop {
+        let snapshot = a.map_service.snapshot();
+        let found = !snapshot.worlds.is_empty();
+        let _ = a.update(mp(Mp::Snapshot(snapshot)));
+        if found {
+            break;
+        }
+        assert!(Instant::now() < until, "the map service found no regions");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let worlds = a.map.snapshot.worlds.clone();
+    eprintln!(
+        "[map shots] the service's regions: {}",
+        worlds
+            .iter()
+            .map(|w| format!("{} ({:?}, {})", w.name, w.name_source, w.tracks.len()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(worlds.len() >= 3, "{} regions", worlds.len());
+    // A change of the regions builds the page again while it is in view (as App.kt's key).
+    assert!(a.foryou_building(), "the regions build the page again");
+    a.foryou_build_now();
+    let page = &a.fy.shown.as_ref().expect("a page").page;
+    let mixes = page
+        .sections
+        .iter()
+        .find(|x| x.kind == K::Worlds)
+        .expect("Your mixes");
+    assert!(mixes.cards.len() >= 3, "{} mixes", mixes.cards.len());
+    for card in &mixes.cards {
+        let c = card.collection.as_ref().expect("a mix is a collection");
+        assert!(!c.title.is_empty() && c.tracks.len() >= 2, "{}", c.title);
+        // A region's own name; a region with only a generic name is a numbered Discovery mix,
+        // and one named by what it holds has the app's word for it.
+        let named = worlds.iter().any(|w| match w.semantic_title {
+            Some(_) => false,
+            None => w.name == c.title,
+        });
+        let generic = c.title.starts_with(crate::strings::FOR_YOU_DISCOVERY_MIX);
+        let semantic = [
+            crate::strings::FOR_YOU_MIX_MEME_VIRAL,
+            crate::strings::FOR_YOU_MIX_SOUND_EFFECTS,
+            crate::strings::FOR_YOU_MIX_SPOKEN_AUDIO,
+            crate::strings::FOR_YOU_MIX_INSTRUMENTAL,
+        ]
+        .contains(&c.title.as_str())
+            && worlds.iter().any(|w| w.semantic_title.is_some());
+        assert!(
+            named || generic || semantic,
+            "{} is no region the service found",
+            c.title
+        );
+    }
+    eprintln!(
+        "[map shots] For You mixes: {}",
+        mixes
+            .cards
+            .iter()
+            .filter_map(|c| c.collection.as_ref())
+            .map(|c| format!("{} ({})", c.title, c.tracks.len()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    // The row in view: the page scrolled to it.
+    let at = page
+        .sections
+        .iter()
+        .position(|x| x.kind == K::Worlds)
+        .expect("its row");
+    a.list.scroll = crate::app::foryou::section_top(page.hero.is_some(), at).max(0.0);
+    if let Some(mut r) = renderer("tiny-skia") {
+        shot(&mut r, &mut a, "for-you-regions-dark");
+    }
+    a.map_service.shutdown();
+    let _ = std::fs::remove_dir_all(root);
+}
