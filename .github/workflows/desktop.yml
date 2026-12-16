@@ -30,19 +30,28 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # About one and a half times each job's expected length. Run 49616443262 took 31.5 (Linux),
+    # 47.8 (Windows x64), 52.4 (Windows arm64) and 50.6 (macOS) minutes before the model's kernels
+    # were optimised in debug builds, which is expected to take some 5 to 6 minutes off the x86-64
+    # jobs (the analysis' unit tests and the fingerprint test) and little off the Arm ones. Hosted
+    # runners vary: one Windows x64 run went 1.7 times slower throughout and hit the old 60.
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Linux x86-64
             os: ubuntu-24.04
+            timeout: 40
           - name: Windows x64
             os: windows-2025
+            timeout: 65
           - name: Windows arm64
             os: windows-11-arm
+            timeout: 80
           - name: macOS arm64
             os: macos-15
+            timeout: 75
     defaults:
       run:
         shell: bash
