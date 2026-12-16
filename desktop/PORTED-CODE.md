@@ -13,11 +13,14 @@ with the app are listed here. `THIRD-PARTY-LICENSES.md` covers the crates that a
 | `lj-map` | qdtsne and knncolle, © Aaron Lun | MIT | crate README, module headers |
 | `lj-map` (`tsne/sptree.rs`, `tsne/status.rs`) | qdtsne `SPTree.hpp`, `Status.hpp`, © 2014 Laurens van der Maaten (Delft University of Technology) | BSD-4-Clause | crate README, module headers |
 | `lj-map` (`nth_element.rs`) | libc++ 18, the LLVM Project | Apache-2.0 WITH LLVM-exception | module header |
-| `lj-infer` (`ops/q4.rs`) | LatentJam's own `ljq4.cc` | Apache-2.0 | — |
+| `lj-infer` (`ops/q4.rs`, `ops/requant.rs`) | LatentJam's own `ljq4.cc`, whose float steps repeat Arm KleidiAI's kernels, © Arm Limited and/or its affiliates | Apache-2.0 | `THIRD-PARTY-LICENSES.md` |
+| `lj-infer` (`ops/matmul.rs`, `ops/nn.rs`, `ops/quant.rs`, `ops/qconv.rs`, `ops/requant.rs`) | the order of ONNX Runtime's and MLAS's float steps (SGEMM blocking, `MlasQuantizeLinear`, `MlasQLinearAdd`, LayerNorm, GELU), © Microsoft Corporation | MIT | `THIRD-PARTY-LICENSES.md` |
 | `lj-smart` (`kt/fdlibm.rs`: `pow`, `expm1`, `tanh`) | fdlibm's C sources as in FreeBSD's msun: `e_pow.c` © 2004, `s_expm1.c` and `s_tanh.c` © 1993 Sun Microsystems, Inc. | fdlibm's notice (free use, notice preserved) | module header |
 | `lj-map` (`kt/fdlibm.rs`: `exp`, `log`; `lj-smart` re-exports `log`) | fdlibm's C sources as in FreeBSD's msun: `e_exp.c` © 2004, `e_log.c` © 1993 Sun Microsystems, Inc. | fdlibm's notice (free use, notice preserved) | module header |
 | `lj-infer` (`ops/mathfn.rs`: `erf`, `logistic`, softmax exponential) | ONNX Runtime's MLAS kernels, © Microsoft Corporation | MIT | module header |
 | `lj-infer` (`ops/mathfn.rs`: `log`, `log_slice`) | range reduction from Julien Pommier's `sse_mathfun.h` (`log_ps`), © 2007 Julien Pommier; the rational approximation and its constants are our own (see below) | zlib | module header |
+| `lj-playback` (`random.rs`), the `kt`/`kotlin` modules of `lj-smart`, `lj-library`, `lj-history`, `lj-playback` | Kotlin standard library behaviours (`XorWowRandom` and its seeding, string and number functions), © JetBrains s.r.o. and Kotlin Programming Language contributors | Apache-2.0 | `THIRD-PARTY-LICENSES.md` |
+| `lj-analysis`, `lj-smart`, `lj-playback`, `lj-history`, `lj-library` (generated Unicode tables) | Unicode Character Database 15.0, © Unicode, Inc., through Python's `unicodedata` or a JDK 21's `java.lang.Character` | Unicode License V3 | `THIRD-PARTY-LICENSES.md` |
 | `lj-codec-aac`, `lj-tags` | LatentJam's own C++ and Kotlin | Apache-2.0 | — |
 
 The BSD-4-Clause files carry an advertising clause: "This product includes software developed by the
@@ -36,6 +39,15 @@ Padé [3/3] form of log(1 + t), and measurements: three coefficients were fitted
 removed implementation's outputs, run as a black box, and then searched over neighbouring f32 values until
 the results agreed on all 2^32 inputs. The zlib notice is kept in the module header.
 
+`lj-library`'s final-sigma rule (`kt_sigma.rs`, `kt_sigma_table.rs`) gives a capital sigma the
+lowercase `String.toLowerCase(Locale.ROOT)` gives it on a JDK 21. It is derived from observed behaviour
+only: `oracle/FinalSigma.java` runs the JDK as a black box through public API (`String.toLowerCase`), sorts
+every code point into classes by its answers, and learns the rule as a minimal automaton over those classes
+(Angluin's L*), checked against tens of millions of strings. No JDK source, internal class or reflection
+into the JDK was read or used; the earlier implementation, which was, has been removed.
+
+`THIRD-PARTY-LICENSES.md` carries the full text of every notice above, and the app's packages ship it.
+
 The decoders for MPEG audio, Vorbis, FLAC, WAV and AIFF, the MP4 reader and the inference engine
 are written from the format specifications and port no third-party code, apart from the inference
-engine's maths functions above.
+engine's maths functions and float step order above.
