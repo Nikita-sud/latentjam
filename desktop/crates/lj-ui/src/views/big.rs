@@ -43,7 +43,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             None,
             true,
             Some(Message::Nothing),
-            s::MORE,
+            s::more(),
             p,
         ),
         |r| Message::Menu(MenuKind::Player, r),
@@ -56,7 +56,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         None,
         true,
         Some(Message::BigPlayer(false)),
-        s::CLOSE_PLAYER,
+        s::close_player(),
         p
     )]
     .spacing(2)
@@ -74,7 +74,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         lyrics_on.then_some(p.sel),
         true,
         Some(Message::TogglePanel(Panel::Lyrics)),
-        s::LYRICS,
+        s::lyrics(),
         p,
     ));
     head = head.push(app.heart(44.0, 22.0, p.on));
@@ -158,7 +158,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     if !narrow {
         let inner: El<'a> = if lyrics_on {
             column![
-                container(label(s::LYRICS, Type::new(14.0, 20.0, MEDIUM), p.on))
+                container(label(s::lyrics(), Type::new(14.0, 20.0, MEDIUM), p.on))
                     .padding(Padding::from([0.0, 16.0]))
                     .height(Length::Fixed(size::PANEL_HEAD))
                     .center_y(Length::Fixed(size::PANEL_HEAD)),

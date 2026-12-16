@@ -246,6 +246,8 @@ pub enum Message {
     SystemTheme(iced::theme::Mode),
     SetTheme(ThemePref),
     SetShape(Shape),
+    /// The window's language: one of the phone's, or none for the system's.
+    SetLanguage(Option<crate::i18n::Lang>),
     ToggleRemaining,
     SearchInput(String),
     SearchSubmit,
@@ -302,6 +304,8 @@ pub struct App {
     pub scan_generation: u64,
     pub settings: Settings,
     pub system_dark: Option<bool>,
+    /// The system's preferred languages, read at the start ("System default" follows them).
+    pub system_languages: Vec<String>,
     pub look: Look,
     pub window: Option<window::Id>,
     pub size: Size,
@@ -381,6 +385,13 @@ impl App {
         let x = extra::State::open(&deps.dirs.data);
         let fy = foryou::ForYou::new(&deps.dirs.data, lj_platform::LocalZone::system());
         let settings = Settings::load(&deps.dirs.data);
+        // The tests speak English whatever this computer's languages are.
+        let system_languages = if cfg!(test) {
+            Vec::new()
+        } else {
+            lj_platform::languages::preferred_languages()
+        };
+        crate::i18n::set(crate::i18n::choose(&settings.language, &system_languages));
         let (player_tx, player_rx) = mpsc::unbounded();
         // Not every report of the player is drawn: see `gate`. With the seek line a picture of
         // its own (`patch`), a steady report only moves the picture, here on the player's thread.
@@ -441,6 +452,7 @@ impl App {
             scan_generation: 0,
             settings,
             system_dark: None,
+            system_languages,
             look: Look { p, shape },
             window: None,
             size: Size::new(
@@ -492,7 +504,7 @@ impl App {
         #[cfg(target_os = "macos")]
         let menu = {
             let (tx, rx) = mpsc::unbounded();
-            lj_platform::install_app_menu(move |c| {
+            lj_platform::install_app_menu(crate::strings::menu_titles(), move |c| {
                 use keys::Action;
                 use lj_platform::MenuCommand as C;
                 let _ = tx.unbounded_send(Message::MenuAction(match c {

@@ -122,6 +122,9 @@ struct Inputs {
     journal: Arc<Journal>,
     zone: LocalZone,
     now: i64,
+    /// The mixes' titles in the window's language (looked up here, on the window's thread).
+    discovery_mix_label: String,
+    semantic_mix_labels: HashMap<LibraryWorldSemanticTitle, String>,
 }
 
 /// The library's track as the page reads it (the phone's scanned `TrackDescriptor`; its date
@@ -176,8 +179,8 @@ fn build(i: Inputs) -> Result<Shown, String> {
     o.worlds = &worlds;
     o.excluded = i.excluded;
     o.playlists = i.playlists;
-    o.discovery_mix_label = s::FOR_YOU_DISCOVERY_MIX.to_string();
-    o.semantic_mix_labels = semantic_mix_labels();
+    o.discovery_mix_label = i.discovery_mix_label;
+    o.semantic_mix_labels = i.semantic_mix_labels;
     o.cooled_discoveries = cooled;
     o.revisit_shown_days = shown.revisit;
     o.daypart_shown_days = shown.daypart;
@@ -192,10 +195,10 @@ fn build(i: Inputs) -> Result<Shown, String> {
 fn semantic_mix_labels() -> HashMap<LibraryWorldSemanticTitle, String> {
     use LibraryWorldSemanticTitle as T;
     [
-        (T::MemeViralAudio, s::FOR_YOU_MIX_MEME_VIRAL),
-        (T::SoundEffects, s::FOR_YOU_MIX_SOUND_EFFECTS),
-        (T::SpokenAudio, s::FOR_YOU_MIX_SPOKEN_AUDIO),
-        (T::Instrumental, s::FOR_YOU_MIX_INSTRUMENTAL),
+        (T::MemeViralAudio, s::for_you_mix_meme_viral()),
+        (T::SoundEffects, s::for_you_mix_sound_effects()),
+        (T::SpokenAudio, s::for_you_mix_spoken_audio()),
+        (T::Instrumental, s::for_you_mix_instrumental()),
     ]
     .into_iter()
     .map(|(t, w)| (t, w.to_string()))
@@ -213,6 +216,8 @@ struct Key {
     refresh: u64,
     /// The regions' revision while they apply to this library, else none.
     worlds: Option<u64>,
+    /// The window's language: the mixes carry their titles in it.
+    lang: crate::i18n::Lang,
 }
 
 /// What builds it again only when the page comes back into view.
@@ -412,6 +417,7 @@ impl App {
             worlds: self
                 .foryou_worlds()
                 .map(|_| self.map.snapshot.worlds_revision),
+            lang: crate::i18n::lang(),
         }
     }
 
@@ -576,6 +582,8 @@ impl App {
             journal: self.fy.journal.clone(),
             zone: self.fy.zone.clone(),
             now: self.clock.now_ms(),
+            discovery_mix_label: s::for_you_discovery_mix().to_string(),
+            semantic_mix_labels: semantic_mix_labels(),
         }
     }
 
@@ -814,7 +822,7 @@ impl App {
         let index = index.min(rows.len() - 1);
         self.fy.launch += 1;
         let launch = self.fy.launch;
-        self.playing_from = title.unwrap_or_else(|| s::TAB_FOR_YOU.to_string());
+        self.playing_from = title.unwrap_or_else(|| s::tab_for_you().to_string());
         self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
         if self.ps.shuffle_mode == ShuffleMode::Smart {
             self.send(Command::PlayInOrder {
@@ -888,7 +896,7 @@ impl App {
         let mut tracks = Vec::with_capacity(rest.len() + 1);
         tracks.push(p.seed);
         tracks.extend(rest);
-        self.playing_from = s::TAB_FOR_YOU.to_string();
+        self.playing_from = s::tab_for_you().to_string();
         self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
         self.send(Command::PlayPlanned {
             tracks,
@@ -919,7 +927,7 @@ impl App {
             Some(i) => (self.descriptors(&songs), i),
             None => (vec![seed], 0),
         };
-        self.playing_from = s::TAB_FOR_YOU.to_string();
+        self.playing_from = s::tab_for_you().to_string();
         self.send(Command::NextStartFrom(Some(FOR_YOU_PARENT.to_string())));
         self.send(Command::PlayPlanned {
             tracks,
@@ -942,18 +950,18 @@ impl App {
                 .then_some(Act::ForYou(Fy::PlaySimilar(i, j)));
             return vec![
                 Item::new(
-                    s::FOR_YOU_SHOW_TRACKS,
+                    s::for_you_show_tracks(),
                     Icon::QueueMusic,
                     Some(Act::ForYou(Fy::OpenCollection(i, j))),
                 )
                 .into(),
                 Item::new(
-                    s::PLAY,
+                    s::play(),
                     Icon::PlayArrow,
                     Some(Act::ForYou(Fy::PlayCollection(i, j))),
                 )
                 .into(),
-                Item::new(s::FOR_YOU_PLAY_SIMILAR, Icon::Mark, smart).into(),
+                Item::new(s::for_you_play_similar(), Icon::Mark, smart).into(),
             ];
         }
         let songs: Arc<[usize]> = self.foryou_section_songs(i).into();

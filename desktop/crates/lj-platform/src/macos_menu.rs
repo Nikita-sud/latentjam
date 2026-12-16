@@ -17,6 +17,9 @@
 //!
 //! The shortcuts that are here (⌘O, ⌘R, ⌘F, ⌘, and so on) are matched by the system on the key's
 //! position, so they also work while a non-Latin keyboard layout is active.
+//!
+//! The titles are the window's language ([`MenuTitles`]); [`relabel_app_menu`] changes them in
+//! place when the user picks another one. Shortcuts stay as they are in every language.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -30,18 +33,130 @@ use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
 const APP_NAME: &str = "LatentJam";
 
-/// The pages of the sidebar, in its order; ⌘1 … ⌘9 open them.
-const PAGES: [&str; 9] = [
-    "For You",
-    "Map",
-    "Playlists",
-    "Tracks",
-    "Albums",
-    "Artists",
-    "Genres",
-    "Folders",
-    "Statistics",
-];
+/// How many pages of the sidebar the View menu lists; ⌘1 … ⌘9 open them.
+const PAGES: usize = 9;
+
+/// The menu bar's words, in the window's language. [`Default`] is English.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuTitles {
+    pub about: String,
+    pub settings: String,
+    pub services: String,
+    pub hide: String,
+    pub hide_others: String,
+    pub show_all: String,
+    pub quit: String,
+    pub file: String,
+    pub add_folder: String,
+    pub refresh: String,
+    pub close_window: String,
+    pub view: String,
+    pub search: String,
+    pub queue: String,
+    pub lyrics: String,
+    pub player: String,
+    /// The sidebar's pages, in its order.
+    pub pages: [String; PAGES],
+    pub back: String,
+    pub full_screen: String,
+    pub controls: String,
+    pub play_pause: String,
+    pub next: String,
+    pub previous: String,
+    pub volume_up: String,
+    pub volume_down: String,
+    pub mute: String,
+    pub shuffle: String,
+    pub repeat: String,
+    pub track: String,
+    pub favorite: String,
+    pub information: String,
+    pub edit_tags: String,
+    pub window: String,
+    pub minimize: String,
+    pub zoom: String,
+    pub bring_all_to_front: String,
+}
+
+impl Default for MenuTitles {
+    fn default() -> Self {
+        let s = |t: &str| t.to_string();
+        MenuTitles {
+            about: format!("About {APP_NAME}"),
+            settings: s("Settings…"),
+            services: s("Services"),
+            hide: format!("Hide {APP_NAME}"),
+            hide_others: s("Hide Others"),
+            show_all: s("Show All"),
+            quit: format!("Quit {APP_NAME}"),
+            file: s("File"),
+            add_folder: s("Add Music Folder…"),
+            refresh: s("Refresh Library"),
+            close_window: s("Close Window"),
+            view: s("View"),
+            search: s("Search"),
+            queue: s("Queue"),
+            lyrics: s("Lyrics"),
+            player: s("Player"),
+            pages: [
+                "For You",
+                "Map",
+                "Playlists",
+                "Tracks",
+                "Albums",
+                "Artists",
+                "Genres",
+                "Folders",
+                "Statistics",
+            ]
+            .map(s),
+            back: s("Back"),
+            full_screen: s("Enter Full Screen"),
+            controls: s("Controls"),
+            play_pause: s("Play/Pause"),
+            next: s("Next"),
+            previous: s("Previous"),
+            volume_up: s("Volume Up"),
+            volume_down: s("Volume Down"),
+            mute: s("Mute"),
+            shuffle: s("Shuffle"),
+            repeat: s("Repeat"),
+            track: s("Track"),
+            favorite: s("Favorite"),
+            information: s("Information"),
+            edit_tags: s("Edit Tags…"),
+            window: s("Window"),
+            minimize: s("Minimize"),
+            zoom: s("Zoom"),
+            bring_all_to_front: s("Bring All to Front"),
+        }
+    }
+}
+
+/// Which of [`MenuTitles`] an item shows.
+type Pick = for<'a> fn(&'a MenuTitles) -> &'a str;
+
+#[derive(Clone, Copy)]
+enum Word {
+    Field(Pick),
+    Page(usize),
+}
+
+impl Word {
+    fn of(self, t: &MenuTitles) -> &str {
+        match self {
+            Word::Field(pick) => pick(t),
+            Word::Page(n) => &t.pages[n],
+        }
+    }
+}
+
+thread_local! {
+    /// The items with a title of the app's, and the submenu each opens (0 when none), on the main
+    /// thread where they were made. They are never removed from their menus, which are leaked.
+    static LABELLED: std::cell::RefCell<Vec<(usize, usize, Word)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// What the user chose in the menu bar (or with its shortcut) that the app itself must do. The
 /// rest (quit, hide, minimise, full screen, close) is done by the system.
@@ -129,7 +244,7 @@ impl MenuCommand {
 
     fn from_tag(tag: isize) -> Option<Self> {
         let page = tag - Self::PAGE_TAGS;
-        if (0..PAGES.len() as isize).contains(&page) {
+        if (0..PAGES as isize).contains(&page) {
             return Some(MenuCommand::Page(page as u8));
         }
         let index = usize::try_from(tag - 1).ok()?;
@@ -138,7 +253,7 @@ impl MenuCommand {
 }
 
 /// Replaces the menu bar with the app's own. See the module text.
-pub fn install_app_menu(handler: impl Fn(MenuCommand) + Send + 'static) {
+pub fn install_app_menu(titles: MenuTitles, handler: impl Fn(MenuCommand) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
         if let Some(mtm) = MainThreadMarker::new() {
             // One window, no tabs: without this the system adds "Show Tab Bar", "Merge All
@@ -147,10 +262,34 @@ pub fn install_app_menu(handler: impl Fn(MenuCommand) + Send + 'static) {
             let _: () = unsafe {
                 msg_send![objc2::class!(NSWindow), setAllowsAutomaticWindowTabbing: false]
             };
-            let menus = build(mtm, Box::new(handler));
+            let menus = build(mtm, &titles, Box::new(handler));
             menus.install(mtm);
             keep_installed(menus, GUARD_CHECKS);
         }
+    });
+}
+
+/// Gives the menu bar's items new titles (another language); from any thread. The system's own
+/// items (the Services list, the window list, the full-screen item's Enter/Exit once toggled)
+/// keep the system's words.
+pub fn relabel_app_menu(titles: MenuTitles) {
+    DispatchQueue::main().exec_async(move || {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        LABELLED.with(|l| {
+            for &(item, menu, word) in l.borrow().iter() {
+                let title = NSString::from_str(word.of(&titles));
+                // SAFETY: the addresses are of items and menus kept by the leaked menu bar (see
+                // `LABELLED`), used on the main thread they were made on.
+                unsafe {
+                    (*(item as *const NSMenuItem)).setTitle(&title);
+                    if menu != 0 {
+                        (*(menu as *const NSMenu)).setTitle(&title);
+                    }
+                }
+            }
+        });
     });
 }
 
@@ -250,7 +389,7 @@ define_class!(
     unsafe impl NSObjectProtocol for MenuTarget {}
 );
 
-fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
+fn build(mtm: MainThreadMarker, t: &MenuTitles, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     let target = mtm.alloc::<MenuTarget>().set_ivars(Ivars {
         handler,
         busy: Cell::new(false),
@@ -259,145 +398,155 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
 
     let cmd = NSEventModifierFlags::Command;
-    let own = |menu: &NSMenu, title: &str, command: MenuCommand, key: &str| {
-        let item = add(mtm, menu, title, Some(sel!(menuCommand:)), key, cmd);
+    let mut labelled: Vec<(usize, usize, Word)> = Vec::new();
+    let mut note = |item: &NSMenuItem, menu: Option<&NSMenu>, word: Word| {
+        labelled.push((
+            item as *const NSMenuItem as usize,
+            menu.map_or(0, |m| m as *const NSMenu as usize),
+            word,
+        ));
+    };
+    let own = |menu: &NSMenu, word: Word, command: MenuCommand, key: &str| {
+        let item = add(mtm, menu, word.of(t), Some(sel!(menuCommand:)), key, cmd);
         item.setTag(command.tag());
         // SAFETY: the target answers `menuCommand:` with one object argument. A menu item does
         // not keep its target alive; the target is leaked below and so outlives every item.
         unsafe { item.setTarget(Some(&target)) };
+        item
     };
+    let f = |pick: Pick| Word::Field(pick);
 
     let bar = NSMenu::new(mtm);
+    // Each item named here is noted with the word it shows, for `relabel_app_menu`.
+    macro_rules! sub {
+        ($parent:expr, $pick:expr) => {{
+            let word = f($pick);
+            let (item, menu) = submenu(mtm, $parent, word.of(t));
+            note(&item, Some(&menu), word);
+            menu
+        }};
+    }
+    macro_rules! mine {
+        ($menu:expr, $pick:expr, $command:expr, $key:expr) => {{
+            let word = f($pick);
+            let item = own($menu, word, $command, $key);
+            note(&item, None, word);
+        }};
+    }
+    macro_rules! system {
+        ($menu:expr, $pick:expr, $action:expr, $key:expr, $mods:expr) => {{
+            let word = f($pick);
+            let item = add(mtm, $menu, word.of(t), Some($action), $key, $mods);
+            note(&item, None, word);
+            item
+        }};
+    }
 
-    let app_menu = submenu(mtm, &bar, APP_NAME);
-    add(
-        mtm,
+    let (_, app_menu) = submenu(mtm, &bar, APP_NAME);
+    system!(
         &app_menu,
-        &format!("About {APP_NAME}"),
-        Some(sel!(orderFrontStandardAboutPanel:)),
+        |t| &t.about,
+        sel!(orderFrontStandardAboutPanel:),
         "",
-        cmd,
+        cmd
     );
     separator(mtm, &app_menu);
-    own(&app_menu, "Settings…", MenuCommand::Settings, ",");
+    mine!(&app_menu, |t| &t.settings, MenuCommand::Settings, ",");
     separator(mtm, &app_menu);
-    let services = submenu(mtm, &app_menu, "Services");
+    let services = sub!(&app_menu, |t| &t.services);
     separator(mtm, &app_menu);
-    add(
-        mtm,
+    system!(&app_menu, |t| &t.hide, sel!(hide:), "h", cmd);
+    system!(
         &app_menu,
-        &format!("Hide {APP_NAME}"),
-        Some(sel!(hide:)),
+        |t| &t.hide_others,
+        sel!(hideOtherApplications:),
         "h",
-        cmd,
+        cmd | NSEventModifierFlags::Option
     );
-    add(
-        mtm,
+    system!(
         &app_menu,
-        "Hide Others",
-        Some(sel!(hideOtherApplications:)),
-        "h",
-        cmd | NSEventModifierFlags::Option,
-    );
-    add(
-        mtm,
-        &app_menu,
-        "Show All",
-        Some(sel!(unhideAllApplications:)),
+        |t| &t.show_all,
+        sel!(unhideAllApplications:),
         "",
-        cmd,
+        cmd
     );
     separator(mtm, &app_menu);
-    add(
-        mtm,
-        &app_menu,
-        &format!("Quit {APP_NAME}"),
-        Some(sel!(terminate:)),
-        "q",
-        cmd,
-    );
+    system!(&app_menu, |t| &t.quit, sel!(terminate:), "q", cmd);
 
-    let file = submenu(mtm, &bar, "File");
-    own(&file, "Add Music Folder…", MenuCommand::AddFolder, "o");
-    own(&file, "Refresh Library", MenuCommand::Refresh, "r");
+    let file = sub!(&bar, |t| &t.file);
+    mine!(&file, |t| &t.add_folder, MenuCommand::AddFolder, "o");
+    mine!(&file, |t| &t.refresh, MenuCommand::Refresh, "r");
     separator(mtm, &file);
-    add(
-        mtm,
-        &file,
-        "Close Window",
-        Some(sel!(performClose:)),
-        "w",
-        cmd,
-    );
+    system!(&file, |t| &t.close_window, sel!(performClose:), "w", cmd);
 
-    // The system adds "Enter Full Screen" to the menu called View.
-    let view = submenu(mtm, &bar, "View");
-    own(&view, "Search", MenuCommand::Search, "f");
+    // The system adds "Enter Full Screen" to the menu called View (in English: the menu's
+    // title is not how it finds it, the item below with the action is).
+    let view = sub!(&bar, |t| &t.view);
+    mine!(&view, |t| &t.search, MenuCommand::Search, "f");
     separator(mtm, &view);
-    own(&view, "Queue", MenuCommand::Queue, "");
-    own(&view, "Lyrics", MenuCommand::Lyrics, "");
-    own(&view, "Player", MenuCommand::BigPlayer, "");
+    mine!(&view, |t| &t.queue, MenuCommand::Queue, "");
+    mine!(&view, |t| &t.lyrics, MenuCommand::Lyrics, "");
+    mine!(&view, |t| &t.player, MenuCommand::BigPlayer, "");
     separator(mtm, &view);
-    for (n, page) in PAGES.iter().enumerate() {
-        own(
+    for n in 0..PAGES {
+        let item = own(
             &view,
-            page,
+            Word::Page(n),
             MenuCommand::Page(n as u8),
             &(n + 1).to_string(),
         );
+        note(&item, None, Word::Page(n));
     }
     separator(mtm, &view);
-    own(&view, "Back", MenuCommand::Back, "[");
+    mine!(&view, |t| &t.back, MenuCommand::Back, "[");
     // Full screen is the window's own action. Naming the item here gives it ⌃⌘F, the shortcut
     // Mac apps use: the item the system adds by itself to a View menu only has the Globe key
     // one, and ⌃⌘F then does nothing. The system keeps the title in step (Enter / Exit) and
     // adds no second item when one with this action is already there.
     separator(mtm, &view);
-    add(
-        mtm,
+    system!(
         &view,
-        "Enter Full Screen",
-        Some(sel!(toggleFullScreen:)),
+        |t| &t.full_screen,
+        sel!(toggleFullScreen:),
         "f",
-        cmd | NSEventModifierFlags::Control,
+        cmd | NSEventModifierFlags::Control
     );
 
     // No shortcuts on these: see the module text.
-    let controls = submenu(mtm, &bar, "Controls");
-    own(&controls, "Play/Pause", MenuCommand::TogglePlay, "");
-    own(&controls, "Next", MenuCommand::Next, "");
-    own(&controls, "Previous", MenuCommand::Previous, "");
+    let controls = sub!(&bar, |t| &t.controls);
+    mine!(&controls, |t| &t.play_pause, MenuCommand::TogglePlay, "");
+    mine!(&controls, |t| &t.next, MenuCommand::Next, "");
+    mine!(&controls, |t| &t.previous, MenuCommand::Previous, "");
     separator(mtm, &controls);
-    own(&controls, "Volume Up", MenuCommand::VolumeUp, "");
-    own(&controls, "Volume Down", MenuCommand::VolumeDown, "");
-    own(&controls, "Mute", MenuCommand::Mute, "");
+    mine!(&controls, |t| &t.volume_up, MenuCommand::VolumeUp, "");
+    mine!(&controls, |t| &t.volume_down, MenuCommand::VolumeDown, "");
+    mine!(&controls, |t| &t.mute, MenuCommand::Mute, "");
     separator(mtm, &controls);
-    own(&controls, "Shuffle", MenuCommand::Shuffle, "");
-    own(&controls, "Repeat", MenuCommand::Repeat, "");
+    mine!(&controls, |t| &t.shuffle, MenuCommand::Shuffle, "");
+    mine!(&controls, |t| &t.repeat, MenuCommand::Repeat, "");
 
-    let track = submenu(mtm, &bar, "Track");
-    own(&track, "Favorite", MenuCommand::Favorite, "");
+    let track = sub!(&bar, |t| &t.track);
+    mine!(&track, |t| &t.favorite, MenuCommand::Favorite, "");
     separator(mtm, &track);
-    own(&track, "Information", MenuCommand::Information, "i");
-    own(&track, "Edit Tags…", MenuCommand::EditTags, "e");
+    mine!(&track, |t| &t.information, MenuCommand::Information, "i");
+    mine!(&track, |t| &t.edit_tags, MenuCommand::EditTags, "e");
 
-    let window = submenu(mtm, &bar, "Window");
-    add(
-        mtm,
+    let window = sub!(&bar, |t| &t.window);
+    system!(
         &window,
-        "Minimize",
-        Some(sel!(performMiniaturize:)),
+        |t| &t.minimize,
+        sel!(performMiniaturize:),
         "m",
-        cmd,
+        cmd
     );
-    add(mtm, &window, "Zoom", Some(sel!(performZoom:)), "", cmd);
+    system!(&window, |t| &t.zoom, sel!(performZoom:), "", cmd);
     separator(mtm, &window);
     // A window that was closed is not in the list the system keeps at the end of this menu,
     // so the app names its window itself. ⌘0 is what Mac apps with one main window use.
     let main_window = add(
         mtm,
         &window,
-        "LatentJam",
+        APP_NAME,
         Some(sel!(showMainWindow:)),
         "0",
         cmd,
@@ -406,14 +555,14 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     unsafe { main_window.setTarget(Some(&target)) };
     super::window::keep_out_of_window_list();
     separator(mtm, &window);
-    add(
-        mtm,
+    system!(
         &window,
-        "Bring All to Front",
-        Some(sel!(arrangeInFront:)),
+        |t| &t.bring_all_to_front,
+        sel!(arrangeInFront:),
         "",
-        cmd,
+        cmd
     );
+    LABELLED.with(|l| *l.borrow_mut() = labelled);
 
     // The target and the menus live as long as the process.
     let _ = Retained::into_raw(target);
@@ -424,14 +573,18 @@ fn build(mtm: MainThreadMarker, handler: Box<dyn Fn(MenuCommand)>) -> Menus {
     }
 }
 
-fn submenu(mtm: MainThreadMarker, parent: &NSMenu, title: &str) -> Retained<NSMenu> {
+fn submenu(
+    mtm: MainThreadMarker,
+    parent: &NSMenu,
+    title: &str,
+) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
     let title = NSString::from_str(title);
     let menu = NSMenu::initWithTitle(mtm.alloc(), &title);
     let item = NSMenuItem::new(mtm);
     item.setTitle(&title);
     item.setSubmenu(Some(&menu));
     parent.addItem(&item);
-    menu
+    (item, menu)
 }
 
 fn add(
@@ -470,7 +623,7 @@ mod tests {
 
     #[test]
     fn every_command_survives_the_trip_through_a_menu_item_tag() {
-        let pages = (0..PAGES.len() as u8).map(MenuCommand::Page);
+        let pages = (0..PAGES as u8).map(MenuCommand::Page);
         let all: Vec<MenuCommand> = MenuCommand::PLAIN.into_iter().chain(pages).collect();
         for command in &all {
             assert_ne!(
@@ -491,7 +644,7 @@ mod tests {
         assert_eq!(MenuCommand::from_tag(0), None);
         assert_eq!(MenuCommand::from_tag(-1), None);
         assert_eq!(MenuCommand::from_tag(99), None);
-        assert_eq!(MenuCommand::from_tag(100 + PAGES.len() as isize), None);
+        assert_eq!(MenuCommand::from_tag(100 + PAGES as isize), None);
         assert_eq!(MenuCommand::from_tag(isize::MAX), None);
     }
 
@@ -500,7 +653,7 @@ mod tests {
         // A page number past the sidebar is not something the menu builds; if one were made, its
         // tag must not come back as another command.
         assert_eq!(
-            MenuCommand::from_tag(MenuCommand::Page(PAGES.len() as u8).tag()),
+            MenuCommand::from_tag(MenuCommand::Page(PAGES as u8).tag()),
             None
         );
     }

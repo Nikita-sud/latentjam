@@ -105,7 +105,7 @@ pub fn system_media_controls() -> Option<Box<dyn lj_core::MediaControls>> {
 
 /// The menu bar at the top of the screen, which only macOS has.
 #[cfg(target_os = "macos")]
-pub use os::{install_app_menu, MenuCommand};
+pub use os::{install_app_menu, relabel_app_menu, MenuCommand, MenuTitles};
 
 /// For measuring a frame: see `LATENTJAM_FRAMES` in the window's code.
 #[cfg(target_os = "macos")]

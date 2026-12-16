@@ -55,6 +55,9 @@ pub struct Settings {
     pub artist_variety: i32,
     /// "Learn from my habits" (the phone's `learnFromHabits`).
     pub learn_from_habits: bool,
+    /// The window's language: "system" (the system's list of preferred languages) or a tag
+    /// ("de", "pt-BR", "zh-Hans").
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -73,6 +76,7 @@ impl Default for Settings {
             folders_as_list: false,
             folder_sort: "name".to_string(),
             folder_desc: false,
+            language: "system".to_string(),
             album_folders: Vec::new(),
             playlist_sort: "custom".to_string(),
             playlist_desc: false,

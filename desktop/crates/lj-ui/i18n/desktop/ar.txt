@@ -1,0 +1,536 @@
+# LatentJam desktop: the window's own words in Arabic (ar).
+# Translated for the desktop, not reviewed by a native speaker.
+#
+# Each entry: [key], notes (##), the English (en:), then the translation; a plural
+# gives each form the language needs (zero, one, two, few, many, other).
+# Placeholders (%1$s, %1$d) stay as they are. Regenerate with
+# `python3 tools/i18n_strings.py` in desktop/.
+
+[search]
+## The sidebar search field's name and the menu item that focuses it.
+en: Search
+ar: بحث
+
+[move_up]
+## A queue row's menu: move the track one place up.
+en: Move up
+ar: نقل إلى الأعلى
+
+[move_down]
+en: Move down
+ar: نقل إلى الأسفل
+
+[queue_empty]
+en: The queue is empty.
+ar: قائمة الانتظار فارغة.
+
+[mode_smart_planning]
+## Tooltip while SMART picks the next track.
+en: SMART is choosing the next track…
+ar: يختار SMART المقطع التالي…
+
+[mode_smart_off]
+en: SMART is off in Settings
+ar: تم إيقاف SMART في الإعدادات
+
+[mode_smart_no_models]
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+en: SMART needs the analysis models, which this copy came without
+ar: يحتاج SMART إلى نماذج التحليل، وهذه النسخة لا تتضمنها
+
+[use_smart_body]
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+en: When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+ar: عند الإيقاف يصبح LatentJam مشغّلًا عاديًا: لا يوجد وضع SMART ولا يتم تحليل موسيقاك.
+
+[time_toggle]
+## Tooltip of the player's time, which switches between the track's length and the time left.
+en: Show length or time left
+ar: عرض المدة أو الوقت المتبقي
+
+[mute]
+## Tooltip of the volume button.
+en: Mute
+ar: كتم الصوت
+
+[unmute]
+en: Unmute
+ar: إلغاء كتم الصوت
+
+[open_player]
+## Tooltip: open the big full-window player.
+en: Open player
+ar: فتح المشغّل
+
+[close_player]
+en: Close player
+ar: إغلاق المشغّل
+
+[not_yet]
+## Tooltip of a control whose feature the desktop app does not have yet.
+en: Not in the desktop app yet
+ar: غير متوفر في تطبيق سطح المكتب بعد
+
+[add_folder]
+## Button: add a folder of music files to the library (title case in English).
+en: Add Music Folder
+ar: إضافة مجلد موسيقى
+
+[add_folder_hint]
+en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+ar: أضف مجلدًا يحتوي على موسيقاك. يقرأه LatentJam في مكانه ولا يغيّر فيه شيئًا.
+
+[refresh]
+## Button: read the music folders again.
+en: Refresh
+ar: تحديث
+
+[remaining_time]
+## A settings switch: the player shows the time left instead of the length.
+en: Show remaining time
+ar: عرض الوقت المتبقي
+
+[theme_system_unknown]
+en: This system does not say whether it is light or dark, so LatentJam stays dark.
+ar: لا يُبلغ هذا النظام إن كان فاتحًا أو داكنًا، لذا يبقى LatentJam داكنًا.
+
+[shape_note]
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+en: Corners of menus, buttons, chips and covers across the app.
+ar: زوايا القوائم والأزرار والشرائح والأغلفة في التطبيق كله.
+
+[reverse_order]
+## A sort menu item: sort the other way round.
+en: Reverse order
+ar: عكس الترتيب
+
+[reading_library]
+en: Reading your music…
+ar: جارٍ قراءة موسيقاك…
+
+[add_to_playlist_soon]
+en: Playlists are not in the desktop app yet
+ar: قوائم التشغيل غير متوفرة في تطبيق سطح المكتب بعد
+
+[close_queue]
+en: Close queue
+ar: إغلاق قائمة الانتظار
+
+[soon]
+en: This page is not in the desktop app yet. It comes in a later version.
+ar: هذه الصفحة غير متوفرة في تطبيق سطح المكتب بعد. ستتوفر في إصدار لاحق.
+
+[playlists_soon]
+en: Your playlists and the automatic ones.
+ar: قوائم تشغيلك والقوائم التلقائية.
+
+[folders_soon]
+en: Your music by the folders it lives in.
+ar: موسيقاك حسب المجلدات التي توجد فيها.
+
+[statistics_soon]
+en: What you listen to, and when.
+ar: ما تستمع إليه، ومتى.
+
+[map_hint]
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+en: Scroll to zoom, drag to move.
+ar: مرّر للتكبير، واسحب للتحريك.
+
+[map_zoom_in]
+en: Zoom in
+ar: تكبير
+
+[map_zoom_out]
+en: Zoom out
+ar: تصغير
+
+[map_smart_off]
+en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+ar: تُرسم الخريطة من تحليل SMART. فعّل «استخدام SMART» في الإعدادات لرؤيتها.
+
+[map_updating]
+en: Updating…
+ar: جارٍ التحديث…
+
+[map_legend_few_plays]
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+en: fewer plays
+ar: مرات تشغيل أقل
+
+[map_legend_many_plays]
+en: more plays
+ar: مرات تشغيل أكثر
+
+[scroll_left]
+## Tooltips of the arrows that scroll a row of For You cards.
+en: Scroll left
+ar: التمرير لليسار
+
+[scroll_right]
+en: Scroll right
+ar: التمرير لليمين
+
+[keep_together_note]
+en: SMART keeps this playlist’s tracks together.
+ar: يُبقي SMART مقاطع قائمة التشغيل هذه معًا.
+
+[m3u_soon]
+en: M3U files are not in the desktop app yet
+ar: ملفات M3U غير متوفرة في تطبيق سطح المكتب بعد
+
+[playlists_empty]
+en: Create a playlist to keep your music together.
+ar: أنشئ قائمة تشغيل لتجمع موسيقاك معًا.
+
+[untitled_playlist]
+en: Untitled playlist
+ar: قائمة تشغيل بلا عنوان
+
+[edit_note]
+## In the tag editor: changes are written into the music file itself.
+en: Saved into the file itself, so every app sees the correction.
+ar: يُحفظ في الملف نفسه، فترى كل التطبيقات التصحيح.
+
+[bulk_will_remove]
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+en: will be removed
+ar: ستتم إزالته
+
+[tags_saved]
+## A snack after the tags were written.
+en: Tags saved
+ar: تم حفظ الوسوم
+
+[stats_note]
+## Statistics' footnote.
+en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+ar: تستند إلى السجل المحفوظ وبحسب المنطقة الزمنية لهذا الجهاز، وتُحدّث عند انتهاء المقطع أو تغييره. تعرض القوائم المقاطع التي ما زالت في مكتبتك.
+
+[stats_note_utc]
+en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+ar: تستند إلى السجل المحفوظ. تُحسب الأيام والساعات بتوقيت UTC: تعذّرت قراءة المنطقة الزمنية لهذا الكمبيوتر.
+
+[stats_loading]
+en: Reading your listening history…
+ar: جارٍ قراءة سجل الاستماع…
+
+[set_appearance_sub]
+## Settings list: what the Appearance section holds.
+en: Theme, shape and language
+ar: السمة والشكل واللغة
+
+[set_library_sub]
+en: Folders, refresh and hidden tracks
+ar: المجلدات والتحديث والمقاطع المخفية
+
+[set_smart_sub]
+## Settings list: what the SMART engine section holds.
+en: Library analysis
+ar: تحليل المكتبة
+
+[set_smart_body]
+en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+ar: يبني SMART قائمة الانتظار من طريقة صوت مقاطعك. يُستمع إلى كل مقطع مرة واحدة على هذا الكمبيوتر، ولا يغادره شيء.
+
+[analysis]
+## The card about analysing the library's sound.
+en: Library analysis
+ar: تحليل المكتبة
+
+[analysis_no_models]
+en: This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+ar: هذه النسخة من LatentJam لا تتضمن نماذج التحليل، لذا لا يُحلَّل شيء. تُشغَّل الموسيقى كالمعتاد.
+
+[analysis_waiting_library]
+en: Starts when the library has been read
+ar: يبدأ بعد قراءة المكتبة
+
+[analysis_no_tracks]
+en: Add a music folder to analyse its tracks
+ar: أضف مجلد موسيقى لتحليل مقاطعه
+
+[analysis_show]
+## Button: show the list of tracks the analysis could not read.
+en: Show
+ar: عرض
+
+[analysis_sidebar_paused]
+## The sidebar's short line while the analysis is paused.
+en: Analysis paused
+ar: التحليل متوقف مؤقتًا
+
+[set_about_sub]
+## Settings list: what the About section holds.
+en: License and source code
+ar: الترخيص ورمز المصدر
+
+[freq_note]
+## Under the equalizer's graph.
+en: Frequency in Hz · gain in dB
+ar: التردد بوحدة Hz · الكسب بوحدة dB
+
+[output_level_note]
+## Under the output level slider (a pre-amplifier before the equalizer).
+en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+ar: يخفض كل ما يُشغَّل قبل المعادل الصوتي: مساحة لرفع النطاقات دون تشوّه.
+
+[gapless_note]
+## Under the smooth transitions (crossfade) setting.
+en: With transitions off, albums made to play without gaps play without gaps.
+ar: عند إيقاف الانتقالات، تُشغَّل الألبومات المصمَّمة للاستماع المتصل بلا فواصل.
+
+[folders_in_library]
+en: Music folders
+ar: مجلدات الموسيقى
+
+[remove_folder]
+en: Remove folder
+ar: إزالة المجلد
+
+[folder_remove_note]
+en: Removing a folder only stops LatentJam reading it; its files stay where they are.
+ar: إزالة المجلد توقف قراءة LatentJam له فقط؛ وتبقى ملفاته في مكانها.
+
+[remember_searches_body]
+en: Show what you searched for before you type.
+ar: عرض ما بحثت عنه سابقًا قبل أن تكتب.
+
+[about_body]
+## About: what the app is.
+en: An on-device music player. Free software under the Apache License 2.0.
+ar: مشغّل موسيقى يعمل على الجهاز. برنامج حر مرخّص بموجب Apache License 2.0.
+
+[about_licenses]
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+en: The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+ar: الأيقونات هي Material Symbols بترخيص Apache-2.0، والخط هو Roboto بترخيص SIL Open Font License 1.1. كل مكوّن وترخيصه مذكور في «تراخيص الجهات الخارجية».
+
+[doc_third_party]
+## About: buttons that open a licence file in the system's app.
+en: Third-party licenses
+ar: تراخيص الجهات الخارجية
+
+[doc_texts]
+en: License texts
+ar: نصوص التراخيص
+
+[doc_rust]
+en: Rust standard library notices
+ar: إشعارات مكتبة Rust القياسية
+
+[doc_model]
+en: Model license
+ar: ترخيص النموذج
+
+[doc_missing]
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+en: This copy of LatentJam was installed without this file.
+ar: ثُبِّتت هذه النسخة من LatentJam دون هذا الملف.
+
+[doc_open_failed]
+en: Could not open the file.
+ar: تعذّر فتح الملف.
+
+[kilobytes]
+## %1$s: a size such as 512, in kilobytes.
+en: %1$s KB
+ar: %1$s KB
+
+[source_line]
+## The source code's address follows (%1$s).
+en: Source code: %1$s
+ar: رمز المصدر: %1$s
+
+[mode_tooltip]
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+en: Playback mode: %1$s. Click to change, right-click to choose.
+ar: وضع التشغيل: %1$s. انقر للتغيير، وانقر بزر الماوس الأيمن للاختيار.
+
+[mode_smart_learning_tags]
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+ar: تم تحليل %1$d من %2$d مقطع؛ يختار SMART حسب الوسوم حتى يكتمل تحليل %3$d
+
+[mode_smart_learning_mixed]
+en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+ar: تم تحليل %1$d من %2$d مقطع؛ يختار SMART من بينها، وحسب الوسوم عند البدء من مقطع لم يُحلَّل بعد
+
+[scan_looking]
+en: Looking for music files…
+ar: جارٍ البحث عن ملفات الموسيقى…
+
+[scan_progress]
+en: %1$d of %2$d files read
+ar: تمت قراءة %1$d من %2$d ملف
+
+[analysis_sidebar]
+## The sidebar's line while the library is analysed.
+en: Analysing · %1$d of %2$d
+ar: جارٍ التحليل · %1$d من %2$d
+
+[analysis_slower_playing]
+en: Slower while music plays
+ar: أبطأ أثناء تشغيل الموسيقى
+
+[analysis_slower_battery]
+en: Slower on battery
+ar: أبطأ عند العمل على البطارية
+
+[analysis_slower_playing_battery]
+en: Slower while music plays on battery
+ar: أبطأ أثناء تشغيل الموسيقى على البطارية
+
+[hidden]
+## A snack after tracks were hidden from LatentJam (their files stay).
+en.one: Removed from LatentJam
+en.other: %1$d tracks removed from LatentJam
+ar.zero: تمت إزالة %1$d مقطع من LatentJam
+ar.one: تمت الإزالة من LatentJam
+ar.two: تمت إزالة مقطعين من LatentJam
+ar.few: تمت إزالة %1$d مقاطع من LatentJam
+ar.many: تمت إزالة %1$d مقطعًا من LatentJam
+ar.other: تمت إزالة %1$d مقطع من LatentJam
+
+[hidden_count]
+en.one: %1$d hidden track
+en.other: %1$d hidden tracks
+ar.zero: %1$d مقطع مخفي
+ar.one: %1$d مقطع مخفي
+ar.two: %1$d مقطعان مخفيان
+ar.few: %1$d مقاطع مخفية
+ar.many: %1$d مقطعًا مخفيًا
+ar.other: %1$d مقطع مخفي
+
+[playlist_missing]
+en.one: %1$d track in this playlist is not on this computer.
+en.other: %1$d tracks in this playlist are not on this computer.
+ar.zero: %1$d مقطع في قائمة التشغيل هذه غير موجود على هذا الكمبيوتر.
+ar.one: %1$d مقطع في قائمة التشغيل هذه غير موجود على هذا الكمبيوتر.
+ar.two: %1$d مقطعان في قائمة التشغيل هذه غير موجودين على هذا الكمبيوتر.
+ar.few: %1$d مقاطع في قائمة التشغيل هذه غير موجودة على هذا الكمبيوتر.
+ar.many: %1$d مقطعًا في قائمة التشغيل هذه غير موجودة على هذا الكمبيوتر.
+ar.other: %1$d مقطع في قائمة التشغيل هذه غير موجودة على هذا الكمبيوتر.
+
+[bulk_refused]
+en.one: %1$d file can't be edited and is left as it is.
+en.other: %1$d files can't be edited and are left as they are.
+ar.zero: لا يمكن تعديل %1$d ملف، ويُترك كما هو.
+ar.one: لا يمكن تعديل %1$d ملف، ويُترك كما هو.
+ar.two: لا يمكن تعديل %1$d ملفين، ويُتركان كما هما.
+ar.few: لا يمكن تعديل %1$d ملفات، وتُترك كما هي.
+ar.many: لا يمكن تعديل %1$d ملفًا، وتُترك كما هي.
+ar.other: لا يمكن تعديل %1$d ملف، وتُترك كما هي.
+
+[language_system]
+## The choice that follows the computer's own language list.
+en: System default
+ar: الإعداد الافتراضي للنظام
+
+[language_note]
+## Under the language choices.
+en: LatentJam follows your system's language unless you choose one here.
+ar: يتّبع LatentJam لغة نظامك ما لم تختر لغة هنا.
+
+[menu_about]
+## %1$s is the app's name, LatentJam.
+en: About %1$s
+ar: حول %1$s
+
+[menu_settings]
+en: Settings…
+ar: الإعدادات…
+
+[menu_services]
+en: Services
+ar: الخدمات
+
+[menu_hide]
+en: Hide %1$s
+ar: إخفاء %1$s
+
+[menu_hide_others]
+en: Hide Others
+ar: إخفاء الآخرين
+
+[menu_show_all]
+en: Show All
+ar: إظهار الكل
+
+[menu_quit]
+en: Quit %1$s
+ar: إنهاء %1$s
+
+[menu_file]
+en: File
+ar: ملف
+
+[menu_add_folder]
+en: Add Music Folder…
+ar: إضافة مجلد موسيقى…
+
+[menu_close_window]
+en: Close Window
+ar: إغلاق النافذة
+
+[menu_view]
+en: View
+ar: عرض
+
+[menu_search]
+en: Search
+ar: بحث
+
+[menu_player]
+## The big full-window player.
+en: Player
+ar: المشغّل
+
+[menu_full_screen]
+en: Enter Full Screen
+ar: دخول ملء الشاشة
+
+[menu_controls]
+## The menu of the playback controls.
+en: Controls
+ar: عناصر التحكم
+
+[menu_play_pause]
+en: Play/Pause
+ar: تشغيل/إيقاف مؤقت
+
+[menu_volume_up]
+en: Volume Up
+ar: رفع مستوى الصوت
+
+[menu_volume_down]
+en: Volume Down
+ar: خفض مستوى الصوت
+
+[menu_mute]
+en: Mute
+ar: كتم الصوت
+
+[menu_repeat]
+en: Repeat
+ar: تكرار
+
+[menu_edit_tags]
+en: Edit Tags…
+ar: تعديل الوسوم…
+
+[menu_window]
+en: Window
+ar: نافذة
+
+[menu_minimize]
+en: Minimize
+ar: تصغير
+
+[menu_zoom]
+en: Zoom
+ar: تكبير/تصغير
+
+[menu_bring_all_to_front]
+en: Bring All to Front
+ar: إحضار الكل إلى الأمام

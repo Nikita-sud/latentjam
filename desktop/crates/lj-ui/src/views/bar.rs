@@ -91,7 +91,7 @@ pub fn play_button<'a>(app: &'a App, side: f32, ink: Ink) -> El<'a> {
     .on_press_maybe((!ink.off).then_some(Message::Toggle));
     tip(
         b,
-        if playing { s::PAUSE } else { s::PLAY },
+        if playing { s::pause() } else { s::play() },
         app.look.p,
         tooltip::Position::Top,
     )
@@ -102,11 +102,11 @@ pub fn play_button<'a>(app: &'a App, side: f32, ink: Ink) -> El<'a> {
 fn smart_note(app: &App) -> Option<String> {
     let analysis = &app.x.analysis;
     if app.ps.shuffle_mode == lj_player::ShuffleMode::Smart && app.ps.smart_planning {
-        Some(s::MODE_SMART_PLANNING.to_string())
+        Some(s::mode_smart_planning().to_string())
     } else if !app.settings.smart_enabled {
-        Some(s::MODE_SMART_OFF.to_string())
+        Some(s::mode_smart_off().to_string())
     } else if matches!(analysis.state, lj_app_analysis::State::NoModels) {
-        Some(s::MODE_SMART_NO_MODELS.to_string())
+        Some(s::mode_smart_no_models().to_string())
     } else if analysis.total > 0 && analysis.done < analysis.total {
         Some(s::mode_smart_learning(
             analysis.done,
@@ -123,19 +123,19 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
     let p = app.look.p;
     let live = !ink.off;
     let (rep_icon, rep_words, rep_on) = match app.ps.repeat {
-        RepeatMode::Off => (Icon::Repeat, s::REPEAT_OFF, false),
-        RepeatMode::All => (Icon::Repeat, s::REPEAT_ALL, true),
-        RepeatMode::One => (Icon::RepeatOne, s::REPEAT_ONE, true),
+        RepeatMode::Off => (Icon::Repeat, s::repeat_off(), false),
+        RepeatMode::All => (Icon::Repeat, s::repeat_all(), true),
+        RepeatMode::One => (Icon::RepeatOne, s::repeat_one(), true),
     };
     let (mode_icon, mode_name, mode_ink) = match app.ps.shuffle_mode {
-        _ if !live => (Icon::Straight, s::MODE_IN_ORDER, ink.dim),
-        lj_player::ShuffleMode::Off => (Icon::Straight, s::MODE_IN_ORDER, ink.dim),
-        lj_player::ShuffleMode::On => (Icon::Shuffle, s::MODE_SHUFFLE, ink.on),
+        _ if !live => (Icon::Straight, s::mode_in_order(), ink.dim),
+        lj_player::ShuffleMode::Off => (Icon::Straight, s::mode_in_order(), ink.dim),
+        lj_player::ShuffleMode::On => (Icon::Shuffle, s::mode_shuffle(), ink.on),
         // Planning is shown still (dimmed), not animated: no frames while SMART thinks.
         lj_player::ShuffleMode::Smart if app.ps.smart_planning => {
-            (Icon::Mark, s::MODE_SMART, ink.dim)
+            (Icon::Mark, s::mode_smart(), ink.dim)
         }
-        lj_player::ShuffleMode::Smart => (Icon::Mark, s::MODE_SMART, ink.on),
+        lj_player::ShuffleMode::Smart => (Icon::Mark, s::mode_smart(), ink.on),
     };
     let mode_words = match smart_note(app) {
         Some(note) => format!("{}\n{note}", s::mode_tooltip(mode_name)),
@@ -165,7 +165,7 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
             None,
             true,
             off(Message::Previous),
-            s::PREVIOUS,
+            s::previous(),
             p
         ),
         play_button(app, play, ink),
@@ -177,7 +177,7 @@ pub fn transport<'a>(app: &'a App, ink: Ink, play: f32, gap: f32) -> El<'a> {
             None,
             true,
             off(Message::Next),
-            s::NEXT,
+            s::next(),
             p
         ),
         anchor(
@@ -309,7 +309,7 @@ pub(crate) fn time_row_of<'a>(clock: Clock, ink: Ink, p: Pal) -> El<'a> {
             .width(Length::Fixed(44.0))
             .align_x(Alignment::End),
         seek_line(clock, ink, 18.0),
-        container(tip(toggle, s::TIME_TOGGLE, p, tooltip::Position::Top))
+        container(tip(toggle, s::time_toggle(), p, tooltip::Position::Top))
             .width(Length::Fixed(44.0)),
     ]
     .spacing(10)
@@ -334,7 +334,7 @@ pub(crate) fn big_clock_of<'a>(clock: Clock, ink: Ink, p: Pal, width: f32) -> El
     let times = row![
         label(s::time(pos), CAPTION, ink.dim),
         Space::new().width(Length::Fill),
-        tip(toggle, s::TIME_TOGGLE, p, tooltip::Position::Top),
+        tip(toggle, s::time_toggle(), p, tooltip::Position::Top),
     ]
     .width(Length::Fill);
     column![
@@ -363,7 +363,7 @@ pub fn volume<'a>(app: &'a App, ink: Ink, width: f32) -> El<'a> {
             None,
             true,
             Some(Message::Mute),
-            if muted { s::UNMUTE } else { s::MUTE },
+            if muted { s::unmute() } else { s::mute() },
             p
         ),
         container(
@@ -396,7 +396,7 @@ pub fn titles<'a>(
     let artist_name = t
         .artist
         .clone()
-        .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+        .unwrap_or_else(|| s::unknown_artist().to_string());
     let artist_page = song.and_then(|i| app.lib.artist_of(i));
     let album_page = song.and_then(|i| app.lib.album_key(i));
     let link = |words: String, to: Option<Page>| -> El<'a> {
@@ -435,7 +435,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .padding(0)
         .style(styles::bare(p.on))
         .on_press(Message::BigPlayer(true));
-    let cover_button = tip(cover_button, s::OPEN_PLAYER, p, tooltip::Position::Top);
+    let cover_button = tip(cover_button, s::open_player(), p, tooltip::Position::Top);
     let queue_on = app.panel == Some(Panel::Queue);
     let lyrics_on = app.panel == Some(Panel::Lyrics);
     let queue_b = icon_button(
@@ -446,7 +446,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         queue_on.then_some(ink.on22),
         true,
         Some(Message::TogglePanel(Panel::Queue)),
-        s::QUEUE,
+        s::queue(),
         p,
     );
     if f.mode == Mode::Narrow {
@@ -469,7 +469,11 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             None,
             true,
             Some(Message::Toggle),
-            if app.ps.playing { s::PAUSE } else { s::PLAY },
+            if app.ps.playing {
+                s::pause()
+            } else {
+                s::play()
+            },
             p,
         );
         let controls = row![
@@ -481,7 +485,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 None,
                 true,
                 Some(Message::Previous),
-                s::PREVIOUS,
+                s::previous(),
                 p
             ),
             pp,
@@ -493,7 +497,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 None,
                 true,
                 Some(Message::Next),
-                s::NEXT,
+                s::next(),
                 p
             ),
             queue_b,
@@ -550,7 +554,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             None,
             true,
             Some(Message::Nothing),
-            s::MORE,
+            s::more(),
             p,
         ),
         |r| Message::Menu(MenuKind::Player, r),
@@ -566,7 +570,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             lyrics_on.then_some(ink.on22),
             true,
             Some(Message::TogglePanel(Panel::Lyrics)),
-            s::LYRICS,
+            s::lyrics(),
             p
         ),
         app.heart(36.0, 20.0, ink.on),
@@ -638,7 +642,7 @@ fn empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let ink = Ink::off(app);
     let left = row![
         placeholder(p, 56.0, app.look.r(12.0)),
-        label(s::NOTHING_PLAYING, BODY, p.dim)
+        label(s::nothing_playing(), BODY, p.dim)
     ]
     .spacing(12)
     .align_y(Alignment::Center)

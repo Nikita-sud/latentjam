@@ -39,9 +39,9 @@ impl App {
         let excluded = id.is_some_and(|i| self.x.stores.track_excluded(i));
         item(
             if excluded {
-                s::INCLUDE_TRACK
+                s::include_track()
             } else {
-                s::NO_REC_TRACK
+                s::no_rec_track()
             },
             Icon::Block,
             song.and_then(|s| x(X::ExcludeTrack(s))),
@@ -60,9 +60,9 @@ impl App {
             .is_some_and(|a| self.x.stores.artist_excluded(a));
         item(
             if excluded {
-                s::INCLUDE_ARTIST
+                s::include_artist()
             } else {
-                s::NO_REC_ARTIST
+                s::no_rec_artist()
             },
             Icon::PersonOff,
             credit.and_then(|a| x(X::ExcludeArtist(a))),
@@ -74,9 +74,9 @@ impl App {
         use lj_player::ShuffleMode;
         let now = self.ps.shuffle_mode;
         [
-            (ShuffleMode::Off, s::MODE_IN_ORDER, Icon::Straight),
-            (ShuffleMode::On, s::MODE_SHUFFLE, Icon::Shuffle),
-            (ShuffleMode::Smart, s::MODE_SMART, Icon::Mark),
+            (ShuffleMode::Off, s::mode_in_order(), Icon::Straight),
+            (ShuffleMode::On, s::mode_shuffle(), Icon::Shuffle),
+            (ShuffleMode::Smart, s::mode_smart(), Icon::Mark),
         ]
         .into_iter()
         .map(|(mode, words, icon)| {
@@ -102,7 +102,7 @@ impl App {
                 .into()
             })
             .collect();
-        item(s::QUEUE_LENGTH, Icon::QueueMusic, None).submenu(lengths)
+        item(s::queue_length(), Icon::QueueMusic, None).submenu(lengths)
     }
 
     /// The mode button's menu, as the phone's hold opens it: the modes, then (with SMART) the
@@ -112,7 +112,7 @@ impl App {
         if self.smart_available() {
             entries.push(Entry::Divider);
             entries.push(self.queue_length_item().into());
-            entries.push(item(s::HOW_SMART_WORKS, Icon::Info, x(X::HowSmart)).into());
+            entries.push(item(s::how_smart_works(), Icon::Info, x(X::HowSmart)).into());
         }
         entries
     }
@@ -120,10 +120,10 @@ impl App {
     /// "Add to playlist ▸": New playlist, then the listener's playlists.
     pub(super) fn add_to_playlist(&self, songs: Option<Arc<[usize]>>) -> Item<Act> {
         let Some(songs) = songs.filter(|s| !s.is_empty()) else {
-            return item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None);
+            return item(s::add_to_playlist(), Icon::PlaylistAdd, None);
         };
         let mut sub: Vec<Entry<Act>> = vec![item(
-            s::NEW_PLAYLIST,
+            s::new_playlist(),
             Icon::PlaylistAdd,
             x(X::NewPlaylist(songs.clone())),
         )
@@ -141,7 +141,7 @@ impl App {
                 .into(),
             );
         }
-        item(s::ADD_TO_PLAYLIST, Icon::PlaylistAdd, None).submenu(sub)
+        item(s::add_to_playlist(), Icon::PlaylistAdd, None).submenu(sub)
     }
 
     /// Favorite / Unfavorite for these songs (the phone's rule: Unfavorite when all are).
@@ -149,10 +149,10 @@ impl App {
         let ids = self.ids(songs);
         let all = self.x.stores.all_favorite(&ids);
         let label = match (all, short) {
-            (true, true) => s::UNFAVORITE,
-            (true, false) => s::REMOVE_FAVORITE,
-            (false, true) => s::FAVORITE,
-            (false, false) => s::ADD_FAVORITE,
+            (true, true) => s::unfavorite(),
+            (true, false) => s::remove_favorite(),
+            (false, true) => s::favorite(),
+            (false, false) => s::add_favorite(),
         };
         item(label, Icon::Favorite, x(X::Favorite(songs.clone()))).hint("F")
     }
@@ -162,7 +162,7 @@ impl App {
         match &self.page {
             Page::Playlist(PlRef::User(_)) => Some(
                 item(
-                    s::REMOVE_FROM_PLAYLIST,
+                    s::remove_from_playlist(),
                     Icon::Close,
                     x(X::RemoveFromPlaylist(songs.clone())),
                 )
@@ -193,17 +193,21 @@ impl App {
         if selected.len() > 1 {
             let songs: Arc<[usize]> = selected.into();
             return vec![
-                item(s::PLAY, Icon::PlayArrow, Some(Act::Play(songs.clone(), 0)))
-                    .hint("Enter")
-                    .into(),
                 item(
-                    s::PLAY_NEXT,
+                    s::play(),
+                    Icon::PlayArrow,
+                    Some(Act::Play(songs.clone(), 0)),
+                )
+                .hint("Enter")
+                .into(),
+                item(
+                    s::play_next(),
                     Icon::PlaylistPlay,
                     Some(Act::PlayNext(songs.clone())),
                 )
                 .into(),
                 item(
-                    s::ADD_TO_QUEUE,
+                    s::add_to_queue(),
                     Icon::QueueMusic,
                     Some(Act::AddToQueue(songs.clone())),
                 )
@@ -211,7 +215,7 @@ impl App {
                 Entry::Divider,
                 self.add_to_playlist(Some(songs.clone())).into(),
                 self.favorite_item(&songs, true).into(),
-                item(s::EDIT_TAGS, Icon::Edit, x(X::EditTags(songs.clone())))
+                item(s::edit_tags(), Icon::Edit, x(X::EditTags(songs.clone())))
                     .hint("Ctrl E")
                     .into(),
                 Entry::Divider,
@@ -219,10 +223,10 @@ impl App {
             .into_iter()
             .chain(self.remove_from_playlist(&songs))
             .chain([
-                item(s::REMOVE_FROM_APP, Icon::VisibilityOff, x(X::Hide(songs)))
+                item(s::remove_from_app(), Icon::VisibilityOff, x(X::Hide(songs)))
                     .hint(self.hide_hint())
                     .into(),
-                item(s::DELETE_FROM_DEVICE, Icon::Delete, None)
+                item(s::delete_from_device(), Icon::Delete, None)
                     .hint("Shift Del")
                     .danger()
                     .into(),
@@ -239,18 +243,18 @@ impl App {
             .smart_available()
             .then(|| Act::SmartFrom(list.clone(), pos));
         vec![
-            item(s::PLAY, Icon::PlayArrow, Some(Act::Play(list, pos)))
+            item(s::play(), Icon::PlayArrow, Some(Act::Play(list, pos)))
                 .hint("Enter")
                 .into(),
-            item(s::SMART_FROM_HERE, Icon::Mark, smart_from).into(),
+            item(s::smart_from_here(), Icon::Mark, smart_from).into(),
             item(
-                s::PLAY_NEXT,
+                s::play_next(),
                 Icon::PlaylistPlay,
                 Some(Act::PlayNext(one.clone())),
             )
             .into(),
             item(
-                s::ADD_TO_QUEUE,
+                s::add_to_queue(),
                 Icon::QueueMusic,
                 Some(Act::AddToQueue(one.clone())),
             )
@@ -262,23 +266,23 @@ impl App {
         .into_iter()
         .chain(self.remove_from_playlist(&one))
         .chain([
-            item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
-            item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
-            item(s::SHOW_ON_MAP, Icon::Map, self.show_on_map(song)).into(),
-            item(s::INFORMATION, Icon::Info, x(X::Info(song)))
+            item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
+            item(s::go_to_artist(), Icon::Person, artist.map(Act::Artist)).into(),
+            item(s::show_on_map(), Icon::Map, self.show_on_map(song)).into(),
+            item(s::information(), Icon::Info, x(X::Info(song)))
                 .hint("Ctrl I")
                 .into(),
-            item(s::EDIT_TAGS, Icon::Edit, x(X::EditTags(one.clone())))
+            item(s::edit_tags(), Icon::Edit, x(X::EditTags(one.clone())))
                 .hint("Ctrl E")
                 .into(),
             Entry::Divider,
             self.no_rec_track(Some(song)).into(),
             self.no_rec_artist(Some(song)).into(),
             Entry::Divider,
-            item(s::REMOVE_FROM_APP, Icon::VisibilityOff, x(X::Hide(one)))
+            item(s::remove_from_app(), Icon::VisibilityOff, x(X::Hide(one)))
                 .hint(self.hide_hint())
                 .into(),
-            item(s::DELETE_FROM_DEVICE, Icon::Delete, None)
+            item(s::delete_from_device(), Icon::Delete, None)
                 .hint("Shift Del")
                 .danger()
                 .into(),
@@ -320,28 +324,28 @@ impl App {
             (i != c && to != i).then_some(to)
         };
         vec![
-            item(s::PLAY, Icon::PlayArrow, Some(Act::QueuePlay(i)))
+            item(s::play(), Icon::PlayArrow, Some(Act::QueuePlay(i)))
                 .hint("Enter")
                 .into(),
             item(
-                s::PLAY_NEXT,
+                s::play_next(),
                 Icon::PlaylistPlay,
                 next_slot.map(|to| Act::QueueMove(i, to)),
             )
             .into(),
             Entry::Divider,
-            item(s::REMOVE, Icon::Close, Some(Act::QueueRemove(i)))
+            item(s::remove(), Icon::Close, Some(Act::QueueRemove(i)))
                 .hint("Del")
                 .into(),
             item(
-                s::MOVE_UP,
+                s::move_up(),
                 Icon::ArrowUpward,
                 (i > 0).then(|| Act::QueueMove(i, i - 1)),
             )
             .hint("Alt \u{2191}")
             .into(),
             item(
-                s::MOVE_DOWN,
+                s::move_down(),
                 Icon::ArrowDownward,
                 (i + 1 < len).then(|| Act::QueueMove(i, i + 1)),
             )
@@ -349,11 +353,15 @@ impl App {
             .into(),
             Entry::Divider,
             self.add_to_playlist(song.map(|s| Arc::from([s]))).into(),
-            item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
-            item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
-            item(s::INFORMATION, Icon::Info, song.and_then(|s| x(X::Info(s))))
-                .hint("Ctrl I")
-                .into(),
+            item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
+            item(s::go_to_artist(), Icon::Person, artist.map(Act::Artist)).into(),
+            item(
+                s::information(),
+                Icon::Info,
+                song.and_then(|s| x(X::Info(s))),
+            )
+            .hint("Ctrl I")
+            .into(),
             // The phone's queue row opens the track's own sheet, with these in it.
             Entry::Divider,
             self.no_rec_track(song).into(),
@@ -382,7 +390,7 @@ impl App {
             .collect();
         sleep.push(
             item(
-                s::SLEEP_END_OF_TRACK,
+                s::sleep_end_of_track(),
                 Icon::Bedtime,
                 has_track.then_some(Act::Sleep(SleepRequest::EndOfTrack)),
             )
@@ -394,24 +402,24 @@ impl App {
                 SleepTimerState::Countdown { remaining_minutes } => {
                     format!(
                         "{} \u{b7} {}",
-                        s::SLEEP_OFF,
+                        s::sleep_off(),
                         s::sleep_remaining(remaining_minutes as i64)
                     )
                 }
-                _ => s::SLEEP_OFF.to_string(),
+                _ => s::sleep_off().to_string(),
             };
             sleep.push(Entry::Divider);
             sleep.push(item(&label, Icon::Close, Some(Act::Sleep(SleepRequest::Cancel))).into());
         }
         vec![
             item(
-                s::PLAY_NEXT,
+                s::play_next(),
                 Icon::PlaylistPlay,
                 one.clone().map(Act::PlayNext),
             )
             .into(),
             item(
-                s::ADD_TO_QUEUE,
+                s::add_to_queue(),
                 Icon::QueueMusic,
                 one.clone().map(Act::AddToQueue),
             )
@@ -419,50 +427,54 @@ impl App {
             Entry::Divider,
             match &one {
                 Some(o) => self.favorite_item(o, false).into(),
-                None => item(s::ADD_FAVORITE, Icon::Favorite, None).into(),
+                None => item(s::add_favorite(), Icon::Favorite, None).into(),
             },
             self.add_to_playlist(one.clone()).into(),
-            item(s::GO_TO_ALBUM, Icon::Album, album.map(Act::Album)).into(),
-            item(s::GO_TO_ARTIST, Icon::Person, artist.map(Act::Artist)).into(),
+            item(s::go_to_album(), Icon::Album, album.map(Act::Album)).into(),
+            item(s::go_to_artist(), Icon::Person, artist.map(Act::Artist)).into(),
             item(
-                s::SHOW_ON_MAP,
+                s::show_on_map(),
                 Icon::Map,
                 song.and_then(|s| self.show_on_map(s)),
             )
             .into(),
-            item(s::INFORMATION, Icon::Info, song.and_then(|s| x(X::Info(s))))
-                .hint("Ctrl I")
-                .into(),
             item(
-                s::EDIT_TAGS,
+                s::information(),
+                Icon::Info,
+                song.and_then(|s| x(X::Info(s))),
+            )
+            .hint("Ctrl I")
+            .into(),
+            item(
+                s::edit_tags(),
                 Icon::Edit,
                 one.clone().and_then(|o| x(X::EditTags(o))),
             )
             .hint("Ctrl E")
             .into(),
-            item(s::SLEEP_TIMER, Icon::Bedtime, None)
+            item(s::sleep_timer(), Icon::Bedtime, None)
                 .submenu(sleep)
                 .into(),
             Entry::Divider,
-            item(s::MODE_TITLE, Icon::Mark, None)
+            item(s::mode_title(), Icon::Mark, None)
                 .submenu(self.mode_items())
                 .into(),
             if self.smart_available() {
                 self.queue_length_item().into()
             } else {
-                item(s::QUEUE_LENGTH, Icon::QueueMusic, None).into()
+                item(s::queue_length(), Icon::QueueMusic, None).into()
             },
             Entry::Divider,
             self.no_rec_track(song).into(),
             self.no_rec_artist(song).into(),
             Entry::Divider,
             item(
-                s::REMOVE_FROM_APP,
+                s::remove_from_app(),
                 Icon::VisibilityOff,
                 one.and_then(|o| x(X::Hide(o))),
             )
             .into(),
-            item(s::DELETE_FROM_DEVICE, Icon::Delete, None)
+            item(s::delete_from_device(), Icon::Delete, None)
                 .danger()
                 .into(),
         ]
@@ -470,11 +482,16 @@ impl App {
 
     pub(super) fn album_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
         vec![
-            item(s::EDIT_ALBUM, Icon::Edit, None).into(),
+            item(s::edit_album(), Icon::Edit, None).into(),
             Entry::Divider,
-            item(s::PLAY, Icon::PlayArrow, Some(Act::Play(songs.clone(), 0))).into(),
-            item(s::SHUFFLE, Icon::Shuffle, Some(Act::Shuffle(songs))).into(),
-            item(s::SELECT_ALL, Icon::SelectAll, Some(Act::SelectAll))
+            item(
+                s::play(),
+                Icon::PlayArrow,
+                Some(Act::Play(songs.clone(), 0)),
+            )
+            .into(),
+            item(s::shuffle(), Icon::Shuffle, Some(Act::Shuffle(songs))).into(),
+            item(s::select_all(), Icon::SelectAll, Some(Act::SelectAll))
                 .hint("Ctrl A")
                 .into(),
         ]
@@ -483,10 +500,10 @@ impl App {
     pub(super) fn track_sort_menu(&self) -> Vec<Entry<Act>> {
         let (cur, dir) = self.track_sort;
         [
-            (SongSort::Title, s::SORT_TITLE),
-            (SongSort::Artist, s::SORT_ARTIST),
-            (SongSort::Recent, s::SORT_DATE_ADDED),
-            (SongSort::Modified, s::SORT_DATE_MODIFIED),
+            (SongSort::Title, s::sort_title()),
+            (SongSort::Artist, s::sort_artist()),
+            (SongSort::Recent, s::sort_date_added()),
+            (SongSort::Modified, s::sort_date_modified()),
         ]
         .into_iter()
         .map(|(by, label)| {
@@ -502,10 +519,10 @@ impl App {
     pub(super) fn album_sort_menu(&self) -> Vec<Entry<Act>> {
         let (cur, dir) = self.album_sort;
         [
-            (AlbumSort::Title, s::SORT_TITLE),
-            (AlbumSort::Artist, s::SORT_ARTIST),
-            (AlbumSort::Year, s::SORT_YEAR),
-            (AlbumSort::Recent, s::SORT_RECENT),
+            (AlbumSort::Title, s::sort_title()),
+            (AlbumSort::Artist, s::sort_artist()),
+            (AlbumSort::Year, s::sort_year()),
+            (AlbumSort::Recent, s::sort_recent()),
         ]
         .into_iter()
         .map(|(by, label)| {

@@ -1,0 +1,524 @@
+# LatentJam desktop: the window's own words in Polish (pl).
+# Translated for the desktop, not reviewed by a native speaker.
+#
+# Each entry: [key], notes (##), the English (en:), then the translation; a plural
+# gives each form the language needs (one, few, many).
+# Placeholders (%1$s, %1$d) stay as they are. Regenerate with
+# `python3 tools/i18n_strings.py` in desktop/.
+
+[search]
+## The sidebar search field's name and the menu item that focuses it.
+en: Search
+pl: Szukaj
+
+[move_up]
+## A queue row's menu: move the track one place up.
+en: Move up
+pl: Przenieś wyżej
+
+[move_down]
+en: Move down
+pl: Przenieś niżej
+
+[queue_empty]
+en: The queue is empty.
+pl: Kolejka jest pusta.
+
+[mode_smart_planning]
+## Tooltip while SMART picks the next track.
+en: SMART is choosing the next track…
+pl: SMART wybiera następny utwór…
+
+[mode_smart_off]
+en: SMART is off in Settings
+pl: SMART jest wyłączony w Ustawieniach
+
+[mode_smart_no_models]
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+en: SMART needs the analysis models, which this copy came without
+pl: SMART wymaga modeli analizy, a ta kopia ich nie zawiera
+
+[use_smart_body]
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+en: When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+pl: Po wyłączeniu LatentJam jest zwykłym odtwarzaczem: nie ma trybu SMART, a Twoja muzyka nie jest analizowana.
+
+[time_toggle]
+## Tooltip of the player's time, which switches between the track's length and the time left.
+en: Show length or time left
+pl: Pokaż długość lub pozostały czas
+
+[mute]
+## Tooltip of the volume button.
+en: Mute
+pl: Wycisz
+
+[unmute]
+en: Unmute
+pl: Wyłącz wyciszenie
+
+[open_player]
+## Tooltip: open the big full-window player.
+en: Open player
+pl: Otwórz odtwarzacz
+
+[close_player]
+en: Close player
+pl: Zamknij odtwarzacz
+
+[not_yet]
+## Tooltip of a control whose feature the desktop app does not have yet.
+en: Not in the desktop app yet
+pl: Jeszcze niedostępne w aplikacji na komputer
+
+[add_folder]
+## Button: add a folder of music files to the library (title case in English).
+en: Add Music Folder
+pl: Dodaj folder z muzyką
+
+[add_folder_hint]
+en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+pl: Dodaj folder ze swoją muzyką. LatentJam odczytuje go tam, gdzie jest, i niczego w nim nie zmienia.
+
+[refresh]
+## Button: read the music folders again.
+en: Refresh
+pl: Odśwież
+
+[remaining_time]
+## A settings switch: the player shows the time left instead of the length.
+en: Show remaining time
+pl: Pokazuj pozostały czas
+
+[theme_system_unknown]
+en: This system does not say whether it is light or dark, so LatentJam stays dark.
+pl: Ten system nie podaje, czy używa jasnego, czy ciemnego motywu, więc LatentJam pozostaje ciemny.
+
+[shape_note]
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+en: Corners of menus, buttons, chips and covers across the app.
+pl: Narożniki menu, przycisków, chipów i okładek w całej aplikacji.
+
+[reverse_order]
+## A sort menu item: sort the other way round.
+en: Reverse order
+pl: Odwrotna kolejność
+
+[reading_library]
+en: Reading your music…
+pl: Odczytywanie Twojej muzyki…
+
+[add_to_playlist_soon]
+en: Playlists are not in the desktop app yet
+pl: Playlisty nie są jeszcze dostępne w aplikacji na komputer
+
+[close_queue]
+en: Close queue
+pl: Zamknij kolejkę
+
+[soon]
+en: This page is not in the desktop app yet. It comes in a later version.
+pl: Tej strony nie ma jeszcze w aplikacji na komputer. Pojawi się w jednej z kolejnych wersji.
+
+[playlists_soon]
+en: Your playlists and the automatic ones.
+pl: Twoje playlisty i te automatyczne.
+
+[folders_soon]
+en: Your music by the folders it lives in.
+pl: Twoja muzyka według folderów, w których się znajduje.
+
+[statistics_soon]
+en: What you listen to, and when.
+pl: Czego słuchasz i kiedy.
+
+[map_hint]
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+en: Scroll to zoom, drag to move.
+pl: Przewiń, aby powiększyć, przeciągnij, aby przesunąć.
+
+[map_zoom_in]
+en: Zoom in
+pl: Powiększ
+
+[map_zoom_out]
+en: Zoom out
+pl: Pomniejsz
+
+[map_smart_off]
+en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+pl: Mapa powstaje z analizy SMART. Włącz „Używaj SMART” w Ustawieniach, aby ją zobaczyć.
+
+[map_updating]
+en: Updating…
+pl: Aktualizowanie…
+
+[map_legend_few_plays]
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+en: fewer plays
+pl: mniej odtworzeń
+
+[map_legend_many_plays]
+en: more plays
+pl: więcej odtworzeń
+
+[scroll_left]
+## Tooltips of the arrows that scroll a row of For You cards.
+en: Scroll left
+pl: Przewiń w lewo
+
+[scroll_right]
+en: Scroll right
+pl: Przewiń w prawo
+
+[keep_together_note]
+en: SMART keeps this playlist’s tracks together.
+pl: SMART trzyma utwory tej playlisty razem.
+
+[m3u_soon]
+en: M3U files are not in the desktop app yet
+pl: Pliki M3U nie są jeszcze obsługiwane w aplikacji na komputer
+
+[playlists_empty]
+en: Create a playlist to keep your music together.
+pl: Utwórz playlistę, aby zebrać swoją muzykę.
+
+[untitled_playlist]
+en: Untitled playlist
+pl: Playlista bez tytułu
+
+[edit_note]
+## In the tag editor: changes are written into the music file itself.
+en: Saved into the file itself, so every app sees the correction.
+pl: Zapisywane w samym pliku, więc poprawkę zobaczą wszystkie aplikacje.
+
+[bulk_will_remove]
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+en: will be removed
+pl: zostanie usunięte
+
+[tags_saved]
+## A snack after the tags were written.
+en: Tags saved
+pl: Tagi zapisane
+
+[stats_note]
+## Statistics' footnote.
+en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+pl: Na podstawie zapisanej historii, w strefie czasowej tego urządzenia; aktualizacja następuje po zakończeniu lub zmianie utworu. Listy pokazują utwory, które wciąż są w bibliotece.
+
+[stats_note_utc]
+en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+pl: Na podstawie zapisanej historii. Dni i godziny liczone są w UTC: nie udało się odczytać strefy czasowej tego komputera.
+
+[stats_loading]
+en: Reading your listening history…
+pl: Odczytywanie historii słuchania…
+
+[set_appearance_sub]
+## Settings list: what the Appearance section holds.
+en: Theme, shape and language
+pl: Motyw, kształt i język
+
+[set_library_sub]
+en: Folders, refresh and hidden tracks
+pl: Foldery, odświeżanie i ukryte utwory
+
+[set_smart_sub]
+## Settings list: what the SMART engine section holds.
+en: Library analysis
+pl: Analiza biblioteki
+
+[set_smart_body]
+en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+pl: SMART układa kolejkę według brzmienia Twoich utworów. Każdy utwór jest odsłuchiwany raz, na tym komputerze, i nic go nie opuszcza.
+
+[analysis]
+## The card about analysing the library's sound.
+en: Library analysis
+pl: Analiza biblioteki
+
+[analysis_no_models]
+en: This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+pl: Ta kopia LatentJam nie zawiera modeli analizy, więc nic nie jest analizowane. Muzyka gra jak zwykle.
+
+[analysis_waiting_library]
+en: Starts when the library has been read
+pl: Rozpocznie się po odczytaniu biblioteki
+
+[analysis_no_tracks]
+en: Add a music folder to analyse its tracks
+pl: Dodaj folder z muzyką, aby przeanalizować jego utwory
+
+[analysis_show]
+## Button: show the list of tracks the analysis could not read.
+en: Show
+pl: Pokaż
+
+[analysis_sidebar_paused]
+## The sidebar's short line while the analysis is paused.
+en: Analysis paused
+pl: Analiza wstrzymana
+
+[set_about_sub]
+## Settings list: what the About section holds.
+en: License and source code
+pl: Licencja i kod źródłowy
+
+[freq_note]
+## Under the equalizer's graph.
+en: Frequency in Hz · gain in dB
+pl: Częstotliwość w Hz · wzmocnienie w dB
+
+[output_level_note]
+## Under the output level slider (a pre-amplifier before the equalizer).
+en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+pl: Ścisza wszystko, co gra, przed korektorem: zapas dla podbitych pasm bez przesterowania.
+
+[gapless_note]
+## Under the smooth transitions (crossfade) setting.
+en: With transitions off, albums made to play without gaps play without gaps.
+pl: Przy wyłączonych przejściach albumy stworzone do grania bez przerw grają bez przerw.
+
+[folders_in_library]
+en: Music folders
+pl: Foldery z muzyką
+
+[remove_folder]
+en: Remove folder
+pl: Usuń folder
+
+[folder_remove_note]
+en: Removing a folder only stops LatentJam reading it; its files stay where they are.
+pl: Usunięcie folderu sprawia tylko, że LatentJam przestaje go odczytywać; pliki zostają na miejscu.
+
+[remember_searches_body]
+en: Show what you searched for before you type.
+pl: Pokazuj wcześniejsze wyszukiwania, zanim zaczniesz pisać.
+
+[about_body]
+## About: what the app is.
+en: An on-device music player. Free software under the Apache License 2.0.
+pl: Odtwarzacz muzyki działający na urządzeniu. Wolne oprogramowanie na licencji Apache License 2.0.
+
+[about_licenses]
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+en: The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+pl: Ikony to Material Symbols (Apache-2.0), a czcionka to Roboto (SIL Open Font License 1.1). Wszystkie komponenty i ich licencje są wymienione w sekcji „Licencje firm trzecich”.
+
+[doc_third_party]
+## About: buttons that open a licence file in the system's app.
+en: Third-party licenses
+pl: Licencje firm trzecich
+
+[doc_texts]
+en: License texts
+pl: Teksty licencji
+
+[doc_rust]
+en: Rust standard library notices
+pl: Informacje biblioteki standardowej Rust
+
+[doc_model]
+en: Model license
+pl: Licencja modelu
+
+[doc_missing]
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+en: This copy of LatentJam was installed without this file.
+pl: Ta kopia LatentJam została zainstalowana bez tego pliku.
+
+[doc_open_failed]
+en: Could not open the file.
+pl: Nie udało się otworzyć pliku.
+
+[kilobytes]
+## %1$s: a size such as 512, in kilobytes.
+en: %1$s KB
+pl: %1$s KB
+
+[source_line]
+## The source code's address follows (%1$s).
+en: Source code: %1$s
+pl: Kod źródłowy: %1$s
+
+[mode_tooltip]
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+en: Playback mode: %1$s. Click to change, right-click to choose.
+pl: Tryb odtwarzania: %1$s. Kliknij, aby zmienić, lub kliknij prawym przyciskiem, aby wybrać.
+
+[mode_smart_learning_tags]
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+pl: Przeanalizowano utworów: %1$d z %2$d; dopóki nie będzie ich %3$d, SMART wybiera według tagów
+
+[mode_smart_learning_mixed]
+en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+pl: Przeanalizowano utworów: %1$d z %2$d; SMART wybiera spośród nich, a po utworze jeszcze nieprzeanalizowanym — według tagów
+
+[scan_looking]
+en: Looking for music files…
+pl: Szukanie plików muzycznych…
+
+[scan_progress]
+en: %1$d of %2$d files read
+pl: Odczytano plików: %1$d z %2$d
+
+[analysis_sidebar]
+## The sidebar's line while the library is analysed.
+en: Analysing · %1$d of %2$d
+pl: Analiza · %1$d z %2$d
+
+[analysis_slower_playing]
+en: Slower while music plays
+pl: Wolniej, gdy gra muzyka
+
+[analysis_slower_battery]
+en: Slower on battery
+pl: Wolniej na baterii
+
+[analysis_slower_playing_battery]
+en: Slower while music plays on battery
+pl: Wolniej, gdy gra muzyka na baterii
+
+[hidden]
+## A snack after tracks were hidden from LatentJam (their files stay).
+en.one: Removed from LatentJam
+en.other: %1$d tracks removed from LatentJam
+pl.one: Usunięto z LatentJam
+pl.few: Usunięto z LatentJam %1$d utwory
+pl.many: Usunięto z LatentJam %1$d utworów
+
+[hidden_count]
+en.one: %1$d hidden track
+en.other: %1$d hidden tracks
+pl.one: %1$d ukryty utwór
+pl.few: %1$d ukryte utwory
+pl.many: %1$d ukrytych utworów
+
+[playlist_missing]
+en.one: %1$d track in this playlist is not on this computer.
+en.other: %1$d tracks in this playlist are not on this computer.
+pl.one: %1$d utwór z tej playlisty nie znajduje się na tym komputerze.
+pl.few: %1$d utwory z tej playlisty nie znajdują się na tym komputerze.
+pl.many: %1$d utworów z tej playlisty nie znajduje się na tym komputerze.
+
+[bulk_refused]
+en.one: %1$d file can't be edited and is left as it is.
+en.other: %1$d files can't be edited and are left as they are.
+pl.one: %1$d pliku nie można edytować i pozostaje on bez zmian.
+pl.few: %1$d plików nie można edytować i pozostają one bez zmian.
+pl.many: %1$d plików nie można edytować i pozostają one bez zmian.
+
+[language_system]
+## The choice that follows the computer's own language list.
+en: System default
+pl: Zgodnie z systemem
+
+[language_note]
+## Under the language choices.
+en: LatentJam follows your system's language unless you choose one here.
+pl: LatentJam używa języka systemu, chyba że wybierzesz inny tutaj.
+
+[menu_about]
+## %1$s is the app's name, LatentJam.
+en: About %1$s
+pl: O programie %1$s
+
+[menu_settings]
+en: Settings…
+pl: Ustawienia…
+
+[menu_services]
+en: Services
+pl: Usługi
+
+[menu_hide]
+en: Hide %1$s
+pl: Ukryj %1$s
+
+[menu_hide_others]
+en: Hide Others
+pl: Ukryj pozostałe
+
+[menu_show_all]
+en: Show All
+pl: Pokaż wszystkie
+
+[menu_quit]
+en: Quit %1$s
+pl: Zakończ %1$s
+
+[menu_file]
+en: File
+pl: Plik
+
+[menu_add_folder]
+en: Add Music Folder…
+pl: Dodaj folder z muzyką…
+
+[menu_close_window]
+en: Close Window
+pl: Zamknij okno
+
+[menu_view]
+en: View
+pl: Widok
+
+[menu_search]
+en: Search
+pl: Szukaj
+
+[menu_player]
+## The big full-window player.
+en: Player
+pl: Odtwarzacz
+
+[menu_full_screen]
+en: Enter Full Screen
+pl: Włącz tryb pełnoekranowy
+
+[menu_controls]
+## The menu of the playback controls.
+en: Controls
+pl: Sterowanie
+
+[menu_play_pause]
+en: Play/Pause
+pl: Odtwórz/wstrzymaj
+
+[menu_volume_up]
+en: Volume Up
+pl: Zwiększ głośność
+
+[menu_volume_down]
+en: Volume Down
+pl: Zmniejsz głośność
+
+[menu_mute]
+en: Mute
+pl: Wycisz
+
+[menu_repeat]
+en: Repeat
+pl: Powtarzaj
+
+[menu_edit_tags]
+en: Edit Tags…
+pl: Edytuj tagi…
+
+[menu_window]
+en: Window
+pl: Okno
+
+[menu_minimize]
+en: Minimize
+pl: Minimalizuj
+
+[menu_zoom]
+en: Zoom
+pl: Zmień rozmiar
+
+[menu_bring_all_to_front]
+en: Bring All to Front
+pl: Wszystko na wierzch

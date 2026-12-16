@@ -61,7 +61,7 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
             None,
             true,
             Some(Message::Back),
-            s::BACK,
+            s::back(),
             p,
         ));
     }
@@ -87,7 +87,7 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
             Some(p.primary),
             true,
             Some(Message::ShuffleAll),
-            s::SHUFFLE_ALL,
+            s::shuffle_all(),
             p,
         ));
     }
@@ -117,7 +117,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             None,
             true,
             Some(Message::Nothing),
-            s::MORE,
+            s::more(),
             p,
         ),
         |r| Message::Menu(MenuKind::Selection, r),
@@ -139,7 +139,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
                 None,
                 true,
                 Some(Message::ClearSelection),
-                s::CLOSE,
+                s::close(),
                 p
             ),
             container(label(
@@ -156,7 +156,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 app.look,
                 Kind::Filled,
-                s::PLAY,
+                s::play(),
                 Some(Icon::PlayArrow),
                 36.0,
                 Some(Message::Act(crate::app::Act::Play(selected.clone(), 0)))
@@ -164,7 +164,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 app.look,
                 Kind::Tonal,
-                s::ADD_TO_QUEUE,
+                s::add_to_queue(),
                 Some(Icon::QueueMusic),
                 36.0,
                 Some(Message::Act(crate::app::Act::AddToQueue(selected.clone())))
@@ -173,9 +173,9 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
                 app.look,
                 Kind::Tonal,
                 if app.x.stores.all_favorite(&app.ids(&selected)) {
-                    s::UNFAVORITE
+                    s::unfavorite()
                 } else {
-                    s::FAVORITE
+                    s::favorite()
                 },
                 Some(Icon::Favorite),
                 36.0,
@@ -184,7 +184,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 app.look,
                 Kind::Tonal,
-                s::EDIT_TAGS,
+                s::edit_tags(),
                 Some(Icon::Edit),
                 36.0,
                 Some(Message::X(X::EditTags(selected.clone())))
@@ -193,7 +193,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
             kind_button(
                 app.look,
                 Kind::Text,
-                s::SELECT_ALL,
+                s::select_all(),
                 Some(Icon::SelectAll),
                 36.0,
                 Some(Message::Act(crate::app::Act::SelectAll))
@@ -278,7 +278,7 @@ pub(super) fn sort_pill_dir<'a>(app: &'a App, field: &str, descending: Option<bo
         row![
             open,
             divider,
-            tip(arrow, s::REVERSE_ORDER, p, tooltip::Position::Bottom)
+            tip(arrow, s::reverse_order(), p, tooltip::Position::Bottom)
         ]
         .align_y(Alignment::Center),
     )
@@ -372,10 +372,10 @@ pub(super) fn track_head<'a>(
     h.shuffle = app.list.sections.count() > 0;
     if sort {
         let label = match app.track_sort.0 {
-            lj_library::SongSort::Title => s::SORT_TITLE,
-            lj_library::SongSort::Artist => s::SORT_ARTIST,
-            lj_library::SongSort::Recent => s::SORT_DATE_ADDED,
-            lj_library::SongSort::Modified => s::SORT_DATE_MODIFIED,
+            lj_library::SongSort::Title => s::sort_title(),
+            lj_library::SongSort::Artist => s::sort_artist(),
+            lj_library::SongSort::Recent => s::sort_date_added(),
+            lj_library::SongSort::Modified => s::sort_date_modified(),
         };
         h.mid = Some(sort_pill(
             app,
@@ -389,7 +389,7 @@ pub(super) fn track_head<'a>(
 fn tracks<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let head = track_head(
         app,
-        s::TAB_TRACKS.to_string(),
+        s::tab_tracks().to_string(),
         s::tracks(app.lib.songs.len()),
         false,
         true,
@@ -466,7 +466,7 @@ fn album_sub(app: &App, a: usize) -> String {
     let artist = album
         .artist
         .clone()
-        .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+        .unwrap_or_else(|| s::unknown_artist().to_string());
     match lj_library::catalog::release_year(&album.tracks) {
         Some(y) => format!("{artist} \u{b7} {y}"),
         None => artist,
@@ -476,12 +476,12 @@ fn album_sub(app: &App, a: usize) -> String {
 fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let label_s = match app.album_sort.0 {
-        lj_library::AlbumSort::Title => s::SORT_TITLE,
-        lj_library::AlbumSort::Artist => s::SORT_ARTIST,
-        lj_library::AlbumSort::Year => s::SORT_YEAR,
-        lj_library::AlbumSort::Recent => s::SORT_RECENT,
+        lj_library::AlbumSort::Title => s::sort_title(),
+        lj_library::AlbumSort::Artist => s::sort_artist(),
+        lj_library::AlbumSort::Year => s::sort_year(),
+        lj_library::AlbumSort::Recent => s::sort_recent(),
     };
-    let mut h = Head::new(s::TAB_ALBUMS);
+    let mut h = Head::new(s::tab_albums());
     h.mid = Some(sort_pill(
         app,
         label_s,
@@ -509,7 +509,7 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 let title = album
                     .title
                     .clone()
-                    .unwrap_or_else(|| s::UNKNOWN_ALBUM.to_string());
+                    .unwrap_or_else(|| s::unknown_album().to_string());
                 let card = container(
                     column![
                         cover(p, picture, side, app.look.r(16.0), 1.0),
@@ -575,16 +575,16 @@ fn albums<'a>(app: &'a App, f: &Frame) -> El<'a> {
 fn groups<'a>(app: &'a App) -> El<'a> {
     let artists = app.page == Page::Artists;
     let mut h = Head::new(if artists {
-        s::TAB_ARTISTS
+        s::tab_artists()
     } else {
-        s::TAB_GENRES
+        s::tab_genres()
     });
     let p = app.look.p;
     h.mid = Some(
         container(
             row![
                 icon(Icon::Sort, 16.0, p.dim, false),
-                label(s::NAME, Type::new(13.0, 18.0, MEDIUM), p.on),
+                label(s::name(), Type::new(13.0, 18.0, MEDIUM), p.on),
                 icon(Icon::ArrowUpward, 16.0, p.on, false)
             ]
             .spacing(6)
@@ -611,7 +611,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                 let name = a
                     .name
                     .clone()
-                    .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+                    .unwrap_or_else(|| s::unknown_artist().to_string());
                 let sub = format!(
                     "{} \u{2022} {}",
                     s::tracks(a.tracks.len()),
@@ -624,7 +624,7 @@ fn groups<'a>(app: &'a App) -> El<'a> {
                 let name = x
                     .name
                     .clone()
-                    .unwrap_or_else(|| s::UNKNOWN_GENRE.to_string());
+                    .unwrap_or_else(|| s::unknown_genre().to_string());
                 let first = x.tracks.first().and_then(|t| app.lib.index_of(t));
                 group_row(
                     app,
@@ -658,7 +658,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
                 None,
                 true,
                 Some(Message::Nothing),
-                s::MORE,
+                s::more(),
                 p,
             ),
             |r| Message::Menu(MenuKind::Album, r),
@@ -679,11 +679,11 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
     let title = album
         .title
         .clone()
-        .unwrap_or_else(|| s::UNKNOWN_ALBUM.to_string());
+        .unwrap_or_else(|| s::unknown_album().to_string());
     let artist = album
         .artist
         .clone()
-        .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string());
+        .unwrap_or_else(|| s::unknown_artist().to_string());
     let artist_index = album
         .artist
         .as_ref()
@@ -768,7 +768,7 @@ pub(super) fn hero_buttons_with<'a>(
         Some(p.highest),
         true,
         can.then_some(smart),
-        s::SMART_FROM_HERE,
+        s::smart_from_here(),
         p,
     );
     row![
@@ -780,7 +780,7 @@ pub(super) fn hero_buttons_with<'a>(
             Some(p.highest),
             true,
             Some(shuffle),
-            s::SHUFFLE,
+            s::shuffle(),
             p
         ),
         icon_button(
@@ -791,7 +791,7 @@ pub(super) fn hero_buttons_with<'a>(
             Some(p.primary),
             true,
             Some(play),
-            s::PLAY,
+            s::play(),
             p
         ),
         smart,
@@ -812,7 +812,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 (
                     a.name
                         .clone()
-                        .unwrap_or_else(|| s::UNKNOWN_ARTIST.to_string()),
+                        .unwrap_or_else(|| s::unknown_artist().to_string()),
                     a.tracks.len(),
                 )
             })
@@ -826,7 +826,7 @@ fn group_page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 (
                     g.name
                         .clone()
-                        .unwrap_or_else(|| s::UNKNOWN_GENRE.to_string()),
+                        .unwrap_or_else(|| s::unknown_genre().to_string()),
                     g.tracks.len(),
                 )
             })
@@ -855,7 +855,7 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .center_y(Length::Fixed(size::HEADER))
             .into()
     } else {
-        header(app, Head::new(s::SEARCH))
+        header(app, Head::new(s::search()))
     };
     let q = app.search.trim();
     if q.is_empty() {
@@ -865,12 +865,12 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
             col = col.push(Space::new().height(12));
             col = col.push(
                 row![
-                    label(s::RECENT_SEARCHES, Type::new(12.0, 16.0, MEDIUM), p.dim),
+                    label(s::recent_searches(), Type::new(12.0, 16.0, MEDIUM), p.dim),
                     Space::new().width(Length::Fill),
                     kind_button(
                         app.look,
                         Kind::Text,
-                        s::CLEAR,
+                        s::clear(),
                         None,
                         32.0,
                         Some(Message::X(X::RecentClear))
@@ -892,7 +892,7 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
                             None,
                             true,
                             Some(Message::X(X::RecentForget(q.clone()))),
-                            s::FORGET,
+                            s::forget(),
                             p
                         )
                     ]
@@ -955,7 +955,7 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let body: El<'a> = match &app.scanning {
         Some(progress) => empty_state(
             p,
-            s::READING_LIBRARY,
+            s::reading_library(),
             &s::scan_progress(progress.done, progress.found),
             None,
         ),
@@ -964,7 +964,7 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 kind_button(
                     app.look,
                     Kind::Filled,
-                    s::ADD_FOLDER,
+                    s::add_folder(),
                     Some(Icon::CreateNewFolder),
                     40.0,
                     Some(Message::AddFolder)
@@ -973,7 +973,12 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
             ]
             .spacing(10)
             .align_y(Alignment::Center);
-            empty_state(p, s::LIBRARY_EMPTY, s::ADD_FOLDER_HINT, Some(action.into()))
+            empty_state(
+                p,
+                s::library_empty(),
+                s::add_folder_hint(),
+                Some(action.into()),
+            )
         }
     };
     main_area(app, head, body, false)
@@ -983,9 +988,9 @@ pub(super) fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
     let p = app.look.p;
     let head = header(app, Head::new(page_name(page)));
     let line = match page {
-        Page::Playlists => s::PLAYLISTS_SOON,
-        Page::Folders => s::FOLDERS_SOON,
-        Page::Statistics => s::STATISTICS_SOON,
+        Page::Playlists => s::playlists_soon(),
+        Page::Folders => s::folders_soon(),
+        Page::Statistics => s::statistics_soon(),
         _ => "",
     };
     let body = column![
@@ -998,7 +1003,7 @@ pub(super) fn placeholder<'a>(app: &'a App, page: &Page) -> El<'a> {
         ))
         .center_x(Length::Fill),
         Space::new().height(16),
-        container(empty_state(p, line, s::SOON, None))
+        container(empty_state(p, line, s::soon(), None))
             .height(Length::Shrink)
             .center_x(Length::Fill),
         Space::new().height(Length::FillPortion(2)),

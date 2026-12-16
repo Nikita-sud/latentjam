@@ -308,7 +308,9 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
         [("In order", true), ("Shuffle", true), ("SMART", true)],
         "the three modes, SMART among them"
     );
-    assert!(menu.iter().any(|(l, _)| l == crate::strings::QUEUE_LENGTH));
+    assert!(menu
+        .iter()
+        .any(|(l, _)| l == crate::strings::queue_length()));
     draw(&mut r, &a, "1-wide-dark-queue-and-mode-menu");
 
     // Narrow, light: a track's menu has "SMART from here".
@@ -318,12 +320,12 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     let menu = labels(&a);
     assert!(
         menu.iter()
-            .any(|(l, on)| l == crate::strings::SMART_FROM_HERE && *on),
+            .any(|(l, on)| l == crate::strings::smart_from_here() && *on),
         "{menu:?}"
     );
     assert!(menu
         .iter()
-        .any(|(l, on)| l == crate::strings::NO_REC_TRACK && *on));
+        .any(|(l, on)| l == crate::strings::no_rec_track() && *on));
     draw(&mut r, &a, "2-narrow-light-track-menu");
 
     // Narrow, dark: Settings' SMART section.
@@ -347,7 +349,7 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     let _ = a.update(Message::Row(RowEvent::Context(3, Point::new(300.0, 200.0))));
     assert!(labels(&a)
         .iter()
-        .any(|(l, _)| l == crate::strings::INCLUDE_ARTIST));
+        .any(|(l, _)| l == crate::strings::include_artist()));
     let _ = a.update(Message::X(X::ClearExclusions));
     assert!(!a.x.stores.track_excluded("t03"));
 
@@ -383,7 +385,10 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
         Point::new(300.0, 240.0),
     )));
     let menu = labels(&a);
-    for words in [crate::strings::NO_REC_TRACK, crate::strings::NO_REC_ARTIST] {
+    for words in [
+        crate::strings::no_rec_track(),
+        crate::strings::no_rec_artist(),
+    ] {
         assert!(menu.iter().any(|(l, on)| l == words && *on), "{menu:?}");
     }
     draw(&mut r, &a, "7-narrow-dark-queue-row-menu");
@@ -394,7 +399,7 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     let _ = a.update(Message::Go(Page::Tracks));
     let all: Arc<[usize]> = (0..24).collect();
     let _ = a.update(Message::Act(crate::app::Act::SmartFrom(all, 4)));
-    assert_eq!(a.playing_from, crate::strings::TAB_TRACKS);
+    assert_eq!(a.playing_from, crate::strings::tab_tracks());
     let key = a.lib.album_key(0).expect("an album");
     let _ = a.update(Message::Go(Page::Album(key)));
     let album: Arc<[usize]> = (0..6).collect();
@@ -740,12 +745,12 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     draw(&mut r, &a, "fy-3-wide-dark-keys");
     // A card starts its row from itself, captioned For You.
     let _ = a.update(Message::ForYou(Fy::Card(0, 1)));
-    assert_eq!(a.playing_from, crate::strings::TAB_FOR_YOU);
+    assert_eq!(a.playing_from, crate::strings::tab_for_you());
     // A track card's menu is a track's menu.
     let _ = a.update(Message::ForYou(Fy::Context(0, 0, Point::new(300.0, 300.0))));
     assert!(labels(&a)
         .iter()
-        .any(|(l, on)| l == crate::strings::PLAY_NEXT && *on));
+        .any(|(l, on)| l == crate::strings::play_next() && *on));
     a.menu = None;
 
     // Wide, light.
@@ -799,12 +804,12 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     let menu = labels(&a);
     assert!(
         menu.iter()
-            .any(|(l, on)| l == crate::strings::FOR_YOU_PLAY_SIMILAR && !*on),
+            .any(|(l, on)| l == crate::strings::for_you_play_similar() && !*on),
         "{menu:?}"
     );
     assert!(menu
         .iter()
-        .any(|(l, on)| l == crate::strings::FOR_YOU_SHOW_TRACKS && *on));
+        .any(|(l, on)| l == crate::strings::for_you_show_tracks() && *on));
     draw(&mut r, &a, "fy-6-wide-light-smart-off");
     a.menu = None;
     // Its Play button plays the playlist, captioned with its name.
@@ -1021,7 +1026,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     )));
     std::thread::sleep(std::time::Duration::from_millis(150));
     assert_eq!(queue_ids(&a.deps.player.state()), want);
-    assert_eq!(a.playing_from, crate::strings::TAB_FOR_YOU);
+    assert_eq!(a.playing_from, crate::strings::tab_for_you());
 
     // SMART switched off while the continuation plans: nothing is appended.
     let _ = a.update(Message::ForYou(Fy::Card(0, 0)));

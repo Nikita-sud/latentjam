@@ -213,7 +213,7 @@ fn build(i: Inputs) -> Option<Arc<MapModel>> {
                 layout,
                 &i.snapshot.map_regions,
                 &song,
-                s::FOR_YOU_DISCOVERY_MIX,
+                s::for_you_discovery_mix(),
             ))
         }
     };
@@ -686,7 +686,7 @@ impl App {
                         let name = m.name(d.region).to_string();
                         self.map_play(songs.clone(), at, name);
                     }
-                    None => self.map_play(Arc::from([song]), 0, s::TAB_MAP.to_string()),
+                    None => self.map_play(Arc::from([song]), 0, s::tab_map().to_string()),
                 }
                 Task::none()
             }

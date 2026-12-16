@@ -56,17 +56,17 @@ impl Field {
 
     pub fn label(self) -> &'static str {
         match self {
-            Field::Title => s::INFO_TITLE,
-            Field::Artist => s::INFO_ARTIST,
-            Field::Album => s::INFO_ALBUM,
-            Field::AlbumArtist => s::INFO_ALBUM_ARTIST,
-            Field::Genre => s::INFO_GENRE,
-            Field::Year => s::INFO_YEAR,
-            Field::Track => s::INFO_TRACK,
-            Field::TrackTotal => s::INFO_TRACK_TOTAL,
-            Field::Disc => s::INFO_DISC,
-            Field::DiscTotal => s::INFO_DISC_TOTAL,
-            Field::Lyrics => s::INFO_LYRICS,
+            Field::Title => s::info_title(),
+            Field::Artist => s::info_artist(),
+            Field::Album => s::info_album(),
+            Field::AlbumArtist => s::info_album_artist(),
+            Field::Genre => s::info_genre(),
+            Field::Year => s::info_year(),
+            Field::Track => s::info_track(),
+            Field::TrackTotal => s::info_track_total(),
+            Field::Disc => s::info_disc(),
+            Field::DiscTotal => s::info_disc_total(),
+            Field::Lyrics => s::info_lyrics(),
         }
     }
 
@@ -123,10 +123,10 @@ pub fn problem(field: Field, value: &str) -> Option<&'static str> {
         return None;
     }
     if field.is_number() && TagNumbers::strict(v).is_none() {
-        return Some(s::TAG_BAD_NUMBER);
+        return Some(s::tag_bad_number());
     }
     if field == Field::Year && !TagNumbers::is_year_or_date(v) {
-        return Some(s::TAG_BAD_YEAR);
+        return Some(s::tag_bad_year());
     }
     None
 }
@@ -134,8 +134,8 @@ pub fn problem(field: Field, value: &str) -> Option<&'static str> {
 /// The phone's words for a file the editor leaves alone.
 pub fn refusal_words(r: TagRefusal) -> &'static str {
     match r {
-        TagRefusal::UnsupportedFormat => s::TAG_UNSUPPORTED,
-        _ => s::TAG_DAMAGED,
+        TagRefusal::UnsupportedFormat => s::tag_unsupported(),
+        _ => s::tag_damaged(),
     }
 }
 
@@ -316,11 +316,11 @@ pub enum Saved {
 
 /// Reads a file's tags.
 pub fn read(path: &Path) -> Result<TagSnapshot, String> {
-    let src = lj_tags::FileSource::open(path).map_err(|_| s::TAG_UNREADABLE.to_string())?;
+    let src = lj_tags::FileSource::open(path).map_err(|_| s::tag_unreadable().to_string())?;
     match lj_tags::read_tags(&src) {
         Ok(Some(t)) => Ok(t),
-        Ok(None) => Err(s::TAG_UNSUPPORTED.to_string()),
-        Err(_) => Err(s::TAG_UNREADABLE.to_string()),
+        Ok(None) => Err(s::tag_unsupported().to_string()),
+        Err(_) => Err(s::tag_unreadable().to_string()),
     }
 }
 
@@ -329,13 +329,13 @@ pub fn read(path: &Path) -> Result<TagSnapshot, String> {
 /// a failed one leaves the file as it was.
 pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved {
     if !edits.numbers_are_valid() {
-        return Saved::Failed(s::TAG_BAD_NUMBER.to_string());
+        return Saved::Failed(s::tag_bad_number().to_string());
     }
     if !edits.year_is_valid() {
-        return Saved::Failed(s::TAG_BAD_YEAR.to_string());
+        return Saved::Failed(s::tag_bad_year().to_string());
     }
     if std::fs::create_dir_all(recovery).is_err() {
-        return Saved::Failed(s::TAG_FAILED.to_string());
+        return Saved::Failed(s::tag_failed().to_string());
     }
     let dir = FileRecoveryDirectory::new(recovery);
     let file = match std::fs::OpenOptions::new()
@@ -346,12 +346,12 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
     {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Saved::Failed(s::TAG_MISSING.to_string())
+            return Saved::Failed(s::tag_missing().to_string())
         }
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Saved::Failed(s::TAG_READ_ONLY.to_string())
+            return Saved::Failed(s::tag_read_only().to_string())
         }
-        Err(_) => return Saved::Failed(s::TAG_UNREADABLE.to_string()),
+        Err(_) => return Saved::Failed(s::tag_unreadable().to_string()),
     };
     let mut n = 0u64;
     let stamp = std::time::SystemTime::now()
@@ -370,9 +370,9 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
         WriteResult::Saved { .. } => Saved::Done,
         WriteResult::NoChange => Saved::Nothing,
         WriteResult::Refused(r) => Saved::Failed(refusal_words(r).to_string()),
-        WriteResult::NotEnoughSpace => Saved::Failed(s::TAG_NO_SPACE.to_string()),
-        WriteResult::Failed { .. } => Saved::Failed(s::TAG_FAILED.to_string()),
-        WriteResult::RecoveryPending(_) => Saved::Failed(s::TAG_RECOVERY_PENDING.to_string()),
+        WriteResult::NotEnoughSpace => Saved::Failed(s::tag_no_space().to_string()),
+        WriteResult::Failed { .. } => Saved::Failed(s::tag_failed().to_string()),
+        WriteResult::RecoveryPending(_) => Saved::Failed(s::tag_recovery_pending().to_string()),
     }
 }
 
@@ -407,12 +407,12 @@ mod tests {
     fn bad_numbers_and_years_block_the_save() {
         let mut f = TagForm::new("/x.flac".into(), "x".into(), &snap());
         f.set(Field::Year, "20200".into());
-        assert_eq!(f.error(Field::Year), Some(s::TAG_BAD_YEAR));
+        assert_eq!(f.error(Field::Year), Some(s::tag_bad_year()));
         assert!(!f.can_save());
         f.set(Field::Year, "2020-05-03".into());
         assert!(f.error(Field::Year).is_none());
         f.set(Field::Track, "0".into());
-        assert_eq!(f.error(Field::Track), Some(s::TAG_BAD_NUMBER));
+        assert_eq!(f.error(Field::Track), Some(s::tag_bad_number()));
         f.set(Field::Track, "1000".into());
         assert!(f.error(Field::Track).is_some());
         f.set(Field::Track, "12".into());
@@ -424,7 +424,7 @@ mod tests {
         let t = TagSnapshot::refused(TagFormat::Mp3, "ID3v2.2", TagRefusal::Id3UnsupportedVersion);
         let mut f = TagForm::new("/x.mp3".into(), "x".into(), &t);
         f.set(Field::Title, "New".into());
-        assert_eq!(f.refused, Some(s::TAG_DAMAGED));
+        assert_eq!(f.refused, Some(s::tag_damaged()));
         assert!(!f.can_save());
     }
 

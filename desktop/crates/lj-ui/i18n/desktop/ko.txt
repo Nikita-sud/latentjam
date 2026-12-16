@@ -1,0 +1,516 @@
+# LatentJam desktop: the window's own words in Korean (ko).
+# Translated for the desktop, not reviewed by a native speaker.
+#
+# Each entry: [key], notes (##), the English (en:), then the translation; a plural
+# gives each form the language needs (other).
+# Placeholders (%1$s, %1$d) stay as they are. Regenerate with
+# `python3 tools/i18n_strings.py` in desktop/.
+
+[search]
+## The sidebar search field's name and the menu item that focuses it.
+en: Search
+ko: 검색
+
+[move_up]
+## A queue row's menu: move the track one place up.
+en: Move up
+ko: 위로 이동
+
+[move_down]
+en: Move down
+ko: 아래로 이동
+
+[queue_empty]
+en: The queue is empty.
+ko: 재생 대기열이 비어 있습니다.
+
+[mode_smart_planning]
+## Tooltip while SMART picks the next track.
+en: SMART is choosing the next track…
+ko: SMART가 다음 곡을 고르는 중…
+
+[mode_smart_off]
+en: SMART is off in Settings
+ko: 설정에서 SMART가 꺼져 있습니다
+
+[mode_smart_no_models]
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+en: SMART needs the analysis models, which this copy came without
+ko: SMART에는 분석 모델이 필요하지만 이 사본에는 포함되어 있지 않습니다
+
+[use_smart_body]
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+en: When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+ko: 끄면 LatentJam은 일반 플레이어가 됩니다. SMART 모드가 없고 음악도 분석하지 않습니다.
+
+[time_toggle]
+## Tooltip of the player's time, which switches between the track's length and the time left.
+en: Show length or time left
+ko: 곡 길이 또는 남은 시간 표시
+
+[mute]
+## Tooltip of the volume button.
+en: Mute
+ko: 음소거
+
+[unmute]
+en: Unmute
+ko: 음소거 해제
+
+[open_player]
+## Tooltip: open the big full-window player.
+en: Open player
+ko: 플레이어 열기
+
+[close_player]
+en: Close player
+ko: 플레이어 닫기
+
+[not_yet]
+## Tooltip of a control whose feature the desktop app does not have yet.
+en: Not in the desktop app yet
+ko: 데스크톱 앱에는 아직 없습니다
+
+[add_folder]
+## Button: add a folder of music files to the library (title case in English).
+en: Add Music Folder
+ko: 음악 폴더 추가
+
+[add_folder_hint]
+en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+ko: 음악이 있는 폴더를 추가하세요. LatentJam은 폴더를 그 자리에서 읽으며 아무것도 바꾸지 않습니다.
+
+[refresh]
+## Button: read the music folders again.
+en: Refresh
+ko: 새로고침
+
+[remaining_time]
+## A settings switch: the player shows the time left instead of the length.
+en: Show remaining time
+ko: 남은 시간 표시
+
+[theme_system_unknown]
+en: This system does not say whether it is light or dark, so LatentJam stays dark.
+ko: 이 시스템은 라이트인지 다크인지 알려 주지 않아 LatentJam은 다크 모드를 유지합니다.
+
+[shape_note]
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+en: Corners of menus, buttons, chips and covers across the app.
+ko: 앱 전체의 메뉴, 버튼, 칩, 커버 모서리.
+
+[reverse_order]
+## A sort menu item: sort the other way round.
+en: Reverse order
+ko: 역순
+
+[reading_library]
+en: Reading your music…
+ko: 음악을 읽는 중…
+
+[add_to_playlist_soon]
+en: Playlists are not in the desktop app yet
+ko: 플레이리스트는 데스크톱 앱에 아직 없습니다
+
+[close_queue]
+en: Close queue
+ko: 대기열 닫기
+
+[soon]
+en: This page is not in the desktop app yet. It comes in a later version.
+ko: 이 페이지는 데스크톱 앱에 아직 없습니다. 이후 버전에서 제공됩니다.
+
+[playlists_soon]
+en: Your playlists and the automatic ones.
+ko: 내 플레이리스트와 자동 플레이리스트.
+
+[folders_soon]
+en: Your music by the folders it lives in.
+ko: 음악이 저장된 폴더별로 봅니다.
+
+[statistics_soon]
+en: What you listen to, and when.
+ko: 무엇을, 언제 듣는지.
+
+[map_hint]
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+en: Scroll to zoom, drag to move.
+ko: 스크롤하여 확대/축소, 드래그하여 이동.
+
+[map_zoom_in]
+en: Zoom in
+ko: 확대
+
+[map_zoom_out]
+en: Zoom out
+ko: 축소
+
+[map_smart_off]
+en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+ko: 지도는 SMART의 분석으로 그려집니다. 보려면 설정에서 ‘SMART 사용’을 켜세요.
+
+[map_updating]
+en: Updating…
+ko: 업데이트 중…
+
+[map_legend_few_plays]
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+en: fewer plays
+ko: 적게 재생됨
+
+[map_legend_many_plays]
+en: more plays
+ko: 많이 재생됨
+
+[scroll_left]
+## Tooltips of the arrows that scroll a row of For You cards.
+en: Scroll left
+ko: 왼쪽으로 스크롤
+
+[scroll_right]
+en: Scroll right
+ko: 오른쪽으로 스크롤
+
+[keep_together_note]
+en: SMART keeps this playlist’s tracks together.
+ko: SMART가 이 플레이리스트의 곡을 함께 유지합니다.
+
+[m3u_soon]
+en: M3U files are not in the desktop app yet
+ko: M3U 파일은 데스크톱 앱에 아직 없습니다
+
+[playlists_empty]
+en: Create a playlist to keep your music together.
+ko: 플레이리스트를 만들어 음악을 모아 보세요.
+
+[untitled_playlist]
+en: Untitled playlist
+ko: 제목 없는 플레이리스트
+
+[edit_note]
+## In the tag editor: changes are written into the music file itself.
+en: Saved into the file itself, so every app sees the correction.
+ko: 파일 자체에 저장되므로 모든 앱에서 수정된 내용을 볼 수 있습니다.
+
+[bulk_will_remove]
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+en: will be removed
+ko: 제거 예정
+
+[tags_saved]
+## A snack after the tags were written.
+en: Tags saved
+ko: 태그를 저장했습니다
+
+[stats_note]
+## Statistics' footnote.
+en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+ko: 저장된 기록을 바탕으로 이 기기의 시간대에 맞춰 계산하며, 곡이 끝나거나 바뀔 때 업데이트됩니다. 목록에는 라이브러리에 아직 있는 곡만 표시됩니다.
+
+[stats_note_utc]
+en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+ko: 저장된 기록을 바탕으로 합니다. 이 컴퓨터의 시간대를 읽을 수 없어 날짜와 시간은 UTC로 계산합니다.
+
+[stats_loading]
+en: Reading your listening history…
+ko: 감상 기록을 읽는 중…
+
+[set_appearance_sub]
+## Settings list: what the Appearance section holds.
+en: Theme, shape and language
+ko: 테마, 모양 및 언어
+
+[set_library_sub]
+en: Folders, refresh and hidden tracks
+ko: 폴더, 새로고침 및 숨긴 곡
+
+[set_smart_sub]
+## Settings list: what the SMART engine section holds.
+en: Library analysis
+ko: 라이브러리 분석
+
+[set_smart_body]
+en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+ko: SMART는 곡의 소리를 바탕으로 대기열을 만듭니다. 각 곡은 이 컴퓨터에서 한 번만 분석되며, 어떤 데이터도 밖으로 나가지 않습니다.
+
+[analysis]
+## The card about analysing the library's sound.
+en: Library analysis
+ko: 라이브러리 분석
+
+[analysis_no_models]
+en: This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+ko: 이 LatentJam 사본에는 분석 모델이 없어 아무것도 분석하지 않습니다. 음악은 평소처럼 재생됩니다.
+
+[analysis_waiting_library]
+en: Starts when the library has been read
+ko: 라이브러리를 읽은 후 시작합니다
+
+[analysis_no_tracks]
+en: Add a music folder to analyse its tracks
+ko: 곡을 분석하려면 음악 폴더를 추가하세요
+
+[analysis_show]
+## Button: show the list of tracks the analysis could not read.
+en: Show
+ko: 보기
+
+[analysis_sidebar_paused]
+## The sidebar's short line while the analysis is paused.
+en: Analysis paused
+ko: 분석 일시중지됨
+
+[set_about_sub]
+## Settings list: what the About section holds.
+en: License and source code
+ko: 라이선스 및 소스 코드
+
+[freq_note]
+## Under the equalizer's graph.
+en: Frequency in Hz · gain in dB
+ko: 주파수: Hz · 게인: dB
+
+[output_level_note]
+## Under the output level slider (a pre-amplifier before the equalizer).
+en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+ko: 이퀄라이저 앞에서 재생되는 모든 소리를 줄여, 대역을 올려도 클리핑이 생기지 않도록 여유를 둡니다.
+
+[gapless_note]
+## Under the smooth transitions (crossfade) setting.
+en: With transitions off, albums made to play without gaps play without gaps.
+ko: 부드러운 전환을 끄면 끊김 없이 재생되도록 만든 앨범이 끊김 없이 재생됩니다.
+
+[folders_in_library]
+en: Music folders
+ko: 음악 폴더
+
+[remove_folder]
+en: Remove folder
+ko: 폴더 제거
+
+[folder_remove_note]
+en: Removing a folder only stops LatentJam reading it; its files stay where they are.
+ko: 폴더를 제거하면 LatentJam이 더 이상 읽지 않을 뿐, 파일은 그대로 남습니다.
+
+[remember_searches_body]
+en: Show what you searched for before you type.
+ko: 입력하기 전에 이전 검색어를 표시합니다.
+
+[about_body]
+## About: what the app is.
+en: An on-device music player. Free software under the Apache License 2.0.
+ko: 온디바이스 음악 플레이어. Apache License 2.0으로 제공되는 자유 소프트웨어입니다.
+
+[about_licenses]
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+en: The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+ko: 아이콘은 Material Symbols(Apache-2.0), 글꼴은 Roboto(SIL Open Font License 1.1)입니다. 모든 구성 요소와 라이선스는 ‘타사 라이선스’에 나와 있습니다.
+
+[doc_third_party]
+## About: buttons that open a licence file in the system's app.
+en: Third-party licenses
+ko: 타사 라이선스
+
+[doc_texts]
+en: License texts
+ko: 라이선스 전문
+
+[doc_rust]
+en: Rust standard library notices
+ko: Rust 표준 라이브러리 고지
+
+[doc_model]
+en: Model license
+ko: 모델 라이선스
+
+[doc_missing]
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+en: This copy of LatentJam was installed without this file.
+ko: 이 LatentJam 사본은 이 파일 없이 설치되었습니다.
+
+[doc_open_failed]
+en: Could not open the file.
+ko: 파일을 열 수 없습니다.
+
+[kilobytes]
+## %1$s: a size such as 512, in kilobytes.
+en: %1$s KB
+ko: %1$s KB
+
+[source_line]
+## The source code's address follows (%1$s).
+en: Source code: %1$s
+ko: 소스 코드: %1$s
+
+[mode_tooltip]
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+en: Playback mode: %1$s. Click to change, right-click to choose.
+ko: 재생 모드: %1$s. 클릭하면 변경하고, 마우스 오른쪽 버튼을 클릭하면 선택합니다.
+
+[mode_smart_learning_tags]
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+ko: %2$d곡 중 %1$d곡 분석됨. %3$d곡이 분석될 때까지 SMART는 태그로 고릅니다
+
+[mode_smart_learning_mixed]
+en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+ko: %2$d곡 중 %1$d곡 분석됨. SMART는 분석된 곡 중에서 고르고, 아직 분석되지 않은 곡 다음에는 태그로 고릅니다
+
+[scan_looking]
+en: Looking for music files…
+ko: 음악 파일을 찾는 중…
+
+[scan_progress]
+en: %1$d of %2$d files read
+ko: 파일 %2$d개 중 %1$d개 읽음
+
+[analysis_sidebar]
+## The sidebar's line while the library is analysed.
+en: Analysing · %1$d of %2$d
+ko: 분석 중 · %2$d곡 중 %1$d곡
+
+[analysis_slower_playing]
+en: Slower while music plays
+ko: 음악 재생 중에는 느리게
+
+[analysis_slower_battery]
+en: Slower on battery
+ko: 배터리 사용 시 느리게
+
+[analysis_slower_playing_battery]
+en: Slower while music plays on battery
+ko: 배터리로 음악 재생 중에는 느리게
+
+[hidden]
+## A snack after tracks were hidden from LatentJam (their files stay).
+en.one: Removed from LatentJam
+en.other: %1$d tracks removed from LatentJam
+ko.other: %1$d곡을 LatentJam에서 제거했습니다
+
+[hidden_count]
+en.one: %1$d hidden track
+en.other: %1$d hidden tracks
+ko.other: 숨긴 곡 %1$d곡
+
+[playlist_missing]
+en.one: %1$d track in this playlist is not on this computer.
+en.other: %1$d tracks in this playlist are not on this computer.
+ko.other: 이 플레이리스트의 %1$d곡이 이 컴퓨터에 없습니다.
+
+[bulk_refused]
+en.one: %1$d file can't be edited and is left as it is.
+en.other: %1$d files can't be edited and are left as they are.
+ko.other: 파일 %1$d개는 편집할 수 없어 그대로 둡니다.
+
+[language_system]
+## The choice that follows the computer's own language list.
+en: System default
+ko: 시스템 기본값
+
+[language_note]
+## Under the language choices.
+en: LatentJam follows your system's language unless you choose one here.
+ko: 여기에서 선택하지 않으면 LatentJam은 시스템 언어를 따릅니다.
+
+[menu_about]
+## %1$s is the app's name, LatentJam.
+en: About %1$s
+ko: %1$s에 관하여
+
+[menu_settings]
+en: Settings…
+ko: 설정…
+
+[menu_services]
+en: Services
+ko: 서비스
+
+[menu_hide]
+en: Hide %1$s
+ko: %1$s 가리기
+
+[menu_hide_others]
+en: Hide Others
+ko: 기타 가리기
+
+[menu_show_all]
+en: Show All
+ko: 모두 보기
+
+[menu_quit]
+en: Quit %1$s
+ko: %1$s 종료
+
+[menu_file]
+en: File
+ko: 파일
+
+[menu_add_folder]
+en: Add Music Folder…
+ko: 음악 폴더 추가…
+
+[menu_close_window]
+en: Close Window
+ko: 윈도우 닫기
+
+[menu_view]
+en: View
+ko: 보기
+
+[menu_search]
+en: Search
+ko: 검색
+
+[menu_player]
+## The big full-window player.
+en: Player
+ko: 플레이어
+
+[menu_full_screen]
+en: Enter Full Screen
+ko: 전체 화면 시작
+
+[menu_controls]
+## The menu of the playback controls.
+en: Controls
+ko: 컨트롤
+
+[menu_play_pause]
+en: Play/Pause
+ko: 재생/일시정지
+
+[menu_volume_up]
+en: Volume Up
+ko: 음량 높이기
+
+[menu_volume_down]
+en: Volume Down
+ko: 음량 낮추기
+
+[menu_mute]
+en: Mute
+ko: 음소거
+
+[menu_repeat]
+en: Repeat
+ko: 반복
+
+[menu_edit_tags]
+en: Edit Tags…
+ko: 태그 편집…
+
+[menu_window]
+en: Window
+ko: 윈도우
+
+[menu_minimize]
+en: Minimize
+ko: 최소화
+
+[menu_zoom]
+en: Zoom
+ko: 확대/축소
+
+[menu_bring_all_to_front]
+en: Bring All to Front
+ko: 모두 앞으로 가져오기

@@ -32,17 +32,17 @@ pub fn page_icon(p: &Page) -> Icon {
 
 pub fn page_name(p: &Page) -> &'static str {
     match p {
-        Page::ForYou | Page::Mix(_) => s::TAB_FOR_YOU,
-        Page::Map => s::TAB_MAP,
-        Page::Playlists | Page::Playlist(_) => s::TAB_PLAYLISTS,
-        Page::Tracks => s::TAB_TRACKS,
-        Page::Albums | Page::Album(_) => s::TAB_ALBUMS,
-        Page::Artists | Page::Artist(_) => s::TAB_ARTISTS,
-        Page::Genres | Page::Genre(_) => s::TAB_GENRES,
-        Page::Folders | Page::Folder(_) => s::TAB_FOLDERS,
-        Page::Statistics => s::TAB_STATISTICS,
-        Page::Settings => s::TAB_SETTINGS,
-        Page::Search => s::SEARCH,
+        Page::ForYou | Page::Mix(_) => s::tab_for_you(),
+        Page::Map => s::tab_map(),
+        Page::Playlists | Page::Playlist(_) => s::tab_playlists(),
+        Page::Tracks => s::tab_tracks(),
+        Page::Albums | Page::Album(_) => s::tab_albums(),
+        Page::Artists | Page::Artist(_) => s::tab_artists(),
+        Page::Genres | Page::Genre(_) => s::tab_genres(),
+        Page::Folders | Page::Folder(_) => s::tab_folders(),
+        Page::Statistics => s::tab_statistics(),
+        Page::Settings => s::tab_settings(),
+        Page::Search => s::search(),
     }
 }
 
@@ -116,8 +116,8 @@ fn analysis(app: &App) -> Option<El<'_>> {
         A::Syncing | A::Loading | A::Running | A::Finishing => {
             s::analysis_sidebar(st.done, st.total)
         }
-        A::Paused => s::ANALYSIS_SIDEBAR_PAUSED.to_string(),
-        A::WaitingBattery => s::ANALYSIS_WAITING_BATTERY.to_string(),
+        A::Paused => s::analysis_sidebar_paused().to_string(),
+        A::WaitingBattery => s::analysis_waiting_battery().to_string(),
         _ => return None,
     };
     let inner = column![
@@ -161,7 +161,7 @@ fn item<'a>(app: &'a App, page: &Page, on: bool) -> El<'a> {
 /// The search field: 36 high, fully rounded, Ctrl K hint (or ✕ while there is a query).
 pub fn search_field(app: &App) -> El<'_> {
     let p = app.look.p;
-    let input = text_input(s::SEARCH_PLACEHOLDER, &app.search)
+    let input = text_input(s::search_placeholder(), &app.search)
         .id(SEARCH_FIELD)
         .on_input(Message::SearchInput)
         .on_submit(Message::SearchSubmit)
@@ -233,7 +233,7 @@ fn rail(app: &App) -> El<'_> {
             None,
             true,
             Some(Message::Go(Page::Search)),
-            s::SEARCH,
+            s::search(),
             p
         ),
         Space::new().height(if roomy { 10.0 } else { 2.0 }),
@@ -269,3 +269,4 @@ fn rail_item<'a>(app: &'a App, page: &Page, on: bool) -> El<'a> {
 pub fn _body() -> Type {
     BODY
 }
+

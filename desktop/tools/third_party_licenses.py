@@ -125,6 +125,10 @@ authors. Their notices travel with the binary; the full texts are in `THIRD-PART
 `kt_sigma_table.rs`) embed tables generated from the Unicode Character Database 15.0 (through Python's
 `unicodedata`, a JDK 21's `java.lang.Character`, or, for `kt_sigma_table.rs`, the answers of a JDK 21's
 `String.toLowerCase`), (c) Unicode, Inc.: Unicode License V3 (text in `THIRD-PARTY-NOTICES.txt`).
+
+`lj-ui` (`i18n/mod.rs`) writes the window's numbers and picks its plural forms by rules of the Unicode
+Common Locale Data Repository (CLDR: `supplemental/plurals.xml`, and each language's grouping separator,
+minimum grouping digits and percent pattern), (c) Unicode, Inc.: Unicode License V3 (same text).
 """
 
 BUNDLED = """## Bundled assets
@@ -650,7 +654,8 @@ def notice_texts():
         ("fdlibm e_pow.c, e_exp.c (lj-smart, lj-map)", FDLIBM_2004),
         ("fdlibm s_expm1.c, s_tanh.c (lj-smart)", FDLIBM_1993),
         ("fdlibm e_log.c (lj-map)", FDLIBM_1993_SUNSOFT),
-        ("Unicode Character Database (tables in lj-analysis, lj-smart, lj-playback, lj-history, lj-library)",
+        ("Unicode Character Database (tables in lj-analysis, lj-smart, lj-playback, lj-history, lj-library)"
+         " and Unicode CLDR (plural rules and number formats in lj-ui)",
          UNICODE_V3),
         ("Roboto (SIL Open Font License 1.1, lj-ui)", read("crates/lj-ui/assets/fonts/OFL.txt")),
         ("Material Symbols (lj-ui); Apple ALAC (lj-codec-alac); Arm KleidiAI (lj-infer); the Kotlin"

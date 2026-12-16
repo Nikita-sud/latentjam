@@ -1,0 +1,524 @@
+# LatentJam desktop: the window's own words in Russian (ru).
+# Translated for the desktop, not reviewed by a native speaker.
+#
+# Each entry: [key], notes (##), the English (en:), then the translation; a plural
+# gives each form the language needs (one, few, many).
+# Placeholders (%1$s, %1$d) stay as they are. Regenerate with
+# `python3 tools/i18n_strings.py` in desktop/.
+
+[search]
+## The sidebar search field's name and the menu item that focuses it.
+en: Search
+ru: Поиск
+
+[move_up]
+## A queue row's menu: move the track one place up.
+en: Move up
+ru: Переместить выше
+
+[move_down]
+en: Move down
+ru: Переместить ниже
+
+[queue_empty]
+en: The queue is empty.
+ru: Очередь пуста.
+
+[mode_smart_planning]
+## Tooltip while SMART picks the next track.
+en: SMART is choosing the next track…
+ru: SMART выбирает следующий трек…
+
+[mode_smart_off]
+en: SMART is off in Settings
+ru: SMART выключен в настройках
+
+[mode_smart_no_models]
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+en: SMART needs the analysis models, which this copy came without
+ru: SMART нужны модели анализа, а в этой копии их нет
+
+[use_smart_body]
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+en: When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+ru: Если выключить, LatentJam работает как обычный плеер: режима SMART нет, а музыка не анализируется.
+
+[time_toggle]
+## Tooltip of the player's time, which switches between the track's length and the time left.
+en: Show length or time left
+ru: Показать длительность или оставшееся время
+
+[mute]
+## Tooltip of the volume button.
+en: Mute
+ru: Выключить звук
+
+[unmute]
+en: Unmute
+ru: Включить звук
+
+[open_player]
+## Tooltip: open the big full-window player.
+en: Open player
+ru: Открыть плеер
+
+[close_player]
+en: Close player
+ru: Закрыть плеер
+
+[not_yet]
+## Tooltip of a control whose feature the desktop app does not have yet.
+en: Not in the desktop app yet
+ru: Пока нет в приложении для компьютера
+
+[add_folder]
+## Button: add a folder of music files to the library (title case in English).
+en: Add Music Folder
+ru: Добавить папку с музыкой
+
+[add_folder_hint]
+en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+ru: Добавьте папку с музыкой. LatentJam читает её на месте и ничего в ней не меняет.
+
+[refresh]
+## Button: read the music folders again.
+en: Refresh
+ru: Обновить
+
+[remaining_time]
+## A settings switch: the player shows the time left instead of the length.
+en: Show remaining time
+ru: Показывать оставшееся время
+
+[theme_system_unknown]
+en: This system does not say whether it is light or dark, so LatentJam stays dark.
+ru: Система не сообщает, светлая у неё тема или тёмная, поэтому LatentJam остаётся тёмным.
+
+[shape_note]
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+en: Corners of menus, buttons, chips and covers across the app.
+ru: Скругление меню, кнопок, чипов и обложек во всём приложении.
+
+[reverse_order]
+## A sort menu item: sort the other way round.
+en: Reverse order
+ru: Обратный порядок
+
+[reading_library]
+en: Reading your music…
+ru: Читаем вашу музыку…
+
+[add_to_playlist_soon]
+en: Playlists are not in the desktop app yet
+ru: Плейлистов пока нет в приложении для компьютера
+
+[close_queue]
+en: Close queue
+ru: Закрыть очередь
+
+[soon]
+en: This page is not in the desktop app yet. It comes in a later version.
+ru: Этой страницы пока нет в приложении для компьютера. Она появится в одной из следующих версий.
+
+[playlists_soon]
+en: Your playlists and the automatic ones.
+ru: Ваши и автоматические плейлисты.
+
+[folders_soon]
+en: Your music by the folders it lives in.
+ru: Ваша музыка по папкам, в которых она лежит.
+
+[statistics_soon]
+en: What you listen to, and when.
+ru: Что вы слушаете и когда.
+
+[map_hint]
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+en: Scroll to zoom, drag to move.
+ru: Прокручивайте для масштаба, перетаскивайте для перемещения.
+
+[map_zoom_in]
+en: Zoom in
+ru: Увеличить
+
+[map_zoom_out]
+en: Zoom out
+ru: Уменьшить
+
+[map_smart_off]
+en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+ru: Карта строится по анализу SMART. Включите «Использовать SMART» в настройках, чтобы её увидеть.
+
+[map_updating]
+en: Updating…
+ru: Обновление…
+
+[map_legend_few_plays]
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+en: fewer plays
+ru: меньше прослушиваний
+
+[map_legend_many_plays]
+en: more plays
+ru: больше прослушиваний
+
+[scroll_left]
+## Tooltips of the arrows that scroll a row of For You cards.
+en: Scroll left
+ru: Прокрутить влево
+
+[scroll_right]
+en: Scroll right
+ru: Прокрутить вправо
+
+[keep_together_note]
+en: SMART keeps this playlist’s tracks together.
+ru: SMART держит треки этого плейлиста вместе.
+
+[m3u_soon]
+en: M3U files are not in the desktop app yet
+ru: Файлы M3U пока не поддерживаются в приложении для компьютера
+
+[playlists_empty]
+en: Create a playlist to keep your music together.
+ru: Создайте плейлист, чтобы собрать музыку вместе.
+
+[untitled_playlist]
+en: Untitled playlist
+ru: Плейлист без названия
+
+[edit_note]
+## In the tag editor: changes are written into the music file itself.
+en: Saved into the file itself, so every app sees the correction.
+ru: Сохраняется в сам файл, поэтому исправление увидят все приложения.
+
+[bulk_will_remove]
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+en: will be removed
+ru: будет удалено
+
+[tags_saved]
+## A snack after the tags were written.
+en: Tags saved
+ru: Теги сохранены
+
+[stats_note]
+## Statistics' footnote.
+en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+ru: На основе сохранённой истории, в часовом поясе этого устройства; обновляется по окончании или смене трека. В списках — только треки, которые есть в медиатеке.
+
+[stats_note_utc]
+en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+ru: На основе сохранённой истории. Дни и часы считаются по UTC: не удалось определить часовой пояс этого компьютера.
+
+[stats_loading]
+en: Reading your listening history…
+ru: Читаем историю прослушивания…
+
+[set_appearance_sub]
+## Settings list: what the Appearance section holds.
+en: Theme, shape and language
+ru: Тема, форма и язык
+
+[set_library_sub]
+en: Folders, refresh and hidden tracks
+ru: Папки, обновление и скрытые треки
+
+[set_smart_sub]
+## Settings list: what the SMART engine section holds.
+en: Library analysis
+ru: Анализ медиатеки
+
+[set_smart_body]
+en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+ru: SMART строит очередь по тому, как звучат ваши треки. Каждый трек прослушивается один раз, на этом компьютере, и ничего не покидает его.
+
+[analysis]
+## The card about analysing the library's sound.
+en: Library analysis
+ru: Анализ медиатеки
+
+[analysis_no_models]
+en: This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+ru: Эта копия LatentJam поставляется без моделей анализа, поэтому ничего не анализируется. Музыка играет как обычно.
+
+[analysis_waiting_library]
+en: Starts when the library has been read
+ru: Начнётся, когда медиатека будет прочитана
+
+[analysis_no_tracks]
+en: Add a music folder to analyse its tracks
+ru: Добавьте папку с музыкой, чтобы проанализировать её треки
+
+[analysis_show]
+## Button: show the list of tracks the analysis could not read.
+en: Show
+ru: Показать
+
+[analysis_sidebar_paused]
+## The sidebar's short line while the analysis is paused.
+en: Analysis paused
+ru: Анализ на паузе
+
+[set_about_sub]
+## Settings list: what the About section holds.
+en: License and source code
+ru: Лицензия и исходный код
+
+[freq_note]
+## Under the equalizer's graph.
+en: Frequency in Hz · gain in dB
+ru: Частота в Hz · усиление в dB
+
+[output_level_note]
+## Under the output level slider (a pre-amplifier before the equalizer).
+en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+ru: Делает тише всё, что играет, до эквалайзера: запас для поднятых полос без клиппинга.
+
+[gapless_note]
+## Under the smooth transitions (crossfade) setting.
+en: With transitions off, albums made to play without gaps play without gaps.
+ru: Когда переходы выключены, альбомы, задуманные без пауз, играют без пауз.
+
+[folders_in_library]
+en: Music folders
+ru: Папки с музыкой
+
+[remove_folder]
+en: Remove folder
+ru: Убрать папку
+
+[folder_remove_note]
+en: Removing a folder only stops LatentJam reading it; its files stay where they are.
+ru: Если убрать папку, LatentJam просто перестанет её читать; файлы останутся на месте.
+
+[remember_searches_body]
+en: Show what you searched for before you type.
+ru: Показывать прежние запросы, пока вы не начали вводить.
+
+[about_body]
+## About: what the app is.
+en: An on-device music player. Free software under the Apache License 2.0.
+ru: Музыкальный плеер, работающий прямо на устройстве. Свободное ПО по лицензии Apache License 2.0.
+
+[about_licenses]
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+en: The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+ru: Значки — Material Symbols (Apache-2.0), шрифт — Roboto (SIL Open Font License 1.1). Все компоненты и их лицензии перечислены в разделе «Лицензии сторонних компонентов».
+
+[doc_third_party]
+## About: buttons that open a licence file in the system's app.
+en: Third-party licenses
+ru: Лицензии сторонних компонентов
+
+[doc_texts]
+en: License texts
+ru: Тексты лицензий
+
+[doc_rust]
+en: Rust standard library notices
+ru: Уведомления стандартной библиотеки Rust
+
+[doc_model]
+en: Model license
+ru: Лицензия модели
+
+[doc_missing]
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+en: This copy of LatentJam was installed without this file.
+ru: Эта копия LatentJam установлена без этого файла.
+
+[doc_open_failed]
+en: Could not open the file.
+ru: Не удалось открыть файл.
+
+[kilobytes]
+## %1$s: a size such as 512, in kilobytes.
+en: %1$s KB
+ru: %1$s КБ
+
+[source_line]
+## The source code's address follows (%1$s).
+en: Source code: %1$s
+ru: Исходный код: %1$s
+
+[mode_tooltip]
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+en: Playback mode: %1$s. Click to change, right-click to choose.
+ru: Режим воспроизведения: %1$s. Нажмите, чтобы переключить, или щёлкните правой кнопкой, чтобы выбрать.
+
+[mode_smart_learning_tags]
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+ru: Проанализировано треков: %1$d из %2$d; пока их меньше %3$d, SMART выбирает по тегам
+
+[mode_smart_learning_mixed]
+en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+ru: Проанализировано треков: %1$d из %2$d; SMART выбирает среди них, а после ещё не проанализированного трека — по тегам
+
+[scan_looking]
+en: Looking for music files…
+ru: Поиск музыкальных файлов…
+
+[scan_progress]
+en: %1$d of %2$d files read
+ru: Прочитано файлов: %1$d из %2$d
+
+[analysis_sidebar]
+## The sidebar's line while the library is analysed.
+en: Analysing · %1$d of %2$d
+ru: Анализ · %1$d из %2$d
+
+[analysis_slower_playing]
+en: Slower while music plays
+ru: Медленнее, пока играет музыка
+
+[analysis_slower_battery]
+en: Slower on battery
+ru: Медленнее при работе от батареи
+
+[analysis_slower_playing_battery]
+en: Slower while music plays on battery
+ru: Медленнее, пока играет музыка и компьютер работает от батареи
+
+[hidden]
+## A snack after tracks were hidden from LatentJam (their files stay).
+en.one: Removed from LatentJam
+en.other: %1$d tracks removed from LatentJam
+ru.one: %1$d трек убран из LatentJam
+ru.few: %1$d трека убраны из LatentJam
+ru.many: %1$d треков убрано из LatentJam
+
+[hidden_count]
+en.one: %1$d hidden track
+en.other: %1$d hidden tracks
+ru.one: %1$d скрытый трек
+ru.few: %1$d скрытых трека
+ru.many: %1$d скрытых треков
+
+[playlist_missing]
+en.one: %1$d track in this playlist is not on this computer.
+en.other: %1$d tracks in this playlist are not on this computer.
+ru.one: %1$d трек из этого плейлиста отсутствует на этом компьютере.
+ru.few: %1$d трека из этого плейлиста отсутствуют на этом компьютере.
+ru.many: %1$d треков из этого плейлиста отсутствуют на этом компьютере.
+
+[bulk_refused]
+en.one: %1$d file can't be edited and is left as it is.
+en.other: %1$d files can't be edited and are left as they are.
+ru.one: %1$d файл нельзя изменить, он останется как есть.
+ru.few: %1$d файла нельзя изменить, они останутся как есть.
+ru.many: %1$d файлов нельзя изменить, они останутся как есть.
+
+[language_system]
+## The choice that follows the computer's own language list.
+en: System default
+ru: Как в системе
+
+[language_note]
+## Under the language choices.
+en: LatentJam follows your system's language unless you choose one here.
+ru: LatentJam использует язык системы, если вы не выберете другой здесь.
+
+[menu_about]
+## %1$s is the app's name, LatentJam.
+en: About %1$s
+ru: О программе %1$s
+
+[menu_settings]
+en: Settings…
+ru: Настройки…
+
+[menu_services]
+en: Services
+ru: Службы
+
+[menu_hide]
+en: Hide %1$s
+ru: Скрыть %1$s
+
+[menu_hide_others]
+en: Hide Others
+ru: Скрыть остальные
+
+[menu_show_all]
+en: Show All
+ru: Показать все
+
+[menu_quit]
+en: Quit %1$s
+ru: Завершить %1$s
+
+[menu_file]
+en: File
+ru: Файл
+
+[menu_add_folder]
+en: Add Music Folder…
+ru: Добавить папку с музыкой…
+
+[menu_close_window]
+en: Close Window
+ru: Закрыть окно
+
+[menu_view]
+en: View
+ru: Вид
+
+[menu_search]
+en: Search
+ru: Поиск
+
+[menu_player]
+## The big full-window player.
+en: Player
+ru: Плеер
+
+[menu_full_screen]
+en: Enter Full Screen
+ru: Перейти в полноэкранный режим
+
+[menu_controls]
+## The menu of the playback controls.
+en: Controls
+ru: Управление
+
+[menu_play_pause]
+en: Play/Pause
+ru: Воспроизвести/пауза
+
+[menu_volume_up]
+en: Volume Up
+ru: Увеличить громкость
+
+[menu_volume_down]
+en: Volume Down
+ru: Уменьшить громкость
+
+[menu_mute]
+en: Mute
+ru: Выключить звук
+
+[menu_repeat]
+en: Repeat
+ru: Повтор
+
+[menu_edit_tags]
+en: Edit Tags…
+ru: Изменить теги…
+
+[menu_window]
+en: Window
+ru: Окно
+
+[menu_minimize]
+en: Minimize
+ru: Свернуть
+
+[menu_zoom]
+en: Zoom
+ru: Изменить масштаб
+
+[menu_bring_all_to_front]
+en: Bring All to Front
+ru: Все окна — на передний план

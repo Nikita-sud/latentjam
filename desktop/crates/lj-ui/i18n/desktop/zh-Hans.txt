@@ -1,0 +1,516 @@
+# LatentJam desktop: the window's own words in Simplified Chinese (zh-Hans).
+# Translated for the desktop, not reviewed by a native speaker.
+#
+# Each entry: [key], notes (##), the English (en:), then the translation; a plural
+# gives each form the language needs (other).
+# Placeholders (%1$s, %1$d) stay as they are. Regenerate with
+# `python3 tools/i18n_strings.py` in desktop/.
+
+[search]
+## The sidebar search field's name and the menu item that focuses it.
+en: Search
+zh-Hans: 搜索
+
+[move_up]
+## A queue row's menu: move the track one place up.
+en: Move up
+zh-Hans: 上移
+
+[move_down]
+en: Move down
+zh-Hans: 下移
+
+[queue_empty]
+en: The queue is empty.
+zh-Hans: 播放队列为空。
+
+[mode_smart_planning]
+## Tooltip while SMART picks the next track.
+en: SMART is choosing the next track…
+zh-Hans: SMART 正在选择下一首…
+
+[mode_smart_off]
+en: SMART is off in Settings
+zh-Hans: SMART 已在设置中关闭
+
+[mode_smart_no_models]
+## Why SMART cannot be chosen: this copy of the app came without its analysis models.
+en: SMART needs the analysis models, which this copy came without
+zh-Hans: SMART 需要分析模型，而此副本未包含这些模型
+
+[use_smart_body]
+## Under the "Use SMART" switch (the phone's text up to its sentence on the Map).
+en: When off, LatentJam is a plain player: there is no SMART mode and your music is not analysed.
+zh-Hans: 关闭后，LatentJam 就是一个普通播放器：没有 SMART 模式，也不会分析你的音乐。
+
+[time_toggle]
+## Tooltip of the player's time, which switches between the track's length and the time left.
+en: Show length or time left
+zh-Hans: 显示时长或剩余时间
+
+[mute]
+## Tooltip of the volume button.
+en: Mute
+zh-Hans: 静音
+
+[unmute]
+en: Unmute
+zh-Hans: 取消静音
+
+[open_player]
+## Tooltip: open the big full-window player.
+en: Open player
+zh-Hans: 打开播放器
+
+[close_player]
+en: Close player
+zh-Hans: 关闭播放器
+
+[not_yet]
+## Tooltip of a control whose feature the desktop app does not have yet.
+en: Not in the desktop app yet
+zh-Hans: 桌面版尚未提供
+
+[add_folder]
+## Button: add a folder of music files to the library (title case in English).
+en: Add Music Folder
+zh-Hans: 添加音乐文件夹
+
+[add_folder_hint]
+en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+zh-Hans: 添加存放音乐的文件夹。LatentJam 会在原位置读取，不会更改其中的任何内容。
+
+[refresh]
+## Button: read the music folders again.
+en: Refresh
+zh-Hans: 刷新
+
+[remaining_time]
+## A settings switch: the player shows the time left instead of the length.
+en: Show remaining time
+zh-Hans: 显示剩余时间
+
+[theme_system_unknown]
+en: This system does not say whether it is light or dark, so LatentJam stays dark.
+zh-Hans: 此系统未表明使用浅色还是深色，因此 LatentJam 保持深色。
+
+[shape_note]
+## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
+en: Corners of menus, buttons, chips and covers across the app.
+zh-Hans: 整个应用中菜单、按钮、标签和封面的圆角。
+
+[reverse_order]
+## A sort menu item: sort the other way round.
+en: Reverse order
+zh-Hans: 倒序
+
+[reading_library]
+en: Reading your music…
+zh-Hans: 正在读取你的音乐…
+
+[add_to_playlist_soon]
+en: Playlists are not in the desktop app yet
+zh-Hans: 桌面版尚未提供播放列表
+
+[close_queue]
+en: Close queue
+zh-Hans: 关闭队列
+
+[soon]
+en: This page is not in the desktop app yet. It comes in a later version.
+zh-Hans: 桌面版尚未提供此页面，将在以后的版本中推出。
+
+[playlists_soon]
+en: Your playlists and the automatic ones.
+zh-Hans: 你的播放列表和自动播放列表。
+
+[folders_soon]
+en: Your music by the folders it lives in.
+zh-Hans: 按所在文件夹浏览你的音乐。
+
+[statistics_soon]
+en: What you listen to, and when.
+zh-Hans: 你听了什么，何时听。
+
+[map_hint]
+## Under the Map's region card: the mouse wheel zooms, dragging moves the map.
+en: Scroll to zoom, drag to move.
+zh-Hans: 滚动以缩放，拖动以移动。
+
+[map_zoom_in]
+en: Zoom in
+zh-Hans: 放大
+
+[map_zoom_out]
+en: Zoom out
+zh-Hans: 缩小
+
+[map_smart_off]
+en: The map is drawn from SMART’s analysis. Turn on Use SMART in Settings to see it.
+zh-Hans: 地图基于 SMART 的分析绘制。在设置中开启“使用 SMART”即可查看。
+
+[map_updating]
+en: Updating…
+zh-Hans: 正在更新…
+
+[map_legend_few_plays]
+## The two ends of a colour scale in the Map's legend, lower case like the phone's legend.
+en: fewer plays
+zh-Hans: 播放较少
+
+[map_legend_many_plays]
+en: more plays
+zh-Hans: 播放较多
+
+[scroll_left]
+## Tooltips of the arrows that scroll a row of For You cards.
+en: Scroll left
+zh-Hans: 向左滚动
+
+[scroll_right]
+en: Scroll right
+zh-Hans: 向右滚动
+
+[keep_together_note]
+en: SMART keeps this playlist’s tracks together.
+zh-Hans: SMART 会让此播放列表的曲目保持在一起。
+
+[m3u_soon]
+en: M3U files are not in the desktop app yet
+zh-Hans: 桌面版尚未支持 M3U 文件
+
+[playlists_empty]
+en: Create a playlist to keep your music together.
+zh-Hans: 创建播放列表，将音乐整理在一起。
+
+[untitled_playlist]
+en: Untitled playlist
+zh-Hans: 未命名播放列表
+
+[edit_note]
+## In the tag editor: changes are written into the music file itself.
+en: Saved into the file itself, so every app sees the correction.
+zh-Hans: 直接写入文件本身，因此所有应用都能看到更正。
+
+[bulk_will_remove]
+## After a field's name in the tag editor for several files: "Genre · will be removed".
+en: will be removed
+zh-Hans: 将被移除
+
+[tags_saved]
+## A snack after the tags were written.
+en: Tags saved
+zh-Hans: 标签已保存
+
+[stats_note]
+## Statistics' footnote.
+en: Based on saved history, in this device’s time zone; updated when a track ends or changes. Lists show tracks still in your library.
+zh-Hans: 基于已保存的历史记录，按本设备的时区统计，在曲目结束或切换时更新。列表仅显示仍在音乐库中的曲目。
+
+[stats_note_utc]
+en: Based on saved history. Days and hours are counted in UTC: this computer's time zone could not be read.
+zh-Hans: 基于已保存的历史记录。无法读取这台电脑的时区，因此日期和小时按 UTC 统计。
+
+[stats_loading]
+en: Reading your listening history…
+zh-Hans: 正在读取你的收听历史…
+
+[set_appearance_sub]
+## Settings list: what the Appearance section holds.
+en: Theme, shape and language
+zh-Hans: 主题、形状和语言
+
+[set_library_sub]
+en: Folders, refresh and hidden tracks
+zh-Hans: 文件夹、刷新和隐藏的曲目
+
+[set_smart_sub]
+## Settings list: what the SMART engine section holds.
+en: Library analysis
+zh-Hans: 音乐库分析
+
+[set_smart_body]
+en: SMART builds the queue from how your tracks sound. Each track is listened to once, on this computer; nothing leaves it.
+zh-Hans: SMART 根据曲目的声音生成播放队列。每首曲目只在这台电脑上分析一次，任何数据都不会离开这台电脑。
+
+[analysis]
+## The card about analysing the library's sound.
+en: Library analysis
+zh-Hans: 音乐库分析
+
+[analysis_no_models]
+en: This copy of LatentJam came without the analysis models, so nothing is analysed. Music plays as usual.
+zh-Hans: 此 LatentJam 副本未包含分析模型，因此不会进行分析。音乐照常播放。
+
+[analysis_waiting_library]
+en: Starts when the library has been read
+zh-Hans: 读取音乐库后开始
+
+[analysis_no_tracks]
+en: Add a music folder to analyse its tracks
+zh-Hans: 添加音乐文件夹以分析其中的曲目
+
+[analysis_show]
+## Button: show the list of tracks the analysis could not read.
+en: Show
+zh-Hans: 显示
+
+[analysis_sidebar_paused]
+## The sidebar's short line while the analysis is paused.
+en: Analysis paused
+zh-Hans: 分析已暂停
+
+[set_about_sub]
+## Settings list: what the About section holds.
+en: License and source code
+zh-Hans: 许可证和源代码
+
+[freq_note]
+## Under the equalizer's graph.
+en: Frequency in Hz · gain in dB
+zh-Hans: 频率：Hz · 增益：dB
+
+[output_level_note]
+## Under the output level slider (a pre-amplifier before the equalizer).
+en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+zh-Hans: 在均衡器之前降低所有播放内容的音量，为提升的频段留出余量，避免削波。
+
+[gapless_note]
+## Under the smooth transitions (crossfade) setting.
+en: With transitions off, albums made to play without gaps play without gaps.
+zh-Hans: 关闭平滑过渡后，专为无缝播放制作的专辑将无间隙播放。
+
+[folders_in_library]
+en: Music folders
+zh-Hans: 音乐文件夹
+
+[remove_folder]
+en: Remove folder
+zh-Hans: 移除文件夹
+
+[folder_remove_note]
+en: Removing a folder only stops LatentJam reading it; its files stay where they are.
+zh-Hans: 移除文件夹只会让 LatentJam 停止读取它，其中的文件仍保留在原处。
+
+[remember_searches_body]
+en: Show what you searched for before you type.
+zh-Hans: 在输入前显示你以前搜索过的内容。
+
+[about_body]
+## About: what the app is.
+en: An on-device music player. Free software under the Apache License 2.0.
+zh-Hans: 一款设备端音乐播放器。采用 Apache License 2.0 的自由软件。
+
+[about_licenses]
+## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
+en: The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.
+zh-Hans: 图标为 Material Symbols（Apache-2.0），字体为 Roboto（SIL Open Font License 1.1）。所有组件及其许可证均列在“第三方许可证”中。
+
+[doc_third_party]
+## About: buttons that open a licence file in the system's app.
+en: Third-party licenses
+zh-Hans: 第三方许可证
+
+[doc_texts]
+en: License texts
+zh-Hans: 许可证文本
+
+[doc_rust]
+en: Rust standard library notices
+zh-Hans: Rust 标准库声明
+
+[doc_model]
+en: Model license
+zh-Hans: 模型许可证
+
+[doc_missing]
+## Tooltip of such a button when the file is not there (a copy run from the source code).
+en: This copy of LatentJam was installed without this file.
+zh-Hans: 此 LatentJam 副本安装时未包含此文件。
+
+[doc_open_failed]
+en: Could not open the file.
+zh-Hans: 无法打开文件。
+
+[kilobytes]
+## %1$s: a size such as 512, in kilobytes.
+en: %1$s KB
+zh-Hans: %1$s KB
+
+[source_line]
+## The source code's address follows (%1$s).
+en: Source code: %1$s
+zh-Hans: 源代码：%1$s
+
+[mode_tooltip]
+## %1$s: the playback mode's name (In order, Shuffle, SMART).
+en: Playback mode: %1$s. Click to change, right-click to choose.
+zh-Hans: 播放模式：%1$s。点击切换，右键点击选择。
+
+[mode_smart_learning_tags]
+## While the library is analysed: %1$d analysed of %2$d; SMART needs %3$d before it picks by sound.
+en: %1$d of %2$d tracks analysed; SMART picks by tags until %3$d are
+zh-Hans: 已分析 %2$d 首中的 %1$d 首；达到 %3$d 首之前，SMART 按标签选曲
+
+[mode_smart_learning_mixed]
+en: %1$d of %2$d tracks analysed; SMART picks among them, and by tags from a track not analysed yet
+zh-Hans: 已分析 %2$d 首中的 %1$d 首；SMART 在已分析的曲目中选曲，尚未分析的曲目之后按标签选曲
+
+[scan_looking]
+en: Looking for music files…
+zh-Hans: 正在查找音乐文件…
+
+[scan_progress]
+en: %1$d of %2$d files read
+zh-Hans: 已读取 %2$d 个文件中的 %1$d 个
+
+[analysis_sidebar]
+## The sidebar's line while the library is analysed.
+en: Analysing · %1$d of %2$d
+zh-Hans: 正在分析 · %1$d / %2$d
+
+[analysis_slower_playing]
+en: Slower while music plays
+zh-Hans: 播放音乐时较慢
+
+[analysis_slower_battery]
+en: Slower on battery
+zh-Hans: 使用电池时较慢
+
+[analysis_slower_playing_battery]
+en: Slower while music plays on battery
+zh-Hans: 使用电池播放音乐时较慢
+
+[hidden]
+## A snack after tracks were hidden from LatentJam (their files stay).
+en.one: Removed from LatentJam
+en.other: %1$d tracks removed from LatentJam
+zh-Hans.other: 已从 LatentJam 中移除 %1$d 首曲目
+
+[hidden_count]
+en.one: %1$d hidden track
+en.other: %1$d hidden tracks
+zh-Hans.other: %1$d 首隐藏的曲目
+
+[playlist_missing]
+en.one: %1$d track in this playlist is not on this computer.
+en.other: %1$d tracks in this playlist are not on this computer.
+zh-Hans.other: 此播放列表中有 %1$d 首曲目不在这台电脑上。
+
+[bulk_refused]
+en.one: %1$d file can't be edited and is left as it is.
+en.other: %1$d files can't be edited and are left as they are.
+zh-Hans.other: %1$d 个文件无法编辑，将保持原样。
+
+[language_system]
+## The choice that follows the computer's own language list.
+en: System default
+zh-Hans: 系统默认
+
+[language_note]
+## Under the language choices.
+en: LatentJam follows your system's language unless you choose one here.
+zh-Hans: 除非你在此处选择语言，否则 LatentJam 将跟随系统语言。
+
+[menu_about]
+## %1$s is the app's name, LatentJam.
+en: About %1$s
+zh-Hans: 关于 %1$s
+
+[menu_settings]
+en: Settings…
+zh-Hans: 设置…
+
+[menu_services]
+en: Services
+zh-Hans: 服务
+
+[menu_hide]
+en: Hide %1$s
+zh-Hans: 隐藏 %1$s
+
+[menu_hide_others]
+en: Hide Others
+zh-Hans: 隐藏其他
+
+[menu_show_all]
+en: Show All
+zh-Hans: 全部显示
+
+[menu_quit]
+en: Quit %1$s
+zh-Hans: 退出 %1$s
+
+[menu_file]
+en: File
+zh-Hans: 文件
+
+[menu_add_folder]
+en: Add Music Folder…
+zh-Hans: 添加音乐文件夹…
+
+[menu_close_window]
+en: Close Window
+zh-Hans: 关闭窗口
+
+[menu_view]
+en: View
+zh-Hans: 显示
+
+[menu_search]
+en: Search
+zh-Hans: 搜索
+
+[menu_player]
+## The big full-window player.
+en: Player
+zh-Hans: 播放器
+
+[menu_full_screen]
+en: Enter Full Screen
+zh-Hans: 进入全屏幕
+
+[menu_controls]
+## The menu of the playback controls.
+en: Controls
+zh-Hans: 控制
+
+[menu_play_pause]
+en: Play/Pause
+zh-Hans: 播放/暂停
+
+[menu_volume_up]
+en: Volume Up
+zh-Hans: 调高音量
+
+[menu_volume_down]
+en: Volume Down
+zh-Hans: 调低音量
+
+[menu_mute]
+en: Mute
+zh-Hans: 静音
+
+[menu_repeat]
+en: Repeat
+zh-Hans: 循环播放
+
+[menu_edit_tags]
+en: Edit Tags…
+zh-Hans: 编辑标签…
+
+[menu_window]
+en: Window
+zh-Hans: 窗口
+
+[menu_minimize]
+en: Minimize
+zh-Hans: 最小化
+
+[menu_zoom]
+en: Zoom
+zh-Hans: 缩放
+
+[menu_bring_all_to_front]
+en: Bring All to Front
+zh-Hans: 前置全部窗口

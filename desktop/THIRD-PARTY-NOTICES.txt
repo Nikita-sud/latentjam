@@ -1770,8 +1770,8 @@ PORTED-CODE.md and THIRD-PARTY-LICENSES.md say which files these notices cover.
 - fdlibm e_pow.c, e_exp.c (lj-smart, lj-map): [T175]
 - fdlibm s_expm1.c, s_tanh.c (lj-smart): [T176]
 - fdlibm e_log.c (lj-map): [T177]
-- Unicode Character Database (tables in lj-analysis, lj-smart, lj-playback, lj-history, lj-library):
-  [T178]
+- Unicode Character Database (tables in lj-analysis, lj-smart, lj-playback, lj-history, lj-library)
+  and Unicode CLDR (plural rules and number formats in lj-ui): [T178]
 - Roboto (SIL Open Font License 1.1, lj-ui): [T179]
 - Material Symbols (lj-ui); Apple ALAC (lj-codec-alac); Arm KleidiAI (lj-infer); the Kotlin standard
   library; libc++ (lj-map), with the LLVM exception below: [A]
@@ -7127,7 +7127,7 @@ is preserved.
 ----------------------------------------------------------------------------------------------------
 [T178] Used by:
     Unicode Character Database (tables in lj-analysis, lj-smart, lj-playback, lj-history,
-    lj-library)
+    lj-library) and Unicode CLDR (plural rules and number formats in lj-ui)
 ----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
 

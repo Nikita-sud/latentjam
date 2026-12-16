@@ -798,7 +798,7 @@ fn clicks_keys_and_buttons_act_on_the_regions() {
     let _ = a.update(mp(Mp::Context(0, Point::new(300.0, 300.0))));
     assert!(menu_labels(&a)
         .iter()
-        .any(|l| l == crate::strings::SMART_FROM_HERE));
+        .any(|l| l == crate::strings::smart_from_here()));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1037,12 +1037,12 @@ fn for_you_shows_the_regions_the_map_service_finds() {
             Some(_) => false,
             None => w.name == c.title,
         });
-        let generic = c.title.starts_with(crate::strings::FOR_YOU_DISCOVERY_MIX);
+        let generic = c.title.starts_with(crate::strings::for_you_discovery_mix());
         let semantic = [
-            crate::strings::FOR_YOU_MIX_MEME_VIRAL,
-            crate::strings::FOR_YOU_MIX_SOUND_EFFECTS,
-            crate::strings::FOR_YOU_MIX_SPOKEN_AUDIO,
-            crate::strings::FOR_YOU_MIX_INSTRUMENTAL,
+            crate::strings::for_you_mix_meme_viral(),
+            crate::strings::for_you_mix_sound_effects(),
+            crate::strings::for_you_mix_spoken_audio(),
+            crate::strings::for_you_mix_instrumental(),
         ]
         .contains(&c.title.as_str())
             && worlds.iter().any(|w| w.semantic_title.is_some());

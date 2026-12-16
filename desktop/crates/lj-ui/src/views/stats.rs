@@ -87,7 +87,7 @@ fn meter<'a>(app: &'a App, words: &str, share: f32, color: iced::Color) -> El<'a
             label(words.to_string(), BODY, p.on),
             Space::new().width(Length::Fill),
             label(
-                format!("{}%", (share * 100.0).round() as i32),
+                crate::i18n::percent((share * 100.0).round() as i32),
                 SECONDARY,
                 p.dim
             )
@@ -132,19 +132,19 @@ fn chips<'a>(app: &'a App) -> El<'a> {
     row![
         chip(
             look,
-            s::STATS_WEEK,
+            s::stats_week(),
             cur == Period::Week,
             Message::X(X::Period(Period::Week))
         ),
         chip(
             look,
-            s::STATS_MONTH,
+            s::stats_month(),
             cur == Period::Month,
             Message::X(X::Period(Period::Month))
         ),
         chip(
             look,
-            s::STATS_ALL,
+            s::stats_all(),
             cur == Period::All,
             Message::X(X::Period(Period::All))
         ),
@@ -218,22 +218,26 @@ fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
                         .playlist(playlist_id)
                         .map(|pl| pl.name.clone())
                         .filter(|n| !n.trim().is_empty())
-                        .unwrap_or_else(|| s::UNTITLED_PLAYLIST.to_string());
+                        .unwrap_or_else(|| s::untitled_playlist().to_string());
                     col = col.push(line(
                         name,
-                        format!("{} \u{b7} {}", s::STATS_PLAYLIST, s::on_days(*days, *plays)),
+                        format!(
+                            "{} \u{b7} {}",
+                            s::stats_playlist(),
+                            s::on_days(*days, *plays)
+                        ),
                         *weight / top,
                         None,
                     ));
                 }
             }
         }
-        s::STATS_ON_REPEAT
+        s::stats_on_repeat()
     } else if !h.on_repeat_artists.is_empty() {
         let top = h.on_repeat_artists[0].weight.max(f32::EPSILON);
         for a in &h.on_repeat_artists {
             let name = if a.artist.trim().is_empty() {
-                s::UNKNOWN_ARTIST.to_string()
+                s::unknown_artist().to_string()
             } else {
                 a.artist.clone()
             };
@@ -246,7 +250,7 @@ fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
                 .spacing(2),
             );
         }
-        s::STATS_ARTISTS_ON_REPEAT
+        s::stats_artists_on_repeat()
     } else {
         ""
     };
@@ -257,12 +261,16 @@ fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
 /// The phone's streak line: the current streak from two days on; otherwise, for someone who
 /// listens on some days of the week, on how many of the last 7; and the record.
 fn streak_line(h: &lj_history::insights::HabitInsights) -> String {
-    let record = format!("{} \u{b7} {} d", s::STATS_RECORD, h.longest_streak_days);
+    let record = format!(
+        "{} \u{b7} {}",
+        s::stats_record(),
+        s::days(i64::from(h.longest_streak_days))
+    );
     if h.current_streak_days >= 2 {
         format!(
-            "{} \u{b7} {} d   {record}",
-            s::STATS_STREAK,
-            h.current_streak_days
+            "{} \u{b7} {}   {record}",
+            s::stats_streak(),
+            s::days(i64::from(h.current_streak_days))
         )
     } else if h.play_days_last_week > 0 {
         format!("{}   {record}", s::week_days(h.play_days_last_week))
@@ -278,8 +286,8 @@ fn more_appears<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
     (!repeat_shown && h.on_repeat_locked).then(|| {
         card(
             app,
-            s::STATS_MORE_APPEARS,
-            note(app, s::STATS_UNLOCK_ON_REPEAT),
+            s::stats_more_appears(),
+            note(app, s::stats_unlock_on_repeat()),
         )
     })
 }
@@ -288,9 +296,9 @@ fn hero<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     let p = app.look.p;
     let o = &d.overview;
     let period_words = match d.period {
-        Period::Week => s::STATS_WEEK,
-        Period::Month => s::STATS_MONTH,
-        Period::All => s::STATS_ALL,
+        Period::Week => s::stats_week(),
+        Period::Month => s::stats_month(),
+        Period::All => s::stats_all(),
     };
     let compare = match (d.period.days(), o.previous_period) {
         (Some(days), Some(prev)) if prev.played_ms > 0 => {
@@ -327,9 +335,15 @@ fn hero<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     col = col.push(Space::new().height(8));
     col = col.push(
         row![
-            tile(o.plays.to_string(), s::STATS_PLAYS),
-            tile(o.distinct_tracks.to_string(), s::STATS_TRACKS),
-            tile(o.distinct_artists.to_string(), s::STATS_ARTISTS),
+            tile(crate::i18n::count(o.plays as u64), s::stats_plays()),
+            tile(
+                crate::i18n::count(o.distinct_tracks as u64),
+                s::stats_tracks()
+            ),
+            tile(
+                crate::i18n::count(o.distinct_artists as u64),
+                s::stats_artists()
+            ),
         ]
         .spacing(10),
     );
@@ -348,13 +362,13 @@ fn rhythm<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     let first = s::days_ago((n - 1).max(0));
     card(
         app,
-        s::STATS_RHYTHM,
+        s::stats_rhythm(),
         column![
             bars(app, &days, 90.0),
             row![
                 label(first, CAPTION, p.dim),
                 Space::new().width(Length::Fill),
-                label(s::STATS_TODAY, CAPTION, p.dim)
+                label(s::stats_today(), CAPTION, p.dim)
             ]
         ]
         .spacing(8)
@@ -367,10 +381,10 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     let hours = &d.period_insights.listened_ms_by_hour;
     let parts = day_parts(hours);
     let names = [
-        s::STATS_NIGHT,
-        s::STATS_MORNING,
-        s::STATS_AFTERNOON,
-        s::STATS_EVENING,
+        s::stats_night(),
+        s::stats_morning(),
+        s::stats_afternoon(),
+        s::stats_evening(),
     ];
     let top = parts.iter().copied().max().unwrap_or(0);
     let mut prow = row![].spacing(8);
@@ -379,7 +393,7 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
             column![
                 label(n.to_string(), CAPTION, p.dim),
                 label(
-                    format!("{v}%"),
+                    crate::i18n::percent(v as i32),
                     BODY.weight(SEMIBOLD),
                     if v == top && v > 0 { p.on } else { p.dim }
                 )
@@ -400,7 +414,7 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
                     label(
                         format!(
                             "{} \u{b7} {}",
-                            s::STATS_TYPICAL,
+                            s::stats_typical(),
                             s::tracks(sess.median_plays.max(0) as usize)
                         ),
                         SECONDARY,
@@ -414,14 +428,14 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
                         BODY.weight(SEMIBOLD),
                         p.on
                     ),
-                    label(s::STATS_LONGEST, SECONDARY, p.dim)
+                    label(s::stats_longest(), SECONDARY, p.dim)
                 ]
                 .width(Length::Fill),
             ]
             .spacing(12),
         );
     }
-    card(app, s::STATS_WHEN, col.into())
+    card(app, s::stats_when(), col.into())
 }
 
 fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
@@ -429,10 +443,10 @@ fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     let look = app.look;
     let tab = app.x.top_tab;
     let tabs = row![
-        chip(look, s::STATS_ARTISTS, tab == 0, Message::X(X::TopTab(0))),
-        chip(look, s::STATS_ALBUMS, tab == 1, Message::X(X::TopTab(1))),
-        chip(look, s::STATS_GENRES, tab == 2, Message::X(X::TopTab(2))),
-        chip(look, s::STATS_TRACKS, tab == 3, Message::X(X::TopTab(3))),
+        chip(look, s::stats_artists(), tab == 0, Message::X(X::TopTab(0))),
+        chip(look, s::stats_albums(), tab == 1, Message::X(X::TopTab(1))),
+        chip(look, s::stats_genres(), tab == 2, Message::X(X::TopTab(2))),
+        chip(look, s::tab_tracks(), tab == 3, Message::X(X::TopTab(3))),
     ]
     .spacing(8)
     .wrap();
@@ -490,16 +504,16 @@ fn top<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
             look,
             crate::theme::styles::Kind::Text,
             if app.x.top_more {
-                s::STATS_SHOW_5
+                s::stats_show_5()
             } else {
-                s::STATS_SHOW_10
+                s::stats_show_10()
             },
             None,
             32.0,
             Some(Message::X(X::TopMore)),
         ));
     }
-    card(app, s::STATS_TOP, col.into())
+    card(app, s::stats_top(), col.into())
 }
 
 fn how<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
@@ -512,15 +526,15 @@ fn how<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
     let plays = o.plays.max(1) as f32;
     let smart = o.smart_plays as f32 / plays;
     column![
-        meter(app, s::STATS_FINISHED, finished, ink),
-        meter(app, s::STATS_PARTLY, partly, ink),
-        meter(app, s::STATS_SKIPPED, skipped, ink),
-        note(app, s::STATS_FINISH_NOTE),
+        meter(app, s::stats_finished(), finished, ink),
+        meter(app, s::stats_partly(), partly, ink),
+        meter(app, s::stats_skipped(), skipped, ink),
+        note(app, s::stats_finish_note()),
         container(Space::new())
             .height(Length::Fixed(1.0))
             .width(Length::Fill)
             .style(styles::line(p.line)),
-        meter(app, s::STATS_SMART_MODE, smart, p.smart),
+        meter(app, s::stats_smart_mode(), smart, p.smart),
     ]
     .spacing(12)
     .into()
@@ -528,27 +542,27 @@ fn how<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
-    let head = super::pages::header(app, Head::new(s::TAB_STATISTICS));
+    let head = super::pages::header(app, Head::new(s::tab_statistics()));
     let footer = |d: Option<&StatsData>| -> El<'a> {
         let utc = d.is_some_and(|d| d.utc);
         note(
             app,
             if utc {
-                s::STATS_NOTE_UTC
+                s::stats_note_utc()
             } else {
-                s::STATS_NOTE
+                s::stats_note()
             },
         )
     };
     let mut top_notes = column![].spacing(8);
     if !app.settings.save_history {
-        top_notes = top_notes.push(card(app, "", note(app, s::STATS_PAUSED)));
+        top_notes = top_notes.push(card(app, "", note(app, s::stats_paused())));
     }
     let body: El<'a> = match &app.x.stats {
-        None => container(label(s::STATS_LOADING, BODY, p.dim))
+        None => container(label(s::stats_loading(), BODY, p.dim))
             .padding(24)
             .into(),
-        Some(Err(_)) => container(label(s::STATS_LOAD_FAILED, BODY, p.dim))
+        Some(Err(_)) => container(label(s::stats_load_failed(), BODY, p.dim))
             .padding(24)
             .into(),
         Some(Ok(d)) if d.is_empty() => column![
@@ -559,7 +573,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 "",
                 row![
                     icon(Icon::BarChart, 32.0, p.dim, false),
-                    para(s::STATS_EMPTY, BODY, p.dim)
+                    para(s::stats_empty(), BODY, p.dim)
                 ]
                 .spacing(14)
                 .align_y(Alignment::Center)
@@ -571,11 +585,11 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         .spacing(12)
         .into(),
         Some(Ok(d)) => {
-            let left = column![h2(app, s::STATS_LATELY),]
+            let left = column![h2(app, s::stats_lately()),]
                 .push(more_appears(app, d))
                 .push(on_repeat(app, d))
                 .extend([
-                    h2(app, s::STATS_NUMBERS),
+                    h2(app, s::stats_numbers()),
                     chips(app),
                     hero(app, d),
                     rhythm(app, d),
@@ -584,7 +598,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             let right = column![
                 when(app, d),
                 top(app, d),
-                card(app, s::STATS_HOW, how(app, d))
+                card(app, s::stats_how(), how(app, d))
             ]
             .spacing(12);
             let cols: El<'a> = if f.mode == Mode::Narrow || f.list_width(false) < 760.0 {

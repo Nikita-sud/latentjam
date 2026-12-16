@@ -367,22 +367,22 @@ pub fn playlist_sort_of(name: &str) -> PlaylistSort {
 
 pub fn playlist_sort_label(p: PlaylistSort) -> &'static str {
     match p {
-        PlaylistSort::Custom => s::SORT_CUSTOM,
-        PlaylistSort::Recent => s::SORT_DATE_ADDED,
-        PlaylistSort::Title => s::SORT_TITLE,
-        PlaylistSort::Artist => s::SORT_ARTIST,
-        PlaylistSort::Album => s::SORT_ALBUM,
-        PlaylistSort::Duration => s::SORT_DURATION,
-        PlaylistSort::Plays => s::SORT_PLAYS,
+        PlaylistSort::Custom => s::sort_custom(),
+        PlaylistSort::Recent => s::sort_date_added(),
+        PlaylistSort::Title => s::sort_title(),
+        PlaylistSort::Artist => s::sort_artist(),
+        PlaylistSort::Album => s::sort_album(),
+        PlaylistSort::Duration => s::sort_duration(),
+        PlaylistSort::Plays => s::sort_plays(),
     }
 }
 
 pub fn auto_name(k: AutoPlaylistKind) -> &'static str {
     match k {
-        AutoPlaylistKind::Favorites => s::AUTO_FAVORITES,
-        AutoPlaylistKind::RecentlyAdded => s::AUTO_RECENTLY_ADDED,
-        AutoPlaylistKind::MostPlayed => s::AUTO_MOST_PLAYED,
-        AutoPlaylistKind::RecentlyPlayed => s::AUTO_RECENTLY_PLAYED,
+        AutoPlaylistKind::Favorites => s::auto_favorites(),
+        AutoPlaylistKind::RecentlyAdded => s::auto_recently_added(),
+        AutoPlaylistKind::MostPlayed => s::auto_most_played(),
+        AutoPlaylistKind::RecentlyPlayed => s::auto_recently_played(),
     }
 }
 
@@ -414,12 +414,7 @@ fn xm(x: X) -> Message {
 
 /// The size of a file in words: "34.2 MB".
 pub fn size_words(bytes: u64) -> String {
-    let mb = bytes as f64 / 1_000_000.0;
-    if mb >= 1.0 {
-        format!("{mb:.1} MB")
-    } else {
-        format!("{} KB", (bytes as f64 / 1000.0).round() as u64)
-    }
+    s::size_words(bytes)
 }
 
 /// "FLAC · 1 010 kbps · 34.2 MB": the bitrate is the file's size over its length.
@@ -427,7 +422,10 @@ pub fn format_line(kind: &str, bytes: u64, duration_ms: i64) -> String {
     let mut out = kind.to_string();
     if duration_ms > 0 {
         let kbps = (bytes as f64 * 8.0 / (duration_ms as f64 / 1000.0) / 1000.0).round() as u64;
-        out.push_str(&format!(" \u{b7} {} kbps", group_thousands(kbps)));
+        out.push_str(&format!(
+            " \u{b7} {}",
+            s::kbps_words(&group_thousands(kbps))
+        ));
     }
     out.push_str(&format!(" \u{b7} {}", size_words(bytes)));
     out
@@ -468,23 +466,23 @@ fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
         .and_then(|src| lj_tags::read_facts(&src));
     let or_not = |v: Option<String>| v.filter(|x| !x.trim().is_empty());
     if let Some(a) = or_not(t.album.clone()) {
-        rows.push((s::INFO_ALBUM, a));
+        rows.push((s::info_album(), a));
     }
     if let Some(a) = or_not(t.album_artist.clone()) {
-        rows.push((s::INFO_ALBUM_ARTIST, a));
+        rows.push((s::info_album_artist(), a));
     }
     if let Some(g) = or_not(t.genre.clone()) {
-        rows.push((s::INFO_GENRE, g));
+        rows.push((s::info_genre(), g));
     }
     if let Some(y) = t.year {
-        rows.push((s::INFO_YEAR, y.to_string()));
+        rows.push((s::info_year(), y.to_string()));
     }
     if let Some(oy) = facts.as_ref().and_then(|f| f.original_year) {
         if Some(oy) != t.year {
-            rows.push((s::INFO_FIRST_RELEASED, oy.to_string()));
+            rows.push((s::info_first_released(), oy.to_string()));
         }
     }
-    rows.push((s::INFO_DURATION, s::time(t.duration_ms as i64)));
+    rows.push((s::info_duration(), s::time(t.duration_ms as i64)));
     let kind = snap
         .as_ref()
         .map(|sn| kind_of(sn, &t.path))
@@ -495,15 +493,15 @@ fn read_info(song: usize, t: lj_core::Track, plays: Option<i32>) -> Info {
                 .unwrap_or_default()
         });
     rows.push((
-        s::INFO_FORMAT,
+        s::info_format(),
         format_line(&kind, t.file_size, t.duration_ms as i64),
     ));
-    rows.push((s::INFO_FILE, t.path.display().to_string()));
+    rows.push((s::info_file(), t.path.display().to_string()));
     rows.push((
-        s::INFO_PLAYS,
+        s::info_plays(),
         match plays {
             Some(n) if n > 0 => n.to_string(),
-            _ => s::INFO_NOT_PLAYED.to_string(),
+            _ => s::info_not_played().to_string(),
         },
     ));
     Info {
@@ -786,22 +784,23 @@ impl App {
                     .is_some_and(|p| p.include_in_smart);
                 vec![
                     MenuItem::new(
-                        s::RENAME,
+                        s::rename(),
                         crate::ui::icons::Icon::Edit,
                         x(X::RenamePlaylist(id.clone())),
                     )
                     .hint("F2")
                     .into(),
-                    MenuItem::new(s::CHANGE_COVER, crate::ui::icons::Icon::Album, None).into(),
+                    MenuItem::new(s::change_cover(), crate::ui::icons::Icon::Album, None).into(),
                     MenuItem::new(
-                        s::ADD_ALL_FAVORITES,
+                        s::add_all_favorites(),
                         crate::ui::icons::Icon::Favorite,
                         (!songs.is_empty()).then(|| Act::X(X::AddAllFavorites(id.clone()))),
                     )
                     .into(),
-                    MenuItem::new(s::EXPORT_M3U, crate::ui::icons::Icon::PlaylistPlay, None).into(),
+                    MenuItem::new(s::export_m3u(), crate::ui::icons::Icon::PlaylistPlay, None)
+                        .into(),
                     MenuItem::new(
-                        s::KEEP_TOGETHER,
+                        s::keep_together(),
                         crate::ui::icons::Icon::QueueMusic,
                         x(X::ToggleSmart(id.clone())),
                     )
@@ -809,7 +808,7 @@ impl App {
                     .into(),
                     Entry::Divider,
                     MenuItem::new(
-                        s::DELETE,
+                        s::delete(),
                         crate::ui::icons::Icon::Delete,
                         x(X::DeletePlaylist(id.clone())),
                     )
@@ -822,7 +821,7 @@ impl App {
                 let mut v: Vec<Entry<Act>> = Vec::new();
                 if *k == AutoPlaylistKind::Favorites {
                     v.push(
-                        MenuItem::new(s::EXPORT_M3U, crate::ui::icons::Icon::PlaylistPlay, None)
+                        MenuItem::new(s::export_m3u(), crate::ui::icons::Icon::PlaylistPlay, None)
                             .into(),
                     );
                     v.push(Entry::Divider);
@@ -836,7 +835,7 @@ impl App {
                 v.truncate(2);
                 v.push(
                     MenuItem::new(
-                        s::SMART_FROM_HERE,
+                        s::smart_from_here(),
                         crate::ui::icons::Icon::Mark,
                         self.smart_available()
                             .then_some(Act::X(X::PlayFolder(FolderPlay::Smart))),
@@ -847,9 +846,9 @@ impl App {
                 v.push(
                     MenuItem::new(
                         if marked {
-                            s::STOP_AS_ALBUM
+                            s::stop_as_album()
                         } else {
-                            s::SHOW_AS_ALBUM
+                            s::show_as_album()
                         },
                         crate::ui::icons::Icon::Album,
                         x(X::MarkAlbum(key.clone(), !marked)),
@@ -866,19 +865,19 @@ impl App {
         let any = !songs.is_empty();
         vec![
             MenuItem::new(
-                s::PLAY,
+                s::play(),
                 crate::ui::icons::Icon::PlayArrow,
                 any.then(|| Act::Play(songs.clone(), 0)),
             )
             .into(),
             MenuItem::new(
-                s::SHUFFLE,
+                s::shuffle(),
                 crate::ui::icons::Icon::Shuffle,
                 any.then(|| Act::Shuffle(songs.clone())),
             )
             .into(),
             MenuItem::new(
-                s::SELECT_ALL,
+                s::select_all(),
                 crate::ui::icons::Icon::SelectAll,
                 any.then_some(Act::SelectAll),
             )
@@ -897,9 +896,9 @@ impl App {
                 let (cur, dir) = self.folder_sort();
                 Some(
                     [
-                        (FolderSort::Name, s::SORT_NAME),
-                        (FolderSort::Recent, s::SORT_DATE_ADDED),
-                        (FolderSort::Modified, s::SORT_DATE_MODIFIED),
+                        (FolderSort::Name, s::sort_name()),
+                        (FolderSort::Recent, s::sort_date_added()),
+                        (FolderSort::Modified, s::sort_date_modified()),
                     ]
                     .into_iter()
                     .map(|(by, label)| {
@@ -1191,7 +1190,7 @@ impl App {
                     .playlist(&id)
                     .is_some_and(|p| p.include_in_smart);
                 if on {
-                    return self.snack(s::KEEP_TOGETHER_NOTE.to_string(), None);
+                    return self.snack(s::keep_together_note().to_string(), None);
                 }
                 Task::none()
             }
@@ -1448,7 +1447,7 @@ impl App {
                     },
                 )
             }
-            X::DocFailed => self.snack(s::DOC_OPEN_FAILED.to_string(), None),
+            X::DocFailed => self.snack(s::doc_open_failed().to_string(), None),
             X::RestoreHidden => {
                 let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
                 if let Err(e) = self.x.stores.unhide(&all) {
@@ -1533,7 +1532,7 @@ impl App {
                             .collect();
                         let form = BulkForm::new(read);
                         if form.files.is_empty() {
-                            Err(s::BULK_NOTHING.to_string())
+                            Err(s::bulk_nothing().to_string())
                         } else {
                             Ok(Box::new(form))
                         }
@@ -1664,7 +1663,7 @@ impl App {
                     let text = if results.len() > 1 {
                         s::bulk_result(done, results.len())
                     } else {
-                        s::TAGS_SAVED.to_string()
+                        s::tags_saved().to_string()
                     };
                     let snack = if done > 0 {
                         self.snack(text, None)
@@ -1728,20 +1727,20 @@ impl App {
                     return Task::none();
                 };
                 match self.x.stores.toggle_track_exclusion(&[id]) {
-                    Ok(true) => self.snack(s::TRACK_EXCLUDED.to_string(), None),
-                    Ok(false) => self.snack(s::TRACK_INCLUDED.to_string(), None),
+                    Ok(true) => self.snack(s::track_excluded().to_string(), None),
+                    Ok(false) => self.snack(s::track_included().to_string(), None),
                     Err(e) => {
                         eprintln!("[ui] SMART exclusions not saved: {e}");
-                        self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                        self.snack(s::exclusion_failed().to_string(), None)
                     }
                 }
             }
             X::ExcludeArtist(credit) => match self.x.stores.toggle_artist_exclusion(&credit) {
-                Ok(true) => self.snack(s::ARTIST_EXCLUDED.to_string(), None),
-                Ok(false) => self.snack(s::ARTIST_INCLUDED.to_string(), None),
+                Ok(true) => self.snack(s::artist_excluded().to_string(), None),
+                Ok(false) => self.snack(s::artist_included().to_string(), None),
                 Err(e) => {
                     eprintln!("[ui] SMART exclusions not saved: {e}");
-                    self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                    self.snack(s::exclusion_failed().to_string(), None)
                 }
             },
             X::IncludeTrackId(id) => self.include(Some(&id), None),
@@ -1750,7 +1749,7 @@ impl App {
                 Ok(()) => Task::none(),
                 Err(e) => {
                     eprintln!("[ui] SMART exclusions not cleared: {e}");
-                    self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                    self.snack(s::exclusion_failed().to_string(), None)
                 }
             },
             X::HowSmart => {
@@ -1794,7 +1793,7 @@ impl App {
             Ok(()) => Task::none(),
             Err(e) => {
                 eprintln!("[ui] SMART exclusions not saved: {e}");
-                self.snack(s::EXCLUSION_FAILED.to_string(), None)
+                self.snack(s::exclusion_failed().to_string(), None)
             }
         }
     }
@@ -2012,7 +2011,11 @@ impl App {
             None,
             on,
             song.map(|i| xm(X::Favorite(Arc::from([i])))),
-            if on { s::REMOVE_FAVORITE } else { s::FAVORITE },
+            if on {
+                s::remove_favorite()
+            } else {
+                s::favorite()
+            },
             p,
         )
     }

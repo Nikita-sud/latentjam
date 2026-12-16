@@ -65,10 +65,10 @@ pub fn headline(lens: MapLens, model: &MapModel) -> String {
 
 pub fn lens_label(lens: MapLens) -> &'static str {
     match lens {
-        MapLens::Worlds => s::MAP_LENS_WORLDS,
-        MapLens::Plays => s::MAP_LENS_PLAYS,
-        MapLens::NeverPlayed => s::MAP_LENS_NEVER_PLAYED,
-        MapLens::Skips => s::MAP_LENS_SKIPS,
+        MapLens::Worlds => s::map_lens_worlds(),
+        MapLens::Plays => s::map_lens_plays(),
+        MapLens::NeverPlayed => s::map_lens_never_played(),
+        MapLens::Skips => s::map_lens_skips(),
     }
 }
 
@@ -101,7 +101,7 @@ pub fn indexing_help(status: &Status) -> IndexingHelp {
         },
         State::Paused if total > 0 => IndexingHelp::Paused { done, total },
         State::Stopped(why) => IndexingHelp::Stopped(why.clone()),
-        State::NoModels => IndexingHelp::Stopped(s::ANALYSIS_NO_MODELS.to_string()),
+        State::NoModels => IndexingHelp::Stopped(s::analysis_no_models().to_string()),
         _ => IndexingHelp::Waiting,
     }
 }
