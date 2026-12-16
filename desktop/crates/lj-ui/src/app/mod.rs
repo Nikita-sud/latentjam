@@ -19,6 +19,7 @@ pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
 pub mod tagform;
+mod tour;
 mod update;
 
 use std::collections::{HashMap, HashSet};
@@ -596,6 +597,7 @@ impl App {
                 window,
                 theme,
                 plays,
+                tour::start(),
             ]),
         )
     }
