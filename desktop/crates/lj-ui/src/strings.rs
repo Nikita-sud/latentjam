@@ -270,6 +270,11 @@ pub const FOR_YOU_AFTERNOONS: &str = "Your afternoons";
 pub const FOR_YOU_EVENINGS: &str = "Your evenings";
 pub const FOR_YOU_LATE_NIGHTS: &str = "Your late nights";
 pub const FOR_YOU_DISCOVERY_MIX: &str = "Discovery mix";
+/// The mixes of the regions named by what they hold rather than by a genre (`foryou_mix_*`).
+pub const FOR_YOU_MIX_MEME_VIRAL: &str = "Meme & Viral Audio";
+pub const FOR_YOU_MIX_SOUND_EFFECTS: &str = "Sound effects";
+pub const FOR_YOU_MIX_SPOKEN_AUDIO: &str = "Spoken audio";
+pub const FOR_YOU_MIX_INSTRUMENTAL: &str = "Instrumental";
 pub const FOR_YOU_SHOW_TRACKS: &str = "Show the tracks";
 pub const FOR_YOU_PLAY_SIMILAR: &str = "Play similar";
 pub const FOR_YOU_RESUME: &str = "Pick up where you left off";

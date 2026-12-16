@@ -39,7 +39,7 @@ use lj_history::LocalTimePoint;
 use lj_platform::LocalZone;
 use lj_player::{Command, ShuffleMode, TrackDescriptor as Row, TrackId};
 use lj_smart::cluster::regions::PlaylistIdentity;
-use lj_smart::cluster::LibraryWorld;
+use lj_smart::cluster::{LibraryWorld, LibraryWorldSemanticTitle};
 use lj_smart_service::map_service::AnalysisProgress;
 use lj_smart_service::PlannedQueue;
 
@@ -177,6 +177,7 @@ fn build(i: Inputs) -> Result<Shown, String> {
     o.excluded = i.excluded;
     o.playlists = i.playlists;
     o.discovery_mix_label = s::FOR_YOU_DISCOVERY_MIX.to_string();
+    o.semantic_mix_labels = semantic_mix_labels();
     o.cooled_discoveries = cooled;
     o.revisit_shown_days = shown.revisit;
     o.daypart_shown_days = shown.daypart;
@@ -184,6 +185,21 @@ fn build(i: Inputs) -> Result<Shown, String> {
     o.log_start_ms = first;
     let page = lj_foryou::build(&library, &stats, &recent, i.now, &o);
     Ok(Shown { page, day: today })
+}
+
+/// The titles of the mixes of regions named by what they hold (`rememberSemanticMixLabels`,
+/// App.kt): the app's words, not the region's own English name.
+fn semantic_mix_labels() -> HashMap<LibraryWorldSemanticTitle, String> {
+    use LibraryWorldSemanticTitle as T;
+    [
+        (T::MemeViralAudio, s::FOR_YOU_MIX_MEME_VIRAL),
+        (T::SoundEffects, s::FOR_YOU_MIX_SOUND_EFFECTS),
+        (T::SpokenAudio, s::FOR_YOU_MIX_SPOKEN_AUDIO),
+        (T::Instrumental, s::FOR_YOU_MIX_INSTRUMENTAL),
+    ]
+    .into_iter()
+    .map(|(t, w)| (t, w.to_string()))
+    .collect()
 }
 
 /// What, once changed, builds the page again while it is in view.
@@ -1285,6 +1301,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_region_named_by_what_it_holds_gets_the_app_s_word_for_its_mix() {
+        use LibraryWorldSemanticTitle as T;
+        let labels = semantic_mix_labels();
+        let all = [
+            "MEME_VIRAL_AUDIO",
+            "SOUND_EFFECTS",
+            "SPOKEN_AUDIO",
+            "INSTRUMENTAL",
+        ];
+        for name in all {
+            let t = T::from_name(name).expect("a title");
+            assert!(!labels[&t].is_empty(), "{name}");
+        }
+        // The phone's words (foryou_mix_*), not the region's own English name.
+        assert_eq!(labels[&T::SpokenAudio], "Spoken audio");
+        assert_eq!(labels[&T::SoundEffects], "Sound effects");
+        assert_eq!(labels.len(), all.len());
+    }
 
     #[test]
     fn the_cards_partly_in_a_row_s_view_count_as_shown() {
