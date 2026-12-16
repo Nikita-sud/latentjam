@@ -373,7 +373,8 @@ authors. Their notices travel with the binary; the full texts are under "Notice 
 `lj-analysis` (`unicode/tables.rs`), `lj-smart` (`text/unicode/tables.rs`), `lj-playback`
 (`search_fold/tables.rs`), `lj-history` (`kotlin.rs`) and `lj-library` (`kt_chars_table.rs`,
 `kt_sigma_table.rs`) embed tables generated from the Unicode Character Database 15.0 (through Python's
-`unicodedata` or a JDK 21's `java.lang.Character`), (c) Unicode, Inc.: Unicode License V3 (text below).
+`unicodedata`, a JDK 21's `java.lang.Character`, or, for `kt_sigma_table.rs`, the answers of a JDK 21's
+`String.toLowerCase`), (c) Unicode, Inc.: Unicode License V3 (text below).
 
 ## Bundled assets
 
