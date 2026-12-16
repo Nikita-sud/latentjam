@@ -1075,3 +1075,35 @@ fn for_you_shows_the_regions_the_map_service_finds() {
     a.map_service.shutdown();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The map with its regions and headline in every language the phone speaks, and in the
+/// pseudo-locale (every text half as long again), wide and narrow. The regions' own names stay
+/// the engine's, as on the phone; the pictures are for looking at the words around them.
+#[test]
+fn the_map_reads_in_every_language() {
+    use crate::i18n::{self, Lang};
+    let root = scratch("langs");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let stand = synthetic(1_200, 12, 7);
+    listen(&root, &stand);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    let mut langs: Vec<(String, Lang, bool)> = Lang::ALL
+        .into_iter()
+        .map(|l| (l.code().to_string(), l, false))
+        .collect();
+    langs.push(("pseudo".to_string(), Lang::En, true));
+    for (code, l, pseudo) in langs {
+        i18n::set(l);
+        i18n::set_pseudo(pseudo);
+        for (w, h, size) in [(1280.0, 800.0, ""), (900.0, 640.0, "-narrow")] {
+            a.size = Size::new(w, h);
+            a.map_build_now();
+            settle(&mut r, &mut a);
+            let px = frame(&mut r, &a, Some(&format!("lang-{code}-map{size}")));
+            assert!(px.iter().any(|&b| b != 0), "{code}");
+        }
+    }
+    i18n::set_pseudo(false);
+    i18n::set(Lang::En);
+    let _ = std::fs::remove_dir_all(&root);
+}

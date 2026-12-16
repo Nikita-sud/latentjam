@@ -455,7 +455,7 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
 
 /// The For You stand: twelve artists (two written in Cyrillic and Japanese), five tracks each,
 /// North Atlas's five rarities and one 40-minute recording; the newest twenty added this month.
-fn foryou_tracks(now: i64) -> Vec<Track> {
+pub(super) fn foryou_tracks(now: i64) -> Vec<Track> {
     const NAMES: [&str; 12] = [
         "Ada Lumen",
         "The Quiet Hours",
@@ -554,7 +554,7 @@ fn foryou_tracks(now: i64) -> Vec<Track> {
 /// them: each group stays in its part of the day on the days before, summer time included. So
 /// the part of the day's row holds the habits alone (fewer than it rotates through day by day)
 /// and every favourite is left to be revisited: the page is the same at any hour, on any day.
-fn foryou_history(data: &Path, clock: &Clock) {
+pub(super) fn foryou_history(data: &Path, clock: &Clock) {
     use lj_history::types::{ListenEvent, TrackId as Id};
     const DAY: i64 = 86_400_000;
     const HOUR: i64 = 3_600_000;
@@ -638,7 +638,7 @@ fn cet() -> LocalZone {
 /// The clock the For You pictures are drawn at: 16 December 2026, 13:30 in Central Europe. The
 /// page depends on the hour, the day and the zone (its habits row, its day), so a picture taken
 /// at the machine's own time would change with the hour it runs at.
-fn stand_clock() -> Clock {
+pub(super) fn stand_clock() -> Clock {
     Clock::pinned(1_797_424_200_000, cet())
 }
 

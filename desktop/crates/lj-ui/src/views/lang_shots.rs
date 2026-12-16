@@ -1,7 +1,8 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The window's words drawn offscreen, on both renderers: About with its licence files.
+//! The window's words drawn offscreen, on both renderers: About with its licence files, and
+//! every page in every language.
 //!
 //! The window is the real one over a player that plays into nothing (no sound device is
 //! opened) and an empty data folder. With `LATENTJAM_LANG_SHOTS=<folder>` each picture is also
@@ -243,5 +244,121 @@ fn about_opens_the_licence_files_this_copy_has() {
         );
         assert!(over, "the missing file's button says why");
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The window in every language the phone speaks (the held-back right-to-left ones too, to see
+/// how far they are), and in the pseudo-locale whose every text is half as long again: the For
+/// You page, the Tracks page with its sidebar, Settings (Appearance with the language choice,
+/// SMART), a dialog, the Map page (before its map; the map itself is in `map_shots`) and
+/// Statistics, at the default size and at a narrow one. The pictures are for looking at; the
+/// test checks that every page of every language draws. The languages are drawn side by side,
+/// each on its own thread (each thread speaks its own language in a test).
+///
+/// Without `LATENTJAM_LANG_SHOTS` only the software renderer draws; with it, the GPU one too.
+#[test]
+fn every_language_draws_the_main_pages() {
+    use crate::i18n::Lang;
+    let mut langs: Vec<(String, Lang, bool)> = Lang::ALL
+        .into_iter()
+        .map(|l| (l.code().to_string(), l, false))
+        .collect();
+    langs.push(("pseudo".to_string(), Lang::En, true));
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 6);
+    let mut groups: Vec<Vec<(String, Lang, bool)>> = vec![Vec::new(); threads];
+    for (i, l) in langs.into_iter().enumerate() {
+        groups[i % threads].push(l);
+    }
+    let handles: Vec<_> = groups
+        .into_iter()
+        .enumerate()
+        .map(|(n, group)| std::thread::spawn(move || draw_languages(n, group)))
+        .collect();
+    for h in handles {
+        h.join().expect("a language's pages drew");
+    }
+}
+
+fn draw_languages(n: usize, langs: Vec<(String, crate::i18n::Lang, bool)>) {
+    use super::smart_shots::{foryou_history, foryou_tracks, stand_clock};
+    use crate::i18n;
+    let both = std::env::var_os(ENV).is_some();
+    let clock = stand_clock();
+    let root = scratch(&format!("langs-{n}"));
+    foryou_history(&root.join("data"), &clock);
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(clock.clone());
+    let lib = Lib::build(Arc::from(foryou_tracks(clock.now_ms())));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    let _ = a.update(Message::SetTheme(ThemePref::Dark));
+    let backends: &[&str] = if both {
+        &["tiny-skia", "wgpu"]
+    } else {
+        &["tiny-skia"]
+    };
+    for backend in backends {
+        let Some(mut r) = renderer(backend) else {
+            continue;
+        };
+        for (code, l, pseudo) in &langs {
+            let _ = a.update(Message::SetLanguage(Some(*l)));
+            // Held back, not offered: the setting follows the system; drawn all the same.
+            assert_eq!(i18n::lang() == *l, l.shipped(), "{code}");
+            i18n::set(*l);
+            i18n::set_pseudo(*pseudo);
+            for (w, h) in [(1280.0, 800.0), (900.0, 640.0)] {
+                a.size = Size::new(w, h);
+                let size = if w > 1000.0 { "" } else { "-narrow" };
+                let mut shot = |a: &mut App, page: &str| {
+                    let name = format!("{code}-{page}{size}-{backend}");
+                    let (_, px) = render(&mut r, a, &name, None);
+                    assert!(px.iter().any(|&b| b != 0), "{name}");
+                };
+                let _ = a.update(Message::Go(Page::ForYou));
+                a.foryou_build_now();
+                shot(&mut a, "foryou");
+                let _ = a.update(Message::Go(Page::Tracks));
+                shot(&mut a, "tracks");
+                let _ = a.update(Message::Go(Page::Settings));
+                let _ = a.update(Message::X(X::Section(Section::Appearance)));
+                shot(&mut a, "settings");
+                let _ = a.update(Message::X(X::Section(Section::Smart)));
+                shot(&mut a, "settings-smart");
+                let _ = a.update(Message::X(X::HowSmart));
+                shot(&mut a, "dialog");
+                a.x.dialog = None;
+                let _ = a.update(Message::Go(Page::Map));
+                shot(&mut a, "map");
+                let _ = a.update(Message::Go(Page::Statistics));
+                a.load_stats_now();
+                shot(&mut a, "stats");
+            }
+            i18n::set_pseudo(false);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The language chosen in Settings is kept as its tag ("System default" as "system") and is
+/// the window's at once.
+#[test]
+fn the_chosen_language_is_kept_and_spoken_at_once() {
+    use crate::i18n::{self, Lang};
+    let root = scratch("choice");
+    let mut a = app(&root, true, 1280.0, 800.0);
+    assert_eq!(a.settings.language, "system");
+    assert_eq!(i18n::lang(), Lang::En);
+    let _ = a.update(Message::SetLanguage(Some(Lang::PtBr)));
+    assert_eq!(a.settings.language, "pt-BR");
+    assert_eq!(i18n::lang(), Lang::PtBr);
+    assert_eq!(crate::strings::tab_tracks(), "Músicas");
+    let kept: crate::settings::Settings =
+        serde_json::from_slice(&serde_json::to_vec(&a.settings).expect("written")).expect("read");
+    assert_eq!(kept.language, "pt-BR");
+    let _ = a.update(Message::SetLanguage(None));
+    assert_eq!(a.settings.language, "system");
+    assert_eq!(i18n::lang(), Lang::En);
     let _ = std::fs::remove_dir_all(&root);
 }
