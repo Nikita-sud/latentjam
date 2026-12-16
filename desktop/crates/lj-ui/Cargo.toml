@@ -38,6 +38,9 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 # Lays out and draws the seek line's clock as a picture of its own on macOS (`patch`); already in
 # the build: iced's text is made of it.
 cosmic-text = "0.15.0"
+# The script of a run, to give each script its own face (`fonts`); already in the build:
+# cosmic-text splits text into runs by it.
+unicode-script = "0.5"
 # Embedded covers: only the two formats covers come in, no other decoder.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 

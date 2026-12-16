@@ -392,6 +392,10 @@ impl App {
             lj_platform::languages::preferred_languages()
         };
         crate::i18n::set(crate::i18n::choose(&settings.language, &system_languages));
+        // The tests that draw set the faces up themselves (`lang_shots`).
+        if !cfg!(test) {
+            crate::fonts::install(crate::i18n::lang(), &system_languages);
+        }
         let (player_tx, player_rx) = mpsc::unbounded();
         // Not every report of the player is drawn: see `gate`. With the seek line a picture of
         // its own (`patch`), a steady report only moves the picture, here on the player's thread.
