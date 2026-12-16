@@ -597,7 +597,7 @@ pub const ON_DEVICE: &str = "On-device data";
 pub const ON_DEVICE_BODY: &str = "Your library, listening history and SMART data stay on this device. LatentJam has no account and sends none of this to a server.";
 pub const ABOUT_BODY: &str =
     "An on-device music player. Free software under the Apache License 2.0.";
-pub const ABOUT_LICENSES: &str = "Third-party licences are listed in THIRD-PARTY-LICENSES.md beside the app; the icons are Material Symbols (Apache-2.0) and the font is Roboto (Apache-2.0).";
+pub const ABOUT_LICENSES: &str = "Third-party licences are listed in THIRD-PARTY-LICENSES.md and their full texts are in THIRD-PARTY-NOTICES.txt, both installed with the app; the icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1).";
 pub const SOURCE: &str = "Source code: github.com/Nikita-sud/latentjam";
 
 pub fn listens(n: usize) -> String {
