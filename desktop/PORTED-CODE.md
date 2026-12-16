@@ -17,7 +17,7 @@ with the app are listed here. `THIRD-PARTY-LICENSES.md` covers the crates that a
 | `lj-smart` (`kt/fdlibm.rs`: `pow`, `expm1`, `tanh`) | fdlibm's C sources as in FreeBSD's msun: `e_pow.c` © 2004, `s_expm1.c` and `s_tanh.c` © 1993 Sun Microsystems, Inc. | fdlibm's notice (free use, notice preserved) | module header |
 | `lj-map` (`kt/fdlibm.rs`: `exp`, `log`; `lj-smart` re-exports `log`) | fdlibm's C sources as in FreeBSD's msun: `e_exp.c` © 2004, `e_log.c` © 1993 Sun Microsystems, Inc. | fdlibm's notice (free use, notice preserved) | module header |
 | `lj-infer` (`ops/mathfn.rs`: `erf`, `logistic`, softmax exponential) | ONNX Runtime's MLAS kernels, © Microsoft Corporation | MIT | module header |
-| `lj-infer` (`ops/mathfn.rs`: `log`, `log_slice`) | Eigen's `plog_impl_float` (`GenericPacketMathFunctions.h`), © 2007 Julien Pommier, 2014 Pedro Gonnet, 2009-2019 Gael Guennebaud | MPL-2.0 (flagged, see below) | module header |
+| `lj-infer` (`ops/mathfn.rs`: `log`, `log_slice`) | range reduction from Julien Pommier's `sse_mathfun.h` (`log_ps`), © 2007 Julien Pommier; the rational approximation and its constants are our own (see below) | zlib | module header |
 | `lj-codec-aac`, `lj-tags` | LatentJam's own C++ and Kotlin | Apache-2.0 | — |
 
 The BSD-4-Clause files carry an advertising clause: "This product includes software developed by the
@@ -29,11 +29,12 @@ The fdlibm functions are written from fdlibm's C sources, not from the JDK's Jav
 the tests compare with. Its notice reads: "Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice is preserved."
 
-Flagged: `lj-infer`'s `log` reproduces Eigen's `plog_impl_float` step by step (its rational
-coefficients and operation order), so that the models give ONNX Runtime's bits. Eigen is MPL-2.0, a
-file-level copyleft; the owner has accepted MPL-2.0 only for the symphonia crates. Open decision:
-keep the port with its MPL-2.0 part marked as such (MPL allows it inside a larger Apache-2.0 work),
-or replace it.
+`lj-infer`'s `log` gives the bits ONNX Runtime 1.26 gives, but is not a port of the runtime's code (which
+comes from Eigen, MPL-2.0; the earlier port of it was removed). It was written from Pommier's zlib-licensed
+`sse_mathfun.h` (the range reduction to [sqrt(1/2), sqrt(2)) and the `SQRTHF` constant), the textbook
+Padé [3/3] form of log(1 + t), and measurements: three coefficients were fitted by least squares to the
+removed implementation's outputs, run as a black box, and then searched over neighbouring f32 values until
+the results agreed on all 2^32 inputs. The zlib notice is kept in the module header.
 
 The decoders for MPEG audio, Vorbis, FLAC, WAV and AIFF, the MP4 reader and the inference engine
 are written from the format specifications and port no third-party code, apart from the inference

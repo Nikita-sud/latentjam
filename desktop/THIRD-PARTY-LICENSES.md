@@ -348,9 +348,8 @@ authors. These carry notices that travel with the binary (one with an advertisin
   software is freely granted, provided that this notice is preserved." The notices are kept in the two
   files' headers.
 - `lj-infer` (`ops/mathfn.rs`): `erf`, `logistic` and the softmax exponential follow ONNX Runtime's MLAS
-  kernels, (c) Microsoft Corporation: MIT. `log` follows Eigen's `plog_impl_float`
-  (`GenericPacketMathFunctions.h`, (c) 2007 Julien Pommier, 2014 Pedro Gonnet, 2009-2019 Gael
-  Guennebaud): MPL-2.0, flagged in `PORTED-CODE.md`.
+  kernels, (c) Microsoft Corporation: MIT. `log` takes its range reduction from Julien Pommier's
+  `sse_mathfun.h`, (c) 2007 Julien Pommier: zlib; the notice is kept in the module header.
 
 ## Bundled assets
 

@@ -5,16 +5,36 @@
 // `logistic.cpp`, `compute.cpp`): Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 //
-// `log` follows Eigen's `plog_impl_float` (`Eigen/src/Core/arch/Default/
-// GenericPacketMathFunctions.h`): Copyright (C) 2007 Julien Pommier, Copyright (C) 2014 Pedro
-// Gonnet, Copyright (C) 2009-2019 Gael Guennebaud; subject to the terms of the Mozilla Public
-// License v. 2.0 (https://mozilla.org/MPL/2.0/). See PORTED-CODE.md.
+// `log` takes its range reduction (mantissa into [sqrt(1/2), sqrt(2)) with the exponent split
+// off by bit masks) from Julien Pommier's `sse_mathfun.h` (`log_ps`), altered: the polynomial and
+// the exponent recombination are replaced (see the `log` section). Its notice, kept as the zlib
+// licence asks:
+//
+//   Copyright (C) 2007  Julien Pommier
+//
+//   This software is provided 'as-is', without any express or implied
+//   warranty.  In no event will the authors be held liable for any damages
+//   arising from the use of this software.
+//
+//   Permission is granted to anyone to use this software for any purpose,
+//   including commercial applications, and to alter it and redistribute it
+//   freely, subject to the following restrictions:
+//
+//   1. The origin of this software must not be misrepresented; you must not
+//      claim that you wrote the original software. If you use this software
+//      in a product, an acknowledgment in the product documentation would be
+//      appreciated but is not required.
+//   2. Altered source versions must be plainly marked as such, and must not be
+//      misrepresented as being the original software.
+//   3. This notice may not be removed or altered from any source distribution.
+//
+//   (this is the zlib license)
 
 //! Transcendental functions with the exact operation order of ONNX Runtime 1.26 on 64-bit Arm.
 //!
-//! Each function reproduces one published approximation step by step (MLAS for erf, logistic and
-//! the softmax exponential; Eigen's Cephes-style `plog` for log), using `f32::mul_add` wherever
-//! the reference uses a fused multiply-add, so the results are bit-identical on any machine.
+//! `erf`, `logistic` and the softmax exponential reproduce MLAS step by step; `log` is our own
+//! rational approximation on Pommier's range reduction, matched to the runtime's results. Every
+//! fused step is `f32::mul_add`, so the results are bit-identical on any machine.
 
 #![allow(clippy::excessive_precision)] // constants are copied digit for digit from the references
 
@@ -388,110 +408,143 @@ pub fn softmax_row_plain(row: &mut [f32]) {
     }
 }
 
-// ---- log (Eigen plog_impl_float) ----
+// ---- log ----
+//
+// x = 2^e * m with m in [sqrt(1/2), sqrt(2)), then log(x) = e * ln 2 + log(1 + t), t = m - 1.
+//
+// Range reduction (from `sse_mathfun.h`, zlib): the mantissa bits are given the exponent of 0.5,
+// so m0 is in [0.5, 1) and e is the stored exponent - 126; when m0 < sqrt(1/2) the mantissa is
+// doubled (t = 2 m0 - 1) and e lowered by one. Every step is exact.
+//
+// log(1 + t) = t P(t) / Q(t) with P = 1 + t + P2 t^2 and Q = 1 + 3/2 t + Q2 t^2 + Q3 t^3: the
+// shape of the Padé [3/3] approximant of log(1 + t) (P2 = 11/60, Q2 = 3/5, Q3 = 1/20 there),
+// with P2, Q2, Q3 moved off the Padé values; the largest relative error of the exact rational
+// on the reduced range is 3.8e-8. The three constants are our own: a least-squares fit of this
+// shape to the outputs, on [sqrt(1/2), sqrt(2)), of the implementation this one replaced (which
+// matched ONNX Runtime), then a search over neighbouring f32 values until they agreed bit for
+// bit. P and Q are evaluated by Horner with fused steps, t * P is rounded, then divided by Q; the
+// exponent joins in one fused step, fma(e, ln 2, .), with ln 2 rounded to f32.
+//
+// With this operation order the results equal the replaced implementation's on all 2^32 inputs
+// (and so ONNX Runtime 1.26's in the models; `log_bits.rs` pins a sample of them). Subnormal
+// inputs are first scaled by 2^23 (exact); 0 gives -inf, +inf gives +inf, negative numbers and
+// NaN give the default NaN (0x7fc00000). Only basic IEEE operations and fused multiply-adds are
+// used, so every machine gives the same bits.
 
-/// [`log`] over a slice: `out[i] = log(x[i])`, four lanes at a time where NEON is present.
+const LOG_P2: f32 = f32::from_bits(0x3e3a_f1c9); // 0.182562962
+const LOG_Q2: f32 = f32::from_bits(0x3f19_674d); // 0.599232495
+const LOG_Q3: f32 = f32::from_bits(0x3d4b_3a68); // 0.0496162474
+const LOG_SQRT_HALF: f32 = std::f32::consts::FRAC_1_SQRT_2; // `cephes_SQRTHF` in sse_mathfun.h
+
+/// [`log`] over a slice: `out[i] = log(x[i])`.
 pub fn log_slice(x: &[f32], out: &mut [f32]) {
-    let n = x.len().min(out.len());
-    #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
-    let mut i = 0;
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
-        while i + 4 <= n {
-            let (xs, os) = (&x[i..i + 4], &mut out[i..i + 4]);
-            // SAFETY: NEON was detected at run time; four elements on each side.
-            if !unsafe { log4_neon(xs, os) } {
-                for (o, &v) in os.iter_mut().zip(xs) {
-                    *o = log(v);
-                }
-            }
-            i += 4;
-        }
+        // SAFETY: NEON was detected at run time; every access stays inside both slices.
+        unsafe { log_slice_neon(x, out) };
+        return;
     }
-    for (o, &v) in out[i..n].iter_mut().zip(&x[i..n]) {
+    log_slice_plain(x, out)
+}
+
+/// The portable twin of [`log_slice`].
+pub fn log_slice_plain(x: &[f32], out: &mut [f32]) {
+    for (o, &v) in out.iter_mut().zip(x) {
         *o = log(v);
     }
 }
 
-/// Four lanes of [`log`] when all four are normal, positive and finite (the common case); false
-/// (nothing written) otherwise, for the scalar path to handle.
-#[cfg(target_arch = "aarch64")]
-#[target_feature(enable = "neon")]
-unsafe fn log4_neon(x: &[f32], out: &mut [f32]) -> bool {
-    use std::arch::aarch64::*;
-    assert!(x.len() >= 4 && out.len() >= 4);
-    let v = vld1q_f32(x.as_ptr());
-    let ok = vandq_u32(
-        vcgeq_f32(v, vdupq_n_f32(f32::MIN_POSITIVE)),
-        vcltq_f32(v, vdupq_n_f32(f32::INFINITY)),
-    );
-    if vminvq_u32(ok) == 0 {
-        return false;
+/// Natural logarithm.
+pub fn log(v: f32) -> f32 {
+    if v.is_nan() || v <= 0.0 {
+        return if v == 0.0 {
+            f32::NEG_INFINITY
+        } else {
+            f32::NAN
+        };
     }
-    let bits = vreinterpretq_u32_f32(v);
-    let mut e = vaddq_f32(
-        vcvtq_f32_u32(vandq_u32(vshrq_n_u32::<23>(bits), vdupq_n_u32(0xff))),
-        vdupq_n_f32(-126.0),
-    );
-    let mut m = vreinterpretq_f32_u32(vorrq_u32(
-        vandq_u32(bits, vdupq_n_u32(!0x7f80_0000)),
-        vdupq_n_u32(0.5f32.to_bits()),
-    ));
-    let mask = vcltq_f32(m, vdupq_n_f32(std::f32::consts::FRAC_1_SQRT_2));
-    let tmp = vreinterpretq_f32_u32(vandq_u32(mask, vreinterpretq_u32_f32(m)));
-    let one = vdupq_n_f32(1.0);
-    m = vsubq_f32(m, one);
-    e = vsubq_f32(
-        e,
-        vreinterpretq_f32_u32(vandq_u32(mask, vreinterpretq_u32_f32(one))),
-    );
-    m = vaddq_f32(m, tmp);
-    let p = vfmaq_f32(one, vfmaq_f32(one, vdupq_n_f32(0.182_562_96), m), m);
-    let p = vmulq_f32(m, p);
-    let q = vfmaq_f32(vdupq_n_f32(0.599_232_5), vdupq_n_f32(0.049_616_247), m);
-    let q = vfmaq_f32(vdupq_n_f32(1.5), q, m);
-    let q = vfmaq_f32(one, q, m);
-    let r = vdivq_f32(p, q);
-    vst1q_f32(
-        out.as_mut_ptr(),
-        vfmaq_f32(r, e, vdupq_n_f32(std::f32::consts::LN_2)),
-    );
-    true
+    if v == f32::INFINITY {
+        return v;
+    }
+    let (mut bits, mut e) = (v.to_bits(), -126i32);
+    if bits < 0x0080_0000 {
+        bits = (v * 8_388_608.0).to_bits();
+        e -= 23;
+    }
+    e += (bits >> 23) as i32;
+    let m = f32::from_bits((bits & 0x007f_ffff) | 0x3f00_0000);
+    let t = if m < LOG_SQRT_HALF {
+        e -= 1;
+        (m + m) - 1.0
+    } else {
+        m - 1.0
+    };
+    let p = fma(fma(LOG_P2, t, 1.0), t, 1.0);
+    let q = fma(fma(fma(LOG_Q3, t, LOG_Q2), t, 1.5), t, 1.0);
+    fma(e as f32, std::f32::consts::LN_2, (t * p) / q)
 }
 
-/// Natural logarithm, as Eigen's vectorised `plog` for `float`.
-pub fn log(x: f32) -> f32 {
-    if x == 0.0 {
-        return f32::NEG_INFINITY;
+/// Four lanes of [`log`] for positive normal finite inputs, bit-identical to it: the same steps
+/// as single vector operations (`vfmaq_f32` for every fused step, `vdivq_f32` for the division).
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn log_neon(v: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float32x4_t {
+    use std::arch::aarch64::*;
+    let bits = vreinterpretq_u32_f32(v);
+    let m = vreinterpretq_f32_u32(vorrq_u32(
+        vandq_u32(bits, vdupq_n_u32(0x007f_ffff)),
+        vdupq_n_u32(0x3f00_0000),
+    ));
+    let low = vcltq_f32(m, vdupq_n_f32(LOG_SQRT_HALF));
+    // The exponent - 126, and one less where the mantissa is doubled (`low` is -1 there).
+    let e = vaddq_s32(
+        vsubq_s32(
+            vreinterpretq_s32_u32(vshrq_n_u32::<23>(bits)),
+            vdupq_n_s32(126),
+        ),
+        vreinterpretq_s32_u32(low),
+    );
+    let one = vdupq_n_f32(1.0);
+    let t = vbslq_f32(low, vsubq_f32(vaddq_f32(m, m), one), vsubq_f32(m, one));
+    // vfmaq_f32(c, a, b) = a * b + c
+    let p = vfmaq_f32(one, vfmaq_f32(one, vdupq_n_f32(LOG_P2), t), t);
+    let q = vfmaq_f32(
+        vdupq_n_f32(1.5),
+        vfmaq_f32(vdupq_n_f32(LOG_Q2), vdupq_n_f32(LOG_Q3), t),
+        t,
+    );
+    let q = vfmaq_f32(one, q, t);
+    let r = vdivq_f32(vmulq_f32(t, p), q);
+    vfmaq_f32(r, vcvtq_f32_s32(e), vdupq_n_f32(std::f32::consts::LN_2))
+}
+
+/// NEON twin of [`log_slice_plain`]: four lanes at a time when all four are positive normal
+/// finite numbers, [`log`] for the other groups and the tail.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn log_slice_neon(x: &[f32], out: &mut [f32]) {
+    use std::arch::aarch64::*;
+    let n = x.len().min(out.len());
+    let mut i = 0;
+    while i + 4 <= n {
+        // SAFETY: i + 4 <= n, the length of both slices.
+        let v = unsafe { vld1q_f32(x.as_ptr().add(i)) };
+        // Positive normal finite: bits in [0x0080_0000, 0x7f80_0000).
+        let off = vsubq_u32(vreinterpretq_u32_f32(v), vdupq_n_u32(0x0080_0000));
+        if vmaxvq_u32(off) < 0x7f00_0000 {
+            // SAFETY: as above.
+            unsafe { vst1q_f32(out.as_mut_ptr().add(i), log_neon(v)) };
+        } else {
+            for k in i..i + 4 {
+                out[k] = log(x[k]);
+            }
+        }
+        i += 4;
     }
-    if x.is_nan() || x < 0.0 {
-        return f32::NAN;
+    for k in i..n {
+        out[k] = log(x[k]);
     }
-    if x == f32::INFINITY {
-        return f32::INFINITY;
-    }
-    // frexp (generic): mantissa in [0.5, 1), exponent as float.
-    let (norm, off) = if x < f32::MIN_POSITIVE {
-        (x * 16_777_216.0, -126.0 - 24.0)
-    } else {
-        (x, -126.0f32)
-    };
-    let bits = norm.to_bits();
-    let mut e = ((bits >> 23) & 0xff) as f32 + off;
-    let mut m = f32::from_bits((bits & !0x7f80_0000) | 0.5f32.to_bits());
-    let mask = m < std::f32::consts::FRAC_1_SQRT_2;
-    let tmp = if mask { m } else { 0.0 };
-    m -= 1.0;
-    if mask {
-        e -= 1.0;
-    }
-    m += tmp;
-    // The Cephes coefficients 1.0000000190281063 and 1.0000000190281136 round to 1.0 in f32.
-    let p = fma(fma(0.182_562_96, m, 1.0), m, 1.0);
-    let p = m * p;
-    let q = fma(fma(fma(0.049_616_247, m, 0.599_232_5), m, 1.5), m, 1.0);
-    let r = p / q;
-    fma(e, std::f32::consts::LN_2, r)
 }
 
 #[cfg(test)]
@@ -529,12 +582,9 @@ mod tests {
         // Hex-float constants written as bit patterns.
         assert_eq!(SUMEXP_POLY[0], 1.0 / 1024.0 * (1.0 + 0x694 as f32 / 4096.0));
         assert_eq!(SUMEXP_POLY[4], 0.25 * (1.0 + 0x7ffffb as f32 / 8_388_608.0));
-        assert_eq!(0.182_562_96f32, 0.18256296349849254f64 as f32);
-        assert_eq!(1.0f32, 1.0000000190281063f64 as f32);
-        assert_eq!(1.0f32, 1.0000000190281136f64 as f32);
-        assert_eq!(1.5f32, 1.4999999999999927f64 as f32);
-        assert_eq!(0.049_616_247f32, 0.049616247954120038f64 as f32);
-        assert_eq!(0.599_232_5f32, 0.59923249590823520f64 as f32);
+        assert_eq!(LOG_P2, 0.182_562_96);
+        assert_eq!(LOG_Q2, 0.599_232_5);
+        assert_eq!(LOG_Q3, 0.049_616_247);
         assert_eq!(
             std::f32::consts::FRAC_1_SQRT_2,
             0.707106781186547524f64 as f32
@@ -671,6 +721,41 @@ mod row_max_tests {
 #[cfg(test)]
 mod log_tests {
     use super::*;
+
+    #[test]
+    fn log_matches_the_recorded_bits() {
+        let mut bad = Vec::new();
+        for &(x, want) in super::super::log_bits::LOG_BITS.iter() {
+            let got = log(f32::from_bits(x)).to_bits();
+            if got != want {
+                bad.push((x, got, want));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{} differ, first {:08x?}",
+            bad.len(),
+            &bad[..bad.len().min(5)]
+        );
+        // The slice paths at every lane position and every tail length.
+        let (xs, want): (Vec<f32>, Vec<u32>) = super::super::log_bits::LOG_BITS
+            .iter()
+            .map(|&(x, w)| (f32::from_bits(x), w))
+            .unzip();
+        for start in 0..4 {
+            for tail in 0..4 {
+                let end = xs.len() - tail;
+                let mut out = vec![0.0f32; end - start];
+                log_slice(&xs[start..end], &mut out);
+                let mut plain = vec![0.0f32; end - start];
+                log_slice_plain(&xs[start..end], &mut plain);
+                for (i, (&o, &p)) in out.iter().zip(&plain).enumerate() {
+                    assert_eq!(o.to_bits(), want[start + i], "slice at {}", start + i);
+                    assert_eq!(p.to_bits(), want[start + i], "plain slice at {}", start + i);
+                }
+            }
+        }
+    }
 
     #[test]
     fn log_slice_twin_matches_scalar() {

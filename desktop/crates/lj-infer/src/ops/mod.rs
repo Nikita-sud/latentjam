@@ -6,6 +6,8 @@
 pub(crate) mod broadcast;
 pub(crate) mod elementwise;
 pub(crate) mod igemm;
+#[cfg(test)]
+mod log_bits;
 pub mod mathfn;
 pub(crate) mod matmul;
 pub(crate) mod nn;
