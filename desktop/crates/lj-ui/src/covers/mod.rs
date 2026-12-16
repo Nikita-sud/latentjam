@@ -422,7 +422,13 @@ pub fn round_corners(rgba: &mut [u8], px: u32, radius: f32) {
     }
 }
 
-/// Ready images in the window, bounded by their bytes; the least recently drawn go first.
+/// A size of a picture from which on only one is kept: the big player's cover follows the
+/// window's size, and each size a resize passes through is a picture of its own (up to 16 MiB at
+/// 2048 px). Below it (rows, cards, the bar) the sizes in use stay side by side.
+pub const LARGE: usize = 1 << 20;
+
+/// Ready images in the window, bounded by their bytes; the least recently drawn go first, and of
+/// one picture only the newest large size is kept.
 pub struct Memory {
     map: HashMap<Thumb, (iced::widget::image::Handle, usize, std::cell::Cell<u64>)>,
     bytes: usize,
@@ -474,6 +480,21 @@ impl Memory {
             self.bytes -= old.1;
         }
         self.bytes += size;
+        if size >= LARGE {
+            let stale: Vec<Thumb> = self
+                .map
+                .iter()
+                .filter(|(k, v)| {
+                    k.key == t.key && k.radius == t.radius && k.px != t.px && v.1 >= LARGE
+                })
+                .map(|(k, _)| *k)
+                .collect();
+            for k in stale {
+                if let Some(v) = self.map.remove(&k) {
+                    self.bytes -= v.1;
+                }
+            }
+        }
         if self.bytes > self.limit {
             let mut by_age: Vec<(u64, Thumb)> =
                 self.map.iter().map(|(k, v)| (v.2.get(), *k)).collect();
@@ -621,6 +642,35 @@ mod tests {
                 radius: 0
             })
             .is_some());
+    }
+
+    #[test]
+    fn a_picture_keeps_one_large_size() {
+        let mut m = Memory::new(48 << 20);
+        let t = |key: u64, px: u16, radius: u16| Thumb {
+            key: FileKey(key),
+            px,
+            radius,
+        };
+        let px = |p: u16| vec![0u8; usize::from(p) * usize::from(p) * 4];
+        // The bar's and a row's sizes, then a resize of the big player through five sizes.
+        m.insert(t(1, 96, 0), px(96));
+        m.insert(t(1, 320, 0), px(320));
+        for p in [900, 940, 980, 1020, 1060] {
+            m.insert(t(1, p, 0), px(p));
+        }
+        let small = 96 * 96 * 4 + 320 * 320 * 4;
+        assert_eq!(m.bytes(), small + 1060 * 1060 * 4);
+        assert!(m.peek(&t(1, 1060, 0)).is_some());
+        assert!(m.peek(&t(1, 1020, 0)).is_none());
+        assert!(m.peek(&t(1, 96, 0)).is_some() && m.peek(&t(1, 320, 0)).is_some());
+        // Another picture's large size, and another corner shape of this one, stay.
+        m.insert(t(2, 900, 0), px(900));
+        m.insert(t(1, 900, 24), px(900));
+        assert!(m.peek(&t(1, 1060, 0)).is_some());
+        assert_eq!(m.bytes(), small + 1060 * 1060 * 4 + 2 * 900 * 900 * 4);
+        // While the new size is read, the kept one stands in.
+        assert_eq!(m.nearest(&t(1, 1100, 0)), m.peek(&t(1, 1060, 0)));
     }
 
     #[test]
