@@ -490,12 +490,18 @@ fn now_ms() -> i64 {
 
 /// The artist knowledge in `dir` (pack, entity list, adapter), as the phone loads it.
 pub fn load_knowledge(dir: &Path) -> Option<SmartKnowledge> {
-    let pack = std::fs::read(dir.join(lj_analysis::assets::ARTIST_KNOWLEDGE)).ok()?;
-    let entities = std::fs::read(dir.join(lj_analysis::assets::MUSIC_ENTITIES))
-        .ok()
-        .and_then(lj_analysis::text::EntityIndex::parse);
+    // The pack and the entity index are read in place, mapped where the system allows it
+    // (`lj_platform::mapped`): 12 MB of installed, read-only assets the heap held otherwise.
+    let shared = |name: &str| {
+        lj_platform::mapped::FileBytes::open(&dir.join(name))
+            .ok()
+            .map(lj_analysis::bytes::SharedBytes::new)
+    };
+    let pack = shared(lj_analysis::assets::ARTIST_KNOWLEDGE)?;
+    let entities =
+        shared(lj_analysis::assets::MUSIC_ENTITIES).and_then(lj_analysis::text::EntityIndex::parse);
     let adapter = std::fs::read(dir.join("artist_adapter.bin")).ok();
-    Some(SmartKnowledge::new(
+    Some(SmartKnowledge::shared(
         entities,
         Some(pack),
         adapter.as_deref(),
