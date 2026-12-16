@@ -723,6 +723,41 @@ mod log_tests {
     use super::*;
 
     #[test]
+    fn log_matches_the_recorded_bits() {
+        let mut bad = Vec::new();
+        for &(x, want) in super::super::log_bits::LOG_BITS.iter() {
+            let got = log(f32::from_bits(x)).to_bits();
+            if got != want {
+                bad.push((x, got, want));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{} differ, first {:08x?}",
+            bad.len(),
+            &bad[..bad.len().min(5)]
+        );
+        // The slice paths at every lane position and every tail length.
+        let (xs, want): (Vec<f32>, Vec<u32>) = super::super::log_bits::LOG_BITS
+            .iter()
+            .map(|&(x, w)| (f32::from_bits(x), w))
+            .unzip();
+        for start in 0..4 {
+            for tail in 0..4 {
+                let end = xs.len() - tail;
+                let mut out = vec![0.0f32; end - start];
+                log_slice(&xs[start..end], &mut out);
+                let mut plain = vec![0.0f32; end - start];
+                log_slice_plain(&xs[start..end], &mut plain);
+                for (i, (&o, &p)) in out.iter().zip(&plain).enumerate() {
+                    assert_eq!(o.to_bits(), want[start + i], "slice at {}", start + i);
+                    assert_eq!(p.to_bits(), want[start + i], "plain slice at {}", start + i);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn log_slice_twin_matches_scalar() {
         let mut v: Vec<f32> = vec![
             0.0,
