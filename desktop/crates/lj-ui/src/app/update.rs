@@ -179,6 +179,10 @@ impl App {
                 }
             }
             Message::Go(page) => self.go(page),
+            Message::GoAlbumAt(n) => match self.lib.album_key(n) {
+                Some(key) => self.go(Page::Album(key)),
+                None => Task::none(),
+            },
             Message::Back => self.go_back(),
             Message::Scrolled(v) => {
                 self.list.scroll = v.absolute_offset().y;

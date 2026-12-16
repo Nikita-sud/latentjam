@@ -5,9 +5,10 @@
 //! frames) from outside the process: `LATENTJAM_TOUR=<seconds per step>`. Each step is written
 //! to standard error as `[tour] <n> <step> <ms since the Unix epoch>` when it is taken, so a
 //! sampler started beside the app can name its samples. The steps are ordinary messages: the
-//! pages, Page Down on the long lists (covers come in as rows pass), the queue, a track played
-//! (into whatever output the app was given), the big player while the window's size changes
-//! (the size is only reported to the page, the window keeps its own), and the rest after.
+//! pages, Page Down on the long lists (covers come in as rows pass), album pages, the queue, a
+//! track played (into whatever output the app was given), the big player while the window's
+//! size changes (the size is only reported to the page, the window keeps its own), and the rest
+//! after.
 //!
 //! Debug builds only (`debug_assertions`): a shipped build never reads the variable. To measure
 //! an optimised build, build the release profile with its debug assertions turned on
@@ -38,6 +39,11 @@ fn steps() -> Vec<(&'static str, Option<Message>)> {
         s.push(("albums-page-down", key(Named::PageDown)));
     }
     s.push(("albums-end", key(Named::End)));
+    // Album pages spread over the library (each with its own cover), then the grid again.
+    for n in [0, 37, 74, 111, 148, 185] {
+        s.push(("album", Some(Message::GoAlbumAt(n))));
+    }
+    s.push(("albums-again", Some(Message::Go(Page::Albums))));
     s.push(("artists", Some(Message::Go(Page::Artists))));
     s.push(("genres", Some(Message::Go(Page::Genres))));
     s.push(("folders", Some(Message::Go(Page::Folders))));
