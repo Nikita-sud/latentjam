@@ -152,7 +152,8 @@ OF SUCH DAMAGE.
 
 The MIT notices (qdtsne, knncolle, subpar: "Copyright (c) 2021/2023 Aaron Lun") are the standard
 MIT text, reproduced in full in `core/map-native/THIRD-PARTY-NOTICES.txt`; a desktop distribution
-must carry them (and the sentence above) just as the Android and iOS builds do.
+must carry them (and the sentence above) just as the Android and iOS builds do. The desktop packages
+do, in `desktop/THIRD-PARTY-NOTICES.txt`.
 
 ## Same result as the C++: evidence
 
