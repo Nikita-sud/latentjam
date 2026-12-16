@@ -405,7 +405,9 @@ fn app(root: &Path, dark: bool, width: f32, height: f32, s: &Stand) -> App {
         ThemePref::Light
     }));
     app.size = Size::new(width, height);
-    app.x.analysis.state = lj_app_analysis::State::Running;
+    // The whole library analysed and the pass over, as the service reports it once done (a pass
+    // still running with every track counted is its finishing phase, which the sidebar shows).
+    app.x.analysis.state = lj_app_analysis::State::Done;
     app.x.analysis.done = s.ids.len();
     app.x.analysis.total = s.ids.len();
     let _ = app.update(Message::Go(Page::Map));
