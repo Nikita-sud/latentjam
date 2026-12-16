@@ -987,18 +987,119 @@ impl App {
             + j
     }
 
-    /// ↑ ↓ move through the cards, Page Up / Down a row at a time; the card comes into view.
+    /// For You's own keys ([`keys::foryou_key`](super::keys::foryou_key)) while it is the page
+    /// in front and nothing is open over it.
+    pub fn foryou_key_for(
+        &self,
+        key: &iced::keyboard::Key,
+        mods: iced::keyboard::Modifiers,
+    ) -> Option<bool> {
+        if self.page != Page::ForYou
+            || self.big
+            || self.menu.is_some()
+            || self.x.dialog.is_some()
+            || self.fy.shown.is_none()
+        {
+            return None;
+        }
+        super::keys::foryou_key(key, mods)
+    }
+
+    /// The card of row `i` nearest the screen's `x` (the left edge of the page's content), in
+    /// that row's own scroll.
+    fn foryou_card_under(&self, i: usize, x: f32) -> usize {
+        let Some(n) = self
+            .fy
+            .shown
+            .as_ref()
+            .and_then(|s| s.page.sections.get(i))
+            .map(|s| s.cards.len())
+        else {
+            return 0;
+        };
+        let scrolled = self.fy.row_x.get(&i).copied().unwrap_or(0.0);
+        let step = CARD_W + CARD_GAP;
+        let j = ((x + scrolled - ROW_PAD) / step).round().max(0.0) as usize;
+        j.min(n.saturating_sub(1))
+    }
+
+    /// Where card `j` of row `i` sits across the screen.
+    fn foryou_card_x(&self, i: usize, j: usize) -> f32 {
+        let scrolled = self.fy.row_x.get(&i).copied().unwrap_or(0.0);
+        ROW_PAD + j as f32 * (CARD_W + CARD_GAP) - scrolled
+    }
+
+    /// ← → walk along the row under the keys; from the hero, → enters the first row. Nothing
+    /// chosen yet: the first key chooses the hero (or the first card).
+    pub(super) fn foryou_across(&mut self, forward: bool) -> Task<Message> {
+        let count = self.foryou_card_count();
+        if count == 0 {
+            return Task::none();
+        }
+        let next = match self.fy.cursor.and_then(|c| self.foryou_card_of(c)) {
+            None => 0,
+            Some(None) if forward => {
+                if count > 1 {
+                    self.foryou_count_of(0, self.foryou_card_under(0, 0.0))
+                } else {
+                    0
+                }
+            }
+            Some(None) => 0,
+            Some(Some((i, j))) => {
+                let n = self
+                    .fy
+                    .shown
+                    .as_ref()
+                    .map_or(0, |s| s.page.sections[i].cards.len());
+                let j = if forward {
+                    (j + 1).min(n.saturating_sub(1))
+                } else {
+                    j.saturating_sub(1)
+                };
+                self.foryou_count_of(i, j)
+            }
+        };
+        self.fy.cursor = Some(next);
+        self.foryou_reveal(next)
+    }
+
+    /// ↑ ↓ go from row to row (to the card under the one left, the hero above the first row),
+    /// Page Up / Down too; Home and End go to the first and the last card; the card comes into
+    /// view.
     pub(super) fn foryou_move(&mut self, step: crate::ui::selection::Step) -> Task<Message> {
         use crate::ui::selection::Step;
         let count = self.foryou_card_count();
         if count == 0 {
             return Task::none();
         }
+        let has_hero = self
+            .fy
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.page.hero.is_some());
+        let sections = self.fy.shown.as_ref().map_or(0, |s| s.page.sections.len());
         let next = match (self.fy.cursor, step) {
             (None, Step::End) => count - 1,
             (None, _) => 0,
-            (Some(c), Step::Up) => c.saturating_sub(1),
-            (Some(c), Step::Down) => (c + 1).min(count - 1),
+            (Some(c), Step::Up) => match self.foryou_card_of(c) {
+                Some(Some((0, _))) if has_hero => 0,
+                Some(Some((i, j))) if i > 0 => {
+                    let x = self.foryou_card_x(i, j);
+                    self.foryou_count_of(i - 1, self.foryou_card_under(i - 1, x))
+                }
+                _ => c,
+            },
+            (Some(c), Step::Down) => match self.foryou_card_of(c) {
+                Some(None) if sections > 0 => {
+                    self.foryou_count_of(0, self.foryou_card_under(0, 0.0))
+                }
+                Some(Some((i, j))) if i + 1 < sections => {
+                    let x = self.foryou_card_x(i, j);
+                    self.foryou_count_of(i + 1, self.foryou_card_under(i + 1, x))
+                }
+                _ => c,
+            },
             (Some(_), Step::Home) => 0,
             (Some(_), Step::End) => count - 1,
             (Some(c), Step::PageDown | Step::PageUp) => {

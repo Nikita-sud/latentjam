@@ -183,6 +183,21 @@ fn named(n: Named, m: Modifiers, primary: bool, plain: bool, mac: bool) -> Optio
     }
 }
 
+/// For You's own keys, taken before the table above while For You is the page in front: plain
+/// ← and → walk along a row of cards (elsewhere they seek; ↑ and ↓ go from row to row through
+/// the table's moves). The answer is the direction: `true` forward. Keys with a modifier stay the
+/// window's (Shift+arrows still seek by 30 s, ⌘/Ctrl+arrows still skip).
+pub fn foryou_key(key: &Key, m: Modifiers) -> Option<bool> {
+    if m.control() || m.logo() || m.alt() || m.shift() {
+        return None;
+    }
+    match key {
+        Key::Named(Named::ArrowLeft) => Some(false),
+        Key::Named(Named::ArrowRight) => Some(true),
+        _ => None,
+    }
+}
+
 /// The Map's own keys (the desktop design's "+ / − / 0, arrows"), taken before the table
 /// above while the Map is the page in front: plain arrows move the map (elsewhere they seek),
 /// "+" and "−" zoom, 0 resets the view, Tab and Shift+Tab walk the regions, Enter plays the
@@ -418,5 +433,20 @@ mod tests {
             None
         );
         assert_eq!(map_key(&ch("s"), NONE, false), None);
+    }
+
+    #[test]
+    fn for_you_takes_the_plain_side_arrows_only() {
+        assert_eq!(foryou_key(&named_key(Named::ArrowRight), NONE), Some(true));
+        assert_eq!(foryou_key(&named_key(Named::ArrowLeft), NONE), Some(false));
+        assert_eq!(foryou_key(&named_key(Named::ArrowDown), NONE), None);
+        for m in [
+            Modifiers::SHIFT,
+            Modifiers::CTRL,
+            Modifiers::LOGO,
+            Modifiers::ALT,
+        ] {
+            assert_eq!(foryou_key(&named_key(Named::ArrowRight), m), None);
+        }
     }
 }

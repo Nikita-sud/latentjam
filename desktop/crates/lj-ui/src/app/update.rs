@@ -494,6 +494,9 @@ impl App {
                 if let Some(k) = self.map_key_for(&key, mods) {
                     return self.update_map(super::map::Mp::Key(k));
                 }
+                if let Some(forward) = self.foryou_key_for(&key, mods) {
+                    return self.foryou_across(forward);
+                }
                 self.routed(keys::action(&key, mods, cfg!(target_os = "macos")))
             }
         }

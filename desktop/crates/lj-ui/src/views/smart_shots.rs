@@ -152,6 +152,16 @@ fn draw(renderer: &mut iced::Renderer, app: &App, name: &str) {
 /// [`draw`] with the pointer resting at `at` (window coordinates) for longer than a tooltip's
 /// delay; answers whether an overlay (a tooltip) was drawn over the window.
 fn draw_hovering(renderer: &mut iced::Renderer, app: &App, name: &str, at: Option<Point>) -> bool {
+    render(renderer, app, name, at).0
+}
+
+/// [`draw_hovering`], also answering the picture's pixels (RGBA, the window's size).
+fn render(
+    renderer: &mut iced::Renderer,
+    app: &App,
+    name: &str,
+    at: Option<Point>,
+) -> (bool, Vec<u8>) {
     use iced::advanced::{clipboard, Shell};
     let window = app.size;
     let viewport = Rectangle::with_size(window);
@@ -221,12 +231,45 @@ fn draw_hovering(renderer: &mut iced::Renderer, app: &App, name: &str, at: Optio
     if let Some(dir) = std::env::var_os("LATENTJAM_SMART_SHOTS") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).expect("pictures folder");
-        image::RgbaImage::from_raw(physical.width, physical.height, rgba)
+        image::RgbaImage::from_raw(physical.width, physical.height, rgba.clone())
             .expect("a whole picture")
             .save(dir.join(format!("{name}.png")))
             .expect("picture written");
     }
-    over
+    (over, rgba)
+}
+
+/// Where two pictures of one window differ: the box (x0, y0, x1, y1) and the differing pixels
+/// that have colour `c` (within a step of rounding).
+fn difference(
+    a: &[u8],
+    b: &[u8],
+    width: usize,
+    c: Color,
+) -> Option<((usize, usize, usize, usize), usize)> {
+    let want = c.into_rgba8();
+    let mut bounds: Option<(usize, usize, usize, usize)> = None;
+    let mut coloured = 0;
+    for (n, (pa, pb)) in a
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
+        .enumerate()
+    {
+        if pa == pb {
+            continue;
+        }
+        let (x, y) = (n % width, n / width);
+        bounds = Some(match bounds {
+            None => (x, y, x, y),
+            Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+        });
+        if pb.iter().zip(want).take(3).all(|(p, w)| p.abs_diff(w) <= 2) {
+            coloured += 1;
+        }
+    }
+    bounds.map(|b| (b, coloured))
 }
 
 fn labels(app: &App) -> Vec<(String, bool)> {
@@ -596,7 +639,7 @@ fn stand_clock() -> Clock {
 
 #[test]
 fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
-    use crate::app::foryou::Fy;
+    use crate::app::foryou::{Fy, CARDS_H, CARD_W, HERO_BLOCK, HERO_H};
     use lj_foryou::ForYouSectionKind as K;
     let clock = stand_clock();
     let now = clock.now_ms();
@@ -634,13 +677,65 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     a.fy.hover = Some(0);
     draw(&mut r, &a, "fy-2-wide-dark-row-arrows");
     a.fy.hover = None;
-    // The keys move over the cards: the hero, then the first row's first card.
-    let down = iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown);
-    let _ = a.update(Message::Key(
-        down.clone(),
-        iced::keyboard::Modifiers::empty(),
-    ));
-    let _ = a.update(Message::Key(down, iced::keyboard::Modifiers::empty()));
+    // The keys move over the cards: Down chooses the hero, Right enters the first row and walks
+    // along it, Down goes to the card under it in the next row, Up comes back. The card under
+    // the keys has a ring in the accent, on the hero's wash as on a cover.
+    use iced::keyboard::key::Named;
+    let press = |a: &mut App, k: Named| {
+        let _ = a.update(Message::Key(
+            iced::keyboard::Key::Named(k),
+            iced::keyboard::Modifiers::empty(),
+        ));
+    };
+    let (_, none) = render(&mut r, &a, "fy-3-wide-dark-no-keys", None);
+    let ring = a.look.p.primary;
+    let width = a.size.width as usize;
+    press(&mut a, Named::ArrowDown);
+    assert_eq!(a.fy.cursor, Some(0), "Down chooses the hero");
+    let (_, hero) = render(&mut r, &a, "fy-3a-wide-dark-keys-hero", None);
+    let ((x0, y0, x1, y1), coloured) =
+        difference(&none, &hero, width, ring).expect("the hero's ring shows");
+    assert!(
+        y1 - y0 >= HERO_H as usize - 2 && x1 - x0 > 300,
+        "{x0},{y0}..{x1},{y1}"
+    );
+    assert!(coloured > 600, "{coloured} pixels of the ring");
+    press(&mut a, Named::ArrowRight);
+    press(&mut a, Named::ArrowRight);
+    assert_eq!(
+        a.fy.cursor,
+        Some(2),
+        "Right, Right: the first row's second card"
+    );
+    let (_, card) = render(&mut r, &a, "fy-3b-wide-dark-keys-down-right-right", None);
+    let ((x0, y0, x1, y1), coloured) =
+        difference(&none, &card, width, ring).expect("the card's ring shows");
+    // One card's box, below the hero: nothing else on the page changed.
+    assert!(
+        (x1 - x0).abs_diff(CARD_W as usize) <= 2 && (y1 - y0).abs_diff(CARDS_H as usize) <= 2,
+        "{x0},{y0}..{x1},{y1}"
+    );
+    assert!(y0 as f32 > HERO_BLOCK, "{y0}");
+    assert!(coloured > 600, "{coloured} pixels of the ring");
+    press(&mut a, Named::ArrowLeft);
+    assert_eq!(a.fy.cursor, Some(1));
+    press(&mut a, Named::ArrowLeft);
+    assert_eq!(a.fy.cursor, Some(1), "the row's first card stays first");
+    let second_row =
+        a.fy.shown
+            .as_ref()
+            .map_or(0, |s| s.page.sections[0].cards.len())
+            + 1;
+    press(&mut a, Named::ArrowDown);
+    assert_eq!(
+        a.fy.cursor,
+        Some(second_row),
+        "Down: the card under it, one row down"
+    );
+    press(&mut a, Named::ArrowUp);
+    press(&mut a, Named::ArrowUp);
+    assert_eq!(a.fy.cursor, Some(0), "Up, Up: back to the hero");
+    press(&mut a, Named::ArrowDown);
     assert_eq!(a.fy.cursor, Some(1));
     draw(&mut r, &a, "fy-3-wide-dark-keys");
     // A card starts its row from itself, captioned For You.
