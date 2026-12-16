@@ -16,7 +16,7 @@ It needs Inno Setup 6 (`ISCC.exe` in `PATH` or in its usual folder). GitHub's `w
 - Installs for the current user, without administrator rights, into
   `%LOCALAPPDATA%\Programs\LatentJam`. The first page offers "for all users" instead; that one
   asks for administrator rights and installs into `Program Files`.
-- Puts `latentjam.exe`, the licence files and the `ml` folder (the models and data packs, copied
+- Puts `latentjam.exe`, the licence files (see below) and the `ml` folder (the models and data packs, copied
   unchanged from `androidApp/src/main/assets/ml` with their licence texts) there. The program finds
   the folder with `lj_platform::bundled_ml_dir()`. `-NoMl` leaves it out.
 - Adds one shortcut to the Start menu. It carries the id `LatentJam.Desktop`
@@ -27,6 +27,16 @@ It needs Inno Setup 6 (`ISCC.exe` in `PATH` or in its usual folder). GitHub's `w
   desktop shortcut.
 - Leaves the user's library and settings (`%APPDATA%\LatentJam`, `%LOCALAPPDATA%\LatentJam`)
   alone, when installing over an older version and when uninstalling.
+
+## Licence files
+
+`LICENSE.txt` and `NOTICE.txt` (the app's own), `THIRD-PARTY-LICENSES.md` (the third-party crates
+and their licences), `THIRD-PARTY-NOTICES.txt` (their licence texts, copyright lines and notices, and
+those of the ported code and the font and icons) and `RUST-STD-COPYRIGHT.html` (the Rust standard
+library's notices, which `package.ps1` copies from the toolchain that builds the workspace:
+`share\doc\rust\COPYRIGHT-library.html` under `rustc --print sysroot`). The two third-party files
+are generated; after a change to `desktop/Cargo.lock` write them again with
+`python3 desktop/tools/third_party_licenses.py` (a test fails until then).
 
 ## Signing
 

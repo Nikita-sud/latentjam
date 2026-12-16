@@ -3,7 +3,8 @@
 ;
 ; The Windows installer, built with Inno Setup 6 (see README.md beside this file):
 ;
-;   ISCC /DAppVersion=0.1.0 /DArch=x64 /DExe=<path to latentjam.exe> [/DMl=<folder>] latentjam.iss
+;   ISCC /DAppVersion=0.1.0 /DArch=x64 /DExe=<path to latentjam.exe>
+;        /DRustCopyright=<sysroot>\share\doc\rust\COPYRIGHT-library.html [/DMl=<folder>] latentjam.iss
 ;
 ; It installs for the current user without asking for administrator rights (the first page offers
 ; "for all users", which does ask), puts one shortcut into the Start menu and registers the
@@ -16,6 +17,9 @@
 #endif
 #ifndef Exe
   #error Exe is not given
+#endif
+#ifndef RustCopyright
+  #error RustCopyright is not given
 #endif
 #ifndef Arch
   #define Arch "x64"
@@ -66,6 +70,9 @@ Source: "{#Exe}"; DestDir: "{app}"; DestName: "latentjam.exe"; Flags: ignorevers
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#Repo}\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
 Source: "{#Repo}\desktop\THIRD-PARTY-LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\desktop\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+; The Rust standard library's notices, from the toolchain that built the program.
+Source: "{#RustCopyright}"; DestDir: "{app}"; DestName: "RUST-STD-COPYRIGHT.html"; Flags: ignoreversion
 #ifdef Ml
 ; The models and data packs with their licence texts; the program looks for them beside itself.
 Source: "{#Ml}\*"; DestDir: "{app}\ml"; Flags: ignoreversion

@@ -31,10 +31,13 @@ $run = Start-Process -Wait -PassThru -FilePath $Setup -ArgumentList @(
 if ($run.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 40 }
 Check ($run.ExitCode -eq 0) "the installer ends with 0 (it gave $($run.ExitCode))"
 
-foreach ($file in "latentjam.exe", "LICENSE.txt", "NOTICE.txt", "THIRD-PARTY-LICENSES.md", "unins000.exe") {
+foreach ($file in "latentjam.exe", "LICENSE.txt", "NOTICE.txt", "THIRD-PARTY-LICENSES.md", "THIRD-PARTY-NOTICES.txt",
+        "RUST-STD-COPYRIGHT.html", "unins000.exe") {
     Check (Test-Path (Join-Path $dir $file)) "$file is installed"
 }
 Check ((Get-FileHash (Join-Path $dir "latentjam.exe")).Hash -eq (Get-FileHash $Exe).Hash) "the installed program is the built one, byte for byte"
+$notices = Join-Path $PSScriptRoot "..\..\..\desktop\THIRD-PARTY-NOTICES.txt"
+Check ((Get-FileHash (Join-Path $dir "THIRD-PARTY-NOTICES.txt")).Hash -eq (Get-FileHash $notices).Hash) "the installed licence texts are the repository's, byte for byte"
 if (-not $NoMl) {
     $models = @(Get-ChildItem (Join-Path $dir "ml") -Filter *.onnx -ErrorAction SilentlyContinue)
     Check ($models.Count -ge 3) "the models are beside the program ($($models.Count) .onnx files)"

@@ -77,7 +77,14 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 rm -rf "$work"
 
-cp "$repo/LICENSE" "$repo/NOTICE" "$workspace/THIRD-PARTY-LICENSES.md" "$app/Contents/Resources/"
+# The licences: the app's own, the list of third-party crates and their texts
+# (desktop/tools/third_party_licenses.py writes both), and the Rust standard library's notices from
+# the toolchain that built the binary.
+cp "$repo/LICENSE" "$repo/NOTICE" "$workspace/THIRD-PARTY-LICENSES.md" "$workspace/THIRD-PARTY-NOTICES.txt" \
+    "$app/Contents/Resources/"
+rust_copyright="$(cd "$workspace" && rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+[ -f "$rust_copyright" ] || { echo "no $rust_copyright in the Rust toolchain" >&2; exit 1; }
+cp "$rust_copyright" "$app/Contents/Resources/RUST-STD-COPYRIGHT.html"
 
 # The models and data packs, byte for byte the phone apps' files, with their licence texts.
 if [ "$ml" = 1 ]; then

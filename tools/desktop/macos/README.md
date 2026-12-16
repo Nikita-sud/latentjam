@@ -30,7 +30,13 @@ command line tools (`codesign`, `iconutil`, `sips`, `hdiutil`, `strip`, `swift`)
 - `Contents/Resources/ml`: the models and data packs, copied unchanged from
   `androidApp/src/main/assets/ml` with their licence texts. The app finds the folder with
   `lj_platform::bundled_ml_dir()`. `--no-ml` leaves it out.
-- The licence files.
+- The licence files, in `Contents/Resources`: `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.md` (the
+  third-party crates and their licences), `THIRD-PARTY-NOTICES.txt` (their licence texts, copyright
+  lines and notices, and those of the ported code and the font and icons) and
+  `RUST-STD-COPYRIGHT.html` (the Rust standard library's notices, copied from the toolchain that
+  built the binary: `share/doc/rust/COPYRIGHT-library.html` under `rustc --print sysroot`). The
+  first two third-party files are generated; after a change to `desktop/Cargo.lock` write them again
+  with `python3 desktop/tools/third_party_licenses.py` (a test fails until then).
 
 Sizes on 2026-12-14: the app 25 MB (binary 5.2 MB, `ml` 19 MB, of which the three models are
 7.4 MB), the disk image 21 MB; with `--no-ml` 5.4 MB and 2.9 MB.
