@@ -597,7 +597,16 @@ pub const ON_DEVICE: &str = "On-device data";
 pub const ON_DEVICE_BODY: &str = "Your library, listening history and SMART data stay on this device. LatentJam has no account and sends none of this to a server.";
 pub const ABOUT_BODY: &str =
     "An on-device music player. Free software under the Apache License 2.0.";
-pub const ABOUT_LICENSES: &str = "Third-party licences are listed in THIRD-PARTY-LICENSES.md and their full texts are in THIRD-PARTY-NOTICES.txt, both installed with the app; the icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1).";
+pub const ABOUT_LICENSES: &str = "The icons are Material Symbols (Apache-2.0) and the font is Roboto (SIL Open Font License 1.1). Every component and its license is listed under Third-party licenses.";
+/// About's buttons, each opening a file installed with the app.
+pub const DOC_LICENSE: &str = "License";
+pub const DOC_THIRD_PARTY: &str = "Third-party licenses";
+pub const DOC_TEXTS: &str = "License texts";
+pub const DOC_RUST: &str = "Rust standard library notices";
+pub const DOC_MODEL: &str = "Model license";
+/// The tooltip of a button whose file this copy does not have (a run from the source code).
+pub const DOC_MISSING: &str = "This copy of LatentJam was installed without this file.";
+pub const DOC_OPEN_FAILED: &str = "Could not open the file.";
 pub const SOURCE: &str = "Source code: github.com/Nikita-sud/latentjam";
 
 pub fn listens(n: usize) -> String {

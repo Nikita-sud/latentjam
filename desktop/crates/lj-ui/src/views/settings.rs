@@ -19,7 +19,7 @@ use crate::settings::ThemePref;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
-use crate::ui::components::{chip, icon_button, kind_button, label, para, switch};
+use crate::ui::components::{chip, icon_button, kind_button, label, para, switch, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::clip::clip;
@@ -662,11 +662,47 @@ fn about<'a>(app: &'a App) -> El<'a> {
             label(s::version_line(env!("CARGO_PKG_VERSION")), SECONDARY, p.dim),
             para(s::ABOUT_BODY, BODY, p.on),
             para(s::ABOUT_LICENSES, SECONDARY, p.dim),
+            docs(app),
             text(s::SOURCE).size(13).color(p.dim),
         ]
         .spacing(10)
         .into(),
     )
+}
+
+/// About's licence files: each button opens its file in the system's app for it; one this copy
+/// does not have is shown off, with a tooltip saying so.
+fn docs<'a>(app: &'a App) -> El<'a> {
+    use iced::widget::tooltip::Position;
+    let look = app.look;
+    let names = [
+        s::DOC_LICENSE,
+        s::DOC_THIRD_PARTY,
+        s::DOC_TEXTS,
+        s::DOC_RUST,
+        s::DOC_MODEL,
+    ];
+    let buttons = names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let path = app.x.docs[i].as_ref();
+            let words = match path.and_then(|p| p.file_name()) {
+                Some(file) => file.to_string_lossy().into_owned(),
+                None => s::DOC_MISSING.to_string(),
+            };
+            let b = kind_button(
+                look,
+                Kind::Tonal,
+                name,
+                None,
+                36.0,
+                path.map(|_| Message::X(X::OpenDoc(i))),
+            );
+            tip(b, words, look.p, Position::Bottom)
+        })
+        .collect();
+    chips_row(buttons)
 }
 
 /// SMART, as the phone's Intelligence settings: Use SMART, the queue length, artist variety,

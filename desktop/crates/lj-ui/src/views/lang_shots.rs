@@ -1,0 +1,247 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The window's words drawn offscreen, on both renderers: About with its licence files.
+//!
+//! The window is the real one over a player that plays into nothing (no sound device is
+//! opened) and an empty data folder. With `LATENTJAM_LANG_SHOTS=<folder>` each picture is also
+//! written there as a PNG to look at.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::renderer::{Headless, Style};
+use iced::advanced::widget::Tree;
+use iced::{mouse, Color, Pixels, Point, Rectangle, Size};
+use lj_core::{AppDirs, Track, TrackId};
+use lj_player::{Player, PlayerConfig, PlayerCore};
+
+use crate::app::extra::{Section, X};
+use crate::app::library::Lib;
+use crate::app::{App, Message, Page};
+use crate::settings::ThemePref;
+use crate::Deps;
+
+const ENV: &str = "LATENTJAM_LANG_SHOTS";
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lj-lang-shots-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).expect("data folder");
+    std::fs::create_dir_all(dir.join("cache")).expect("cache folder");
+    dir
+}
+
+/// The program's parts as `main` joins them, over a silent output and no analysis models.
+fn deps(root: &Path) -> Deps {
+    let dirs = AppDirs {
+        data: root.join("data"),
+        cache: root.join("cache"),
+    };
+    let mut core = PlayerCore::new(
+        PlayerConfig {
+            data_dir: Some(dirs.data.clone()),
+            ..PlayerConfig::default()
+        },
+        Arc::new(lj_audio::AppDecoders),
+        Box::new(lj_audio::NullOutput::new(None)),
+    );
+    let smart = Arc::new(lj_smart_service::SmartService::start(
+        lj_smart_service::ServiceConfig::new(dirs.data.clone()),
+    ));
+    core.set_smart_planner(smart.planner());
+    let player = Arc::new(Player::start(core));
+    smart.connect(player.sender());
+    let mut config = lj_app_analysis::Config::for_app(dirs.data.clone());
+    config.models_dir = Some(root.join("models"));
+    let analysis = Arc::new(lj_app_analysis::Analysis::start(config));
+    Deps {
+        dirs,
+        tag_reader: Arc::new(lj_audio::OwnTagReader),
+        player,
+        analysis,
+        smart,
+    }
+}
+
+/// A small library whose words come in several scripts, as a real one's do.
+fn tracks() -> Vec<Track> {
+    const TITLES: [(&str, &str); 8] = [
+        ("Morning Light", "Ada Lumen"),
+        ("夜に駆ける", "YOASOBI"),
+        ("Кукушка", "Кино"),
+        ("بنت الشلبية", "فيروز"),
+        ("Dil Se Re", "ए. आर. रहमान"),
+        ("밤편지", "아이유"),
+        ("月亮代表我的心", "邓丽君"),
+        ("Über den Wolken", "Reinhard Mey"),
+    ];
+    (0..24)
+        .map(|i| {
+            let (title, artist) = TITLES[i % TITLES.len()];
+            Track {
+                id: TrackId(format!("t{i:02}")),
+                path: PathBuf::from(format!("/music/t{i:02}.flac")),
+                title: if i < TITLES.len() {
+                    title.to_string()
+                } else {
+                    format!("{title} {}", i / TITLES.len() + 1)
+                },
+                artists: vec![artist.to_string()],
+                album: Some(format!("Album {}", i / 6 + 1)),
+                album_artist: None,
+                track_number: Some(i as u32 % 6 + 1),
+                disc_number: None,
+                year: Some(2020 + i as i32 % 5),
+                genre: Some(["Pop", "Rock", "Jazz"][i % 3].to_string()),
+                duration_ms: 180_000 + i as u64 * 7_000,
+                file_size: 1,
+                mtime_ms: 0,
+            }
+        })
+        .collect()
+}
+
+fn app(root: &Path, dark: bool, width: f32, height: f32) -> App {
+    let (mut app, _) = App::boot(deps(root));
+    let lib = Lib::build(Arc::from(tracks()));
+    let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
+    let _ = app.update(Message::SetTheme(if dark {
+        ThemePref::Dark
+    } else {
+        ThemePref::Light
+    }));
+    app.size = Size::new(width, height);
+    app
+}
+
+/// A headless renderer of this name ("tiny-skia" or "wgpu"); `None` when the computer offers
+/// no such device (a graphics card is not always there for tests).
+fn renderer(backend: &str) -> Option<iced::Renderer> {
+    iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("font system")
+        .load_font(std::borrow::Cow::Borrowed(crate::ROBOTO));
+    iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::theme::REGULAR,
+        Pixels(14.0),
+        Some(backend),
+    ))
+}
+
+/// Draws the window, the pointer resting at `at` past a tooltip's delay when given; writes the
+/// picture to `<LATENTJAM_LANG_SHOTS>/<name>.png` when asked. Answers whether an overlay (a
+/// tooltip) was drawn, and the pixels.
+fn render(r: &mut iced::Renderer, app: &App, name: &str, at: Option<Point>) -> (bool, Vec<u8>) {
+    use iced::advanced::{clipboard, Shell};
+    let window = app.size;
+    let viewport = Rectangle::with_size(window);
+    let cursor = at.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, window));
+    if let Some(at) = at {
+        let mut messages = Vec::new();
+        for event in [
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            )),
+        ] {
+            let mut shell = Shell::new(&mut messages);
+            root.as_widget_mut().update(
+                &mut tree,
+                &event,
+                Layout::new(&node),
+                cursor,
+                r,
+                &mut clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            std::thread::sleep(std::time::Duration::from_millis(
+                crate::theme::motion::TOOLTIP_MS + 50,
+            ));
+        }
+    }
+    iced::advanced::Renderer::reset(r, viewport);
+    let style = Style {
+        text_color: Color::WHITE,
+    };
+    root.as_widget().draw(
+        &tree,
+        r,
+        &iced::Theme::Dark,
+        &style,
+        Layout::new(&node),
+        cursor,
+        &viewport,
+    );
+    let mut over = false;
+    if let Some(mut overlay) = root.as_widget_mut().overlay(
+        &mut tree,
+        Layout::new(&node),
+        r,
+        &viewport,
+        iced::Vector::ZERO,
+    ) {
+        let node = overlay.as_overlay_mut().layout(r, window);
+        iced::advanced::Renderer::with_layer(r, viewport, |r| {
+            overlay
+                .as_overlay()
+                .draw(r, &iced::Theme::Dark, &style, Layout::new(&node), cursor);
+        });
+        over = true;
+    }
+    let physical = Size::new(window.width as u32, window.height as u32);
+    let rgba = r.screenshot(physical, 1.0, Color::BLACK);
+    if let Some(dir) = std::env::var_os(ENV) {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("pictures folder");
+        image::RgbaImage::from_raw(physical.width, physical.height, rgba.clone())
+            .expect("a whole picture")
+            .save(dir.join(format!("{name}.png")))
+            .expect("picture written");
+    }
+    (over, rgba)
+}
+
+/// About lists the licence files as buttons: those this copy has open their file (here, a run
+/// from the repository: the repository's copies), the Rust standard library's notices, which
+/// only a package has, are shown off with a tooltip saying why.
+#[test]
+fn about_opens_the_licence_files_this_copy_has() {
+    use lj_platform::docs::Doc;
+    let root = scratch("about");
+    let mut a = app(&root, true, 1280.0, 900.0);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::About)));
+    let have: Vec<bool> = a.x.docs.iter().map(Option::is_some).collect();
+    assert_eq!(have, [true, true, true, false, true], "{:?}", a.x.docs);
+    for (doc, path) in Doc::ALL.iter().zip(&a.x.docs) {
+        if let Some(p) = path {
+            assert!(p.is_file(), "{doc:?}: {}", p.display());
+        }
+    }
+    // A file this copy lacks opens nothing.
+    let _ = a.update(Message::X(X::OpenDoc(3)));
+    for backend in ["tiny-skia", "wgpu"] {
+        let Some(mut r) = renderer(backend) else {
+            continue;
+        };
+        let (_, plain) = render(&mut r, &a, &format!("about-{backend}"), None);
+        assert!(plain.iter().any(|&b| b != 0));
+        // The button that is off says why (its place read off the picture).
+        let (over, _) = render(
+            &mut r,
+            &a,
+            &format!("about-missing-tooltip-{backend}"),
+            Some(Point::new(1016.0, 307.0)),
+        );
+        assert!(over, "the missing file's button says why");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
