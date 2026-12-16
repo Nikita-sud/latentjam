@@ -58,3 +58,11 @@ opt-level = 3
 
 [profile.release.package.iced_tiny_skia]
 opt-level = 3
+
+# The analysis' tests run the sound model, and at the dev profile's opt-level 0 the model's
+# kernels are slow everywhere and slowest where they have no vector code: x86-64 has it only in
+# the int8 product, so the analysis' unit tests took 7 minutes of a Windows x64 CI run (87 s on
+# Arm). Optimising this crate keeps every check of a debug build (debug assertions and overflow
+# checks stay on) and changes no float (Rust never relaxes float semantics with the level).
+[profile.dev.package.lj-infer]
+opt-level = 3
