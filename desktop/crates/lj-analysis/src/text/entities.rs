@@ -5,6 +5,7 @@
 //! `LJENT3`: names and aliases resolve to anonymous entity ids. Here it serves the artist
 //! knowledge's facts (language, decade) for the trusted text.
 
+use crate::bytes::SharedBytes;
 use crate::unicode;
 
 const HEADER_SIZE: usize = 24;
@@ -19,7 +20,7 @@ const U24_LIMIT: u64 = 1 << 24;
 /// A parsed entity index; reads its bytes in place.
 #[derive(Debug, Clone)]
 pub struct EntityIndex {
-    bytes: Vec<u8>,
+    bytes: SharedBytes,
     key_count: usize,
     value_count: usize,
     compact: bool,
@@ -36,7 +37,8 @@ fn u32le(b: &[u8], at: usize) -> u64 {
 
 impl EntityIndex {
     /// `None` for a missing, corrupt or other-format asset (the Kotlin's `parse`).
-    pub fn parse(bytes: Vec<u8>) -> Option<EntityIndex> {
+    pub fn parse(bytes: impl Into<SharedBytes>) -> Option<EntityIndex> {
+        let bytes = bytes.into();
         if bytes.len() >= KEYS_OFFSET && bytes[..8] == MAGIC_COMPACT[..] {
             return Self::parse_compact(bytes);
         }
@@ -115,7 +117,7 @@ impl EntityIndex {
         })
     }
 
-    fn parse_compact(bytes: Vec<u8>) -> Option<EntityIndex> {
+    fn parse_compact(bytes: SharedBytes) -> Option<EntityIndex> {
         let key_count = u32le(&bytes, 8);
         let value_count = u32le(&bytes, 12);
         let entity_count = u32le(&bytes, 16);

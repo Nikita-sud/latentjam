@@ -10,6 +10,7 @@
 //! [`PackRecords`] reads them from the same bytes with the same layout arithmetic. Should move
 //! into `lj-analysis`'s `KnowledgePack` later (`named_entity`, `facts_of_entity`).
 
+use lj_analysis::bytes::SharedBytes;
 use lj_analysis::text::knowledge::fingerprint;
 use lj_analysis::text::{ArtistFacts, ArtistKnowledge, EntityIndex, KnowledgePack};
 
@@ -30,7 +31,7 @@ const MIN_CONFIDENCE: u32 = 128;
 /// bytes `KnowledgePack::parse` accepted.
 #[derive(Debug, Clone)]
 pub struct PackRecords {
-    bytes: Vec<u8>,
+    bytes: SharedBytes,
     subspaces: usize,
     entity_count: usize,
     records_offset: usize,
@@ -48,7 +49,8 @@ fn u32_at(b: &[u8], at: usize) -> Option<usize> {
 
 impl PackRecords {
     /// For pack bytes that `KnowledgePack::parse` accepts; `None` otherwise.
-    pub fn parse(bytes: Vec<u8>) -> Option<PackRecords> {
+    pub fn parse(bytes: impl Into<SharedBytes>) -> Option<PackRecords> {
+        let bytes = bytes.into();
         KnowledgePack::parse(bytes.clone())?;
         let version = u32_at(&bytes, 8)?;
         let dimension = u16_at(&bytes, 12)?;
@@ -189,6 +191,16 @@ impl SmartKnowledge {
     pub fn new(
         entities: Option<EntityIndex>,
         pack: Option<Vec<u8>>,
+        adapter: Option<&[u8]>,
+    ) -> SmartKnowledge {
+        SmartKnowledge::shared(entities, pack.map(SharedBytes::from), adapter)
+    }
+
+    /// [`Self::new`] over pack bytes that its two readers (records and descriptors) share
+    /// instead of each keeping a copy (4 MB), and that may be a mapped file.
+    pub fn shared(
+        entities: Option<EntityIndex>,
+        pack: Option<SharedBytes>,
         adapter: Option<&[u8]>,
     ) -> SmartKnowledge {
         let records = pack.clone().and_then(PackRecords::parse);
