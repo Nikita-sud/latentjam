@@ -59,8 +59,9 @@ docker exec -w /work/desktop ljrust cargo check --workspace --target aarch64-app
 # decode + tag-read every test file without any sound device:
 docker exec -w /work/desktop -e LJ_TEST_MUSIC=/home/listener/Music ljrust \
     cargo test -p lj-audio --test decode_folder -- --ignored --nocapture
-# licence list:
-docker exec -w /work/desktop ljrust sh -c 'python3 tools/third_party_licenses.py > THIRD-PARTY-LICENSES.md'
+# licence list and texts (THIRD-PARTY-LICENSES.md, THIRD-PARTY-NOTICES.txt), after any Cargo.lock change;
+# --check compares instead of writing, as CI does:
+docker exec -w /work/desktop ljrust python3 tools/third_party_licenses.py
 ```
 
 `cargo build --target …` for Windows and macOS stops at the linker (no MSVC `link.exe`, no Apple
