@@ -30,6 +30,9 @@ pub mod prio;
 /// Whether the computer runs on its battery and how full it is.
 pub mod power;
 
+/// The user's preferred languages, most preferred first.
+pub mod languages;
+
 /// The licence files installed with the program, and opening a file in the system's app for it.
 pub mod docs;
 
