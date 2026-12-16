@@ -1227,3 +1227,145 @@ fn the_for_you_page_cost_on_the_stand() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A WAV of `seconds` of silence (16-bit stereo, 44.1 kHz).
+fn silent_wav(path: &Path, seconds: f32) {
+    let frames = (44_100.0 * seconds) as u32;
+    let data = frames * 4;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&44_100u32.to_le_bytes());
+    b.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+    b.extend_from_slice(&4u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    b.resize(44 + data as usize, 0);
+    std::fs::write(path, b).expect("a WAV written");
+}
+
+/// The remark from the real window: the hero said "Never played" over the track it had just
+/// started, and F5 changed nothing. A real listen goes through the player (silent output) and
+/// its history recorder into the log; F5 then builds the page again, as the phone's pull to
+/// refresh does: the track playing is left out of the hero, and once its listen is in the log
+/// it is not "never played" any more.
+#[test]
+fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
+    use crate::app::foryou::Fy;
+    use iced::keyboard::key::Named;
+    use lj_foryou::ForYouKicker;
+    use std::time::{Duration, Instant};
+
+    let root = scratch("fy-listen");
+    let music = root.join("music");
+    std::fs::create_dir_all(&music).expect("music folder");
+    let now = Clock::system().now_ms();
+    let tracks: Vec<Track> = (0..4)
+        .map(|i| {
+            let path = music.join(format!("quiet{i}.wav"));
+            silent_wav(&path, 1.5);
+            Track {
+                id: TrackId(format!("q{i}")),
+                path,
+                title: format!("Quiet song number {i}"),
+                artists: vec![format!("Test artist {i}")],
+                album: Some("Quiet".into()),
+                album_artist: None,
+                track_number: Some(i + 1),
+                disc_number: None,
+                year: None,
+                genre: None,
+                duration_ms: 1_500,
+                file_size: 1,
+                // Newest first, all within the hero's rotation.
+                mtime_ms: now - i64::from(i) * 60_000,
+            }
+        })
+        .collect();
+    let (mut a, _) = App::boot(deps(&root));
+    let lib = Lib::build(Arc::from(tracks));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    a.size = Size::new(1280.0, 800.0);
+    // Without SMART the hero plays the library on from itself (no plan to wait for).
+    let _ = a.update(Message::X(X::SmartEnabled(false)));
+    let _ = a.update(Message::Go(Page::ForYou));
+    a.foryou_build_now();
+    let hero = |a: &App| {
+        let h = a.fy.shown.as_ref().and_then(|s| s.page.hero.clone());
+        h.map(|h| (h.track.id, h.kicker))
+    };
+    let f5 = |a: &mut App| {
+        let _ = a.update(Message::Key(
+            iced::keyboard::Key::Named(Named::F5),
+            iced::keyboard::Modifiers::empty(),
+        ));
+        assert!(a.foryou_building(), "F5 builds the page again");
+        a.foryou_build_now();
+    };
+    let (first, kicker) = hero(&a).expect("a hero");
+    assert_eq!(kicker, ForYouKicker::NeverPlayed);
+
+    // Its Play button: the track plays.
+    let _ = a.update(Message::ForYou(Fy::Hero));
+    let until = Instant::now() + Duration::from_secs(5);
+    let playing = loop {
+        let s = a.deps.player.state();
+        if s.playing && s.track.as_ref().is_some_and(|t| t.id.0 == first) {
+            break s;
+        }
+        assert!(Instant::now() < until, "the hero's track did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let _ = a.update(Message::Player(Box::new(playing)));
+    // The page does not regroup by itself while it is read (as on the phone)…
+    assert_eq!(hero(&a).map(|h| h.0), Some(first.clone()));
+    // …F5 builds it again, without the track that plays.
+    f5(&mut a);
+    let (second, _) = hero(&a).expect("a hero after F5");
+    assert_ne!(
+        second, first,
+        "the playing track is not offered as the hero"
+    );
+
+    // The track plays to its end and the next starts: its listen is in the log.
+    let plays_of = |a: &App, id: &str| {
+        lj_history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(
+            &a.deps.dirs.data,
+        ))
+        .stats()
+        .expect("the log read")
+        .iter()
+        .find(|(t, _)| t.0.as_ref() == id)
+        .map_or(0, |(_, s)| s.plays)
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    while plays_of(&a, &first) == 0 {
+        assert!(Instant::now() < until, "no listen of {first} in the log");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    a.deps.player.send(lj_player::Command::Stop);
+    let until = Instant::now() + Duration::from_secs(5);
+    let stopped = loop {
+        let s = a.deps.player.state();
+        if !s.playing {
+            break s;
+        }
+        assert!(Instant::now() < until, "the player did not stop");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let _ = a.update(Message::Player(Box::new(stopped)));
+    f5(&mut a);
+    let played = |id: &str| plays_of(&a, id) > 0;
+    assert!(played(&first), "the listen counted");
+    let (third, kicker) = hero(&a).expect("a hero after the listen");
+    assert_ne!(third, first);
+    if kicker == ForYouKicker::NeverPlayed {
+        assert!(!played(&third), "{third} is never played only while it is");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

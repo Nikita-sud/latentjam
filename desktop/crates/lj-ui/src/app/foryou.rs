@@ -509,6 +509,12 @@ impl App {
         }))
     }
 
+    /// Whether a build of the page was started and has not come back (the tests).
+    #[cfg(test)]
+    pub fn foryou_building(&self) -> bool {
+        self.fy.pending.is_some()
+    }
+
     /// The newest For You start's number (the tests).
     #[cfg(test)]
     pub fn foryou_launch(&self) -> u64 {
