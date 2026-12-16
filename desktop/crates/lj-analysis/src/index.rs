@@ -39,10 +39,11 @@ pub struct VectorTable {
     slots: Vec<Option<String>>,
     /// Row data per slot, flat: `dim` halves in a half table (two bytes each: at 100,000 tracks
     /// the 960-wide sound table is 192 MB, not the 384 MB of halves widened to four bytes), else
-    /// `dim` floats. Shared (copy on write) with the SMART snapshot built over it, which reads
-    /// the rows in place instead of keeping a copy of its own ([`Self::shared_halves`]).
+    /// `dim` floats. Either is shared (copy on write) with the SMART snapshot built over it,
+    /// which reads the rows in place instead of keeping a copy of its own
+    /// ([`Self::shared_halves`], [`Self::shared_floats`]).
     halves: Arc<Vec<u16>>,
-    floats: Vec<f32>,
+    floats: Arc<Vec<f32>>,
     by_id: HashMap<String, usize>,
     dead: usize,
 }
@@ -56,7 +57,7 @@ impl VectorTable {
             half,
             slots: Vec::new(),
             halves: Arc::new(Vec::new()),
-            floats: Vec::new(),
+            floats: Arc::new(Vec::new()),
             by_id: HashMap::new(),
             dead: 0,
         }
@@ -122,7 +123,8 @@ impl VectorTable {
                     let halves = Arc::make_mut(&mut self.halves);
                     halves.resize(halves.len() + self.dim, 0);
                 } else {
-                    self.floats.resize(self.floats.len() + self.dim, 0.0);
+                    let floats = Arc::make_mut(&mut self.floats);
+                    floats.resize(floats.len() + self.dim, 0.0);
                 }
                 self.by_id.insert(id.to_string(), s);
                 s
@@ -137,7 +139,7 @@ impl VectorTable {
                 *r = half::to_half(c);
             }
         } else {
-            self.floats[rows].copy_from_slice(normalized);
+            Arc::make_mut(&mut self.floats)[rows].copy_from_slice(normalized);
         }
     }
 
@@ -175,6 +177,22 @@ impl VectorTable {
         self.half.then(|| Arc::clone(&self.halves))
     }
 
+    /// The float table's whole buffer, shared: the row of `id` starts at
+    /// [`Self::float_row_start`]. `None` for a half table. While a clone is held, the next write
+    /// to the table copies the buffer first (`Arc::make_mut`).
+    pub fn shared_floats(&self) -> Option<Arc<Vec<f32>>> {
+        (!self.half).then(|| Arc::clone(&self.floats))
+    }
+
+    /// Where the row of `id` starts in [`Self::shared_floats`]; `None` in a half table or for an
+    /// id without a row.
+    pub fn float_row_start(&self, id: &str) -> Option<usize> {
+        if self.half {
+            return None;
+        }
+        self.by_id.get(id).map(|&slot| slot * self.dim)
+    }
+
     /// Where the row of `id` starts in [`Self::shared_halves`]; `None` in a float table or for
     /// an id without a row.
     pub fn half_row_start(&self, id: &str) -> Option<usize> {
@@ -210,7 +228,7 @@ impl VectorTable {
         if self.half {
             Arc::make_mut(&mut self.halves).reserve_exact(rows * self.dim);
         } else {
-            self.floats.reserve_exact(rows * self.dim);
+            Arc::make_mut(&mut self.floats).reserve_exact(rows * self.dim);
         }
         self.slots.reserve_exact(rows);
     }
@@ -223,7 +241,9 @@ impl VectorTable {
         if let Some(halves) = Arc::get_mut(&mut self.halves) {
             halves.shrink_to_fit();
         }
-        self.floats.shrink_to_fit();
+        if let Some(floats) = Arc::get_mut(&mut self.floats) {
+            floats.shrink_to_fit();
+        }
         self.slots.shrink_to_fit();
         self.by_id.shrink_to_fit();
     }
@@ -260,7 +280,7 @@ impl VectorTable {
         }
         self.slots = slots;
         self.halves = Arc::new(halves);
-        self.floats = floats;
+        self.floats = Arc::new(floats);
         self.dead = 0;
     }
 
@@ -303,7 +323,7 @@ impl VectorTable {
         self.slots.clear();
         // A snapshot may still hold the old rows: those stay with it.
         self.halves = Arc::new(Vec::new());
-        self.floats.clear();
+        self.floats = Arc::new(Vec::new());
         self.by_id.clear();
         self.dead = 0;
     }
@@ -348,6 +368,31 @@ mod tests {
         let shared = t.shared_halves().unwrap();
         t.shrink_to_fit();
         assert!(Arc::ptr_eq(&shared, &t.shared_halves().unwrap()));
+    }
+
+    #[test]
+    fn a_float_table_lends_its_rows_and_copies_them_only_when_written_while_lent() {
+        let mut t = VectorTable::new(4, false);
+        assert!(t.shared_halves().is_none());
+        for i in 0..10 {
+            t.upsert(&format!("t{i}"), &[1.0, i as f32, 2.0, 0.5])
+                .unwrap();
+        }
+        let lent = t.shared_floats().unwrap();
+        let at = t.float_row_start("t7").unwrap();
+        assert_eq!(lent[at..at + 4].to_vec(), t.vector("t7").unwrap());
+        t.shrink_to_fit();
+        assert!(
+            Arc::ptr_eq(&lent, &t.shared_floats().unwrap()),
+            "not copied"
+        );
+        // A write while lent goes to a copy: the lent rows stay as they were.
+        let before = lent[at..at + 4].to_vec();
+        t.upsert("t7", &[0.0, 0.0, 0.0, 1.0]).unwrap();
+        assert_eq!(lent[at..at + 4].to_vec(), before);
+        assert_ne!(t.vector("t7").unwrap(), before);
+        assert!(!Arc::ptr_eq(&lent, &t.shared_floats().unwrap()));
+        assert!(VectorTable::new(4, true).float_row_start("x").is_none());
     }
 
     #[test]

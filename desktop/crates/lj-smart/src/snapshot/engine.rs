@@ -106,6 +106,9 @@ pub struct PressInputs<'f, K = ()> {
     pub audio_revision: i64,
     /// `hubCache`: the kept hub penalty.
     pub hub_cache: Option<&'f HubCache>,
+    /// The buffer the rows' trusted-text vectors are slices of, when they are
+    /// ([`BuildOptions::text_rows`]).
+    pub text_rows: Option<Arc<Vec<f32>>>,
 }
 
 /// A press's snapshot and, under `backgroundHub`, the hub penalty to keep from now on.
@@ -146,6 +149,7 @@ pub fn build_press_snapshot<K: Eq + Hash + Send>(
             } else {
                 None
             },
+            text_rows: inputs.text_rows,
         },
     )?;
     // A hub computed inline (no kept one fitted these rows) is kept for the next build over them.

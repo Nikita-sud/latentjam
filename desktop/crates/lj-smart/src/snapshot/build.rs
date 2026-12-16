@@ -166,6 +166,9 @@ pub struct BuildOptions<'f, K = ()> {
     /// `hubPenaltyOf`: the hub penalty for the usable rows' ids (row order) instead of computing it;
     /// `None` or a wrongly sized answer is computed as usual.
     pub hub_penalty_of: Option<HubPenaltyOf<'f>>,
+    /// The buffer the rows' trusted-text vectors are slices of (a float table's), when they
+    /// are: the snapshot reads them there instead of keeping a copy ([`ScaledRows::new_in`]).
+    pub text_rows: Option<Arc<Vec<f32>>>,
 }
 
 impl<K> Default for BuildOptions<'_, K> {
@@ -175,6 +178,7 @@ impl<K> Default for BuildOptions<'_, K> {
             descriptor_key_of: None,
             descriptor_of: None,
             hub_penalty_of: None,
+            text_rows: None,
         }
     }
 }
@@ -434,6 +438,7 @@ impl SmartSnapshot {
             descriptor_key_of,
             descriptor_of,
             hub_penalty_of,
+            text_rows: lent_text,
         } = options;
         let usable: Vec<&SmartTrack<'_>> = tracks.iter().filter(|t| t.audio.usable()).collect();
         let n = usable.len();
@@ -507,7 +512,12 @@ impl SmartSnapshot {
                 .iter()
                 .map(|v| v.map_or(0.0, |v| 1f32 / coerce_at_least(norm(v), 1e-12)))
                 .collect();
-            let raw_text = Arc::new(ScaledRows::new(&text_vectors, &scales, TEXT_DIM));
+            let raw_text = Arc::new(ScaledRows::new_in(
+                &text_vectors,
+                &scales,
+                TEXT_DIM,
+                lent_text.as_ref(),
+            ));
             let centred = Arc::new(centred_through(&raw_text, &text_has));
             (Some(raw_text), Some(centred), Some(text_has))
         } else {

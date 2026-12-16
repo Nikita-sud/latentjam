@@ -332,6 +332,7 @@ fn build_library(dir: &Path) -> Built {
             background_hub: false,
             audio_revision: 0,
             hub_cache: None,
+            text_rows: None,
         },
     )
     .expect("a snapshot")

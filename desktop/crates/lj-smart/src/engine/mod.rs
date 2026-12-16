@@ -1416,20 +1416,14 @@ impl SmartEngine {
                 index.copy_into(&present[start / AUDIO_DIM + j].id, out);
             }
         });
-        let mut text_at: Vec<Option<usize>> = Vec::with_capacity(count);
-        let mut with_text: Vec<&TrackDescriptor> = Vec::new();
-        for track in &present {
-            text_at.push(text_index.contains(&track.id).then_some(with_text.len()));
-            if text_index.contains(&track.id) {
-                with_text.push(track);
-            }
-        }
-        let mut text_rows = vec![0f32; with_text.len() * TEXT_DIM];
-        crate::parallel::fill_chunks(&mut text_rows, 256 * TEXT_DIM, |start, chunk| {
-            for (j, out) in chunk.as_chunks_mut::<TEXT_DIM>().0.iter_mut().enumerate() {
-                text_index.copy_into(&with_text[start / TEXT_DIM + j].id, out);
-            }
-        });
+        // The text table's rows are handed over in place as well, in its shared buffer: the
+        // snapshot reads them there (`ScaledRows::new_in`) instead of keeping a copy.
+        let lent_text = text_index.shared_floats();
+        let text_of = |id: &str| -> Option<&[f32]> {
+            let buffer = lent_text.as_ref()?;
+            let start = text_index.float_row_start(id)?;
+            buffer.get(start..start + TEXT_DIM)
+        };
         // Each known track's metadata and Engine B row depend on that track alone (the album
         // guess is built once, from all of them, whichever thread asks first), so they are
         // worked out on the scan workers in chunks and put back in library order.
@@ -1461,7 +1455,6 @@ impl SmartEngine {
         struct Extra {
             id: String,
             audio: Vec<f32>,
-            text: Option<Vec<f32>>,
             sem: Option<Vec<f32>>,
         }
         let known_ids: HashSet<&str> = present.iter().map(|t| t.id.as_str()).collect();
@@ -1482,7 +1475,6 @@ impl SmartEngine {
                 } else {
                     self.index.vector(id).unwrap_or_default()
                 },
-                text: self.text_index.vector(id),
                 sem: if want_engine_b {
                     self.sem_text_index.as_ref().and_then(|s| s.vector(id))
                 } else {
@@ -1499,7 +1491,7 @@ impl SmartEngine {
                     (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
                     _ => AudioRow::Floats(&audio_rows[i * AUDIO_DIM..(i + 1) * AUDIO_DIM]),
                 },
-                text: text_at[i].map(|k| &text_rows[k * TEXT_DIM..(k + 1) * TEXT_DIM]),
+                text: text_of(&track.id),
                 descriptor: None,
                 energy: track.energy.unwrap_or(f32::NAN),
                 sem_text: sems[i].as_deref(),
@@ -1512,7 +1504,7 @@ impl SmartEngine {
                     (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
                     _ => AudioRow::Floats(&extra.audio),
                 },
-                text: extra.text.as_deref(),
+                text: text_of(&extra.id),
                 descriptor: None,
                 energy: f32::NAN,
                 sem_text: extra.sem.as_deref(),
@@ -1581,6 +1573,7 @@ impl SmartEngine {
                 background_hub: self.config.background_hub,
                 audio_revision: self.audio_revision,
                 hub_cache: self.hub_cache.as_ref(),
+                text_rows: lent_text.clone(),
             },
         )?;
         drop(_st2);
