@@ -66,7 +66,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev python3
       - name: Rust toolchain
         run: |
           # On Windows on Arm the build and the tests are to be Arm's own, not x64 ones run by emulation.
@@ -81,6 +81,13 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
+      # THIRD-PARTY-LICENSES.md and THIRD-PARTY-NOTICES.txt, which the packages ship, written again
+      # from Cargo.lock and the crates' published sources and compared with the committed files. Here
+      # only, where Python is installed above; app/tests/third_party_notices.rs checks the files
+      # against Cargo.lock on every system.
+      - name: Licence files
+        if: runner.os == 'Linux'
+        run: python3 tools/third_party_licenses.py --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests, debug build
