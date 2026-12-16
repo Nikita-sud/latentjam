@@ -36,6 +36,9 @@ pub mod languages;
 /// The licence files installed with the program, and opening a file in the system's app for it.
 pub mod docs;
 
+/// A read-only file's bytes, mapped where the system allows it, else read.
+pub mod mapped;
+
 /// How much memory the program may use (physical memory, or a container's limit).
 pub mod memory;
 
