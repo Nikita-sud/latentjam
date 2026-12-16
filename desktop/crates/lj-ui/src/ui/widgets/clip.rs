@@ -103,6 +103,11 @@ fn shape(text: &str, ty: Type) -> Para {
     })
 }
 
+/// The width `text` takes on one line (shaped once, then from the cache).
+pub(crate) fn width_of(text: &str, ty: Type) -> f32 {
+    line(text, ty, f32::INFINITY).min_width()
+}
+
 /// `text` shaped and, when wider than `width`, cut with "…"; from the cache when it was made
 /// before.
 pub(crate) fn line(text: &str, ty: Type, width: f32) -> Para {

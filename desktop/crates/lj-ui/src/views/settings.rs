@@ -76,7 +76,8 @@ fn nav<'a>(app: &'a App, width: Length, beside: bool) -> El<'a> {
             icon(ic, 20.0, ink, sec == Section::Smart || on),
             column![
                 clip(name, if on { BODY.weight(SEMIBOLD) } else { BODY }).color(p.on),
-                clip(sub, SECONDARY).color(p.dim)
+                // Wrapped, not cut: the longer languages take a second line.
+                para(sub, SECONDARY, p.dim)
             ]
             .width(Length::Fill)
         ]

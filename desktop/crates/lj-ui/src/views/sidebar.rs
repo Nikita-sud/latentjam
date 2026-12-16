@@ -158,10 +158,34 @@ fn item<'a>(app: &'a App, page: &Page, on: bool) -> El<'a> {
     .into()
 }
 
+/// What the empty search field says: "Search library", or "Search" where the language's longer
+/// words do not fit beside the key hint (a placeholder is not cut with "…", it is cut off).
+fn search_placeholder() -> &'static str {
+    let long = s::search_placeholder();
+    if crate::ui::widgets::clip::width_of(long, SEARCH) <= search_room() {
+        long
+    } else {
+        s::search()
+    }
+}
+
+/// The room the search field leaves its words: the sidebar less its padding, the field's
+/// padding, the magnifier, the gaps and the key hint (`search_field`).
+fn search_room() -> f32 {
+    let field = size::SIDEBAR - 12.0 - 12.0;
+    let hint =
+        crate::ui::widgets::clip::width_of(&format!("{} K", primary_key()), KBD) + 12.0 + 2.0;
+    field - 12.0 - 10.0 - 18.0 - 8.0 - 8.0 - hint
+}
+
+/// The search field's words, and the key hint's.
+const SEARCH: Type = Type::new(13.0, 18.0, REGULAR);
+const KBD: Type = Type::new(11.0, 16.0, REGULAR);
+
 /// The search field: 36 high, fully rounded, Ctrl K hint (or ✕ while there is a query).
 pub fn search_field(app: &App) -> El<'_> {
     let p = app.look.p;
-    let input = text_input(s::search_placeholder(), &app.search)
+    let input = text_input(search_placeholder(), &app.search)
         .id(SEARCH_FIELD)
         .on_input(Message::SearchInput)
         .on_submit(Message::SearchSubmit)
@@ -270,3 +294,29 @@ pub fn _body() -> Type {
     BODY
 }
 
+#[cfg(test)]
+mod tests {
+    /// In every language the empty search field's words fit beside the key hint (Roboto, as
+    /// the window draws them).
+    #[test]
+    fn the_search_fields_words_fit_in_every_language() {
+        use crate::i18n::{self, Lang};
+        use crate::ui::widgets::clip::width_of;
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("font system")
+            .load_font(std::borrow::Cow::Borrowed(crate::ROBOTO));
+        for l in Lang::ALL {
+            i18n::set(l);
+            let words = super::search_placeholder();
+            let w = width_of(words, super::SEARCH);
+            let room = super::search_room();
+            assert!(
+                w <= room,
+                "{l:?}: {words} is {w} wide, the field leaves {room}"
+            );
+        }
+        i18n::set(Lang::En);
+        assert_eq!(super::search_placeholder(), "Search library");
+    }
+}
