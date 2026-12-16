@@ -36,7 +36,14 @@ $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }
 if (-not (Test-Path $iscc)) { throw "Inno Setup 6 is not installed (ISCC.exe not found)" }
 
-$defines = @("/DAppVersion=$version", "/DArch=$Arch", "/DExe=$Exe", "/DOutDir=$OutDir")
+# The Rust standard library's notices, from the toolchain that builds the workspace.
+Push-Location $workspace
+try { $sysroot = (& rustc --print sysroot).Trim() } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0 -or -not $sysroot) { throw "rustc --print sysroot failed" }
+$rustCopyright = Join-Path $sysroot "share\doc\rust\COPYRIGHT-library.html"
+if (-not (Test-Path $rustCopyright)) { throw "no $rustCopyright in the Rust toolchain" }
+
+$defines = @("/DAppVersion=$version", "/DArch=$Arch", "/DExe=$Exe", "/DOutDir=$OutDir", "/DRustCopyright=$rustCopyright")
 if (-not $NoMl) {
     $ml = Join-Path $repo "androidApp\src\main\assets\ml"
     if (-not (Test-Path $ml)) { throw "no models at $ml" }
