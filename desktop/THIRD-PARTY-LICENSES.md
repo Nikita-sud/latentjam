@@ -335,13 +335,22 @@ libEGL/libGL. None of them is shipped with the app.
 ## Ported code
 
 Some crates of this workspace are ports of other projects' code; `PORTED-CODE.md` lists them with their
-authors. One of them carries a licence with an advertising clause:
+authors. These carry notices that travel with the binary (one with an advertising clause):
 
 - `lj-map` (`tsne/sptree.rs`, `tsne/status.rs`), ported from qdtsne `SPTree.hpp` and `Status.hpp`,
   (c) 2014 Laurens van der Maaten, Delft University of Technology: BSD-4-Clause. "This product includes
   software developed by the Delft University of Technology." The phone apps ship the same code under the
   same notice (`MAP-NATIVE-NOTICES.txt`).
 - `lj-codec-opus`, ported from libopus 1.3.1: BSD-3-Clause (`crates/lj-codec-opus/COPYING.libopus`).
+- `lj-smart` (`kt/fdlibm.rs`: `pow`, `expm1`, `tanh`) and `lj-map` (`kt/fdlibm.rs`: `exp`, `log`), ported
+  from fdlibm's C sources as in FreeBSD's msun (`e_pow.c`, `e_exp.c`: (c) 2004; `s_expm1.c`, `s_tanh.c`,
+  `e_log.c`: (c) 1993 Sun Microsystems, Inc.): "Permission to use, copy, modify, and distribute this
+  software is freely granted, provided that this notice is preserved." The notices are kept in the two
+  files' headers.
+- `lj-infer` (`ops/mathfn.rs`): `erf`, `logistic` and the softmax exponential follow ONNX Runtime's MLAS
+  kernels, (c) Microsoft Corporation: MIT. `log` follows Eigen's `plog_impl_float`
+  (`GenericPacketMathFunctions.h`, (c) 2007 Julien Pommier, 2014 Pedro Gonnet, 2009-2019 Gael
+  Guennebaud): MPL-2.0, flagged in `PORTED-CODE.md`.
 
 ## Bundled assets
 

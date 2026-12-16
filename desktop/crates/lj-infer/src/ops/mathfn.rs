@@ -1,5 +1,14 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
+//
+// `erf`, `logistic` and the softmax exponential follow ONNX Runtime's MLAS kernels (`erf.cpp`,
+// `logistic.cpp`, `compute.cpp`): Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+//
+// `log` follows Eigen's `plog_impl_float` (`Eigen/src/Core/arch/Default/
+// GenericPacketMathFunctions.h`): Copyright (C) 2007 Julien Pommier, Copyright (C) 2014 Pedro
+// Gonnet, Copyright (C) 2009-2019 Gael Guennebaud; subject to the terms of the Mozilla Public
+// License v. 2.0 (https://mozilla.org/MPL/2.0/). See PORTED-CODE.md.
 
 //! Transcendental functions with the exact operation order of ONNX Runtime 1.26 on 64-bit Arm.
 //!

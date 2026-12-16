@@ -14,11 +14,27 @@ with the app are listed here. `THIRD-PARTY-LICENSES.md` covers the crates that a
 | `lj-map` (`tsne/sptree.rs`, `tsne/status.rs`) | qdtsne `SPTree.hpp`, `Status.hpp`, © 2014 Laurens van der Maaten (Delft University of Technology) | BSD-4-Clause | crate README, module headers |
 | `lj-map` (`nth_element.rs`) | libc++ 18, the LLVM Project | Apache-2.0 WITH LLVM-exception | module header |
 | `lj-infer` (`ops/q4.rs`) | LatentJam's own `ljq4.cc` | Apache-2.0 | — |
+| `lj-smart` (`kt/fdlibm.rs`: `pow`, `expm1`, `tanh`) | fdlibm's C sources as in FreeBSD's msun: `e_pow.c` © 2004, `s_expm1.c` and `s_tanh.c` © 1993 Sun Microsystems, Inc. | fdlibm's notice (free use, notice preserved) | module header |
+| `lj-map` (`kt/fdlibm.rs`: `exp`, `log`; `lj-smart` re-exports `log`) | fdlibm's C sources as in FreeBSD's msun: `e_exp.c` © 2004, `e_log.c` © 1993 Sun Microsystems, Inc. | fdlibm's notice (free use, notice preserved) | module header |
+| `lj-infer` (`ops/mathfn.rs`: `erf`, `logistic`, softmax exponential) | ONNX Runtime's MLAS kernels, © Microsoft Corporation | MIT | module header |
+| `lj-infer` (`ops/mathfn.rs`: `log`, `log_slice`) | Eigen's `plog_impl_float` (`GenericPacketMathFunctions.h`), © 2007 Julien Pommier, 2014 Pedro Gonnet, 2009-2019 Gael Guennebaud | MPL-2.0 (flagged, see below) | module header |
 | `lj-codec-aac`, `lj-tags` | LatentJam's own C++ and Kotlin | Apache-2.0 | — |
 
 The BSD-4-Clause files carry an advertising clause: "This product includes software developed by the
 Delft University of Technology." The phone apps ship the same code with the same notice
 (`MAP-NATIVE-NOTICES.txt`).
 
+The fdlibm functions are written from fdlibm's C sources, not from the JDK's Java port of them
+(`java.lang.FdLibm`, GPL-2.0 with the Classpath exception); a JDK is only run, to record the values
+the tests compare with. Its notice reads: "Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice is preserved."
+
+Flagged: `lj-infer`'s `log` reproduces Eigen's `plog_impl_float` step by step (its rational
+coefficients and operation order), so that the models give ONNX Runtime's bits. Eigen is MPL-2.0, a
+file-level copyleft; the owner has accepted MPL-2.0 only for the symphonia crates. Open decision:
+keep the port with its MPL-2.0 part marked as such (MPL allows it inside a larger Apache-2.0 work),
+or replace it.
+
 The decoders for MPEG audio, Vorbis, FLAC, WAV and AIFF, the MP4 reader and the inference engine
-are written from the format specifications and port no third-party code.
+are written from the format specifications and port no third-party code, apart from the inference
+engine's maths functions above.

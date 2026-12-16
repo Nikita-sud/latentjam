@@ -1,7 +1,18 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 //
-// `exp` and `log` below are ports of fdlibm's e_exp.c and e_log.c, which carry this notice:
+// `exp` and `log` below are ports of fdlibm's C sources (as in FreeBSD's msun), which carry these
+// notices. e_exp.c:
+//
+// ====================================================
+// Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+//
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// e_log.c:
 //
 // ====================================================
 // Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
@@ -18,8 +29,10 @@
 //! - [`exp`]: fdlibm's `__ieee754_exp` (`e_exp.c`), which is `StrictMath.exp` (JDK 21's
 //!   `java.lang.FdLibm.Exp`) and, on the JDK 21 aarch64 the goldens ran on, `Math.exp`;
 //! - [`log`]: fdlibm's `__ieee754_log` (`e_log.c`), `StrictMath.log`, which `Math.log` gave for
-//!   every positive float there (the same code as `lj-smart`'s `kt::fdlibm::log`, which this crate
-//!   cannot depend on).
+//!   every positive float there (also SMART's: `lj-smart` re-exports it as `kt::fdlibm::log`).
+//!
+//! Both are written from fdlibm's C sources; the JDK is only run, as the oracle the goldens
+//! recorded.
 //!
 //! Kotlin's `exp(Float)` and `ln(Float)` are `Math.exp(x.toDouble()).toFloat()` and
 //! `Math.log(x.toDouble()).toFloat()`: [`exp_f32`] and [`ln_f32`]. Rust's `f32::exp` / `f64::exp`
