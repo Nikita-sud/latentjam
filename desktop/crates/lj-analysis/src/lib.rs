@@ -29,6 +29,7 @@
 
 pub mod assets;
 pub mod audio;
+pub mod bytes;
 pub mod half;
 pub mod identity;
 pub mod index;

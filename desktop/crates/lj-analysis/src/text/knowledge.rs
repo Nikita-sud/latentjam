@@ -9,6 +9,7 @@
 //! artists (`ArtistAdapter.kt`) is not part of the analysis pass and is not ported.
 
 use super::entities::{fnv1a64, normalize, EntityIndex};
+use crate::bytes::SharedBytes;
 use crate::unicode::kotlin_is_blank;
 
 const MAGIC: &[u8; 8] = b"LJKNOW1\0";
@@ -78,7 +79,7 @@ pub struct ArtistFacts {
 /// A parsed knowledge pack; records are read in place.
 #[derive(Debug, Clone)]
 pub struct KnowledgePack {
-    bytes: Vec<u8>,
+    bytes: SharedBytes,
     /// Width of a descriptor.
     pub dimension: usize,
     subspaces: usize,
@@ -108,7 +109,8 @@ fn le32(b: &[u8], at: usize) -> i32 {
 
 impl KnowledgePack {
     /// `None` for a missing, corrupt or newer-format asset.
-    pub fn parse(bytes: Vec<u8>) -> Option<KnowledgePack> {
+    pub fn parse(bytes: impl Into<SharedBytes>) -> Option<KnowledgePack> {
+        let bytes = bytes.into();
         if bytes.len() < HEADER_SIZE || bytes[..8] != MAGIC[..] {
             return None;
         }
@@ -166,7 +168,7 @@ impl KnowledgePack {
     }
 
     fn parse_compact(
-        bytes: Vec<u8>,
+        bytes: SharedBytes,
         dimension: usize,
         subspaces: usize,
         centroids: usize,
