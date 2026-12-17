@@ -734,6 +734,69 @@ fn the_map_page_shows_every_state_and_its_map() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The region names lie over the dots, as on the phone (MapTab.kt: dots, then the focus ring,
+/// then the labels): no dot shows through a label's pill. Inside each pill, away from its text,
+/// the rounded corners and the selected outline, every pixel is the pill's own colour (the pill
+/// is the phone's 96 % opaque surface, so a dot under it moves a pixel by a few levels at most).
+#[test]
+fn region_labels_are_drawn_over_the_dots() {
+    use crate::app::map::LABEL_PAD;
+    use iced::advanced::text::Paragraph as _;
+    let root = scratch("labels-over-dots");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    // Dense: thousands of dots, so the labels sit over many of them.
+    let stand = synthetic(4_000, 10, 5);
+    for dark in [true, false] {
+        let mut a = ready(&root, dark, 1280.0, 800.0, &stand);
+        settle(&mut r, &mut a);
+        let name = if dark {
+            "labels-over-dots-dark"
+        } else {
+            "labels-over-dots-light"
+        };
+        let rgba = frame(&mut r, &a, Some(name));
+        let width = a.size.width as usize;
+        let origin = a.map.drawn_at.get();
+        let labels = a.map.labels().expect("labels");
+        let placements = a.map.placements();
+        assert!(!placements.is_empty());
+        let mut checked = 0;
+        for l in placements.iter() {
+            let text = labels.text.get(&l.label_id).expect("measured").min_bounds();
+            let x0 = origin.x + l.bounds.left;
+            let y0 = origin.y + l.bounds.top;
+            let (tx0, ty0) = (x0 + LABEL_PAD.0 / 2.0, y0 + LABEL_PAD.1 / 2.0);
+            let (tx1, ty1) = (tx0 + text.width, ty0 + text.height);
+            let mut first: Option<[u8; 4]> = None;
+            // Inset past the 8 px corners and the 1.5 px outline.
+            let mut y = (y0 + 3.0).ceil();
+            while y < (y0 + l.bounds.height() - 3.0).floor() {
+                let mut x = (x0 + 8.0).ceil();
+                while x < (x0 + l.bounds.width() - 8.0).floor() {
+                    let in_text =
+                        x >= tx0 - 1.0 && x <= tx1 + 1.0 && y >= ty0 - 1.0 && y <= ty1 + 1.0;
+                    if !in_text {
+                        let i = (y as usize * width + x as usize) * 4;
+                        let px = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+                        let want = *first.get_or_insert(px);
+                        let off = (0..3).map(|c| (px[c] as i32 - want[c] as i32).abs()).max();
+                        assert!(
+                            off.unwrap_or(0) <= 8,
+                            "{name}: a dot shows through label {} at ({x}, {y}): {px:?} vs {want:?}",
+                            l.label_id
+                        );
+                        checked += 1;
+                    }
+                    x += 1.0;
+                }
+                y += 1.0;
+            }
+        }
+        assert!(checked > 100, "pill pixels were checked: {checked}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The phone's MapTab actions through the page: a click selects a dot's region, Play region
 /// plays its members in order, Tab walks the regions, a label click selects its region.
 #[test]

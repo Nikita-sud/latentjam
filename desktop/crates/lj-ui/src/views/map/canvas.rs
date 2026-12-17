@@ -267,6 +267,8 @@ impl Widget<Message, Theme, iced::Renderer> for Canvas<'_> {
         let b = layout.bounds();
         let p = self.p;
         let m = self.map;
+        #[cfg(test)]
+        m.drawn_at.set(b.position());
         renderer.fill_quad(
             Quad {
                 bounds: b,
@@ -308,57 +310,69 @@ impl Widget<Message, Theme, iced::Renderer> for Canvas<'_> {
                     b,
                 );
             }
-            if let Some(i) = self.playing {
-                self.ring(renderer, b, i, 3.5, 1.5, alpha(p.on, 0.85));
-            }
-            if let Some(i) = m.focus_dot() {
-                self.ring(renderer, b, i, 5.0, 2.0, self.accent);
-            }
-            if let Some(i) = m.hover {
-                self.ring(renderer, b, i as usize, 4.0, 2.0, p.on);
-            }
-            let Some(labels) = m.labels() else {
-                return;
-            };
-            let selected_fill = alpha(self.accent, if p.dark { 0.22 } else { 0.10 });
-            // The phone's surfaceContainerHigh pill; one step up from the canvas in both themes.
-            let pill = alpha(p.highest, 0.94);
-            for l in m.placements().iter() {
-                let Some(text) = labels.text.get(&l.label_id) else {
-                    continue;
-                };
-                let on = m.label_selected(l);
-                let bounds = Rectangle::new(
-                    Point::new(b.x + l.bounds.left, b.y + l.bounds.top),
-                    Size::new(l.bounds.width(), l.bounds.height()),
-                );
-                renderer.fill_quad(
-                    Quad {
-                        bounds,
-                        border: Border {
-                            radius: 8.0.into(),
-                            width: if on { 1.5 } else { 0.0 },
-                            color: alpha(self.accent, 0.72),
-                        },
-                        snap: true,
-                        ..Quad::default()
-                    },
-                    if on {
-                        crate::theme::styles::mix(pill, selected_fill, 1.0)
-                    } else {
-                        pill
-                    },
-                );
-                renderer.fill_paragraph(
-                    text,
-                    Point::new(bounds.x + LABEL_PAD.0 / 2.0, bounds.y + LABEL_PAD.1 / 2.0),
-                    // The accent at rest can be a pale grey: the name stays in the text colour,
-                    // the ring and the tint mark the choice.
-                    p.on,
-                    b,
-                );
-            }
+            // A layer's quads are drawn before its images, so what goes over the dots picture
+            // (the rings, the labels' pills) is a layer of its own above it: the phone's order,
+            // dots, then the rings, then the labels.
+            renderer.with_layer(b, |renderer| self.draw_over_dots(renderer, b));
         });
+    }
+}
+
+impl Canvas<'_> {
+    /// The rings and the region labels, over the dots.
+    fn draw_over_dots(&self, renderer: &mut iced::Renderer, b: Rectangle) {
+        let p = self.p;
+        let m = self.map;
+        if let Some(i) = self.playing {
+            self.ring(renderer, b, i, 3.5, 1.5, alpha(p.on, 0.85));
+        }
+        if let Some(i) = m.focus_dot() {
+            self.ring(renderer, b, i, 5.0, 2.0, self.accent);
+        }
+        if let Some(i) = m.hover {
+            self.ring(renderer, b, i as usize, 4.0, 2.0, p.on);
+        }
+        let Some(labels) = m.labels() else {
+            return;
+        };
+        let selected_fill = alpha(self.accent, if p.dark { 0.22 } else { 0.10 });
+        // The phone's surfaceContainerHigh pill; one step up from the canvas in both themes.
+        let pill = alpha(p.highest, 0.96);
+        for l in m.placements().iter() {
+            let Some(text) = labels.text.get(&l.label_id) else {
+                continue;
+            };
+            let on = m.label_selected(l);
+            let bounds = Rectangle::new(
+                Point::new(b.x + l.bounds.left, b.y + l.bounds.top),
+                Size::new(l.bounds.width(), l.bounds.height()),
+            );
+            renderer.fill_quad(
+                Quad {
+                    bounds,
+                    border: Border {
+                        radius: 8.0.into(),
+                        width: if on { 1.5 } else { 0.0 },
+                        color: alpha(self.accent, 0.72),
+                    },
+                    snap: true,
+                    ..Quad::default()
+                },
+                if on {
+                    crate::theme::styles::mix(pill, selected_fill, 1.0)
+                } else {
+                    pill
+                },
+            );
+            renderer.fill_paragraph(
+                text,
+                Point::new(bounds.x + LABEL_PAD.0 / 2.0, bounds.y + LABEL_PAD.1 / 2.0),
+                // The accent at rest can be a pale grey: the name stays in the text colour,
+                // the ring and the tint mark the choice.
+                p.on,
+                b,
+            );
+        }
     }
 }
 

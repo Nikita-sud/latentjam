@@ -178,6 +178,9 @@ pub struct MapState {
     launch: u64,
     pub counters: Counters,
     labels: RefCell<Option<Arc<LabelSet>>>,
+    /// Where the canvas was last drawn in the window (the picture tests read pixels by it).
+    #[cfg(test)]
+    pub drawn_at: std::cell::Cell<iced::Point>,
 }
 
 impl std::fmt::Debug for MapState {
