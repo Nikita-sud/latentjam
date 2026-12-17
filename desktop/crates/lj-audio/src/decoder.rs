@@ -6,7 +6,8 @@ use std::path::Path;
 use lj_core::{Decoder, DecoderFactory, Error, Result};
 
 /// The app's decoders, all its own, chosen by the file's content: WAV, AIFF, FLAC and Ogg FLAC
-/// (`lj-codecs`), ALAC in MP4 and CAF, AAC in MP4 and ADTS, Vorbis, Opus, MPEG audio.
+/// (`lj-codecs`), ALAC in MP4 and CAF, AAC in MP4 and ADTS, Vorbis, Opus, MPEG audio, and
+/// Matroska/WebM audio (`lj-codec-mkv`, over the same codecs).
 pub struct AppDecoders;
 
 type Open = fn(&Path) -> Result<Box<dyn Decoder>>;
@@ -19,6 +20,8 @@ const DECODERS: &[(Open, NotOurs)] = &[
     (lj_codec_alac::open, lj_codec_alac::is_not_our_format),
     (lj_codec_vorbis::open, lj_codec_vorbis::is_not_our_format),
     (lj_codec_opus::open, lj_codec_opus::is_not_our_format),
+    // Matroska's EBML header is a strong signature; it is asked before ADTS's weak one.
+    (lj_codec_mkv::open, lj_codec_mkv::is_not_our_format),
     (lj_codec_aac::open, lj_codec_aac::is_not_our_format),
     (lj_codec_mp3::open, lj_codec_mp3::is_not_our_format),
 ];

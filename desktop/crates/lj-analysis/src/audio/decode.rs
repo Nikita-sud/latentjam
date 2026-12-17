@@ -30,6 +30,11 @@
 //!   (not verified; it depends on the device and on Media3's channel settings), the phone averages
 //!   that stereo pair while the desktop averages all six channels of its own multichannel AAC
 //!   decode.
+//! - Matroska/WebM: Android's extractor reads the container and hands the track to the same
+//!   platform codec as the codec's own container would, so each Matroska track is mixed along
+//!   its codec's path ([`matroska_kind`]): FLAC and integer PCM as platform integer, float PCM
+//!   as platform float, Opus, Vorbis, AAC and MPEG as platform lossy; ALAC (no platform codec
+//!   on the phone) as the app's own. Every path averages the channels (sum / channels).
 
 use std::path::Path;
 
@@ -82,39 +87,77 @@ pub enum WindowError {
 
 type Open = fn(&Path) -> lj_core::Result<Box<dyn Decoder>>;
 type NotOurs = fn(&CoreError) -> bool;
+/// The path for one file, given the decoder's usual one.
+type Refine = fn(&Path, CodecKind) -> CodecKind;
+
+fn as_listed(_: &Path, kind: CodecKind) -> CodecKind {
+    kind
+}
+
+/// WAV of float samples takes the platform float path.
+fn float_wav(path: &Path, kind: CodecKind) -> CodecKind {
+    if is_float_wav(path) {
+        CodecKind::PlatformFloat
+    } else {
+        kind
+    }
+}
+
+/// A Matroska track takes the path its codec takes in its own container.
+pub fn matroska_kind(path: &Path, kind: CodecKind) -> CodecKind {
+    match lj_codec_mkv::audio_codec_id(path).as_deref() {
+        Ok("A_FLAC") => CodecKind::PlatformInteger,
+        Ok(id) if id.starts_with("A_PCM/INT/") => CodecKind::PlatformInteger,
+        Ok("A_PCM/FLOAT/IEEE") => CodecKind::PlatformFloat,
+        Ok("A_ALAC") => CodecKind::AppOwned,
+        _ => kind,
+    }
+}
 
 /// The app's decoders in `lj_audio::AppDecoders`' order (that crate also brings the sound output,
 /// so the list is repeated here rather than depended on), with the phone's path for each.
-const DECODERS: &[(Open, NotOurs, CodecKind)] = &[
+const DECODERS: &[(Open, NotOurs, CodecKind, Refine)] = &[
     (
         lj_codecs::open,
         lj_codecs::is_not_our_format,
         CodecKind::PlatformInteger,
+        float_wav,
     ),
     (
         lj_codec_alac::open,
         lj_codec_alac::is_not_our_format,
         CodecKind::AppOwned,
+        as_listed,
     ),
     (
         lj_codec_vorbis::open,
         lj_codec_vorbis::is_not_our_format,
         CodecKind::PlatformLossy,
+        as_listed,
     ),
     (
         lj_codec_opus::open,
         lj_codec_opus::is_not_our_format,
         CodecKind::PlatformLossy,
+        as_listed,
+    ),
+    (
+        lj_codec_mkv::open,
+        lj_codec_mkv::is_not_our_format,
+        CodecKind::PlatformLossy,
+        matroska_kind,
     ),
     (
         lj_codec_aac::open,
         lj_codec_aac::is_not_our_format,
         CodecKind::PlatformLossy,
+        as_listed,
     ),
     (
         lj_codec_mp3::open,
         lj_codec_mp3::is_not_our_format,
         CodecKind::PlatformLossy,
+        as_listed,
     ),
 ];
 
@@ -126,17 +169,10 @@ fn is_float_wav(path: &Path) -> bool {
 
 /// Opens `path` with the first decoder that takes it; `None` when none does.
 pub fn open(path: &Path) -> lj_core::Result<Option<(Box<dyn Decoder>, CodecKind)>> {
-    for &(open, not_ours, kind) in DECODERS {
+    for &(open, not_ours, kind, refine) in DECODERS {
         match open(path) {
             Err(e) if not_ours(&e) => {}
-            Ok(d) => {
-                let kind = if kind == CodecKind::PlatformInteger && is_float_wav(path) {
-                    CodecKind::PlatformFloat
-                } else {
-                    kind
-                };
-                return Ok(Some((d, kind)));
-            }
+            Ok(d) => return Ok(Some((d, refine(path, kind)))),
             Err(e) => return Err(e),
         }
     }

@@ -191,6 +191,46 @@ fn a_window_is_decoded_from_its_start_only() {
     assert_eq!(w.waveform[5], ((32_000 + 5) % 20_000) as f32 / 32768.0);
 }
 
+/// Matroska PCM takes the WAV path: the same window, bit for bit, and FLAC/PCM tracks are
+/// mixed as platform integer PCM.
+#[test]
+fn matroska_pcm_gives_the_wav_window() {
+    use lj_mkv::mux::{mux, MuxPacket, MuxTrack, Options};
+    let dir = TempDir::new("mka");
+    let rate = 44_100u32;
+    let frames = 14 * rate as usize;
+    let wav = dir.path().join("t.wav");
+    let sample = tone(rate);
+    write_wav(&wav, rate, 2, frames, &sample);
+    let mut raw = Vec::with_capacity(frames * 4);
+    for f in 0..frames {
+        for c in 0..2 {
+            raw.extend_from_slice(&sample(f, c).to_le_bytes());
+        }
+    }
+    // Blocks of 1,000 frames.
+    let packets: Vec<MuxPacket> = raw
+        .chunks(4000)
+        .enumerate()
+        .map(|(i, c)| MuxPacket {
+            ts_ns: (i as u64 * 1000 * 1_000_000_000 / rate as u64) as i64,
+            data: c.to_vec(),
+            discard_padding_ns: 0,
+        })
+        .collect();
+    let mut track = MuxTrack::audio("A_PCM/INT/LIT", Vec::new(), rate as f64, 2);
+    track.bit_depth = Some(16);
+    let mka = dir.path().join("t.mka");
+    std::fs::write(&mka, mux(&track, &packets, &Options::default())).unwrap();
+    let (_, kind) = decode::open(&mka).unwrap().unwrap();
+    assert_eq!(kind, CodecKind::PlatformInteger);
+    for start in [0, 2_500, 3_000] {
+        let a = decode_window(&wav, start, SAMPLE_RATE, WINDOW_SAMPLES).unwrap();
+        let b = decode_window(&mka, start, SAMPLE_RATE, WINDOW_SAMPLES).unwrap();
+        assert_eq!(a, b, "window at {start} ms");
+    }
+}
+
 #[test]
 fn the_source_needed_is_the_window_plus_a_tenth_of_a_second() {
     assert_eq!(

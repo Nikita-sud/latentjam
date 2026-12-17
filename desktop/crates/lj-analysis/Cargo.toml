@@ -18,3 +18,7 @@ lj-codec-vorbis = { path = "../lj-codec-vorbis" }
 lj-codec-opus = { path = "../lj-codec-opus" }
 lj-codec-aac = { path = "../lj-codec-aac" }
 lj-codec-mp3 = { path = "../lj-codec-mp3" }
+lj-codec-mkv = { path = "../lj-codec-mkv" }
+
+[dev-dependencies]
+lj-mkv = { path = "../lj-mkv", features = ["mux"] }
