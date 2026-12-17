@@ -953,6 +953,11 @@ impl SmartEngine {
         if vector.len() != TEXT_DIM {
             return false;
         }
+        // A kept snapshot reads the trusted text's rows in place: let it go before the write,
+        // which would otherwise copy the whole table to leave the snapshot its rows.
+        if !semantic {
+            self.snapshot_cache = None;
+        }
         let (table, identities, identity) = if semantic {
             let Some(s) = self.sem_text_index.as_mut() else {
                 return false;
