@@ -41,6 +41,7 @@
 pub mod address;
 pub mod auth;
 pub mod message;
+pub mod mpris;
 pub mod sig;
 pub mod value;
 pub mod wire;
