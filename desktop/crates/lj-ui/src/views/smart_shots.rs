@@ -1270,7 +1270,11 @@ fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
     let music = root.join("music");
     std::fs::create_dir_all(&music).expect("music folder");
     let now = Clock::system().now_ms();
-    let tracks: Vec<Track> = (0..4)
+    // More tracks than the page leaves out as queued next, so whichever the day's hero is, the
+    // page has another to offer once it plays (four were too few on the days the hero was the
+    // first of them and the whole library was its queue).
+    let count = lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION as u32 + 8;
+    let tracks: Vec<Track> = (0..count)
         .map(|i| {
             let path = music.join(format!("quiet{i}.wav"));
             silent_wav(&path, 1.5);
