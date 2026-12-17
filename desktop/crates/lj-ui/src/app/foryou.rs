@@ -904,6 +904,7 @@ impl App {
             positions,
             resume_at_ms: p.resume_at_ms,
             unless_started_since: Some(p.seen),
+            smart_mode: false,
         });
         Task::none()
     }
@@ -935,6 +936,7 @@ impl App {
             positions: HashMap::new(),
             resume_at_ms,
             unless_started_since: None,
+            smart_mode: false,
         });
     }
 

@@ -535,8 +535,12 @@ impl PlayerCore {
                 index,
                 positions,
                 resume_at_ms,
+                smart_mode,
                 ..
             } => {
+                if smart_mode && self.smart.available {
+                    self.enter_smart_for_plan();
+                }
                 self.start_queue(tracks, index, positions, false);
                 if let Some(at) = resume_at_ms {
                     self.seek(at);

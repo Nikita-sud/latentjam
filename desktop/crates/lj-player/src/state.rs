@@ -34,12 +34,18 @@ pub enum Command {
     /// the plan (`positions`), then on from `resume_at_ms` when it is an unfinished track's.
     /// Ignored when the listener started other music since `user_starts` was read (the plan took
     /// seconds; what they picked meanwhile is the newer wish): `None` plays in any case.
+    ///
+    /// `smart_mode`: the start says SMART ("SMART from here" on a Map region), so it plays in
+    /// SMART mode, as every other "SMART from here" does, and the plan stays the queue (SMART
+    /// tops it up after its last row) instead of being planned again. The mode changes only when
+    /// the start plays.
     PlayPlanned {
         tracks: Vec<TrackDescriptor>,
         index: usize,
         positions: HashMap<TrackId, i32>,
         resume_at_ms: Option<i64>,
         unless_started_since: Option<u64>,
+        smart_mode: bool,
     },
     /// SMART's continuation after a For You row (`appendSmartPlan`): appended only to the queue
     /// that row started (exactly the rows of `row`, any order) and not under repeat all, where
