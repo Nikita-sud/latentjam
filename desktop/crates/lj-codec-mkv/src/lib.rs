@@ -30,7 +30,7 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
 
-use lj_core::{Decoder, DecoderFactory, Error, PcmFormat, Result};
+use lj_core::{ChannelLayout, Decoder, DecoderFactory, Error, PcmFormat, Result};
 use lj_mkv::{BlockInfo, MkvDemuxer, MkvError};
 
 use codecs::PacketCodec;
@@ -321,6 +321,10 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
 }
 
 impl<R: Read + Seek + Send> Decoder for MkvDecoder<R> {
+    fn channel_layout(&self) -> ChannelLayout {
+        self.codec.layout()
+    }
+
     fn format(&self) -> PcmFormat {
         PcmFormat {
             sample_rate: self.rate,

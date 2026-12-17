@@ -684,3 +684,34 @@ fn damaged_files_never_panic() {
         }
     }
 }
+
+// --- Channel layouts ----------------------------------------------------------------------
+
+/// The decoder names the speakers the codec's own configuration gives, as the codec's own
+/// container path does: integer PCM has the conventional layout for its count, an Opus head of
+/// mapping family 255 names none.
+#[test]
+fn channel_layouts_follow_the_codec_configuration() {
+    let pcm: Vec<u8> = (0..6 * 2 * 1024).map(|i| i as u8).collect();
+    let file = mux(
+        &pcm_track("A_PCM/INT/LIT", 16, 6),
+        &timed(&[pcm], &[1024], 44100),
+        &Options::default(),
+    );
+    let d = open(&file);
+    assert_eq!(d.format().channels, 6);
+    assert_eq!(d.channel_layout(), lj_core::ChannelLayout::default_for(6));
+
+    let mut head = opus_head(1, 0);
+    *head.last_mut().unwrap() = 255; // mapping family
+    head.extend([1u8, 0, 0]); // one stream, none coupled, channel 0 from stream 0
+    let (packets, lens) = opus_packets(10, false);
+    let file = mux(
+        &MuxTrack::audio("A_OPUS", head, 48000.0, 1),
+        &timed(&packets, &lens, 48000),
+        &Options::default(),
+    );
+    let d = open(&file);
+    assert_eq!(d.channel_layout().mask, 0);
+    assert_eq!(d.channel_layout().channels, 1);
+}
