@@ -131,6 +131,16 @@ pub fn resample_linear(
 mod tests {
     use super::*;
 
+    #[test]
+    fn six_channels_are_a_plain_average_lfe_included() {
+        // The phone's mono of a 5.1 decode: every channel weighs the same, in any order.
+        let frame = [0.6f32, 0.0, 0.3, 0.3, 0.0, 0.0];
+        assert_eq!(mono_from_float(&frame, 6), [0.2]);
+        let pcm: Vec<i16> = [6000i16, 0, 3000, 3000, 0, 0].to_vec();
+        let mono = mono_from_pcm16(&pcm, 6);
+        assert!((mono[0] - 12000.0 / 32768.0 / 6.0).abs() < 1e-7);
+    }
+
     fn le(value: i64, bytes: usize) -> Vec<u8> {
         (0..bytes).map(|i| (value >> (8 * i)) as u8).collect()
     }
