@@ -15,3 +15,5 @@ lj-tags = { path = "../lj-tags" }
 # Canonical decomposition (NFD), to compare file names, titles and artists however their accents
 # are spelled. Nothing below it depends on the library.
 lj-playback = { path = "../lj-playback" }
+# File names every desktop system accepts, for the name an exported playlist is offered under.
+lj-core = { path = "../lj-core" }

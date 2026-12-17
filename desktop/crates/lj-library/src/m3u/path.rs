@@ -284,7 +284,8 @@ impl FilePath {
     /// the root file system and share no folder, or `self` is `folder` or above it.
     ///
     /// A volume is a drive or share on Windows, `/Volumes/<name>` on macOS, `/media/<user>/<name>`,
-    /// `/run/media/<user>/<name>` or `/mnt/<name>` on Linux, and the root file system otherwise.
+    /// `/run/media/<user>/<name>` or `/mnt/<name>` on Linux (and Android's `/storage/<volume>` and
+    /// `/storage/emulated/<user>`), and the root file system otherwise.
     /// Names compare as `platform` compares them; the result keeps `self`'s own spelling.
     pub fn relative_to(&self, folder: &FilePath, platform: Platform) -> Option<FilePath> {
         if !self.is_absolute() || !folder.is_absolute() {
@@ -352,6 +353,9 @@ fn volume_depth(names: &[String], platform: Platform) -> usize {
             (Some("media"), _) => 3,
             (Some("run"), Some("media")) => 4,
             (Some("mnt"), _) => 2,
+            // Android's volumes (an Android playlist exported here keeps its paths).
+            (Some("storage"), Some("emulated")) => 3,
+            (Some("storage"), _) => 2,
             _ => 0,
         },
     };
@@ -533,6 +537,44 @@ fn hex_digit(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
+}
+
+/// Percent-encodes a path for a `file:` URI (RFC 3986 and RFC 8089): every byte but the
+/// unreserved characters, `/` and the sub-delimiters a path segment may hold as they are.
+pub(crate) fn percent_encode_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(path.len());
+    for &byte in path.as_bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'/'
+                    | b':'
+                    | b'@'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+            )
+        {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0xF)]));
+        }
+    }
+    out
 }
 
 fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
