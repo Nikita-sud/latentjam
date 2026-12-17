@@ -15,6 +15,13 @@ lj-core.workspace = true
 # time, no GTK linked) and fall back to the `zenity` program.
 rfd = "0.18"
 
+# Linux only: the media controls (MPRIS) over our own D-Bus client. The tests use it everywhere.
+[target.'cfg(target_os = "linux")'.dependencies]
+lj-dbus.workspace = true
+
+[dev-dependencies]
+lj-dbus.workspace = true
+
 # macOS only: the menu bar, the system's "Now Playing" panel and the media keys. Apple's own frameworks through
 # the objc2 bindings (MIT / Apache-2.0 / Zlib); nothing here is built on other systems.
 [target.'cfg(target_os = "macos")'.dependencies]

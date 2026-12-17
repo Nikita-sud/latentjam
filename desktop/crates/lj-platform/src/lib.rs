@@ -53,13 +53,22 @@ pub use os::bundled_ml_dir;
 pub fn bundled_ml_dir() -> Option<PathBuf> {
     None
 }
+/// The media controls of a Linux desktop: the MPRIS service on the session bus.
+#[cfg(target_os = "linux")]
+pub use linux_mpris::SystemMediaControls;
 /// Files opened with the app from Finder or the Dock, which macOS does not put on the command line.
 #[cfg(target_os = "macos")]
 pub use os::on_files_opened;
 /// The system's media panel and the media keys: "Now Playing" on macOS, the media controls in the
-/// volume flyout on Windows. Linux has none yet.
+/// volume flyout on Windows.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::SystemMediaControls;
+
+#[cfg(target_os = "linux")]
+mod linux_mpris;
+/// MPRIS as the app's media controls see it (built on Linux, and in tests everywhere).
+#[cfg(any(target_os = "linux", test))]
+mod mpris_map;
 /// The name Windows knows the program by; the installer's shortcut carries the same.
 #[cfg(target_os = "windows")]
 pub use os::APP_USER_MODEL_ID;
@@ -87,20 +96,27 @@ pub fn real_graphics_card() -> Option<bool> {
 }
 
 /// The system's media controls for this OS, created once at start (on macOS on the main thread,
-/// where the system later calls the button handler). `None` where there are none yet.
+/// where the system later calls the button handler). `None` where there are none.
 ///
-/// Linux has none yet: its media controls are MPRIS, a D-Bus service
-/// (`org.mpris.MediaPlayer2.latentjam` on the session bus) that exports the `MediaPlayer2` and
-/// `MediaPlayer2.Player` interfaces (PlaybackStatus, Metadata, Position, the Play/Pause/Next/
-/// Previous/Stop/SetPosition methods) and signals `PropertiesChanged`. That needs a D-Bus client
-/// (connection, name request, method dispatch, message marshalling): a new dependency or a few
-/// hundred lines of our own over the bus socket. It plugs in here as one more `MediaControls`.
+/// On Linux they are MPRIS: a D-Bus service (`org.mpris.MediaPlayer2.latentjam` on the session
+/// bus) with the `MediaPlayer2` and `MediaPlayer2.Player` interfaces, through our own D-Bus
+/// client (`lj-dbus`). `None` there when no session bus can be reached.
 pub fn system_media_controls() -> Option<Box<dyn lj_core::MediaControls>> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         Some(Box::new(SystemMediaControls::new()))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        match SystemMediaControls::connect() {
+            Ok(controls) => Some(Box::new(controls)),
+            Err(e) => {
+                eprintln!("[media] no MPRIS media controls: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         None
     }
