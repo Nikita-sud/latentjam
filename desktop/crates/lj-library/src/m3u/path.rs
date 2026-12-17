@@ -373,6 +373,40 @@ pub fn fold_name(name: &str, platform: Platform) -> Cow<'_, str> {
     folded
 }
 
+/// `name` decomposed (NFD), whatever the platform: how names, titles and artists compare in the
+/// matching steps that look past the file system's own rules, as the phone's composed
+/// comparisons do.
+pub(crate) fn canonical(name: &str) -> Cow<'_, str> {
+    if name.is_ascii() {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(lj_playback::search_fold::nfd_normalize(name))
+    }
+}
+
+/// The names of an Android phone's own shared storage under the one name MediaStore reports
+/// today. `/sdcard`, `/mnt/sdcard`, `/storage/self/primary` and `/storage/emulated/legacy` all
+/// point there, and a playlist written with one of them should not lose to a same-named copy on
+/// an SD card. Only for `/` paths.
+pub(crate) fn canonical_storage_root(names: &[String]) -> Cow<'_, [String]> {
+    let starts = |prefix: &[&str]| {
+        names.len() > prefix.len() && prefix.iter().zip(names).all(|(p, n)| p == n)
+    };
+    let alias = if starts(&["sdcard"]) {
+        1
+    } else if starts(&["mnt", "sdcard"]) {
+        2
+    } else if starts(&["storage", "self", "primary"]) || starts(&["storage", "emulated", "legacy"])
+    {
+        3
+    } else {
+        return Cow::Borrowed(names);
+    };
+    let mut canonical: Vec<String> = ["storage", "emulated", "0"].map(String::from).to_vec();
+    canonical.extend(names[alias..].iter().cloned());
+    Cow::Owned(canonical)
+}
+
 /// `X:` at the head of a path followed by a separator or nothing: a drive and the rest. A colon
 /// later in a name (`Live: 2020/a.mp3`) or `C:name` reads as a relative name instead.
 fn drive_root(path: &str) -> Option<(PathRoot, &str)> {

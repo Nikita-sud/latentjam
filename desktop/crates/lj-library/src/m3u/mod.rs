@@ -10,13 +10,18 @@
 //! - [`text`]: a file's bytes as text (UTF-16 by its mark, UTF-8, else an ANSI code page).
 //! - [`parse`]: the text as entries (`#EXTINF`, `#PLAYLIST`, `#EXTALB`, `#EXTART`, locators).
 //! - [`path`]: what a locator names, and the path rules of each [`Platform`].
+//! - [`resolve`]: the library track each row names, and the evidence it was found by.
 
 pub mod parse;
 pub mod path;
+pub mod resolve;
 pub mod text;
 
 pub use parse::{parse_m3u, LineFlaw, M3uEntry, ParsedM3u, MAX_LOCATOR_BYTES, MAX_M3U_ENTRIES};
 pub use path::{classify_locator, FilePath, Locator, PathRoot, Platform};
+pub use resolve::{
+    track_file_path, Confidence, M3uLibrary, MatchKind, Resolution, UnresolvedReason,
+};
 pub use text::{decode_playlist_bytes, other_code_page_readings, DecodedText, TextEncoding};
 
 #[cfg(test)]
