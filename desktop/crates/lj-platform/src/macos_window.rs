@@ -230,6 +230,8 @@ pub fn on_title_bar_height(raw_id: u64, handler: impl Fn(f32) + Send + 'static) 
             }
         });
         tell(false);
+        // SAFETY: `window` is an NSWindow and this is the main thread.
+        unsafe { answer_double_clicks_on_title_bar(&window) };
         let center = NSNotificationCenter::defaultCenter();
         // The constants' values are their own names; spelled out so the crate needs no more of
         // AppKit. On the way into full screen the buttons leave at once, before the style says
@@ -259,6 +261,86 @@ pub fn on_title_bar_height(raw_id: u64, handler: impl Fn(f32) + Send + 'static) 
             std::mem::forget(observer);
         }
     });
+}
+
+/// `NSEventMaskLeftMouseUp`.
+const MASK_LEFT_MOUSE_UP: u64 = 1 << 2;
+
+/// A double click on the title bar does what the user chose in System Settings (zoom unless
+/// told otherwise), as on every window. With the content running under the bar the click goes
+/// to the content instead of the bar, so the system no longer does this by itself; dragging the
+/// window by the bar it still does.
+///
+/// # Safety
+/// `window` is an NSWindow, and this is the main thread.
+unsafe fn answer_double_clicks_on_title_bar(window: &Retained<AnyObject>) {
+    let window = window.clone();
+    let block = RcBlock::new(move |event: NonNull<AnyObject>| -> *mut AnyObject {
+        // SAFETY: the event is alive for the call, on the main thread; the messages are plain
+        // NSEvent, NSWindow and NSUserDefaults accessors with the types Apple documents.
+        unsafe {
+            let event = event.as_ref();
+            let of: *mut AnyObject = msg_send![event, window];
+            let clicks: isize = msg_send![event, clickCount];
+            if std::ptr::eq(of, Retained::as_ptr(&window)) && clicks == 2 {
+                let at: NSPoint = msg_send![event, locationInWindow];
+                let frame: NSRect = msg_send![&*window, frame];
+                let bar = title_bar_of(&window);
+                if on_title_bar(frame.size.height, at.y, bar) {
+                    let defaults: Retained<AnyObject> =
+                        msg_send![objc2::class!(NSUserDefaults), standardUserDefaults];
+                    let key = NSString::from_str("AppleActionOnDoubleClick");
+                    let choice: Option<Retained<NSString>> =
+                        msg_send![&*defaults, stringForKey: &*key];
+                    match double_click_action(choice.map(|c| c.to_string()).as_deref()) {
+                        DoubleClick::Zoom => {
+                            let _: () =
+                                msg_send![&*window, performZoom: Option::<&AnyObject>::None];
+                        }
+                        DoubleClick::Minimize => {
+                            let _: () = msg_send![
+                                &*window,
+                                performMiniaturize: Option::<&AnyObject>::None
+                            ];
+                        }
+                        DoubleClick::Nothing => {}
+                    }
+                }
+            }
+        }
+        // The event goes on to the window as it would have.
+        event.as_ptr()
+    });
+    let monitor: Option<Retained<AnyObject>> = msg_send![
+        objc2::class!(NSEvent),
+        addLocalMonitorForEventsMatchingMask: MASK_LEFT_MOUSE_UP,
+        handler: &*block,
+    ];
+    // Kept for the life of the program.
+    std::mem::forget(monitor);
+}
+
+/// A point `y` up from the window's bottom edge lies on a title bar `bar` high at the top of a
+/// window `height` high.
+fn on_title_bar(height: f64, y: f64, bar: f32) -> bool {
+    bar > 0.0 && y <= height && height - y < f64::from(bar)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DoubleClick {
+    Zoom,
+    Minimize,
+    Nothing,
+}
+
+/// What System Settings > Desktop & Dock says a double click on a title bar does. Unset, the
+/// system zooms.
+fn double_click_action(choice: Option<&str>) -> DoubleClick {
+    match choice {
+        Some("Minimize") => DoubleClick::Minimize,
+        Some("None") => DoubleClick::Nothing,
+        _ => DoubleClick::Zoom,
+    }
 }
 
 /// The height of the title bar an ordinary window gets on this system, in points, before there
@@ -535,6 +617,22 @@ mod tests {
         assert_eq!(bar_height(800.0, 800.0), 0.0);
         // Never negative, whatever the system answers.
         assert_eq!(bar_height(800.0, 832.0), 0.0);
+    }
+
+    #[test]
+    fn a_double_click_counts_only_on_the_title_bar() {
+        // 832 high, a 32 px bar: its lowest point is 800 up from the bottom.
+        assert!(on_title_bar(832.0, 820.0, 32.0));
+        assert!(on_title_bar(832.0, 832.0, 32.0));
+        assert!(!on_title_bar(832.0, 800.0, 32.0));
+        assert!(!on_title_bar(832.0, 400.0, 32.0));
+        // No bar (full screen, or content below the bar): nowhere.
+        assert!(!on_title_bar(832.0, 830.0, 0.0));
+        assert_eq!(double_click_action(None), DoubleClick::Zoom);
+        assert_eq!(double_click_action(Some("Maximize")), DoubleClick::Zoom);
+        assert_eq!(double_click_action(Some("Fill")), DoubleClick::Zoom);
+        assert_eq!(double_click_action(Some("Minimize")), DoubleClick::Minimize);
+        assert_eq!(double_click_action(Some("None")), DoubleClick::Nothing);
     }
 
     #[test]
