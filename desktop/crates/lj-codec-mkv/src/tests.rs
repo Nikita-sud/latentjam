@@ -1,0 +1,686 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Matroska files written by `lj_mkv::mux` around packets from the codec crates' test
+//! encoders, decoded here and compared with the same packets through the crates' own paths
+//! (Ogg, ADTS, native FLAC, raw frames), whole and after seeks.
+
+use std::io::Cursor;
+
+use lj_core::Decoder;
+use lj_mkv::mux::{mux, Lacing, MuxPacket, MuxTrack, Options};
+
+use crate::{is_not_our_format, MkvDecoder};
+
+type Dec = MkvDecoder<Cursor<Vec<u8>>>;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+fn open(file: &[u8]) -> Dec {
+    MkvDecoder::new(Cursor::new(file.to_vec())).expect("open")
+}
+
+fn drain(d: &mut dyn Decoder) -> Vec<f32> {
+    let mut all = Vec::new();
+    let mut buf = Vec::new();
+    for _ in 0..1_000_000 {
+        if d.read(&mut buf).expect("read") == 0 {
+            return all;
+        }
+        all.extend_from_slice(&buf);
+    }
+    panic!("no end");
+}
+
+/// Packets with timestamps from their lengths in samples.
+fn timed(packets: &[Vec<u8>], lens: &[u64], rate: u64) -> Vec<MuxPacket> {
+    let mut at = 0u64;
+    packets
+        .iter()
+        .zip(lens)
+        .map(|(p, &n)| {
+            let ts = (at as u128 * 1_000_000_000 / rate as u128) as i64;
+            at += n;
+            MuxPacket {
+                ts_ns: ts,
+                data: p.clone(),
+                discard_padding_ns: 0,
+            }
+        })
+        .collect()
+}
+
+/// Seeks to each target and checks the landing and the rest of the output against the whole
+/// decode `full`: sample for sample when `exact`, else only its length.
+fn check_seeks(file: &[u8], full: &[f32], ch: usize, targets: &[u64], exact: bool) {
+    let mut d = open(file);
+    let total = (full.len() / ch) as u64;
+    for &t in targets {
+        let landed = d.seek_sample(t).expect("seek");
+        let t = t.min(total);
+        assert_eq!(landed, t, "landed for target {t}");
+        let rest = drain(&mut d);
+        assert_eq!(rest.len(), full.len() - t as usize * ch, "length after {t}");
+        if exact {
+            assert!(rest == full[t as usize * ch..], "samples after {t}");
+        }
+    }
+}
+
+// --- PCM ----------------------------------------------------------------------------------
+
+fn pcm_track(id: &str, bits: u64, ch: u64) -> MuxTrack {
+    let mut t = MuxTrack::audio(id, Vec::new(), 44100.0, ch);
+    t.bit_depth = Some(bits);
+    t
+}
+
+#[test]
+fn pcm_is_bit_exact_in_every_layout() {
+    let mut r = Rng(3);
+    let frames = 10_000usize;
+    for (id, bits, ch) in [
+        ("A_PCM/INT/LIT", 16, 2),
+        ("A_PCM/INT/BIG", 24, 1),
+        ("A_PCM/INT/LIT", 8, 2),
+        ("A_PCM/FLOAT/IEEE", 32, 2),
+        ("A_PCM/FLOAT/IEEE", 64, 1),
+    ] {
+        let bytes = bits as usize / 8;
+        let fb = bytes * ch as usize;
+        let mut raw: Vec<u8> = (0..frames * fb).map(|_| r.next() as u8).collect();
+        let enc = match (id, bits) {
+            ("A_PCM/FLOAT/IEEE", 32) => {
+                for (i, c) in raw.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    c.copy_from_slice(&((i as f32 * 0.01).sin() * 0.7).to_le_bytes());
+                }
+                lj_codecs::pcm::Encoding::F32 { big_endian: false }
+            }
+            ("A_PCM/FLOAT/IEEE", _) => {
+                for (i, c) in raw.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                    c.copy_from_slice(&((i as f64 * 0.01).cos() * 0.7).to_le_bytes());
+                }
+                lj_codecs::pcm::Encoding::F64 { big_endian: false }
+            }
+            _ => lj_codecs::pcm::Encoding::Int {
+                bytes: bytes as u8,
+                big_endian: id.ends_with("BIG"),
+                unsigned: bits == 8,
+            },
+        };
+        let mut want = Vec::new();
+        lj_codecs::pcm::samples_to_f32(&raw, enc, &mut want);
+        let packets: Vec<Vec<u8>> = raw.chunks(441 * fb).map(|c| c.to_vec()).collect();
+        let lens: Vec<u64> = packets.iter().map(|p| (p.len() / fb) as u64).collect();
+        let p = timed(&packets, &lens, 44100);
+        for o in [
+            Options::default(),
+            Options {
+                lacing: Lacing::Ebml,
+                per_block: 3,
+                cues: false,
+                unknown_sizes: true,
+                ..Options::default()
+            },
+            Options {
+                lacing: Lacing::Fixed,
+                per_block: 4,
+                block_groups: true,
+                decoy_video: true,
+                ..Options::default()
+            },
+        ] {
+            let f = mux(&pcm_track(id, bits, ch), &p, &o);
+            let mut d = open(&f);
+            assert_eq!(d.format().channels as u64, ch);
+            assert_eq!(d.format().sample_rate, 44100);
+            let got = drain(&mut d);
+            assert!(got == want, "{id} {bits} {o:?}");
+            check_seeks(
+                &f,
+                &want,
+                ch as usize,
+                &[0, 1, 440, 441, 5000, 9999, 20_000],
+                true,
+            );
+        }
+    }
+}
+
+// --- FLAC ---------------------------------------------------------------------------------
+
+#[test]
+fn flac_in_matroska_is_bit_exact_with_native_flac() {
+    use lj_codecs::flac::testenc::*;
+    let mut rng = Rng(9);
+    let mut trng = lj_codecs::flac::testenc::Rng(5);
+    let mut frames = Vec::new();
+    let mut all = vec![Vec::new(), Vec::new()];
+    let mut lens = Vec::new();
+    for i in 0..40u64 {
+        let n = 1152;
+        let chans = vec![
+            signal(&mut trng, n, 16, 0, i as f64),
+            signal(&mut trng, n, 16, 0, i as f64 + 0.4),
+        ];
+        let s = Sub::new(Kind::Fixed((rng.next() % 4) as usize));
+        let h = Header {
+            variable: false,
+            number: i,
+            rate_code: 0,
+            rate: 0,
+            size_code: 0,
+            block_code: None,
+        };
+        frames.push(frame(&h, Assign::LeftSide, 16, &chans, &[s.clone(), s]));
+        for (a, c) in all.iter_mut().zip(&chans) {
+            a.extend(c);
+        }
+        lens.push(n as u64);
+    }
+    let info = Info {
+        rate: 48000,
+        channels: 2,
+        bits: 16,
+        total: 40 * 1152,
+        min_block: 1152,
+        max_block: 1152,
+        md5: md5_of(&all, 16),
+    };
+    let native = stream(&info, &[], &frames);
+    let mut r = lj_codecs::flac::FlacReader::new(Cursor::new(native)).unwrap();
+    let mut ints = Vec::new();
+    let mut buf = Vec::new();
+    while r.read_block(&mut buf).unwrap() > 0 {
+        ints.extend_from_slice(&buf);
+    }
+    let want: Vec<f32> = ints.iter().map(|&v| v as f32 / 32768.0).collect();
+    let mut cp = b"fLaC".to_vec();
+    cp.extend([0x80, 0, 0, 34]);
+    cp.extend(streaminfo(&info));
+    let track = MuxTrack::audio("A_FLAC", cp, 48000.0, 2);
+    for o in [
+        Options::default(),
+        Options {
+            lacing: Lacing::Xiph,
+            per_block: 3,
+            cues: false,
+            ..Options::default()
+        },
+    ] {
+        let f = mux(&track, &timed(&frames, &lens, 48000), &o);
+        let got = drain(&mut open(&f));
+        assert!(got == want);
+        check_seeks(
+            &f,
+            &want,
+            2,
+            &[0, 1, 1151, 1152, 30_000, 46_079, 46_080],
+            true,
+        );
+    }
+}
+
+// --- Vorbis -------------------------------------------------------------------------------
+
+fn xiph_private(parts: &[&[u8]]) -> Vec<u8> {
+    let mut v = vec![(parts.len() - 1) as u8];
+    for p in &parts[..parts.len() - 1] {
+        let mut n = p.len();
+        while n >= 255 {
+            v.push(255);
+            n -= 255;
+        }
+        v.push(n as u8);
+    }
+    for p in parts {
+        v.extend_from_slice(p);
+    }
+    v
+}
+
+#[test]
+fn vorbis_matches_the_ogg_path() {
+    use lj_codec_vorbis::testenc::*;
+    let cfg = Config {
+        channels: 2,
+        rate: 8000,
+        exps: [6, 8],
+        residue_type: 2,
+        couple: true,
+    };
+    let blocks: Vec<bool> = (0..60).map(|i| (i / 3) % 2 == 1).collect();
+    let s = stream(cfg, 17, &blocks);
+    let ogg = mux(&s, 7, 4, 0, None);
+    let want = drain(&mut lj_codec_vorbis::VorbisDecoder::new(
+        lj_codec_vorbis::VorbisReader::new(Cursor::new(ogg)).unwrap(),
+    ));
+    assert!(!want.is_empty());
+    let private = xiph_private(&[&ident_packet(&cfg), &comment_packet(), &setup_packet(&cfg)]);
+    let track = MuxTrack::audio("A_VORBIS", private, 8000.0, 2);
+    // A packet's timestamp is where its output starts.
+    let p: Vec<MuxPacket> = s
+        .packets
+        .iter()
+        .enumerate()
+        .map(|(k, d)| MuxPacket {
+            ts_ns: if k == 0 {
+                0
+            } else {
+                s.ends[k - 1] * 1_000_000_000 / 8000
+            },
+            data: d.clone(),
+            discard_padding_ns: 0,
+        })
+        .collect();
+    for o in [
+        Options::default(),
+        Options {
+            lacing: Lacing::Xiph,
+            per_block: 4,
+            cluster_ns: 300_000_000,
+            ..Options::default()
+        },
+    ] {
+        let f = lj_mkv::mux::mux(&track, &p, &o);
+        let got = drain(&mut open(&f));
+        assert!(got == want);
+        let total = (want.len() / 2) as u64;
+        check_seeks(&f, &want, 2, &[0, 1, 100, 1000, 3333, total - 1], true);
+    }
+}
+
+// --- Opus ---------------------------------------------------------------------------------
+
+fn opus_head(ch: u8, pre_skip: u16) -> Vec<u8> {
+    let mut h = b"OpusHead".to_vec();
+    h.push(1);
+    h.push(ch);
+    h.extend(pre_skip.to_le_bytes());
+    h.extend(48000u32.to_le_bytes());
+    h.extend(0i16.to_le_bytes());
+    h.push(0);
+    h
+}
+
+/// CELT-only packets (20 ms and 10 ms, full band) with random payloads.
+fn opus_packets(n: usize, stereo: bool) -> (Vec<Vec<u8>>, Vec<u64>) {
+    let mut r = Rng(77);
+    let mut packets = Vec::new();
+    let mut lens = Vec::new();
+    for i in 0..n {
+        let (config, len) = if i % 5 == 4 { (30u8, 480) } else { (31u8, 960) };
+        let mut p = vec![config << 3 | (stereo as u8) << 2];
+        p.extend((0..40 + r.next() % 80).map(|_| r.next() as u8));
+        packets.push(p);
+        lens.push(len);
+    }
+    (packets, lens)
+}
+
+#[test]
+fn opus_matches_the_ogg_path_with_delay_and_end_trim() {
+    use lj_codec_vorbis::testenc::page;
+    let pre_skip = 312u64;
+    let end_trim = 480u64;
+    let (packets, lens) = opus_packets(150, true);
+    let total: u64 = lens.iter().sum();
+    // Ogg: pre-skip in the head, the end trimmed by the last granule position.
+    let head = opus_head(2, pre_skip as u16);
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend([0u8; 8]);
+    let mut ogg = page(2, 0, 1, 0, &[&head]);
+    ogg.extend(page(0, 0, 1, 1, &[&tags]));
+    let mut g = 0;
+    for (k, chunk) in packets.chunks(10).enumerate() {
+        g += lens[k * 10..k * 10 + chunk.len()].iter().sum::<u64>();
+        let last = (k + 1) * 10 >= packets.len();
+        let granule = if last { g - end_trim } else { g };
+        let refs: Vec<&[u8]> = chunk.iter().map(|p| &p[..]).collect();
+        ogg.extend(page(
+            if last { 4 } else { 0 },
+            granule as i64,
+            1,
+            k as u32 + 2,
+            &refs,
+        ));
+    }
+    let want = drain(&mut lj_codec_opus::OpusFileDecoder::new(
+        lj_codec_opus::OpusReader::new(Cursor::new(ogg)).unwrap(),
+    ));
+    let frames = total - pre_skip - end_trim;
+    assert_eq!(want.len() as u64, frames * 2);
+
+    let mut track = MuxTrack::audio("A_OPUS", head, 48000.0, 2);
+    track.codec_delay_ns = pre_skip * 1_000_000_000 / 48000;
+    track.seek_preroll_ns = 80_000_000;
+    let mut p = timed(&packets, &lens, 48000);
+    p.last_mut().unwrap().discard_padding_ns = (end_trim * 1_000_000_000 / 48000) as i64;
+    for o in [
+        Options {
+            duration_ns: Some(total * 1_000_000_000 / 48000),
+            ..Options::default()
+        },
+        Options {
+            lacing: Lacing::Ebml,
+            per_block: 5,
+            cues: false,
+            unknown_sizes: true,
+            doc_type: "webm".into(),
+            ..Options::default()
+        },
+    ] {
+        let f = mux(&track, &p, &o);
+        let mut d = open(&f);
+        if o.duration_ns.is_some() {
+            assert_eq!(d.duration_ms(), Some((total - pre_skip) * 1000 / 48000));
+        }
+        let got = drain(&mut d);
+        assert!(got == want);
+        // Opus converges after its pre-roll but is not bit-exact: landing and length only.
+        check_seeks(
+            &f,
+            &want,
+            2,
+            &[0, 1, 4000, 48_000, 100_000, frames - 1],
+            false,
+        );
+        // From the start it is exact.
+        check_seeks(&f, &want, 2, &[0, 100, 3000], true);
+    }
+}
+
+// --- AAC ----------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct BitWriter {
+    bytes: Vec<u8>,
+    used: usize,
+}
+
+impl BitWriter {
+    fn put(&mut self, value: u32, count: u32) {
+        for i in (0..count).rev() {
+            if self.used.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            if (value >> i) & 1 != 0 {
+                *self.bytes.last_mut().unwrap() |= 0x80 >> (self.used % 8);
+            }
+            self.used += 1;
+        }
+    }
+}
+
+/// A mono AAC-LC access unit: one long-window channel whose first 30 scalefactor bands are
+/// noise (perceptual noise substitution) at `level`.
+fn aac_noise_frame(level: u32) -> Vec<u8> {
+    let mut w = BitWriter::default();
+    w.put(0, 3); // SCE
+    w.put(0, 4);
+    w.put(120, 8); // global gain
+    w.put(0, 1);
+    w.put(0, 2);
+    w.put(0, 1);
+    w.put(30, 6);
+    w.put(0, 1);
+    w.put(13, 4); // noise codebook for one section
+    w.put(30, 5);
+    w.put(level, 9);
+    for _ in 1..30 {
+        w.put(0, 1);
+    }
+    w.put(0, 1);
+    w.put(0, 1);
+    w.put(0, 1);
+    w.put(7, 3); // END
+    w.bytes
+}
+
+fn adts(au: &[u8]) -> Vec<u8> {
+    let len = au.len() + 7;
+    let mut h = vec![
+        0xFF,
+        0xF1,
+        (1 << 6) | (4 << 2), // LC, 44.1 kHz
+        (1 << 6) | ((len >> 11) & 3) as u8,
+        ((len >> 3) & 0xFF) as u8,
+        (((len & 7) << 5) | 0x1F) as u8,
+        0xFC,
+    ];
+    h.extend_from_slice(au);
+    h
+}
+
+#[test]
+fn aac_matches_the_adts_path_with_and_without_codec_private() {
+    let packets: Vec<Vec<u8>> = (0..120)
+        .map(|i| aac_noise_frame(286 + (i % 7) * 4))
+        .collect();
+    let lens = vec![1024u64; packets.len()];
+    let file: Vec<u8> = packets.iter().flat_map(|p| adts(p)).collect();
+    let mut r = lj_codec_aac::reader_from(Cursor::new(file)).unwrap();
+    let mut want = Vec::new();
+    let mut buf = Vec::new();
+    while r.read_block(&mut buf).unwrap().is_some() {
+        want.extend_from_slice(&buf);
+    }
+    assert_eq!(want.len(), 120 * 1024);
+    let p = timed(&packets, &lens, 44100);
+    for (id, private) in [
+        ("A_AAC", vec![0x12, 0x08]),
+        ("A_AAC/MPEG4/LC", Vec::new()),
+        ("A_AAC/MPEG2/LC", Vec::new()),
+    ] {
+        let track = MuxTrack::audio(id, private, 44100.0, 1);
+        let f = mux(&track, &p, &Options::default());
+        let mut d = open(&f);
+        assert_eq!((d.format().sample_rate, d.format().channels), (44100, 1));
+        assert!(drain(&mut d) == want, "{id}");
+        // Noise substitution draws from the decoder's generator, which a seek restarts.
+        check_seeks(&f, &want, 1, &[0, 1, 1024, 50_000, 122_879], false);
+    }
+    assert_eq!(
+        crate::codecs::legacy_asc(2, 44100, 1, None),
+        vec![0x12, 0x08]
+    );
+    assert_eq!(
+        crate::codecs::legacy_asc(2, 24000, 2, Some(48000)),
+        vec![0x2B, 0x11, 0x88, 0x00]
+    );
+    let main = MuxTrack::audio("A_AAC/MPEG4/MAIN", Vec::new(), 44100.0, 1);
+    let f = mux(&main, &p, &Options::default());
+    assert!(matches!(
+        MkvDecoder::new(Cursor::new(f)),
+        Err(lj_core::Error::Unsupported(_))
+    ));
+}
+
+// --- MPEG audio ---------------------------------------------------------------------------
+
+#[test]
+fn mp3_matches_the_raw_frames() {
+    use lj_codec_mp3::header::Layer;
+    use lj_codec_mp3::testgen::{layer3_stream, GenMode, GenOptions};
+    let o = GenOptions {
+        layer: Layer::III,
+        sample_rate: 44100,
+        mode: GenMode::Joint { ext: 0b1111 },
+        crc: false,
+        frames: 80,
+        bitrate: (9, 11),
+        reservoir: true,
+        short_blocks: true,
+        mixed_blocks: false,
+        stuffing: false,
+        same_blocks: true,
+    };
+    let bytes = layer3_stream(&o, 5);
+    let mut r = lj_codec_mp3::Mp3Reader::new(Cursor::new(bytes.clone())).unwrap();
+    let mut want = Vec::new();
+    let mut offsets = Vec::new();
+    let mut buf = Vec::new();
+    while let Some(f) = r.next_raw_frame(&mut buf).unwrap() {
+        offsets.push(f.offset.unwrap() as usize);
+        want.extend_from_slice(&buf);
+    }
+    offsets.push(bytes.len());
+    let packets: Vec<Vec<u8>> = offsets
+        .windows(2)
+        .map(|w| bytes[w[0]..w[1]].to_vec())
+        .collect();
+    let lens = vec![1152u64; packets.len()];
+    let track = MuxTrack::audio("A_MPEG/L3", Vec::new(), 44100.0, 2);
+    let f = mux(&track, &timed(&packets, &lens, 44100), &Options::default());
+    assert!(drain(&mut open(&f)) == want);
+    let total = (want.len() / 2) as u64;
+    check_seeks(&f, &want, 2, &[0, 1, 30_000, 60_000, total - 1], true);
+}
+
+// --- ALAC ---------------------------------------------------------------------------------
+
+#[test]
+fn alac_matches_its_frame_decoder() {
+    use lj_codec_alac::testenc::{config, cookie, standard_layout, ElemOpts, Encoder};
+    let cfg = config(4096, 16, 2, 44100);
+    let mut r = Rng(1);
+    let x: Vec<i32> = (0..4096 * 2 * 12 + 1000)
+        .map(|i| ((i as f64 * 0.003).sin() * 20000.0) as i32 + (r.next() % 64) as i32)
+        .collect();
+    let enc = Encoder::new(cfg);
+    let packets: Vec<Vec<u8>> = x
+        .chunks(4096 * 2)
+        .map(|c| enc.frame(c, &standard_layout(2), &|_| ElemOpts::default()))
+        .collect();
+    let lens: Vec<u64> = x.chunks(4096 * 2).map(|c| (c.len() / 2) as u64).collect();
+    let want: Vec<f32> = x.iter().map(|&v| v as f32 / 32768.0).collect();
+    let track = MuxTrack::audio("A_ALAC", cookie(&cfg), 44100.0, 2);
+    let f = mux(&track, &timed(&packets, &lens, 44100), &Options::default());
+    assert!(drain(&mut open(&f)) == want);
+    check_seeks(&f, &want, 2, &[0, 5, 4096, 40_000, 50_151], true);
+}
+
+// --- Not ours, damage ---------------------------------------------------------------------
+
+#[test]
+fn other_content_is_not_ours() {
+    for junk in [
+        &b"OggS\0\x02"[..],
+        b"fLaC\0\0\0\x22",
+        b"",
+        b"\x1a\x45\xdf\xa3",
+    ] {
+        match MkvDecoder::new(Cursor::new(junk.to_vec())) {
+            Err(e) => assert!(is_not_our_format(&e)),
+            Ok(_) => panic!("opened junk"),
+        }
+    }
+    // Matroska with an undecodable codec is ours, and says why.
+    let f = mux(
+        &MuxTrack::audio("A_DTS", Vec::new(), 48000.0, 2),
+        &timed(&[vec![1, 2, 3]], &[512], 48000),
+        &Options::default(),
+    );
+    match MkvDecoder::new(Cursor::new(f)) {
+        Err(e) => assert!(!is_not_our_format(&e) && e.to_string().contains("A_DTS")),
+        Ok(_) => panic!("decoded DTS"),
+    }
+}
+
+/// Every truncation and many random byte changes of small PCM and FLAC files: no panic, and
+/// reading and seeking end.
+#[test]
+fn damaged_files_never_panic() {
+    use lj_codecs::flac::testenc::*;
+    let mut trng = lj_codecs::flac::testenc::Rng(2);
+    let mut frames = Vec::new();
+    let mut all = vec![Vec::new()];
+    for i in 0..8u64 {
+        let chans = vec![signal(&mut trng, 192, 16, 0, i as f64)];
+        let h = Header {
+            variable: false,
+            number: i,
+            rate_code: 0,
+            rate: 0,
+            size_code: 0,
+            block_code: None,
+        };
+        frames.push(frame(
+            &h,
+            Assign::Independent,
+            16,
+            &chans,
+            &[Sub::new(Kind::Fixed(2))],
+        ));
+        all[0].extend(chans[0].clone());
+    }
+    let info = Info {
+        rate: 8000,
+        channels: 1,
+        bits: 16,
+        total: 8 * 192,
+        min_block: 192,
+        max_block: 192,
+        md5: md5_of(&all, 16),
+    };
+    let mut cp = b"fLaC".to_vec();
+    cp.extend([0x80, 0, 0, 34]);
+    cp.extend(streaminfo(&info));
+    let flac = mux(
+        &MuxTrack::audio("A_FLAC", cp, 8000.0, 1),
+        &timed(&frames, &[192; 8], 8000),
+        &Options {
+            lacing: Lacing::Ebml,
+            per_block: 2,
+            cluster_ns: 50_000_000,
+            ..Options::default()
+        },
+    );
+    let pcm_packets: Vec<Vec<u8>> = (0..10).map(|i| vec![i as u8; 200]).collect();
+    let pcm = mux(
+        &pcm_track("A_PCM/INT/LIT", 16, 1),
+        &timed(&pcm_packets, &[100; 10], 44100),
+        &Options::default(),
+    );
+    let run = |b: Vec<u8>| {
+        if let Ok(mut d) = MkvDecoder::new(Cursor::new(b)) {
+            let mut buf = Vec::new();
+            for _ in 0..10_000 {
+                match d.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            let _ = d.seek(50);
+            for _ in 0..10_000 {
+                match d.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        }
+    };
+    for f in [&flac, &pcm] {
+        for cut in 0..f.len() {
+            run(f[..cut].to_vec());
+        }
+        let mut r = Rng(0xBAD);
+        for _ in 0..2000 {
+            let mut b = f.clone();
+            for _ in 0..1 + r.next() % 3 {
+                let i = (r.next() % b.len() as u64) as usize;
+                b[i] = r.next() as u8;
+            }
+            run(b);
+        }
+    }
+}

@@ -1489,12 +1489,14 @@ version = "0.1.0"
 dependencies = [
  "lj-codec-aac",
  "lj-codec-alac",
+ "lj-codec-mkv",
  "lj-codec-mp3",
  "lj-codec-opus",
  "lj-codec-vorbis",
  "lj-codecs",
  "lj-core",
  "lj-infer",
+ "lj-mkv",
 ]
 
 [[package]]
@@ -1515,6 +1517,7 @@ dependencies = [
  "cpal",
  "lj-codec-aac",
  "lj-codec-alac",
+ "lj-codec-mkv",
  "lj-codec-mp3",
  "lj-codec-opus",
  "lj-codec-vorbis",
@@ -1539,6 +1542,20 @@ version = "0.1.0"
 dependencies = [
  "lj-core",
  "lj-mp4",
+]
+
+[[package]]
+name = "lj-codec-mkv"
+version = "0.1.0"
+dependencies = [
+ "lj-codec-aac",
+ "lj-codec-alac",
+ "lj-codec-mp3",
+ "lj-codec-opus",
+ "lj-codec-vorbis",
+ "lj-codecs",
+ "lj-core",
+ "lj-mkv",
 ]
 
 [[package]]
