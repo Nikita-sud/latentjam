@@ -117,7 +117,8 @@ pub use os::after_this_event;
 /// The window that is closed while the app plays on, the way macOS apps do it.
 #[cfg(target_os = "macos")]
 pub use os::{
-    hide_window, on_reopen, on_will_terminate, on_window_visibility, show_window, window_is_visible,
+    hide_window, on_reopen, on_title_bar_height, on_will_terminate, on_window_visibility,
+    show_window, title_bar_height, window_is_visible,
 };
 
 /// Small pictures the system lays over the window, for what moves with the music: drawing them
