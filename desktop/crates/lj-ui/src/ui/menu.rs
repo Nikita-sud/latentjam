@@ -7,7 +7,18 @@
 use iced::{Point, Rectangle, Size};
 
 use super::icons::Icon;
-use crate::theme::size;
+use crate::theme::{size, Type};
+
+/// An item's words.
+pub const LABEL: Type = Type::new(13.0, 18.0, crate::theme::REGULAR);
+/// A key hint on the right.
+pub const HINT: Type = Type::new(12.0, 16.0, crate::theme::REGULAR);
+/// An item's padding on each side (its button).
+pub const ITEM_PAD_X: f32 = 10.0;
+/// The leading and trailing icons.
+pub const ICON: f32 = 18.0;
+/// Between the icon, the words and what is on the right.
+pub const GAP: f32 = 12.0;
 
 /// One line of a menu.
 #[derive(Clone, Debug)]
@@ -75,6 +86,37 @@ impl<A> From<Item<A>> for Entry<A> {
     fn from(i: Item<A>) -> Self {
         Entry::Item(i)
     }
+}
+
+/// The width `item` needs to show its words whole: the icon, the words, and the chevron, check
+/// or key hint on the right, inside the item's padding.
+pub fn item_width<A>(item: &Item<A>) -> f32 {
+    use crate::ui::widgets::clip::width_of;
+    let trailing = if item.submenu.is_some() || item.check {
+        GAP + ICON
+    } else if let Some(h) = &item.hint {
+        GAP + width_of(&crate::ui::components::hint(h), HINT)
+    } else {
+        0.0
+    };
+    2.0 * ITEM_PAD_X + ICON + GAP + width_of(&item.label, LABEL) + trailing
+}
+
+/// The width of a menu of `entries`: the longest item whole, in every language, and never less
+/// than `min` (the phone's menus are 200 dp at least and as wide as their content). Only a
+/// window too narrow for it narrows it, to the window less its margins; the words then end in
+/// "…". The menu's padding and its 1 px outline are counted.
+pub fn width<A>(entries: &[Entry<A>], min: f32, window: f32) -> f32 {
+    let widest = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item(i) => Some(item_width(i)),
+            Entry::Divider => None,
+        })
+        .fold(0.0f32, f32::max);
+    let need = (widest + 2.0 * size::MENU_PAD + 2.0).ceil();
+    need.max(min)
+        .min((window - 2.0 * MARGIN).max(min.min(window)))
 }
 
 /// The height a menu of `entries` takes.

@@ -466,34 +466,29 @@ fn menu_item<'a, A: Clone + 'a, M: Clone + 'a>(
     } else {
         alpha(p.dim, 0.38)
     };
+    // The sizes `menu::item_width` measures with.
+    use crate::ui::menu::{GAP, HINT, ICON, ITEM_PAD_X, LABEL};
     let lead: Element<'a, M> = match item.icon {
-        Some(Icon::Mark) => icon(Icon::Mark, 18.0, p.smart, false),
-        Some(i) => icon(i, 18.0, icon_ink, false),
-        None => Space::new().width(18.0).into(),
+        Some(Icon::Mark) => icon(Icon::Mark, ICON, p.smart, false),
+        Some(i) => icon(i, ICON, icon_ink, false),
+        None => Space::new().width(ICON).into(),
     };
-    let mut r = row![
-        lead,
-        clip(
-            item.label.clone(),
-            Type::new(13.0, 18.0, crate::theme::REGULAR)
-        )
-        .color(ink)
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
+    let mut r = row![lead, clip(item.label.clone(), LABEL).color(ink)]
+        .spacing(GAP)
+        .align_y(Alignment::Center);
     if item.submenu.is_some() {
         r = r.push(icon(
             Icon::ChevronRight,
-            18.0,
+            ICON,
             if enabled { p.dim } else { alpha(p.dim, 0.38) },
             true,
         ));
     } else if item.check {
-        r = r.push(icon(Icon::Check, 18.0, p.on, true));
+        r = r.push(icon(Icon::Check, ICON, p.on, true));
     } else if let Some(h) = &item.hint {
         r = r.push(label(
             hint(h),
-            Type::new(12.0, 16.0, crate::theme::REGULAR),
+            HINT,
             if enabled { p.dim } else { alpha(p.dim, 0.38) },
         ));
     }
@@ -503,7 +498,7 @@ fn menu_item<'a, A: Clone + 'a, M: Clone + 'a>(
         _ => None,
     };
     let b = button(container(r).center_y(Length::Fixed(size::MENU_ITEM)))
-        .padding(Padding::from([0.0, 10.0]))
+        .padding(Padding::from([0.0, ITEM_PAD_X]))
         .width(Length::Fill)
         .height(Length::Fixed(size::MENU_ITEM))
         .style(styles::row_button(look, ink, sub_open, look.r(8.0)))
