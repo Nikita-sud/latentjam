@@ -1,0 +1,16 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-mkv"
+description = "LatentJam desktop: Matroska/WebM (EBML) audio demuxer, tags and attachments, written from RFC 8794 and RFC 9559"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A small Matroska writer for other crates' tests (never used by the app).
+mux = []
+
+[dependencies]
