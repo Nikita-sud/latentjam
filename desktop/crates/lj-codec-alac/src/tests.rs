@@ -1075,3 +1075,34 @@ fn apple_reference_agrees() {
         "{cases} configurations, {packets_total} packets identical to Apple's decoder; {sum:?}"
     );
 }
+
+#[test]
+fn surround_comes_out_in_the_canonical_order_with_its_speakers() {
+    // Apple's 5.1 is C L R Ls Rs LFE in the bitstream; the output is FL FR FC LFE BL BR.
+    let mut rng = Rng(71);
+    let cfg = config(4096, 16, 6, 48000);
+    let n = 1000;
+    let x: Vec<i32> = (0..n).flat_map(|_| (1..=6).map(|c| c * 1000)).collect();
+    let (packets, durs) = encode_track(cfg, &x, &mut rng);
+    let file = mp4(&cfg, &packets, &durs, &Mp4Opts::default());
+    let mut d = AlacDecoder::new(reader_from(Cursor::new(file)).unwrap());
+    assert_eq!(d.channel_layout(), lj_core::ChannelLayout::default_for(6));
+    let mut out = Vec::new();
+    assert!(d.read(&mut out).unwrap() > 0);
+    let want: Vec<f32> = [2000, 3000, 1000, 6000, 4000, 5000]
+        .iter()
+        .map(|&v| v as f32 / 32768.0)
+        .collect();
+    assert_eq!(&out[..6], &want[..]);
+    for (ch, mask) in [(4u8, 0x107), (7, 0x13F), (8, 0xFF), (3, 0x7), (1, 0x4)] {
+        assert_eq!(
+            config(4096, 16, ch, 48000).channel_layout().mask,
+            mask,
+            "{ch} ch"
+        );
+    }
+    // A layout tag this decoder does not know: bitstream order, no known speakers.
+    let mut odd = config(4096, 16, 6, 48000);
+    odd.channel_layout_tag = Some((121 << 16) | 6);
+    assert_eq!(odd.channel_layout().mask, 0);
+}

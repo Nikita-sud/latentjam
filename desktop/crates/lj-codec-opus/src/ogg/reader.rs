@@ -27,7 +27,7 @@ use std::io::{Read, Seek};
 use std::path::Path;
 
 use lj_codecs::ogg::{Page, PageReader, MAX_PAGE, NO_GRANULE};
-use lj_core::{Decoder, Error, PcmFormat, Result};
+use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
 
 use super::head::{is_head_packet, is_tags_packet, output_channel_order, parse_head, OpusHead};
 use super::oggin::{granule_of, OggIn, Pkt};
@@ -229,6 +229,14 @@ impl<R: Read + Seek> OpusReader<R> {
         self.channels
     }
 
+    /// The channel mapping family of the link being played.
+    pub fn mapping_family(&self) -> u8 {
+        self.links
+            .get(self.cur)
+            .or(self.links.first())
+            .map_or(0, |l| l.head.family)
+    }
+
     /// Frames (48 kHz) in the playable links, pre-skip and end trimming applied.
     pub fn total_frames(&self) -> u64 {
         self.total
@@ -315,17 +323,7 @@ impl<R: Read + Seek> OpusReader<R> {
 
     fn interleave(&self, a: usize, b: usize, out: &mut Vec<f32>) {
         let ch = self.channels;
-        let src = &self.buf[a * ch..b * ch];
-        if self.order.iter().enumerate().all(|(i, &o)| i == o) {
-            out.extend_from_slice(src);
-        } else {
-            out.reserve(src.len());
-            for f in src.chunks_exact(ch) {
-                for &c in &self.order {
-                    out.push(f[c]);
-                }
-            }
-        }
+        reorder_frames(&self.buf[a * ch..b * ch], &self.order, out);
     }
 
     /// Hands out decoded samples `[start, start + n)` (granule positions) of `buf`, clipped to
@@ -893,6 +891,22 @@ pub(crate) fn landed_ms(frame: u64) -> u64 {
     u64::try_from(v).unwrap_or(u64::MAX)
 }
 
+/// Appends the interleaved frames of `src` to `out` with output channel `o` taken from decoded
+/// channel `order[o]`.
+fn reorder_frames(src: &[f32], order: &[usize], out: &mut Vec<f32>) {
+    let ch = order.len();
+    if order.iter().enumerate().all(|(i, &o)| i == o) {
+        out.extend_from_slice(src);
+    } else {
+        out.reserve(src.len());
+        for f in src.chunks_exact(ch) {
+            for &c in order {
+                out.push(f[c]);
+            }
+        }
+    }
+}
+
 /// `lj_core::Decoder` for Ogg Opus: interleaved `f32` at 48 kHz, not clipped, channels in the
 /// order of [`output_channel_order`].
 pub struct OpusFileDecoder<R> {
@@ -910,6 +924,22 @@ impl<R: Read + Seek> OpusFileDecoder<R> {
 }
 
 impl<R: Read + Seek + Send> Decoder for OpusFileDecoder<R> {
+    /// Mapping families 0 and 1 (up to 8 channels) come out in the canonical order with the
+    /// conventional layout for their count (RFC 7845 section 5.1.1.2 gives family 1 the Vorbis
+    /// layouts); family 255 names no speakers.
+    fn channel_layout(&self) -> ChannelLayout {
+        let channels = self.reader.channels() as u16;
+        if self.reader.mapping_family() <= 1 {
+            ChannelLayout::default_for(channels)
+        } else {
+            ChannelLayout {
+                channels,
+                mask: 0,
+                matrix_mixdown: None,
+            }
+        }
+    }
+
     fn format(&self) -> PcmFormat {
         PcmFormat {
             sample_rate: RATE,
@@ -928,5 +958,37 @@ impl<R: Read + Seek + Send> Decoder for OpusFileDecoder<R> {
     fn seek(&mut self, ms: u64) -> Result<u64> {
         let f = self.reader.seek_frame(ms_to_frame(ms))?;
         Ok(landed_ms(f))
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn family_one_surround_comes_out_in_the_canonical_order() {
+        // RFC 7845 5.1.1.2, six channels: FL C FR RL RR LFE (Vorbis order) as decoded; the
+        // output is FL FR C LFE RL RR.
+        let order = output_channel_order(1, 6);
+        let decoded: Vec<f32> = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+            .iter()
+            .chain(&[11.0, 21.0, 31.0, 41.0, 51.0, 61.0])
+            .copied()
+            .collect();
+        let mut out = Vec::new();
+        reorder_frames(&decoded, &order, &mut out);
+        assert_eq!(
+            out,
+            [10.0, 30.0, 20.0, 60.0, 40.0, 50.0, 11.0, 31.0, 21.0, 61.0, 41.0, 51.0]
+        );
+        // Eight: FL C FR SL SR RL RR LFE -> FL FR C LFE RL RR SL SR.
+        let mut out = Vec::new();
+        let frame: Vec<f32> = (0..8).map(|c| c as f32).collect();
+        reorder_frames(&frame, &output_channel_order(1, 8), &mut out);
+        assert_eq!(out, [0.0, 2.0, 1.0, 7.0, 5.0, 6.0, 3.0, 4.0]);
+        // Family 255 keeps the decoded order.
+        let mut out = Vec::new();
+        reorder_frames(&frame[..6], &output_channel_order(255, 6), &mut out);
+        assert_eq!(out, frame[..6]);
     }
 }

@@ -5,7 +5,7 @@
 
 use std::io::{Read, Seek};
 
-use lj_core::{Decoder, Error, PcmFormat, Result};
+use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
 
 use crate::source::Source;
 use crate::{landed_ms, ms_to_frame};
@@ -72,6 +72,9 @@ pub struct Layout {
     /// Whole frames of sample data. `None` when the header did not know (a streamed file); then
     /// samples run to the end of the file.
     pub frames: Option<u64>,
+    /// WAVE_FORMAT_EXTENSIBLE's `dwChannelMask`; 0 when the header names no speakers (AIFF, a
+    /// plain WAVE header): the conventional layout for the channel count holds.
+    pub channel_mask: u32,
 }
 
 impl Layout {
@@ -328,6 +331,12 @@ impl<R: Read + Seek + Send> Decoder for PcmDecoder<R> {
             sample_rate: self.reader.layout.sample_rate,
             channels: self.reader.layout.channels,
         }
+    }
+
+    /// The header's channel mask when it has one. WAVE (with or without a mask) and AIFF keep
+    /// their channels in the canonical order already: a mask's speakers are in its bit order.
+    fn channel_layout(&self) -> ChannelLayout {
+        ChannelLayout::from_mask(self.reader.layout.channels, self.reader.layout.channel_mask)
     }
 
     fn duration_ms(&self) -> Option<u64> {
