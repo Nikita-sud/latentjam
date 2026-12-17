@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Decoders written from the public format specifications, with no third-party code:
-//! RIFF/WAVE (and RF64/BW64), AIFF/AIFF-C, native FLAC and FLAC in Ogg.
+//! RIFF/WAVE (and RF64/BW64), AIFF/AIFF-C, native FLAC, FLAC in Ogg and FLAC in MP4.
 //!
 //! [`open`] looks at the file's content (never its name) and returns an [`lj_core::Decoder`]
 //! with interleaved `f32` output. Each format also has a lower-level reader that yields the exact
@@ -15,6 +15,7 @@ mod bits;
 mod crc;
 pub mod flac;
 pub mod md5;
+pub mod mp4flac;
 pub mod ogg;
 pub mod oggflac;
 pub mod pcm;
@@ -114,7 +115,12 @@ pub fn sniff(path: &Path) -> Result<Format> {
 /// Opens `path` as a decoder chosen by its content. Returns `Error::Unsupported(NOT_OUR_FORMAT)`
 /// when it is none of this crate's formats (see [`is_not_our_format`]).
 pub fn open(path: &Path) -> Result<Box<dyn Decoder>> {
-    Ok(match sniff(path)? {
+    let format = match sniff(path) {
+        // FLAC in MP4: only an MP4 whose audio track is FLAC is ours.
+        Err(e) if is_not_our_format(&e) => return Ok(Box::new(mp4flac::open(path)?)),
+        other => other?,
+    };
+    Ok(match format {
         Format::Wav => Box::new(wav::open(path)?),
         Format::Aiff => Box::new(aiff::open(path)?),
         Format::Flac => Box::new(flac::open(path)?),

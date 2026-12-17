@@ -14,4 +14,5 @@ publish.workspace = true
 testenc = []
 
 [dependencies]
+lj-mp4 = { path = "../lj-mp4" }
 lj-core = { path = "../lj-core" }
