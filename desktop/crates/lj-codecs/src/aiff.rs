@@ -203,6 +203,7 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
         valid_bits,
         data_start: start,
         frames: Some(frames),
+        channel_mask: 0,
     })
 }
 

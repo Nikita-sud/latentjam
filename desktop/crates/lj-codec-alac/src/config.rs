@@ -6,7 +6,7 @@
 
 //! The ALAC magic cookie: `ALACSpecificConfig` and the optional channel layout atom after it.
 
-use lj_core::{Error, Result};
+use lj_core::{ChannelLayout, Error, Result};
 
 /// Frame lengths above this are refused (Apple's encoder writes 4096; this keeps a decoder's
 /// buffers at a few MB whatever a file claims).
@@ -129,6 +129,35 @@ impl AlacConfig {
     ///
     /// A cookie whose `chan` atom names a layout other than Apple's one for that channel count
     /// keeps the bitstream order (its meaning is not known here).
+    /// Where the channels of [`output_order`](Self::output_order) play, as WAVE speaker bits:
+    /// Apple's surrounds are back speakers, `Cs` the back centre and `Lc Rc` front left and
+    /// right of centre (so 4 channels are FL FR FC BC, 7 are FL FR FC LFE BL BR BC and 8 are
+    /// FL FR FC LFE BL BR FLC FRC). A layout this decoder does not know (a `chan` atom with
+    /// another tag) has no known speakers.
+    pub fn channel_layout(&self) -> ChannelLayout {
+        let n = self.num_channels as usize;
+        let known = self
+            .channel_layout_tag
+            .is_none_or(|tag| DEFAULT_LAYOUT_TAGS.get(n.wrapping_sub(1)) == Some(&tag));
+        let mask = match n {
+            _ if !known => 0,
+            1 => 0x4,
+            2 => 0x3,
+            3 => 0x7,
+            4 => 0x107,
+            5 => 0x37,
+            6 => 0x3F,
+            7 => 0x13F,
+            8 => 0xFF,
+            _ => 0,
+        };
+        ChannelLayout {
+            channels: n as u16,
+            mask,
+            matrix_mixdown: None,
+        }
+    }
+
     pub fn output_order(&self) -> Vec<usize> {
         let n = self.num_channels as usize;
         if let Some(tag) = self.channel_layout_tag {

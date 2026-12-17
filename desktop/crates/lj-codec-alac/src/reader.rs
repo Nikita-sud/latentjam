@@ -6,7 +6,7 @@
 
 use std::io::{Read, Seek};
 
-use lj_core::{Decoder, Error, PcmFormat, Result};
+use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
 use lj_mp4::Mp4Demuxer;
 
 use crate::caf::CafDemuxer;
@@ -346,6 +346,10 @@ impl<R: Read + Seek + Send> Decoder for AlacDecoder<R> {
             sample_rate: self.reader.sample_rate(),
             channels: self.reader.channels() as u16,
         }
+    }
+
+    fn channel_layout(&self) -> ChannelLayout {
+        self.reader.config().channel_layout()
     }
 
     /// Exact: the frames that will be played, at the stream's sample rate.

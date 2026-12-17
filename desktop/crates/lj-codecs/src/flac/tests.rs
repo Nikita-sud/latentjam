@@ -436,3 +436,38 @@ fn crafted_candidates_hit_the_resync_budget() {
     assert!(r.read_block(&mut buf).is_err());
     assert!(t.elapsed().as_secs() < 30, "took {:?}", t.elapsed());
 }
+
+#[test]
+fn six_channels_keep_the_file_order_which_is_the_canonical_one() {
+    use lj_core::Decoder;
+    // RFC 9639 9.1.3: channel assignment 5 is FL FR FC LFE BL BR, the canonical order.
+    let mut rng = Rng(61);
+    let bits = 16;
+    let chans: Vec<Vec<i64>> = (0..6)
+        .map(|c| signal(&mut rng, 1152, bits, 0, c as f64))
+        .collect();
+    let subs: Vec<Sub> = (0..6).map(|_| Sub::new(Kind::Verbatim)).collect();
+    let mut h = hdr(0);
+    h.rate = 48_000;
+    let frames = vec![frame(&h, Assign::Independent, bits, &chans, &subs)];
+    let info = Info {
+        rate: 48_000,
+        channels: 6,
+        bits,
+        total: 1152,
+        min_block: 1152,
+        max_block: 1152,
+        md5: md5_of(&chans, bits),
+    };
+    let data = stream(&info, &[], &frames);
+    let mut d = super::FlacDecoder::new(super::FlacReader::new(Cursor::new(data)).unwrap());
+    assert_eq!(d.channel_layout(), lj_core::ChannelLayout::default_for(6));
+    let mut out = Vec::new();
+    let n = d.read(&mut out).unwrap();
+    assert_eq!(n, 1152);
+    for (i, f) in out.as_chunks::<6>().0.iter().enumerate() {
+        for c in 0..6 {
+            assert_eq!(f[c], chans[c][i] as f32 / 32768.0, "frame {i} channel {c}");
+        }
+    }
+}

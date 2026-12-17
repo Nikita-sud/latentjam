@@ -689,6 +689,38 @@ mod tests {
     }
 
     #[test]
+    fn surround_streams_come_out_in_the_canonical_order() {
+        // Vorbis I section 4.3.9: six channels are FL C FR RL RR LFE, eight FL C FR SL SR RL RR
+        // LFE; the decoder gives FL FR C LFE RL RR (SL SR), the WAVE speaker order.
+        for (channels, stream_channel_of_output) in [
+            (6usize, &[0usize, 2, 1, 5, 3, 4][..]),
+            (8, &[0, 2, 1, 7, 5, 6, 3, 4][..]),
+        ] {
+            let cfg = Config { channels, ..MONO };
+            let s = stream(cfg, 5 + channels as u64, &blocks(3, 12));
+            let total = *s.ends.last().unwrap() as usize;
+            let (got, _) = decode(mux(&s, 9, 3, 0, None));
+            let want: Vec<Vec<f64>> = stream_channel_of_output
+                .iter()
+                .map(|&c| s.pcm[c].clone())
+                .collect();
+            assert_close(
+                &got,
+                &interleaved(&want, 0, total),
+                &format!("{channels} ch"),
+            );
+            let d = crate::reader::VorbisDecoder::new(
+                VorbisReader::new(Cursor::new(mux(&s, 9, 3, 0, None))).unwrap(),
+            );
+            use lj_core::Decoder;
+            assert_eq!(
+                d.channel_layout(),
+                lj_core::ChannelLayout::default_for(channels as u16)
+            );
+        }
+    }
+
+    #[test]
     fn granule_positions_trim_start_and_end() {
         let s = stream(MONO, 3, &blocks(9, 30));
         let total = *s.ends.last().unwrap();

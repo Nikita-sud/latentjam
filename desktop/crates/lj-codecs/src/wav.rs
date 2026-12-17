@@ -57,6 +57,7 @@ struct Fmt {
     channels: u16,
     rate: u32,
     valid_bits: u16,
+    channel_mask: u32,
 }
 
 fn parse_fmt(b: &[u8]) -> Result<Fmt> {
@@ -68,6 +69,7 @@ fn parse_fmt(b: &[u8]) -> Result<Fmt> {
     let rate = le32(b, 4);
     let bits = le16(b, 14);
     let mut valid_bits = bits;
+    let mut channel_mask = 0;
     if tag == FORMAT_EXTENSIBLE {
         if b.len() < 40 {
             return Err(bad("extensible fmt chunk shorter than 40 bytes"));
@@ -76,6 +78,7 @@ fn parse_fmt(b: &[u8]) -> Result<Fmt> {
         if vb != 0 && vb <= bits {
             valid_bits = vb;
         }
+        channel_mask = le32(b, 20);
         if b.get(26..40) != Some(&GUID_TAIL[..]) {
             return Err(Error::Unsupported(
                 "WAV: unknown extensible sub-format".into(),
@@ -123,6 +126,7 @@ fn parse_fmt(b: &[u8]) -> Result<Fmt> {
         channels,
         rate,
         valid_bits,
+        channel_mask,
     })
 }
 
@@ -225,6 +229,7 @@ pub(crate) fn parse<R: Read + Seek>(src: &mut Source<R>) -> Result<Layout> {
         valid_bits: fmt.valid_bits,
         data_start: start,
         frames,
+        channel_mask: fmt.channel_mask,
     })
 }
 
@@ -326,6 +331,36 @@ pub(crate) mod tests {
         let mut out = Vec::new();
         assert_eq!(r.read_i32(&mut out, 100).unwrap(), 3);
         assert_eq!(out, vals);
+    }
+
+    #[test]
+    fn an_extensible_header_names_the_speakers_of_its_channels() {
+        use lj_core::Decoder;
+        // 5.1 with side surrounds (FL FR FC LFE SL SR): the data is already in mask bit order.
+        let mut fmt = fmt_body(FORMAT_EXTENSIBLE, 6, 48000, 16);
+        fmt.extend_from_slice(&22u16.to_le_bytes());
+        fmt.extend_from_slice(&16u16.to_le_bytes());
+        fmt.extend_from_slice(&0x60Fu32.to_le_bytes());
+        fmt.extend_from_slice(&1u16.to_le_bytes());
+        fmt.extend_from_slice(&GUID_TAIL);
+        let frame: Vec<i16> = (1..=6).map(|c| c * 1000).collect();
+        let data: Vec<u8> = frame.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let file = wav(&[chunk(b"fmt ", &fmt), chunk(b"data", &data)]);
+        let mut d = PcmDecoder::new(reader_from(Cursor::new(file)).unwrap());
+        let layout = d.channel_layout();
+        assert_eq!((layout.channels, layout.mask), (6, 0x60F));
+        assert_eq!(layout.speaker(4), Some(0x200));
+        let mut out = Vec::new();
+        assert_eq!(d.read(&mut out).unwrap(), 1);
+        let want: Vec<f32> = frame.iter().map(|&s| s as f32 / 32768.0).collect();
+        assert_eq!(out, want);
+        // A plain header names none: the conventional 5.1.
+        let file = wav(&[
+            chunk(b"fmt ", &fmt_body(1, 6, 48000, 16)),
+            chunk(b"data", &data),
+        ]);
+        let d = PcmDecoder::new(reader_from(Cursor::new(file)).unwrap());
+        assert_eq!(d.channel_layout(), lj_core::ChannelLayout::default_for(6));
     }
 
     #[test]
