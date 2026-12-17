@@ -1557,3 +1557,14 @@ fn a_resize_keeps_the_same_point_in_the_middle() {
     let mid = q.to_map(w, 600.0, 350.0);
     assert!(approx(mid.0, 0.3, 1e-4) && approx(mid.1, 0.6, 1e-4));
 }
+
+/// Before any listen only Worlds is available; the page shows it as a lone chip, as the phone's
+/// MapTab does (no length guard on the chip row).
+#[test]
+fn an_empty_history_leaves_worlds_as_the_only_lens() {
+    let none = listening(300, 300, 0, vec![rl(0, 300, 300, 0, 0.0)], None, None, 0);
+    assert_eq!(
+        available_lenses(&none, MIN_EVENTS_FOR_STATS),
+        vec![MapLens::Worlds]
+    );
+}
