@@ -130,7 +130,9 @@ pub enum MediaRepeat {
 }
 
 /// What some system media controls show beyond [`NowPlaying`] (MPRIS on Linux shows all of it;
-/// the macOS and Windows panels none). Sent when any of it changes, before `set_now_playing`.
+/// the macOS and Windows panels none). Sent when any of it changes, followed by a
+/// `set_now_playing`, with which it takes effect (so a new track's details and its title go out
+/// together).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaDetails {
     /// The playing track's id in the app (the library's key): tells two tracks apart even when
@@ -209,8 +211,8 @@ pub trait MediaControls: Send {
     fn set_artwork(&mut self, artwork: Option<Artwork>) {
         let _ = artwork;
     }
-    /// More about the track and the player (see [`MediaDetails`]); `None` with no track.
-    /// Controls that show none of it ignore it.
+    /// More about the track and the player (see [`MediaDetails`]); `None` with no track. Takes
+    /// effect with the next `set_now_playing`. Controls that show none of it ignore it.
     fn set_details(&mut self, details: Option<&MediaDetails>) {
         let _ = details;
     }
