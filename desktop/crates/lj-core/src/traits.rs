@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::channel_layout::ChannelLayout;
 use crate::model::TagInfo;
 use crate::Result;
 
@@ -31,6 +32,12 @@ pub trait Decoder: Send {
     fn read(&mut self, out: &mut Vec<f32>) -> Result<usize>;
     /// Moves to `ms` from the start and returns where it actually landed.
     fn seek(&mut self, ms: u64) -> Result<u64>;
+    /// Where each channel of [`read`](Self::read)'s output plays. Decoders give their channels in
+    /// the canonical order (see [`crate::channel_layout`]); the default is the conventional layout
+    /// for the channel count, which a decoder overrides when its file names other speakers.
+    fn channel_layout(&self) -> ChannelLayout {
+        ChannelLayout::default_for(self.format().channels)
+    }
 }
 
 /// Opens decoders. One per process; the player calls it for every track.

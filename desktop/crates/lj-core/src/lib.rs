@@ -5,6 +5,7 @@
 //! device or any decoder. Other crates plug into it through the traits in [`traits`].
 
 pub mod atomic_file;
+pub mod channel_layout;
 pub mod error;
 pub mod filename;
 pub mod library;
@@ -12,6 +13,7 @@ pub mod model;
 pub mod pathcodec;
 pub mod traits;
 
+pub use channel_layout::{ChannelLayout, MatrixMixdown};
 pub use error::{Error, Result};
 pub use model::{track_key, TagInfo, Track, TrackId};
 pub use traits::{
