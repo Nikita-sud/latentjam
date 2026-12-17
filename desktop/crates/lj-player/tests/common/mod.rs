@@ -364,6 +364,9 @@ impl Decoder for Breaking {
     fn duration_ms(&self) -> Option<u64> {
         self.inner.duration_ms()
     }
+    fn channel_layout(&self) -> lj_core::ChannelLayout {
+        self.inner.channel_layout()
+    }
     fn read(&mut self, out: &mut Vec<f32>) -> Result<usize> {
         if self.left == 0 {
             return Err(Error::Decode("broken frame".into()));

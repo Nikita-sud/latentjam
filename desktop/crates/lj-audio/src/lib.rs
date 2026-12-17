@@ -8,6 +8,7 @@
 pub mod convert;
 mod cpal_output;
 mod decoder;
+pub mod downmix;
 mod durations;
 mod null_output;
 mod tags;

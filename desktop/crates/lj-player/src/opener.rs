@@ -91,7 +91,7 @@ impl SourceOpener for AppOpener {
         } else {
             0
         };
-        let chain = Chain::new(decoder.format(), self.format)?;
+        let chain = Chain::with_layout(decoder.format(), decoder.channel_layout(), self.format)?;
         let reader = chain.attach(decoder);
         self.opened(reader, duration_ms, start_ms)
     }
@@ -103,11 +103,13 @@ impl SourceOpener for AppOpener {
             .links
             .get(&link)
             .and_then(|(chain, segment)| Some((chain.upgrade()?, *segment)))
-            .filter(|(chain, segment)| chain.can_join(*segment, decoder.format()))
+            .filter(|(chain, segment)| {
+                chain.can_join(*segment, decoder.format(), decoder.channel_layout())
+            })
             .map(|(chain, _)| chain);
         let chain: Chain = match joined {
             Some(chain) => chain,
-            None => Chain::new(decoder.format(), self.format)?,
+            None => Chain::with_layout(decoder.format(), decoder.channel_layout(), self.format)?,
         };
         let reader = chain.attach(decoder);
         self.opened(reader, duration_ms, 0)
