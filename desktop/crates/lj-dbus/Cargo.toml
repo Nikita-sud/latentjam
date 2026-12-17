@@ -1,0 +1,13 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-dbus"
+description = "LatentJam desktop: a small D-Bus client (wire format, authentication, method dispatch) and the MPRIS player service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The standard library only: see the crate's documentation for why.
+[dependencies]
