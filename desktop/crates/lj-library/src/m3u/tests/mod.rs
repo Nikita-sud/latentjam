@@ -3,4 +3,5 @@
 
 mod parse;
 mod path;
+mod resolve;
 mod text;
