@@ -1,8 +1,9 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The AudioSpecificConfig (ISO/IEC 14496-3, 1.6.2.1), parsed exactly as the phone decoder's
-//! `parseAudioSpecificConfig` does, plus [`refusal`]: a plain-words reason for a configuration
+//! The AudioSpecificConfig (ISO/IEC 14496-3, 1.6.2.1), parsed as the phone decoder's
+//! `parseAudioSpecificConfig` does for mono and stereo, and beyond it the multichannel
+//! configurations and the program config element of GASpecificConfig (4.4.1), plus [`refusal`]: a plain-words reason for a configuration
 //! the decoder does not take (it decides nothing, it only names what [`parse`] turned down).
 
 use crate::bits::BitReader;
@@ -27,7 +28,136 @@ pub struct StreamConfig {
     pub sbr_absent: bool,
     pub ps_signalled: bool,
     pub extension_sample_rate: i32,
+    /// The program config element of a channel configuration 0 stream, when the configuration
+    /// carries it (GASpecificConfig).
+    pub pce: Option<Pce>,
+    /// Channel configuration 0 with nothing after the GASpecificConfig flags: the program config
+    /// element comes in the first access unit (as in an ADTS stream, whose header has no room for
+    /// one).
+    pub pce_in_band: bool,
 }
+
+/// Most elements a program config element lists per group (its 4-bit counts).
+pub const PCE_MAX_ELEMENTS: usize = 15;
+
+/// One front, side or back element of a program config element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PceElement {
+    pub is_cpe: bool,
+    pub tag: u8,
+}
+
+/// A program_config_element (ISO/IEC 14496-3, 4.4.1.1 and 4.5.1.2): which channel elements a
+/// programme has, and where they play. Front elements are listed from the centre outwards, side
+/// elements from front to back, back elements from the outside to the centre.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pce {
+    pub tag: u8,
+    pub object_type: u8,
+    pub sample_rate_index: u8,
+    pub front: [PceElement; PCE_MAX_ELEMENTS],
+    pub front_count: u8,
+    pub side: [PceElement; PCE_MAX_ELEMENTS],
+    pub side_count: u8,
+    pub back: [PceElement; PCE_MAX_ELEMENTS],
+    pub back_count: u8,
+    pub lfe: [u8; 3],
+    pub lfe_count: u8,
+    pub assoc_data_count: u8,
+    pub coupling_count: u8,
+    pub mono_mixdown: Option<u8>,
+    pub stereo_mixdown: Option<u8>,
+    /// `matrix_mixdown_idx` and `pseudo_surround_enable`.
+    pub matrix_mixdown: Option<(u8, bool)>,
+}
+
+impl Pce {
+    pub fn front(&self) -> &[PceElement] {
+        &self.front[..self.front_count as usize]
+    }
+
+    pub fn side(&self) -> &[PceElement] {
+        &self.side[..self.side_count as usize]
+    }
+
+    pub fn back(&self) -> &[PceElement] {
+        &self.back[..self.back_count as usize]
+    }
+
+    pub fn lfe(&self) -> &[u8] {
+        &self.lfe[..self.lfe_count as usize]
+    }
+
+    /// Audio channels of the programme (coupling channels and data elements are none).
+    pub fn channels(&self) -> usize {
+        let count = |e: &[PceElement]| e.iter().map(|x| 1 + x.is_cpe as usize).sum::<usize>();
+        count(self.front()) + count(self.side()) + count(self.back()) + self.lfe().len()
+    }
+}
+
+/// Reads a program_config_element. Its byte_alignment() counts from the start of `bits` (the
+/// AudioSpecificConfig, or the raw_data_block it sits in). `None` when it is cut short.
+pub(crate) fn read_pce(bits: &mut BitReader) -> Option<Pce> {
+    let mut p = Pce {
+        tag: bits.read(4) as u8,
+        object_type: bits.read(2) as u8,
+        sample_rate_index: bits.read(4) as u8,
+        front_count: bits.read(4) as u8,
+        side_count: bits.read(4) as u8,
+        back_count: bits.read(4) as u8,
+        lfe_count: bits.read(2) as u8,
+        assoc_data_count: bits.read(3) as u8,
+        coupling_count: bits.read(4) as u8,
+        ..Pce::default()
+    };
+    if bits.read(1) != 0 {
+        p.mono_mixdown = Some(bits.read(4) as u8);
+    }
+    if bits.read(1) != 0 {
+        p.stereo_mixdown = Some(bits.read(4) as u8);
+    }
+    if bits.read(1) != 0 {
+        let index = bits.read(2) as u8;
+        p.matrix_mixdown = Some((index, bits.read(1) != 0));
+    }
+    let mut elements = |list: &mut [PceElement; PCE_MAX_ELEMENTS], count: u8| {
+        for e in list.iter_mut().take(count as usize) {
+            e.is_cpe = bits.read(1) != 0;
+            e.tag = bits.read(4) as u8;
+        }
+    };
+    elements(&mut p.front, p.front_count);
+    elements(&mut p.side, p.side_count);
+    elements(&mut p.back, p.back_count);
+    for i in 0..p.lfe_count as usize {
+        p.lfe[i] = bits.read(4) as u8;
+    }
+    for _ in 0..p.assoc_data_count {
+        bits.read(4);
+    }
+    for _ in 0..p.coupling_count {
+        bits.read(1); // cc_element_is_ind_sw
+        bits.read(4);
+    }
+    bits.align();
+    let comment = bits.read(8) as usize;
+    bits.skip(comment * 8);
+    if bits.overrun() {
+        return None;
+    }
+    Some(p)
+}
+
+/// The channel configurations this decoder takes besides 0 (a program config element): those of
+/// ISO/IEC 14496-3 Table 1.19 up to 7 (7 as the 2005 edition has it: eight channels with a centre,
+/// an inner and an outer front pair, a surround pair and LFE), and 11 and 12 of the later editions
+/// (6.1 with a back centre; 7.1 with side and back surround pairs).
+pub fn configuration_supported(channel_configuration: i32) -> bool {
+    matches!(channel_configuration, 1..=7 | 11 | 12)
+}
+
+/// Most audio channels a stream may have here.
+pub const MAX_CHANNELS: usize = 8;
 
 fn object_type(bits: &mut BitReader) -> i32 {
     let mut t = bits.read_i(5);
@@ -94,7 +224,17 @@ pub fn parse(data: &[u8]) -> Option<StreamConfig> {
     if bits.overrun() {
         return None;
     }
-    if c.channel_configuration != 1 && c.channel_configuration != 2 {
+    if c.channel_configuration == 0 {
+        if bits.left() == 0 {
+            c.pce_in_band = true;
+        } else {
+            let pce = read_pce(&mut bits)?;
+            if pce.channels() == 0 || pce.channels() > MAX_CHANNELS {
+                return None;
+            }
+            c.pce = Some(pce);
+        }
+    } else if !configuration_supported(c.channel_configuration) {
         return None;
     }
     if !c.sbr_signalled
@@ -169,12 +309,21 @@ pub fn refusal(data: &[u8]) -> Option<String> {
     if bits.overrun() {
         return Some("the AudioSpecificConfig is cut short".into());
     }
-    if channels != 1 && channels != 2 {
-        return Some(if channels == 0 {
-            "channel configuration 0 (a program config element) is not supported".into()
-        } else {
-            format!("channel configuration {channels} (more than two channels) is not supported")
-        });
+    if channels == 0 && bits.left() > 0 {
+        match read_pce(&mut bits) {
+            None => return Some("the program config element is cut short".into()),
+            Some(p) if p.channels() == 0 || p.channels() > MAX_CHANNELS => {
+                return Some(format!(
+                    "a program of {} channels is not supported (1 to {MAX_CHANNELS})",
+                    p.channels()
+                ))
+            }
+            Some(_) => {}
+        }
+    } else if channels != 0 && !configuration_supported(channels) {
+        return Some(format!(
+            "channel configuration {channels} is not supported (only 0 to 7, 11 and 12)"
+        ));
     }
     let c = parse(data)?;
     if c.sbr_signalled {

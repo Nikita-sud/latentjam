@@ -13,9 +13,12 @@
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
+use lj_core::ChannelLayout;
+
 use crate::bits::BitReader;
 use crate::config::{self, StreamConfig};
 use crate::huffman::HuffTable;
+use crate::program::{Kind, Program, Slot};
 use crate::sbr::Sbr;
 use crate::tables::*;
 
@@ -37,8 +40,8 @@ const SANE_LEVEL: f32 = 16.0;
 /// The noise generator's first state (the phone decoder's).
 const NOISE_SEED: u32 = 0x1f2e3d4c;
 
-/// Room `decode` needs in its output: 2048 samples of two channels.
-pub const MAX_OUTPUT: usize = 2 * FRAME * 2;
+/// Room `decode` needs in its output: 2048 samples of the most channels a stream may have.
+pub const MAX_OUTPUT: usize = 2 * FRAME * config::MAX_CHANNELS;
 
 pub(crate) fn swb_long(i: usize) -> &'static [i16] {
     match i {
@@ -981,26 +984,102 @@ pub enum FrameError {
     Damaged,
 }
 
-/// One AAC stream's decoder (`ljaac::Decoder`): mono and stereo AAC-LC with 1024-sample
-/// frames, with SBR (HE-AAC) and parametric stereo (HE-AAC v2).
+/// Reads a coupling_channel_element (ISO/IEC 14496-3, 4.4.2.1 and 4.6.8.3) to its end and drops
+/// it: its target list, its own channel stream and its gain element lists. What the element
+/// would add to its target channels is not added (see [`FrameDecoder::coupling_elements`]).
+pub(crate) fn skip_coupling(
+    bits: &mut BitReader,
+    channel: &mut Channel,
+    rate_index: i32,
+    quantised: &mut [i32; FRAME],
+) -> bool {
+    let t = tables();
+    bits.read(4); // element_instance_tag
+    let independent = bits.read(1) != 0;
+    let coupled = bits.read(3);
+    let mut gain_lists = 0;
+    for _ in 0..=coupled {
+        gain_lists += 1;
+        let is_pair = bits.read(1) != 0;
+        bits.read(4); // cc_target_tag_select
+        if is_pair {
+            let left = bits.read(1) != 0;
+            let right = bits.read(1) != 0;
+            if left && right {
+                gain_lists += 1;
+            }
+        }
+    }
+    bits.read(1); // cc_domain
+    bits.read(1); // gain_element_sign
+    bits.read(2); // gain_element_scale
+    if !read_channel(bits, channel, false, rate_index, quantised) {
+        return false;
+    }
+    let ics = &channel.ics;
+    for _ in 1..gain_lists {
+        let common = independent || bits.read(1) != 0;
+        if common {
+            if t.scalefactor.decode(bits).is_none() {
+                return false;
+            }
+            continue;
+        }
+        for g in 0..ics.groups as usize {
+            for sfb in 0..ics.max_sfb as usize {
+                if ics.book[g][sfb] != ZERO_BOOK && t.scalefactor.decode(bits).is_none() {
+                    return false;
+                }
+            }
+        }
+    }
+    !bits.overrun()
+}
+
+/// Element ids of a raw_data_block (ISO/IEC 14496-3 Table 4.85).
+const ID_SCE: u32 = 0;
+const ID_CPE: u32 = 1;
+const ID_CCE: u32 = 2;
+const ID_LFE: u32 = 3;
+const ID_DSE: u32 = 4;
+const ID_PCE: u32 = 5;
+const ID_FIL: u32 = 6;
+const ID_END: u32 = 7;
+
+/// One AAC stream's decoder (`ljaac::Decoder`, extended): AAC-LC with 1024-sample frames in
+/// mono, stereo and the multichannel configurations (or a program config element), with SBR
+/// (HE-AAC, one SBR tool per channel element) and parametric stereo (HE-AAC v2, mono streams).
+/// Mono and stereo decode exactly as the phone's decoder does.
 pub struct FrameDecoder {
     config: StreamConfig,
     configured: bool,
     format_known: bool,
     doubled: bool,
     output_channels: usize,
-    channel: [Box<Channel>; 2],
+    /// The channel elements and where they play; `None` until an in-band program config element
+    /// names them.
+    program: Option<Program>,
+    /// The programme's channels, in element order.
+    channel: Vec<Box<Channel>>,
+    /// Where a coupling channel element's own channel stream is read (and dropped).
+    coupling: Box<Channel>,
     long_transform: Imdct,
     short_transform: Imdct,
-    sbr: Option<Box<Sbr>>,
+    /// One SBR tool per channel element (LFE included: it passes the core through the same
+    /// filterbanks, so that every channel keeps the same delay), when the core's rate allows SBR.
+    sbr: Vec<Sbr>,
     pub(crate) noise_seed: u32,
     ms_used: Box<[u8; 8 * MAX_SFB]>,
     quantised: Box<[i32; FRAME]>,
     window: Box<[f32; 2 * FRAME]>,
     block: Box<[f32; 2 * SHORT]>,
     sbr_out: Box<[[f32; 2 * FRAME]; 2]>,
+    /// Per slot: the element came in this access unit; its SBR data came.
+    filled: Vec<bool>,
+    sbr_read: Vec<bool>,
     /// Bits the last `decode` read, up to and including the END element.
     consumed_bits: usize,
+    coupling_elements: u64,
 }
 
 impl Default for FrameDecoder {
@@ -1017,20 +1096,55 @@ impl FrameDecoder {
             format_known: false,
             doubled: false,
             output_channels: 1,
-            channel: [Box::new(Channel::new()), Box::new(Channel::new())],
+            program: None,
+            channel: Vec::new(),
+            coupling: Box::new(Channel::new()),
             long_transform: Imdct::new(FRAME),
             short_transform: Imdct::new(SHORT),
-            sbr: None,
+            sbr: Vec::new(),
             noise_seed: NOISE_SEED,
             ms_used: Box::new([0; 8 * MAX_SFB]),
             quantised: Box::new([0; FRAME]),
             window: Box::new([0.0; 2 * FRAME]),
             block: Box::new([0.0; 2 * SHORT]),
             sbr_out: Box::new([[0.0; 2 * FRAME]; 2]),
+            filled: Vec::new(),
+            sbr_read: Vec::new(),
             consumed_bits: 0,
+            coupling_elements: 0,
         };
         d.reset();
         d
+    }
+
+    fn sbr_allowed(&self) -> bool {
+        (8000..=48000).contains(&self.config.sample_rate)
+    }
+
+    /// Takes `program`: channel state and SBR tools for its elements, the output channel count.
+    fn install(&mut self, program: Program) {
+        let channels = program.channels();
+        self.channel = (0..channels).map(|_| Box::new(Channel::new())).collect();
+        self.sbr = if self.sbr_allowed() {
+            let mono = program.is_mono();
+            program
+                .slots
+                .iter()
+                .filter_map(|s| Sbr::create(self.config.sample_rate, s.channels(), mono))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.filled = vec![false; program.slots.len()];
+        self.sbr_read = vec![false; program.slots.len()];
+        // A mono stream with SBR always comes out as two channels: parametric stereo may start
+        // with any frame, and many files with it name only SBR, or nothing.
+        self.output_channels = if program.is_mono() && self.doubled {
+            2
+        } else {
+            channels
+        };
+        self.program = Some(program);
     }
 
     /// Takes the stream of an AudioSpecificConfig. False when this decoder does not decode it.
@@ -1040,9 +1154,7 @@ impl FrameDecoder {
             return false;
         };
         self.config = c;
-        let core_channels = c.channel_configuration as usize;
-        self.sbr = Sbr::create(c.sample_rate, core_channels).map(Box::new);
-        if c.sbr_signalled && self.sbr.is_none() {
+        if c.sbr_signalled && !self.sbr_allowed() {
             return false;
         }
         // SBR that keeps the core's rate (the "downsampled" mode) is not taken: only the usual
@@ -1051,21 +1163,45 @@ impl FrameDecoder {
             return false;
         }
         self.doubled = c.sbr_signalled;
-        // A mono stream with SBR always comes out as two channels: parametric stereo may start
-        // with any frame, and many files with it name only SBR, or nothing.
-        self.output_channels = if core_channels == 1 && self.doubled {
-            2
-        } else {
-            core_channels
+        let program = match (c.channel_configuration, c.pce) {
+            (0, Some(pce)) => Some(Program::from_pce(&pce)),
+            (0, None) => None,
+            (n, _) => Program::from_configuration(n),
         };
+        if c.channel_configuration != 0 && program.is_none() {
+            return false;
+        }
+        self.program = None;
+        self.channel.clear();
+        self.sbr.clear();
+        self.output_channels = 0;
+        if let Some(p) = program {
+            self.install(p);
+        }
         // Where the configuration says nothing either way, the first frame says whether SBR
         // data rides in its fill elements (it may, for a core of 24 kHz or less).
         let no_sbr =
-            c.sbr_absent || self.sbr.is_none() || (!c.sbr_signalled && c.sample_rate > 24000);
-        self.format_known = no_sbr || c.sbr_signalled;
+            c.sbr_absent || !self.sbr_allowed() || (!c.sbr_signalled && c.sample_rate > 24000);
+        self.format_known = (no_sbr || c.sbr_signalled) && self.program.is_some();
         self.configured = true;
         self.reset();
         true
+    }
+
+    /// Takes the programme `other` learnt from an in-band program config element, when this
+    /// decoder has none yet (a second decoder over the same stream that will not see the access
+    /// unit carrying it first, e.g. after a seek).
+    pub fn adopt_program(&mut self, other: &FrameDecoder) {
+        if self.program.is_none() && self.configured {
+            if let Some(p) = other.program.clone() {
+                self.install(p);
+                self.format_known = other.format_known;
+                self.doubled = other.doubled;
+                if self.program.as_ref().is_some_and(Program::is_mono) && self.doubled {
+                    self.output_channels = 2;
+                }
+            }
+        }
     }
 
     /// The configuration [`configure`](Self::configure) took.
@@ -1079,9 +1215,16 @@ impl FrameDecoder {
     }
 
     /// Whether the high band is off until the stream's next SBR header (after a reset, or a
-    /// frame without usable SBR data). Only for SBR streams.
+    /// frame without usable SBR data), in any channel element but LFE. Only for SBR streams.
     pub fn sbr_waiting_for_header(&self) -> bool {
-        self.doubled && self.sbr.as_ref().is_some_and(|s| s.waiting_for_header())
+        let Some(p) = self.program.as_ref() else {
+            return false;
+        };
+        self.doubled
+            && p.slots
+                .iter()
+                .zip(self.sbr.iter())
+                .any(|(s, sbr)| s.kind != Kind::Lfe && sbr.waiting_for_header())
     }
 
     /// Output sample rate, as [`doubled_rate`](Self::doubled_rate) has it now.
@@ -1089,9 +1232,19 @@ impl FrameDecoder {
         (self.config.sample_rate * if self.doubled { 2 } else { 1 }) as u32
     }
 
-    /// Output channels: 2 for a mono stream with SBR, which may carry parametric stereo.
+    /// Output channels: 2 for a mono stream with SBR, which may carry parametric stereo; 0 while
+    /// the programme is still to come in-band.
     pub fn channels(&self) -> usize {
         self.output_channels
+    }
+
+    /// Where the output channels play, in the desktop's canonical order (`lj_core`'s
+    /// `channel_layout`); the conventional one for the count while no programme is known.
+    pub fn channel_layout(&self) -> ChannelLayout {
+        match self.program.as_ref() {
+            Some(p) if p.channels() == self.output_channels => p.layout,
+            _ => ChannelLayout::default_for(self.output_channels as u16),
+        }
     }
 
     /// Samples per channel a frame decodes to: 1024, or 2048 with SBR.
@@ -1103,15 +1256,14 @@ impl FrameDecoder {
         }
     }
 
-    /// Whether the first frame has been decoded, so that the three values above no longer
-    /// change.
+    /// Whether the first frame has been decoded, so that the values above no longer change.
     pub fn format_known(&self) -> bool {
         self.format_known
     }
 
     /// Whether the stream carried parametric stereo data so far.
     pub fn parametric_stereo(&self) -> bool {
-        self.sbr.as_ref().is_some_and(|s| s.parametric_stereo())
+        self.sbr.iter().any(|s| s.parametric_stereo())
     }
 
     /// Whether perceptual noise substitution has drawn from the stream's noise generator since
@@ -1119,6 +1271,13 @@ impl FrameDecoder {
     /// [`reset`](Self::reset), so noise bands after a seek differ from a straight decode.
     pub fn noise_substituted(&self) -> bool {
         self.noise_seed != NOISE_SEED
+    }
+
+    /// Coupling channel elements read so far. Each is read to its end and dropped: what it
+    /// would add to its target channels (a signal shared by several channels, such as a common
+    /// reverberation) is missing from the output.
+    pub fn coupling_elements(&self) -> u64 {
+        self.coupling_elements
     }
 
     /// Bits the last [`decode`](Self::decode) read: up to and including the END element of a
@@ -1133,23 +1292,31 @@ impl FrameDecoder {
             c.overlap.fill(0.0);
             c.previous_shape = 0;
         }
-        if let Some(s) = self.sbr.as_mut() {
+        for s in self.sbr.iter_mut() {
             s.reset();
         }
     }
 
-    /// Decodes one access unit (a raw_data_block) to interleaved samples. `out` must hold
-    /// [`MAX_OUTPUT`] values; `frame_samples() * channels()` of them are written. A damaged
-    /// access unit gives `Err(Damaged)` and a frame of silence.
+    /// The slot an element of `kind` and `tag` fills in this access unit.
+    fn slot(&self, kind: Kind, tag: u32) -> Option<Slot> {
+        let p = self.program.as_ref()?;
+        let i = p.slot_for(kind, tag as u8, &self.filled)?;
+        Some(p.slots[i])
+    }
+
+    /// Decodes one access unit (a raw_data_block) to interleaved samples in the canonical
+    /// channel order. `out` must hold [`MAX_OUTPUT`] values; `frame_samples() * channels()` of
+    /// them are written. A damaged access unit gives `Err(Damaged)` and a frame of silence.
     pub fn decode(&mut self, data: &[u8], out: &mut [f32]) -> Result<usize, FrameError> {
         if !self.configured {
             return Err(FrameError::NotConfigured);
         }
-        let core_channels = self.config.channel_configuration as usize;
         let rate_index = self.config.sample_rate_index;
         let mut bits = BitReader::new(data);
-        let mut have_element = false;
-        let mut sbr_data = false;
+        self.filled.fill(false);
+        self.sbr_read.fill(false);
+        // The element a fill element's SBR data belongs to: the channel element right before it.
+        let mut last: Option<usize> = None;
         let mut failed = false;
         while !failed {
             let id = bits.read(3);
@@ -1157,33 +1324,41 @@ impl FrameDecoder {
                 failed = true;
                 break;
             }
-            if id == 7 {
-                break; // END
+            if id == ID_END {
+                break;
             }
-            if id == 0 || id == 3 {
-                // single channel or low-frequency element
-                bits.read(4);
-                if have_element || core_channels != 1 || id == 3 {
+            if id == ID_SCE || id == ID_LFE {
+                let tag = bits.read(4);
+                let kind = if id == ID_LFE {
+                    Kind::Lfe
+                } else {
+                    Kind::Single
+                };
+                let Some(slot) = self.slot(kind, tag) else {
                     failed = true;
                     break;
-                }
-                let c = &mut self.channel[0];
+                };
+                let c = &mut self.channel[slot.first];
                 if !read_channel(&mut bits, c, false, rate_index, &mut self.quantised)
+                    // The low-frequency channel has long windows only.
+                    || (kind == Kind::Lfe && c.ics.sequence != ONLY_LONG)
                     || !reconstruct(c, &mut self.quantised, &mut self.noise_seed, None, None)
                 {
                     failed = true;
                     break;
                 }
                 apply_tns(c, rate_index);
-                have_element = true;
-            } else if id == 1 {
-                // channel pair
-                bits.read(4);
-                if have_element || core_channels != 2 {
+                let index = self.index_of(slot);
+                self.filled[index] = true;
+                last = Some(index);
+            } else if id == ID_CPE {
+                let tag = bits.read(4);
+                let Some(slot) = self.slot(Kind::Pair, tag) else {
                     failed = true;
                     break;
-                }
-                let [l, r] = &mut self.channel;
+                };
+                let (head, tail) = self.channel.split_at_mut(slot.first + 1);
+                let (l, r) = (&mut head[slot.first], &mut tail[0]);
                 let common = bits.read(1) != 0;
                 let mut ms_present = 0;
                 self.ms_used.fill(0);
@@ -1243,9 +1418,22 @@ impl FrameDecoder {
                 }
                 apply_tns(l, rate_index);
                 apply_tns(r, rate_index);
-                have_element = true;
-            } else if id == 4 {
-                // data stream element
+                let index = self.index_of(slot);
+                self.filled[index] = true;
+                last = Some(index);
+            } else if id == ID_CCE {
+                if !skip_coupling(
+                    &mut bits,
+                    &mut self.coupling,
+                    rate_index,
+                    &mut self.quantised,
+                ) {
+                    failed = true;
+                    break;
+                }
+                self.coupling_elements += 1;
+                last = None;
+            } else if id == ID_DSE {
                 bits.read(4);
                 let aligned = bits.read(1) != 0;
                 let mut count = bits.read_i(8);
@@ -1256,8 +1444,22 @@ impl FrameDecoder {
                     bits.align();
                 }
                 bits.skip(count as usize * 8);
-            } else if id == 6 {
-                // fill element
+            } else if id == ID_PCE {
+                // In-band: it names the programme of a channel configuration 0 stream that has
+                // none yet. Later ones (and any in a stream whose programme is known) are read
+                // and passed over: the output's channels cannot change within a stream.
+                let Some(pce) = config::read_pce(&mut bits) else {
+                    failed = true;
+                    break;
+                };
+                if self.program.is_none() && self.config.channel_configuration == 0 {
+                    if pce.channels() == 0 || pce.channels() > config::MAX_CHANNELS {
+                        failed = true;
+                        break;
+                    }
+                    self.install(Program::from_pce(&pce));
+                }
+            } else if id == ID_FIL {
                 let mut count = bits.read_i(4);
                 if count == 15 {
                     count += bits.read_i(8) - 1;
@@ -1265,13 +1467,13 @@ impl FrameDecoder {
                 if count > 0 {
                     let end = bits.position() + count as usize * 8;
                     let kind = bits.read(4);
-                    if (kind == 13 || kind == 14) && have_element && !sbr_data {
-                        if let Some(sbr) = self.sbr.as_mut() {
-                            let wanted = self.doubled || !self.format_known;
-                            if wanted {
-                                sbr_data = true;
-                                sbr.parse(&mut bits, count as usize * 8 - 4, kind == 14);
-                            }
+                    if let Some(at) = last.filter(|&at| {
+                        (kind == 13 || kind == 14) && !self.sbr_read[at] && at < self.sbr.len()
+                    }) {
+                        let wanted = self.doubled || !self.format_known;
+                        if wanted {
+                            self.sbr_read[at] = true;
+                            self.sbr[at].parse(&mut bits, count as usize * 8 - 4, kind == 14);
                         }
                     }
                     if bits.position() > end {
@@ -1282,20 +1484,21 @@ impl FrameDecoder {
                     bits.skip(end - p);
                 }
             } else {
-                failed = true; // coupling channels and in-band program configurations
+                failed = true;
             }
             if bits.overrun() {
                 failed = true;
             }
         }
         self.consumed_bits = bits.position();
-        if !have_element {
+        // Every element of the programme must come.
+        if self.program.is_none() || self.filled.iter().any(|&f| !f) {
             failed = true;
         }
         if !self.format_known && !failed {
-            self.doubled = self.doubled || sbr_data;
+            self.doubled = self.doubled || self.sbr_read.iter().any(|&r| r);
             self.format_known = true;
-            if self.doubled && core_channels == 1 {
+            if self.doubled && self.program.as_ref().is_some_and(Program::is_mono) {
                 self.output_channels = 2;
             }
         }
@@ -1307,6 +1510,11 @@ impl FrameDecoder {
             self.reset();
             return Err(FrameError::Damaged);
         }
+        let program = self
+            .program
+            .as_ref()
+            .expect("a decoded frame has a programme");
+        let core_channels = program.channels();
         let mut sane = true;
         for ch in 0..core_channels {
             synthesise(
@@ -1330,35 +1538,53 @@ impl FrameDecoder {
             return Err(FrameError::Damaged);
         }
         if !self.doubled {
-            for n in 0..FRAME {
-                for ch in 0..channels {
-                    let src = if ch < core_channels { ch } else { 0 };
-                    out[n * channels + ch] = self.channel[src].time[n];
+            for ch in 0..core_channels {
+                let at = program.output[ch];
+                let time = &self.channel[ch].time;
+                for n in 0..FRAME {
+                    out[n * channels + at] = time[n];
                 }
             }
             return Ok(FRAME);
         }
-        let second = if core_channels == 2 { 1 } else { 0 };
-        let produced = {
-            let core: [&[f32; FRAME]; 2] = [&self.channel[0].time, &self.channel[second].time];
-            let sbr = self.sbr.as_mut().expect("doubled rate has an SBR tool");
-            sbr.process(core, &mut self.sbr_out)
-        };
-        let wide = &self.sbr_out;
-        for n in 0..2 * FRAME {
-            if channels == 2 {
-                out[2 * n] = wide[0][n];
-                out[2 * n + 1] = if produced == 2 {
-                    wide[1][n]
-                } else {
-                    wide[0][n]
-                };
+        for (slot, sbr) in program.slots.iter().zip(self.sbr.iter_mut()) {
+            let first = slot.first;
+            let second = if slot.kind == Kind::Pair {
+                first + 1
             } else {
-                out[n] = if produced == 2 {
-                    0.5f32 * (wide[0][n] + wide[1][n])
-                } else {
-                    wide[0][n]
-                };
+                first
+            };
+            let produced = {
+                let core: [&[f32; FRAME]; 2] =
+                    [&self.channel[first].time, &self.channel[second].time];
+                sbr.process(core, &mut self.sbr_out)
+            };
+            let wide = &self.sbr_out;
+            if program.is_mono() {
+                // The mono stream's two output channels (parametric stereo, or the same twice).
+                for n in 0..2 * FRAME {
+                    if channels == 2 {
+                        out[2 * n] = wide[0][n];
+                        out[2 * n + 1] = if produced == 2 {
+                            wide[1][n]
+                        } else {
+                            wide[0][n]
+                        };
+                    } else {
+                        out[n] = if produced == 2 {
+                            0.5f32 * (wide[0][n] + wide[1][n])
+                        } else {
+                            wide[0][n]
+                        };
+                    }
+                }
+                continue;
+            }
+            for (k, &w) in wide.iter().enumerate().take(slot.channels()) {
+                let at = program.output[first + k];
+                for n in 0..2 * FRAME {
+                    out[n * channels + at] = w[n];
+                }
             }
         }
         // The same for what SBR made of it: an envelope can ask for any gain.
@@ -1370,5 +1596,13 @@ impl FrameDecoder {
             }
         }
         Ok(2 * FRAME)
+    }
+
+    /// The index of `slot` in the programme.
+    fn index_of(&self, slot: Slot) -> usize {
+        self.program
+            .as_ref()
+            .and_then(|p| p.slots.iter().position(|s| s.first == slot.first))
+            .unwrap_or(0)
     }
 }

@@ -32,7 +32,7 @@
 
 use std::io::{Read, Seek};
 
-use lj_core::{Decoder, Error, PcmFormat, Result};
+use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
 use lj_mp4::Mp4Demuxer;
 
 use crate::adts::{AdtsFrame, AdtsIndex};
@@ -192,6 +192,7 @@ pub struct AacReader<R> {
     dec: FrameDecoder,
     rate: u32,
     channels: usize,
+    layout: ChannelLayout,
     frame_samples: usize,
     /// The first packet that decodes: the ones before it give no sound.
     lead: usize,
@@ -316,6 +317,14 @@ impl<R: Read + Seek> AacReader<R> {
         // The decoder that plays: fresh, from the first packet, as the phone's.
         let mut play = FrameDecoder::new();
         play.configure(&asc);
+        // A programme the trial learnt from an in-band program config element.
+        play.adopt_program(&dec);
+        let layout = dec.channel_layout();
+        if channels == 0 {
+            return Err(Error::Unsupported(
+                "lj-codec-aac: channel configuration 0 without a program config element".into(),
+            ));
+        }
         Ok(AacReader {
             src,
             kind,
@@ -323,6 +332,7 @@ impl<R: Read + Seek> AacReader<R> {
             dec: play,
             rate,
             channels,
+            layout,
             frame_samples,
             lead,
             usable,
@@ -404,6 +414,18 @@ impl<R: Read + Seek> AacReader<R> {
 
     pub fn channels(&self) -> usize {
         self.channels
+    }
+
+    /// Where the channels play (the output is in the canonical order of `lj_core`'s
+    /// `channel_layout`), with the matrix downmix a program config element asks for.
+    pub fn channel_layout(&self) -> ChannelLayout {
+        self.layout
+    }
+
+    /// Coupling channel elements read and dropped so far (see
+    /// [`FrameDecoder::coupling_elements`]).
+    pub fn coupling_elements(&self) -> u64 {
+        self.dec.coupling_elements()
     }
 
     /// Samples per channel of one access unit: 1024, or 2048 with SBR.
@@ -640,6 +662,10 @@ impl<R: Read + Seek + Send> Decoder for AacDecoder<R> {
             sample_rate: self.reader.sample_rate(),
             channels: self.reader.channels() as u16,
         }
+    }
+
+    fn channel_layout(&self) -> ChannelLayout {
+        self.reader.channel_layout()
     }
 
     /// Exact: the frames that will be played, at the output sample rate.

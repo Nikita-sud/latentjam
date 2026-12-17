@@ -23,13 +23,13 @@ use crate::tables::*;
 // ------------------------------------------------------------------------------- helpers
 
 #[derive(Default)]
-struct BitWriter {
-    bytes: Vec<u8>,
+pub(crate) struct BitWriter {
+    pub(crate) bytes: Vec<u8>,
     used: usize,
 }
 
 impl BitWriter {
-    fn put(&mut self, value: u32, count: u32) {
+    pub(crate) fn put(&mut self, value: u32, count: u32) {
         for i in (0..count).rev() {
             if self.used.is_multiple_of(8) {
                 self.bytes.push(0);
@@ -41,8 +41,15 @@ impl BitWriter {
         }
     }
 
-    fn code(&mut self, row: &HuffRow) {
+    pub(crate) fn code(&mut self, row: &HuffRow) {
         self.put(row.code, row.length as u32);
+    }
+
+    /// Zero bits up to the next byte boundary.
+    pub(crate) fn align(&mut self) {
+        while !self.used.is_multiple_of(8) {
+            self.put(0, 1);
+        }
     }
 }
 
@@ -50,7 +57,7 @@ const MONO44: [u8; 2] = [0x12, 0x08];
 const STEREO44: [u8; 2] = [0x12, 0x10];
 
 /// A long-window channel whose first `bands` scalefactor bands are all noise of one level.
-fn noise_channel(
+pub(crate) fn noise_channel(
     w: &mut BitWriter,
     global_gain: u32,
     noise_start: u32,
@@ -101,7 +108,7 @@ fn configured(config: &[u8]) -> FrameDecoder {
     d
 }
 
-fn sf_row(delta: i32) -> &'static HuffRow {
+pub(crate) fn sf_row(delta: i32) -> &'static HuffRow {
     HCB_SF
         .iter()
         .find(|r| r.value[0] as i32 == delta + 60)
@@ -268,7 +275,7 @@ fn streams_outside_the_decoder_are_refused() {
     assert!(d.configure(&MONO44) && d.channels() == 1 && d.sample_rate() == 44100);
     assert!(d.configure(&STEREO44) && d.channels() == 2 && d.frame_samples() == 1024);
     for (config, what) in [
-        (&[0x12u8, 0x30][..], "5.1"),
+        (&[0x12u8, 0x40][..], "channel configuration 8"),
         (&[0x0a, 0x10][..], "AAC Main"),
         (&[0x12, 0x14][..], "960-sample frames"),
         (&[0x16, 0x90][..], "reserved sample rate"),
@@ -436,7 +443,7 @@ fn every_codeword_of_every_code_decodes_to_its_row() {
 
 /// Writes one codeword of spectral book `book` for `values` (2 or 4 of them) with its sign bits
 /// and escapes.
-fn put_spectral(w: &mut BitWriter, book: usize, values: &[i32]) {
+pub(crate) fn put_spectral(w: &mut BitWriter, book: usize, values: &[i32]) {
     let unsigned = book == 3 || book == 4 || book >= 7;
     let key: Vec<i32> = values
         .iter()
@@ -1033,7 +1040,7 @@ fn sbr_configurations_double_the_rate_and_make_stereo() {
 
 // ------------------------------------------------------------------------------------ ADTS
 
-fn adts_frame(payload: &[u8], blocks: u8, protected: bool) -> Vec<u8> {
+pub(crate) fn adts_frame(payload: &[u8], blocks: u8, protected: bool) -> Vec<u8> {
     let header = if protected {
         9 + 2 * (blocks as usize - 1)
     } else {
