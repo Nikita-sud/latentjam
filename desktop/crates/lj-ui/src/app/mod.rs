@@ -560,6 +560,16 @@ impl App {
                     // The seek line's picture can be laid from the next frame on.
                     picture.set_window(raw);
                     lj_platform::on_reopen(move || lj_platform::show_window(raw));
+                    // The title bar over the window's top: gone in full screen, back after it.
+                    // The window is laid out again with what is true now.
+                    {
+                        let player = player.clone();
+                        let player_tx = player_tx.clone();
+                        lj_platform::on_title_bar_height(raw, move |height| {
+                            crate::ui::layout::set_title_bar(height);
+                            let _ = player_tx.unbounded_send(player.state());
+                        });
+                    }
                     // Closed, hidden (⌘H), in the Dock, wholly covered, on another Space, or the
                     // screen asleep: nothing is drawn. Back on screen: one frame with what is
                     // true now.
