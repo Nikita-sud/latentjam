@@ -64,6 +64,9 @@ pub use os::on_files_opened;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::SystemMediaControls;
 
+/// The playing track's cover as a cache file, for MPRIS (built on Linux, and in tests).
+#[cfg(any(target_os = "linux", test))]
+mod cover_files;
 #[cfg(target_os = "linux")]
 mod linux_mpris;
 /// MPRIS as the app's media controls see it (built on Linux, and in tests everywhere).
