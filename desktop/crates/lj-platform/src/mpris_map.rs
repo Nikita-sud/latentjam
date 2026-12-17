@@ -116,6 +116,18 @@ pub fn player_state(
     }
 }
 
+/// `now` as it is `ran_ms` later: the position runs on while playing, up to the track's end.
+pub fn advanced(now: &NowPlaying, ran_ms: u64) -> NowPlaying {
+    let mut n = now.clone();
+    if n.playing {
+        n.position_ms = n.position_ms.saturating_add(ran_ms);
+        if n.duration_ms > 0 {
+            n.position_ms = n.position_ms.min(n.duration_ms);
+        }
+    }
+    n
+}
+
 /// The track's key for its MPRIS id: the app's id when the details give it, else one made of what
 /// `NowPlaying` says (two tracks alike in title, artist, album and length share it then).
 fn track_key(now: &NowPlaying, details: Option<&MediaDetails>) -> String {
@@ -265,6 +277,13 @@ mod tests {
                 .track_id,
             m.track_id
         );
+    }
+
+    #[test]
+    fn a_position_given_earlier_runs_on_only_while_playing() {
+        assert_eq!(advanced(&now(true), 1_000).position_ms, 13_345);
+        assert_eq!(advanced(&now(true), 10_000_000).position_ms, 200_000);
+        assert_eq!(advanced(&now(false), 1_000).position_ms, 12_345);
     }
 
     #[test]

@@ -11,19 +11,22 @@
 //! the cover as a file's address, so covers are written to the cache (`cover_files.rs`).
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use lj_core::{Artwork, MediaButton, MediaCommand, MediaControls, MediaDetails, NowPlaying};
 use lj_dbus::mpris::{file_uri, PlayerState, Service};
 
 use crate::cover_files::CoverFiles;
-use crate::mpris_map::{action, player_state, root_state, Action};
+use crate::mpris_map::{action, advanced, player_state, root_state, Action};
 
 type Slot<T> = Arc<Mutex<Option<Box<dyn Fn(T) + Send>>>>;
 
 /// The MPRIS service of this program.
 pub struct SystemMediaControls {
     service: Service,
-    now: Option<NowPlaying>,
+    /// The last state the player handed over, and when.
+    now: Option<(NowPlaying, Instant)>,
+    /// Taken with the next `set_now_playing`, so a track's details and its state go out together.
     details: Option<MediaDetails>,
     art_url: Option<String>,
     covers: CoverFiles,
@@ -62,9 +65,15 @@ impl SystemMediaControls {
         self.service.bus_name()
     }
 
+    /// Hands the service the state as it is now: a position given a while ago has run on since,
+    /// if the track plays (else a cover arriving later would read as a jump back).
     fn publish(&self) {
+        let now = self.now.as_ref().map(|(n, at)| {
+            let ran = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+            advanced(n, ran)
+        });
         self.service.set_player(player_state(
-            self.now.as_ref(),
+            now.as_ref(),
             self.details.as_ref(),
             self.art_url.as_deref(),
         ));
@@ -79,7 +88,7 @@ fn call<T>(slot: &Slot<T>, value: T) {
 
 impl MediaControls for SystemMediaControls {
     fn set_now_playing(&mut self, now: Option<&NowPlaying>) {
-        self.now = now.cloned();
+        self.now = now.map(|n| (n.clone(), Instant::now()));
         self.publish();
     }
 
@@ -100,9 +109,10 @@ impl MediaControls for SystemMediaControls {
         self.publish();
     }
 
+    /// Kept for the next `set_now_playing`, which the player sends after it: published alone, a
+    /// new track's details would show for a moment beside the old track's title.
     fn set_details(&mut self, details: Option<&MediaDetails>) {
         self.details = details.cloned();
-        self.publish();
     }
 
     fn set_command_handler(&mut self, handler: Box<dyn Fn(MediaCommand) + Send>) {
