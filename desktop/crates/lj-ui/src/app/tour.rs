@@ -5,10 +5,10 @@
 //! frames) from outside the process: `LATENTJAM_TOUR=<seconds per step>`. Each step is written
 //! to standard error as `[tour] <n> <step> <ms since the Unix epoch>` when it is taken, so a
 //! sampler started beside the app can name its samples. The steps are ordinary messages: the
-//! pages, Page Down on the long lists (covers come in as rows pass), album pages, the queue, a
-//! track played (into whatever output the app was given), the big player while the window's
-//! size changes (the size is only reported to the page, the window keeps its own), and the rest
-//! after.
+//! pages, the Map zoomed and moved, Page Down on the long lists (covers come in as rows pass),
+//! album pages, the queue, a track played (into whatever output the app was given), the big
+//! player while the window's size changes (the size is only reported to the page, the window
+//! keeps its own), and the rest after.
 //!
 //! Debug builds only (`debug_assertions`): a shipped build never reads the variable. To measure
 //! an optimised build, build the release profile with its debug assertions turned on
@@ -20,6 +20,8 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
+use super::map::lens::MapLens;
+use super::map::Mp;
 use super::{Message, Page, Panel};
 
 /// The steps: a name for the log and the message it sends (none: only a mark).
@@ -28,6 +30,18 @@ fn steps() -> Vec<(&'static str, Option<Message>)> {
     let mut s: Vec<(&'static str, Option<Message>)> = vec![("start", None)];
     s.push(("for-you", Some(Message::Go(Page::ForYou))));
     s.push(("map", Some(Message::Go(Page::Map))));
+    // Zoomed in and moved about: each view a new picture of the dots, larger than the canvas.
+    let map = |m: Mp| Some(Message::Map(m));
+    for _ in 0..3 {
+        s.push(("map-zoom-in", map(Mp::ZoomBy(1.6))));
+    }
+    for (dx, dy) in [(240.0, 0.0), (0.0, 180.0), (-320.0, -60.0)] {
+        s.push(("map-pan", map(Mp::Pan(dx, dy))));
+        s.push(("map-settle", map(Mp::Settle)));
+    }
+    s.push(("map-lens", map(Mp::Lens(MapLens::NeverPlayed))));
+    s.push(("map-lens-back", map(Mp::Lens(MapLens::Worlds))));
+    s.push(("map-reset", map(Mp::Reset)));
     s.push(("playlists", Some(Message::Go(Page::Playlists))));
     s.push(("tracks", Some(Message::Go(Page::Tracks))));
     for _ in 0..8 {
