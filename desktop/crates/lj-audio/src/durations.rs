@@ -5,7 +5,8 @@
 //! decode a library to learn how long its songs are.
 //!
 //! Covers FLAC (STREAMINFO), MP4 (`mvhd`), Ogg Opus, Vorbis and FLAC (the last page's granule
-//! position), WAV (`fmt ` and `data`) and MP3 (the Xing/Info frame count, else the first frame's
+//! position), WAV (`fmt ` and `data`), Matroska/WebM (the Segment's Duration less CodecDelay)
+//! and MP3 (the Xing/Info frame count, else the first frame's
 //! bit rate over the audio's length). `None` for anything else or anything malformed; the player
 //! then learns the length when the file is opened.
 
@@ -22,6 +23,8 @@ pub fn duration_ms(source: &dyn RandomAccessSource) -> Option<u64> {
         wav(source)
     } else if at(&head, 4, b"ftyp") {
         mp4(source)
+    } else if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        lj_tags::matroska::duration_ms(source)
     } else if head.starts_with(b"ID3") {
         let after = id3_length(source);
         match read(source, after, 4) {
@@ -287,6 +290,23 @@ mod tests {
         info[14..18].copy_from_slice(&88_200u32.to_be_bytes());
         f.extend(info);
         assert_eq!(ms(&f[..]), Some(2000));
+    }
+
+    #[test]
+    fn matroska_duration_less_codec_delay() {
+        use lj_mkv::mux::{mux, MuxPacket, MuxTrack, Options};
+        let mut t = MuxTrack::audio("A_OPUS", Vec::new(), 48000.0, 2);
+        t.codec_delay_ns = 6_500_000;
+        let p = [MuxPacket {
+            ts_ns: 0,
+            data: vec![0xFC, 0],
+            discard_padding_ns: 0,
+        }];
+        let o = Options {
+            duration_ns: Some(186_506_500_000),
+            ..Options::default()
+        };
+        assert_eq!(ms(&mux(&t, &p, &o)), Some(186_500));
     }
 
     #[test]

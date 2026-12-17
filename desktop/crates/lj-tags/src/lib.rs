@@ -32,6 +32,7 @@ pub mod id3_text;
 pub mod id3v1;
 pub mod id3v22_album_probe;
 pub mod kt;
+pub mod matroska;
 pub mod mp4_album_probe;
 pub mod mp4_boxes;
 pub mod mp4_tag_codec;
@@ -74,12 +75,16 @@ pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagS
     tag_codec::read(source)
 }
 
-/// The file's cover, at most `max_bytes` long (Kotlin's default is [`MAX_COVER_BYTES`]).
+/// The file's cover, at most `max_bytes` long (Kotlin's default is [`MAX_COVER_BYTES`]). For
+/// Matroska and WebM, which no tag codec takes, the cover attachment ([`matroska`]).
 pub fn read_cover(
     source: &dyn RandomAccessSource,
     max_bytes: i32,
 ) -> std::io::Result<Option<CoverPicture>> {
-    tag_codec::read_cover(source, max_bytes)
+    match tag_codec::read_cover(source, max_bytes)? {
+        Some(c) => Ok(Some(c)),
+        None => matroska::read_cover(source, max_bytes),
+    }
 }
 
 /// The file's embedded lyrics.

@@ -1524,6 +1524,7 @@ dependencies = [
  "lj-codecs",
  "lj-core",
  "lj-dsp",
+ "lj-mkv",
  "lj-tags",
  "rubato",
 ]
@@ -1712,6 +1713,9 @@ dependencies = [
 [[package]]
 name = "lj-tags"
 version = "0.1.0"
+dependencies = [
+ "lj-mkv",
+]
 
 [[package]]
 name = "lj-ui"
