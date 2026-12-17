@@ -7,13 +7,15 @@
 //! hands them the player's state and passes the clients' requests on.
 //!
 //! The service answers on its connection's thread, which sleeps until a client calls; the state
-//! goes out from the thread that hands it over, and only what changed is signalled.
+//! goes out from the thread that hands it over, and only what changed is signalled. MPRIS takes
+//! the cover as a file's address, so covers are written to the cache (`cover_files.rs`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lj_core::{MediaButton, MediaCommand, MediaControls, MediaDetails, NowPlaying};
-use lj_dbus::mpris::{PlayerState, Service};
+use lj_core::{Artwork, MediaButton, MediaCommand, MediaControls, MediaDetails, NowPlaying};
+use lj_dbus::mpris::{file_uri, PlayerState, Service};
 
+use crate::cover_files::CoverFiles;
 use crate::mpris_map::{action, player_state, root_state, Action};
 
 type Slot<T> = Arc<Mutex<Option<Box<dyn Fn(T) + Send>>>>;
@@ -24,6 +26,7 @@ pub struct SystemMediaControls {
     now: Option<NowPlaying>,
     details: Option<MediaDetails>,
     art_url: Option<String>,
+    covers: CoverFiles,
     buttons: Slot<MediaButton>,
     commands: Slot<MediaCommand>,
 }
@@ -48,6 +51,7 @@ impl SystemMediaControls {
             now: None,
             details: None,
             art_url: None,
+            covers: CoverFiles::new(crate::app_dirs().cache.join("mpris-covers")),
             buttons,
             commands,
         })
@@ -81,6 +85,19 @@ impl MediaControls for SystemMediaControls {
 
     fn set_button_handler(&mut self, handler: Box<dyn Fn(MediaButton) + Send>) {
         *self.buttons.lock().unwrap_or_else(PoisonError::into_inner) = Some(handler);
+    }
+
+    /// Written to the cache and given by its address; a cover that cannot be written is shown as
+    /// none.
+    fn set_artwork(&mut self, artwork: Option<Artwork>) {
+        self.art_url = artwork.and_then(|art| match self.covers.export(&art) {
+            Ok(path) => file_uri(&path),
+            Err(e) => {
+                eprintln!("[media] the cover could not be written for MPRIS: {e}");
+                None
+            }
+        });
+        self.publish();
     }
 
     fn set_details(&mut self, details: Option<&MediaDetails>) {
