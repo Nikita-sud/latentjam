@@ -839,6 +839,22 @@ fn a_still_map_builds_and_draws_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn the_dots_picture_is_let_go_off_the_page_and_drawn_again_on_return() {
+    let root = scratch("release");
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let stand = synthetic(800, 8, 9);
+    let mut a = ready(&root, true, 1280.0, 800.0, &stand);
+    settle(&mut r, &mut a);
+    assert!(a.map.picture.is_some(), "a picture on the page");
+    let _ = a.update(Message::Go(Page::Tracks));
+    assert!(a.map.picture.is_none(), "kept off the page");
+    let _ = a.update(Message::Go(Page::Map));
+    settle(&mut r, &mut a);
+    assert!(a.map.picture.is_some(), "drawn again on return");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// What a frame costs at 3k, 10k and 30k dots on each renderer: a still frame (the picture
 /// shown as drawn), a frame while the view moves (the last picture moved and scaled; the
 /// picture itself is drawn on its worker, measured apart). Only with `LATENTJAM_MAP_SHOTS`.

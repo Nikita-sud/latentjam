@@ -471,7 +471,17 @@ impl App {
     /// Builds the page when its inputs changed and asks for the picture of the view: called
     /// after every message, a few comparisons when nothing changed.
     pub fn sync_map(&mut self) -> Task<Message> {
-        if !self.map_in_view() || !self.smart_available() {
+        if !self.map_in_view() {
+            // Off screen the dots' picture is let go (at 2x on a 1280-point window it is 17 MB,
+            // zoomed in 38 MB, and its texture as much again): the worker draws it again in a
+            // few milliseconds when the page comes back.
+            if self.map.picture.is_some() || self.map.asked.is_some() {
+                self.map.picture = None;
+                self.map.asked = None;
+            }
+            return Task::none();
+        }
+        if !self.smart_available() {
             return Task::none();
         }
         let snapshot = self.map_snapshot();
@@ -705,6 +715,10 @@ impl App {
             }
             Mp::Picture(p) => {
                 self.map.counters.pictures_drawn += 1;
+                // One finished after the page was left is not kept.
+                if !self.map_in_view() {
+                    return Task::none();
+                }
                 if self.map.picture.as_ref().is_none_or(|old| p.id > old.id) {
                     self.map.picture = Some(*p);
                 }
