@@ -3,8 +3,9 @@
 
 //! Audio sample entries (`stsd`): the ISO `AudioSampleEntry`, QuickTime sound descriptions
 //! versions 0, 1 and 2, and the codec configuration boxes this crate understands: the ALAC magic
-//! cookie (`alac`, also inside a QuickTime `wave` atom) and the MPEG-4 elementary stream
-//! descriptor (`esds`, ISO/IEC 14496-1 descriptors).
+//! cookie (`alac`, also inside a QuickTime `wave` atom), the MPEG-4 elementary stream
+//! descriptor (`esds`, ISO/IEC 14496-1 descriptors) and the FLAC specific box (`dfLa`, from
+//! "Encapsulation of FLAC in ISO Base Media File Format").
 
 use lj_core::Result;
 
@@ -45,6 +46,9 @@ pub enum CodecConfig {
     Alac(Vec<u8>),
     /// `mp4a` (or another entry) with an `esds` box.
     Esds(EsDescriptor),
+    /// `fLaC` with a `dfLa` box: the FLAC metadata blocks (STREAMINFO first, each with its
+    /// 4-byte block header), without the box's version and flags.
+    Flac(Vec<u8>),
     /// No configuration this crate knows.
     None,
 }
@@ -82,6 +86,14 @@ impl AudioSampleEntry {
     pub fn alac_cookie(&self) -> Option<&[u8]> {
         match &self.config {
             CodecConfig::Alac(c) if self.codec() == *b"alac" => Some(c),
+            _ => None,
+        }
+    }
+
+    /// The FLAC metadata blocks, if this is a `fLaC` entry with a `dfLa` box.
+    pub fn flac_metadata(&self) -> Option<&[u8]> {
+        match &self.config {
+            CodecConfig::Flac(m) if self.codec() == *b"fLaC" => Some(m),
             _ => None,
         }
     }
@@ -212,6 +224,18 @@ fn scan_extensions(ext: &[u8], entry: &mut AudioSampleEntry, depth: u32) -> Resu
             b"esds" => {
                 if matches!(entry.config, CodecConfig::None) {
                     entry.config = CodecConfig::Esds(parse_esds(child.body)?);
+                }
+            }
+            // A full box (version 0, flags 0) around the metadata blocks; STREAMINFO (type 0,
+            // 34 bytes) must come first.
+            b"dfLa" => {
+                let b = child.body;
+                if matches!(entry.config, CodecConfig::None)
+                    && b.len() >= 4 + 4 + 34
+                    && b[0] == 0
+                    && b[4] & 0x7F == 0
+                {
+                    entry.config = CodecConfig::Flac(b[4..].to_vec());
                 }
             }
             b"chan" => {

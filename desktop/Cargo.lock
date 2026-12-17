@@ -1587,6 +1587,7 @@ name = "lj-codecs"
 version = "0.1.0"
 dependencies = [
  "lj-core",
+ "lj-mp4",
 ]
 
 [[package]]
