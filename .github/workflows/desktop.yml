@@ -30,11 +30,13 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # About one and a half times each job's expected length. Run 49616443262 took 31.5 (Linux),
-    # 47.8 (Windows x64), 52.4 (Windows arm64) and 50.6 (macOS) minutes before the model's kernels
-    # were optimised in debug builds, which is expected to take some 5 to 6 minutes off the x86-64
-    # jobs (the analysis' unit tests and the fingerprint test) and little off the Arm ones. Hosted
-    # runners vary: one Windows x64 run went 1.7 times slower throughout and hit the old 60.
+    # About one and a half times each job's expected length. Run 49728268934 took 63.6 (Windows
+    # x64), 56.9 (Windows arm64) and 44.9 (macOS) minutes, most of it compiling the release
+    # tests as whole-program builds; run 49718597807 took 27.2 on Linux. With those tests in
+    # `ci-release` (a third of the compile time on a developer's machine: 48 s against 146 s)
+    # and the shipped binary built once on its own (71 s there), the jobs are expected to take
+    # about 54 (Windows x64), 50 (Windows arm64), 41 (macOS) and 25 (Linux) minutes. Hosted
+    # runners vary: one Windows x64 run went 1.7 times slower throughout.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -45,13 +47,13 @@ jobs:
             timeout: 40
           - name: Windows x64
             os: windows-2025
-            timeout: 65
+            timeout: 80
           - name: Windows arm64
             os: windows-11-arm
-            timeout: 80
+            timeout: 75
           - name: macOS arm64
             os: macos-15
-            timeout: 75
+            timeout: 60
     defaults:
       run:
         shell: bash
@@ -114,8 +116,11 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests, debug build
         run: cargo test --locked --workspace --no-fail-fast
+      # The optimised build's tests, in `ci-release`: the release profile's levels without its
+      # whole-program link-time optimisation (see desktop/Cargo.toml). The shipped profile is
+      # built below.
       - name: Tests, release build
-        run: cargo test --locked --workspace --release --no-fail-fast
+        run: cargo test --locked --workspace --profile ci-release --no-fail-fast
       # Pictures of the program's window taken by the tests above (app/tests/windows_window.rs),
       # with what the program wrote, for a person to look at. They show the app on three made-up
       # songs and nothing else. Kept with this run for a week; not published anywhere.
@@ -128,7 +133,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Tests without vector code
-        run: cargo test --locked --release -p lj-infer --no-fail-fast
+        run: cargo test --locked --profile ci-release -p lj-infer --no-fail-fast
         env:
           LJ_INFER_NO_SIMD: "1"
       - name: Release binary
