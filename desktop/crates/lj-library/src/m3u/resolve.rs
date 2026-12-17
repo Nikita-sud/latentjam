@@ -32,7 +32,9 @@
 //! from tags. A ruled-out track is not accepted by that step or any later one; the next step may
 //! still find another. Missing evidence contradicts nothing.
 
+use std::borrow::{Borrow, Cow};
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use crate::kt;
 use crate::track::{TrackDescriptor, TrackId};
@@ -141,8 +143,9 @@ struct LibraryTrack {
     /// The credited individuals, normalised: a row naming one of them names the track's artist.
     artists: Vec<String>,
     album: Option<String>,
-    /// The file path's names, decomposed, from the first folder down to the file.
-    names: Option<Vec<String>>,
+    /// The file path's names, decomposed, from the first folder down to the file, joined by `/`
+    /// (which no name holds): one allocation where a list of names would take one each.
+    names: Option<Box<str>>,
     /// The title can be written in an M3U row (the export then writes no private id).
     title_line_safe: bool,
 }
@@ -151,13 +154,67 @@ struct LibraryTrack {
 pub struct M3uLibrary {
     platform: Platform,
     tracks: Vec<LibraryTrack>,
-    by_id: HashMap<TrackId, Vec<u32>>,
-    by_exact_path: HashMap<String, Vec<u32>>,
+    by_id: Index<TrackId>,
+    by_exact_path: Index<String>,
     /// Only where the platform folds names (on Linux it would repeat `by_exact_path`).
-    by_folded_path: HashMap<String, Vec<u32>>,
-    by_file_name: HashMap<String, Vec<u32>>,
-    by_title: HashMap<String, Vec<u32>>,
-    by_artist_title: HashMap<(String, String), Vec<u32>>,
+    by_folded_path: Index<String>,
+    by_file_name: Index<String>,
+    by_title: Index<String>,
+    by_artist_title: Index<(String, String)>,
+}
+
+/// The end of an [`Index`] chain.
+const END: u32 = u32::MAX;
+
+/// Tracks by one key without a list per key: each key holds its last track, and each track the
+/// one before it under the same key. Most keys name one track, and a list each nearly doubled
+/// the prepared library's memory. A track is put in an index once at most.
+struct Index<K> {
+    last: HashMap<K, u32>,
+    previous: Vec<u32>,
+}
+
+impl<K: Hash + Eq> Index<K> {
+    fn new() -> Index<K> {
+        Index {
+            last: HashMap::new(),
+            previous: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, key: K, index: u32) {
+        let at = index as usize;
+        if self.previous.len() <= at {
+            self.previous.resize(at + 1, END);
+        }
+        self.previous[at] = self.last.insert(key, index).unwrap_or(END);
+    }
+
+    /// The tracks under `key`, in the order they were put there.
+    fn get<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<Vec<u32>>
+    where
+        K: Borrow<Q>,
+    {
+        let mut at = *self.last.get(key)?;
+        let mut tracks = Vec::new();
+        while at != END {
+            tracks.push(at);
+            at = self.previous[at as usize];
+        }
+        tracks.reverse();
+        Some(tracks)
+    }
+
+    fn contains_key<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        self.last.contains_key(key)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.last.is_empty()
+    }
 }
 
 /// What the steps saw on their way to finding nothing.
@@ -240,12 +297,12 @@ impl M3uLibrary {
         let mut library = M3uLibrary {
             platform,
             tracks: Vec::new(),
-            by_id: HashMap::new(),
-            by_exact_path: HashMap::new(),
-            by_folded_path: HashMap::new(),
-            by_file_name: HashMap::new(),
-            by_title: HashMap::new(),
-            by_artist_title: HashMap::new(),
+            by_id: Index::new(),
+            by_exact_path: Index::new(),
+            by_folded_path: Index::new(),
+            by_file_name: Index::new(),
+            by_title: Index::new(),
+            by_artist_title: Index::new(),
         };
         for track in tracks {
             let index = index_of(library.tracks.len());
@@ -253,34 +310,31 @@ impl M3uLibrary {
             let mut names = None;
             if let Some(path) = &path {
                 if path.is_absolute() {
-                    push(&mut library.by_exact_path, path.exact_key(), index);
+                    library.by_exact_path.insert(path.exact_key(), index);
                     if folds {
-                        push(&mut library.by_folded_path, path.key(platform), index);
+                        library.by_folded_path.insert(path.key(platform), index);
                     }
                 }
                 let rooted = match path.root {
                     PathRoot::Root => canonical_storage_root(&path.names),
                     _ => (&path.names[..]).into(),
                 };
-                let decomposed: Vec<String> =
-                    rooted.iter().map(|n| canonical(n).into_owned()).collect();
+                let decomposed: Vec<Cow<'_, str>> = rooted.iter().map(|n| canonical(n)).collect();
                 let file = kt::lowercase(decomposed.last().expect("a path with names"));
-                push(&mut library.by_file_name, file, index);
-                names = Some(decomposed);
+                library.by_file_name.insert(file, index);
+                names = Some(decomposed.join("/").into_boxed_str());
             }
             let title = norm(track.title.as_deref());
             let artist = norm(track.artist.as_deref());
             if let Some(title) = &title {
-                push(&mut library.by_title, title.clone(), index);
+                library.by_title.insert(title.clone(), index);
                 if let Some(artist) = &artist {
-                    push(
-                        &mut library.by_artist_title,
-                        (artist.clone(), title.clone()),
-                        index,
-                    );
+                    library
+                        .by_artist_title
+                        .insert((artist.clone(), title.clone()), index);
                 }
             }
-            push(&mut library.by_id, track.id.clone(), index);
+            library.by_id.insert(track.id.clone(), index);
             library.tracks.push(LibraryTrack {
                 id: track.id.clone(),
                 seconds: track.duration_ms.filter(|&ms| ms > 0).map(|ms| ms / 1000),
@@ -332,7 +386,7 @@ impl M3uLibrary {
         };
 
         if let Some(hinted) = &entry.private_id {
-            if let Some(index) = self.pick(self.by_id.get(hinted), entry, &mut why) {
+            if let Some(index) = self.pick(self.by_id.get(hinted).as_deref(), entry, &mut why) {
                 if self.agrees_with_private_id(entry, index, written) {
                     return found(index, MatchKind::PrivateId);
                 }
@@ -344,7 +398,7 @@ impl M3uLibrary {
                 // The row has nothing but the id and its EXTINF. Only the duration can rule the
                 // track out: the artist of such a row is read from a label that may not split
                 // where the tags do.
-                if let Some(index) = self.pick(self.by_id.get(&id), entry, &mut why) {
+                if let Some(index) = self.pick(self.by_id.get(&id).as_deref(), entry, &mut why) {
                     if !self.contradicts(entry, index, false, &mut why) {
                         return found(index, MatchKind::PrivateId);
                     }
@@ -366,7 +420,7 @@ impl M3uLibrary {
             .collect();
         for form in forms.iter().filter(|f| f.is_absolute()) {
             if let Some(candidates) = self.by_exact_path.get(&form.exact_key()) {
-                return match self.pick(Some(candidates), entry, &mut why) {
+                return match self.pick(Some(&candidates), entry, &mut why) {
                     Some(index) => found(index, MatchKind::ExactPath),
                     None => Resolution::NotFound(UnresolvedReason::Ambiguous),
                 };
@@ -375,7 +429,7 @@ impl M3uLibrary {
         if !self.by_folded_path.is_empty() {
             for form in forms.iter().filter(|f| f.is_absolute()) {
                 if let Some(candidates) = self.by_folded_path.get(&form.key(self.platform)) {
-                    return match self.pick(Some(candidates), entry, &mut why) {
+                    return match self.pick(Some(&candidates), entry, &mut why) {
                         Some(index) => found(index, MatchKind::NormalizedPath),
                         None => Resolution::NotFound(UnresolvedReason::Ambiguous),
                     };
@@ -423,7 +477,7 @@ impl M3uLibrary {
             if let Some(candidates) = self.by_artist_title.get(&(artist.clone(), title.clone())) {
                 // Identical tags the duration cannot split: the file name may still point at one
                 // of them, but never at an unrelated track.
-                let index = match self.pick(Some(candidates), entry, &mut why) {
+                let index = match self.pick(Some(&candidates), entry, &mut why) {
                     Some(index) => index,
                     None => match path_match
                         .as_ref()
@@ -463,7 +517,7 @@ impl M3uLibrary {
         for candidates in title_steps.into_iter().flatten() {
             // A tie ends the search rather than letting a weaker step guess; a ruled-out track
             // leaves the next step free to find another.
-            let Some(index) = self.pick(Some(candidates), entry, &mut why) else {
+            let Some(index) = self.pick(Some(&candidates), entry, &mut why) else {
                 return Resolution::NotFound(UnresolvedReason::Ambiguous);
             };
             if !self.contradicts(entry, index, true, &mut why) {
@@ -484,7 +538,7 @@ impl M3uLibrary {
     /// Never the duplicate that happened to come first. A unique identity wins directly;
     /// otherwise an exact whole-second duration may resolve the ambiguity left by identical
     /// tags, and then the row's `#EXTALB`.
-    fn pick(&self, candidates: Option<&Vec<u32>>, entry: &M3uEntry, why: &mut Why) -> Option<u32> {
+    fn pick(&self, candidates: Option<&[u32]>, entry: &M3uEntry, why: &mut Why) -> Option<u32> {
         let candidates = candidates?;
         let mut seen = HashSet::new();
         let mut pool: Vec<u32> = candidates
@@ -540,7 +594,7 @@ impl M3uLibrary {
             shared: 0,
             exact: 0,
         };
-        for &index in candidates {
+        for index in candidates {
             let Some(own) = &self.tracks[index as usize].names else {
                 continue;
             };
@@ -581,7 +635,7 @@ impl M3uLibrary {
         let own_has_folder = self.tracks[index as usize]
             .names
             .as_ref()
-            .is_some_and(|n| n.len() > 1);
+            .is_some_and(|n| n.contains('/'));
         // Both sides name a folder above the file, and the folders differ: the same file name in
         // another place, so stronger tag evidence is heard first.
         Some(PathMatch {
@@ -617,7 +671,7 @@ impl M3uLibrary {
         let written = written
             .and_then(|p| p.names.last())
             .map(|n| canonical(n).into_owned());
-        let own = track.names.as_ref().and_then(|n| n.last());
+        let own = track.names.as_deref().and_then(|n| n.rsplit('/').next());
         if let (Some(written), Some(own)) = (&written, own) {
             if lj_tags::kt::equals_ignore_case(written, own) {
                 return true;
@@ -632,15 +686,11 @@ impl M3uLibrary {
     }
 }
 
-fn push<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Vec<u32>>, key: K, index: u32) {
-    map.entry(key).or_default().push(index);
-}
-
-/// How many names `a` and `b` share counting from their ends.
-fn shared_trailing_names(a: &[String], b: &[String], ignore_case: bool) -> usize {
+/// How many names `a` and `b` (names joined by `/`) share counting from their ends.
+fn shared_trailing_names(a: &[String], b: &str, ignore_case: bool) -> usize {
     a.iter()
         .rev()
-        .zip(b.iter().rev())
+        .zip(b.rsplit('/'))
         .take_while(|(x, y)| {
             if ignore_case {
                 lj_tags::kt::equals_ignore_case(x, y)
