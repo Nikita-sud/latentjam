@@ -33,7 +33,8 @@ pub fn view<'a>(app: &'a App, which: Panel, f: &Frame) -> El<'a> {
             lyrics(app, 18.0, Padding::from([8.0, 20.0]))
         ],
     };
-    container(body.height(Length::Fill))
+    let body = column![Space::new().height(Length::Fixed(f.top)), body].height(Length::Fill);
+    container(body)
         .width(width)
         .height(Length::Fill)
         .style(move |_| container::Style {

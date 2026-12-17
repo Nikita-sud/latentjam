@@ -91,7 +91,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         f.width * (1.0 / 1.85) - 12.0
     };
     let max_side = if narrow { 220.0 } else { BIG_COVER.0 };
-    let side = (f.height - 56.0 - 24.0 - 250.0)
+    let side = (f.height - f.top - 56.0 - 24.0 - 250.0)
         .min(left_w - 80.0)
         .clamp(96.0, max_side)
         .floor();
@@ -168,7 +168,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         } else {
             column![
                 queue_head(app, false),
-                queue_list(app, 8.0, f.height - 56.0 - 20.0 - size::PANEL_HEAD)
+                queue_list(app, 8.0, f.height - f.top - 56.0 - 20.0 - size::PANEL_HEAD)
             ]
             .into()
         };
@@ -193,7 +193,9 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         paints.cloud,
         size::CLOUD_PLAYER,
         app.scale,
-        column![head, body].width(Length::Fill).height(Length::Fill),
+        column![Space::new().height(Length::Fixed(f.top)), head, body]
+            .width(Length::Fill)
+            .height(Length::Fill),
     )
     .into()
 }
