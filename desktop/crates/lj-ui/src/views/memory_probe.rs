@@ -8,6 +8,8 @@
 //! Not run by default. To run it, write the stand's rows with the SMART scale tool
 //! (`smart_scale write 3000 <dir>`), then run this test with `LATENTJAM_MEMORY_PROBE=<dir>`,
 //! `LJ_SMART_GOLDEN` and `--ignored --nocapture` (and `LJ_SMART_STAGES=1` for SMART's own steps).
+//! `LATENTJAM_MEMORY_PROBE_TRACKS=<n>` measures a stand of `n` tracks instead (rows written for
+//! `n`), for how the heap grows with the library.
 //! It prints the live heap (macOS' malloc statistics), the resident size and the footprint after
 //! each step:
 //! the library, the first frame, SMART off, the knowledge pack alone, SMART on (tables,
@@ -229,7 +231,11 @@ fn memory_by_owner_with_smart_over_3000_tracks() {
         ))
         .expect("the software renderer")
     };
-    let descriptors = stand(3_000);
+    let n: usize = std::env::var("LATENTJAM_MEMORY_PROBE_TRACKS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3_000);
+    let descriptors = stand(n);
     let tracks: Vec<Track> = descriptors.iter().map(track_of).collect();
     let mut log = Log { last: heap_live() };
     log.step("start (renderer, fonts, the stand's rows)");
@@ -275,7 +281,7 @@ fn memory_by_owner_with_smart_over_3000_tracks() {
 
     let lib = Lib::build(Arc::from(tracks));
     let _ = app.update(Message::LibraryReady(app.scan_generation, Arc::new(lib)));
-    log.step("library (3,000 tracks) in the window");
+    log.step(&format!("library ({n} tracks) in the window"));
     app.deps
         .smart
         .set_library_descriptors(descriptors.clone(), HashSet::new(), true);
