@@ -337,13 +337,13 @@ fn panel<'a>(app: &'a App) -> El<'a> {
     let mut col = column![para(present::headline(current, m), BODY, p.on)]
         .spacing(16)
         .width(Length::Fill);
+    // Every available lens, Worlds alone included before any listen: the phone's MapTab shows
+    // the row whatever its length, so the lenses do not appear from nowhere after a first play.
     let lenses = lens::available_lenses(&m.listening, lens::MIN_EVENTS_FOR_STATS);
-    if lenses.len() > 1 {
-        let chips = lenses
-            .iter()
-            .map(|&l| chip(look, present::lens_label(l), l == current, mp(Mp::Lens(l))));
-        col = col.push(row(chips).spacing(8).wrap());
-    }
+    let chips = lenses
+        .iter()
+        .map(|&l| chip(look, present::lens_label(l), l == current, mp(Mp::Lens(l))));
+    col = col.push(row(chips).spacing(8).wrap());
     col = col.push(legend(app, current));
     col = col.push(region_card(app));
     col = col.push(para(s::map_hint(), CAPTION, p.dim));
