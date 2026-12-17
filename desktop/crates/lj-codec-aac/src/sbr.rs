@@ -1439,7 +1439,10 @@ pub struct Sbr {
 
 impl Sbr {
     /// `core_sample_rate` of the AAC-LC core; `channels` of the element, 1 or 2.
-    pub fn create(core_sample_rate: i32, channels: usize) -> Option<Self> {
+    /// `parametric_stereo`: a mono element reads parametric stereo; false for a single channel
+    /// element of a multichannel programme (parametric stereo is defined for a mono stream only,
+    /// so its data is skipped there).
+    pub fn create(core_sample_rate: i32, channels: usize, parametric_stereo: bool) -> Option<Self> {
         if !(8000..=48000).contains(&core_sample_rate) || !(1..=2).contains(&channels) {
             return None;
         }
@@ -1458,7 +1461,7 @@ impl Sbr {
             made: Box::new([[ZERO; 64]; STORED]),
             mixed: Box::new([[ZERO; 64]; SLOTS]),
             right: Box::new([[ZERO; 64]; SLOTS]),
-            stereo: if channels == 1 {
+            stereo: if channels == 1 && parametric_stereo {
                 Some(Box::new(ParametricStereo::new()))
             } else {
                 None

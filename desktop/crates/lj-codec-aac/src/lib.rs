@@ -5,15 +5,24 @@
 //! (core/audio-dsp/src/main/cpp/aac: lj_aac.cpp, lj_aac_sbr.cpp, lj_aac_ps.cpp), which was written
 //! from ISO/IEC 14496-3, on top of the workspace's own MP4 demuxer (`lj-mp4`) and an ADTS reader.
 //!
-//! What it decodes, as the phone does: mono and stereo AAC-LC with 1024-sample frames, with
-//! spectral band replication (HE-AAC, explicit, backward-compatible or implicit signalling; the
-//! usual doubled rate only) and parametric stereo (HE-AAC v2); a mono stream with SBR always
-//! comes out as two channels. Refused with `Error::Unsupported` and a reason: other audio
-//! object types (Main, SSR, LTP, Scalable, every ER type including LD/ELD, USAC), 960-sample
-//! frames, channel configurations other than 1 and 2 (surround, and 0 = a program config
-//! element), SBR that keeps the core's rate ("downsampled" SBR) or sits on a core above 48 kHz,
-//! and streams whose first four packets do not decode (coupling channels, in-band program
-//! configurations, elements that do not match the configuration). LATM/LOAS is not read.
+//! What it decodes: AAC-LC with 1024-sample frames, with spectral band replication (HE-AAC,
+//! explicit, backward-compatible or implicit signalling; the usual doubled rate only) and
+//! parametric stereo (HE-AAC v2); a mono stream with SBR always comes out as two channels. Mono
+//! and stereo decode exactly as the phone does (bit for bit). Beyond the phone's decoder, which
+//! takes mono and stereo only (Android and iOS hand everything else to the platform's decoder),
+//! the multichannel channel configurations 3 to 7, 11 and 12 and channel configuration 0 with a
+//! program config element (in the AudioSpecificConfig, or in band as in ADTS) are decoded, up to
+//! eight channels: single, pair and LFE elements, with one SBR tool per element in HE-AAC.
+//! Coupling channel elements are read and dropped (see [`FrameDecoder::coupling_elements`]).
+//! Every stream's channels come out in the desktop's canonical order (`lj_core::channel_layout`:
+//! front left, front right, centre, LFE, back left, back right, ...), and
+//! [`lj_core::Decoder::channel_layout`] names them.
+//!
+//! Refused with `Error::Unsupported` and a reason: other audio object types (Main, SSR, LTP,
+//! Scalable, every ER type including LD/ELD, USAC), 960-sample frames, channel configurations 8
+//! to 10 and 13 to 15, programmes of more than eight channels, SBR that keeps the core's rate
+//! ("downsampled" SBR) or sits on a core above 48 kHz, and streams whose first four packets do
+//! not decode (elements that do not match the configuration). LATM/LOAS is not read.
 //!
 //! [`open`] looks at the file's content (never its name): AAC in MP4/M4A/MOV (`mp4a` with an
 //! MPEG-4 or MPEG-2 AAC `esds`), or an ADTS stream (after any ID3v2 tags). Everything else,
@@ -38,6 +47,9 @@ mod bits;
 pub mod config;
 mod core;
 mod huffman;
+#[cfg(test)]
+mod mctests;
+mod program;
 mod ps;
 pub mod reader;
 mod sbr;
