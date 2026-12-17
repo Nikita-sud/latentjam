@@ -21,6 +21,15 @@
 //!   decoders seek to the exact sample.
 //! - Encoder delay and padding are trimmed by the desktop decoders (MP3 LAME tag, AAC/Opus
 //!   pre-roll); whether the phone's extractor trims them depends on the Android version.
+//! - More than two channels: both sides take the plain average of every channel the decoder
+//!   gives, the LFE included (`monoFromPcm16` / `monoFromFloat`: sum over the channels divided by
+//!   their count), which is independent of the channels' order, so the desktop decoders' canonical
+//!   order changes nothing here. It is not the playback downmix (`lj_audio::downmix`, BS.775
+//!   without LFE), on purpose: the analysis follows the phone. What differs is how many channels
+//!   the phone's decoder hands over: if Android's platform AAC decoder folds 5.1 to stereo itself
+//!   (not verified; it depends on the device and on Media3's channel settings), the phone averages
+//!   that stereo pair while the desktop averages all six channels of its own multichannel AAC
+//!   decode.
 
 use std::path::Path;
 
