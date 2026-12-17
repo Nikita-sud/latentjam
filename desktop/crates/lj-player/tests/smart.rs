@@ -467,3 +467,53 @@ fn labels_history_origins_and_the_saved_mode_follow_smart() {
     assert_eq!(state(&mut rig).shuffle_mode, ShuffleMode::Off);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// "SMART from here" on a Map region (`PlayPlanned` with `smart_mode`): the player is in SMART
+/// mode once it plays, as after the track menu's "SMART from here", and the plan stays the
+/// queue, each row with its place in it; SMART tops up after the plan's last row. A start that
+/// stands down for music the listener picked meanwhile leaves the mode as it was.
+#[test]
+fn smart_from_a_map_region_plays_in_smart_mode_and_keeps_its_plan() {
+    let dir = temp_dir("smart-map-start");
+    let all = tracks(&dir, 6, 2.0);
+    let (mut rig, requests) = smart_rig(None);
+    rig.send(Command::SetSmartQueueLength(3));
+    assert_eq!(state(&mut rig).shuffle_mode, ShuffleMode::Off);
+    let planned = |seen: u64| Command::PlayPlanned {
+        tracks: all[..3].to_vec(),
+        index: 0,
+        positions: [(id("t1"), 1), (id("t2"), 2)].into_iter().collect(),
+        resume_at_ms: None,
+        unless_started_since: Some(seen),
+        smart_mode: true,
+    };
+
+    // Stood down: the listener started other music while SMART planned.
+    let seen = state(&mut rig).user_starts;
+    rig.send(Command::PlayTracks {
+        tracks: all[5..].to_vec(),
+        index: 0,
+    });
+    rig.send(planned(seen));
+    let s = state(&mut rig);
+    assert_eq!(s.shuffle_mode, ShuffleMode::Off, "the mode is the start's");
+    assert_eq!(ids(&s), vec!["id:t5"]);
+
+    let seen = s.user_starts;
+    rig.send(planned(seen));
+    let s = state(&mut rig);
+    assert_eq!(s.shuffle_mode, ShuffleMode::Smart);
+    assert_eq!(
+        ids(&s),
+        vec!["id:t0", "id:t1", "id:t2"],
+        "the plan is the queue"
+    );
+    assert_eq!(s.queue_index, 0);
+    let next = requests.only();
+    assert_eq!(
+        next.seed.id,
+        id("t2"),
+        "SMART goes on after the plan's last row"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

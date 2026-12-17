@@ -51,6 +51,7 @@ fn planned(
         positions: positions(&all[1..3]),
         resume_at_ms,
         unless_started_since,
+        smart_mode: false,
     }
 }
 

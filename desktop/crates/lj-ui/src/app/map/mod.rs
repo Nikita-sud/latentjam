@@ -783,6 +783,9 @@ impl App {
                     positions,
                     resume_at_ms: None,
                     unless_started_since: Some(seen),
+                    // "SMART from here" says SMART: the player shows that mode, as after the
+                    // track menu's "SMART from here".
+                    smart_mode: true,
                 });
                 Task::none()
             }

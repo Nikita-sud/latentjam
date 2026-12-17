@@ -158,6 +158,17 @@ impl SmartQueue {
     }
 }
 
+/// The rows after `index` are all SMART's plan (each carries its place in it) and there is at
+/// least one: the queue SMART would build from the seed, already built.
+fn is_smart_plan(
+    tracks: &[TrackDescriptor],
+    index: usize,
+    positions: &HashMap<TrackId, i32>,
+) -> bool {
+    let after = tracks.get(index + 1..).unwrap_or(&[]);
+    !after.is_empty() && after.iter().all(|t| positions.contains_key(&t.id))
+}
+
 impl PlayerCore {
     /// Where SMART's requests go. Without a planner a SMART queue simply ends with its last row.
     pub fn set_smart_planner(&mut self, planner: Box<dyn SmartPlanner>) {
@@ -243,6 +254,20 @@ impl PlayerCore {
         }
     }
 
+    /// SMART mode for a start that brings SMART's own plan ([`Command::PlayPlanned`] with
+    /// `smart_mode`): the mode is set without reshaping the queue the start replaces at once.
+    ///
+    /// [`Command::PlayPlanned`]: crate::Command::PlayPlanned
+    pub(super) fn enter_smart_for_plan(&mut self) {
+        if self.mode == ShuffleMode::Smart {
+            return;
+        }
+        self.smart.epoch += 1;
+        self.smart.advance_after_planning = false;
+        self.smart.stalled = None;
+        self.mode = ShuffleMode::Smart;
+    }
+
     /// `startQueue(tracks, startIndex, smartPlanPositions, keepOrderInSmart)`.
     pub(super) fn start_queue(
         &mut self,
@@ -259,6 +284,7 @@ impl PlayerCore {
         self.source_queue = tracks.clone();
         // New rows the listener chose, even if their ids were in the queue before.
         self.smart.continuation_ids.clear();
+        let plan = is_smart_plan(&tracks, index, &positions);
         self.smart.plan_positions = positions;
         self.smart.removed_ids.clear();
         self.smart.continuations_dirty = true;
@@ -270,8 +296,9 @@ impl PlayerCore {
         self.smart.stalled = None;
         self.smart.listener_acted();
         let (queue, start) = match self.mode {
-            // A curated start keeps its rows in order; SMART continues after the last one.
-            ShuffleMode::Smart if keep_order => (tracks, index),
+            // A curated start keeps its rows in order; SMART continues after the last one. So
+            // does a start that is SMART's own plan (every row after the seed carries its place).
+            ShuffleMode::Smart if keep_order || plan => (tracks, index),
             // SMART owns its queue: the tapped track alone, the chooser builds the path on.
             ShuffleMode::Smart => (vec![tracks[index].clone()], 0),
             ShuffleMode::On => (self.shuffled_from(&tracks, index), 0),
