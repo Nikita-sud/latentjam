@@ -133,7 +133,9 @@ impl OpusReader<File> {
     }
 }
 
-fn ms_decoder(head: &OpusHead) -> Result<MultistreamDecoder> {
+/// A 48 kHz decoder set up as `head` says: streams, coupling, channel mapping and output gain.
+/// Its output is in stream order; [`output_channel_order`] gives the conventional order.
+pub fn decoder_for_head(head: &OpusHead) -> Result<MultistreamDecoder> {
     let mut d = MultistreamDecoder::new(
         RATE as i32,
         head.channels,
@@ -199,7 +201,7 @@ impl<R: Read + Seek> OpusReader<R> {
             total: offset,
             cur: 0,
             channels,
-            dec: ms_decoder(&head)?,
+            dec: decoder_for_head(&head)?,
             order: output_channel_order(head.family, channels),
             pending: VecDeque::new(),
             synced: false,
@@ -271,7 +273,7 @@ impl<R: Read + Seek> OpusReader<R> {
     fn start_link(&mut self, i: usize) -> Result<()> {
         let link = self.links[i].clone();
         // A fresh decoder for every link: its own header, gain and mapping.
-        self.dec = ms_decoder(&link.head)?;
+        self.dec = decoder_for_head(&link.head)?;
         self.order = output_channel_order(link.head.family, link.head.channels);
         self.cur = i;
         self.ogg.start(link.serial, link.audio_page, link.end)?;
@@ -577,7 +579,7 @@ impl<R: Read + Seek> OpusReader<R> {
         self.ready = None;
         self.owed = 0;
         self.ended = false;
-        self.dec = ms_decoder(&link.head)?;
+        self.dec = decoder_for_head(&link.head)?;
         self.sync_mode = mode;
         let sp = gather(
             &mut self.ogg,

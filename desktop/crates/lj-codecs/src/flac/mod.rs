@@ -5,8 +5,9 @@
 //! MD5 verification and sample-accurate seeking (SEEKTABLE, else bisection on frame headers).
 
 pub(crate) mod frame;
-#[cfg(test)]
-pub(crate) mod testenc;
+#[cfg(any(test, feature = "testenc"))]
+#[allow(clippy::should_implement_trait)]
+pub mod testenc;
 #[cfg(test)]
 mod tests;
 pub(crate) mod timeline;
@@ -52,7 +53,7 @@ pub struct StreamInfo {
 
 impl StreamInfo {
     /// Parses the 34-byte STREAMINFO body.
-    pub(crate) fn parse(b: &[u8; 34]) -> Result<StreamInfo> {
+    pub fn parse(b: &[u8; 34]) -> Result<StreamInfo> {
         let min_block = u16::from_be_bytes([b[0], b[1]]);
         let max_block = u16::from_be_bytes([b[2], b[3]]);
         let min_frame = u32::from_be_bytes([0, b[4], b[5], b[6]]);
@@ -523,6 +524,92 @@ fn read_seektable<R: Read + Seek>(src: &mut Source<R>, len: u64) -> Result<Vec<S
     points.sort_by_key(|p| p.sample);
     points.dedup_by_key(|p| p.sample);
     Ok(points)
+}
+
+/// Where a decoded frame belongs and how long it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodedFrame {
+    /// The frame's first sample, from its header (frame number times the block size for a
+    /// fixed-blocksize stream, the sample number for a variable one).
+    pub first_sample: u64,
+    /// Samples per channel.
+    pub frames: usize,
+    /// Bytes the frame took.
+    pub len: usize,
+}
+
+/// One FLAC frame at a time, for containers that hand frames out one by one (FLAC in Matroska
+/// and in MP4): the same frame decoding as [`FlacReader`], without the stream around it.
+pub struct FrameDecoder {
+    info: StreamInfo,
+    params: StreamParams,
+    bufs: FrameBuffers,
+}
+
+impl FrameDecoder {
+    pub fn new(info: StreamInfo) -> Result<Self> {
+        if info.channels > 8 {
+            return Err(Error::Decode("FLAC: more than 8 channels".into()));
+        }
+        Ok(FrameDecoder {
+            params: info.params(),
+            info,
+            bufs: FrameBuffers::default(),
+        })
+    }
+
+    /// From a container's codec configuration: metadata blocks, STREAMINFO first, after an
+    /// optional "fLaC" marker (Matroska's CodecPrivate has it, MP4's `dfLa` box does not).
+    pub fn from_metadata(config: &[u8]) -> Result<Self> {
+        let mut b = config.strip_prefix(b"fLaC").unwrap_or(config);
+        while b.len() >= 4 {
+            let kind = b[0] & 0x7F;
+            let len = u32::from_be_bytes([0, b[1], b[2], b[3]]) as usize;
+            let body = b
+                .get(4..4 + len)
+                .ok_or_else(|| Error::Decode("FLAC: metadata block runs past its end".into()))?;
+            if kind == 0 {
+                let si: &[u8; 34] = body
+                    .get(..34)
+                    .and_then(|s| s.try_into().ok())
+                    .ok_or_else(|| Error::Decode("FLAC: STREAMINFO too short".into()))?;
+                return Self::new(StreamInfo::parse(si)?);
+            }
+            if b[0] & 0x80 != 0 {
+                break;
+            }
+            b = &b[4 + len..];
+        }
+        Err(Error::Decode("FLAC: no STREAMINFO".into()))
+    }
+
+    pub fn info(&self) -> &StreamInfo {
+        &self.info
+    }
+
+    /// Decodes the frame at the start of `frame` (both CRCs checked) and replaces `out` with
+    /// its samples, interleaved, as exact integers.
+    pub fn decode(&mut self, frame: &[u8], out: &mut Vec<i32>) -> Result<DecodedFrame> {
+        out.clear();
+        let (h, len) = match decode_frame(frame, &self.params, &mut self.bufs) {
+            Ok(r) => r,
+            Err(FrameError::NeedMore) => {
+                return Err(Error::Decode("FLAC: frame cut short".into()));
+            }
+            Err(FrameError::Invalid(m)) => return Err(Error::Decode(format!("FLAC: {m}"))),
+        };
+        if h.channels != self.info.channels {
+            return Err(Error::Decode(
+                "FLAC: frame has another channel count than STREAMINFO".into(),
+            ));
+        }
+        frame::interleave(&self.bufs, h.channels as usize, h.block_size as usize, out);
+        Ok(DecodedFrame {
+            first_sample: self.info.first_sample(&h),
+            frames: h.block_size as usize,
+            len,
+        })
+    }
 }
 
 /// `lj_core::Decoder` for native FLAC.

@@ -29,8 +29,9 @@ mod frame;
 mod predictor;
 mod reader;
 mod rice;
-#[cfg(test)]
-mod testenc;
+#[cfg(any(test, feature = "testenc"))]
+#[allow(clippy::should_implement_trait, clippy::new_without_default)]
+pub mod testenc;
 #[cfg(test)]
 mod tests;
 

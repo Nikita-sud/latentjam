@@ -334,3 +334,36 @@ fn damaged_generated_streams_never_panic() {
         }
     }
 }
+
+/// Frames handed over one by one decode as the stream reader decodes them.
+#[test]
+fn frame_decoder_matches_the_stream_reader() {
+    for opts in [
+        l3(44100, JOINT, true, 40),
+        l3(22050, GenMode::Mono, false, 30),
+        l1(48000, GenMode::Stereo, false, 20),
+    ] {
+        let bytes = if opts.layer == Layer::I {
+            layer1_stream(&opts, 4)
+        } else {
+            layer3_stream(&opts, 4)
+        };
+        let (frames, want, damaged) = decode_raw(&bytes);
+        assert_eq!(damaged, 0);
+        let mut d = crate::FrameDecoder::new();
+        let mut got = Vec::new();
+        let mut out = Vec::new();
+        for (i, f) in frames.iter().enumerate() {
+            let start = f.offset.unwrap() as usize;
+            let end = frames
+                .get(i + 1)
+                .and_then(|n| n.offset)
+                .map_or(bytes.len(), |o| o as usize);
+            let (h, _) = d.decode(&bytes[start..end], &mut out).expect("header");
+            assert_eq!(h.samples_per_frame(), f.samples);
+            got.extend_from_slice(&out);
+        }
+        assert_eq!(got, want);
+        assert!(d.decode(&[0, 1, 2, 3], &mut out).is_none());
+    }
+}

@@ -186,25 +186,8 @@ impl<R: Read + Seek> PcmReader<R> {
     /// Reads up to `max_frames` frames scaled to -1.0..1.0 (float data passes through, with
     /// NaN and infinities replaced by silence so they cannot reach the sound device).
     pub fn read_f32(&mut self, out: &mut Vec<f32>, max_frames: usize) -> Result<usize> {
-        out.clear();
         let n = self.read_raw(max_frames)?;
-        let enc = self.layout.encoding;
-        match enc {
-            Encoding::F32 { big_endian } => {
-                let floats = self.raw.as_chunks::<4>().0.iter();
-                out.extend(floats.map(|c| finite(f32_of(c, big_endian))));
-            }
-            Encoding::F64 { big_endian } => {
-                let doubles = self.raw.as_chunks::<8>().0.iter();
-                out.extend(doubles.map(|c| finite(f64_of(c, big_endian) as f32)));
-            }
-            _ => {
-                let mut ints = Vec::with_capacity(n * self.layout.channels as usize);
-                decode_ints(&self.raw, enc, &mut ints);
-                let scale = 1.0 / (1u64 << (enc.int_bits() - 1)) as f32;
-                out.extend(ints.iter().map(|&s| s as f32 * scale));
-            }
-        }
+        samples_to_f32(&self.raw, self.layout.encoding, out);
         Ok(n)
     }
 
@@ -218,6 +201,30 @@ impl<R: Read + Seek> PcmReader<R> {
         self.src.seek_to(pos)?;
         self.frame = frame;
         Ok(frame)
+    }
+}
+
+/// Replaces `out` with the samples of `raw` scaled to -1.0..1.0, as [`PcmReader::read_f32`]
+/// gives them: integers divided by 2^(bits - 1) of their container, float passed through with
+/// NaN and infinities made silence. A trailing partial sample is ignored. For containers that
+/// hand PCM out in blocks (Matroska).
+pub fn samples_to_f32(raw: &[u8], enc: Encoding, out: &mut Vec<f32>) {
+    out.clear();
+    match enc {
+        Encoding::F32 { big_endian } => {
+            let floats = raw.as_chunks::<4>().0.iter();
+            out.extend(floats.map(|c| finite(f32_of(c, big_endian))));
+        }
+        Encoding::F64 { big_endian } => {
+            let doubles = raw.as_chunks::<8>().0.iter();
+            out.extend(doubles.map(|c| finite(f64_of(c, big_endian) as f32)));
+        }
+        _ => {
+            let mut ints = Vec::with_capacity(raw.len() / enc.bytes().max(1));
+            decode_ints(raw, enc, &mut ints);
+            let scale = 1.0 / (1u64 << (enc.int_bits() - 1)) as f32;
+            out.extend(ints.iter().map(|&s| s as f32 * scale));
+        }
     }
 }
 

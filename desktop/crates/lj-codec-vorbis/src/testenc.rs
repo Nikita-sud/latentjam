@@ -13,22 +13,22 @@ use std::f64::consts::PI;
 use crate::bits::tests::BitWriter;
 use crate::codebook::tests::{write_book, write_code};
 
-pub(crate) struct Rng(pub u64);
+pub struct Rng(pub u64);
 
 impl Rng {
-    pub(crate) fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
-    pub(crate) fn below(&mut self, n: u64) -> u64 {
+    pub fn below(&mut self, n: u64) -> u64 {
         self.next() % n.max(1)
     }
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Config {
+pub struct Config {
     pub channels: usize,
     pub rate: u32,
     /// Block size exponents.
@@ -38,7 +38,7 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    pub(crate) fn bs(&self) -> [usize; 2] {
+    pub fn bs(&self) -> [usize; 2] {
         [1 << self.exps[0], 1 << self.exps[1]]
     }
 }
@@ -82,7 +82,7 @@ fn b3_vector(e: usize) -> Vec<f64> {
     (0..4).map(|i| ((e >> i) & 1) as f64 - 0.5).collect()
 }
 
-pub(crate) fn ident_packet(c: &Config) -> Vec<u8> {
+pub fn ident_packet(c: &Config) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.put(1, 8);
     for &b in b"vorbis" {
@@ -100,7 +100,7 @@ pub(crate) fn ident_packet(c: &Config) -> Vec<u8> {
     w.bytes
 }
 
-pub(crate) fn comment_packet() -> Vec<u8> {
+pub fn comment_packet() -> Vec<u8> {
     let mut p = b"\x03vorbis".to_vec();
     p.extend(4u32.to_le_bytes());
     p.extend(b"test");
@@ -109,7 +109,7 @@ pub(crate) fn comment_packet() -> Vec<u8> {
     p
 }
 
-pub(crate) fn setup_packet(c: &Config) -> Vec<u8> {
+pub fn setup_packet(c: &Config) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.put(5, 8);
     for &b in b"vorbis" {
@@ -429,14 +429,14 @@ fn naive_imdct(x: &[f64]) -> Vec<f64> {
 
 /// A whole stream: packets and the PCM (per channel) a decoder must produce from them, with
 /// packet `k`'s output ending at `ends[k]` (the granule position of packet `k`).
-pub(crate) struct Stream {
+pub struct Stream {
     pub cfg: Config,
     pub packets: Vec<Vec<u8>>,
     pub ends: Vec<i64>,
     pub pcm: Vec<Vec<f64>>,
 }
 
-pub(crate) fn stream(cfg: Config, seed: u64, blocks: &[bool]) -> Stream {
+pub fn stream(cfg: Config, seed: u64, blocks: &[bool]) -> Stream {
     let mut rng = Rng(seed);
     let bs = cfg.bs();
     let ch = cfg.channels;
@@ -490,7 +490,7 @@ pub(crate) fn stream(cfg: Config, seed: u64, blocks: &[bool]) -> Stream {
 }
 
 /// CRC of Ogg pages (polynomial 0x04C11DB7, no reflection).
-pub(crate) fn ogg_crc(data: &[u8]) -> u32 {
+pub fn ogg_crc(data: &[u8]) -> u32 {
     let mut c = 0u32;
     for &b in data {
         c ^= (b as u32) << 24;
@@ -506,7 +506,7 @@ pub(crate) fn ogg_crc(data: &[u8]) -> u32 {
 }
 
 /// One page holding whole packets.
-pub(crate) fn page(flags: u8, granule: i64, serial: u32, seq: u32, packets: &[&[u8]]) -> Vec<u8> {
+pub fn page(flags: u8, granule: i64, serial: u32, seq: u32, packets: &[&[u8]]) -> Vec<u8> {
     let mut lacing = Vec::new();
     let mut body = Vec::new();
     for p in packets {
@@ -535,7 +535,7 @@ pub(crate) fn page(flags: u8, granule: i64, serial: u32, seq: u32, packets: &[&[
 }
 
 /// Byte ranges of the well-formed pages at the start of `file`.
-pub(crate) fn page_ranges(file: &[u8]) -> Vec<(usize, usize)> {
+pub fn page_ranges(file: &[u8]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 27 <= file.len() && &file[i..i + 4] == b"OggS" {
@@ -554,7 +554,7 @@ pub(crate) fn page_ranges(file: &[u8]) -> Vec<(usize, usize)> {
 }
 
 /// Recomputes the CRC of every page in `file` (after a test changed bytes inside).
-pub(crate) fn fix_crcs(file: &mut [u8]) {
+pub fn fix_crcs(file: &mut [u8]) {
     for (a, b) in page_ranges(file) {
         file[a + 22..a + 26].fill(0);
         let c = ogg_crc(&file[a..b]);
@@ -562,13 +562,13 @@ pub(crate) fn fix_crcs(file: &mut [u8]) {
     }
 }
 
-pub(crate) const FLAG_BOS: u8 = 2;
-pub(crate) const FLAG_EOS: u8 = 4;
+pub const FLAG_BOS: u8 = 2;
+pub const FLAG_EOS: u8 = 4;
 
 /// An Ogg file: headers, then `per_page` audio packets per page with granule positions
 /// `ends[k] + shift`; the last page is marked end-of-stream, with granule `eos_granule` if
 /// given.
-pub(crate) fn mux(
+pub fn mux(
     s: &Stream,
     serial: u32,
     per_page: usize,
@@ -686,6 +686,34 @@ mod tests {
                 assert_close(&got, &interleaved(&pcm, 0, total), &what);
             }
         }
+    }
+
+    /// The packet decoder gives what the Ogg reader gives for the same packets.
+    #[test]
+    fn packet_decoder_matches_the_ogg_reader() {
+        let cfg = Config {
+            channels: 3,
+            ..STEREO2
+        };
+        let s = stream(cfg, 21, &blocks(4, 50));
+        let (want, _) = decode(mux(&s, 5, 3, 0, None));
+        let mut d = crate::PacketDecoder::new(&ident_packet(&cfg), &setup_packet(&cfg)).unwrap();
+        assert_eq!(d.info().channels, 3);
+        let mut got = Vec::new();
+        let mut out = Vec::new();
+        for (k, p) in s.packets.iter().enumerate() {
+            let n = d.decode(p, &mut out);
+            assert_eq!(n * 3, out.len());
+            if k == 0 {
+                assert_eq!(n, 0, "the first packet only primes");
+            }
+            got.extend_from_slice(&out);
+        }
+        assert_eq!(got, want);
+        // After a reset the next packet primes again.
+        d.reset();
+        assert_eq!(d.decode(&s.packets[5], &mut out), 0);
+        assert!(crate::PacketDecoder::new(&ident_packet(&cfg), &comment_packet()).is_err());
     }
 
     #[test]
