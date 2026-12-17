@@ -45,6 +45,9 @@ pub mod sig;
 pub mod value;
 pub mod wire;
 
+#[cfg(unix)]
+pub mod bus;
+
 use std::fmt;
 
 pub use message::{Kind, Message};
