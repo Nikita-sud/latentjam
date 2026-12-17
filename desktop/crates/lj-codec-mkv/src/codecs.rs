@@ -10,13 +10,18 @@ use lj_codec_aac::MAX_OUTPUT;
 use lj_codec_opus::multistream::MultistreamDecoder;
 use lj_codec_opus::OpusHead;
 use lj_codecs::pcm::Encoding;
-use lj_core::{Error, Result};
+use lj_core::{ChannelLayout, Error, Result};
 use lj_mkv::TrackInfo;
 
 /// What the engine needs from a codec.
 pub(crate) trait PacketCodec: Send {
     fn rate(&self) -> u32;
     fn channels(&self) -> usize;
+    /// Where the output channels play, in the canonical order the decode gives them: the
+    /// conventional layout for the count unless the codec's own configuration says otherwise.
+    fn layout(&self) -> ChannelLayout {
+        ChannelLayout::default_for(self.channels() as u16)
+    }
     /// Decodes one frame (packet) and replaces `out` with its samples, interleaved in the
     /// conventional channel order. Returns the sample frames in `out`. A damaged packet gives
     /// silence of its length where the codec knows the length, and nothing otherwise.
@@ -141,6 +146,19 @@ impl PacketCodec for Opus {
     }
     fn channels(&self) -> usize {
         self.head.channels
+    }
+    /// As the Ogg path: families 0 and 1 have the conventional layouts, 255 names no speakers.
+    fn layout(&self) -> ChannelLayout {
+        let channels = self.head.channels as u16;
+        if self.head.family <= 1 {
+            ChannelLayout::default_for(channels)
+        } else {
+            ChannelLayout {
+                channels,
+                mask: 0,
+                matrix_mixdown: None,
+            }
+        }
     }
     fn decode(&mut self, pkt: &[u8], out: &mut Vec<f32>) -> usize {
         let ch = self.head.channels;
@@ -351,6 +369,9 @@ impl PacketCodec for Alac {
     fn channels(&self) -> usize {
         self.dec.config().num_channels as usize
     }
+    fn layout(&self) -> ChannelLayout {
+        self.dec.config().channel_layout()
+    }
     fn decode(&mut self, pkt: &[u8], out: &mut Vec<f32>) -> usize {
         let ch = self.channels();
         let n = match self.dec.decode(pkt, &mut self.ints) {
@@ -464,6 +485,8 @@ struct Aac {
     channels: usize,
     frame: usize,
     doubled: bool,
+    /// The speakers the trial decode found (an in-band PCE shows only in the audio).
+    layout: Option<ChannelLayout>,
 }
 
 const AAC_RATES: [u32; 13] = [
@@ -570,9 +593,11 @@ impl Aac {
             dec.frame_samples(),
             dec.doubled_rate(),
         );
+        let layout = dec.format_known().then(|| dec.channel_layout());
         let mut play = lj_codec_aac::FrameDecoder::new();
         play.configure(&asc);
         Ok(Aac {
+            layout,
             dec: play,
             asc,
             buf,
@@ -590,6 +615,16 @@ impl PacketCodec for Aac {
     }
     fn channels(&self) -> usize {
         self.channels
+    }
+    /// The programme's speakers (a PCE's layout and matrix-mixdown hint) once the decoder knows
+    /// them; the conventional layout for the count otherwise.
+    fn layout(&self) -> ChannelLayout {
+        let l = self.layout.unwrap_or_else(|| self.dec.channel_layout());
+        if l.channels as usize == self.channels {
+            l
+        } else {
+            ChannelLayout::default_for(self.channels as u16)
+        }
     }
     fn decode(&mut self, pkt: &[u8], out: &mut Vec<f32>) -> usize {
         out.clear();
