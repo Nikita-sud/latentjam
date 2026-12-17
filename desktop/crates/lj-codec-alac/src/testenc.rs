@@ -15,20 +15,20 @@ use crate::rice::{
     QB, QBSHIFT,
 };
 
-pub(crate) struct BitWriter {
+pub struct BitWriter {
     buf: Vec<u8>,
     bits: usize,
 }
 
 impl BitWriter {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         BitWriter {
             buf: Vec::new(),
             bits: 0,
         }
     }
 
-    pub(crate) fn write(&mut self, v: u64, n: u32) {
+    pub fn write(&mut self, v: u64, n: u32) {
         for i in (0..n).rev() {
             // Callers pad with more than 64 zero bits at a time.
             let bit = v.checked_shr(i).unwrap_or(0) & 1;
@@ -43,26 +43,26 @@ impl BitWriter {
         }
     }
 
-    pub(crate) fn ones(&mut self, n: u32) {
+    pub fn ones(&mut self, n: u32) {
         for _ in 0..n {
             self.write(1, 1);
         }
     }
 
-    pub(crate) fn align(&mut self) {
+    pub fn align(&mut self) {
         while !self.bits.is_multiple_of(8) {
             self.write(0, 1);
         }
     }
 
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
+    pub fn into_bytes(self) -> Vec<u8> {
         self.buf
     }
 }
 
 /// How one channel of an element is predicted and coded.
 #[derive(Clone, Debug)]
-pub(crate) struct ChanOpts {
+pub struct ChanOpts {
     pub mode: u32,
     pub den: u32,
     pub pb_factor: u32,
@@ -86,7 +86,7 @@ impl Default for ChanOpts {
 
 /// Options of one SCE/LFE/CPE element.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ElemOpts {
+pub struct ElemOpts {
     pub escape: bool,
     pub shift: u32,
     pub mix_bits: u32,
@@ -101,7 +101,7 @@ pub(crate) struct ElemOpts {
 
 /// One element of a frame.
 #[derive(Clone, Debug)]
-pub(crate) enum Elem {
+pub enum Elem {
     /// One channel (`lfe`: tag LFE instead of SCE).
     Single { ch: usize, lfe: bool },
     /// Two channels.
@@ -113,7 +113,7 @@ pub(crate) enum Elem {
 }
 
 /// The element layout ALAC encoders use for each channel count (bitstream order).
-pub(crate) fn standard_layout(channels: usize) -> Vec<Elem> {
+pub fn standard_layout(channels: usize) -> Vec<Elem> {
     use Elem::*;
     let s = |ch| Single { ch, lfe: false };
     let l = |ch| Single { ch, lfe: true };
@@ -130,7 +130,7 @@ pub(crate) fn standard_layout(channels: usize) -> Vec<Elem> {
     }
 }
 
-pub(crate) fn cookie(cfg: &AlacConfig) -> Vec<u8> {
+pub fn cookie(cfg: &AlacConfig) -> Vec<u8> {
     let mut c = cfg.frame_length.to_be_bytes().to_vec();
     c.extend_from_slice(&[
         cfg.compatible_version,
@@ -147,7 +147,7 @@ pub(crate) fn cookie(cfg: &AlacConfig) -> Vec<u8> {
     c
 }
 
-pub(crate) fn config(frame_length: u32, bit_depth: u8, channels: u8, rate: u32) -> AlacConfig {
+pub fn config(frame_length: u32, bit_depth: u8, channels: u8, rate: u32) -> AlacConfig {
     AlacConfig {
         frame_length,
         compatible_version: 0,
@@ -356,23 +356,18 @@ fn write_params(w: &mut BitWriter, o: &ChanOpts) {
     }
 }
 
-pub(crate) struct Encoder {
+pub struct Encoder {
     pub cfg: AlacConfig,
 }
 
 impl Encoder {
-    pub(crate) fn new(cfg: AlacConfig) -> Self {
+    pub fn new(cfg: AlacConfig) -> Self {
         Encoder { cfg }
     }
 
     /// Encodes `n` frames of interleaved samples (bitstream channel order) with `layout`;
     /// `opts(i)` gives the options of element `i`.
-    pub(crate) fn frame(
-        &self,
-        x: &[i32],
-        layout: &[Elem],
-        opts: &dyn Fn(usize) -> ElemOpts,
-    ) -> Vec<u8> {
+    pub fn frame(&self, x: &[i32], layout: &[Elem], opts: &dyn Fn(usize) -> ElemOpts) -> Vec<u8> {
         let cfg = &self.cfg;
         let nch = cfg.num_channels as usize;
         let n = x.len() / nch;
@@ -595,7 +590,7 @@ fn be32(v: &[u32]) -> Vec<u8> {
 
 /// Options of a test M4A.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Mp4Opts {
+pub struct Mp4Opts {
     /// `iTunSMPB` text, if any.
     pub smpb: Option<String>,
     /// One edit: (segment duration in the movie timescale 1000, media time).
@@ -609,12 +604,7 @@ pub(crate) struct Mp4Opts {
 }
 
 /// A whole M4A file with ALAC `packets` (durations in samples).
-pub(crate) fn mp4(
-    cfg: &AlacConfig,
-    packets: &[Vec<u8>],
-    durations: &[u32],
-    o: &Mp4Opts,
-) -> Vec<u8> {
+pub fn mp4(cfg: &AlacConfig, packets: &[Vec<u8>], durations: &[u32], o: &Mp4Opts) -> Vec<u8> {
     let ts = o.timescale.unwrap_or(cfg.sample_rate);
     let durs: Vec<u32> = durations
         .iter()
@@ -801,7 +791,7 @@ fn ber(mut v: u64, out: &mut Vec<u8>) {
 
 /// A CAF file with ALAC `packets` of `frame_length` frames each (the last may be shorter);
 /// `priming`/`remainder` go into the packet table.
-pub(crate) fn caf(
+pub fn caf(
     cfg: &AlacConfig,
     packets: &[Vec<u8>],
     valid: u64,

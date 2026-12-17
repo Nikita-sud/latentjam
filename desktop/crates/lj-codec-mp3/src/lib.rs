@@ -23,12 +23,14 @@ mod crc;
 pub mod header;
 mod layer12;
 mod layer3;
+mod packets;
 mod reader;
 mod source;
 mod stream;
 mod synth;
-#[cfg(test)]
-mod testgen;
+#[cfg(any(test, feature = "testenc"))]
+#[allow(clippy::should_implement_trait)]
+pub mod testgen;
 #[cfg(test)]
 mod tests;
 pub mod xing;
@@ -39,6 +41,7 @@ use std::path::Path;
 
 use lj_core::{Decoder, DecoderFactory, Error, PcmFormat, Result};
 
+pub use packets::FrameDecoder;
 pub use reader::{Mp3Reader, RawFrame, StreamInfo, DECODER_DELAY};
 
 /// Text of the error [`open`] returns for content this crate does not decode.

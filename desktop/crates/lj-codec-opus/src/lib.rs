@@ -32,7 +32,7 @@ use lj_codecs::ogg::{Page, PageReader};
 use lj_core::{Decoder, DecoderFactory, Error, Result};
 
 pub use ogg::head::{is_head_packet, output_channel_order, parse_head, OpusHead};
-pub use ogg::reader::{Frames, OpusFileDecoder, OpusReader, PREROLL, RATE};
+pub use ogg::reader::{decoder_for_head, Frames, OpusFileDecoder, OpusReader, PREROLL, RATE};
 
 /// Text of the error [`open`] returns for content this crate does not decode.
 pub const NOT_OUR_FORMAT: &str = "lj-codec-opus: not an Ogg Opus file";

@@ -298,7 +298,9 @@ impl Codebook {
     }
 }
 
-#[cfg(test)]
+// Also built for the `testenc` feature: the test encoder writes with these helpers.
+#[cfg(any(test, feature = "testenc"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub(crate) mod tests {
     use super::*;
     use crate::bits::tests::BitWriter;

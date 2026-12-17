@@ -471,3 +471,52 @@ fn six_channels_keep_the_file_order_which_is_the_canonical_one() {
         }
     }
 }
+
+/// The frame-at-a-time decoder gives what the stream reader gives, frame by frame, from the
+/// codec configuration with and without the "fLaC" marker.
+#[test]
+fn frame_decoder_matches_the_stream_reader() {
+    let mut rng = Rng(42);
+    let mut frames = Vec::new();
+    let mut chans_all = vec![Vec::new(), Vec::new()];
+    for i in 0..12 {
+        let chans = vec![
+            signal(&mut rng, 1152, 16, 0, i as f64),
+            signal(&mut rng, 1152, 16, 0, i as f64 + 0.5),
+        ];
+        let s = Sub::new(Kind::Fixed(2));
+        frames.push(frame(&hdr(i), Assign::MidSide, 16, &chans, &[s.clone(), s]));
+        for (a, c) in chans_all.iter_mut().zip(&chans) {
+            a.extend(c);
+        }
+    }
+    let info = Info {
+        rate: 44100,
+        channels: 2,
+        bits: 16,
+        total: 12 * 1152,
+        min_block: 1152,
+        max_block: 1152,
+        md5: md5_of(&chans_all, 16),
+    };
+    let (want, _) = decode_all(stream(&info, &[], &frames));
+    let mut config = vec![0x80, 0, 0, 34];
+    config.extend(streaminfo(&info));
+    for cfg in [config.clone(), [b"fLaC".to_vec(), config].concat()] {
+        let mut d = super::FrameDecoder::from_metadata(&cfg).expect("config");
+        assert_eq!(d.info().sample_rate, 44100);
+        let mut got = Vec::new();
+        let mut out = Vec::new();
+        for (i, f) in frames.iter().enumerate() {
+            let r = d.decode(f, &mut out).expect("frame");
+            assert_eq!(
+                (r.first_sample, r.frames, r.len),
+                (i as u64 * 1152, 1152, f.len())
+            );
+            got.extend_from_slice(&out);
+        }
+        assert_eq!(got, want);
+        assert!(d.decode(&frames[0][..10], &mut out).is_err());
+    }
+    assert!(super::FrameDecoder::from_metadata(b"fLaC").is_err());
+}

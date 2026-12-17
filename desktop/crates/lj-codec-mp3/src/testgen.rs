@@ -13,10 +13,10 @@ use crate::layer3::tables::{bands, NR_OF_SFB, SLEN};
 use crate::layer3::{lsf_kind, lsf_slen, regions, GranuleInfo};
 
 /// xorshift64* (deterministic, no dependencies).
-pub(crate) struct Rng(pub u64);
+pub struct Rng(pub u64);
 
 impl Rng {
-    pub(crate) fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         let mut x = self.0.max(1);
         x ^= x >> 12;
         x ^= x << 25;
@@ -25,7 +25,7 @@ impl Rng {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    pub(crate) fn below(&mut self, n: u64) -> u64 {
+    pub fn below(&mut self, n: u64) -> u64 {
         if n == 0 {
             0
         } else {
@@ -34,7 +34,7 @@ impl Rng {
     }
 
     /// True with probability `num / den`.
-    pub(crate) fn chance(&mut self, num: u64, den: u64) -> bool {
+    pub fn chance(&mut self, num: u64, den: u64) -> bool {
         self.below(den) < num
     }
 
@@ -71,7 +71,7 @@ impl BitWriter {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum GenMode {
+pub enum GenMode {
     Stereo,
     /// Joint stereo; the mode extension of each frame is drawn from `ext` (a bit set over the
     /// values 0..=3).
@@ -83,7 +83,7 @@ pub(crate) enum GenMode {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GenOptions {
+pub struct GenOptions {
     pub layer: Layer,
     pub sample_rate: u32,
     pub mode: GenMode,
@@ -149,7 +149,7 @@ fn pick_mode_ext(rng: &mut Rng, o: &GenOptions) -> u8 {
 }
 
 /// A Layer I stream.
-pub(crate) fn layer1_stream(o: &GenOptions, seed: u64) -> Vec<u8> {
+pub fn layer1_stream(o: &GenOptions, seed: u64) -> Vec<u8> {
     let mut rng = Rng(seed);
     let mut out = Vec::new();
     let mut written = 0;
@@ -506,7 +506,7 @@ fn write_side_info(
 }
 
 /// A Layer III stream.
-pub(crate) fn layer3_stream(o: &GenOptions, seed: u64) -> Vec<u8> {
+pub fn layer3_stream(o: &GenOptions, seed: u64) -> Vec<u8> {
     let mut rng = Rng(seed);
     struct Planned {
         raw: [u8; 4],
@@ -671,7 +671,7 @@ pub(crate) fn layer3_stream(o: &GenOptions, seed: u64) -> Vec<u8> {
 
 /// The streams `make-fixtures.sh` asks for: written to `$LJ_MP3_GEN_OUT` and decoded there by
 /// the reference decoders.
-pub(crate) fn corpus() -> Vec<(&'static str, Vec<u8>)> {
+pub fn corpus() -> Vec<(&'static str, Vec<u8>)> {
     let l1 = |rate, mode, crc, br: (u8, u8)| GenOptions {
         layer: Layer::I,
         sample_rate: rate,

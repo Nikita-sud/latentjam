@@ -17,12 +17,14 @@ mod floor;
 mod header;
 mod mdct;
 mod oggin;
+mod packets;
 mod reader;
 mod residue;
 mod synth;
 
-#[cfg(test)]
-mod testenc;
+#[cfg(any(test, feature = "testenc"))]
+#[allow(clippy::should_implement_trait)]
+pub mod testenc;
 
 use std::fs::File;
 use std::io::{Read, Seek};
@@ -32,6 +34,7 @@ use lj_codecs::ogg::{Page, PageReader};
 use lj_core::{Decoder, DecoderFactory, Error, Result};
 
 pub use header::{is_ident_packet, Ident};
+pub use packets::PacketDecoder;
 pub use reader::{output_channel_order, Frames, VorbisDecoder, VorbisReader};
 
 /// Text of the error [`open`] returns for content this crate does not decode.
