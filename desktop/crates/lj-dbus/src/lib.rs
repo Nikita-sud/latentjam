@@ -17,7 +17,7 @@
 //! - The protocol itself, which is small and fully specified: the D-Bus Specification (wire
 //!   format, authentication, the bus's own methods) and the MPRIS D-Bus Interface Specification
 //!   v2.2 (the player's interfaces). This crate is that, in safe Rust over the standard library
-//!   only: about two thousand lines with its tests, Apache-2.0 like the rest of the app, written
+//!   only: under two thousand lines besides its tests, Apache-2.0 like the rest of the app, written
 //!   from the two specifications.
 //!
 //! # Robustness
