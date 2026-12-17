@@ -31,7 +31,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSAppleEventDescriptor, NSAppleEventManager, NSNotification, NSNotificationCenter, NSObject,
-    NSObjectProtocol, NSString,
+    NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 
 /// Four-character codes of the Apple event the system sends when the user asks for an app that
@@ -197,6 +197,196 @@ pub fn window_is_visible(raw_id: u64) -> bool {
         }
     }
     remembered(raw_id).unwrap_or(true)
+}
+
+/// How much of the top of the window the title bar takes, in points, when the window's content
+/// runs under it (a transparent title bar over a full-size content view): the three window
+/// buttons sit there, and clicks and drags in that strip belong to the system. The handler gets
+/// the height now and again whenever it changes: nothing in full screen, where the system puts
+/// the title bar away, and the bar's height again once the window is back.
+///
+/// A window whose content does not run under its title bar reports 0.
+///
+/// The handler is called on the main thread. An id that is not one of the app's windows gets no
+/// call at all. See [`hide_window`] for `raw_id`.
+pub fn on_title_bar_height(raw_id: u64, handler: impl Fn(f32) + Send + 'static) {
+    on_main(move |mtm| {
+        let Some(window) = window_of(mtm, raw_id) else {
+            return;
+        };
+        let last: Cell<Option<f32>> = Cell::new(None);
+        let tell = Rc::new({
+            let window = window.clone();
+            move |entering: bool| {
+                // SAFETY: `window` is an NSWindow and this is the main thread.
+                let height = if entering {
+                    0.0
+                } else {
+                    unsafe { title_bar_of(&window) }
+                };
+                if last.replace(Some(height)) != Some(height) {
+                    handler(height);
+                }
+            }
+        });
+        tell(false);
+        // SAFETY: `window` is an NSWindow and this is the main thread.
+        unsafe { answer_double_clicks_on_title_bar(&window) };
+        let center = NSNotificationCenter::defaultCenter();
+        // The constants' values are their own names; spelled out so the crate needs no more of
+        // AppKit. On the way into full screen the buttons leave at once, before the style says
+        // so; on the way out they are back only when the window is.
+        let names: [(&str, bool); 4] = [
+            ("NSWindowWillEnterFullScreenNotification", true),
+            ("NSWindowDidEnterFullScreenNotification", false),
+            ("NSWindowDidExitFullScreenNotification", false),
+            ("NSWindowDidFailToEnterFullScreenNotification", false),
+        ];
+        for (name, entering) in names {
+            let tell = tell.clone();
+            let block = RcBlock::new(move |_: NonNull<NSNotification>| tell(entering));
+            let name = NSString::from_str(name);
+            // SAFETY: the documented signature; the block is called on the main thread, which
+            // posts these notifications, and is kept by the center with the observer.
+            let observer: Retained<NSObject> = unsafe {
+                msg_send![
+                    &*center,
+                    addObserverForName: &*name,
+                    object: Some(&*window),
+                    queue: Option::<&AnyObject>::None,
+                    usingBlock: &*block,
+                ]
+            };
+            // Kept for the life of the program.
+            std::mem::forget(observer);
+        }
+    });
+}
+
+/// `NSEventMaskLeftMouseUp`.
+const MASK_LEFT_MOUSE_UP: u64 = 1 << 2;
+
+/// A double click on the title bar does what the user chose in System Settings (zoom unless
+/// told otherwise), as on every window. With the content running under the bar the click goes
+/// to the content instead of the bar, so the system no longer does this by itself; dragging the
+/// window by the bar it still does.
+///
+/// # Safety
+/// `window` is an NSWindow, and this is the main thread.
+unsafe fn answer_double_clicks_on_title_bar(window: &Retained<AnyObject>) {
+    let window = window.clone();
+    let block = RcBlock::new(move |event: NonNull<AnyObject>| -> *mut AnyObject {
+        // SAFETY: the event is alive for the call, on the main thread; the messages are plain
+        // NSEvent, NSWindow and NSUserDefaults accessors with the types Apple documents.
+        unsafe {
+            let event = event.as_ref();
+            let of: *mut AnyObject = msg_send![event, window];
+            let clicks: isize = msg_send![event, clickCount];
+            if std::ptr::eq(of, Retained::as_ptr(&window)) && clicks == 2 {
+                let at: NSPoint = msg_send![event, locationInWindow];
+                let frame: NSRect = msg_send![&*window, frame];
+                let bar = title_bar_of(&window);
+                if on_title_bar(frame.size.height, at.y, bar) {
+                    let defaults: Retained<AnyObject> =
+                        msg_send![objc2::class!(NSUserDefaults), standardUserDefaults];
+                    let key = NSString::from_str("AppleActionOnDoubleClick");
+                    let choice: Option<Retained<NSString>> =
+                        msg_send![&*defaults, stringForKey: &*key];
+                    match double_click_action(choice.map(|c| c.to_string()).as_deref()) {
+                        DoubleClick::Zoom => {
+                            let _: () =
+                                msg_send![&*window, performZoom: Option::<&AnyObject>::None];
+                        }
+                        DoubleClick::Minimize => {
+                            let _: () = msg_send![
+                                &*window,
+                                performMiniaturize: Option::<&AnyObject>::None
+                            ];
+                        }
+                        DoubleClick::Nothing => {}
+                    }
+                }
+            }
+        }
+        // The event goes on to the window as it would have.
+        event.as_ptr()
+    });
+    let monitor: Option<Retained<AnyObject>> = msg_send![
+        objc2::class!(NSEvent),
+        addLocalMonitorForEventsMatchingMask: MASK_LEFT_MOUSE_UP,
+        handler: &*block,
+    ];
+    // Kept for the life of the program.
+    std::mem::forget(monitor);
+}
+
+/// A point `y` up from the window's bottom edge lies on a title bar `bar` high at the top of a
+/// window `height` high.
+fn on_title_bar(height: f64, y: f64, bar: f32) -> bool {
+    bar > 0.0 && y <= height && height - y < f64::from(bar)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DoubleClick {
+    Zoom,
+    Minimize,
+    Nothing,
+}
+
+/// What System Settings > Desktop & Dock says a double click on a title bar does. Unset, the
+/// system zooms.
+fn double_click_action(choice: Option<&str>) -> DoubleClick {
+    match choice {
+        Some("Minimize") => DoubleClick::Minimize,
+        Some("None") => DoubleClick::Nothing,
+        _ => DoubleClick::Zoom,
+    }
+}
+
+/// The height of the title bar an ordinary window gets on this system, in points, before there
+/// is a window to ask. 0 off the main thread.
+pub fn title_bar_height() -> f32 {
+    if MainThreadMarker::new().is_none() {
+        return 0.0;
+    }
+    let content = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(200.0, 200.0));
+    // SAFETY: a class method of NSWindow that only computes a rectangle, with the documented
+    // argument types, sent on the main thread.
+    let frame: NSRect = unsafe {
+        msg_send![
+            objc2::class!(NSWindow),
+            frameRectForContentRect: content,
+            styleMask: STYLE_TITLED,
+        ]
+    };
+    bar_height(frame.size.height, content.size.height)
+}
+
+/// `NSWindowStyleMaskTitled`.
+const STYLE_TITLED: usize = 1 << 0;
+/// `NSWindowStyleMaskFullSizeContentView`.
+const STYLE_FULL_SIZE_CONTENT: usize = 1 << 15;
+
+/// # Safety
+/// `window` is an NSWindow, and this is the main thread.
+unsafe fn title_bar_of(window: &Retained<AnyObject>) -> f32 {
+    let style: usize = msg_send![&**window, styleMask];
+    if !runs_under_title_bar(style) {
+        return 0.0;
+    }
+    let frame: NSRect = msg_send![&**window, frame];
+    // The part of the content view nothing of the window's own covers.
+    let free: NSRect = msg_send![&**window, contentLayoutRect];
+    bar_height(frame.size.height, free.size.height)
+}
+
+/// The content runs under the title bar, and there is a title bar (none in full screen).
+fn runs_under_title_bar(style: usize) -> bool {
+    style & STYLE_FULL_SIZE_CONTENT != 0 && style & STYLE_FULL_SCREEN == 0
+}
+
+fn bar_height(frame: f64, content: f64) -> f32 {
+    (frame - content).clamp(0.0, 200.0) as f32
 }
 
 /// `NSWindowOcclusionStateVisible`.
@@ -412,6 +602,37 @@ mod tests {
         assert!(!is_window(0x6000_0123_4560, 0x6000_0123_4568));
         // No id (the toolkit had no window to name) matches no window.
         assert!(!is_window(0, 0));
+    }
+
+    #[test]
+    fn the_title_bar_takes_room_only_over_content_that_runs_under_it() {
+        // An ordinary window: its content starts below the bar.
+        assert!(!runs_under_title_bar(STYLE_TITLED));
+        assert!(runs_under_title_bar(STYLE_TITLED | STYLE_FULL_SIZE_CONTENT));
+        // Full screen puts the bar away.
+        assert!(!runs_under_title_bar(
+            STYLE_TITLED | STYLE_FULL_SIZE_CONTENT | STYLE_FULL_SCREEN
+        ));
+        assert_eq!(bar_height(832.0, 800.0), 32.0);
+        assert_eq!(bar_height(800.0, 800.0), 0.0);
+        // Never negative, whatever the system answers.
+        assert_eq!(bar_height(800.0, 832.0), 0.0);
+    }
+
+    #[test]
+    fn a_double_click_counts_only_on_the_title_bar() {
+        // 832 high, a 32 px bar: its lowest point is 800 up from the bottom.
+        assert!(on_title_bar(832.0, 820.0, 32.0));
+        assert!(on_title_bar(832.0, 832.0, 32.0));
+        assert!(!on_title_bar(832.0, 800.0, 32.0));
+        assert!(!on_title_bar(832.0, 400.0, 32.0));
+        // No bar (full screen, or content below the bar): nowhere.
+        assert!(!on_title_bar(832.0, 830.0, 0.0));
+        assert_eq!(double_click_action(None), DoubleClick::Zoom);
+        assert_eq!(double_click_action(Some("Maximize")), DoubleClick::Zoom);
+        assert_eq!(double_click_action(Some("Fill")), DoubleClick::Zoom);
+        assert_eq!(double_click_action(Some("Minimize")), DoubleClick::Minimize);
+        assert_eq!(double_click_action(Some("None")), DoubleClick::Nothing);
     }
 
     #[test]
