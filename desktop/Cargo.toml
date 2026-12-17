@@ -66,3 +66,16 @@ opt-level = 3
 # checks stay on) and changes no float (Rust never relaxes float semantics with the level).
 [profile.dev.package.lj-infer]
 opt-level = 3
+
+# The release tests in CI: the release build's optimisation levels (its package overrides are
+# inherited) without the link-time optimisation of the whole program into one code unit, which
+# is for the shipped binary (size, a few per cent of speed) and made every test binary a
+# whole-program build: 24 of a Windows x64 run's 31 release-test minutes were compiling. The
+# floats are the same either way: Rust has no fast-math and never fuses a multiply and an add
+# that the source does not, at any level, in any unit split, so inlining across crates or not
+# changes no result (the golden replays run here and in the shipped profile agree exactly).
+# The shipped binary itself is still built and checked with `release`.
+[profile.ci-release]
+inherits = "release"
+lto = "off"
+codegen-units = 16
