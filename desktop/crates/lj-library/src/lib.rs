@@ -28,6 +28,7 @@ pub mod kt;
 mod kt_chars_table;
 mod kt_sigma;
 mod kt_sigma_table;
+pub mod m3u;
 pub mod music_library;
 pub mod natural_order;
 pub mod playlist;
