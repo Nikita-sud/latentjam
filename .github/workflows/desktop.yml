@@ -62,10 +62,32 @@ jobs:
         working-directory: .
         run: git config --global core.autocrlf false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      # The runner image comes with third-party repositories (Microsoft's, among others) that the
+      # build does not use; one of them answering 403 once failed the whole job. The index is
+      # fetched up to three times; a failure only in such repositories is a visible warning,
+      # a failure in Ubuntu's own fails the job, and so does any package that cannot install.
       - name: Linux build packages
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          status=1
+          for attempt in 1 2 3; do
+            status=0
+            sudo apt-get update > "$RUNNER_TEMP/apt-update.log" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/apt-update.log"
+            [ "$status" -eq 0 ] && break
+            failed=$(grep -E '^(Err|E|W):' "$RUNNER_TEMP/apt-update.log" | grep -oE 'https?://[^ ]+' | sort -u || true)
+            ubuntu=$(printf '%s\n' "$failed" | grep -E '^https?://([a-z0-9.-]+\.)?(archive|security|ports)\.ubuntu\.com' || true)
+            if [ -n "$failed" ] && [ -z "$ubuntu" ]; then
+              echo "::warning title=apt-get update::ignored, not used by the build: $(echo $failed)"
+              status=0
+              break
+            fi
+            sleep $((attempt * 15))
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=apt-get update::Ubuntu's own package index could not be fetched"
+            exit 1
+          fi
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev python3
       - name: Rust toolchain
         run: |
