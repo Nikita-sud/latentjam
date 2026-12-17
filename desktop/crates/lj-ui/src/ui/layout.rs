@@ -3,7 +3,31 @@
 
 //! The three widths of layout A (the memo's table) and the widths that follow from them.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::theme::size;
+
+/// The room the system's title bar takes at the top of the window, in logical pixels, where
+/// the window's content runs under it (macOS: the three window buttons lie over the window's
+/// own top, with no strip of the system's above it). 0 everywhere else, and in full screen.
+static TITLE_BAR: AtomicU32 = AtomicU32::new(0);
+
+/// Tells the layout the height of the title bar that lies over the window's top.
+#[cfg(target_os = "macos")]
+pub fn set_title_bar(height: f32) {
+    TITLE_BAR.store(height.max(0.0).to_bits(), Ordering::Relaxed);
+}
+
+/// What every column of the window leaves free at its top for the title bar over it. The
+/// heads below it keep 6 px of their own above their buttons, and those 6 px may lie under the
+/// bar: a click there is the system's, and there is nothing to click.
+pub fn title_top() -> f32 {
+    top_for(f32::from_bits(TITLE_BAR.load(Ordering::Relaxed)))
+}
+
+fn top_for(title_bar: f32) -> f32 {
+    (title_bar - 6.0).max(0.0)
+}
 
 /// Window width classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +68,8 @@ pub struct Frame {
     /// The page area between sidebar and panel (0 when the panel covers it).
     pub content: f32,
     pub bar: f32,
+    /// Left free at the top of every column for the title bar over the window ([`title_top`]).
+    pub top: f32,
 }
 
 impl Frame {
@@ -73,12 +99,19 @@ impl Frame {
             } else {
                 size::BAR
             },
+            top: title_top(),
         }
     }
 
-    /// The height of the page area (window minus the player bar).
+    /// The same window with `top` left free for the title bar.
+    #[cfg(test)]
+    pub fn with_top(self, top: f32) -> Frame {
+        Frame { top, ..self }
+    }
+
+    /// The height of the page area (window minus the player bar and the title bar's room).
     pub fn body_height(&self) -> f32 {
-        (self.height - self.bar).max(0.0)
+        (self.height - self.bar - self.top).max(0.0)
     }
 
     /// The width rows get: the page minus the list's padding (12 left, 4 right), the alphabet
@@ -113,6 +146,18 @@ mod tests {
         assert_eq!(Mode::of(820.0), Mode::Mid);
         assert_eq!(Mode::of(819.0), Mode::Narrow);
         assert_eq!(Mode::of(560.0), Mode::Narrow);
+    }
+
+    #[test]
+    fn the_title_bar_over_the_window_takes_its_room_from_the_page() {
+        let f = Frame::new(1280.0, 800.0, false);
+        assert_eq!(f.top, 0.0);
+        assert_eq!(f.body_height(), 800.0 - 88.0);
+        assert_eq!(f.with_top(26.0).body_height(), 800.0 - 88.0 - 26.0);
+        // A 32 px bar leaves the heads' own 6 px under it; no bar, no room.
+        assert_eq!(top_for(32.0), 26.0);
+        assert_eq!(top_for(28.0), 22.0);
+        assert_eq!(top_for(0.0), 0.0);
     }
 
     #[test]

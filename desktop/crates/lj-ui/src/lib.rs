@@ -51,6 +51,21 @@ pub fn run(deps: Deps) -> iced::Result {
         Some((x, y)) => window::Position::Specific(iced::Point::new(x, y)),
         None => window::Position::default(),
     };
+    // macOS: no strip of the system's above the window. The window draws up to its top edge,
+    // the three window buttons lie over the sidebar, and the title is left to the Window menu
+    // and Mission Control. The columns leave the bar's room free at their tops (`title_top`),
+    // from the first frame on: the system's usual height now, the window's own once it is open.
+    #[cfg(target_os = "macos")]
+    let platform_specific = {
+        ui::layout::set_title_bar(lj_platform::title_bar_height());
+        window::settings::PlatformSpecific {
+            title_hidden: true,
+            titlebar_transparent: true,
+            fullsize_content_view: true,
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let platform_specific = window::settings::PlatformSpecific::default();
     iced::application(move || App::boot(deps.clone()), App::update, App::view)
         .title(App::title)
         .font(ROBOTO)
@@ -59,6 +74,7 @@ pub fn run(deps: Deps) -> iced::Result {
             size: Size::new(w, h),
             min_size: Some(Size::new(min_w, min_h)),
             position,
+            platform_specific,
             ..window::Settings::default()
         })
         .theme(App::theme)

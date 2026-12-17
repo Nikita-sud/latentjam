@@ -48,7 +48,7 @@ pub fn page_name(p: &Page) -> &'static str {
 
 pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     if f.mode == Mode::Narrow {
-        return rail(app);
+        return rail(app, f);
     }
     let p = app.look.p;
     let current = app.page.section();
@@ -93,7 +93,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     }
     container(col.push(settings))
         .padding(Padding {
-            top: 14.0,
+            top: 14.0 + f.top,
             right: 12.0,
             bottom: 12.0,
             left: 12.0,
@@ -231,11 +231,11 @@ pub fn search_field(app: &App) -> El<'_> {
 }
 
 /// The narrow window's rail: the mark, search, and the pages as icons.
-fn rail(app: &App) -> El<'_> {
+fn rail<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let p = app.look.p;
     let current = app.page.section();
     // 570 px hold the rail with its gaps; shorter windows lose the gaps, then scroll the pages.
-    let roomy = app.frame().body_height() >= 570.0;
+    let roomy = f.body_height() >= 570.0;
     let gap = if roomy { 4.0 } else { 0.0 };
     let mut pages = column![].spacing(gap).align_x(Alignment::Center);
     for page in Page::SIDEBAR.iter() {
@@ -268,7 +268,7 @@ fn rail(app: &App) -> El<'_> {
     .align_x(Alignment::Center);
     container(col)
         .padding(Padding {
-            top: 14.0,
+            top: 14.0 + f.top,
             right: 12.0,
             bottom: 12.0,
             left: 12.0,
