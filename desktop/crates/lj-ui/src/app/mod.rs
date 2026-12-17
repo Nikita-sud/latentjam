@@ -293,6 +293,8 @@ pub struct ListState {
     pub height: f32,
 }
 
+/// A submenu is this wide at least; wider when an item needs it ([`crate::ui::menu::width`]).
+pub const SUBMENU_MIN: f32 = 220.0;
 pub const MAIN_LIST: &str = "main-list";
 pub const QUEUE_LIST: &str = "queue-list";
 pub const LYRICS_LIST: &str = "lyrics-list";

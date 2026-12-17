@@ -133,8 +133,10 @@ impl App {
             if let Some((i, at)) = m.sub {
                 if let Some(crate::ui::menu::Entry::Item(item)) = m.entries.get(i) {
                     if let Some(sub) = &item.submenu {
+                        let width =
+                            crate::ui::menu::width(sub, crate::app::SUBMENU_MIN, self.size.width);
                         layers.push(
-                            pin(menu_box(self.look, sub, 220.0, None, Message::Act, |_| {
+                            pin(menu_box(self.look, sub, width, None, Message::Act, |_| {
                                 Message::Nothing
                             }))
                             .x(at.x)

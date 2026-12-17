@@ -15,7 +15,7 @@ use super::keys::{self, Action};
 use super::library::{self, Item, Sections};
 use super::{
     Act, App, MenuKind, Message, OpenMenu, Page, Panel, QueueEvent, RowEvent, MAIN_LIST,
-    QUEUE_LIST, SEARCH_FIELD,
+    QUEUE_LIST, SEARCH_FIELD, SUBMENU_MIN,
 };
 use crate::covers::Done;
 use crate::theme::accent::Accent;
@@ -1024,6 +1024,7 @@ impl App {
         if entries.is_empty() {
             return;
         }
+        let width = menu::width(&entries, width, self.window_size().width);
         let size = Size::new(width, menu::height(&entries));
         let at = menu::place_at(at, size, self.window_size());
         self.menu = Some(OpenMenu {
@@ -1044,6 +1045,7 @@ impl App {
         if entries.is_empty() {
             return;
         }
+        let width = menu::width(&entries, width, self.window_size().width);
         let size = Size::new(width, menu::height(&entries));
         let at = menu::place_under(anchor, size, self.window_size(), end);
         self.menu = Some(OpenMenu {
@@ -1120,7 +1122,10 @@ impl App {
                 })
                 .sum::<f32>();
         let parent = Rectangle::new(m.at, Size::new(m.width, menu::height(&m.entries)));
-        let sub_size = Size::new(220.0, menu::height(sub));
+        let sub_size = Size::new(
+            menu::width(sub, SUBMENU_MIN, window.width),
+            menu::height(sub),
+        );
         m.sub = Some((i, menu::place_submenu(parent, y, sub_size, window)));
     }
 

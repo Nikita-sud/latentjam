@@ -363,3 +363,141 @@ fn the_chosen_language_is_kept_and_spoken_at_once() {
     assert_eq!(i18n::lang(), Lang::En);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Every menu, in every shipped language, is wide enough for each of its items whole (the
+/// phone's menus size to their content): the track and queue menus with their submenus, the
+/// player's ⋮, the mode button's, the sort menus of Tracks and Albums, an album's ⋮ and a For
+/// You card's, at the default window and a narrow one. Each item is measured as the menu draws
+/// it (icon, words, and the chevron, check or key hint) against the width the menu opens at,
+/// and no menu needs the window's cap, under which words would end in "…".
+#[test]
+fn every_menu_shows_every_item_whole_in_every_language() {
+    use super::smart_shots::{foryou_history, foryou_tracks, stand_clock};
+    use crate::app::{MenuKind, RowEvent, SUBMENU_MIN};
+    use crate::i18n::{self, Lang};
+    use crate::theme::size::MENU_PAD;
+    use crate::ui::menu::{self, Entry, MARGIN};
+    use lj_player::{ShuffleMode, TrackDescriptor};
+    // The fonts the menus are drawn in, and the pictures (with `LATENTJAM_LANG_SHOTS`).
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let clock = stand_clock();
+    let root = scratch("menus");
+    foryou_history(&root.join("data"), &clock);
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(clock.clone());
+    let tracks = foryou_tracks(clock.now_ms());
+    let lib = Lib::build(Arc::from(tracks.clone()));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    let queue: Vec<TrackDescriptor> = tracks[..6].iter().map(TrackDescriptor::from).collect();
+    a.ps.track = Some(queue[0].clone());
+    a.ps.queue = Arc::from(queue);
+    a.ps.queue_index = 0;
+    a.ps.shuffle_mode = ShuffleMode::Smart;
+    a.ps.smart_available = true;
+    let album = a.lib.album_key(0).expect("an album");
+    let anchor = Rectangle::new(Point::new(600.0, 60.0), Size::new(40.0, 40.0));
+    let mut checked = 0usize;
+    let mut widest = (0.0f32, String::new());
+    // The old fixed width of the track menu, which cut the Russian "don't recommend" item.
+    let mut over_old = Vec::new();
+    for l in Lang::ALL.into_iter().filter(|l| l.shipped()) {
+        let _ = a.update(Message::SetLanguage(Some(l)));
+        assert_eq!(i18n::lang(), l);
+        crate::fonts::install(l, &[]);
+        for (w, h) in [(1280.0, 800.0), (900.0, 640.0)] {
+            a.size = Size::new(w, h);
+            let mut menus: Vec<(&str, Option<crate::app::OpenMenu>)> = Vec::new();
+            let mut open = |a: &mut App, name: &'static str, m: Message| {
+                a.menu = None;
+                let _ = a.update(m);
+                menus.push((name, a.menu.take()));
+            };
+            let _ = a.update(Message::Go(Page::Tracks));
+            open(
+                &mut a,
+                "track",
+                Message::Row(RowEvent::Context(1, Point::new(300.0, 200.0))),
+            );
+            open(&mut a, "sort-tracks", Message::Menu(MenuKind::Sort, anchor));
+            open(&mut a, "player", Message::Menu(MenuKind::Player, anchor));
+            open(&mut a, "mode", Message::Menu(MenuKind::Mode, anchor));
+            open(
+                &mut a,
+                "queue",
+                Message::Queue(crate::app::QueueEvent::Context(1, Point::new(900.0, 300.0))),
+            );
+            let _ = a.update(Message::Go(Page::Albums));
+            open(&mut a, "sort-albums", Message::Menu(MenuKind::Sort, anchor));
+            let _ = a.update(Message::Go(Page::Album(album.clone())));
+            open(&mut a, "album", Message::Menu(MenuKind::Album, anchor));
+            let _ = a.update(Message::Go(Page::ForYou));
+            a.foryou_build_now();
+            open(
+                &mut a,
+                "for-you-card",
+                Message::ForYou(crate::app::foryou::Fy::Context(
+                    1,
+                    0,
+                    Point::new(300.0, 300.0),
+                )),
+            );
+            if w > 1000.0 && matches!(l, Lang::Ru | Lang::De) {
+                let _ = a.update(Message::Go(Page::Tracks));
+                let _ = a.update(Message::Row(RowEvent::Context(1, Point::new(300.0, 200.0))));
+                let _ = render(&mut r, &a, &format!("menu-track-{}", l.code()), None);
+                a.menu = None;
+            }
+            for (name, m) in menus {
+                let m = m.unwrap_or_else(|| panic!("{}: the {name} menu opened", l.code()));
+                let cap = w - 2.0 * MARGIN;
+                assert!(
+                    m.width < cap,
+                    "{} {name}: {} needs the window's cap",
+                    l.code(),
+                    m.width
+                );
+                let mut judge = |entries: &[Entry<crate::app::Act>], width: f32, what: &str| {
+                    for e in entries {
+                        if let Entry::Item(item) = e {
+                            let need = menu::item_width(item) + 2.0 * MENU_PAD + 2.0;
+                            assert!(
+                                need <= width + 0.01,
+                                "{} {what}: \"{}\" needs {need} of {width}",
+                                l.code(),
+                                item.label
+                            );
+                            if need > widest.0 {
+                                widest = (need, format!("{} {what}: {}", l.code(), item.label));
+                            }
+                            if name == "track" && need > 260.0 {
+                                over_old.push(format!("{}: {}", l.code(), item.label));
+                            }
+                            checked += 1;
+                        }
+                    }
+                };
+                judge(&m.entries, m.width, name);
+                for e in &m.entries {
+                    if let Entry::Item(item) = e {
+                        if let Some(sub) = &item.submenu {
+                            let sw = menu::width(sub, SUBMENU_MIN, w);
+                            assert!(sw < cap, "{} {name} submenu needs the cap", l.code());
+                            judge(sub, sw, "submenu");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = a.update(Message::SetLanguage(None));
+    eprintln!(
+        "{checked} items checked; the widest: {} ({})",
+        widest.1, widest.0
+    );
+    assert!(checked > 1_000, "{checked}");
+    assert!(
+        over_old.iter().any(|s| s.starts_with("ru:")),
+        "the Russian track menu outgrew its old 260 px: {over_old:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
