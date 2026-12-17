@@ -53,6 +53,7 @@ impl App {
     }
 
     fn view_inner(&self) -> El<'_> {
+        crate::ui::components::pause_tips(self.menu.is_some());
         let f = self.frame();
         let p = self.look.p;
         let body: El<'_> = if self.big {

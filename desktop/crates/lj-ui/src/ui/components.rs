@@ -36,7 +36,27 @@ pub fn para<'a>(s: impl text::IntoFragment<'a>, ty: Type, color: Color) -> text:
         .color(color)
 }
 
-/// A tooltip after 600 ms, in a bubble.
+thread_local! {
+    /// A menu is open: no tooltip shows (the view sets it before it builds the window).
+    static TIPS_PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While a menu is open the window shows no tooltip: a button's tooltip would lie over the menu
+/// it just opened (the ⋮ in the player bar opens its menu above itself, where its tooltip goes).
+pub fn pause_tips(paused: bool) {
+    TIPS_PAUSED.with(|t| t.set(paused));
+}
+
+pub fn tips_paused() -> bool {
+    TIPS_PAUSED.with(|t| t.get())
+}
+
+/// A tooltip of `words` on `content`, in a bubble after 600 ms, on the side `position` names.
+///
+/// The side is the one with room that covers nothing the pointer is after: above for controls
+/// low in the window (the player bar, cards), below for the controls along the top (page and
+/// panel headers, the big player's head), where above would run into the title bar and be
+/// pushed back down over the control itself; beside for the narrow rail's icons.
 pub fn tip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     words: impl Into<String>,
@@ -44,7 +64,7 @@ pub fn tip<'a, M: 'a>(
     position: tooltip::Position,
 ) -> Element<'a, M> {
     let words: String = words.into();
-    if words.is_empty() {
+    if words.is_empty() || tips_paused() {
         return content.into();
     }
     tooltip(
@@ -60,7 +80,8 @@ pub fn tip<'a, M: 'a>(
     .into()
 }
 
-/// A round icon button: `size` across, icon `isz`, tinted `fg`, optional fill `bg`.
+/// A round icon button: `size` across, icon `isz`, tinted `fg`, optional fill `bg`; its
+/// tooltip above it.
 #[allow(clippy::too_many_arguments)]
 pub fn icon_button<'a, M: Clone + 'a>(
     which: Icon,
@@ -72,6 +93,60 @@ pub fn icon_button<'a, M: Clone + 'a>(
     on_press: Option<M>,
     tooltip_words: &str,
     p: Pal,
+) -> Element<'a, M> {
+    icon_button_tip(
+        which,
+        size,
+        isz,
+        fg,
+        bg,
+        filled,
+        on_press,
+        tooltip_words,
+        p,
+        tooltip::Position::Top,
+    )
+}
+
+/// [`icon_button`] along the top of the window or a panel: its tooltip below it.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button_under<'a, M: Clone + 'a>(
+    which: Icon,
+    size: f32,
+    isz: f32,
+    fg: Color,
+    bg: Option<Color>,
+    filled: bool,
+    on_press: Option<M>,
+    tooltip_words: &str,
+    p: Pal,
+) -> Element<'a, M> {
+    icon_button_tip(
+        which,
+        size,
+        isz,
+        fg,
+        bg,
+        filled,
+        on_press,
+        tooltip_words,
+        p,
+        tooltip::Position::Bottom,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_button_tip<'a, M: Clone + 'a>(
+    which: Icon,
+    size: f32,
+    isz: f32,
+    fg: Color,
+    bg: Option<Color>,
+    filled: bool,
+    on_press: Option<M>,
+    tooltip_words: &str,
+    p: Pal,
+    position: tooltip::Position,
 ) -> Element<'a, M> {
     let ink = if on_press.is_some() {
         fg
@@ -88,7 +163,7 @@ pub fn icon_button<'a, M: Clone + 'a>(
     .height(Length::Fixed(size))
     .style(styles::icon_button(fg, bg, size / 2.0))
     .on_press_maybe(on_press);
-    tip(b, tooltip_words.to_string(), p, tooltip::Position::Top)
+    tip(b, tooltip_words.to_string(), p, position)
 }
 
 /// The memo's button: height `h` (36, 40 for main actions), radius h/2, icon 18, 13/500.

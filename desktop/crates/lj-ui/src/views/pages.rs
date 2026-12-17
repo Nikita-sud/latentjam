@@ -16,8 +16,8 @@ use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, size, Type, ALBUM_TITLE, BODY, CAPTION, MEDIUM, PAGE_TITLE, SECONDARY};
 use crate::ui::components::{
-    alphabet, cover, empty_state, icon_button, kbd, kind_button, label, letter_header, primary_key,
-    tip,
+    alphabet, cover, empty_state, icon_button, icon_button_under, kbd, kind_button, label,
+    letter_header, primary_key, tip,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -53,7 +53,7 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
     let p = app.look.p;
     let mut r = row![].spacing(14).align_y(Alignment::Center);
     if h.back {
-        r = r.push(icon_button(
+        r = r.push(icon_button_under(
             Icon::ArrowBack,
             36.0,
             20.0,
@@ -79,7 +79,7 @@ pub fn header<'a>(app: &'a App, h: Head<'a>) -> El<'a> {
         r = r.push(label(c, SECONDARY, p.dim));
     }
     if h.shuffle {
-        r = r.push(icon_button(
+        r = r.push(icon_button_under(
             Icon::Shuffle,
             40.0,
             20.0,
@@ -109,7 +109,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
     let n = app.list.sel.len();
     let more = anchor(
-        icon_button(
+        icon_button_under(
             Icon::MoreVert,
             36.0,
             20.0,
@@ -131,7 +131,7 @@ pub(super) fn selection_header<'a>(app: &'a App) -> El<'a> {
         .collect();
     container(
         row![
-            icon_button(
+            icon_button_under(
                 Icon::Close,
                 36.0,
                 20.0,
@@ -654,7 +654,7 @@ fn album_page<'a>(app: &'a App, f: &Frame, key: &str) -> El<'a> {
         selection_header(app)
     } else {
         let more = anchor(
-            icon_button(
+            icon_button_under(
                 Icon::MoreVert,
                 36.0,
                 20.0,

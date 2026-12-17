@@ -14,7 +14,7 @@ use crate::app::{App, MenuKind, Message, Panel, BIG_COVER};
 use crate::patch::{self, Kind};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, CAPTION, MEDIUM, PLAYER_TITLE, REGULAR};
-use crate::ui::components::{cover, icon_button, label};
+use crate::ui::components::{cover, icon_button_under, label};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::hole::hole;
@@ -35,7 +35,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let narrow = f.mode == Mode::Narrow;
     let lyrics_on = app.panel == Some(Panel::Lyrics);
     let more = anchor(
-        icon_button(
+        icon_button_under(
             Icon::MoreVert,
             44.0,
             22.0,
@@ -48,7 +48,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         ),
         |r| Message::Menu(MenuKind::Player, r),
     );
-    let mut head = row![icon_button(
+    let mut head = row![icon_button_under(
         Icon::KeyboardArrowDown,
         44.0,
         24.0,
@@ -66,7 +66,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         head = head.push(volume(app, ink, 96.0));
     }
     head = head.push(Space::new().width(Length::Fill));
-    head = head.push(icon_button(
+    head = head.push(icon_button_under(
         Icon::Lyrics,
         44.0,
         22.0,
