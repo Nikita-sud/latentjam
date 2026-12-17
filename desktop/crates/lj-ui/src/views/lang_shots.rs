@@ -501,3 +501,48 @@ fn every_menu_shows_every_item_whole_in_every_language() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Tooltips cover nothing they should not: the player bar's ⋮ shows "More actions" above itself,
+/// but not while its own menu is open there (no tooltip shows while a menu is open); a page's
+/// key is a chip inside its sidebar item while the pointer is on it, not a tooltip over the page
+/// (where it lay over the Statistics figures); a header's ⋮ says what it is below itself, clear
+/// of the title bar.
+#[test]
+fn tooltips_stay_off_open_menus_and_the_page() {
+    use crate::app::MenuKind;
+    let root = scratch("tooltips");
+    let mut a = app(&root, true, 1280.0, 800.0);
+    let playing: Vec<lj_player::TrackDescriptor> = tracks()[..3]
+        .iter()
+        .map(lj_player::TrackDescriptor::from)
+        .collect();
+    a.ps.track = Some(playing[0].clone());
+    a.ps.queue = Arc::from(playing);
+    a.ps.queue_index = 0;
+    a.ps.duration_ms = 180_000;
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    // The bar's ⋮ (its place read off the picture).
+    let more = Point::new(1239.0, 767.0);
+    let (over, _) = render(&mut r, &a, "tip-bar-more", Some(more));
+    assert!(over, "the ⋮ says what it is");
+    let anchor = Rectangle::new(Point::new(1221.0, 749.0), Size::new(36.0, 36.0));
+    let _ = a.update(Message::Menu(MenuKind::Player, anchor));
+    assert!(a.menu.is_some());
+    let (over, _) = render(&mut r, &a, "tip-bar-more-menu-open", Some(more));
+    assert!(!over, "no tooltip over the open menu");
+    a.menu = None;
+    // Statistics, the pointer on its sidebar item: the key is in the item, no tooltip.
+    let _ = a.update(Message::Go(Page::Statistics));
+    a.load_stats_now();
+    let (over, _) = render(
+        &mut r,
+        &a,
+        "tip-sidebar-statistics",
+        Some(Point::new(90.0, 432.0)),
+    );
+    assert!(
+        !over,
+        "the key is a chip in the item, not a tooltip over the page"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

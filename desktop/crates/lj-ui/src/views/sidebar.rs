@@ -3,14 +3,14 @@
 
 //! The sidebar (220 px) and, in a narrow window, the icon rail (64 px).
 
-use iced::widget::{button, column, container, row, scrollable, text_input, tooltip, Space};
+use iced::widget::{button, column, container, hover, row, scrollable, text_input, tooltip, Space};
 use iced::{Alignment, Length, Padding};
 
 use super::El;
 use crate::app::{App, Message, Page, SEARCH_FIELD};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, BODY, BRAND, CAPTION, REGULAR, SEMIBOLD};
-use crate::ui::components::{icon_button, kbd, label, primary_key, tip};
+use crate::ui::components::{icon_button_under, kbd, label, primary_key, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 
@@ -66,13 +66,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
 
     let mut items = column![].spacing(2);
     for (i, page) in Page::SIDEBAR.iter().enumerate() {
-        let item = item(app, page, current.as_ref() == Some(page));
-        items = items.push(tip(
-            item,
-            format!("{}+{}", primary_key(), i + 1),
-            p,
-            tooltip::Position::Right,
-        ));
+        let on = current.as_ref() == Some(page);
+        items = items.push(hover(item(app, page, on), key_hint(app, on, i + 1)));
     }
     let settings = item(app, &Page::Settings, app.page == Page::Settings);
     let mut col = column![
@@ -158,6 +153,27 @@ fn item<'a>(app: &'a App, page: &Page, on: bool) -> El<'a> {
     .into()
 }
 
+/// A page's key (⌘1, Ctrl 1…) at the right end of its item while the pointer is on it, in the
+/// search field's key chip: in the item itself, so it covers nothing beside the sidebar (a
+/// tooltip there lay over the page, the Statistics figures among them). A name too long for the
+/// chip beside it runs under the chip's own ground, the hovered item's colour.
+fn key_hint<'a>(app: &'a App, on: bool, n: usize) -> El<'a> {
+    let p = app.look.p;
+    let ground = crate::theme::styles::mix(p.bg, if on { p.sel } else { p.hover }, 1.0);
+    container(
+        container(kbd(p, &format!("{} {n}", primary_key())))
+            .padding(Padding {
+                left: 8.0,
+                ..Padding::ZERO
+            })
+            .style(styles::surface(ground)),
+    )
+    .padding(Padding::from([0.0, 10.0]))
+    .align_right(Length::Fill)
+    .center_y(Length::Fixed(36.0))
+    .into()
+}
+
 /// What the empty search field says: "Search library", or "Search" where the language's longer
 /// words do not fit beside the key hint (a placeholder is not cut with "…", it is cut off).
 fn search_placeholder() -> &'static str {
@@ -197,7 +213,7 @@ pub fn search_field(app: &App) -> El<'_> {
     let tail: El<'_> = if app.search.is_empty() {
         kbd(p, &format!("{} K", primary_key()))
     } else {
-        icon_button(
+        icon_button_under(
             Icon::Close,
             24.0,
             16.0,
@@ -249,7 +265,7 @@ fn rail<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let col = column![
         container(icon(Icon::Mark, 26.0, p.on, true)).center(Length::Fixed(40.0)),
         Space::new().height(if roomy { 10.0 } else { 2.0 }),
-        icon_button(
+        icon_button_under(
             Icon::Search,
             40.0,
             20.0,

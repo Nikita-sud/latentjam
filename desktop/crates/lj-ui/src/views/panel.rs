@@ -11,7 +11,7 @@ use super::El;
 use crate::app::{App, Message, Panel, QueueEvent, QUEUE_LIST};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, BODY, MEDIUM, REGULAR, SEMIBOLD};
-use crate::ui::components::{icon_button, label};
+use crate::ui::components::{icon_button_under, label};
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::vlist;
@@ -56,7 +56,7 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
         row![container(label(title, Type::new(14.0, 20.0, MEDIUM), p.on)).width(Length::Fill)]
             .spacing(4)
             .align_y(Alignment::Center);
-    r = r.push(icon_button(
+    r = r.push(icon_button_under(
         Icon::LibraryAdd,
         32.0,
         18.0,
@@ -68,7 +68,7 @@ pub fn queue_head<'a>(app: &'a App, close: bool) -> El<'a> {
         p,
     ));
     if close {
-        r = r.push(icon_button(
+        r = r.push(icon_button_under(
             Icon::Close,
             32.0,
             18.0,
@@ -99,7 +99,7 @@ fn lyrics_head<'a>(app: &'a App, close: bool) -> El<'a> {
     ]
     .align_y(Alignment::Center);
     if close {
-        r = r.push(icon_button(
+        r = r.push(icon_button_under(
             Icon::Close,
             32.0,
             18.0,

@@ -15,7 +15,7 @@ use crate::app::{App, Message, Page, TILE_COVER};
 use crate::strings as s;
 use crate::theme::styles;
 use crate::theme::{size, BODY, SECONDARY};
-use crate::ui::components::{icon_button, label, tip};
+use crate::ui::components::{icon_button_under, label, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::Frame;
 use crate::ui::widgets::clip::clip;
@@ -130,7 +130,7 @@ fn view_switch<'a>(app: &'a App) -> El<'a> {
 /// The trail back up: ← Folders › Music › Rock.
 fn crumb<'a>(app: &'a App) -> El<'a> {
     let p = app.look.p;
-    let mut r = row![icon_button(
+    let mut r = row![icon_button_under(
         Icon::ArrowBack,
         32.0,
         18.0,
@@ -217,7 +217,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         } else {
             right.push(
                 anchor(
-                    icon_button(
+                    icon_button_under(
                         Icon::MoreVert,
                         36.0,
                         20.0,

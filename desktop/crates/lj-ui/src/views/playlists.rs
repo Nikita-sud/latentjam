@@ -18,7 +18,7 @@ use crate::app::{App, Message, Page, HERO_COVER, MAIN_LIST, TILE_COVER};
 use crate::strings as s;
 use crate::theme::styles;
 use crate::theme::{size, Type, ALBUM_TITLE, BODY, CAPTION, MEDIUM, SECONDARY};
-use crate::ui::components::{cover, empty_state, icon_button, label, tip};
+use crate::ui::components::{cover, empty_state, icon_button, icon_button_under, label, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::vlist;
@@ -236,7 +236,7 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             ));
         }
         h.right = vec![anchor(
-            icon_button(
+            icon_button_under(
                 Icon::MoreVert,
                 36.0,
                 20.0,
