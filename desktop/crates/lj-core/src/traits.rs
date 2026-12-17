@@ -118,8 +118,89 @@ pub enum MediaButton {
     SeekTo(u64),
 }
 
-/// System media controls: macOS and Windows implement it in lj-platform; Linux (MPRIS over D-Bus)
-/// does not yet.
+/// The repeat mode, for controls that show and change it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MediaRepeat {
+    #[default]
+    Off,
+    /// The whole queue.
+    All,
+    /// The playing track.
+    One,
+}
+
+/// What some system media controls show beyond [`NowPlaying`] (MPRIS on Linux shows all of it;
+/// the macOS and Windows panels none). Sent when any of it changes, before `set_now_playing`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaDetails {
+    /// The playing track's id in the app (the library's key): tells two tracks apart even when
+    /// their titles are the same.
+    pub track_id: String,
+    /// The audio file.
+    pub path: Option<PathBuf>,
+    /// Every artist, one per entry (where [`NowPlaying::artist`] is the one credit line).
+    pub artists: Vec<String>,
+    pub album_artists: Vec<String>,
+    pub genres: Vec<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub repeat: MediaRepeat,
+    /// Whether the queue plays in a shuffled order (any shuffle mode).
+    pub shuffle: bool,
+    /// 0.0 to 1.0.
+    pub volume: f32,
+    pub can_go_next: bool,
+    pub can_go_previous: bool,
+}
+
+impl Default for MediaDetails {
+    fn default() -> Self {
+        MediaDetails {
+            track_id: String::new(),
+            path: None,
+            artists: Vec::new(),
+            album_artists: Vec::new(),
+            genres: Vec::new(),
+            track_number: None,
+            disc_number: None,
+            repeat: MediaRepeat::Off,
+            shuffle: false,
+            volume: 1.0,
+            can_go_next: true,
+            can_go_previous: true,
+        }
+    }
+}
+
+impl MediaDetails {
+    /// The values of a field stored as one text with its values joined by "; " (the tag readers'
+    /// way with several genres or album artists); blank values are dropped.
+    pub fn split_joined(text: &str) -> Vec<String> {
+        text.split("; ")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// What some system media controls ask of the program beyond the transport buttons (MPRIS on
+/// Linux: its properties can be set, and it can open a file, raise the window or quit).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MediaCommand {
+    SetRepeat(MediaRepeat),
+    SetShuffle(bool),
+    /// 0.0 or more; 1.0 is full volume.
+    SetVolume(f32),
+    /// Play this file.
+    OpenFile(PathBuf),
+    /// Bring the window to the front.
+    Raise,
+    Quit,
+}
+
+/// System media controls: lj-platform implements it for macOS ("Now Playing"), Windows (the
+/// System Media Transport Controls) and Linux (MPRIS over D-Bus).
 pub trait MediaControls: Send {
     fn set_now_playing(&mut self, now: Option<&NowPlaying>);
     fn set_button_handler(&mut self, handler: Box<dyn Fn(MediaButton) + Send>);
@@ -127,6 +208,16 @@ pub trait MediaControls: Send {
     /// track changes, before its `set_now_playing`. Controls that show no artwork ignore it.
     fn set_artwork(&mut self, artwork: Option<Artwork>) {
         let _ = artwork;
+    }
+    /// More about the track and the player (see [`MediaDetails`]); `None` with no track.
+    /// Controls that show none of it ignore it.
+    fn set_details(&mut self, details: Option<&MediaDetails>) {
+        let _ = details;
+    }
+    /// Where the commands of [`MediaCommand`] go. Controls that send none ignore it; MPRIS offers
+    /// `Raise` and `Quit` to clients only once a handler is set.
+    fn set_command_handler(&mut self, handler: Box<dyn Fn(MediaCommand) + Send>) {
+        let _ = handler;
     }
 }
 

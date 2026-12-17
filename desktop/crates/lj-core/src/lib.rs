@@ -17,6 +17,7 @@ pub use channel_layout::{ChannelLayout, MatrixMixdown};
 pub use error::{Error, Result};
 pub use model::{track_key, TagInfo, Track, TrackId};
 pub use traits::{
-    AppDirs, Artwork, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaControls, NowPlaying,
-    OutputEvent, PcmFormat, RenderCallback, TagReader,
+    AppDirs, Artwork, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaCommand,
+    MediaControls, MediaDetails, MediaRepeat, NowPlaying, OutputEvent, PcmFormat, RenderCallback,
+    TagReader,
 };
