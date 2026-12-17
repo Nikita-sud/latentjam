@@ -21,9 +21,11 @@ use crate::model::{track_key, TagInfo, Track};
 use crate::traits::{AppDirs, TagReader};
 use crate::{atomic_file, pathcodec, Error, Result};
 
-/// File extensions the scan picks up (lower case). `m4a` also covers ALAC.
+/// File extensions the scan picks up (lower case). `m4a` also covers ALAC; `mka`, `mkv` and
+/// `webm` are Matroska, played for their audio track (a video file without one fails to play
+/// like any other undecodable file).
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav",
+    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "mka", "mkv", "webm",
 ];
 
 const FOLDERS_FILE: &str = "folders.json";
@@ -536,6 +538,16 @@ pub(crate) mod tests {
         assert!(!lib.remove_folder(Path::new("/m/a")).unwrap());
         assert_eq!(Library::open(&dirs).folders(), [PathBuf::from("/m/b")]);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn matroska_extensions_are_audio() {
+        for name in ["a.mka", "b.MKV", "c.webm", "d.flac"] {
+            assert!(has_audio_extension(Path::new(name)), "{name}");
+        }
+        for name in ["e.mk3d", "f.txt", "webm"] {
+            assert!(!has_audio_extension(Path::new(name)), "{name}");
+        }
     }
 
     #[test]
