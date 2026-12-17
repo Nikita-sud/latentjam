@@ -12,3 +12,6 @@ publish.workspace = true
 [dependencies]
 # Artist credit splitting, genre splitting, CRC-32 and the Kotlin string rules already ported there.
 lj-tags = { path = "../lj-tags" }
+# Canonical decomposition (NFD), to compare file names, titles and artists however their accents
+# are spelled. Nothing below it depends on the library.
+lj-playback = { path = "../lj-playback" }
