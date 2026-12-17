@@ -20,8 +20,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use lj_audio::convert::{remix, Resampler};
-use lj_core::{Decoder, Error, PcmFormat, Result};
+use lj_audio::convert::{Remix, Resampler};
+use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
 use lj_playback::source::{PcmProducer, Pull};
 
 /// Frames handed over per pull, at most.
@@ -41,6 +41,9 @@ pub struct WeakChain {
 
 struct ChainState {
     src: PcmFormat,
+    /// Where the source's channels play; the conversion to the device's channels follows it.
+    layout: ChannelLayout,
+    remix: Remix,
     dst: PcmFormat,
     resampler: Option<Resampler>,
     segments: VecDeque<Segment>,
@@ -83,8 +86,16 @@ fn lock(state: &Mutex<ChainState>) -> MutexGuard<'_, ChainState> {
 }
 
 impl Chain {
-    /// A chain converting `src` into `dst`. Fails when no resampler can be built for the pair.
+    /// A chain converting `src` (in the conventional layout for its channel count) into `dst`.
+    /// Fails when no resampler can be built for the pair.
     pub fn new(src: PcmFormat, dst: PcmFormat) -> Result<Chain> {
+        Self::with_layout(src, ChannelLayout::default_for(src.channels), dst)
+    }
+
+    /// A chain converting `src`, whose channels play from `layout` (the decoder's
+    /// [`Decoder::channel_layout`]), into `dst`: the one downmix of `lj_audio::downmix` when the
+    /// device has other channels.
+    pub fn with_layout(src: PcmFormat, layout: ChannelLayout, dst: PcmFormat) -> Result<Chain> {
         let resampler = if src.sample_rate == dst.sample_rate {
             None
         } else {
@@ -105,6 +116,8 @@ impl Chain {
         Ok(Chain {
             state: Arc::new(Mutex::new(ChainState {
                 src,
+                layout,
+                remix: Remix::new(&layout, usize::from(dst.channels.max(1))),
                 dst,
                 resampler,
                 segments: VecDeque::new(),
@@ -148,11 +161,15 @@ impl Chain {
         }
     }
 
-    /// Whether a track of `src` can join this chain right after its segment `after`: the chain
-    /// still takes input, `after` is its last track, and the formats match.
-    pub fn can_join(&self, after: u64, src: PcmFormat) -> bool {
+    /// Whether a track of `src` with `layout` can join this chain right after its segment
+    /// `after`: the chain still takes input, `after` is its last track, and the formats and
+    /// channel layouts match.
+    pub fn can_join(&self, after: u64, src: PcmFormat, layout: ChannelLayout) -> bool {
         let s = lock(&self.state);
-        !s.flushed && s.src == src && s.segments.back().is_some_and(|last| last.id == after)
+        !s.flushed
+            && s.src == src
+            && s.layout == layout
+            && s.segments.back().is_some_and(|last| last.id == after)
     }
 }
 
@@ -184,7 +201,6 @@ impl ChainState {
             return;
         };
         let src_channels = usize::from(self.src.channels.max(1));
-        let dst_channels = usize::from(self.dst.channels.max(1));
         let mut block = std::mem::take(&mut self.block);
         let read = match self.segments[at].decoder.as_mut() {
             Some(decoder) => decoder.read(&mut block),
@@ -196,7 +212,7 @@ impl ChainState {
                 self.segments[at].fed += frames as u64;
                 self.in_total += frames as u64;
                 self.remixed.clear();
-                remix(samples, src_channels, dst_channels, &mut self.remixed);
+                self.remix.process(samples, &mut self.remixed);
                 let remixed = std::mem::take(&mut self.remixed);
                 match self.resampler.as_mut() {
                     Some(r) => {
@@ -505,7 +521,7 @@ mod tests {
         let chain = Chain::new(SRC, DST).unwrap();
         let mut a = chain.attach(sine(0, 12_345));
         let (handle, a_id) = a.chain();
-        assert!(handle.can_join(a_id, SRC));
+        assert!(handle.can_join(a_id, SRC, ChannelLayout::default_for(SRC.channels)));
         let mut b = chain.attach(sine(12_345, 30_000 - 12_345));
         // B waits for A.
         assert_eq!(b.pull(&mut Vec::new()).unwrap(), Pull::Pending);
@@ -525,7 +541,7 @@ mod tests {
         assert_eq!(out.len(), 48_000 * 2);
         let (handle, id) = a.chain();
         assert!(
-            !handle.can_join(id, SRC),
+            !handle.can_join(id, SRC, ChannelLayout::default_for(SRC.channels)),
             "a flushed chain takes no more tracks"
         );
     }
@@ -596,5 +612,83 @@ mod tests {
         let fresh = Chain::new(SRC, DST).unwrap();
         let mut alone = fresh.attach(sine(0, 10_000));
         assert_eq!(drain(&mut b), drain(&mut alone));
+    }
+
+    /// A six-channel decoder whose sound is all in one channel.
+    struct OneChannel {
+        layout: ChannelLayout,
+        channel: usize,
+        left: u64,
+    }
+
+    impl Decoder for OneChannel {
+        fn format(&self) -> PcmFormat {
+            PcmFormat {
+                sample_rate: 48_000,
+                channels: self.layout.channels,
+            }
+        }
+        fn channel_layout(&self) -> ChannelLayout {
+            self.layout
+        }
+        fn duration_ms(&self) -> Option<u64> {
+            None
+        }
+        fn read(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+            out.clear();
+            let n = self.left.min(100) as usize;
+            for _ in 0..n {
+                for c in 0..usize::from(self.layout.channels) {
+                    out.push(if c == self.channel { 1.0 } else { 0.0 });
+                }
+            }
+            self.left -= n as u64;
+            Ok(n)
+        }
+        fn seek(&mut self, _ms: u64) -> Result<u64> {
+            Ok(0)
+        }
+    }
+
+    /// The chain converts channels with the decoder's layout: a 5.1 track on a stereo device is
+    /// downmixed (the centre in both channels), not cut to its first two channels; a track with
+    /// another layout does not join it.
+    #[test]
+    fn surround_is_downmixed_with_the_decoders_layout() {
+        let src = PcmFormat {
+            sample_rate: 48_000,
+            channels: 6,
+        };
+        let dst = PcmFormat {
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let layout = ChannelLayout::default_for(6);
+        let chain = Chain::with_layout(src, layout, dst).unwrap();
+        let mut reader = chain.attach(Box::new(OneChannel {
+            layout,
+            channel: 2,
+            left: 300,
+        }));
+        let out = drain(&mut reader);
+        assert_eq!(out.len(), 600);
+        let want = std::f32::consts::FRAC_1_SQRT_2 / (1.0 + std::f32::consts::SQRT_2);
+        assert!(
+            out.iter().all(|&x| (x - want).abs() < 1e-6),
+            "{:?}",
+            &out[..4]
+        );
+        let chain = Chain::with_layout(src, layout, dst).unwrap();
+        let reader = chain.attach(Box::new(OneChannel {
+            layout,
+            channel: 0,
+            left: 10,
+        }));
+        let mut other = layout;
+        other.mask = 0x60F;
+        let (handle, id) = reader.chain();
+        assert!(handle.can_join(id, src, layout));
+        assert!(!handle.can_join(id, src, other));
+        drop(chain);
     }
 }

@@ -20,3 +20,7 @@ lj-codec-opus.workspace = true
 lj-codec-vorbis.workspace = true
 cpal = "0.18"
 rubato = { version = "5.1", default-features = false, features = ["fft_resampler"] }
+
+[dev-dependencies]
+# The BS.1770 meter, to measure what the downmix does to loudness.
+lj-dsp = { path = "../lj-dsp" }

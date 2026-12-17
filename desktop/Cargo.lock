@@ -1520,6 +1520,7 @@ dependencies = [
  "lj-codec-vorbis",
  "lj-codecs",
  "lj-core",
+ "lj-dsp",
  "lj-tags",
  "rubato",
 ]

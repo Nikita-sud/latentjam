@@ -1,30 +1,21 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Turning decoded audio into what the device takes: channel count and sample rate.
+//! Turning decoded audio into what the device takes: channel count (see [`crate::downmix`]) and
+//! sample rate.
 
+use lj_core::ChannelLayout;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler as _};
 
-/// Appends `input` (interleaved, `src` channels) to `out` with `dst` channels.
+pub use crate::downmix::Remix;
+
+/// Appends `input` (interleaved, `src` channels in the conventional layout for their count) to
+/// `out` with `dst` channels: [`Remix`] over `ChannelLayout::default_for(src)`. A caller that
+/// knows the decoder's layout builds the [`Remix`] from it once instead.
 pub fn remix(input: &[f32], src: usize, dst: usize, out: &mut Vec<f32>) {
-    if src == dst || src == 0 || dst == 0 {
-        out.extend_from_slice(input);
-        return;
-    }
-    for frame in input.chunks_exact(src) {
-        if src == 1 {
-            // Mono goes to every speaker.
-            out.extend(std::iter::repeat_n(frame[0], dst));
-        } else if dst == 1 {
-            out.push(frame.iter().sum::<f32>() / src as f32);
-        } else {
-            // Keep the channels both layouts share (front left/right first), silence the rest.
-            let shared = src.min(dst);
-            out.extend_from_slice(&frame[..shared]);
-            out.extend(std::iter::repeat_n(0.0, dst - shared));
-        }
-    }
+    let layout = ChannelLayout::default_for(u16::try_from(src).unwrap_or(0));
+    Remix::new(&layout, dst).process(input, out);
 }
 
 /// Fixed-ratio resampler over interleaved blocks of any length. Keeps input that does not fill a
