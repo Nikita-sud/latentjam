@@ -155,6 +155,8 @@ pub struct DesktopSettings {
     pub normalize_volume: bool,
     /// The player's "Smart crossfade" (`adaptiveCrossfade`).
     pub adaptive_crossfade: bool,
+    /// "Include novelty mixes" (`includeNoveltyMixes`).
+    pub include_novelty_mixes: bool,
     /// The equalizer curves saved under names of their own (`customEqualizerPresets`).
     pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
 }
@@ -177,6 +179,7 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.crossfade_seconds = desktop.crossfade_seconds.clamp(0, MAX_CROSSFADE_SECONDS);
     settings.normalize_volume = desktop.normalize_volume;
     settings.adaptive_crossfade = Some(desktop.adaptive_crossfade);
+    settings.include_novelty_mixes = desktop.include_novelty_mixes;
     // As the phone's export: always the list, an empty one too (LocalBackup.kt:1249).
     settings.custom_equalizer_presets = Some(desktop.custom_equalizer_presets.clone());
     settings
@@ -875,7 +878,7 @@ fn restored_settings(
     kept.start_page = file.page_layout.resolve_start_page(file.start_page);
     kept.track_color_mode = file.track_color_mode;
     applied.smart_queue_length = file.smart_queue_length;
-    kept.include_novelty_mixes = file.include_novelty_mixes;
+    applied.include_novelty_mixes = file.include_novelty_mixes;
     applied.normalize_volume = file.normalize_volume;
     applied.crossfade_seconds = file.crossfade_seconds;
     applied.artist_variety = file.artist_variety;

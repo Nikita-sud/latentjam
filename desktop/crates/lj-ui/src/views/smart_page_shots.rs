@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use iced::{Point, Size};
 
-use super::sound_shots::{click, deps, renderer, scratch, texts, tracks};
+use super::sound_shots::{click, deps, press_switch, renderer, scratch, texts, tracks};
 use crate::app::extra::{Dialog, Section, X};
 use crate::app::library::Lib;
 use crate::app::smart_page::Sp;
@@ -116,5 +116,37 @@ fn the_log_export_is_the_header_and_every_line() {
         crate::app::smart_page::suggested_log_name(5),
         "latentjam-smart-log-5.txt"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// "Include novelty mixes": off as on the phone; the switch turns it on, For You's next build
+/// reads it, and a backup carries it.
+#[test]
+fn the_novelty_mixes_switch_reaches_for_you_and_the_backup() {
+    let root = scratch("novelty");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let lib = Lib::build(Arc::from(tracks()));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    a.size = Size::new(1280.0, 3200.0);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Smart)));
+    assert!(!a.settings.include_novelty_mixes);
+    assert_eq!(a.foryou_reads_novelty(), (false, false));
+    for on in [true, false, true] {
+        let messages = press_switch(&r, &a, s::novelty_mixes(), s::novelty_mixes_body());
+        assert!(
+            matches!(messages.as_slice(), [Message::X(X::Smart(Sp::NoveltyMixes(v)))] if *v == on),
+            "{messages:?}"
+        );
+        for m in messages {
+            let _ = a.update(m);
+        }
+        assert_eq!(a.settings.include_novelty_mixes, on);
+        assert_eq!(a.foryou_reads_novelty(), (on, on));
+    }
+    assert!(a.backup_settings().include_novelty_mixes);
+    drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

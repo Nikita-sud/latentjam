@@ -171,7 +171,7 @@ fn row_of(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> (f32, f32, f
 
 /// Clicks along the setting's row from the right, where its switch is, and answers the first
 /// messages a click there gives (none when the switch takes no click).
-fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Message> {
+pub(super) fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Message> {
     let (y, left, right) = row_of(r, app, title, sub);
     let mut x = right - 2.0;
     while x > left {

@@ -927,6 +927,7 @@ fn smart<'a>(app: &'a App) -> El<'a> {
         let length = app.settings.smart_queue_length;
         let variety = app.x.variety.unwrap_or(app.settings.artist_variety);
         let habits = app.settings.learn_from_habits;
+        let novelty = app.settings.include_novelty_mixes;
         col = col.push(card(
             app,
             "",
@@ -965,6 +966,16 @@ fn smart<'a>(app: &'a App) -> El<'a> {
                     s::learn_habits(),
                     s::learn_habits_body(),
                     switch(look, habits, Message::X(X::LearnHabits(!habits)))
+                ),
+                setting_row(
+                    app,
+                    s::novelty_mixes(),
+                    s::novelty_mixes_body(),
+                    switch(
+                        look,
+                        novelty,
+                        Message::X(X::Smart(crate::app::smart_page::Sp::NoveltyMixes(!novelty)))
+                    )
                 ),
             ]
             .spacing(10)

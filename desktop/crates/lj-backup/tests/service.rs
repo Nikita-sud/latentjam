@@ -581,10 +581,10 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     let mut kept = source.phone_settings();
     kept.start_page = StartPage::ForYou;
     kept.track_color_mode = TrackColorMode::Smart;
-    kept.include_novelty_mixes = true;
     kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
     source.set_phone_settings(&kept);
     source.desktop.smart_queue_length = 40;
+    source.desktop.include_novelty_mixes = true;
     source.desktop.crossfade_seconds = 9;
     source.desktop.normalize_volume = true;
     source.desktop.artist_variety = 0;
@@ -649,6 +649,7 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     assert_eq!(StartPage::ForYou, settings.start_page);
     assert_eq!(TrackColorMode::Smart, settings.track_color_mode);
     assert_eq!(40, destination.desktop.smart_queue_length);
+    assert!(destination.desktop.include_novelty_mixes);
     assert!(settings.include_novelty_mixes);
     assert!(settings.normalize_volume);
     assert_eq!(9, destination.desktop.crossfade_seconds);
