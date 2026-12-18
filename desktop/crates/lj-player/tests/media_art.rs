@@ -232,3 +232,61 @@ fn the_media_shuffle_switch_turns_shuffle_on_and_off() {
     assert_eq!(rig.core.state().shuffle_mode, ShuffleMode::Off);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A FLAC file whose Vorbis comments are `entries`.
+fn flac_with_comments(rate: u32, frames: &[[i16; 2]], entries: &[&str]) -> Vec<u8> {
+    let mut b = flac_bytes(rate, frames);
+    b[4] &= 0x7F;
+    let vendor = b"test";
+    let mut body = Vec::new();
+    body.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+    body.extend_from_slice(vendor);
+    body.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for e in entries {
+        body.extend_from_slice(&(e.len() as u32).to_le_bytes());
+        body.extend_from_slice(e.as_bytes());
+    }
+    let mut block = vec![0x80 | 4];
+    block.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
+    block.extend_from_slice(&body);
+    b.splice(42..42, block);
+    b
+}
+
+/// A file opened from outside the library keeps its own list of artists for the panel.
+#[test]
+fn an_opened_file_gives_the_media_panel_its_own_artists() {
+    let dir = temp_dir("media-opened");
+    let path = dir.join("opened.flac");
+    std::fs::write(
+        &path,
+        flac_with_comments(
+            RATE,
+            &level(3000, 1.0, RATE),
+            &[
+                "TITLE=Opened",
+                "ARTIST=Ada Lumen & Kai, Jr.",
+                "ARTISTS=Ada Lumen",
+                "ARTISTS=Kai, Jr.",
+            ],
+        ),
+    )
+    .unwrap();
+    let seen: Told = Arc::new(Mutex::new(Vec::new()));
+    let mut rig = Rig::new(config(None));
+    rig.core.set_tag_reader(Arc::new(lj_audio::OwnTagReader));
+    rig.core
+        .set_media_controls(Box::new(Recorder(seen.clone())));
+    rig.send(Command::OpenFiles(vec![path]));
+    rig.run_ms(100);
+    let s = seen.lock().unwrap();
+    let d = s
+        .iter()
+        .rev()
+        .find_map(|(k, d)| (*k == 'D').then_some(d.clone()))
+        .flatten()
+        .expect("details for the opened file");
+    assert_eq!(d.artists, ["Ada Lumen", "Kai, Jr."]);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
