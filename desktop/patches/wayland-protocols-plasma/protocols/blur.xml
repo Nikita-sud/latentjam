@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) 2026 LatentJam Project
+  SPDX-License-Identifier: Apache-2.0
+
+  LatentJam's own description of the wire format of KWin's blur protocol. The protocol,
+  interface, request and argument names, the argument types, the interface versions and the
+  order of the requests (which gives their opcodes) follow KWin's blur protocol, so that a
+  compositor that speaks it and this program understand each other. Every word of text in
+  this file is LatentJam's own; none of it is taken from KWin's protocol file.
+-->
+<protocol name="blur">
+  <interface name="org_kde_kwin_blur_manager" version="1">
+    <description summary="asks the compositor to blur what lies behind a surface">
+      A global the compositor offers when it can blur the content behind a client's surface.
+    </description>
+    <request name="create">
+      <description summary="makes the blur object of a surface"/>
+      <arg name="id" type="new_id" interface="org_kde_kwin_blur"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="unset">
+      <description summary="stops blurring behind a surface"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="org_kde_kwin_blur" version="1">
+    <description summary="the blur settings of one surface">
+      Holds the part of one surface behind which the compositor is asked to blur.
+    </description>
+    <request name="commit">
+      <description summary="applies the settings sent so far"/>
+    </request>
+    <request name="set_region">
+      <description summary="the part of the surface to blur behind; the argument may be null"/>
+      <arg name="region" type="object" interface="wl_region" allow-null="true"/>
+    </request>
+    <request name="release" type="destructor">
+      <description summary="destroys this object"/>
+    </request>
+  </interface>
+</protocol>

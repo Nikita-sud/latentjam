@@ -1,0 +1,25 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# LatentJam's stand-in for the crates.io crate of the same name, put in its place by the
+# [patch.crates-io] table of desktop/Cargo.toml. smithay-client-toolkit uses one protocol of that
+# crate, input-method-unstable-v2, and this crate generates only that one, from an unchanged copy
+# of its MIT-licensed description (protocols/input-method-unstable-v2.xml). See README.md.
+
+[package]
+name = "wayland-protocols-misc"
+version = "0.3.12+latentjam"
+description = "LatentJam's stand-in for wayland-protocols-misc: the client side of input-method-unstable-v2 only"
+edition = "2021"
+license = "Apache-2.0 AND MIT"
+publish = false
+
+[features]
+client = ["dep:wayland-client", "wayland-protocols/client"]
+
+[dependencies]
+bitflags = "2"
+wayland-backend = "0.3.15"
+wayland-client = { version = "0.31.14", optional = true }
+wayland-protocols = { version = "0.32.12", features = ["unstable"] }
+wayland-scanner = "0.31.10"

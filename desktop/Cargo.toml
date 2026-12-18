@@ -4,6 +4,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "app"]
+# Stand-ins for two crates.io crates, put in their place by [patch.crates-io] below; they build
+# only for Linux, so they are not members (a member is built on every system).
+exclude = ["patches/wayland-protocols-misc", "patches/wayland-protocols-plasma"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +32,14 @@ lj-player = { path = "crates/lj-player" }
 lj-ui = { path = "crates/lj-ui" }
 lj-app-analysis = { path = "crates/lj-app-analysis" }
 lj-smart-service = { path = "crates/lj-smart-service" }
+
+# Two crates winit's Wayland code pulls in compile, besides the one protocol each of them is used
+# for, protocol descriptions under the LGPL (KDE's). Our stand-ins generate only that one protocol:
+# KWin's blur from our own description of its wire format, and input-method-unstable-v2 from its
+# MIT-licensed description. patches/README.md says what is in them and where it comes from.
+[patch.crates-io]
+wayland-protocols-misc = { path = "patches/wayland-protocols-misc" }
+wayland-protocols-plasma = { path = "patches/wayland-protocols-plasma" }
 
 [profile.release]
 opt-level = "s"

@@ -25,6 +25,9 @@
 # It exits with status 1 when a crate offers no permissive licence (no exception is made for any
 # crate), when a crate has a licence file in a subfolder nobody has looked at yet (see DEEP and
 # SKIP), or when a licence cannot be given any text.
+#
+# LatentJam's stand-ins for two crates.io crates (patches/, see STANDINS) are ours, not third-party
+# crates: they are described apart, with the notice of the third-party file one of them compiles.
 import hashlib
 import json
 import re
@@ -79,11 +82,25 @@ SKIP = {
     ("fontdb", "tests/"): "test data",
     ("harfrust", "scripts/"): "a script that generates tables; not compiled",
     ("ttf-parser", "tests/"): "test data",
-    ("wayland-protocols-plasma", "plasma-wayland-protocols/COPYING.LIB"):
-        "the LGPL-2.1 text again; the copy in LICENSES/ is included, with the copyright lines of"
-        " every protocol file the crate compiles",
-    ("wayland-protocols-plasma", "plasma-wayland-protocols/LICENSES/"):
-        "the licences the protocol files name are included from here, as those files name them",
+}
+
+# Our own crates that stand in for crates.io crates of the same name, through the
+# [patch.crates-io] table of Cargo.toml (patches/README.md says what is in them and why). They are
+# not third-party crates, so they are not in the tables; what they compile that is not ours, and
+# what of theirs comes from elsewhere, is said here.
+PATCHES = "patches"
+STANDINS = {
+    "wayland-protocols-plasma": (
+        "winit's Wayland code uses one protocol of the crates.io crate, KWin's blur; this one generates"
+        " only that, from protocols/blur.xml, LatentJam's own description of the wire format of KWin's"
+        " blur protocol: the names, versions, argument types and order of the requests follow KWin's"
+        " protocol so that a compositor that speaks it and the program understand each other, and the text is"
+        " LatentJam's. All of it is LatentJam's code under Apache-2.0; no third-party text."),
+    "wayland-protocols-misc": (
+        "smithay-client-toolkit uses one protocol of the crates.io crate, input-method-unstable-v2;"
+        " this one generates only that, from protocols/input-method-unstable-v2.xml, an unchanged copy"
+        " of the file in wayland-protocols-misc 0.3.12, under the MIT licence of its copyright block"
+        "; THIRD-PARTY-NOTICES.txt prints that block. The crate's own code is LatentJam's, under Apache-2.0."),
 }
 
 PORTED = """## Ported code
@@ -461,21 +478,46 @@ def deep_files(p):
     return found
 
 
-def protocol_copyrights(p):
-    """For the wayland crates: (protocol file, its <copyright> block) for every protocol
-    description the crate's sources name, and the SPDX licences those blocks name."""
+def protocol_files(p):
+    """For the wayland crates: (relative path, path) of every protocol description the crate's
+    sources name, which wayland-scanner turns into code when the crate is compiled."""
     if not p["name"].startswith("wayland-"):
-        return [], set()
+        return []
     d = crate_dir(p)
     sources = "".join(f.read_text(encoding="utf-8")
                       for f in sorted((d / "src").rglob("*.rs"), key=lambda f: f.as_posix()))
-    blocks, spdx = [], set()
+    found = []
     for rel in sorted(set(re.findall(r'"\.?/?([^"]+\.xml)"', sources))):
         if rel.startswith("tests/"):
             continue  # the crate's own tests
         path = d / rel
         if not path.is_file():
             continue  # named in code the crate does not build (a test, an unused module)
+        found.append((rel, path))
+    return found
+
+
+def protocol_licence(path):
+    """What licence a protocol description gives itself: the SPDX identifiers it names, else the
+    kind of permission notice its <copyright> block carries."""
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"<copyright>(.*?)</copyright>", text, re.S)
+    block = " ".join((m.group(1) if m else "").split())
+    spdx = re.findall(r"SPDX-License-Identifier:\s*([^\s>]+)", m.group(1) if m else text)
+    if spdx:
+        return " AND ".join(dict.fromkeys(spdx))
+    if "Permission is hereby granted, free of charge, to any person obtaining a" in block:
+        return "MIT"
+    if "Permission to use, copy, modify, distribute, and sell this software" in block:
+        return "the older X11-style notice (\"Permission to use, copy, modify, distribute, and sell\")"
+    return "no licence given" if not m else "other: " + block[:80]
+
+
+def protocol_copyrights(p):
+    """For the wayland crates: (protocol file, its <copyright> block) for every protocol
+    description the crate's sources name, and the SPDX licences those blocks name."""
+    blocks, spdx = [], set()
+    for rel, path in protocol_files(p):
         m = re.search(r"<copyright>(.*?)</copyright>", path.read_text(encoding="utf-8"), re.S)
         if not m:
             blocks.append((rel, None))
@@ -610,27 +652,10 @@ def crate_entry(p, texts, registry, report):
             refs.append(f"{rel} {texts.ref(block, f'{who} ({rel})') if block else '(no copyright block)'}")
         lines.append(f"the copyright blocks of the {len(blocks)} protocol descriptions it compiles: "
                      + ", ".join(refs))
-        for lic in sorted(spdx):
-            if lic == "MIT":
-                continue  # the MIT blocks carry the licence's text themselves
-            n = sum(1 for _, b in blocks if b and f"SPDX-License-Identifier: {lic}" in b)
-            found = licenses_dir_text(p, lic, registry)
-            if found is None:
-                sys.exit(f"{who}: protocol files name {lic} and no crate of the build has its text")
-            q, rel, text = found
-            where = rel if q is p else f"{rel} of {q['name']} {q['version']}, as this crate has no copy"
-            lines.append(f"the text of {lic}, named by {n} of those blocks ({where}): "
-                         + texts.ref(text, f"{who} ({lic}, named by its protocol files)"))
+        for lic in sorted(spdx - {"MIT"}):  # the MIT blocks carry the licence's text themselves
+            sys.exit(f"{who}: a protocol file it compiles names {lic} without its text; decide where"
+                     " the text comes from")
     return lines, used
-
-
-def licenses_dir_text(p, lic, registry):
-    """(crate, path, text) of LICENSES/<lic>.txt (the REUSE layout KDE's protocol files follow) in
-    the crate itself or, failing that, in another crate of the build."""
-    for q in [p] + [registry[k] for k in sorted(registry)]:
-        for path in sorted(crate_dir(q).rglob(f"LICENSES/{lic}.txt"), key=lambda f: f.as_posix()):
-            return q, path.relative_to(crate_dir(q)).as_posix(), read_path(path)
-    return None
 
 
 def wrap(text, indent="    "):
@@ -669,7 +694,7 @@ def notice_texts():
 # --- The two files ------------------------------------------------------------------------------
 
 def gather():
-    rows, build_rows, registry = {}, {}, {}
+    rows, build_rows, registry, standins = {}, {}, {}, {}
     for label, triple in TARGETS:
         meta = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", triple],
@@ -682,9 +707,14 @@ def gather():
             for pid in ids:
                 p = pkgs[pid]
                 if p["source"] is None:
+                    if crate_dir(p).parent == DESKTOP / PATCHES:
+                        if ids is not linked or p["name"] not in STANDINS:
+                            sys.exit(f"{p['name']} in {PATCHES}/ is not a stand-in this script knows:"
+                                     " say in STANDINS what it is")
+                        standins.setdefault((p["name"], p["version"]), [p, set()])[1].add(label)
                     continue  # our own crates
                 out.setdefault((p["name"], p["version"]), [p, set()])[1].add(label)
-    return rows, build_rows, registry
+    return rows, build_rows, registry, standins
 
 
 def targets_of(labels):
@@ -695,7 +725,7 @@ def is_proc_macro(p):
     return any("proc-macro" in t["kind"] for t in p["targets"])
 
 
-def notices(rows, build_rows, registry, report):
+def notices(rows, build_rows, registry, report, standins):
     texts = Texts()
     digest = lock_digest()
     out = []
@@ -745,7 +775,7 @@ def notices(rows, build_rows, registry, report):
         w("")
     w("Contents: 1. Crates linked into the program. 2. Build-time crates whose output is compiled into")
     w("the program. 3. Not shipped. 4. The Rust standard library. 5. Code ported into LatentJam's own")
-    w("crates, and bundled assets. 6. Texts.")
+    w("crates, bundled assets, and LatentJam's stand-ins for two crates. 6. Texts.")
     w("")
     w("")
     w("1. CRATES LINKED INTO THE PROGRAM")
@@ -793,7 +823,7 @@ def notices(rows, build_rows, registry, report):
     texts.apache_origins.append("the Rust standard library")
     w("")
     w("")
-    w("5. CODE PORTED INTO LATENTJAM'S OWN CRATES, AND BUNDLED ASSETS")
+    w("5. CODE PORTED INTO LATENTJAM'S OWN CRATES, BUNDLED ASSETS, AND STAND-INS")
     w("")
     w(wrap("PORTED-CODE.md and THIRD-PARTY-LICENSES.md say which files these notices cover.", ""))
     w("")
@@ -804,6 +834,17 @@ def notices(rows, build_rows, registry, report):
         else:
             ref = texts._ref(text, title)
         w(wrap(f"- {title}: {ref}", "  "))
+    w("")
+    w(wrap("LatentJam's stand-ins for two crates.io crates (patches/ in the source; Cargo.toml's"
+           " [patch.crates-io] puts them in the place of the crates of the same name):", ""))
+    for (name, ver), (p, labels) in sorted(standins.items()):
+        refs = []
+        for rel, block in protocol_copyrights(p)[0]:
+            if block:
+                refs.append(f"the copyright block of {rel}: " + texts.ref(block, f"{name} {ver} ({rel})"))
+        texts.apache_origins.append(f"{name} {ver} (LatentJam's stand-in)")
+        w(wrap(f"- {name} {ver} ({p.get('license')}; {targets_of(labels)}): {STANDINS[name]} Its code: [A]"
+               + "".join(f"; {r}" for r in refs) + ".", "  "))
     ml = DESKTOP.parent / "androidApp/src/main/assets/ml"
     model_texts = ["LICENSE-MODEL.txt", "MAP-NATIVE-NOTICES.txt"]
     for name in model_texts:
@@ -841,7 +882,8 @@ def licence_list(rows, build_rows, registry, flagged, report):
     w("what each crate declares in its manifest; where a crate offers a choice, **Used under** names the one")
     w("the app takes. A crate that offers no permissive licence is listed under \"Flagged\" and fails the")
     w("script. The licence texts, copyright lines and notices themselves are in `THIRD-PARTY-NOTICES.txt`,")
-    w("which ships beside this file. Targets:")
+    w("which ships beside this file. Two crates of the Linux build are LatentJam's own stand-ins for crates.io crates; they are")
+    w("not in the tables but described after them. Targets:")
     w(", ".join(f"`{t}`" for _, t in TARGETS) + ".\n")
     w(SYSTEM_LIBRARIES + "\n")
     for title, table in (("Linked into the binary", rows), ("Build time only (build scripts, proc macros)", build_rows)):
@@ -863,9 +905,7 @@ def licence_list(rows, build_rows, registry, flagged, report):
         w("")
     w(PORTED)
     w(BUNDLED)
-    if report["plasma"]:
-        w("## Protocol descriptions\n")
-        w(report["plasma"] + "\n")
+    w(report["protocols"])
     w("## Flagged\n")
     for title, name, ver, lic in flagged:
         w(f"- {name} {ver}: {lic} ({title.lower()}): not allowed")
@@ -874,37 +914,49 @@ def licence_list(rows, build_rows, registry, flagged, report):
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def protocol_note(rows):
-    """The protocol descriptions compiled into the program whose own licence lines name a licence
-    that is not permissive."""
+def protocol_scan(crates):
+    """(crate, version, [(file name, licence)]) for every crate that compiles protocol descriptions."""
     found = []
-    for (name, ver), (p, _) in sorted(rows.items()):
-        blocks, _ = protocol_copyrights(p)
-        odd = {}
-        for rel, b in blocks:
-            for lic in re.findall(r"SPDX-License-Identifier:\s*(\S+)", b or ""):
-                if lic not in PERMISSIVE and lic != "MIT-CMU":
-                    odd.setdefault(lic, []).append(rel.rsplit("/", 1)[-1])
-        for lic, files in sorted(odd.items()):
-            found.append(f"- `{name}` {ver} (declared {p.get('license')}) compiles {len(blocks)} Wayland protocol"
-                         f" descriptions; {len(files)} of them {'declares' if len(files) == 1 else 'declare'} {lic}: " + ", ".join(f"`{f}`" for f in files) + ".")
-    if not found:
-        return ""
-    return ("Crates that declare a permissive licence but compile protocol descriptions that declare"
-            " their own:\n\n" + "\n".join(found) + "\n\nOf these the program uses `blur.xml` (winit, on Wayland)."
-            " The copyright blocks of all of them and the licence texts they name are in"
-            " `THIRD-PARTY-NOTICES.txt`.")
+    for (name, ver), (p, _) in sorted(crates.items()):
+        files = [(rel.rsplit("/", 1)[-1], protocol_licence(path)) for rel, path in protocol_files(p)]
+        if files:
+            found.append((name, ver, files))
+    return found
+
+
+def protocol_section(scan, standins):
+    out = ["## Protocol descriptions\n",
+           wrap("Wayland protocol descriptions (XML) that crates of the build name in their sources for"
+                " `wayland-scanner` to turn into Rust code, all of them whether or not a feature of the build"
+                " turns their module on, by the licence each file gives itself:", "") + "\n"]
+    for name, ver, files in scan:
+        by = {}
+        for _, lic in files:
+            by[lic] = by.get(lic, 0) + 1
+        own = " (LatentJam's stand-in, see below)" if (name, ver) in standins else ""
+        out.append(wrap(f"- `{name}` {ver}{own}: {len(files)}; "
+                        + ", ".join(f"{lic}: {n}" for lic, n in sorted(by.items())) + ".", "  "))
+    out.append("")
+    out.append("## LatentJam's stand-ins for two crates.io crates\n")
+    out.append(wrap("Our own crates in `patches/`, which `Cargo.toml`'s `[patch.crates-io]` puts in the place of"
+                    " the crates.io crates of the same name (Linux only; `patches/README.md`). The crates.io"
+                    " crates (0.3.12) compile, besides the one protocol each is used for, protocol descriptions"
+                    " under LGPL-2.1-or-later; ours compile only that one protocol.", "") + "\n")
+    for (name, ver), (p, labels) in sorted(standins.items()):
+        out.append(wrap(f"- `{name}` {ver} ({p.get('license')}; {targets_of(labels)}): {STANDINS[name]}", "  "))
+    return "\n".join(out) + "\n"
 
 
 def main():
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit("usage: third_party_licenses.py [--check]")
-    rows, build_rows, registry = gather()
-    report = {"sibling": [], "standard": [], "plasma": protocol_note(rows)}
+    rows, build_rows, registry, standins = gather()
+    scan = protocol_scan({**rows, **standins})
+    report = {"sibling": [], "standard": [], "protocols": protocol_section(scan, standins)}
     flagged = []
     md = licence_list(rows, build_rows, registry, flagged, report)
-    txt, texts = notices(rows, build_rows, registry, report)
+    txt, texts = notices(rows, build_rows, registry, report, standins)
     stale = []
     for name, content in ((LIST_FILE, md), (NOTICES_FILE, txt)):
         path = DESKTOP / name
