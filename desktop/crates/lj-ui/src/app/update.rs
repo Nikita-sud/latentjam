@@ -1354,7 +1354,7 @@ impl App {
                 }
             }
             Action::DeleteFromDevice => {
-                if !self.big {
+                if !self.big && lj_platform::trash::AVAILABLE {
                     return self.key_delete_from_device();
                 }
             }
