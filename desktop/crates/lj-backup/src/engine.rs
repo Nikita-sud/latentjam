@@ -28,7 +28,8 @@ use crate::merges::{self, DUPLICATE_MERGES_FILE};
 use crate::resolve::Resolver;
 use crate::settings::{
     sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
-    ShapeStyle, SortChoice, ThemeMode, MAX_CROSSFADE_SECONDS,
+    CloudStrength, PlayerBackground, ShapeStyle, SortChoice, ThemeMode, TrackColorMode,
+    CUSTOM_ACCENT_PALETTE, MAX_CROSSFADE_SECONDS,
 };
 use crate::{BackupError, BackupLibrary};
 
@@ -162,6 +163,14 @@ pub struct DesktopSettings {
     pub include_novelty_mixes: bool,
     /// The equalizer curves saved under names of their own (`customEqualizerPresets`).
     pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
+    /// Player colors (`trackColorMode`).
+    pub track_color_mode: TrackColorMode,
+    /// The look's custom colour (one of [`crate::settings::CUSTOM_ACCENT_PALETTE`]), Pure black,
+    /// the cloud's strength and the player's background (`Appearance`).
+    pub custom_accent: i64,
+    pub pure_black: bool,
+    pub cloud: CloudStrength,
+    pub player_background: PlayerBackground,
 }
 
 /// `settings` with every value the desktop holds taken from `desktop`, in the form the phone
@@ -170,6 +179,17 @@ pub struct DesktopSettings {
 pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> BackupSettings {
     settings.theme_mode = desktop.theme;
     settings.appearance.shape = desktop.shape;
+    settings.track_color_mode = desktop.track_color_mode;
+    // An accent outside the palette is not one the phone reads back: the palette's first, as
+    // `decodeAppearance` would make it.
+    settings.appearance.custom_accent = if CUSTOM_ACCENT_PALETTE.contains(&desktop.custom_accent) {
+        desktop.custom_accent
+    } else {
+        CUSTOM_ACCENT_PALETTE[0]
+    };
+    settings.appearance.pure_black = desktop.pure_black;
+    settings.appearance.cloud = desktop.cloud;
+    settings.appearance.player_background = desktop.player_background;
     settings.song_sort = song_sort_in_backup_form(desktop.song_sort);
     settings.album_sort = desktop.album_sort;
     settings.save_listening_history = desktop.save_listening_history;
@@ -929,7 +949,7 @@ fn restored_settings(
     applied.theme = file.theme_mode;
     kept.page_layout = file.page_layout.clone();
     kept.start_page = file.page_layout.resolve_start_page(file.start_page);
-    kept.track_color_mode = file.track_color_mode;
+    applied.track_color_mode = file.track_color_mode;
     applied.smart_queue_length = file.smart_queue_length;
     applied.include_novelty_mixes = file.include_novelty_mixes;
     applied.normalize_volume = file.normalize_volume;
@@ -944,6 +964,10 @@ fn restored_settings(
         kept.appearance = file.appearance;
         kept.page_header_style = file.page_header_style;
         applied.shape = file.appearance.shape;
+        applied.custom_accent = file.appearance.custom_accent;
+        applied.pure_black = file.appearance.pure_black;
+        applied.cloud = file.appearance.cloud;
+        applied.player_background = file.appearance.player_background;
     }
     // Switches a file does not speak of stay as they are.
     if let Some(habits) = file.learn_from_habits {

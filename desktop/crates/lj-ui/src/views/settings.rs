@@ -100,7 +100,7 @@ fn nav<'a>(app: &'a App, width: Length, beside: bool) -> El<'a> {
         .into()
 }
 
-fn chips_row<'a>(items: Vec<El<'a>>) -> El<'a> {
+pub(super) fn chips_row<'a>(items: Vec<El<'a>>) -> El<'a> {
     let mut r = row![].spacing(8);
     for i in items {
         r = r.push(i);
@@ -140,9 +140,15 @@ fn appearance<'a>(app: &'a App) -> El<'a> {
     if theme == ThemePref::System && app.system_dark.is_none() {
         theme_col = theme_col.push(para(s::theme_system_unknown(), SECONDARY, p.dim));
     }
+    if let Some(black) = super::appearance::pure_black(app) {
+        theme_col = theme_col.push(black);
+    }
     column![
         card(app, s::appearance(), theme_col.into()),
         language(app),
+        super::appearance::colors(app),
+        super::appearance::cloud(app),
+        super::appearance::background(app),
         card(
             app,
             s::shape(),

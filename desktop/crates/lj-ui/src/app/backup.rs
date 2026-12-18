@@ -284,6 +284,11 @@ impl App {
             custom_equalizer_presets: lj_backup::eq_presets::decode(
                 &self.settings.equalizer_presets,
             ),
+            track_color_mode: self.track_color_mode(),
+            custom_accent: self.settings.custom_accent,
+            pure_black: self.settings.pure_black,
+            cloud: self.cloud_strength(),
+            player_background: self.player_background(),
         }
     }
 
@@ -323,6 +328,11 @@ impl App {
         st.learn_from_habits = d.learn_from_habits;
         st.include_novelty_mixes = d.include_novelty_mixes;
         st.equalizer_presets = lj_backup::eq_presets::encode(&d.custom_equalizer_presets);
+        st.track_colors = d.track_color_mode.persisted().to_string();
+        st.custom_accent = d.custom_accent;
+        st.pure_black = d.pure_black;
+        st.cloud = d.cloud.persisted().to_string();
+        st.player_background = d.player_background.persisted().to_string();
         st.save(&self.deps.dirs.data);
         if history_was != d.save_listening_history {
             self.send(Command::SetHistoryEnabled(d.save_listening_history));
@@ -333,7 +343,10 @@ impl App {
         self.send(Command::SetNormalizeVolume(d.normalize_volume));
         self.ps.adaptive_crossfade = d.adaptive_crossfade;
         self.send(Command::SetAdaptiveCrossfade(d.adaptive_crossfade));
+        // The palette, and the accent under the restored Player colors.
         self.apply_look();
+        self.accent_for = None;
+        self.on_player_change();
     }
 
     /// A restore or an export runs, or a history import: one at a time, as each rewrites the
