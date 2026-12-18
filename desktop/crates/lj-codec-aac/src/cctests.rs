@@ -117,10 +117,15 @@ fn put_ics(w: &mut BitWriter, s: &IcsSpec) {
         w.put(s.shape, 1);
         w.put(s.max_sfb, 6);
         w.put(0, 1);
-        assert!(s.max_sfb < 31);
+        // One section over every band: a length of 31 escapes to the next five bits.
         if s.max_sfb > 0 {
             w.put(11, 4);
-            w.put(s.max_sfb, 5);
+            let mut left = s.max_sfb;
+            while left >= 31 {
+                w.put(31, 5);
+                left -= 31;
+            }
+            w.put(left, 5);
         }
         (&SWB_OFFSET_1024_48, 1)
     };
@@ -146,8 +151,12 @@ fn put_ics(w: &mut BitWriter, s: &IcsSpec) {
     }
     w.put(0, 1); // gain control
     let value = |k: usize| s.lines.iter().find(|l| l.0 == k).map_or(0, |l| l.1);
+    // A max_sfb past the rate's bands (a damaged stream) gets no lines there: the table ends.
     for sfb in 0..s.max_sfb as usize {
-        let (a, b) = (offsets[sfb] as usize, offsets[sfb + 1] as usize);
+        let (a, b) = match (offsets.get(sfb), offsets.get(sfb + 1)) {
+            (Some(&a), Some(&b)) if b >= a => (a as usize, b as usize),
+            _ => break,
+        };
         for window in 0..windows {
             for k in (a..b).step_by(2) {
                 let at = window * 128 + k;
@@ -715,6 +724,94 @@ fn targets_are_found_by_their_tags_in_a_channel_configuration() {
     }
     assert_close(&got[4], &y, "back left");
     assert_close(&got[5], &scaled(&y, 0.5), "back right");
+}
+
+// ------------------------------------------------------------------------------------ LFE
+
+/// Three frames of a 5.1 stream (configuration 6) whose LFE element is `lfe`, everything else
+/// silent: the six output channels (front left, front right, centre, LFE, back left, back
+/// right), or the first error.
+fn decode_51_with_lfe(lfe: &IcsSpec) -> Result<Vec<Vec<f32>>, FrameError> {
+    let s = IcsSpec::silent();
+    let mut w = BitWriter::default();
+    put_sce(&mut w, 0, 0, &s);
+    put_cpe(&mut w, 0, &s, &s);
+    put_cpe(&mut w, 1, &s, &s);
+    put_sce(&mut w, 3, 0, lfe);
+    w.put(7, 3);
+    w.align();
+    let mut d = decoder(&asc(4, 6, false).bytes);
+    let mut pcm = vec![0.0f32; MAX_OUTPUT];
+    let mut got = vec![Vec::new(); 6];
+    for _ in 0..3 {
+        d.decode(&w.bytes, &mut pcm)?;
+        for (ch, g) in got.iter_mut().enumerate() {
+            g.extend(pcm[..6 * 1024].iter().skip(ch).step_by(6));
+        }
+    }
+    Ok(got)
+}
+
+/// Only the lowest 12 spectral coefficients of an LFE element sound (a restriction of the
+/// standard on encoders, from memory: see `FrameDecoder::limit_lfe`): lines from 12 up,
+/// however many bands carry them, are dropped, the lines below kept, and the stream stays in
+/// step. A single channel element keeps its high lines.
+#[test]
+fn an_lfe_element_keeps_its_lowest_twelve_lines_only() {
+    let low = [(0usize, 40), (5, 50), (11, -30)];
+    let want = decode_51_with_lfe(&IcsSpec::lines(&low)).unwrap();
+    assert!(want[3].iter().any(|&x| x != 0.0), "the low lines sound");
+    for ch in [0, 1, 2, 4, 5] {
+        assert!(want[ch].iter().all(|&x| x == 0.0), "channel {ch}");
+    }
+    let mut wide = low.to_vec();
+    wide.extend([(12, 50), (13, -50), (100, 40), (500, 30), (1023, 20)]);
+    for spec in [
+        IcsSpec::lines(&wide),
+        // Every band of the rate, the last one empty.
+        IcsSpec::lines(&wide).with_max_sfb(49),
+        IcsSpec::lines(&low).with_max_sfb(49),
+    ] {
+        assert_eq!(decode_51_with_lfe(&spec).unwrap(), want, "{spec:?}");
+    }
+    // Lines from 12 up alone: a silent LFE.
+    let high = decode_51_with_lfe(&IcsSpec::lines(&[(12, 50), (700, 50)])).unwrap();
+    assert!(high[3].iter().all(|&x| x == 0.0));
+    // The same lines in the centre's single channel element sound.
+    let s = IcsSpec::silent();
+    let mut w = BitWriter::default();
+    put_sce(&mut w, 0, 0, &IcsSpec::lines(&[(700, 50)]));
+    put_cpe(&mut w, 0, &s, &s);
+    put_cpe(&mut w, 1, &s, &s);
+    put_sce(&mut w, 3, 0, &s);
+    w.put(7, 3);
+    w.align();
+    let mut d = decoder(&asc(4, 6, false).bytes);
+    let mut pcm = vec![0.0f32; MAX_OUTPUT];
+    d.decode(&w.bytes, &mut pcm).unwrap();
+    d.decode(&w.bytes, &mut pcm).unwrap();
+    assert!(pcm[..6 * 1024].iter().skip(2).step_by(6).any(|&x| x != 0.0));
+}
+
+/// An LFE element out of range is a damaged frame, never a panic: max_sfb past the rate's 49
+/// bands (up to the 6-bit field's 63), short windows, long start and stop windows.
+#[test]
+fn an_lfe_element_out_of_range_damages_the_frame() {
+    for max_sfb in 50..64 {
+        let spec = IcsSpec::lines(&[(5, 50)]).with_max_sfb(max_sfb);
+        assert_eq!(
+            decode_51_with_lfe(&spec),
+            Err(FrameError::Damaged),
+            "{max_sfb}"
+        );
+    }
+    for spec in [
+        IcsSpec::short_lines(&[(3, 20)]),
+        IcsSpec::lines(&[(5, 50)]).with_sequence(1),
+        IcsSpec::lines(&[(5, 50)]).with_sequence(3),
+    ] {
+        assert_eq!(decode_51_with_lfe(&spec), Err(FrameError::Damaged));
+    }
 }
 
 #[test]

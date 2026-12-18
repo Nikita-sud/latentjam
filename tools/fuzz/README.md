@@ -12,6 +12,12 @@ python3 -m unittest discover -s tools/fuzz -p 'test_*.py'
 python3 tools/fuzz/check_failure.py --jazzer /absolute/path/to/jazzer
 ```
 
+The desktop's Rust container readers take the `ogg` and `mp4` seeds too: `cargo test` runs
+them, whole, cut and mutated by a seeded generator, through the Ogg reader
+(`desktop/crates/lj-codecs/tests/ogg_mutations.rs`), the MP4 demuxer
+(`desktop/crates/lj-mp4/tests/mutations.rs`) and the Matroska path, which refuses them
+(`desktop/crates/lj-codec-mkv/tests/mkv_mutations.rs`), under allocation and time limits.
+
 Targets: id3, flac, mp4, ogg, backup, m3u. The workflow is manual to keep long exploratory
 runs separate from PR gates. Inputs are capped at 1 MiB, JVM heap at 512 MiB, process RSS
 at 2 GiB and an input at 10 seconds. These are harness budgets, not claims about all

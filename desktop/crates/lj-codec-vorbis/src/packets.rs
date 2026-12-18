@@ -41,6 +41,13 @@ impl PacketDecoder {
         &self.ident
     }
 
+    /// The block size of an audio packet, read from its first bits without decoding it;
+    /// `None` for a packet [`decode`](Self::decode) ignores or discards. A packet's output is
+    /// a quarter of the previous block plus a quarter of its own (none after a reset).
+    pub fn packet_blocksize(&self, packet: &[u8]) -> Option<usize> {
+        crate::synth::packet_blocksize(&self.setup, &self.ident, packet)
+    }
+
     /// Forgets the overlap with the previous packet: the next audio packet only primes.
     pub fn reset(&mut self) {
         self.dec.reset();
