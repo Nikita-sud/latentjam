@@ -224,6 +224,11 @@ ru: Не удалось прочитать этот файл
 en: Too many lines: this file was not read
 ru: Слишком много строк: файл не прочитан
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+ru: Изображения JPEG или PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 ru: Создайте плейлист, чтобы собрать музыку вместе.

@@ -274,6 +274,27 @@ impl Stores {
         self.after(r)
     }
 
+    /// Names a stored cover as the playlist's (`None`: its tracks' artwork again); false when
+    /// the playlist is gone.
+    pub fn set_playlist_artwork(&mut self, id: &str, reference: Option<&str>) -> io::Result<bool> {
+        let r = self.playlists.set_artwork(id, reference);
+        self.after(r)
+    }
+
+    /// The covers the playlists name, read from the store; `None` while it holds a playlist this
+    /// version cannot read, which may name any of them.
+    pub fn playlist_cover_refs(&self) -> Option<HashSet<String>> {
+        if self.playlists.holds_unread_playlists().unwrap_or(true) {
+            return None;
+        }
+        let all = self.playlists.all().ok()?;
+        Some(
+            all.into_iter()
+                .filter_map(|p| p.custom_artwork_ref)
+                .collect(),
+        )
+    }
+
     pub fn add_to_playlist(&mut self, id: &str, ids: &[String]) -> io::Result<()> {
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.add_tracks(id, &ids);

@@ -71,6 +71,8 @@ struct Job {
     path: PathBuf,
     /// Also work out the accent.
     accent: bool,
+    /// The file is a picture itself (a playlist's cover), not a track holding one.
+    plain: bool,
 }
 
 struct Shared {
@@ -126,6 +128,15 @@ impl Covers {
 
     /// Asks for a thumbnail. Repeated requests for one that is waiting move it to the front.
     pub fn request(&self, thumb: Thumb, path: &Path, accent: bool) {
+        self.ask(thumb, path, accent, false)
+    }
+
+    /// Asks for a thumbnail of a JPEG or PNG file (a playlist's own cover).
+    pub fn request_picture(&self, thumb: Thumb, path: &Path) {
+        self.ask(thumb, path, false, true)
+    }
+
+    fn ask(&self, thumb: Thumb, path: &Path, accent: bool, plain: bool) {
         let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         if q.queued.contains(&thumb) {
             if let Some(i) = q.jobs.iter().position(|j| j.thumb == thumb) {
@@ -141,6 +152,7 @@ impl Covers {
             thumb,
             path: path.to_path_buf(),
             accent,
+            plain,
         });
         while q.jobs.len() > QUEUE_LIMIT {
             if let Some(old) = q.jobs.pop_front() {
@@ -326,7 +338,12 @@ fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
         return out;
     }
     *decoded = true;
-    let Some(img) = decode(&job.path) else {
+    let img = if job.plain {
+        decode_picture(&job.path)
+    } else {
+        decode(&job.path)
+    };
+    let Some(img) = img else {
         write_meta(dir, key, Meta::NoPicture);
         return vec![Done::None { key }];
     };
@@ -354,11 +371,24 @@ fn run(job: &Job, dir: &Path, decoded: &mut bool) -> Vec<Done> {
 fn decode(path: &Path) -> Option<image::RgbaImage> {
     let source = lj_tags::FileSource::open(path).ok()?;
     let picture = lj_tags::read_cover(&source, lj_tags::MAX_COVER_BYTES).ok()??;
-    let format = image::guess_format(&picture.bytes).ok()?;
+    decode_bytes(&picture.bytes)
+}
+
+/// A picture file of its own, no larger than an embedded cover may be.
+fn decode_picture(path: &Path) -> Option<image::RgbaImage> {
+    let length = fs::metadata(path).ok()?.len();
+    if length > lj_tags::MAX_COVER_BYTES as u64 {
+        return None;
+    }
+    decode_bytes(&fs::read(path).ok()?)
+}
+
+fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
+    let format = image::guess_format(bytes).ok()?;
     if !matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png) {
         return None;
     }
-    let img = image::load_from_memory_with_format(&picture.bytes, format).ok()?;
+    let img = image::load_from_memory_with_format(bytes, format).ok()?;
     Some(img.to_rgba8())
 }
 

@@ -6,6 +6,10 @@
 
 pub mod backup;
 pub mod clock;
+pub mod cover_edit;
+#[cfg(test)]
+mod cover_shots;
+pub mod coverpick;
 pub mod data;
 pub mod extra;
 pub mod foryou;

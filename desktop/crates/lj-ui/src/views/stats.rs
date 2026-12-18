@@ -227,7 +227,7 @@ fn on_repeat<'a>(app: &'a App, d: &'a StatsData) -> Option<El<'a>> {
                             s::on_days(*days, *plays)
                         ),
                         *weight / top,
-                        None,
+                        playlist_picture(app, playlist_id),
                     ));
                 }
             }
@@ -622,4 +622,21 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     .style(styles::scrollbar(p))
     .height(Length::Fill);
     main_area(app, head, body.into(), false)
+}
+
+/// A playlist's picture in a statistics row: its own cover, else its first track's that is in
+/// the library (StatsScreen.kt `PlaylistLabel.artworkUri`).
+fn playlist_picture(app: &App, id: &str) -> Option<iced::widget::image::Handle> {
+    let songs: Vec<usize> = app
+        .x
+        .stores
+        .playlist(id)
+        .and_then(|p| {
+            p.track_ids
+                .iter()
+                .find_map(|t| app.lib.by_id.get(t).copied())
+        })
+        .into_iter()
+        .collect();
+    app.playlist_picture(id, &songs, crate::app::ROW_COVER)
 }

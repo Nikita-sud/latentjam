@@ -224,6 +224,11 @@ tr: Bu dosya okunamadı
 en: Too many lines: this file was not read
 tr: Çok fazla satır: bu dosya okunmadı
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+tr: JPEG veya PNG resimleri
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 tr: Müziğinizi bir araya getirmek için bir çalma listesi oluşturun.

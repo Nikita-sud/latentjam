@@ -224,6 +224,11 @@ id: File ini tidak dapat dibaca
 en: Too many lines: this file was not read
 id: Terlalu banyak baris: file ini tidak dibaca
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+id: Gambar JPEG atau PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 id: Buat playlist untuk mengumpulkan musik Anda.
