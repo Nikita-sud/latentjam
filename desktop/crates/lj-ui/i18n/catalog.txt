@@ -246,6 +246,10 @@ m3u_stream : An internet stream (%1$s), not a file
 m3u_unreadable : This file could not be read
 m3u_too_many : Too many lines: this file was not read
 change_cover = action_change_playlist_cover
+reset_playlist_cover = action_reset_playlist_cover
+playlist_cover_error = playlist_cover_error
+## The kind of file in the system's file chooser when picking a cover.
+image_files : JPEG or PNG pictures
 your_playlists = playlists_yours upper
 playlists_empty : Create a playlist to keep your music together.
 auto_favorites = auto_playlist_favorites
@@ -297,6 +301,13 @@ bulk_will_remove : will be removed
 bulk_nothing = bulk_nothing_editable
 tag_bad_number = tag_problem_bad_number
 tag_bad_year = tag_problem_bad_year
+tag_bad_image = tag_problem_bad_image
+info_cover = info_cover
+cover_replace = info_cover_replace
+cover_keep = info_cover_keep
+cover_new = info_cover_new
+cover_removed = info_cover_removed
+cover_more = info_cover_more
 tag_unsupported = tag_problem_unsupported_format
 tag_damaged = tag_problem_damaged
 tag_unreadable = tag_problem_unreadable

@@ -224,6 +224,11 @@ es: No se pudo leer este archivo
 en: Too many lines: this file was not read
 es: Demasiadas líneas: no se leyó este archivo
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+es: Imágenes JPEG o PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 es: Crea una lista para reunir tu música.

@@ -224,6 +224,11 @@ it: Impossibile leggere questo file
 en: Too many lines: this file was not read
 it: Troppe righe: questo file non è stato letto
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+it: Immagini JPEG o PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 it: Crea una playlist per raccogliere la tua musica.

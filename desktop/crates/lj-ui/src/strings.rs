@@ -331,6 +331,10 @@ pub fn playlist_missing(n: usize) -> String {
 pub fn bulk_files(n: usize) -> String {
     count(tmpl::count_files, n)
 }
+/// "+N more images in the file, kept" under the editor's cover.
+pub fn cover_more(n: usize) -> String {
+    count(tmpl::cover_more, n)
+}
 pub fn bulk_refused(n: usize) -> String {
     count(tmpl::bulk_refused, n)
 }

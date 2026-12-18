@@ -224,6 +224,11 @@ zh-Hans: 无法读取此文件
 en: Too many lines: this file was not read
 zh-Hans: 行数过多：未读取此文件
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+zh-Hans: JPEG 或 PNG 图片
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 zh-Hans: 创建播放列表，将音乐整理在一起。
