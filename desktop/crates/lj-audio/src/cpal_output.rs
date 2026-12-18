@@ -11,10 +11,7 @@ use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use lj_core::{AudioOutput, Error, OutputEvent, PcmFormat, RenderCallback, Result};
 
 use crate::device_watch;
-use crate::output_device::{
-    describe, find_device, OutputDeviceId, OutputSelection, REOPEN_CHOICE_CHANGED,
-    REOPEN_CHOSEN_BACK,
-};
+use crate::output_device::{describe, find_device, OutputDeviceId, OutputSelection};
 
 /// Samples rendered at once for a device that does not take `f32` (converted afterwards). Sized
 /// before the stream starts, so the callback never allocates; a bigger device buffer is filled in
@@ -71,13 +68,17 @@ impl RatePolicy {
 /// it. A chosen device that is missing at open (unplugged, or gone mid-playback, which the player
 /// answers by opening again) is replaced by the system default; the choice is kept, and when the
 /// system says the device list changed and the device is back, [`AudioOutput::poll_event`] asks
-/// the player to open again ([`REOPEN_CHOSEN_BACK`]).
+/// the player to open again ([`OutputEvent::Reopen`]). Playing on the system default, a change in
+/// the device list (the default moved elsewhere, where the system carries the stream along) also
+/// renews [`OutputSelection::playing`], so the output level follows the device that plays.
 pub struct CpalOutput {
     policy: RatePolicy,
     selection: OutputSelection,
     opened: Option<Chosen>,
     stream: Option<StreamThread>,
     events: Arc<Events>,
+    /// The device-list generation at which [`OutputSelection::playing`] was last read.
+    seen_generation: u64,
 }
 
 /// The configuration [`AudioOutput::open`] chose, applied when the stream starts.
@@ -131,6 +132,7 @@ impl CpalOutput {
             opened: None,
             stream: None,
             events: Arc::new(Events::default()),
+            seen_generation: 0,
         }
     }
 
@@ -291,7 +293,9 @@ impl AudioOutput for CpalOutput {
         };
         let (config, sample_format) = choose_config(&device, preferred, self.policy)?;
         let format = format_of(&config);
-        self.selection.lock().playing = describe(&device, chosen.is_none());
+        self.selection
+            .set_playing(describe(&device, chosen.is_none()));
+        self.seen_generation = generation;
         eprintln!(
             "[audio] device {:?}: {} Hz, {} ch, {sample_format:?} (music {} Hz, {} ch)",
             device
@@ -406,15 +410,27 @@ impl AudioOutput for CpalOutput {
         let mut s = self.selection.lock();
         if s.changed {
             s.changed = false;
-            return Some(OutputEvent::DeviceLost(REOPEN_CHOICE_CHANGED.into()));
+            return Some(OutputEvent::Reopen);
         }
         // One atomic read unless the system said the device list changed while the default
         // stands in for a missing chosen device.
+        let generation = device_watch::generation();
         if s.routing
-            .should_return(device_watch::generation(), |id| find_device(id).is_some())
+            .should_return(generation, |id| find_device(id).is_some())
         {
             eprintln!("[audio] the chosen device is back: opening it again");
-            return Some(OutputEvent::DeviceLost(REOPEN_CHOSEN_BACK.into()));
+            return Some(OutputEvent::Reopen);
+        }
+        // On the system default the stream may have been carried to another device without a
+        // reopen (macOS): after a change in the device list, say which device plays now.
+        let on_default = self.opened.as_ref().is_some_and(|c| c.device.is_none());
+        if on_default && generation != self.seen_generation {
+            self.seen_generation = generation;
+            drop(s);
+            let now = default_device().ok().and_then(|d| describe(&d, true));
+            if now.is_some() && now != self.selection.playing() {
+                self.selection.set_playing(now);
+            }
         }
         None
     }
@@ -472,10 +488,7 @@ mod tests {
         assert_eq!(out.poll_event(), None);
         // The user picks the system default: the output asks to be opened again, once.
         selection.set_choice(OutputChoice::SystemDefault);
-        assert_eq!(
-            out.poll_event(),
-            Some(OutputEvent::DeviceLost(REOPEN_CHOICE_CHANGED.into()))
-        );
+        assert_eq!(out.poll_event(), Some(OutputEvent::Reopen));
         assert_eq!(out.poll_event(), None);
         out.open(MUSIC).unwrap();
         assert!(!selection.fell_back());
