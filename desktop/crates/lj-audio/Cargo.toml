@@ -22,7 +22,15 @@ lj-codec-mkv.workspace = true
 cpal = "0.18"
 rubato = { version = "5.1", default-features = false, features = ["fft_resampler"] }
 
+# Windows only: the notice of sound devices coming and going (`IMMNotificationClient`). The same
+# Microsoft bindings (MIT / Apache-2.0) cpal already builds with, so no crate is added.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_UI_Shell_PropertiesSystem"] }
+windows-core = "0.62"
+
 [dev-dependencies]
 # The BS.1770 meter, to measure what the downmix does to loudness.
 lj-dsp = { path = "../lj-dsp" }
 lj-mkv = { workspace = true, features = ["mux"] }
+# Its route keys, to show a device's name and kind make one.
+lj-playback = { path = "../lj-playback" }
