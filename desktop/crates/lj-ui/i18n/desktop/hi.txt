@@ -628,3 +628,14 @@ hi: बाकी फ़ाइलें ट्रैश में ले जा�
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
 hi: बाकी फ़ाइलें रीसायकल बिन में ले जाएँ
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+hi: क्रम और शुरुआती पेज
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+hi: क्रम बदलने के लिए खींचें।

@@ -525,3 +525,51 @@ fn a_playlist_takes_a_cover_of_its_own_and_gives_it_back() {
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The automatic picture is the first song's that has one, as on the phone
+/// (PlaylistsTab.kt:375, :444): songs the cover workers found to have none are passed over, the
+/// first one not known yet is the one asked for, and the walk stops after `PICTURE_WALK` songs.
+#[test]
+fn a_playlist_without_a_cover_of_its_own_wears_the_first_song_that_has_one() {
+    use super::cover_edit::PICTURE_WALK;
+    use crate::covers::Done;
+    let root = scratch("first-picture");
+    let r = renderer();
+    let (mut a, t) = boot(&root);
+    let index = |a: &App, id: &str| *a.lib.by_id.get(id).expect("a library song");
+    // Two fillers without files, then a real file.
+    let ids: Vec<String> = [&t[2], &t[3], &t[0]]
+        .iter()
+        .map(|x| x.id.0.clone())
+        .collect();
+    let pl = a.x.stores.create_playlist("Mixed", &ids).unwrap();
+    let songs: Vec<usize> = ids.iter().map(|id| index(&a, id)).collect();
+    // Nothing is known yet: the first song is the one asked for.
+    assert_eq!(a.first_with_picture(songs.iter().copied()), Some(songs[0]));
+    // The workers answer that it has none: the next one is asked for, and so on.
+    for (n, &song) in songs.iter().enumerate().take(2) {
+        let key = a.lib.songs[song].key;
+        let _ = a.update(Message::Covers(vec![Done::None { key }]));
+        assert_eq!(
+            a.first_with_picture(songs.iter().copied()),
+            Some(songs[n + 1])
+        );
+    }
+    // The list and the page draw with it.
+    let _ = a.update(Message::Go(Page::Playlists));
+    assert!(!texts(&r, &a).is_empty());
+    let _ = a.update(Message::Go(Page::Playlist(PlRef::User(pl.id.clone()))));
+    assert!(!texts(&r, &a).is_empty());
+    // Every song known to have none: no picture, the placeholder.
+    let last = a.lib.songs[songs[2]].key;
+    let _ = a.update(Message::Covers(vec![Done::None { key: last }]));
+    assert_eq!(a.first_with_picture(songs.iter().copied()), None);
+    // The walk's bound: past PICTURE_WALK songs without a picture, nothing more is asked for.
+    let fresh = index(&a, &t[4].id.0);
+    let mut long: Vec<usize> = std::iter::repeat_n(songs[0], PICTURE_WALK).collect();
+    long.push(fresh);
+    assert_eq!(a.first_with_picture(long.iter().copied()), None);
+    assert_eq!(a.first_with_picture(long[1..].iter().copied()), Some(fresh));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

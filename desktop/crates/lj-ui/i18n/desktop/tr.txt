@@ -628,3 +628,14 @@ tr: Diğer dosyaları Çöp Sepeti'ne taşı
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
 tr: Diğer dosyaları Geri Dönüşüm Kutusu'na taşı
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+tr: Sıra ve başlangıç sayfası
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+tr: Sıralamak için sürükleyin.

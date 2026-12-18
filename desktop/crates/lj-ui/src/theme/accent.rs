@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use iced::Color;
 
-use super::{alpha, rgb, Pal};
+use super::{alpha, Pal};
 
 /// An 8-bit sRGB colour as Compose stores one (channel × 255, rounded half up).
 pub fn quantize(c: Color) -> Color {
@@ -190,13 +190,17 @@ impl Accent {
         }
     }
 
-    /// Everything painted with the accent, for this frame's values.
+    /// Everything painted with the accent, for this frame's values, the cloud at Normal.
     pub fn paints(self, p: &Pal) -> Paints {
-        let (floor, share) = if p.dark {
-            (rgb(0x151515), 0.72)
-        } else {
-            (rgb(0xFFFFFF), 0.35)
-        };
+        self.paints_at(p, CLOUD_NORMAL)
+    }
+
+    /// [`Accent::paints`] with the cloud at `cloud` times its Normal strength (Appearance.kt
+    /// `CloudStrength.alphaScale`).
+    pub fn paints_at(self, p: &Pal, cloud: f32) -> Paints {
+        // AppComponents.kt `miniPlayerSurfaceColor`: the floor is surfaceContainer (a darker
+        // one under Pure black).
+        let (floor, share) = (p.cont, if p.dark { 0.72 } else { 0.35 });
         let fill = lerp(floor, self.container, share);
         // 0.179: where black and white have equal contrast on the surface.
         let on = if luminance(fill) > 0.179 {
@@ -217,7 +221,7 @@ impl Accent {
             border: alpha(ink, 0.14),
             ink,
             row: alpha(ink, if p.dark { 0.10 } else { 0.08 }),
-            cloud: alpha(self.vivid, if p.dark { 0.26 } else { 0.20 }),
+            cloud: cloud_paint(self.vivid, p, cloud),
             vivid: self.vivid,
         }
     }
@@ -242,6 +246,154 @@ pub struct Paints {
     pub cloud: Color,
     /// The accent itself (For You's hero is washed with it).
     pub vivid: Color,
+}
+
+/// Normal's scale of the cloud (`CloudStrength.NORMAL.alphaScale`).
+pub const CLOUD_NORMAL: f32 = 1.0;
+
+/// The cloud's opacity at its top at Normal, dark and light.
+const CLOUD_ALPHA_DARK: f32 = 0.26;
+const CLOUD_ALPHA_LIGHT: f32 = 0.20;
+
+/// What the page's words hold on the cloud where it is densest (its top): the text colour 4.5:1,
+/// the body text contrast; the secondary colour never less than at Normal, nor than 3:1 where
+/// Normal gives more.
+pub const CLOUD_TEXT_CONTRAST: f32 = 4.5;
+pub const CLOUD_DIM_CONTRAST: f32 = 3.0;
+
+/// PlayerCloud.kt `contrastRatio`: WCAG contrast of two opaque colours, 1..21.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// PlayerCloud.kt `Color.over`: `c` at `a` over an opaque `floor`, mixed in sRGB as Compose and
+/// the software renderer mix.
+pub fn over(c: Color, floor: Color, a: f32) -> Color {
+    Color {
+        r: c.r * a + floor.r * (1.0 - a),
+        g: c.g * a + floor.g * (1.0 - a),
+        b: c.b * a + floor.b * (1.0 - a),
+        a: 1.0,
+    }
+}
+
+/// The same mixed in linear light, as the GPU renderer blends into an sRGB surface.
+pub fn over_linear(c: Color, floor: Color, a: f32) -> Color {
+    let mix = |x: f32, y: f32| from_linear(to_linear(x) * a + to_linear(y) * (1.0 - a));
+    Color {
+        r: mix(c.r, floor.r),
+        g: mix(c.g, floor.g),
+        b: mix(c.b, floor.b),
+        a: 1.0,
+    }
+}
+
+/// `text`'s contrast on `c` at `a` over `floor`, the lower of the two ways of mixing.
+pub fn contrast_over(text: Color, c: Color, floor: Color, a: f32) -> f32 {
+    contrast(text, over(c, floor, a)).min(contrast(text, over_linear(c, floor, a)))
+}
+
+/// `c` with its HSL lightness stepped by 0.02 (PlayerCloud.kt `liftForDarkCloud`'s step) away
+/// from the text until `holds` it: darker on the dark theme, lighter on the light one. A grey
+/// stays grey.
+fn step_until(c: Color, dark: bool, holds: impl Fn(Color) -> bool) -> Color {
+    let (h, s, start) = to_hsl(c).unwrap_or((0.0, 0.0, c.r.max(c.g).max(c.b)));
+    let mut l = start;
+    let mut out = c;
+    while !holds(out) && (if dark { l > 0.0 } else { l < 1.0 }) {
+        l = if dark {
+            (l - 0.02).max(0.0)
+        } else {
+            (l + 0.02).min(1.0)
+        };
+        out = hsl(h, s, l);
+    }
+    out
+}
+
+thread_local! {
+    /// The last cloud worked out: a view asks for the paints several times a frame.
+    static CLOUD: std::cell::Cell<Option<([u32; 6], Color)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The page's cloud for `vivid` at `scale` times Normal: the accent, darkened (dark theme) or
+/// lightened (light theme) only as far as the words on it need, at the cloud's opacity.
+pub fn cloud_paint(vivid: Color, p: &Pal, scale: f32) -> Color {
+    let base = if p.dark {
+        CLOUD_ALPHA_DARK
+    } else {
+        CLOUD_ALPHA_LIGHT
+    };
+    let a = (base * scale).clamp(0.0, 1.0);
+    if a <= 0.0 {
+        return Color::TRANSPARENT;
+    }
+    let key = [
+        vivid.r.to_bits(),
+        vivid.g.to_bits(),
+        vivid.b.to_bits(),
+        p.bg.r.to_bits() ^ u32::from(p.dark),
+        a.to_bits(),
+        p.dim.r.to_bits(),
+    ];
+    if let Some((k, c)) = CLOUD.with(|c| c.get()) {
+        if k == key {
+            return c;
+        }
+    }
+    let on_holds = |c: Color| contrast_over(p.on, c, p.bg, base) >= CLOUD_TEXT_CONTRAST;
+    let normal = step_until(vivid, p.dark, on_holds);
+    let dim_floor = contrast_over(p.dim, normal, p.bg, base).min(CLOUD_DIM_CONTRAST);
+    let colour = step_until(vivid, p.dark, |c| {
+        contrast_over(p.on, c, p.bg, a) >= CLOUD_TEXT_CONTRAST
+            && contrast_over(p.dim, c, p.bg, a) >= dim_floor - 1e-4
+    });
+    let out = alpha(colour, a);
+    CLOUD.with(|c| c.set(Some((key, out))));
+    out
+}
+
+/// PlayerCloud.kt `liftForDarkSurface`: at least 0.45 light and 0.45 saturated, same hue; a grey
+/// stays grey, only brighter.
+pub fn lift_for_dark_surface(c: Color) -> Color {
+    match to_hsl(c) {
+        None => {
+            let grey = c.r.max(0.45);
+            Color::from_rgb(grey, grey, grey)
+        }
+        Some((h, s, l)) => hsl(h, s.max(0.45), l.max(0.45)),
+    }
+}
+
+/// PlayerCloud.kt `inkForLightSurface`: the same hue at most 0.5 light, darkened until it
+/// holds 3:1 on `surface`.
+pub fn ink_for_light_surface(c: Color, surface: Color) -> Color {
+    let (h, s, l) = to_hsl(c).unwrap_or((0.0, 0.0, c.r));
+    let mut l = l.min(0.5);
+    let mut ink = hsl(h, s, l);
+    while contrast(ink, surface) < 3.0 && l > 0.0 {
+        l = (l - 0.02).max(0.0);
+        ink = hsl(h, s, l);
+    }
+    ink
+}
+
+/// App.kt's control ink for the custom colour `custom` on `p`, and what reads on it. The phone
+/// writes #141414 or white on it at luminance 0.4; here black or white at 0.179, where the
+/// two have equal contrast, so a filled button's words hold 4.58:1 or more on any ink.
+pub fn control_ink(custom: Color, p: &Pal) -> (Color, Color) {
+    let ink = if p.dark {
+        lift_for_dark_surface(custom)
+    } else {
+        ink_for_light_surface(custom, p.bg)
+    };
+    let on = if luminance(ink) > 0.179 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    };
+    (ink, on)
 }
 
 /// Compose's `FastOutSlowInEasing`: cubic-bezier(0.4, 0, 0.2, 1).
@@ -319,6 +471,7 @@ impl Fade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::rgb;
 
     fn hex(c: Color) -> u32 {
         let ch = |v: f32| (v * 255.0).round() as u32;

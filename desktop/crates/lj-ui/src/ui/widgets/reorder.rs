@@ -10,7 +10,7 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer::{self, Quad};
-use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Renderer as _, Shell};
 use iced::keyboard;
 use iced::mouse;
@@ -210,6 +210,25 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Reorder<'_
             nodes.push(node.move_to(Point::new(0.0, y)));
         }
         layout::Node::with_children(Size::new(width, self.count as f32 * row), nodes)
+    }
+
+    /// The rows in view, for what walks the widgets (focus, text lookups).
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let n = self.rows.len();
+        for ((child, t), l) in self
+            .rows
+            .iter_mut()
+            .zip(tree.children.iter_mut().take(n))
+            .zip(layout.children())
+        {
+            child.as_widget_mut().operate(t, l, renderer, operation);
+        }
     }
 
     fn update(

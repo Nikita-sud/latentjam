@@ -58,6 +58,11 @@ pub struct Pal {
     /// Main buttons (Play, Shuffle all) and their icon.
     pub primary: Color,
     pub on_primary: Color,
+    /// The ink of the controls (switches, filled buttons, the Play discs): `primary`, or the
+    /// listener's own colour under Player colors → Custom (the phone's `LocalControlInk`).
+    pub control: Color,
+    /// What reads on [`Pal::control`].
+    pub on_control: Color,
     /// The phone's primaryContainer: the accent when a track has none.
     pub primary_container: Color,
     /// Row under the pointer.
@@ -96,6 +101,8 @@ impl Pal {
         menu_border: rgb(0x2E2E2E),
         primary: rgb(0xE6E6E6),
         on_primary: rgb(0x1A1A1A),
+        control: rgb(0xE6E6E6),
+        on_control: rgb(0x1A1A1A),
         primary_container: rgb(0x2E2E2E),
         hover: Color {
             a: 0.06,
@@ -145,6 +152,8 @@ impl Pal {
         menu_border: rgb(0x8A8A8A),
         primary: rgb(0x1F1F1F),
         on_primary: rgb(0xFFFFFF),
+        control: rgb(0x1F1F1F),
+        on_control: rgb(0xFFFFFF),
         primary_container: rgb(0xE8E8E8),
         hover: Color {
             a: 0.05,
@@ -176,6 +185,33 @@ impl Pal {
             Pal::DARK
         } else {
             Pal::LIGHT
+        }
+    }
+
+    /// Theme.kt `ColorScheme.pureBlack()`: the dark palette on a true black floor, every
+    /// container one shade darker so cards and menus still stand off it. Only the dark palette
+    /// has one; the light one comes back as it is.
+    pub fn pure_black(self) -> Pal {
+        if !self.dark {
+            return self;
+        }
+        Pal {
+            // background, surface
+            bg: rgb(0x000000),
+            // surfaceContainerLow
+            low: rgb(0x0A0A0A),
+            // surfaceContainer (the search field is one)
+            cont: rgb(0x0E0E0E),
+            field: rgb(0x0E0E0E),
+            // surfaceContainerHigh, surfaceContainerHighest
+            high: rgb(0x161616),
+            highest: rgb(0x202020),
+            // surfaceVariant
+            var: rgb(0x222222),
+            // outlineVariant
+            line: rgb(0x262626),
+            menu_border: rgb(0x262626),
+            ..self
         }
     }
 }

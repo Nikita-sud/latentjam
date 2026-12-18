@@ -145,6 +145,26 @@ library = settings_library
 theme_system_unknown : This system does not say whether it is light or dark, so LatentJam stays dark.
 ## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
 shape_note : Corners of menus, buttons, chips and covers across the app.
+pure_black = settings_pure_black
+pure_black_body = settings_pure_black_body
+track_colors = settings_track_colors
+color_dynamic = settings_color_dynamic
+color_dynamic_body = settings_color_dynamic_body
+color_smart = settings_color_smart
+color_smart_body = settings_color_smart_body
+color_theme = settings_color_theme
+color_theme_body = settings_color_theme_body
+color_custom = settings_color_custom
+color_custom_body = settings_color_custom_body
+accent_swatch = settings_accent_swatch
+cloud = settings_cloud
+cloud_off = settings_cloud_off
+cloud_soft = settings_cloud_soft
+cloud_normal = settings_cloud_normal
+cloud_vivid = settings_cloud_vivid
+player_background = settings_player_background
+player_background_cloud = settings_player_background_cloud
+player_background_cover = settings_player_background_cover
 ## A sort menu item: sort the other way round.
 reverse_order : Reverse order
 name = sort_name
@@ -726,3 +746,15 @@ delete_failed_bin : Could not move the file to the Recycle Bin. Nothing was dele
 dup_trash_files : Move the other files to the Trash
 ## As dup_trash_files, on Windows.
 dup_bin_files : Move the other files to the Recycle Bin
+
+## Settings → Pages: the sidebar's order and the page the window opens on.
+pages = settings_pages
+pages_sub : Order and opening page
+pages_body : Drag to reorder.
+start_page = settings_start_page
+opens_on_launch = settings_opens_on_launch
+start_page_body = settings_start_page_body
+pages_order = settings_pages_order
+page_move_up = settings_page_move_up
+page_move_down = settings_page_move_down
+pages_reset = settings_pages_reset
