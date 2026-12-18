@@ -36,6 +36,11 @@ pub fn wants_semantic(query: &str) -> bool {
     len16(kt::trim(query)) >= MIN_SEMANTIC_QUERY_CHARS
 }
 
+/// Kotlin's `isBlank()`: what the engine answers nothing for.
+pub fn is_blank(query: &str) -> bool {
+    kt::is_blank(query)
+}
+
 /// The query's text vector: the encoder's 384-d unit vector of the trimmed query, `None` for a
 /// blank query, a failed run or a vector of the wrong width or with a non-finite value.
 pub fn encode_query(encoder: &TextEncoder, query: &str) -> Option<Vec<f32>> {
