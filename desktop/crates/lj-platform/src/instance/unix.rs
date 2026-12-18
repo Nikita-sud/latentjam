@@ -269,10 +269,14 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), sent[..1]);
 
         // The first copy ends: a later start is first, and the old socket is not in its way.
+        // A few tries: a process another test starts in this moment may hold a copy of the lock's
+        // descriptor until it runs its program (the program itself has no part in this).
         drop(guard);
         let mut third = transport(&cache);
         assert!(matches!(
-            decide(&mut third, true, 1, |_| {}),
+            decide(&mut third, true, 50, |_| std::thread::sleep(
+                Duration::from_millis(20)
+            )),
             Decision::First(_)
         ));
         let _ = std::fs::remove_dir_all(&cache);
@@ -284,10 +288,26 @@ mod tests {
         let cache = scratch("stale");
         let mut t = transport(&cache);
         let old = UnixListener::bind(&t.socket).unwrap();
-        drop(old); // the file stays, nobody listens
+        // The file stays, nobody listens. (Not checked by connecting: on macOS a process another
+        // test starts in the moment between making a socket and marking it close-on-exec keeps
+        // it open. The program makes its socket before it starts any thread.)
+        drop(old);
         assert!(t.socket.exists());
-        assert!(UnixStream::connect(&t.socket).is_err());
-        assert!(matches!(t.claim(), Ok(Some(_))));
+        let Ok(Some(server)) = t.claim() else {
+            panic!("the place is taken over");
+        };
+        // The new socket is the one listening at the path.
+        let (tx, rx) = mpsc::channel();
+        let _guard = serve(server, move |p| tx.send(p).unwrap()).unwrap();
+        wire::hand_over(
+            &mut UnixStream::connect(&t.socket).unwrap(),
+            &[b"/x".to_vec()],
+        )
+        .unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            [b"/x".to_vec()]
+        );
         let _ = std::fs::remove_dir_all(&cache);
     }
 
