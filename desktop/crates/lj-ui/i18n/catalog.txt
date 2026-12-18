@@ -398,6 +398,18 @@ transitions_note = settings_crossfade_subtitle
 transitions_off = state_off
 ## Under the smooth transitions (crossfade) setting.
 gapless_note : With transitions off, albums made to play without gaps play without gaps.
+## Settings → Sound: the phone's volume normalization switch, and what it says of the playing
+## track.
+normalize_volume = settings_normalize_volume
+normalize_volume_note = settings_normalize_volume_subtitle
+normalization_waiting = normalization_waiting
+normalization_measuring = normalization_measuring
+normalization_unavailable = normalization_unavailable
+normalization_unchanged = normalization_unchanged
+normalization_reduced = normalization_reduced
+## Under the smooth transitions slider: the phone's smart crossfade switch.
+adaptive_crossfade = settings_adaptive_crossfade
+adaptive_crossfade_note = settings_adaptive_crossfade_subtitle
 folders_in_library : Music folders
 remove_folder : Remove folder
 folder_remove_note : Removing a folder only stops LatentJam reading it; its files stay where they are.

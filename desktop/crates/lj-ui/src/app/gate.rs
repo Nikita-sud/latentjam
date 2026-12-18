@@ -36,7 +36,7 @@ pub struct Rest(String);
 impl Rest {
     pub fn of(s: &PlayerState) -> Rest {
         Rest(format!(
-            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{:?}",
+            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}",
             s.track.as_ref().map(|t| &t.id),
             s.playing,
             s.duration_ms,
@@ -50,6 +50,9 @@ impl Rest {
             Arc::as_ptr(&s.smart_continuations),
             s.volume.to_bits(),
             s.crossfade_seconds,
+            s.normalize_volume,
+            s.normalization,
+            s.adaptive_crossfade,
             s.equalizer,
             s.sleep_timer,
             s.last_error,

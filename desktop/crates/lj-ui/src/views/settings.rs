@@ -19,7 +19,9 @@ use crate::settings::ThemePref;
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
 use crate::theme::{alpha, Shape, Type, BODY, CAPTION, MEDIUM, SECONDARY, SEMIBOLD};
-use crate::ui::components::{chip, icon_button, kind_button, label, para, switch, tip};
+use crate::ui::components::{
+    chip, icon_button, kind_button, label, para, switch, switch_maybe, tip,
+};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
 use crate::ui::widgets::clip::clip;
@@ -485,7 +487,33 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .spacing(12)
         .into(),
     );
+    // The phone's normalization card: the switch, and with it on, what it did to the playing
+    // track (EqualizerSettings.kt).
+    let normalize = app.ps.normalize_volume;
+    let mut normalization = column![setting_row(
+        app,
+        s::normalize_volume(),
+        s::normalize_volume_note(),
+        switch(look, normalize, Message::X(X::NormalizeVolume(!normalize)))
+    )]
+    .spacing(8);
+    if normalize {
+        use lj_player::loudness::NormalizationPhase as Phase;
+        let status = app.ps.normalization;
+        let words = match status.phase {
+            Phase::Off | Phase::Waiting => s::normalization_waiting().to_string(),
+            Phase::Measuring => s::normalization_measuring().to_string(),
+            Phase::Unavailable => s::normalization_unavailable().to_string(),
+            Phase::Ready if status.reduction_db < 0.05 => s::normalization_unchanged().to_string(),
+            Phase::Ready => s::normalization_reduced(status.reduction_db),
+        };
+        normalization = normalization.push(para(words, CAPTION, p.primary));
+    }
+    let normalization = card(app, "", normalization.into());
     let xf = app.ps.crossfade_seconds;
+    // The slider becomes the longest blend; SMART shortens it across a change. With the slider at
+    // 0 there is nothing to shorten, so the switch waits for it (as on the phone).
+    let adaptive = app.ps.adaptive_crossfade;
     let transitions = card(
         app,
         s::transitions(),
@@ -508,12 +536,22 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             })
             .step(1.0_f32)
             .style(handle(true)),
+            setting_row(
+                app,
+                s::adaptive_crossfade(),
+                s::adaptive_crossfade_note(),
+                switch_maybe(
+                    look,
+                    adaptive,
+                    (xf > 0).then_some(Message::X(X::AdaptiveCrossfade(!adaptive)))
+                )
+            ),
             para(s::gapless_note(), CAPTION, p.dim),
         ]
         .spacing(12)
         .into(),
     );
-    column![eq_head, presets_card, level, transitions]
+    column![eq_head, presets_card, level, normalization, transitions]
         .spacing(12)
         .into()
 }

@@ -234,7 +234,19 @@ pub fn chip<'a, M: Clone + 'a>(look: Look, words: &str, on: bool, press: M) -> E
 
 /// The 44 × 24 switch.
 pub fn switch<'a, M: Clone + 'a>(look: Look, on: bool, press: M) -> Element<'a, M> {
-    let p = look.p;
+    switch_maybe(look, on, Some(press))
+}
+
+/// [`switch`], greyed and deaf without a message (a setting that waits for another).
+pub fn switch_maybe<'a, M: Clone + 'a>(look: Look, on: bool, press: Option<M>) -> Element<'a, M> {
+    let enabled = press.is_some();
+    let mut p = look.p;
+    if !enabled {
+        p.on_primary = alpha(p.on_primary, 0.38);
+        p.outline = alpha(p.outline, 0.38);
+        p.primary = alpha(p.primary, 0.38);
+        p.highest = alpha(p.highest, 0.38);
+    }
     let knob = container(Space::new())
         .width(Length::Fixed(16.0))
         .height(Length::Fixed(16.0))
@@ -260,7 +272,7 @@ pub fn switch<'a, M: Clone + 'a>(look: Look, on: bool, press: M) -> Element<'a, 
     button(track)
         .padding(0)
         .style(|_, _| button::Style::default())
-        .on_press(press)
+        .on_press_maybe(press)
         .into()
 }
 

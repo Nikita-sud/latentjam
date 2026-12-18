@@ -187,6 +187,10 @@ pub enum X {
     EqBass(i32),
     Preamp(i32),
     Crossfade(i32),
+    /// Settings → Sound: "Volume normalization".
+    NormalizeVolume(bool),
+    /// Settings → Sound: "Smart crossfade".
+    AdaptiveCrossfade(bool),
     HistorySwitch(bool),
     HistoryChoice(HistoryChoice),
     AskClearHistory,
@@ -1409,6 +1413,16 @@ impl App {
                 let sec = sec.clamp(0, 12);
                 self.ps.crossfade_seconds = sec;
                 self.send(Command::SetCrossfadeSeconds(sec));
+                Task::none()
+            }
+            X::NormalizeVolume(on) => {
+                self.ps.normalize_volume = on;
+                self.send(Command::SetNormalizeVolume(on));
+                Task::none()
+            }
+            X::AdaptiveCrossfade(on) => {
+                self.ps.adaptive_crossfade = on;
+                self.send(Command::SetAdaptiveCrossfade(on));
                 Task::none()
             }
             X::HistorySwitch(on) => {
