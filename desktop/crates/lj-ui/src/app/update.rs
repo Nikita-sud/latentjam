@@ -504,6 +504,7 @@ impl App {
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
             Message::M3u(m) => self.update_m3u(m),
+            Message::Backup(b) => self.update_backup(b),
             Message::Outside(o) => self.on_outside(o),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
@@ -554,7 +555,7 @@ impl App {
         }
     }
 
-    fn apply_look(&mut self) {
+    pub(super) fn apply_look(&mut self) {
         let shape = Shape::from_name(&self.settings.shape).unwrap_or_default();
         let p = Pal::of(self.is_dark());
         let look = Look { p, shape };

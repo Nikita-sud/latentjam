@@ -296,6 +296,13 @@ pub fn m3u_exported(file: &str) -> String {
 pub fn m3u_stream(scheme: &str) -> String {
     f(tmpl::m3u_stream(), &[&scheme])
 }
+/// "Backup restored; 3 track references could not be matched on this device."
+pub fn backup_restored_unmatched(n: usize) -> String {
+    f(tmpl::backup_restored_unmatched(), &[&n])
+}
+pub fn backup_decisions_not_kept(n: usize) -> String {
+    count(tmpl::backup_decisions_not_kept, n)
+}
 pub fn playlist_missing(n: usize) -> String {
     count(tmpl::playlist_missing, n)
 }

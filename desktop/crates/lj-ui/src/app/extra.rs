@@ -43,16 +43,19 @@ pub enum Section {
     Library,
     Smart,
     Privacy,
+    /// The phone's Local backup page: export, restore, and the history import.
+    Backup,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 7] = [
         Section::Appearance,
         Section::Sound,
         Section::Library,
         Section::Smart,
         Section::Privacy,
+        Section::Backup,
         Section::About,
     ];
 }
@@ -119,6 +122,8 @@ pub enum Dialog {
     HowSmart,
     /// What picked or opened M3U files came to, before anything is written.
     M3u(Arc<super::m3u::Offer>),
+    /// Restoring a local backup: how, and which sections.
+    Backup(Box<super::backup::Ask>),
 }
 
 impl Dialog {

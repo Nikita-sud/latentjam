@@ -9,6 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use lj_history::files::FileHistoryStore;
+use lj_history::ListeningHistory;
+
 use crate::core::{Listener, PlayerCore};
 use crate::state::{Command, PlayerState};
 
@@ -24,11 +27,14 @@ pub struct Player {
     state: Arc<Mutex<PlayerState>>,
     listeners: Arc<Mutex<Vec<Listener>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The log the player writes, shared (`None` when it writes none).
+    history: Option<Arc<ListeningHistory<FileHistoryStore>>>,
 }
 
 impl Player {
     /// Runs `core` on a new thread.
     pub fn start(mut core: PlayerCore) -> Player {
+        let history = core.history().map(|h| h.shared_history());
         let state = Arc::new(Mutex::new(core.state().clone()));
         let shared = state.clone();
         let listeners: Arc<Mutex<Vec<Listener>>> = Arc::new(Mutex::new(Vec::new()));
@@ -74,7 +80,14 @@ impl Player {
             state,
             listeners,
             thread: Mutex::new(Some(thread)),
+            history,
         }
+    }
+
+    /// The listening history the player writes, the same copy (an import folds into it under
+    /// its lock, so no listen recorded meanwhile is lost).
+    pub fn shared_history(&self) -> Option<Arc<ListeningHistory<FileHistoryStore>>> {
+        self.history.clone()
     }
 
     pub fn send(&self, command: Command) {

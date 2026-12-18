@@ -4,6 +4,7 @@
 //! The window's state, its messages, start-up and subscriptions. `update.rs` changes the state,
 //! `crate::views` draws it.
 
+pub mod backup;
 pub mod clock;
 pub mod data;
 pub mod extra;
@@ -272,6 +273,8 @@ pub enum Message {
     Map(map::Mp),
     /// M3U playlists in and out.
     M3u(m3u::M3),
+    /// Settings → Local backup: export and restore.
+    Backup(backup::Bk),
     /// A request from outside the window (a playlist file opened with the app, the system's
     /// media controls).
     Outside(crate::Outside),
@@ -371,6 +374,8 @@ pub struct App {
     pub map_service: Arc<lj_smart_service::map_service::MapService>,
     /// The time and zone For You and Statistics are built for (the machine's; tests pin it).
     pub clock: clock::Clock,
+    /// Settings → Local backup: an export or a restore under way.
+    pub backup: backup::BackupState,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -510,6 +515,7 @@ impl App {
             map: map::MapState::default(),
             map_service,
             clock: clock::Clock::system(),
+            backup: backup::BackupState::default(),
         };
         app.sync_smart();
         app.list.height = app.size.height;

@@ -1,0 +1,496 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Settings → Local backup, as the phone's page (BackupSettings in SettingsScreens.kt) over
+//! `lj_backup`: Export writes the data folder's backup to a file chosen in the system's "save as"
+//! chooser; Import reads a picked file, asks the phone's question (merge or replace, which
+//! sections, the replace warning) and restores it off the window's thread. The listening history
+//! is held by the player while the restore rewrites it; afterwards the window reads its lists
+//! again, takes the restored settings and says what came of it in the phone's words.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use iced::Task;
+use lj_backup::settings::{ShapeStyle, SortChoice, ThemeMode};
+use lj_backup::{
+    export_to_path, read_backup, restore_from_path, restore_outcome, suggested_file_name,
+    DesktopSettings, KnownTracks, RestoreMessage, RestoreMode, RestoreOutcome, RestoreReport,
+    Sections,
+};
+use lj_library::{AlbumSort, SongSort, SongSortDirection};
+use lj_player::Command;
+
+use super::extra::{run_blocking, Dialog};
+use super::{App, Message};
+use crate::settings::ThemePref;
+use crate::strings as s;
+use crate::theme::Shape;
+
+/// The file type the choosers offer.
+const EXTENSIONS: [&str; 1] = [lj_backup::FILE_EXTENSION];
+
+#[derive(Debug, Clone)]
+pub enum Bk {
+    /// "Export backup": the system's "save as" chooser.
+    Export,
+    ExportTo(Option<PathBuf>),
+    /// The export ended: written, or why not.
+    Exported(Result<(), String>),
+    /// "Import backup": the system's chooser.
+    Import,
+    Picked(Option<Vec<PathBuf>>),
+    /// The picked file was read: a backup, or what to say instead.
+    Read(PathBuf, Result<(), RestoreMessage>),
+    /// A section of the restore's question, on or off.
+    Toggle(Part),
+    /// "Merge": the restore, at once.
+    Merge,
+    /// "Replace": the warning first.
+    AskReplace,
+    /// The warning's Cancel: back to the question.
+    Back,
+    /// The warning's "Replace".
+    Replace,
+    Restored(Arc<Restored>),
+}
+
+/// The sections of the restore's question, in the phone's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Settings,
+    Playlists,
+    Favorites,
+    ListeningHistory,
+    RecentSearches,
+    HiddenTracks,
+    SmartExclusions,
+    DuplicateDecisions,
+}
+
+impl Part {
+    pub const ALL: [Part; 8] = [
+        Part::Settings,
+        Part::Playlists,
+        Part::Favorites,
+        Part::ListeningHistory,
+        Part::RecentSearches,
+        Part::HiddenTracks,
+        Part::SmartExclusions,
+        Part::DuplicateDecisions,
+    ];
+
+    /// The phone's label for it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Part::Settings => s::tab_settings(),
+            Part::Playlists => s::tab_playlists(),
+            Part::Favorites => s::auto_favorites(),
+            Part::ListeningHistory => s::listening_history(),
+            Part::RecentSearches => s::remember_searches(),
+            Part::HiddenTracks => s::hidden_tracks(),
+            Part::SmartExclusions => s::exclusions(),
+            Part::DuplicateDecisions => s::backup_duplicate_decisions(),
+        }
+    }
+
+    fn flag(self, sections: &mut Sections) -> &mut bool {
+        match self {
+            Part::Settings => &mut sections.settings,
+            Part::Playlists => &mut sections.playlists,
+            Part::Favorites => &mut sections.favorites,
+            Part::ListeningHistory => &mut sections.listening_history,
+            Part::RecentSearches => &mut sections.recent_searches,
+            Part::HiddenTracks => &mut sections.hidden_tracks,
+            Part::SmartExclusions => &mut sections.smart_exclusions,
+            Part::DuplicateDecisions => &mut sections.duplicate_decisions,
+        }
+    }
+
+    pub fn chosen(self, sections: &Sections) -> bool {
+        let mut copy = *sections;
+        *self.flag(&mut copy)
+    }
+}
+
+/// Whether any section is chosen (`LocalBackupSections.hasAnySelection`).
+pub fn any_chosen(sections: &Sections) -> bool {
+    Part::ALL.iter().any(|p| p.chosen(sections))
+}
+
+/// The restore's question over a file that read as a backup.
+#[derive(Debug, Clone)]
+pub struct Ask {
+    pub path: PathBuf,
+    pub sections: Sections,
+    /// The replace warning is up.
+    pub replace: bool,
+}
+
+/// What a restore came to.
+#[derive(Debug)]
+pub struct Restored {
+    pub outcome: RestoreOutcome,
+    /// The desktop's settings as the restore leaves them, with the settings section.
+    pub settings: Option<DesktopSettings>,
+}
+
+/// An export or a restore runs.
+#[derive(Debug, Default)]
+pub struct BackupState {
+    pub busy: bool,
+}
+
+/// What an export or a restore works on: the data folder, the library and the settings now.
+pub struct Job {
+    pub data: PathBuf,
+    pub library: KnownTracks,
+    pub desktop: DesktopSettings,
+}
+
+/// A scanned file as the backup matches it: its id and the tags a reference carries.
+fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
+    let artist = t.artist_line();
+    lj_library::TrackDescriptor {
+        id: lj_library::TrackId(t.id.0.clone()),
+        title: Some(t.title.clone()),
+        artist: (!artist.is_empty()).then_some(artist),
+        album: t.album.clone(),
+        genre: t.genre.clone(),
+        duration_ms: Some(t.duration_ms as i64),
+        year: t.year,
+        artists: t.artists.clone(),
+        album_artist: t.album_artist.clone(),
+        added_at_ms: Some(t.mtime_ms),
+        modified_at_ms: Some(t.mtime_ms),
+        ..Default::default()
+    }
+}
+
+/// Writes the backup to `path` (on a worker thread).
+pub fn export_job(mut job: Job, now_ms: i64, path: &Path) -> Result<(), String> {
+    export_to_path(&job.data, &mut job.library, &job.desktop, now_ms, path)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Reads the picked file: a backup, or the message the phone gives for it.
+pub fn read_job(path: &Path) -> Result<(), RestoreMessage> {
+    match read_backup(path) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            eprintln!("[backup] {} not read: {e}", path.display());
+            Err(restore_outcome(&Err::<RestoreReport, _>(e)).message)
+        }
+    }
+}
+
+/// Restores the backup at `path` (on a worker thread).
+pub fn restore_job(mut job: Job, path: &Path, mode: RestoreMode, sections: Sections) -> Restored {
+    let result = restore_from_path(
+        path,
+        &job.data,
+        &mut job.library,
+        &job.desktop,
+        mode,
+        &sections,
+    );
+    if let Err(e) = &result {
+        eprintln!("[backup] not restored: {e}");
+    }
+    Restored {
+        outcome: restore_outcome(&result),
+        settings: result.ok().and_then(|r| r.settings),
+    }
+}
+
+/// The snackbar after a restore (`BackupSettings.restore`): the outcome, and the duplicate
+/// finder's decisions that could not be kept on a line of their own.
+pub fn outcome_text(o: &RestoreOutcome) -> String {
+    let message = message_text(o.message, o.unmatched_track_references);
+    match o.duplicate_decisions_not_kept {
+        0 => message,
+        n => format!("{message}\n{}", s::backup_decisions_not_kept(n)),
+    }
+}
+
+fn message_text(m: RestoreMessage, unmatched: usize) -> String {
+    match m {
+        RestoreMessage::Restored => s::backup_restored().to_string(),
+        RestoreMessage::RestoredUnmatched => s::backup_restored_unmatched(unmatched),
+        RestoreMessage::Partial => s::backup_partial().to_string(),
+        RestoreMessage::Failed => s::backup_failed().to_string(),
+        RestoreMessage::Invalid => s::backup_invalid().to_string(),
+    }
+}
+
+fn theme_mode(t: ThemePref) -> ThemeMode {
+    match t {
+        ThemePref::System => ThemeMode::System,
+        ThemePref::Light => ThemeMode::Light,
+        ThemePref::Dark => ThemeMode::Dark,
+    }
+}
+
+fn theme_pref(t: ThemeMode) -> ThemePref {
+    match t {
+        ThemeMode::System => ThemePref::System,
+        ThemeMode::Light => ThemePref::Light,
+        ThemeMode::Dark => ThemePref::Dark,
+    }
+}
+
+fn song_sort_name(by: SongSort) -> &'static str {
+    match by {
+        SongSort::Title => "title",
+        SongSort::Artist => "artist",
+        SongSort::Recent => "recent",
+        SongSort::Modified => "modified",
+    }
+}
+
+fn album_sort_name(by: AlbumSort) -> &'static str {
+    match by {
+        AlbumSort::Title => "title",
+        AlbumSort::Artist => "artist",
+        AlbumSort::Year => "year",
+        AlbumSort::Recent => "recent",
+    }
+}
+
+fn bk(b: Bk) -> Message {
+    Message::Backup(b)
+}
+
+impl App {
+    /// The settings the backup carries, as the window and the player hold them now.
+    pub fn backup_settings(&self) -> DesktopSettings {
+        DesktopSettings {
+            theme: theme_mode(self.settings.theme),
+            shape: ShapeStyle::from_persisted(&self.settings.shape).unwrap_or(ShapeStyle::Round),
+            song_sort: SortChoice::new(self.track_sort.0, self.track_sort.1),
+            album_sort: SortChoice::new(self.album_sort.0, self.album_sort.1),
+            save_listening_history: self.settings.save_history,
+            remember_searches: self.settings.remember_searches,
+            album_folders: self.settings.album_folders.iter().cloned().collect(),
+            smart_enabled: self.settings.smart_enabled,
+            smart_queue_length: self.settings.smart_queue_length,
+            artist_variety: self.settings.artist_variety,
+            learn_from_habits: self.settings.learn_from_habits,
+            crossfade_seconds: self.ps.crossfade_seconds,
+            normalize_volume: self.ps.normalize_volume,
+            adaptive_crossfade: self.ps.adaptive_crossfade,
+        }
+    }
+
+    /// What an export or a restore needs, read on the window's thread.
+    pub fn backup_job(&self) -> Job {
+        Job {
+            data: self.deps.dirs.data.clone(),
+            library: KnownTracks {
+                tracks: self.x.scanned.iter().map(descriptor).collect(),
+                missing: Default::default(),
+            },
+            desktop: self.backup_settings(),
+        }
+    }
+
+    /// Takes the settings a restore left: the window's own, then the player's.
+    fn apply_backup_settings(&mut self, d: &DesktopSettings) {
+        let st = &mut self.settings;
+        st.theme = theme_pref(d.theme);
+        st.shape = Shape::from_name(d.shape.persisted())
+            .unwrap_or_default()
+            .name()
+            .to_string();
+        self.track_sort = (d.song_sort.sort, d.song_sort.direction);
+        st.track_sort = song_sort_name(d.song_sort.sort).to_string();
+        st.track_desc = d.song_sort.direction == SongSortDirection::Descending;
+        self.album_sort = (d.album_sort.sort, d.album_sort.direction);
+        st.album_sort = album_sort_name(d.album_sort.sort).to_string();
+        st.album_desc = d.album_sort.direction == SongSortDirection::Descending;
+        let history_was = st.save_history;
+        st.save_history = d.save_listening_history;
+        st.remember_searches = d.remember_searches;
+        st.album_folders = d.album_folders.iter().cloned().collect();
+        st.smart_enabled = d.smart_enabled;
+        st.smart_queue_length = d.smart_queue_length;
+        st.artist_variety = d.artist_variety;
+        st.learn_from_habits = d.learn_from_habits;
+        st.save(&self.deps.dirs.data);
+        if history_was != d.save_listening_history {
+            self.send(Command::SetHistoryEnabled(d.save_listening_history));
+        }
+        self.ps.crossfade_seconds = d.crossfade_seconds;
+        self.send(Command::SetCrossfadeSeconds(d.crossfade_seconds));
+        self.ps.normalize_volume = d.normalize_volume;
+        self.send(Command::SetNormalizeVolume(d.normalize_volume));
+        self.ps.adaptive_crossfade = d.adaptive_crossfade;
+        self.send(Command::SetAdaptiveCrossfade(d.adaptive_crossfade));
+        self.apply_look();
+    }
+
+    /// A restore or an export runs.
+    pub fn transfer_busy(&self) -> bool {
+        self.backup.busy
+    }
+
+    pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {
+        match b {
+            Bk::Export => {
+                if self.transfer_busy() {
+                    return Task::none();
+                }
+                let offered = suggested_file_name(self.clock.now_ms());
+                Task::perform(
+                    async move {
+                        lj_platform::save_file(
+                            s::backup_export(),
+                            &offered,
+                            s::set_backup(),
+                            &EXTENSIONS,
+                        )
+                        .await
+                    },
+                    |target| bk(Bk::ExportTo(target)),
+                )
+            }
+            Bk::ExportTo(None) => Task::none(),
+            Bk::ExportTo(Some(target)) => {
+                if self.transfer_busy() {
+                    return Task::none();
+                }
+                self.backup.busy = true;
+                let job = self.backup_job();
+                let now = self.clock.now_ms();
+                run_blocking(
+                    move || export_job(job, now, &target),
+                    |r| bk(Bk::Exported(r)),
+                )
+            }
+            Bk::Exported(r) => {
+                self.backup.busy = false;
+                match r {
+                    Ok(()) => self.show_snack(s::backup_exported().to_string()),
+                    Err(e) => {
+                        eprintln!("[backup] not written: {e}");
+                        self.show_snack(s::backup_failed().to_string())
+                    }
+                }
+            }
+            Bk::Import => {
+                if self.transfer_busy() {
+                    return Task::none();
+                }
+                Task::perform(
+                    lj_platform::pick_files(s::backup_import(), s::set_backup(), &EXTENSIONS),
+                    |p| bk(Bk::Picked(p)),
+                )
+            }
+            Bk::Picked(None) => Task::none(),
+            Bk::Picked(Some(paths)) => {
+                let Some(path) = paths.into_iter().next() else {
+                    return Task::none();
+                };
+                if self.transfer_busy() {
+                    return Task::none();
+                }
+                self.backup.busy = true;
+                run_blocking(
+                    move || {
+                        let r = read_job(&path);
+                        (path, r)
+                    },
+                    |(path, r)| bk(Bk::Read(path, r)),
+                )
+            }
+            Bk::Read(path, r) => {
+                self.backup.busy = false;
+                match r {
+                    Ok(()) => {
+                        if self.x.dialog.as_ref().is_some_and(|d| d.has_changes()) {
+                            return Task::none();
+                        }
+                        self.menu = None;
+                        self.x.dialog = Some(Dialog::Backup(Box::new(Ask {
+                            path,
+                            sections: Sections::default(),
+                            replace: false,
+                        })));
+                        Task::none()
+                    }
+                    Err(m) => self.show_snack(message_text(m, 0)),
+                }
+            }
+            Bk::Toggle(part) => {
+                if let Some(Dialog::Backup(ask)) = &mut self.x.dialog {
+                    let flag = part.flag(&mut ask.sections);
+                    *flag = !*flag;
+                }
+                Task::none()
+            }
+            Bk::AskReplace => {
+                if let Some(Dialog::Backup(ask)) = &mut self.x.dialog {
+                    ask.replace = any_chosen(&ask.sections);
+                }
+                Task::none()
+            }
+            Bk::Back => {
+                if let Some(Dialog::Backup(ask)) = &mut self.x.dialog {
+                    ask.replace = false;
+                }
+                Task::none()
+            }
+            Bk::Merge | Bk::Replace => {
+                let mode = if matches!(b, Bk::Merge) {
+                    RestoreMode::Merge
+                } else {
+                    RestoreMode::Replace
+                };
+                let ask = match self.x.dialog.take() {
+                    Some(Dialog::Backup(ask)) if any_chosen(&ask.sections) => ask,
+                    other => {
+                        self.x.dialog = other;
+                        return Task::none();
+                    }
+                };
+                if self.transfer_busy() {
+                    return Task::none();
+                }
+                self.backup.busy = true;
+                // The player writes no listen into the log while it is replaced.
+                self.send(Command::HoldHistory(true));
+                let job = self.backup_job();
+                run_blocking(
+                    move || Arc::new(restore_job(job, &ask.path, mode, ask.sections)),
+                    |r| bk(Bk::Restored(r)),
+                )
+            }
+            Bk::Restored(r) => {
+                self.backup.busy = false;
+                // The player reads the log again and writes what finished meanwhile.
+                self.send(Command::HoldHistory(false));
+                let text = outcome_text(&r.outcome);
+                if !r.outcome.reload_app {
+                    return self.show_snack(text);
+                }
+                // Read anew from the files (the stores keep what they read): the revisions move on,
+                // so SMART and For You take the restored lists.
+                let mut stores = super::data::Stores::open(&self.deps.dirs.data);
+                stores.lists_revision += self.x.stores.lists_revision + 1;
+                stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
+                self.x.stores = stores;
+                if let Some(d) = &r.settings {
+                    self.apply_backup_settings(d);
+                }
+                self.x.stats = None;
+                self.rebuild();
+                Task::batch([
+                    self.rebuild_library(),
+                    self.load_plays(),
+                    self.show_snack(text),
+                ])
+            }
+        }
+    }
+}

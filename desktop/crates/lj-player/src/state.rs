@@ -133,6 +133,9 @@ pub enum Command {
     SetHistoryEnabled(bool),
     /// Empties the listening history, and keeps the listen in progress out of the emptied log.
     ClearHistory,
+    /// A local backup restore rewrites the history: `true` keeps the listens that finish back
+    /// from the log; `false` reads the log again and writes them.
+    HoldHistory(bool),
     /// A button of the system's media controls.
     Media(MediaButton),
     /// Saves, writes the listen in progress, stops the sound and ends the player thread.
