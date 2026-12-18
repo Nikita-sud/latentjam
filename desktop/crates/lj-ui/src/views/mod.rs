@@ -8,6 +8,7 @@ mod backup;
 mod bar;
 mod big;
 mod dialogs;
+mod duplicates;
 mod folders;
 mod foryou;
 #[cfg(test)]

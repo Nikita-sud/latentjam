@@ -1784,6 +1784,7 @@ dependencies = [
  "lj-backup",
  "lj-core",
  "lj-dsp",
+ "lj-duplicates",
  "lj-foryou",
  "lj-history",
  "lj-library",

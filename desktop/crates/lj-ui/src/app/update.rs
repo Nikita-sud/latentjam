@@ -161,11 +161,15 @@ impl App {
                 self.accent_for = None;
                 self.on_player_change();
                 self.rebuild();
+                let duplicates = self.duplicates_after_library();
                 if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
                     let waiting = std::mem::take(&mut self.x.m3u_waiting);
-                    return self.update_m3u(super::m3u::M3::Open(waiting));
+                    return Task::batch([
+                        duplicates,
+                        self.update_m3u(super::m3u::M3::Open(waiting)),
+                    ]);
                 }
-                Task::none()
+                duplicates
             }
             Message::AddFolder => Task::perform(
                 lj_platform::pick_folder(crate::strings::add_folder()),
@@ -513,6 +517,7 @@ impl App {
             Message::Output(o) => self.update_output(o),
             Message::Backup(b) => self.update_backup(b),
             Message::Listens(l) => self.update_listens(l),
+            Message::Duplicates(d) => self.update_duplicates(d),
             Message::Outside(o) => self.on_outside(o),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {

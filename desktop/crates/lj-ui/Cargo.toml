@@ -26,6 +26,8 @@ lj-dsp = { path = "../lj-dsp" }
 lj-playback = { path = "../lj-playback" }
 # The phone's local backup (Settings → Local backup).
 lj-backup = { path = "../lj-backup" }
+# The phone's audio duplicate finder (Settings → Library → Audio duplicates).
+lj-duplicates = { path = "../lj-duplicates" }
 # Listening history from a ListenBrainz export or a Last.fm CSV (Settings → Local backup).
 lj-listens = { path = "../lj-listens" }
 # The phone's library search (names, years, lyrics, meaning).
