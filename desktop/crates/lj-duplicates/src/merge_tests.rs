@@ -1,0 +1,720 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Kotlin: composeApp/src/commonTest/.../app/TrackDuplicatesTest.kt (DuplicateMergeTest,
+// MergedMembershipTest) and DuplicateMergeActionTest.kt, with the same expectations. Not ported,
+// because the desktop has no such path: the seven tests of deleting files (the desktop only
+// hides copies) and the three of coroutine cancellation (a desktop merge runs to its end on a
+// thread of its own). The undo tests at the end are the desktop's own.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::io;
+
+use lj_history::files::MemoryLinesStore;
+use lj_history::{ListenEvent, ListeningHistory, MemoryHistoryStore};
+use lj_library::{Playlist, PlaylistStore};
+
+use super::*;
+use crate::describe_duplicate_group;
+
+#[derive(Default)]
+struct PlaylistMemory(Vec<String>);
+
+impl PlaylistStore for PlaylistMemory {
+    fn read(&mut self) -> io::Result<Vec<String>> {
+        Ok(self.0.clone())
+    }
+    fn write(&mut self, lines: &[String]) -> io::Result<()> {
+        self.0 = lines.to_vec();
+        Ok(())
+    }
+}
+
+type Playlists = DefaultPlaylists<PlaylistMemory>;
+type Hearts = Favorites<MemoryLinesStore>;
+type History = ListeningHistory<MemoryHistoryStore>;
+
+fn playlists() -> Playlists {
+    DefaultPlaylists::new(PlaylistMemory::default())
+}
+
+fn hearts(ids: &[&str]) -> Hearts {
+    let f = Favorites::new(MemoryLinesStore::default());
+    f.replace(&ids.iter().map(HistoryId::new).collect::<Vec<_>>())
+        .unwrap();
+    f
+}
+
+fn hearted(f: &dyn MergeFavorites) -> Vec<String> {
+    f.all()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_str().to_owned())
+        .collect()
+}
+
+fn listen(id: &str, started: i64, completed: bool) -> ListenEvent {
+    ListenEvent::new(
+        HistoryId::new(id),
+        started,
+        if completed { 200_000 } else { 10_000 },
+        Some(200_000),
+        completed,
+        !completed,
+    )
+}
+
+fn history_of(events: &[ListenEvent]) -> History {
+    let h = ListeningHistory::new(MemoryHistoryStore::default());
+    for e in events {
+        h.record(e.clone()).unwrap();
+    }
+    h
+}
+
+fn track_ids(h: &History) -> Vec<String> {
+    h.all_events()
+        .unwrap()
+        .iter()
+        .map(|e| e.track_id.as_str().to_owned())
+        .collect()
+}
+
+fn stat_keys(h: &History) -> HashSet<String> {
+    h.stats()
+        .unwrap()
+        .iter()
+        .map(|(k, _)| k.as_str().to_owned())
+        .collect()
+}
+
+fn track(id: &str) -> TrackDescriptor {
+    TrackDescriptor {
+        title: Some(id.to_owned()),
+        ..TrackDescriptor::new(id)
+    }
+}
+
+fn set(ids: &[&str]) -> HashSet<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+fn strings(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+fn rows(p: &Playlists) -> Vec<String> {
+    p.all().unwrap()[0].track_ids.clone()
+}
+
+struct RefusingPlaylists<'a>(&'a Playlists);
+
+impl MergePlaylists for RefusingPlaylists<'_> {
+    fn all(&self) -> io::Result<Vec<Playlist>> {
+        self.0.all()
+    }
+    fn replace_tracks_if_unchanged(
+        &self,
+        _: &str,
+        _: &[TrackId],
+        _: &[TrackId],
+        _: Option<&[TrackId]>,
+        _: Option<&[TrackId]>,
+    ) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+struct RefusingFavorites<'a>(&'a Hearts);
+
+impl MergeFavorites for RefusingFavorites<'_> {
+    fn all(&self) -> io::Result<Vec<HistoryId>> {
+        self.0.all()
+    }
+    fn replace_if_unchanged(&self, _: &[HistoryId], _: &[HistoryId]) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+struct BrokenHistory;
+
+impl MergeHistory for BrokenHistory {
+    fn rewrite(&self, _: &mut LogRewrite<'_>) -> lj_history::Result<()> {
+        Err(lj_history::Error::Io(io::Error::other("disk unavailable")))
+    }
+}
+
+fn merge(
+    group: &[TrackDescriptor],
+    survivor: &str,
+    playlists: &dyn MergePlaylists,
+    favorites: &dyn MergeFavorites,
+    history: &dyn MergeHistory,
+    hidden: &mut Vec<String>,
+) -> Result<usize, MergeError> {
+    let mut journal = MergeJournal::default();
+    merge_duplicate_group(
+        group,
+        survivor,
+        playlists,
+        favorites,
+        history,
+        &mut journal,
+        &mut |t| {
+            hidden.push(t.id.0.clone());
+            Ok(())
+        },
+    )
+}
+
+// --- DuplicateMergeTest ---
+
+#[test]
+fn rejected_playlist_cas_aborts_before_favorites_or_tracks_are_removed() {
+    let backing = playlists();
+    backing.create("Mix", &[TrackId::new("duplicate")]).unwrap();
+    let favorites = hearts(&["duplicate"]);
+    let history = history_of(&[listen("duplicate", 1_000, true)]);
+    let mut hidden = Vec::new();
+    let failure = merge(
+        &[track("survivor"), track("duplicate")],
+        "survivor",
+        &RefusingPlaylists(&backing),
+        &favorites,
+        &history,
+        &mut hidden,
+    );
+    assert!(matches!(failure, Err(MergeError::Changed(_))));
+    assert_eq!(hearted(&favorites), strings(&["duplicate"]));
+    assert!(hidden.is_empty());
+    assert_eq!(stat_keys(&history), set(&["duplicate"]));
+}
+
+#[test]
+fn rejected_favorites_cas_aborts_before_tracks_are_removed() {
+    let p = playlists();
+    p.create("Mix", &[TrackId::new("duplicate")]).unwrap();
+    let backing = hearts(&["duplicate"]);
+    let history = history_of(&[listen("duplicate", 1_000, true)]);
+    let mut hidden = Vec::new();
+    let failure = merge(
+        &[track("survivor"), track("duplicate")],
+        "survivor",
+        &p,
+        &RefusingFavorites(&backing),
+        &history,
+        &mut hidden,
+    );
+    assert!(matches!(failure, Err(MergeError::Changed(_))));
+    assert_eq!(rows(&p), strings(&["survivor"]));
+    assert_eq!(hearted(&backing), strings(&["duplicate"]));
+    assert!(hidden.is_empty());
+    assert_eq!(stat_keys(&history), set(&["duplicate"]));
+}
+
+#[test]
+fn successful_merge_rewrites_references_before_hiding_losers() {
+    let p = playlists();
+    p.create(
+        "Mix",
+        &[
+            TrackId::new("before"),
+            TrackId::new("duplicate"),
+            TrackId::new("survivor"),
+        ],
+    )
+    .unwrap();
+    let favorites = hearts(&["duplicate"]);
+    let mut log: Vec<ListenEvent> = (0..30)
+        .map(|i| listen("survivor", 1_000 + i, true))
+        .collect();
+    log.extend((0..15).map(|i| listen("duplicate", 5_000 + i, i < 10)));
+    log.push(listen("before", 9_000, true));
+    let history = history_of(&log);
+    let mut hidden = Vec::new();
+    let mut journal = MergeJournal::default();
+    let moved = merge_duplicate_group(
+        &[track("survivor"), track("duplicate")],
+        "survivor",
+        &p,
+        &favorites,
+        &history,
+        &mut journal,
+        &mut |loser| {
+            assert_eq!(rows(&p), strings(&["before", "survivor"]));
+            assert_eq!(hearted(&favorites), strings(&["survivor"]));
+            assert_eq!(stat_keys(&history), set(&["survivor", "before"]));
+            hidden.push(loser.id.0.clone());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(hidden, strings(&["duplicate"]));
+    assert_eq!(moved, 15);
+    let stats = history.stats().unwrap();
+    let kept = stats.get(&HistoryId::new("survivor")).unwrap();
+    assert_eq!(kept.plays, 45);
+    assert_eq!(kept.completions, 40);
+    assert_eq!(kept.skips, 5);
+    assert_eq!(kept.last_played_at_ms, 5_014);
+    let expected: Vec<ListenEvent> = log
+        .iter()
+        .map(|e| {
+            if e.track_id.as_str() == "duplicate" {
+                ListenEvent {
+                    track_id: HistoryId::new("survivor"),
+                    ..e.clone()
+                }
+            } else {
+                e.clone()
+            }
+        })
+        .collect();
+    let all: Vec<ListenEvent> = history
+        .all_events()
+        .unwrap()
+        .iter()
+        .map(|e| (**e).clone())
+        .collect();
+    assert_eq!(all, expected);
+    assert_eq!(stats.get(&HistoryId::new("before")).unwrap().plays, 1);
+}
+
+#[test]
+fn a_merge_taken_up_again_moves_no_listen_twice() {
+    let p = playlists();
+    let favorites = hearts(&[]);
+    let history = history_of(&[
+        listen("survivor", 1_000, true),
+        listen("duplicate", 2_000, true),
+    ]);
+    let group = [track("survivor"), track("duplicate")];
+    let mut journal = MergeJournal::default();
+    let first = merge_duplicate_group(
+        &group,
+        "survivor",
+        &p,
+        &favorites,
+        &history,
+        &mut journal,
+        &mut |_| Err("could not hide".into()),
+    );
+    assert!(matches!(first, Err(MergeError::Hide(_))));
+    let after = history.all_events().unwrap();
+    assert_eq!(track_ids(&history), strings(&["survivor", "survivor"]));
+    let mut hidden = Vec::new();
+    assert_eq!(
+        merge(&group, "survivor", &p, &favorites, &history, &mut hidden).unwrap(),
+        0
+    );
+    assert_eq!(history.all_events().unwrap(), after);
+    assert_eq!(
+        history
+            .stats()
+            .unwrap()
+            .get(&HistoryId::new("survivor"))
+            .unwrap()
+            .plays,
+        2
+    );
+}
+
+#[test]
+fn a_history_that_cannot_be_written_stops_the_merge_before_any_copy_goes() {
+    let p = playlists();
+    let favorites = hearts(&[]);
+    let backing = history_of(&[listen("duplicate", 2_000, true)]);
+    let mut hidden = Vec::new();
+    let failure = merge(
+        &[track("survivor"), track("duplicate")],
+        "survivor",
+        &p,
+        &favorites,
+        &BrokenHistory,
+        &mut hidden,
+    );
+    assert!(matches!(failure, Err(MergeError::History(_))));
+    assert!(hidden.is_empty());
+    assert_eq!(stat_keys(&backing), set(&["duplicate"]));
+}
+
+// --- MergedMembershipTest ---
+
+#[test]
+fn duplicates_become_the_survivor_in_place_and_repeats_collapse() {
+    assert_eq!(
+        merged_membership(
+            &strings(&["a", "dup1", "b", "dup2", "keep"]),
+            &set(&["dup1", "dup2"]),
+            "keep"
+        ),
+        Some(strings(&["a", "keep", "b"]))
+    );
+}
+
+#[test]
+fn lists_without_the_group_need_no_write() {
+    assert_eq!(
+        merged_membership(&strings(&["a", "b"]), &set(&["dup"]), "keep"),
+        None
+    );
+}
+
+#[test]
+fn survivor_already_first_means_the_duplicate_row_simply_drops() {
+    assert_eq!(
+        merged_membership(&strings(&["keep", "a", "dup"]), &set(&["dup"]), "keep"),
+        Some(strings(&["keep", "a"]))
+    );
+}
+
+// --- DuplicateMergeActionTest ---
+
+fn selection(keep: &str, other: &str) -> (crate::DuplicateGroup, String) {
+    let group = describe_duplicate_group(
+        &[track(keep), track(other)],
+        &|_| 0,
+        &HashSet::new(),
+        &HashMap::new(),
+    );
+    (group, keep.to_owned())
+}
+
+#[test]
+fn bulk_hide_runs_once_after_every_groups_references_are_safe() {
+    let p = playlists();
+    p.create("Mix", &[TrackId::new("2"), TrackId::new("4")])
+        .unwrap();
+    let favorites = hearts(&["4"]);
+    let history = history_of(&[]);
+    let events = RefCell::new(Vec::<String>::new());
+    let outcome = perform_duplicate_merge(
+        &[selection("1", "2"), selection("3", "4")],
+        &p,
+        &favorites,
+        &history,
+        MergeHooks {
+            hide: Box::new(|copies| {
+                assert_eq!(
+                    copies.iter().map(|t| t.id.0.clone()).collect::<Vec<_>>(),
+                    strings(&["2", "4"])
+                );
+                assert_eq!(rows(&p), strings(&["1", "3"]));
+                assert_eq!(hearted(&favorites), strings(&["3"]));
+                events.borrow_mut().push("hide".into());
+                Ok(())
+            }),
+            data_changed: Box::new(|| {
+                events.borrow_mut().push("publish".into());
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(outcome.error.is_none());
+    assert_eq!(*events.borrow(), strings(&["hide", "publish"]));
+}
+
+#[test]
+fn partially_rewritten_memberships_are_published_after_favorites_conflict() {
+    let p = playlists();
+    p.create("Mix", &[TrackId::new("2")]).unwrap();
+    let backing = hearts(&["2"]);
+    let published = RefCell::new(false);
+    let outcome = perform_duplicate_merge(
+        &[selection("1", "2")],
+        &p,
+        &RefusingFavorites(&backing),
+        &history_of(&[]),
+        MergeHooks {
+            hide: Box::new(|_| panic!("must keep files on conflict")),
+            data_changed: Box::new(|| {
+                assert_eq!(rows(&p), strings(&["1"]));
+                *published.borrow_mut() = true;
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(matches!(outcome.error, Some(MergeError::Changed(_))));
+    assert!(*published.borrow());
+    assert_eq!(hearted(&backing), strings(&["2"]));
+}
+
+#[test]
+fn a_hide_that_fails_is_reported_after_publishing_durable_changes() {
+    // The phone's cancellationIsPreservedAfterPublishingDurableChanges: there the hide is cancelled.
+    let published = RefCell::new(false);
+    let outcome = perform_duplicate_merge(
+        &[selection("1", "2")],
+        &playlists(),
+        &hearts(&[]),
+        &history_of(&[]),
+        MergeHooks {
+            hide: Box::new(|_| Err("leaving settings".into())),
+            data_changed: Box::new(|| {
+                *published.borrow_mut() = true;
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(matches!(outcome.error, Some(MergeError::Hide(ref m)) if m == "leaving settings"));
+    assert!(*published.borrow());
+}
+
+#[test]
+fn listens_follow_the_kept_copies_before_any_copy_is_hidden() {
+    let history = history_of(&[
+        listen("1", 100, true),
+        listen("2", 200, true),
+        listen("4", 300, true),
+        listen("4", 400, false),
+    ]);
+    let events = RefCell::new(Vec::<String>::new());
+    perform_duplicate_merge(
+        &[selection("1", "2"), selection("3", "4")],
+        &playlists(),
+        &hearts(&[]),
+        &history,
+        MergeHooks {
+            hide: Box::new(|_| {
+                assert_eq!(stat_keys(&history), set(&["1", "3"]));
+                events.borrow_mut().push("hide".into());
+                Ok(())
+            }),
+            listens_moved: Box::new(|| events.borrow_mut().push("history".into())),
+            data_changed: Box::new(|| {
+                events.borrow_mut().push("publish".into());
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert_eq!(*events.borrow(), strings(&["hide", "history", "publish"]));
+    let stats = history.stats().unwrap();
+    assert_eq!(stats.get(&HistoryId::new("1")).unwrap().plays, 2);
+    let third = stats.get(&HistoryId::new("3")).unwrap();
+    assert_eq!(third.plays, 2);
+    assert_eq!(third.skips, 1);
+    let starts: Vec<i64> = history
+        .all_events()
+        .unwrap()
+        .iter()
+        .map(|e| e.started_at_ms)
+        .collect();
+    assert_eq!(starts, vec![100, 200, 300, 400]);
+}
+
+#[test]
+fn copies_that_were_never_played_change_no_history() {
+    let history = history_of(&[listen("1", 100, true), listen("9", 200, true)]);
+    let before = history.all_events().unwrap();
+    perform_duplicate_merge(
+        &[selection("1", "2")],
+        &playlists(),
+        &hearts(&[]),
+        &history,
+        MergeHooks {
+            listens_moved: Box::new(|| panic!("no listen moved")),
+            ..MergeHooks::default()
+        },
+    );
+    assert_eq!(history.all_events().unwrap(), before);
+}
+
+#[test]
+fn listens_moved_before_a_later_group_failed_are_still_announced() {
+    let backing = hearts(&["4"]);
+    let history = history_of(&[listen("2", 200, true), listen("4", 300, true)]);
+    let announced = RefCell::new(0);
+    let outcome = perform_duplicate_merge(
+        &[selection("1", "2"), selection("3", "4")],
+        &playlists(),
+        &RefusingFavorites(&backing),
+        &history,
+        MergeHooks {
+            hide: Box::new(|_| panic!("must keep files on conflict")),
+            listens_moved: Box::new(|| *announced.borrow_mut() += 1),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(matches!(outcome.error, Some(MergeError::Changed(_))));
+    assert_eq!(*announced.borrow(), 1);
+    assert_eq!(track_ids(&history), strings(&["1", "4"]));
+}
+
+#[test]
+fn every_copy_whose_references_moved_is_remembered_with_its_survivor() {
+    let events = RefCell::new(Vec::<String>::new());
+    let remembered = RefCell::new(Vec::<(String, String)>::new());
+    perform_duplicate_merge(
+        &[selection("1", "2"), selection("3", "4")],
+        &playlists(),
+        &hearts(&[]),
+        &history_of(&[]),
+        MergeHooks {
+            hide: Box::new(|_| {
+                events.borrow_mut().push("hide".into());
+                Ok(())
+            }),
+            copies_merged: Box::new(|merged| {
+                remembered.borrow_mut().extend_from_slice(merged);
+                events.borrow_mut().push("remember".into());
+                Ok(())
+            }),
+            data_changed: Box::new(|| {
+                events.borrow_mut().push("publish".into());
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert_eq!(
+        *remembered.borrow(),
+        vec![
+            ("2".to_owned(), "1".to_owned()),
+            ("4".to_owned(), "3".to_owned())
+        ]
+    );
+    assert_eq!(*events.borrow(), strings(&["hide", "remember", "publish"]));
+}
+
+#[test]
+fn copies_merged_before_a_later_group_failed_are_still_remembered() {
+    let backing = hearts(&["4"]);
+    let remembered = RefCell::new(Vec::<(String, String)>::new());
+    let outcome = perform_duplicate_merge(
+        &[selection("1", "2"), selection("3", "4")],
+        &playlists(),
+        &RefusingFavorites(&backing),
+        &history_of(&[listen("2", 200, true)]),
+        MergeHooks {
+            hide: Box::new(|_| panic!("must keep files on conflict")),
+            copies_merged: Box::new(|merged| {
+                remembered.borrow_mut().extend_from_slice(merged);
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(outcome.error.is_some());
+    assert_eq!(*remembered.borrow(), vec![("2".to_owned(), "1".to_owned())]);
+}
+
+#[test]
+fn not_in_smart_set_on_a_copy_that_went_follows_the_song_to_the_track_that_was_kept() {
+    let exclusions = SmartExclusions::new(MemoryLinesStore::default());
+    exclusions.exclude_track(&HistoryId::new("mp3")).unwrap();
+    exclusions.exclude_track(&HistoryId::new("other")).unwrap();
+    let taken = carry_smart_exclusions(
+        &exclusions,
+        &[
+            ("mp3".to_owned(), "flac".to_owned()),
+            ("live".to_owned(), "studio".to_owned()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(taken, strings(&["flac"]));
+    let ids: HashSet<String> = exclusions
+        .load()
+        .unwrap()
+        .track_ids
+        .iter()
+        .map(|i| i.as_str().to_owned())
+        .collect();
+    assert_eq!(ids, set(&["mp3", "other", "flac"]));
+}
+
+// --- The desktop's undo ---
+
+#[test]
+fn an_undone_merge_gives_every_copy_back_its_rows_heart_and_listens() {
+    let p = playlists();
+    p.create(
+        "Mix",
+        &[TrackId::new("2"), TrackId::new("x"), TrackId::new("1")],
+    )
+    .unwrap();
+    let favorites = hearts(&["2", "x"]);
+    let history = history_of(&[
+        listen("2", 100, true),
+        listen("1", 200, true),
+        listen("2", 300, false),
+    ]);
+    let exclusions = SmartExclusions::new(MemoryLinesStore::default());
+    exclusions.exclude_track(&HistoryId::new("2")).unwrap();
+    let rows_before = p.all().unwrap();
+    let hearts_before = hearted(&favorites);
+    let log_before = history.all_events().unwrap();
+
+    let mut outcome = perform_duplicate_merge(
+        &[selection("1", "2")],
+        &p,
+        &favorites,
+        &history,
+        MergeHooks::default(),
+    );
+    assert!(outcome.error.is_none());
+    outcome.journal.excluded =
+        carry_smart_exclusions(&exclusions, &outcome.journal.merged).unwrap();
+    assert_eq!(rows(&p), strings(&["1", "x"]));
+    assert_eq!(track_ids(&history), strings(&["1", "1", "1"]));
+    assert_eq!(outcome.journal.hidden, strings(&["2"]));
+
+    let report = undo_merge(
+        &outcome.journal,
+        &p,
+        &favorites,
+        &history,
+        Some(&exclusions),
+    );
+    assert!(report.error.is_none());
+    assert_eq!(report.kept_edits, 0);
+    assert_eq!(p.all().unwrap(), rows_before);
+    assert_eq!(hearted(&favorites), hearts_before);
+    assert_eq!(history.all_events().unwrap(), log_before);
+    let excluded: HashSet<String> = exclusions
+        .load()
+        .unwrap()
+        .track_ids
+        .iter()
+        .map(|i| i.as_str().to_owned())
+        .collect();
+    assert_eq!(excluded, set(&["2"]));
+}
+
+#[test]
+fn an_undo_keeps_what_the_listener_changed_since_the_merge() {
+    let p = playlists();
+    let created = p.create("Mix", &[TrackId::new("2")]).unwrap();
+    let favorites = hearts(&["2"]);
+    let history = history_of(&[listen("2", 100, true)]);
+    let outcome = perform_duplicate_merge(
+        &[selection("1", "2")],
+        &p,
+        &favorites,
+        &history,
+        MergeHooks::default(),
+    );
+    // Since the merge: a row added, the heart taken off, a new listen of the kept copy.
+    p.replace_tracks_if_unchanged(
+        &created.id,
+        &[TrackId::new("1")],
+        &[TrackId::new("1"), TrackId::new("y")],
+        None,
+        None,
+    )
+    .unwrap();
+    favorites.replace(&[]).unwrap();
+    history.record(listen("1", 500, true)).unwrap();
+
+    let report = undo_merge::<MemoryLinesStore>(&outcome.journal, &p, &favorites, &history, None);
+    assert!(report.error.is_none());
+    assert_eq!(report.kept_edits, 2);
+    assert_eq!(rows(&p), strings(&["1", "y"]));
+    assert!(hearted(&favorites).is_empty());
+    // The moved listen goes back; the new one stays the kept copy's.
+    assert_eq!(track_ids(&history), strings(&["2", "1"]));
+}

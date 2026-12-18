@@ -1,0 +1,22 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-duplicates"
+description = "LatentJam desktop: the phone's audio duplicate finder and its merge of copies (TrackDuplicates.kt, DuplicateMergeAction.kt), without a window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The "not duplicates" verdicts and the record of merged copies a backup restore reads.
+lj-backup = { path = "../lj-backup" }
+# Favourites, listening history and "not in SMART", which a merge moves to the kept copy.
+lj-history = { path = "../lj-history" }
+# Tracks, playlists and the phone's Kotlin text rules.
+lj-library = { path = "../lj-library" }
+# Recording ids and ISRCs read from the files' tags.
+lj-tags = { path = "../lj-tags" }
+# Where a file's sound begins and ends.
+lj-playback = { path = "../lj-playback" }
