@@ -145,6 +145,26 @@ library = settings_library
 theme_system_unknown : This system does not say whether it is light or dark, so LatentJam stays dark.
 ## Settings > Appearance > Shape: what the shape (round, soft, sharp corners) changes.
 shape_note : Corners of menus, buttons, chips and covers across the app.
+pure_black = settings_pure_black
+pure_black_body = settings_pure_black_body
+track_colors = settings_track_colors
+color_dynamic = settings_color_dynamic
+color_dynamic_body = settings_color_dynamic_body
+color_smart = settings_color_smart
+color_smart_body = settings_color_smart_body
+color_theme = settings_color_theme
+color_theme_body = settings_color_theme_body
+color_custom = settings_color_custom
+color_custom_body = settings_color_custom_body
+accent_swatch = settings_accent_swatch
+cloud = settings_cloud
+cloud_off = settings_cloud_off
+cloud_soft = settings_cloud_soft
+cloud_normal = settings_cloud_normal
+cloud_vivid = settings_cloud_vivid
+player_background = settings_player_background
+player_background_cloud = settings_player_background_cloud
+player_background_cover = settings_player_background_cover
 ## A sort menu item: sort the other way round.
 reverse_order : Reverse order
 name = sort_name

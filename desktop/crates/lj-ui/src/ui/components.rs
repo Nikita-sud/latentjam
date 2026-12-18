@@ -177,7 +177,7 @@ pub fn kind_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let p = look.p;
     let fg = match kind {
-        Kind::Filled => p.on_primary,
+        Kind::Filled => p.on_control,
         _ => p.on,
     };
     let ink = if on_press.is_some() {
@@ -242,16 +242,16 @@ pub fn switch_maybe<'a, M: Clone + 'a>(look: Look, on: bool, press: Option<M>) -
     let enabled = press.is_some();
     let mut p = look.p;
     if !enabled {
-        p.on_primary = alpha(p.on_primary, 0.38);
+        p.on_control = alpha(p.on_control, 0.38);
         p.outline = alpha(p.outline, 0.38);
-        p.primary = alpha(p.primary, 0.38);
+        p.control = alpha(p.control, 0.38);
         p.highest = alpha(p.highest, 0.38);
     }
     let knob = container(Space::new())
         .width(Length::Fixed(16.0))
         .height(Length::Fixed(16.0))
         .style(styles::rounded(
-            if on { p.on_primary } else { p.outline },
+            if on { p.on_control } else { p.outline },
             8.0,
         ));
     let track = container(knob)
@@ -265,7 +265,7 @@ pub fn switch_maybe<'a, M: Clone + 'a>(look: Look, on: bool, press: Option<M>) -
         })
         .align_y(alignment::Vertical::Center)
         .style(move |_| iced::widget::container::Style {
-            background: Some(Background::Color(if on { p.primary } else { p.highest })),
+            background: Some(Background::Color(if on { p.control } else { p.highest })),
             border: styles::border(if on { Color::TRANSPARENT } else { p.outline }, 1.0, 12.0),
             ..Default::default()
         });

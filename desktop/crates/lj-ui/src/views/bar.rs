@@ -40,8 +40,8 @@ impl Ink {
             on: paints.on,
             dim: paints.on65,
             on22: paints.on22,
-            play_bg: app.look.p.primary,
-            play_fg: app.look.p.on_primary,
+            play_bg: app.look.p.control,
+            play_fg: app.look.p.on_control,
             off: false,
         }
     }
@@ -51,13 +51,13 @@ impl Ink {
         let p = app.look.p;
         // Disabled icon buttons draw their glyphs at 38 % themselves; only the play button's
         // surface needs mixing by hand (iced has no group opacity).
-        let play_bg = mix(p.cont, p.primary, 0.38);
+        let play_bg = mix(p.cont, p.control, 0.38);
         Ink {
             on: p.on,
             dim: p.dim,
             on22: p.on22,
             play_bg,
-            play_fg: mix(play_bg, p.on_primary, 0.38),
+            play_fg: mix(play_bg, p.on_control, 0.38),
             off: true,
         }
     }
@@ -651,8 +651,8 @@ fn empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
         on: p.on,
         dim: p.dim,
         on22: p.on22,
-        play_bg: p.primary,
-        play_fg: p.on_primary,
+        play_bg: p.control,
+        play_fg: p.on_control,
         off: false,
     };
     let body: El<'a> = if f.mode == Mode::Narrow {

@@ -19,7 +19,7 @@ use super::{
 };
 use crate::covers::Done;
 use crate::theme::accent::Accent;
-use crate::theme::{size, Look, Pal, Shape};
+use crate::theme::{size, Look, Shape};
 use crate::ui::menu::{self, Entry};
 use crate::ui::selection;
 use crate::ui::vlist::Offsets;
@@ -354,6 +354,7 @@ impl App {
                     match d {
                         Done::Image { thumb, rgba } => {
                             let rgba = Arc::try_unwrap(rgba).unwrap_or_else(|a| (*a).clone());
+                            self.note_backdrop(thumb, &rgba);
                             self.memory.insert(thumb, rgba);
                         }
                         Done::None { key } => {
@@ -499,6 +500,7 @@ impl App {
                 self.sync_foryou()
             }
             Message::ToggleRemaining => self.update(Message::ToggleTime),
+            Message::Look(lk) => self.update_look(lk),
             Message::SearchInput(q) => {
                 self.search = q;
                 if self.page != Page::Search {
@@ -570,13 +572,18 @@ impl App {
 
     pub(super) fn apply_look(&mut self) {
         let shape = Shape::from_name(&self.settings.shape).unwrap_or_default();
-        let p = Pal::of(self.is_dark());
+        let p = self.palette();
         let look = Look { p, shape };
         if look == self.look {
             return;
         }
-        let theme_changed = look.p != self.look.p;
+        let theme_changed = look.p.dark != self.look.p.dark;
+        let floor_changed = look.p != self.look.p;
         self.look = look;
+        if floor_changed {
+            // The blurred cover's dim is worked out for the floor it lies on.
+            self.make_backdrop();
+        }
         if theme_changed {
             // Nothing to fade from: the old colour belongs to the other theme.
             let seed = self.seed_for_playing().flatten();

@@ -150,9 +150,14 @@ fn appearance_survives_backup_restore_and_older_versions_leave_the_look_alone() 
     let mut kept = source.phone_settings();
     kept.appearance = look;
     kept.page_header_style = PageHeaderStyle::Pills;
-    kept.track_color_mode = TrackColorMode::Custom;
     source.set_phone_settings(&kept);
+    // What the desktop has a setting for comes from the desktop's; the rest is kept as it came.
     source.desktop.shape = ShapeStyle::Sharp;
+    source.desktop.track_color_mode = TrackColorMode::Custom;
+    source.desktop.custom_accent = look.custom_accent;
+    source.desktop.pure_black = look.pure_black;
+    source.desktop.cloud = look.cloud;
+    source.desktop.player_background = look.player_background;
     let mut destination = device(Vec::new());
     let encoded = source.export();
     assert!(encoded
@@ -161,6 +166,15 @@ fn appearance_survives_backup_restore_and_older_versions_leave_the_look_alone() 
     destination.import(&encoded, REPLACE);
     assert_eq!(look, destination.settings().appearance);
     assert_eq!(ShapeStyle::Sharp, destination.desktop.shape);
+    // The desktop takes the look it has settings for.
+    assert_eq!(TrackColorMode::Custom, destination.desktop.track_color_mode);
+    assert_eq!(CUSTOM_ACCENT_PALETTE[6], destination.desktop.custom_accent);
+    assert!(destination.desktop.pure_black);
+    assert_eq!(CloudStrength::Vivid, destination.desktop.cloud);
+    assert_eq!(
+        PlayerBackground::BlurredCover,
+        destination.desktop.player_background
+    );
     assert_eq!(
         PageHeaderStyle::Pills,
         destination.settings().page_header_style
@@ -178,6 +192,8 @@ fn appearance_survives_backup_restore_and_older_versions_leave_the_look_alone() 
     destination.import(&legacy_encoded, REPLACE);
     assert_eq!(look, destination.settings().appearance);
     assert_eq!(ShapeStyle::Sharp, destination.desktop.shape);
+    assert!(destination.desktop.pure_black);
+    assert_eq!(CloudStrength::Vivid, destination.desktop.cloud);
     assert_eq!(
         PageHeaderStyle::Pills,
         destination.settings().page_header_style
@@ -580,9 +596,9 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     source.desktop.theme = ThemeMode::Dark;
     let mut kept = source.phone_settings();
     kept.start_page = StartPage::ForYou;
-    kept.track_color_mode = TrackColorMode::Smart;
     kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
     source.set_phone_settings(&kept);
+    source.desktop.track_color_mode = TrackColorMode::Smart;
     source.desktop.smart_queue_length = 40;
     source.desktop.include_novelty_mixes = true;
     source.desktop.crossfade_seconds = 9;
@@ -648,6 +664,7 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     let settings = destination.settings();
     assert_eq!(StartPage::ForYou, settings.start_page);
     assert_eq!(TrackColorMode::Smart, settings.track_color_mode);
+    assert_eq!(TrackColorMode::Smart, destination.desktop.track_color_mode);
     assert_eq!(40, destination.desktop.smart_queue_length);
     assert!(destination.desktop.include_novelty_mixes);
     assert!(settings.include_novelty_mixes);

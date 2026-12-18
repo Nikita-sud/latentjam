@@ -19,6 +19,7 @@ pub mod gate;
 pub mod keys;
 pub mod library;
 pub mod listens;
+pub mod look;
 pub mod m3u;
 pub mod map;
 mod menus;
@@ -51,7 +52,7 @@ use crate::covers::{self, Covers, FileKey, Memory, Thumb};
 use crate::patch::{self, Route};
 use crate::settings::{Settings, ThemePref};
 use crate::theme::accent::{identity_seed, Accent, Fade};
-use crate::theme::{rgb, Look, Pal, Shape};
+use crate::theme::{rgb, Look, Shape};
 use crate::ui::layout::Frame;
 use crate::ui::menu::Entry;
 use crate::ui::selection::{Mods, Selection};
@@ -261,6 +262,8 @@ pub enum Message {
     SystemTheme(iced::theme::Mode),
     SetTheme(ThemePref),
     SetShape(Shape),
+    /// Settings → Appearance's colours, cloud and player background.
+    Look(look::Lk),
     /// The window's language: one of the phone's, or none for the system's.
     SetLanguage(Option<crate::i18n::Lang>),
     ToggleRemaining,
@@ -402,6 +405,8 @@ pub struct App {
     pub listens: listens::ListensState,
     /// Settings → Library → Audio duplicates: what the finder found.
     pub dups: duplicates::DupState,
+    /// Settings → Appearance: the blurred cover behind the big player.
+    pub look_state: look::LookState,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -461,7 +466,7 @@ impl App {
         let (covers, done_rx) = Covers::start(&deps.dirs.cache);
         let shape = Shape::from_name(&settings.shape).unwrap_or_default();
         let dark = settings.theme != ThemePref::Light;
-        let p = Pal::of(dark);
+        let p = look::palette(dark, &settings);
         let track_sort = (
             match settings.track_sort.as_str() {
                 "artist" => SongSort::Artist,
@@ -551,6 +556,7 @@ impl App {
             backup: backup::BackupState::default(),
             dups: duplicates::DupState::default(),
             listens: listens::ListensState::default(),
+            look_state: look::LookState::default(),
         };
         app.sync_smart();
         app.list.height = app.size.height;
@@ -906,7 +912,9 @@ impl App {
 
     /// The accent's colours for this frame.
     pub fn paints(&self) -> crate::theme::accent::Paints {
-        self.fade.at(Instant::now()).paints(&self.look.p)
+        self.fade
+            .at(Instant::now())
+            .paints_at(&self.look.p, self.cloud_scale())
     }
 
     /// The ring around what the keys are on (a For You card): the accent's ink, the colour of
@@ -1015,6 +1023,9 @@ impl App {
         let Some(t) = &self.ps.track else {
             return Some(None);
         };
+        if let Some(seed) = self.fixed_seed() {
+            return Some(seed);
+        }
         let key = self.playing_key()?;
         if self.has_no_picture(key) {
             return Some(Some(identity_seed(&t.id.0)));

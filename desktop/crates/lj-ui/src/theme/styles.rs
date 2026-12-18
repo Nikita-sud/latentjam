@@ -110,7 +110,7 @@ pub fn kind_button(
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let (bg, fg, line) = match kind {
-            Kind::Filled => (Some(p.primary), p.on_primary, None),
+            Kind::Filled => (Some(p.control), p.on_control, None),
             Kind::Tonal => (Some(p.highest), p.on, None),
             Kind::Text => (None, color.unwrap_or(p.on), None),
         };

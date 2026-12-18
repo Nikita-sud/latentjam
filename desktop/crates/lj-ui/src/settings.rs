@@ -66,6 +66,18 @@ pub struct Settings {
     /// The equalizer curves saved under names of their own, in the phone's stored form
     /// (`custom_equalizer_presets`, CustomEqualizerPresets.encode).
     pub equalizer_presets: String,
+    /// Player colors in the phone's words (`track_color_mode`: "dynamic", "smart", "theme",
+    /// "custom"); Artwork ("dynamic") as on the phone (AppSettings.kt:158).
+    pub track_colors: String,
+    /// The custom colour, ARGB, one of the phone's ten (Appearance `customAccent`, the first by
+    /// default, Appearance.kt:57).
+    pub custom_accent: i64,
+    /// Pure black (Appearance `pureBlack`, off).
+    pub pure_black: bool,
+    /// The cloud's strength: "off", "soft", "normal" (the phone's default) or "vivid".
+    pub cloud: String,
+    /// The big player's background: "cloud" (the phone's default) or "cover".
+    pub player_background: String,
 }
 
 impl Default for Settings {
@@ -95,6 +107,11 @@ impl Default for Settings {
             relative_playlist_paths: false,
             include_novelty_mixes: false,
             equalizer_presets: String::new(),
+            track_colors: "dynamic".to_string(),
+            custom_accent: lj_backup::settings::CUSTOM_ACCENT_PALETTE[0],
+            pure_black: false,
+            cloud: "normal".to_string(),
+            player_background: "cloud".to_string(),
         }
     }
 }
@@ -150,5 +167,14 @@ mod tests {
         // A file from round 1 keeps history on (the phone's default).
         assert!(s.save_history && s.remember_searches);
         assert_eq!(s.playlist_sort, "custom");
+        // The look of a file from before Player colors: the phone's defaults (Appearance.kt:56-66,
+        // AppSettings.kt:158).
+        assert_eq!(s.track_colors, "dynamic");
+        assert_eq!(s.custom_accent, 0xFFD8343F);
+        assert!(!s.pure_black);
+        assert_eq!(
+            (s.cloud.as_str(), s.player_background.as_str()),
+            ("normal", "cloud")
+        );
     }
 }
