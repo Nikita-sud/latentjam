@@ -6,6 +6,7 @@
 
 pub mod backup;
 pub mod clock;
+pub mod coverpick;
 pub mod data;
 pub mod extra;
 pub mod foryou;
