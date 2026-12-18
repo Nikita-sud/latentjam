@@ -38,6 +38,9 @@ use crate::state::{Command, PlayerState, SleepRequest};
 mod smart_mode;
 use smart_mode::SmartQueue;
 
+/// The track, its row, the queue's length, repeat, mode and volume (as bits).
+type MediaDetailsKey = (Option<TrackId>, i32, usize, RepeatMode, ShuffleMode, u32);
+
 /// Milliseconds since the Unix epoch.
 pub type Clock = Box<dyn FnMut() -> i64 + Send>;
 
@@ -160,6 +163,10 @@ pub struct PlayerCore {
     published_at: i64,
     media: Option<Box<dyn MediaControls>>,
     media_published: Option<(lj_core::NowPlaying, i64)>,
+    /// The details last given to the media controls (sent again only when they change).
+    media_details: Option<lj_core::MediaDetails>,
+    /// What [`Self::media_details`] were made from.
+    media_details_key: Option<MediaDetailsKey>,
     /// The track whose cover the media controls were given (its id), and the cover being read
     /// for the next one, off this thread.
     media_art_for: Option<String>,
@@ -242,6 +249,8 @@ impl PlayerCore {
             published_at: i64::MIN / 2,
             media: None,
             media_published: None,
+            media_details: None,
+            media_details_key: None,
             media_art_for: None,
             media_art: None,
             user_starts: 0,
@@ -265,6 +274,8 @@ impl PlayerCore {
     pub fn set_media_controls(&mut self, media: Box<dyn MediaControls>) {
         self.media = Some(media);
         self.media_published = None;
+        self.media_details = None;
+        self.media_details_key = None;
         self.publish_media(true);
     }
 
@@ -614,6 +625,17 @@ impl PlayerCore {
             } else {
                 ShuffleMode::Off
             }),
+            // SMART counts as shuffled to the system controls: switching shuffle on there
+            // leaves it as it is.
+            Command::SetShuffled(on) => {
+                if on != (self.mode != ShuffleMode::Off) {
+                    self.apply_shuffle_mode(if on {
+                        ShuffleMode::On
+                    } else {
+                        ShuffleMode::Off
+                    })
+                }
+            }
             Command::ToggleShuffle => self.apply_shuffle_mode(self.mode.next(self.smart.available)),
             Command::SetShuffleMode(mode) => {
                 self.apply_shuffle_mode(mode.allowed(self.smart.available))
@@ -1357,9 +1379,15 @@ impl PlayerCore {
             return;
         }
         self.publish_artwork();
+        // The details go first and only when they changed; a change is published at once, as
+        // it takes effect with the next `set_now_playing`.
+        let details_changed = self.media_details_due();
         let Some(media) = self.media.as_mut() else {
             return;
         };
+        if details_changed {
+            media.set_details(self.media_details.as_ref());
+        }
         let now_ms = (self.clock)();
         let now = self.state.track.as_ref().map(|t| lj_core::NowPlaying {
             title: t.title.clone().unwrap_or_default(),
@@ -1369,14 +1397,15 @@ impl PlayerCore {
             position_ms: self.state.position_ms.max(0) as u64,
             playing: self.state.playing,
         });
-        let due = match &self.media_published {
-            None => true,
-            Some((old, at)) => {
-                changed
-                    || old.title != now.as_ref().map(|n| n.title.clone()).unwrap_or_default()
-                    || now_ms - at >= MEDIA_PUBLISH_MS
-            }
-        };
+        let due = details_changed
+            || match &self.media_published {
+                None => true,
+                Some((old, at)) => {
+                    changed
+                        || old.title != now.as_ref().map(|n| n.title.clone()).unwrap_or_default()
+                        || now_ms - at >= MEDIA_PUBLISH_MS
+                }
+            };
         if !due {
             return;
         }
@@ -1392,6 +1421,90 @@ impl PlayerCore {
             }),
             now_ms,
         ));
+    }
+
+    /// Brings [`Self::media_details`] up to date; true when they changed. They are made again
+    /// only when what they come from may have (the track, its row, the queue's length, repeat,
+    /// the mode, the volume): not on every position update.
+    fn media_details_due(&mut self) -> bool {
+        let key = (
+            self.state.track.as_ref().map(|t| t.id.clone()),
+            self.state.queue_index,
+            self.state.queue.len(),
+            self.repeat,
+            self.mode,
+            self.volume.to_bits(),
+        );
+        if self.media_details_key.as_ref() == Some(&key) {
+            return false;
+        }
+        self.media_details_key = Some(key);
+        let details = self.media_details_now();
+        if details == self.media_details {
+            return false;
+        }
+        self.media_details = details;
+        true
+    }
+
+    /// What the media controls show beside the title: every artist as its own entry (the
+    /// library's list; the credit line alone for a file it does not hold), the album artists
+    /// and genres split, the numbers, and the player's repeat, shuffle and volume. `None` with no
+    /// track.
+    fn media_details_now(&mut self) -> Option<lj_core::MediaDetails> {
+        let t = self.state.track.clone()?;
+        let split = |v: &Option<String>| {
+            v.as_deref()
+                .map(lj_core::MediaDetails::split_joined)
+                .unwrap_or_default()
+        };
+        let number = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+        let listed = self.library_artists(&t.id);
+        let artists = if listed.is_empty() {
+            t.artist.iter().filter(|a| !a.is_empty()).cloned().collect()
+        } else {
+            listed
+        };
+        let last = self.state.queue.len().saturating_sub(1);
+        Some(lj_core::MediaDetails {
+            track_id: t.id.0.clone(),
+            path: t.audio_uri.as_ref().map(PathBuf::from),
+            artists,
+            album_artists: split(&t.album_artist),
+            genres: split(&t.genre),
+            track_number: number(t.track_number),
+            disc_number: number(t.disc_number),
+            repeat: match self.repeat {
+                RepeatMode::Off => lj_core::MediaRepeat::Off,
+                RepeatMode::All => lj_core::MediaRepeat::All,
+                RepeatMode::One => lj_core::MediaRepeat::One,
+            },
+            shuffle: self.mode != ShuffleMode::Off,
+            volume: self.volume,
+            // Next has somewhere to go: a row after this one, a queue that repeats, or SMART,
+            // which adds the next. Previous always does (it starts the track over).
+            can_go_next: usize::try_from(self.state.queue_index).is_ok_and(|i| i < last)
+                || self.repeat != RepeatMode::Off
+                || self.mode == ShuffleMode::Smart,
+            can_go_previous: true,
+        })
+    }
+
+    /// The library's list of a track's artists (empty for a track it does not hold).
+    fn library_artists(&mut self, id: &TrackId) -> Vec<String> {
+        let library = &self.library;
+        let index = self.library_index.get_or_insert_with(|| {
+            library
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t.id.clone(), i))
+                .collect()
+        });
+        index
+            .get(id)
+            .and_then(|i| self.library.get(*i))
+            .map(|t| t.artists.clone())
+            .unwrap_or_default()
     }
 
     fn save_key(&self) -> SaveKey {

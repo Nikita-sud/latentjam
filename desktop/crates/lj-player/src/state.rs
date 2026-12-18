@@ -77,6 +77,9 @@ pub enum Command {
     CycleRepeat,
     /// Shuffle on (`ShuffleMode::On`) or off (`ShuffleMode::Off`).
     SetShuffle(bool),
+    /// The system media controls' shuffle switch: on, or off. SMART is shown there as shuffled,
+    /// so on leaves SMART as it is; off ends any shuffle.
+    SetShuffled(bool),
     /// The mode button: off → shuffle → SMART → off, SMART left out while it is not available
     /// (`cycleShuffleMode`).
     ToggleShuffle,
