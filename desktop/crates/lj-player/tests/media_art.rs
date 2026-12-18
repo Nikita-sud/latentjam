@@ -9,8 +9,10 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::*;
-use lj_core::{Artwork, MediaButton, MediaControls, NowPlaying};
-use lj_player::Command;
+use lj_core::{
+    Artwork, MediaButton, MediaControls, MediaDetails, MediaRepeat, NowPlaying, TrackId,
+};
+use lj_player::{Command, RepeatMode, ShuffleMode};
 
 /// A tiny "JPEG": the magic and some bytes; the panel gets it untouched.
 const PICTURE: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 0xFF, 0xD9];
@@ -107,5 +109,124 @@ fn the_cover_goes_to_the_media_panel_once_per_track() {
     let s = seen.lock().unwrap();
     assert_eq!(s.artwork.len(), 2, "one answer a track, not one a tick");
     assert_eq!(s.artwork[1], None, "a file without a cover clears it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the panel was told, in order: details ("D") and titles ("N").
+struct Recorder(Arc<Mutex<Vec<(char, Option<MediaDetails>)>>>);
+
+impl MediaControls for Recorder {
+    fn set_now_playing(&mut self, _: Option<&NowPlaying>) {
+        self.0.lock().unwrap().push(('N', None));
+    }
+    fn set_button_handler(&mut self, _: Box<dyn Fn(MediaButton) + Send>) {}
+    fn set_details(&mut self, details: Option<&MediaDetails>) {
+        self.0.lock().unwrap().push(('D', details.cloned()));
+    }
+}
+
+/// MPRIS needs every artist as its own entry, the details before the title they go with, and
+/// nothing sent again while only the position moves.
+#[test]
+fn the_media_panel_gets_the_artists_as_a_list_and_details_only_on_change() {
+    let dir = temp_dir("media-details");
+    let path = dir.join("duet.flac");
+    write_flac(&path, RATE, &level(3000, 2.0, RATE));
+    let song = lj_core::Track {
+        id: TrackId("duet".into()),
+        path: path.clone(),
+        title: "Duet".into(),
+        artists: vec!["Ada Lumen".into(), "Kai, Jr.".into()],
+        album: Some("Album".into()),
+        album_artist: Some("Ada Lumen; Kai, Jr.".into()),
+        track_number: Some(4),
+        disc_number: None,
+        year: None,
+        genre: Some("Rock; Pop".into()),
+        duration_ms: 2000,
+        file_size: 1,
+        mtime_ms: 0,
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut rig = Rig::new(config(None));
+    rig.core
+        .set_media_controls(Box::new(Recorder(seen.clone())));
+    rig.send(Command::SetLibrary(Arc::from(vec![song.clone()])));
+    rig.send(Command::PlayTracks {
+        tracks: vec![lj_player::TrackDescriptor::from(&song)],
+        index: 0,
+    });
+    rig.run_ms(100);
+    let details = |s: &[(char, Option<MediaDetails>)]| -> Vec<Option<MediaDetails>> {
+        s.iter()
+            .filter(|(k, _)| *k == 'D')
+            .map(|(_, d)| d.clone())
+            .collect()
+    };
+    {
+        let s = seen.lock().unwrap();
+        let d = details(&s);
+        assert_eq!(d.len(), 1, "one set of details for the track: {d:?}");
+        let d = d[0].as_ref().expect("a track plays");
+        // The library's list, not the joined credit ("Ada Lumen, Kai, Jr." splits wrongly).
+        assert_eq!(d.artists, ["Ada Lumen", "Kai, Jr."]);
+        assert_eq!(d.album_artists, ["Ada Lumen", "Kai, Jr."]);
+        assert_eq!(d.genres, ["Rock", "Pop"]);
+        assert_eq!(d.track_number, Some(4));
+        assert_eq!(d.track_id, "duet");
+        assert_eq!(d.path.as_deref(), Some(path.as_path()));
+        assert_eq!(d.repeat, MediaRepeat::Off);
+        // The details come right before a title.
+        let at = s.iter().position(|(k, _)| *k == 'D').unwrap();
+        assert_eq!(s.get(at + 1).map(|x| x.0), Some('N'));
+    }
+    // The position runs on: no new details.
+    rig.run_ms(600);
+    assert_eq!(details(&seen.lock().unwrap()).len(), 1);
+    // Repeat, shuffle and volume are new details, each sent once.
+    rig.send(Command::SetRepeat(RepeatMode::All));
+    rig.send(Command::SetVolume(0.5));
+    rig.run_ms(100);
+    let d = details(&seen.lock().unwrap());
+    assert_eq!(d.len(), 3, "{d:?}");
+    let last = d.last().unwrap().as_ref().unwrap();
+    assert_eq!(last.repeat, MediaRepeat::All);
+    assert_eq!(last.volume, 0.5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The system controls' shuffle switch: on turns shuffle on and leaves it on; off ends it.
+#[test]
+fn the_media_shuffle_switch_turns_shuffle_on_and_off() {
+    let dir = temp_dir("media-shuffle");
+    let tracks: Vec<_> = (0..4)
+        .map(|i| {
+            let p = dir.join(format!("{i}.flac"));
+            write_flac(&p, RATE, &level(3000, 0.5, RATE));
+            track(&p, &format!("t{i}"), 500)
+        })
+        .collect();
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks { tracks, index: 0 });
+    rig.send(Command::SetShuffled(true));
+    assert_eq!(rig.core.state().shuffle_mode, ShuffleMode::On);
+    let order: Vec<_> = rig
+        .core
+        .state()
+        .queue
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    rig.send(Command::SetShuffled(true));
+    let again: Vec<_> = rig
+        .core
+        .state()
+        .queue
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    assert_eq!(order, again, "on again does not shuffle again");
+    rig.send(Command::SetShuffled(false));
+    assert_eq!(rig.core.state().shuffle_mode, ShuffleMode::Off);
     let _ = std::fs::remove_dir_all(&dir);
 }
