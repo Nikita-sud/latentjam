@@ -149,9 +149,9 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
         row![
             label(s::your_playlists(), Type::new(12.0, 16.0, MEDIUM), p.dim),
             Space::new().width(Length::Fill),
-            // Not the "new playlist" row's own icon just below: the two would look the same.
+            // The phone's icon for it (FileOpen), and not the "new playlist" row's own just below.
             icon_button::<Message>(
-                Icon::Folder,
+                Icon::FileOpen,
                 36.0,
                 20.0,
                 p.dim,
