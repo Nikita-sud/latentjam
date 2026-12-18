@@ -32,6 +32,9 @@ const MIME_TYPES: &[(&str, &[&str])] = &[
     ("mp4", &["audio/mp4"]),
     ("aac", &["audio/aac", "audio/x-aac"]),
     ("wav", &["audio/wav", "audio/x-wav"]),
+    ("aif", &["audio/x-aiff", "audio/aiff"]),
+    ("aiff", &["audio/x-aiff", "audio/aiff"]),
+    ("aifc", &["audio/x-aifc"]),
     // Matroska and WebM: only the audio types, since the app plays the sound of a video file
     // but should not be offered as a video player.
     ("mka", &["audio/x-matroska"]),

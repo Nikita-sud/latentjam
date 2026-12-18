@@ -21,11 +21,13 @@ use crate::model::{track_key, TagInfo, Track};
 use crate::traits::{AppDirs, TagReader};
 use crate::{atomic_file, pathcodec, Error, Result};
 
-/// File extensions the scan picks up (lower case). `m4a` also covers ALAC; `mka`, `mkv` and
-/// `webm` are Matroska, played for their audio track (a video file without one fails to play
-/// like any other undecodable file).
+/// File extensions the scan picks up (lower case). `m4a` also covers ALAC; `aif`, `aiff` and
+/// `aifc` are AIFF and AIFF-C, as the phone scans them (Android `aif`/`aiff`, iOS `aifc` too);
+/// `mka`, `mkv` and `webm` are Matroska, played for their audio track (a video file without one
+/// fails to play like any other undecodable file).
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "mka", "mkv", "webm",
+    "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "aif", "aiff", "aifc", "mka",
+    "mkv", "webm",
 ];
 
 const FOLDERS_FILE: &str = "folders.json";
@@ -548,6 +550,15 @@ pub(crate) mod tests {
         for name in ["e.mk3d", "f.txt", "webm"] {
             assert!(!has_audio_extension(Path::new(name)), "{name}");
         }
+    }
+
+    /// AIFF files are scanned, as the phone scans them and the app decodes them.
+    #[test]
+    fn aiff_extensions_are_audio() {
+        for name in ["a.aif", "b.AIFF", "c.aiff", "d.aifc"] {
+            assert!(has_audio_extension(Path::new(name)), "{name}");
+        }
+        assert!(!has_audio_extension(Path::new("e.aiffx")));
     }
 
     #[test]
