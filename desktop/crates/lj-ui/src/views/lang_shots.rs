@@ -626,6 +626,20 @@ fn m3u_files_are_reported_then_imported_and_exported() {
     let gone = root.join("gone.m3u");
     let mut a = app(&root, true, 1280.0, 800.0);
 
+    // Opened with the program at its start: the library is not read yet, so the file waits
+    // for it instead of being reported against nothing.
+    {
+        let lib = std::mem::take(&mut a.lib);
+        let generation = a.scan_generation;
+        a.scanning = Some(Default::default());
+        let _ = a.update(Message::M3u(M3::Open(vec![mix.clone()])));
+        assert_eq!(a.x.m3u_waiting, [mix.clone()]);
+        assert!(a.x.dialog.is_none());
+        let _ = a.update(Message::LibraryReady(generation, lib));
+        assert!(a.scanning.is_none());
+        assert!(a.x.m3u_waiting.is_empty(), "taken once the library is here");
+    }
+
     let offer = read_files(std::slice::from_ref(&mix), &a.lib.tracks);
     assert_eq!((offer.matched_count(), offer.entry_count()), (3, 5));
     assert_eq!(offer.title(), "Road mix");

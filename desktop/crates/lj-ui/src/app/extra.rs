@@ -285,6 +285,9 @@ pub struct State {
     pub docs: [Option<PathBuf>; 5],
     /// Files dropped on the window and not taken yet (`M3::DropsDone`).
     pub dropped: Vec<PathBuf>,
+    /// Playlist files that came before the first library was read (opened with the program
+    /// at its start): they are looked up once the library is here (`LibraryReady`).
+    pub m3u_waiting: Vec<PathBuf>,
 }
 
 impl State {
@@ -327,6 +330,7 @@ impl State {
                 lj_platform::docs::Doc::ALL.map(|d| lj_platform::docs::find(d, models.as_deref()))
             },
             dropped: Vec::new(),
+            m3u_waiting: Vec::new(),
         }
     }
 
