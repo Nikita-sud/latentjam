@@ -601,3 +601,167 @@ fn mono_and_stereo_still_decode_as_before() {
         Err(FrameError::Damaged)
     );
 }
+
+/// A LOAS stream (ISO/IEC 14496-3, 1.7.3: AudioSyncStream over AudioMuxElement(1)) of `frames`
+/// copies of `unit`, each with its own StreamMuxConfig (audioMuxVersion 0, one program and
+/// layer, frameLengthType 0) carrying `config`.
+fn loas(config: &BitWriter, unit: &[u8], frames: usize) -> Vec<u8> {
+    let mut file = Vec::new();
+    for _ in 0..frames {
+        let mut w = BitWriter::default();
+        w.put(0, 1); // useSameStreamMux
+        w.put(0, 1); // audioMuxVersion
+        w.put(1, 1); // allStreamsSameTimeFraming
+        w.put(0, 6); // numSubFrames
+        w.put(0, 4); // numProgram
+        w.put(0, 3); // numLayer
+        for &b in &config.bytes[..config.bits() / 8] {
+            w.put(b as u32, 8);
+        }
+        let rest = config.bits() % 8;
+        if rest > 0 {
+            w.put(
+                (config.bytes[config.bits() / 8] >> (8 - rest)) as u32,
+                rest as u32,
+            );
+        }
+        w.put(0, 3); // frameLengthType
+        w.put(0xff, 8); // latmBufferFullness
+        w.put(0, 1); // otherDataPresent
+        w.put(0, 1); // crcCheckPresent
+        let mut left = unit.len();
+        while left >= 255 {
+            w.put(255, 8);
+            left -= 255;
+        }
+        w.put(left as u32, 8);
+        for &b in unit {
+            w.put(b as u32, 8);
+        }
+        w.align();
+        let len = w.bytes.len();
+        file.push(0x56);
+        file.push(0xe0 | (len >> 8) as u8);
+        file.push(len as u8);
+        file.extend_from_slice(&w.bytes);
+    }
+    file
+}
+
+/// Which output channel ffmpeg's native AAC decoder (`aac_latm` over `aac`, a black box) puts each element channel of
+/// every channel configuration on, by speaker name, against this decoder's layout: a second
+/// opinion on the Table 1.19 order, not a conformance proof. Run with `--ignored --nocapture`;
+/// needs ffmpeg and ffprobe, writes only temporary files.
+#[test]
+#[ignore]
+fn channel_order_against_ffmpeg() {
+    let Some(ff) = crate::cctests::ffmpeg() else {
+        eprintln!("no ffmpeg");
+        return;
+    };
+    let probe = ff.replace("ffmpeg", "ffprobe");
+    // ffmpeg's layout names and their speakers, from `ffmpeg -layouts`.
+    let table = std::process::Command::new(&ff)
+        .args(["-hide_banner", "-layouts"])
+        .output()
+        .unwrap();
+    let table = String::from_utf8_lossy(&table.stdout).to_string();
+    let names = [
+        ("FL", FRONT_LEFT),
+        ("FR", FRONT_RIGHT),
+        ("FC", FRONT_CENTER),
+        ("LFE", LOW_FREQUENCY),
+        ("BL", BACK_LEFT),
+        ("BR", BACK_RIGHT),
+        ("FLC", FRONT_LEFT_OF_CENTER),
+        ("FRC", FRONT_RIGHT_OF_CENTER),
+        ("BC", BACK_CENTER),
+        ("SL", SIDE_LEFT),
+        ("SR", SIDE_RIGHT),
+    ];
+    let speaker = |n: &str| names.iter().find(|x| x.0 == n).map(|x| x.1);
+    let dir = std::env::temp_dir().join(format!("lj-order-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut differ = Vec::new();
+    let mut refused = Vec::new();
+    for config in [1u8, 2, 3, 4, 5, 6, 7, 11, 12] {
+        let ids = elements_of(config);
+        let ours = decoder(&asc(4, config as u32, false).bytes).channel_layout();
+        let channels = ours.channels as usize;
+        for active in 0..channels {
+            // Each element of a kind its own tag, counted from 0 (ffmpeg wants them distinct).
+            let tags: Vec<u32> = ids
+                .iter()
+                .enumerate()
+                .map(|(i, id)| ids[..i].iter().filter(|x| *x == id).count() as u32)
+                .collect();
+            let unit = access_unit(&ids, Some(&tags), active, Content::Line(40));
+            let output = dir.join("o.f32");
+            // ADTS has three bits for the configuration, so the stream goes to ffmpeg as LOAS
+            // (LATM), whose StreamMuxConfig carries a whole AudioSpecificConfig.
+            let file = loas(&asc(4, config as u32, false), &unit, 4);
+            let input = dir.join("o.loas");
+            std::fs::write(&input, &file).unwrap();
+            let o = std::process::Command::new(&probe)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=channel_layout",
+                    "-of",
+                ])
+                .args(["default=nw=1:nk=1"])
+                .arg(&input)
+                .output()
+                .unwrap();
+            let layout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            // `NAME           FL+FR+...` lines of the table; a layout ffmpeg names by its
+            // speakers is taken as it is.
+            let speakers: Vec<String> = table
+                .lines()
+                .find(|l| l.split_whitespace().next() == Some(layout.as_str()))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or(&layout)
+                .split('+')
+                .map(String::from)
+                .collect();
+            let status = std::process::Command::new(&ff)
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(&input)
+                .args(["-f", "f32le", "-c:a", "pcm_f32le"])
+                .arg(&output)
+                .status()
+                .unwrap();
+            if !status.success() {
+                eprintln!("configuration {config:>2}, element channel {active}: ffmpeg refused it");
+                refused.push((config, active));
+                continue;
+            }
+            let pcm: Vec<f32> = std::fs::read(&output)
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            let theirs = sounding(&pcm, speakers.len());
+            let theirs: Vec<String> = theirs.iter().map(|&c| speakers[c].clone()).collect();
+            let mut d = decoder(&asc(4, config as u32, false).bytes);
+            let mine = sounding(&decode_frames(&mut d, &unit, 2), channels);
+            let mine: Vec<u32> = mine.iter().filter_map(|&c| ours.speaker(c)).collect();
+            let theirs_bits: Vec<Option<u32>> = theirs.iter().map(|n| speaker(n)).collect();
+            let name = |b: u32| names.iter().find(|x| x.1 == b).map_or("?", |x| x.0);
+            eprintln!(
+                "configuration {config:>2} ({layout}), element channel {active}: ours {:?}, ffmpeg {:?}",
+                mine.iter().map(|&b| name(b)).collect::<Vec<_>>(),
+                theirs
+            );
+            if theirs_bits != mine.iter().map(|&b| Some(b)).collect::<Vec<_>>() {
+                differ.push((config, active));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("element channels on another speaker than ffmpeg's: {differ:?}");
+    eprintln!("streams ffmpeg did not decode: {refused:?}");
+}
