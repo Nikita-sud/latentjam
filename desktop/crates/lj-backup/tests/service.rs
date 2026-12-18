@@ -1,0 +1,1253 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Kotlin: composeApp/src/commonTest/.../app/LocalBackupTest.kt — the service's tests (capture and
+// restore through the stores), one Rust test for each Kotlin test of the same name, over a real
+// data folder of synthetic files.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use common::*;
+use lj_backup::codec::{self, BackupPlaylist, TrackReference};
+use lj_backup::settings::*;
+use lj_backup::{BackupError, RestoreMode, Section, Sections};
+use lj_history::{ListenOrigin, ListenStart, PickSurface};
+use lj_library::{AlbumSort, Playlist, SongSort, SongSortDirection, TrackDescriptor, TrackId};
+
+const ASC: SongSortDirection = SongSortDirection::Ascending;
+const DESC: SongSortDirection = SongSortDirection::Descending;
+const MERGE: RestoreMode = RestoreMode::Merge;
+const REPLACE: RestoreMode = RestoreMode::Replace;
+
+fn create(d: &Device, name: &str, tracks: &[&str]) -> Playlist {
+    let ids: Vec<TrackId> = tracks.iter().map(|t| TrackId::new(*t)).collect();
+    d.playlists().create(name, &ids).unwrap()
+}
+
+fn add(d: &Device, playlist: &str, tracks: &[&str]) {
+    let ids: Vec<TrackId> = tracks.iter().map(|t| TrackId::new(*t)).collect();
+    d.playlists().add_tracks(playlist, &ids).unwrap();
+}
+
+fn only_playlist(d: &Device) -> Playlist {
+    let all = d.all_playlists();
+    assert_eq!(1, all.len(), "{all:?}");
+    all.into_iter().next().unwrap()
+}
+
+fn event_ids(d: &Device) -> Vec<String> {
+    d.events()
+        .iter()
+        .map(|e| e.track_id.as_str().to_owned())
+        .collect()
+}
+
+fn excluded_ids(d: &Device) -> BTreeSet<String> {
+    d.exclusions()
+        .load()
+        .unwrap()
+        .track_ids
+        .iter()
+        .map(|id| id.as_str().to_owned())
+        .collect()
+}
+
+fn set(values: &[&str]) -> BTreeSet<String> {
+    values.iter().map(|v| v.to_string()).collect()
+}
+
+fn with_origin(
+    mut event: lj_history::ListenEvent,
+    origin: ListenOrigin,
+) -> lj_history::ListenEvent {
+    event.origin = Some(origin);
+    event
+}
+
+#[test]
+fn backup_preserves_both_orders() {
+    // backupPreservesBothOrdersAndKeepsLocalRecentPreferences; the desktop keeps no per-playlist
+    // sort preference, so only the orders are checked.
+    let a = titled("a", "A");
+    let b = titled("b", "B");
+    let mut source = device(vec![a.clone(), b.clone()]);
+    source.replace_playlists(&[playlist("p", "Mix", &["a", "b", "a"], &["a", "a", "b"])]);
+    let mut destination = device(vec![a, b]);
+    destination.import(&source.export(), REPLACE);
+    assert_eq!(ids(&["a", "b", "a"]), only_playlist(&destination).track_ids);
+    assert_eq!(
+        ids(&["a", "a", "b"]),
+        only_playlist(&destination).added_track_ids
+    );
+    destination.import(&source.export(), MERGE);
+    assert_eq!(ids(&["a", "b", "a"]), only_playlist(&destination).track_ids);
+}
+
+#[test]
+fn backup_merge_appends_new_additions_without_rewriting_either_existing_order() {
+    let tracks: Vec<TrackDescriptor> = ["a", "b", "c"].iter().map(|t| titled(t, t)).collect();
+    let mut source = device(tracks.clone());
+    let mut target = device(tracks);
+    source.replace_playlists(&[playlist(
+        "source",
+        "Mix",
+        &["c", "b", "a"],
+        &["a", "b", "c"],
+    )]);
+    target.replace_playlists(&[playlist("target", "Mix", &["b", "a"], &["a", "b"])]);
+    for _ in 0..2 {
+        let encoded = source.export();
+        target.import(&encoded, MERGE);
+    }
+    let merged = only_playlist(&target);
+    assert_eq!(ids(&["b", "a", "c"]), merged.track_ids);
+    assert_eq!(ids(&["a", "b", "c"]), merged.added_track_ids);
+}
+
+#[test]
+fn group_order_survives_backup_restore_and_version_seven_defaults_to_ascending() {
+    let source = device(Vec::new());
+    let orders = GroupSortOrders {
+        artists: DESC,
+        genres: DESC,
+        folders: ASC,
+    };
+    let mut kept = source.phone_settings();
+    kept.group_sort_orders = orders;
+    source.set_phone_settings(&kept);
+    let mut source = source;
+    let mut destination = device(Vec::new());
+    destination.import(&source.export(), REPLACE);
+    assert_eq!(orders, destination.phone_settings().group_sort_orders);
+
+    let mut legacy = empty_snapshot();
+    legacy.format_version = 7;
+    let encoded = codec::encode(&legacy).unwrap();
+    destination.import(&encoded, REPLACE);
+    assert_eq!(
+        GroupSortOrders::default(),
+        destination.phone_settings().group_sort_orders
+    );
+}
+
+#[test]
+fn appearance_survives_backup_restore_and_older_versions_leave_the_look_alone() {
+    let look = Appearance {
+        custom_accent: CUSTOM_ACCENT_PALETTE[6],
+        pure_black: true,
+        cloud: CloudStrength::Vivid,
+        cloud_motion: false,
+        player_background: PlayerBackground::BlurredCover,
+        shape: ShapeStyle::Sharp,
+        mini_player: MiniPlayerStyle::Bar,
+        left_handed: true,
+        album_columns: 3,
+    };
+    let mut source = device(Vec::new());
+    let mut kept = source.phone_settings();
+    kept.appearance = look;
+    kept.page_header_style = PageHeaderStyle::Pills;
+    kept.track_color_mode = TrackColorMode::Custom;
+    source.set_phone_settings(&kept);
+    source.desktop.shape = ShapeStyle::Sharp;
+    let mut destination = device(Vec::new());
+    let encoded = source.export();
+    assert!(encoded
+        .lines()
+        .any(|l| l.starts_with("K\t") && l.ends_with("\tpills")));
+    destination.import(&encoded, REPLACE);
+    assert_eq!(look, destination.settings().appearance);
+    assert_eq!(ShapeStyle::Sharp, destination.desktop.shape);
+    assert_eq!(
+        PageHeaderStyle::Pills,
+        destination.settings().page_header_style
+    );
+    assert_eq!(
+        TrackColorMode::Custom,
+        destination.settings().track_color_mode
+    );
+
+    // A v10 file has no look record: restoring it keeps the one chosen since.
+    let mut legacy = empty_snapshot();
+    legacy.format_version = 10;
+    let legacy_encoded = codec::encode(&legacy).unwrap();
+    assert!(!legacy_encoded.lines().any(|l| l.starts_with("K\t")));
+    destination.import(&legacy_encoded, REPLACE);
+    assert_eq!(look, destination.settings().appearance);
+    assert_eq!(ShapeStyle::Sharp, destination.desktop.shape);
+    assert_eq!(
+        PageHeaderStyle::Pills,
+        destination.settings().page_header_style
+    );
+    assert_eq!(
+        TrackColorMode::Dynamic,
+        destination.settings().track_color_mode
+    );
+    for change in 0..3 {
+        let mut snapshot = legacy.clone();
+        match change {
+            0 => snapshot.settings.appearance = look,
+            1 => snapshot.settings.page_header_style = PageHeaderStyle::Menu,
+            _ => snapshot.settings.track_color_mode = TrackColorMode::Custom,
+        }
+        assert!(codec::encode(&snapshot).is_err());
+    }
+}
+
+fn look_of(encoded: &str) -> String {
+    let record = encoded.lines().find(|l| l.starts_with("K\t")).unwrap();
+    let fields: Vec<&str> = record.split('\t').collect();
+    assert_eq!(3, fields.len());
+    lj_backup::kt::payload_hex_decode(&fields[1][1..]).unwrap()
+}
+
+/// `encoded` as 0.9.5 wrote it: the look record of the default look and nothing more.
+fn older(encoded: &str) -> String {
+    encoded
+        .lines()
+        .map(|line| {
+            if line.starts_with("K\t") {
+                format!(
+                    "K\ts{}\tdots",
+                    lj_backup::kt::hex(&Appearance::default().encode())
+                )
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_smart_switch_and_learn_from_habits_survive_backup_restore() {
+    let mut source = device(Vec::new());
+    source.desktop.smart_enabled = false;
+    source.desktop.learn_from_habits = false;
+    let encoded = source.export();
+
+    let mut destination = device(Vec::new());
+    destination.import(&encoded, REPLACE);
+    assert!(!destination.desktop.smart_enabled);
+    assert!(!destination.desktop.learn_from_habits);
+
+    let look = look_of(&encoded);
+    assert!(look.contains(";smart=false"));
+    assert!(look.contains(";habits=false"));
+    assert_eq!(source.settings().appearance, Appearance::decode(&look));
+
+    let older = older(&encoded);
+    destination.desktop.smart_enabled = true;
+    destination.import(&older, REPLACE);
+    assert!(destination.desktop.smart_enabled);
+    assert!(!destination.desktop.learn_from_habits);
+}
+
+#[test]
+fn the_smart_crossfade_switch_survives_backup_restore_without_a_new_format_version() {
+    // The desktop has no smart crossfade: it keeps the phone's switch for the next backup.
+    let mut source = device(Vec::new());
+    let mut kept = source.phone_settings();
+    kept.adaptive_crossfade = Some(true);
+    source.set_phone_settings(&kept);
+    let encoded = source.export();
+
+    let mut destination = device(Vec::new());
+    destination.import(&encoded, REPLACE);
+    assert_eq!(Some(true), destination.settings().adaptive_crossfade);
+
+    assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
+    let look = look_of(&encoded);
+    assert!(look.contains(";adaptive_crossfade=true"));
+    assert_eq!(source.settings().appearance, Appearance::decode(&look));
+
+    let older = older(&encoded);
+    destination.import(&older, REPLACE);
+    assert_eq!(Some(true), destination.settings().adaptive_crossfade);
+    let mut off = destination.phone_settings();
+    off.adaptive_crossfade = Some(false);
+    destination.set_phone_settings(&off);
+    destination.import(&older, REPLACE);
+    assert_eq!(Some(false), destination.settings().adaptive_crossfade);
+    // And a desktop backup gives it back to the phone.
+    let again = destination.export();
+    assert!(look_of(&again).contains(";adaptive_crossfade=false"));
+}
+
+#[test]
+fn the_folders_marked_as_albums_survive_backup_restore_without_a_new_format_version() {
+    let live = "external_primary:Music/Live; 1994 = \"Unplugged\"";
+    let card = "1a2b-3c4d:Музыка/Концерт";
+    let mut source = device(Vec::new());
+    source.desktop.album_folders = set(&[live, card]);
+    let encoded = source.export();
+
+    let mut destination = device(Vec::new());
+    destination.desktop.album_folders = set(&["external_primary:Old"]);
+    destination.import(&encoded, REPLACE);
+    assert_eq!(set(&[live, card]), destination.desktop.album_folders);
+
+    assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
+    let look = look_of(&encoded);
+    assert!(look.contains(&format!(
+        ";album_folders={}",
+        album_folders::encode(&set(&[live, card]))
+    )));
+    assert_eq!(source.settings().appearance, Appearance::decode(&look));
+    assert_eq!(
+        Some(source.desktop.smart_enabled),
+        codec::decode(&encoded).unwrap().settings.smart_enabled
+    );
+
+    let mut merged = device(Vec::new());
+    merged.desktop.album_folders = set(&["external_primary:Old"]);
+    merged.import(&encoded, MERGE);
+    assert_eq!(
+        set(&["external_primary:Old", live, card]),
+        merged.desktop.album_folders
+    );
+
+    destination.import(&older(&encoded), REPLACE);
+    assert_eq!(set(&[live, card]), destination.desktop.album_folders);
+
+    let none = device(Vec::new()).export();
+    destination.import(&none, REPLACE);
+    assert_eq!(BTreeSet::new(), destination.desktop.album_folders);
+}
+
+#[test]
+fn saved_equalizer_presets_survive_backup_restore_without_a_new_format_version() {
+    use lj_backup::eq_presets::{self, CustomEqualizerPreset};
+    let iem = CustomEqualizerPreset::new(
+        "IEM; \"Moondrop\" = 1",
+        vec![-300, -200, 0, 0, 100, 200, 300, 0, -100, -1500],
+        250,
+    );
+    let buds = CustomEqualizerPreset::new("Наушники", (0..10).map(|i| 100 * i).collect(), 0);
+    let presets_device = |presets: Vec<CustomEqualizerPreset>| {
+        let d = device(Vec::new());
+        let mut kept = d.phone_settings();
+        kept.custom_equalizer_presets = Some(presets);
+        d.set_phone_settings(&kept);
+        d
+    };
+    let mut source = presets_device(vec![iem.clone(), buds.clone()]);
+    let encoded = source.export();
+    assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
+    let look = look_of(&encoded);
+    assert!(look.contains(&format!(
+        ";eq_presets={}",
+        eq_presets::encode(&[iem.clone(), buds.clone()])
+    )));
+    assert_eq!(source.settings().appearance, Appearance::decode(&look));
+
+    let old = CustomEqualizerPreset::new("Old", vec![0; 10], 0);
+    let mut destination = presets_device(vec![old.clone()]);
+    destination.import(&encoded, REPLACE);
+    assert_eq!(
+        Some(vec![iem.clone(), buds.clone()]),
+        destination.settings().custom_equalizer_presets
+    );
+
+    let own_buds = CustomEqualizerPreset::new("НАУШНИКИ", vec![-100; 10], 0);
+    let mut merged = presets_device(vec![old.clone(), own_buds.clone()]);
+    merged.import(&encoded, MERGE);
+    assert_eq!(
+        Some(vec![old, own_buds, iem.clone()]),
+        merged.settings().custom_equalizer_presets
+    );
+
+    destination.import(&older(&encoded), REPLACE);
+    assert_eq!(
+        Some(vec![iem, buds]),
+        destination.settings().custom_equalizer_presets
+    );
+
+    // A backup made with none saved says so, and a restore that replaces takes them away.
+    let none = presets_device(Vec::new()).export();
+    destination.import(&none, REPLACE);
+    assert_eq!(
+        Some(Vec::new()),
+        destination.settings().custom_equalizer_presets
+    );
+}
+
+#[test]
+fn the_output_levels_travel_in_a_backup_without_a_new_format_version() {
+    // The desktop sets no per-output level: it keeps the phone's line for the next backup.
+    let levels = "7573623a63783331393933:-1800,737065616b6572:0";
+    let mut source = device(Vec::new());
+    let mut kept = source.phone_settings();
+    kept.output_levels = Some(levels.into());
+    source.set_phone_settings(&kept);
+    let encoded = source.export();
+
+    assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
+    let look = look_of(&encoded);
+    assert!(look.contains(&format!(";output_levels={levels}")));
+    assert_eq!(source.settings().appearance, Appearance::decode(&look));
+    let decoded = codec::decode(&encoded).unwrap().settings;
+    assert_eq!(Some(source.desktop.smart_enabled), decoded.smart_enabled);
+    assert_eq!(
+        Some(source.desktop.album_folders.clone()),
+        decoded.album_folders
+    );
+
+    for mode in [REPLACE, MERGE] {
+        let mut destination = device(Vec::new());
+        destination.import(&encoded, mode);
+        assert_eq!(
+            Some(levels.to_string()),
+            destination.settings().output_levels,
+            "{mode:?}"
+        );
+    }
+
+    let none = device(Vec::new()).export();
+    assert!(!none.contains(&lj_backup::kt::hex(";output_levels=")));
+    for file in [older(&encoded), none] {
+        let mut destination = device(Vec::new());
+        destination.desktop.album_folders = set(&["external_primary:Old"]);
+        destination.import(&file, MERGE);
+        assert_eq!(None, destination.settings().output_levels);
+        assert_eq!(
+            set(&["external_primary:Old"]),
+            destination.desktop.album_folders
+        );
+    }
+}
+
+#[test]
+fn legacy_backups_restore_default_pages_and_repair_a_hidden_map_start() {
+    let legacy = codec::decode(
+        "LATENTJAM-LOCAL-BACKUP\t3\nC\t1\nS\tSYSTEM\tmap\tdynamic\t20\t1\t1\t0\t0\t0\n",
+    )
+    .unwrap();
+    assert_eq!(PageLayout::default(), legacy.settings.page_layout);
+    let mut destination = device(Vec::new());
+    let mut kept = destination.phone_settings();
+    kept.page_layout = PageLayout::new(StartPage::ALL.to_vec(), &[]);
+    kept.start_page = StartPage::Map;
+    destination.set_phone_settings(&kept);
+
+    destination
+        .restore(&legacy, REPLACE, Sections::default())
+        .unwrap();
+
+    assert_eq!(PageLayout::default(), destination.settings().page_layout);
+    assert_eq!(StartPage::ForYou, destination.settings().start_page);
+}
+
+fn phone_with_layout(layout: &PageLayout, start: StartPage) -> Device {
+    let d = device(Vec::new());
+    let mut kept = d.phone_settings();
+    kept.page_layout = layout.clone();
+    kept.start_page = layout.resolve_start_page(start);
+    d.set_phone_settings(&kept);
+    d
+}
+
+#[test]
+fn backup_restores_layout_before_selecting_an_enabled_map_start() {
+    let layout = PageLayout::default()
+        .with_page_enabled(StartPage::Map, true)
+        .with_page_enabled(StartPage::Folders, false)
+        .move_page(StartPage::Map, -1);
+    let mut source = phone_with_layout(&layout, StartPage::Map);
+    let mut destination = device(Vec::new());
+    destination.import(&source.export(), REPLACE);
+    assert_eq!(layout, destination.settings().page_layout);
+    assert_eq!(StartPage::Map, destination.settings().start_page);
+}
+
+#[test]
+fn backup_restores_optional_statistics_order_visibility_and_start_page() {
+    let layout = PageLayout::default()
+        .with_page_enabled(StartPage::Statistics, true)
+        .with_page_enabled(StartPage::Folders, false)
+        .move_page(StartPage::Statistics, i32::MIN);
+    let mut source = phone_with_layout(&layout, StartPage::Statistics);
+    let mut destination = device(Vec::new());
+    let encoded = source.export();
+    destination.import(&encoded, REPLACE);
+    assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
+    assert_eq!(layout, destination.settings().page_layout);
+    assert_eq!(StartPage::Statistics, destination.settings().start_page);
+}
+
+#[test]
+fn older_version_four_backups_keep_statistics_hidden_and_custom_pages_unchanged() {
+    let legacy = codec::decode(
+        "LATENTJAM-LOCAL-BACKUP\t4\nC\t0\n\
+         S\tSYSTEM\tmap\tdynamic\t20\t1\t1\t0\t0\t0\n\
+         L\tLJPL1|map,tracks,albums,artists,genres,folders,playlists,for_you|genres\n",
+    )
+    .unwrap();
+    let mut destination = device(Vec::new());
+    destination
+        .restore(&legacy, REPLACE, Sections::default())
+        .unwrap();
+    let layout = destination.settings().page_layout;
+    assert_eq!(StartPage::Map, layout.visible_pages()[0]);
+    assert_eq!(StartPage::Statistics, *layout.order.last().unwrap());
+    assert_eq!(
+        vec![StartPage::Genres, StartPage::Statistics],
+        layout.hidden_pages()
+    );
+    assert_eq!(StartPage::Map, destination.settings().start_page);
+}
+
+#[test]
+fn restoring_without_settings_preserves_the_current_page_layout() {
+    let layout = PageLayout::default().move_page(StartPage::Albums, -4);
+    let mut destination = phone_with_layout(&layout, StartPage::Albums);
+    destination
+        .restore(&empty_snapshot(), REPLACE, no_sections())
+        .unwrap();
+    assert_eq!(layout, destination.settings().page_layout);
+    assert_eq!(StartPage::Albums, destination.settings().start_page);
+}
+
+#[test]
+fn a_date_modified_tracks_order_is_backed_up_as_date_added_so_093_can_restore_it() {
+    let song = track("a", "A", "B", "C", 1_000);
+    let mut source = device(vec![song.clone()]);
+    source.desktop.song_sort = SortChoice::new(SongSort::Modified, ASC);
+    let encoded = source.export();
+    let orders = encoded.lines().find(|l| l.starts_with("O\t")).unwrap();
+    assert_eq!("recent:ascending", orders.split('\t').nth(1).unwrap());
+    let mut destination = device(vec![song]);
+    destination.import(&encoded, REPLACE);
+    assert_eq!(
+        SortChoice::new(SongSort::Recent, ASC),
+        destination.desktop.song_sort
+    );
+}
+
+#[test]
+fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
+    let source_track = track(
+        "old-kino-id",
+        "Группа крови",
+        "КИНО",
+        "Группа крови",
+        286_000,
+    );
+    let mut source = device(vec![source_track.clone()]);
+    let created = create(&source, "Русский рок", &[]);
+    add(&source, &created.id, &["old-kino-id", "missing-old-id"]);
+    assert!(source
+        .playlists()
+        .toggle_include_in_smart(&created.id)
+        .unwrap());
+    source.record(event("old-kino-id", 100));
+    source.record(event("missing-old-id", 200));
+    source.searches().record("Виктор Цой").unwrap();
+    source.hide("old-kino-id");
+    source
+        .exclusions()
+        .exclude_track(&hid("old-kino-id"))
+        .unwrap();
+    source
+        .exclusions()
+        .exclude_artist("Various Artists")
+        .unwrap();
+    source.desktop.theme = ThemeMode::Dark;
+    let mut kept = source.phone_settings();
+    kept.start_page = StartPage::ForYou;
+    kept.track_color_mode = TrackColorMode::Smart;
+    kept.include_novelty_mixes = true;
+    kept.normalize_volume = true;
+    kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
+    source.set_phone_settings(&kept);
+    source.desktop.smart_queue_length = 40;
+    source.desktop.crossfade_seconds = 9;
+    source.desktop.artist_variety = 0;
+    source.desktop.song_sort = SortChoice::new(SongSort::Recent, DESC);
+    source.desktop.album_sort = SortChoice::new(AlbumSort::Artist, ASC);
+    source.desktop.save_listening_history = false;
+
+    let encoded = source.export();
+
+    // Media ids changed. The old id is also reused by an unrelated track, which must never win.
+    let destination_track = TrackDescriptor {
+        id: TrackId::new("new-kino-id"),
+        ..source_track
+    };
+    let unrelated = track(
+        "old-kino-id",
+        "Completely different",
+        "Someone else",
+        "Other",
+        100_000,
+    );
+    let unsafe_id_only = TrackDescriptor {
+        id: TrackId::new("missing-old-id"),
+        ..unrelated.clone()
+    };
+    let mut destination = device(vec![destination_track, unrelated, unsafe_id_only]);
+
+    let report = destination.import(&encoded, REPLACE);
+
+    assert_eq!(1, report.resolved_track_references);
+    assert_eq!(1, report.unresolved_track_references);
+    assert_eq!(
+        vec![
+            Section::Playlists,
+            Section::Favorites,
+            Section::ListeningHistory,
+            Section::RecentSearches,
+            Section::HiddenTracks,
+            Section::SmartExclusions,
+            Section::DuplicateDecisions,
+            Section::Settings,
+        ],
+        report.completed_sections
+    );
+    assert_eq!(ids(&["new-kino-id"]), only_playlist(&destination).track_ids);
+    assert!(only_playlist(&destination).include_in_smart);
+    assert_eq!(ids(&["new-kino-id"]), event_ids(&destination));
+    assert_eq!(
+        ids(&["Виктор Цой"]),
+        destination.searches().recent(usize::MAX).unwrap()
+    );
+    assert_eq!(set(&["new-kino-id"]), destination.hidden_ids());
+    assert_eq!(set(&["new-kino-id"]), excluded_ids(&destination));
+    assert!(destination
+        .exclusions()
+        .load()
+        .unwrap()
+        .artists
+        .contains("Various Artists"));
+    assert_eq!(ThemeMode::Dark, destination.desktop.theme);
+    let settings = destination.settings();
+    assert_eq!(StartPage::ForYou, settings.start_page);
+    assert_eq!(TrackColorMode::Smart, settings.track_color_mode);
+    assert_eq!(40, destination.desktop.smart_queue_length);
+    assert!(settings.include_novelty_mixes);
+    assert!(settings.normalize_volume);
+    assert_eq!(9, destination.desktop.crossfade_seconds);
+    assert_eq!(0, destination.desktop.artist_variety);
+    assert_eq!(
+        SortChoice::new(SongSort::Recent, DESC),
+        destination.desktop.song_sort
+    );
+    assert_eq!(
+        SortChoice::new(AlbumSort::Artist, ASC),
+        destination.desktop.album_sort
+    );
+    assert_eq!(
+        SortChoice::new(AlbumSort::Year, ASC),
+        settings.artist_album_sort
+    );
+    assert!(!destination.desktop.save_listening_history);
+}
+
+#[test]
+fn a_song_retagged_since_the_backup_keeps_its_place_in_a_replace_restore() {
+    let kept = track("a", "Song A", "Artist", "Album", 200_000);
+    let before = track("b", "song b (live", "artist", "Album", 240_000);
+    let mut source = device(vec![kept.clone(), before.clone()]);
+    let created = create(&source, "Mix", &[]);
+    add(&source, &created.id, &["a", "b"]);
+    source.record(event("b", 100));
+    let encoded = source.export();
+
+    let after = TrackDescriptor {
+        title: Some("Song B (Live)".into()),
+        artist: Some("Artist".into()),
+        ..before
+    };
+    let mut d = device(vec![kept, after]);
+    let report = d.import(&encoded, REPLACE);
+    assert_eq!(0, report.unresolved_track_references);
+    assert_eq!(ids(&["a", "b"]), only_playlist(&d).track_ids);
+    assert_eq!(ids(&["b"]), event_ids(&d));
+}
+
+#[test]
+fn an_id_that_now_names_another_song_is_not_taken_for_a_retag() {
+    let kept = track("a", "Song A", "Artist", "Album", 200_000);
+    let before = track("b", "Song B", "Artist", "Album", 240_000);
+    let mut source = device(vec![kept.clone(), before]);
+    let created = create(&source, "Mix", &[]);
+    add(&source, &created.id, &["a", "b"]);
+    let encoded = source.export();
+
+    let other = track("b", "Unrelated", "Someone", "Other", 100_000);
+    let mut same = device(vec![kept, other]);
+    same.record(event("b", 50));
+    let own = create(&same, "Own", &[]);
+    add(&same, &own.id, &["b"]);
+    same.import(&encoded, REPLACE);
+    assert_eq!(ids(&["a"]), only_playlist(&same).track_ids);
+    assert!(same.events().is_empty());
+
+    let mut foreign = device(vec![
+        track("a", "X", "Y", "Z", 200_000),
+        track("b", "Q", "R", "S", 240_000),
+        track("c", "Song A", "Artist", "Album", 200_000),
+    ]);
+    foreign.import(&encoded, REPLACE);
+    assert_eq!(ids(&["c"]), only_playlist(&foreign).track_ids);
+}
+
+#[test]
+fn a_replace_restore_keeps_songs_whose_storage_is_out_but_not_songs_proven_gone() {
+    let internal = track("a", "Song A", "Artist", "Album", 200_000);
+    let on_card = track("b", "Song B", "Artist", "Album", 240_000);
+    let deleted = track("c", "Song C", "Artist", "Album", 180_000);
+    let mut source = device(vec![internal.clone(), on_card, deleted]);
+    let created = create(&source, "Mix", &[]);
+    add(&source, &created.id, &["a", "b", "c"]);
+    source.record(event("b", 100));
+    source.favorites().toggle(&hid("b")).unwrap();
+    let encoded = source.export();
+
+    let mut d = device(vec![internal]);
+    d.library.missing.insert(TrackId::new("c"));
+    let current = create(&d, "Mix", &[]);
+    add(&d, &current.id, &["a", "b", "c"]);
+    let report = d.import(&encoded, REPLACE);
+
+    assert_eq!(ids(&["a", "b"]), only_playlist(&d).track_ids);
+    assert_eq!(ids(&["b"]), event_ids(&d));
+    assert_eq!(ids(&["b"]), d.hearts());
+    assert_eq!(1, report.unresolved_track_references);
+}
+
+#[test]
+fn a_replace_restore_on_another_device_keeps_no_id_it_cannot_confirm() {
+    let first = track("a", "Song A", "Artist", "Album", 200_000);
+    let second = track("b", "Song B", "Artist", "Album", 240_000);
+    let mut source = device(vec![first, second]);
+    let created = create(&source, "Mix", &[]);
+    add(&source, &created.id, &["a", "b"]);
+    let encoded = source.export();
+
+    let mut d = device(vec![track("z", "Song A", "Artist", "Album", 200_000)]);
+    let own = create(&d, "Own", &[]);
+    add(&d, &own.id, &["b"]);
+    d.import(&encoded, REPLACE);
+    assert_eq!(ids(&["z"]), only_playlist(&d).track_ids);
+}
+
+#[test]
+fn merge_is_idempotent_for_history_and_merges_same_named_playlist() {
+    let current = track("current", "Current", "Artist", "Album", 120_000);
+    let imported = track("imported", "Imported", "Artist", "Album", 121_000);
+    let mut d = device(vec![current, imported.clone()]);
+    let existing = create(&d, "Mix", &[]);
+    add(&d, &existing.id, &["current"]);
+    d.playlists()
+        .set_artwork(&existing.id, Some("local-cover.jpg"))
+        .unwrap();
+    let existing_event = event("current", 100);
+    d.record(existing_event.clone());
+
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![reference(&imported)];
+    snapshot.playlists = vec![BackupPlaylist {
+        include_in_smart: true,
+        ..BackupPlaylist::new("foreign", "mix", 5, ids(&["imported"]))
+    }];
+    snapshot.listening_history = vec![backup_event(&event("imported", 200))];
+
+    d.restore(&snapshot, MERGE, Sections::default()).unwrap();
+    d.restore(&snapshot, MERGE, Sections::default()).unwrap();
+
+    let merged = only_playlist(&d);
+    assert_eq!(ids(&["current", "imported"]), merged.track_ids);
+    assert!(merged.include_in_smart);
+    assert_eq!(
+        Some("local-cover.jpg".to_string()),
+        merged.custom_artwork_ref
+    );
+    assert_eq!(vec![existing_event, event("imported", 200)], d.events());
+}
+
+#[test]
+fn merging_its_own_backup_leaves_two_playlists_of_one_name_as_they_were() {
+    let tracks = vec![
+        track("a", "A", "Artist", "Album", 120_000),
+        track("b", "B", "Artist", "Album", 130_000),
+        track("c", "C", "Artist", "Album", 140_000),
+    ];
+    let mut d = device(tracks);
+    let first = create(&d, "Workout", &["a"]);
+    let second = create(&d, "workout", &["b", "c"]);
+    let encoded = d.export();
+    d.import(&encoded, MERGE);
+    d.import(&encoded, MERGE);
+    let all = d.all_playlists();
+    assert_eq!(2, all.len());
+    let by_id = |id: &str| all.iter().find(|p| p.id == id).unwrap().track_ids.clone();
+    assert_eq!(ids(&["a"]), by_id(&first.id));
+    assert_eq!(ids(&["b", "c"]), by_id(&second.id));
+}
+
+#[test]
+fn merging_into_an_empty_device_keeps_two_playlists_of_one_name_apart() {
+    let tracks = vec![
+        track("a", "A", "Artist", "Album", 120_000),
+        track("b", "B", "Artist", "Album", 130_000),
+    ];
+    let mut source = device(tracks.clone());
+    create(&source, "Workout", &["a"]);
+    create(&source, "Workout", &["b"]);
+    let encoded = source.export();
+    let mut target = device(tracks);
+    target.import(&encoded, MERGE);
+    target.import(&encoded, MERGE);
+    let mut lists: Vec<Vec<String>> = target
+        .all_playlists()
+        .into_iter()
+        .map(|p| p.track_ids)
+        .collect();
+    lists.sort();
+    assert_eq!(vec![ids(&["a"]), ids(&["b"])], lists);
+}
+
+#[test]
+fn a_playlist_renamed_since_the_backup_is_merged_by_its_id_not_added_again() {
+    let mut d = device(vec![
+        track("a", "A", "Artist", "Album", 120_000),
+        track("b", "B", "Artist", "Album", 130_000),
+    ]);
+    let created = create(&d, "Old name", &["a"]);
+    let encoded = d.export();
+    d.playlists().rename(&created.id, "New name").unwrap();
+    add(&d, &created.id, &["b"]);
+    d.import(&encoded, MERGE);
+    let merged = only_playlist(&d);
+    assert_eq!("New name", merged.name);
+    assert_eq!(ids(&["a", "b"]), merged.track_ids);
+}
+
+#[test]
+fn merging_a_backup_back_in_keeps_one_copy_of_each_listen_with_its_origin() {
+    let mut d = device(vec![track("song", "Song", "Artist", "Album", 120_000)]);
+    let listen = with_origin(
+        event("song", 100),
+        ListenOrigin {
+            start: Some(ListenStart::UserPick),
+            parent_id: Some(Arc::from("playlist:p")),
+            ..ListenOrigin::default()
+        },
+    );
+    d.record(listen.clone());
+    let encoded = d.export();
+    d.import(&encoded, MERGE);
+    assert_eq!(vec![listen], d.events());
+}
+
+#[test]
+fn merging_a_v11_backup_of_the_same_listens_adds_nothing() {
+    let mut d = device(vec![track("song", "Song", "Artist", "Album", 120_000)]);
+    let listen = with_origin(
+        event("song", 100),
+        ListenOrigin {
+            start: Some(ListenStart::UserPick),
+            parent_id: Some(Arc::from("playlist:p")),
+            pick_surface: Some(PickSurface::Collection),
+            ..ListenOrigin::default()
+        },
+    );
+    d.record(listen.clone());
+    let mut snapshot = codec::decode(&d.export()).unwrap();
+    snapshot.format_version = 11;
+    for event in &mut snapshot.listening_history {
+        if let Some(origin) = event.origin.as_mut() {
+            origin.pick_surface = None;
+        }
+    }
+    let v11 = codec::encode(&snapshot).unwrap();
+    d.import(&v11, MERGE);
+    assert_eq!(vec![listen], d.events());
+}
+
+#[test]
+fn metadata_backup_restores_automatic_artwork_without_exporting_local_cover_references() {
+    let member = track("one", "One", "Artist", "Album", 120_000);
+    let mut d = device(vec![member.clone()]);
+    let created = create(&d, "Custom cover", &["one"]);
+    let cover = "b174a44e-3e93-42f5-a26a-0f4ad2577591.jpg";
+    d.playlists().set_artwork(&created.id, Some(cover)).unwrap();
+
+    let encoded = d.export();
+    let captured = codec::decode(&encoded).unwrap().playlists[0].clone();
+    assert_eq!(
+        BackupPlaylist::new(
+            created.id.clone(),
+            created.name.clone(),
+            created.created_at_ms,
+            created.track_ids.clone()
+        ),
+        captured
+    );
+    assert!(!encoded.contains(cover));
+    assert!(!encoded.contains(&lj_backup::kt::hex(cover)));
+
+    let mut other = device(vec![member]);
+    other.import(&encoded, REPLACE);
+    assert_eq!(None, only_playlist(&other).custom_artwork_ref);
+
+    d.import(&encoded, REPLACE);
+    let restored = only_playlist(&d);
+    assert_eq!(created.id, restored.id);
+    assert_eq!(created.name, restored.name);
+    assert_eq!(created.track_ids, restored.track_ids);
+    assert_eq!(Some(cover.to_string()), restored.custom_artwork_ref);
+}
+
+#[test]
+fn disabled_source_tracks_keep_portable_metadata_and_restore_their_references() {
+    // The library's every known track (a disabled source's included) is what a backup reads.
+    let visible = track("visible", "Visible", "Artist", "Album", 120_000);
+    let disabled = track("disabled", "Deep Cut", "Artist", "Album", 180_000);
+    let mut source = device(vec![visible.clone(), disabled.clone()]);
+    let created = create(&source, "All sources", &[]);
+    add(&source, &created.id, &["disabled"]);
+    source.record(event("disabled", 100));
+    let encoded = source.export();
+    let captured = codec::decode(&encoded).unwrap();
+    assert_eq!(
+        Some("Deep Cut".to_string()),
+        captured
+            .tracks
+            .iter()
+            .find(|t| t.original_id == "disabled")
+            .unwrap()
+            .title
+    );
+    let mut destination = device(vec![visible, disabled]);
+    let report = destination.import(&encoded, REPLACE);
+    assert_eq!(1, report.resolved_track_references);
+    assert_eq!(0, report.unresolved_track_references);
+    assert_eq!(ids(&["disabled"]), only_playlist(&destination).track_ids);
+    assert_eq!(ids(&["disabled"]), event_ids(&destination));
+}
+
+fn described(
+    id: &str,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+    duration: Option<i64>,
+) -> TrackReference {
+    TrackReference {
+        original_id: id.into(),
+        title: title.map(String::from),
+        artist: artist.map(String::from),
+        album: album.map(String::from),
+        duration_ms: duration,
+    }
+}
+
+#[test]
+fn indexed_resolver_preserves_duration_uniqueness_and_ambiguity() {
+    let mut d = device(vec![
+        track("new-a", "Shared", "Artist", "Album", 100_000),
+        track("new-b", "Shared", "Artist", "Album", 101_000),
+        track("new-c", "Shared", "Artist", "Album", 110_000),
+    ]);
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![
+        described(
+            "old-ambiguous",
+            Some(" shared "),
+            Some("ARTIST"),
+            Some("Album"),
+            Some(100_500),
+        ),
+        described(
+            "old-unique",
+            Some("Shared"),
+            Some("Artist"),
+            Some("Album"),
+            Some(110_000),
+        ),
+    ];
+    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    assert_eq!(1, report.resolved_track_references);
+    assert_eq!(1, report.unresolved_track_references);
+}
+
+#[test]
+fn a_song_held_twice_is_restored_on_another_phone_to_the_copy_of_its_exact_length() {
+    let mut source = device(vec![
+        track("11", "Song", "Artist", "Album", 215_000),
+        track("12", "Song", "Artist", "Album", 215_040),
+    ]);
+    source.favorites().toggle(&hid("11")).unwrap();
+    source.record(event("12", 100));
+    let encoded = source.export();
+    let mut d = device(vec![
+        track("801", "Song", "Artist", "Album", 215_000),
+        track("802", "Song", "Artist", "Album", 215_040),
+    ]);
+    let report = d.import(&encoded, REPLACE);
+    assert_eq!(0, report.unresolved_track_references);
+    assert_eq!(ids(&["801"]), d.hearts());
+    assert_eq!(ids(&["802"]), event_ids(&d));
+}
+
+#[test]
+fn two_copies_of_one_length_stay_unresolved_on_another_phone() {
+    let mut source = device(vec![track("11", "Song", "Artist", "Album", 215_000)]);
+    source.favorites().toggle(&hid("11")).unwrap();
+    let encoded = source.export();
+    let mut d = device(vec![
+        track("801", "Song", "Artist", "Album", 215_000),
+        track("802", "Song", "Artist", "Album", 215_000),
+    ]);
+    let report = d.import(&encoded, MERGE);
+    assert_eq!(1, report.unresolved_track_references);
+    assert!(d.hearts().is_empty());
+}
+
+#[test]
+fn indexed_resolver_handles_large_metadata_fallback_without_library_wide_scan_per_reference() {
+    let count = 5_000;
+    let tracks: Vec<TrackDescriptor> = (0..count)
+        .map(|i| track(&format!("new-{i}"), "Shared", "Artist", "Album", i * 5_000))
+        .collect();
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = (0..count)
+        .map(|i| {
+            described(
+                &format!("old-{i}"),
+                Some("Shared"),
+                Some("Artist"),
+                Some("Album"),
+                Some(i * 5_000),
+            )
+        })
+        .collect();
+    let mut d = device(tracks);
+    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    assert_eq!(count as usize, report.resolved_track_references);
+    assert_eq!(0, report.unresolved_track_references);
+}
+
+#[test]
+fn id_only_references_restore_while_the_device_still_confirms_the_ids() {
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![
+        TrackReference::bare("bare"),
+        described("untagged", None, None, None, Some(180_000)),
+    ];
+    snapshot.playlists = vec![BackupPlaylist::new(
+        "mix",
+        "Mix",
+        1,
+        ids(&["bare", "untagged"]),
+    )];
+    let mut d = device(vec![
+        track("bare", "Title", "Artist", "Album", 120_000),
+        TrackDescriptor {
+            duration_ms: Some(180_000),
+            ..TrackDescriptor::new("untagged")
+        },
+    ]);
+    let report = d
+        .restore(
+            &snapshot,
+            REPLACE,
+            Sections {
+                playlists: true,
+                ..no_sections()
+            },
+        )
+        .unwrap();
+    assert_eq!(2, report.resolved_track_references);
+    assert_eq!(0, report.unresolved_track_references);
+    assert_eq!(ids(&["bare", "untagged"]), only_playlist(&d).track_ids);
+}
+
+#[test]
+fn an_id_only_reference_stays_unresolved_when_the_device_ids_were_reassigned() {
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![
+        described(
+            "moved",
+            Some("Old title"),
+            Some("Artist"),
+            Some("Album"),
+            Some(100_000),
+        ),
+        TrackReference::bare("bare"),
+    ];
+    let mut d = device(vec![
+        track("moved", "New title", "Artist", "Album", 100_000),
+        track("bare", "Something else", "Other", "Other", 100_000),
+    ]);
+    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    assert_eq!(0, report.resolved_track_references);
+    assert_eq!(2, report.unresolved_track_references);
+}
+
+#[test]
+fn an_id_only_reference_stays_unresolved_when_a_described_reference_lost_its_track() {
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![
+        described(
+            "gone",
+            Some("Old title"),
+            Some("Artist"),
+            Some("Album"),
+            Some(100_000),
+        ),
+        TrackReference::bare("bare"),
+    ];
+    let mut d = device(vec![track(
+        "bare",
+        "Something else",
+        "Other",
+        "Other",
+        100_000,
+    )]);
+    let report = d.restore(&snapshot, REPLACE, no_sections()).unwrap();
+    assert_eq!(0, report.resolved_track_references);
+    assert_eq!(2, report.unresolved_track_references);
+}
+
+#[test]
+fn id_only_snapshot_without_any_described_reference_restores_on_the_same_device() {
+    let mut snapshot = empty_snapshot();
+    snapshot.tracks = vec![TrackReference::bare("bare")];
+    snapshot.playlists = vec![BackupPlaylist::new("mix", "Mix", 1, ids(&["bare"]))];
+    let mut d = device(vec![track("bare", "Title", "Artist", "Album", 120_000)]);
+    let report = d
+        .restore(
+            &snapshot,
+            REPLACE,
+            Sections {
+                playlists: true,
+                ..no_sections()
+            },
+        )
+        .unwrap();
+    assert_eq!(1, report.resolved_track_references);
+    assert_eq!(0, report.unresolved_track_references);
+    assert_eq!(ids(&["bare"]), only_playlist(&d).track_ids);
+}
+
+fn refused_replace_keeps_everything(
+    destination_tracks: Vec<TrackDescriptor>,
+    kept_playlist_tracks: &[&str],
+) {
+    let song = track("song", "Song", "Artist", "Album", 120_000);
+    let mut source = device(vec![song]);
+    create(&source, "Mix", &["song"]);
+    source.record(event("song", 100));
+    source.hide("song");
+    source.exclusions().exclude_track(&hid("song")).unwrap();
+    let encoded = source.export();
+
+    let mut destination = device(destination_tracks);
+    create(&destination, "Kept", kept_playlist_tracks);
+    destination.record(event("kept", 50));
+    destination.hide("kept");
+    destination
+        .exclusions()
+        .exclude_track(&hid("kept"))
+        .unwrap();
+    let before = destination.files();
+
+    let failure = destination.import_sections(&encoded, REPLACE, Sections::default());
+
+    assert!(
+        matches!(failure, Err(BackupError::LibraryUnavailable)),
+        "{failure:?}"
+    );
+    assert_eq!(
+        vec!["Kept".to_string()],
+        destination
+            .all_playlists()
+            .into_iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(ids(&["kept"]), event_ids(&destination));
+    assert_eq!(set(&["kept"]), destination.hidden_ids());
+    assert_eq!(set(&["kept"]), excluded_ids(&destination));
+    assert_eq!(before, destination.files(), "not one byte changed");
+}
+
+#[test]
+fn replace_restore_is_refused_while_the_device_library_reports_no_tracks() {
+    refused_replace_keeps_everything(Vec::new(), &[]);
+}
+
+#[test]
+fn replace_restore_is_refused_when_nothing_matches_a_non_empty_library() {
+    refused_replace_keeps_everything(
+        vec![track(
+            "other",
+            "Other",
+            "Other artist",
+            "Other album",
+            90_000,
+        )],
+        &["kept"],
+    );
+}
+
+#[test]
+fn merge_restore_still_imports_from_an_empty_device_library() {
+    let mut source = device(vec![track("song", "Song", "Artist", "Album", 120_000)]);
+    create(&source, "Mix", &["song"]);
+    source.record(event("song", 100));
+    let encoded = source.export();
+
+    let mut destination = device(Vec::new());
+    destination.replace_playlists(&[Playlist::new("kept-id", "Kept", ids(&["kept"]))]);
+    destination.record(event("kept", 50));
+    let report = destination.import(&encoded, MERGE);
+
+    assert_eq!(0, report.resolved_track_references);
+    assert_eq!(1, report.unresolved_track_references);
+    let names: Vec<String> = destination
+        .all_playlists()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(2, names.len());
+    assert!(names.contains(&"Kept".to_string()));
+    assert!(names.contains(&"Mix".to_string()));
+    assert_eq!(ids(&["kept"]), event_ids(&destination));
+}
+
+#[test]
+fn replace_restore_of_sections_without_track_references_works_without_a_library() {
+    let mut source = device(vec![track("song", "Song", "Artist", "Album", 120_000)]);
+    source.desktop.theme = ThemeMode::Dark;
+    source.searches().record("Виктор Цой").unwrap();
+    let encoded = source.export();
+
+    let mut destination = device(Vec::new());
+    let report = destination
+        .import_sections(
+            &encoded,
+            REPLACE,
+            Sections {
+                settings: true,
+                recent_searches: true,
+                ..no_sections()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        vec![Section::RecentSearches, Section::Settings],
+        report.completed_sections
+    );
+    assert_eq!(ThemeMode::Dark, destination.desktop.theme);
+    assert_eq!(
+        ids(&["Виктор Цой"]),
+        destination.searches().recent(usize::MAX).unwrap()
+    );
+}
