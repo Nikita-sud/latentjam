@@ -14,45 +14,14 @@ use lj_dbus::mpris::{
 /// The name MPRIS clients show for the program.
 pub const IDENTITY: &str = "LatentJam";
 
-/// The `.desktop` file a Linux package installs (`latentjam.desktop`), which gives clients the
-/// program's icon and name. No package installs one yet; the name follows the program's own
-/// (`/usr/bin/latentjam`, `share/latentjam`).
-pub const DESKTOP_ENTRY: &str = "latentjam";
+/// The `.desktop` file the Linux package installs (`latentjam.desktop`), which gives clients the
+/// program's icon and name: [`crate::desktop_entry::APP_ID`], which the window's app id is too.
+pub const DESKTOP_ENTRY: &str = crate::desktop_entry::APP_ID;
 
-/// The MIME types of the files the app plays, for each extension it opens
-/// (`lj_core::library::AUDIO_EXTENSIONS`), under the names shared-mime-info gives them and the
-/// older aliases players still send.
-const MIME_TYPES: &[(&str, &[&str])] = &[
-    ("mp3", &["audio/mpeg", "audio/mp3"]),
-    ("flac", &["audio/flac", "audio/x-flac"]),
-    ("ogg", &["audio/ogg", "audio/x-vorbis+ogg"]),
-    ("oga", &["audio/ogg"]),
-    ("opus", &["audio/x-opus+ogg", "audio/opus"]),
-    ("m4a", &["audio/mp4", "audio/x-m4a"]),
-    ("mp4", &["audio/mp4"]),
-    ("aac", &["audio/aac", "audio/x-aac"]),
-    ("wav", &["audio/wav", "audio/x-wav"]),
-    ("aif", &["audio/x-aiff", "audio/aiff"]),
-    ("aiff", &["audio/x-aiff", "audio/aiff"]),
-    ("aifc", &["audio/x-aifc"]),
-    // Matroska and WebM: only the audio types, since the app plays the sound of a video file
-    // but should not be offered as a video player.
-    ("mka", &["audio/x-matroska"]),
-    ("mkv", &["audio/x-matroska"]),
-    ("webm", &["audio/webm"]),
-];
-
-/// Every MIME type the app plays, each once.
+/// Every MIME type the app plays, each once (the audio types; playlists opened through MPRIS are
+/// handled too, but are not announced).
 pub fn mime_types() -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for (_, types) in MIME_TYPES {
-        for t in *types {
-            if !out.iter().any(|o| o == t) {
-                out.push(t.to_string());
-            }
-        }
-    }
-    out
+    crate::desktop_entry::audio_mime_types()
 }
 
 /// The program's side of MPRIS. Raising and quitting are offered once the window handles them.
@@ -327,16 +296,11 @@ mod tests {
     }
 
     #[test]
-    fn every_played_extension_has_a_mime_type() {
-        for ext in lj_core::library::AUDIO_EXTENSIONS {
-            assert!(MIME_TYPES.iter().any(|(e, _)| e == ext), "{ext}");
-        }
-        let types = mime_types();
-        assert!(types.contains(&"audio/flac".to_string()));
-        let mut unique = types.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), types.len());
+    fn the_root_names_the_desktop_entry_and_the_audio_types() {
+        let root = root_state(true);
+        assert_eq!(root.desktop_entry.as_deref(), Some(DESKTOP_ENTRY));
+        assert_eq!(root.mime_types, mime_types());
+        assert!(root.mime_types.contains(&"audio/flac".to_string()));
         assert!(root_state(true).can_raise && !root_state(false).can_quit);
     }
 }
