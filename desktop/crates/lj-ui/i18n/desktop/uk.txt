@@ -632,3 +632,14 @@ uk: Перемістити інші файли в кошик
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
 uk: Перемістити інші файли в кошик
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+uk: Порядок і початкова сторінка
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+uk: Перетягніть, щоб змінити порядок.

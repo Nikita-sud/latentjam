@@ -4,8 +4,9 @@
 //! The big player: the cover and controls on the left, the queue (or the words) on a card at the
 //! right. Esc or ⌄ goes back.
 
-use iced::widget::{column, container, row, Space};
-use iced::{Alignment, Length, Padding};
+use iced::widget::image::FilterMethod;
+use iced::widget::{column, container, image, row, stack, Space};
+use iced::{Alignment, ContentFit, Length, Padding};
 
 use super::bar::{big_clock_of, look, titles, transport, volume, Clock, Ink};
 use super::panel::{lyrics, queue_head, queue_list};
@@ -13,7 +14,7 @@ use super::El;
 use crate::app::{App, MenuKind, Message, Panel, BIG_COVER};
 use crate::patch::{self, Kind};
 use crate::strings as s;
-use crate::theme::{size, styles, Type, CAPTION, MEDIUM, PLAYER_TITLE, REGULAR};
+use crate::theme::{alpha, size, styles, Type, CAPTION, MEDIUM, PLAYER_TITLE, REGULAR};
 use crate::ui::components::{cover, icon_button_under, label};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
@@ -28,8 +29,8 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         on: p.on,
         dim: p.dim,
         on22: p.on22,
-        play_bg: p.primary,
-        play_fg: p.on_primary,
+        play_bg: p.control,
+        play_fg: p.on_control,
         off: false,
     };
     let narrow = f.mode == Mode::Narrow;
@@ -116,15 +117,18 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     // The seek line and the clock, which a picture of their own can stand for (`crate::patch`):
     // `crate::ui::widgets::hole::geometry` reads this layout.
     let moving = big_clock_of(Clock::of(app), ink, p, seek_w);
-    let moving: El<'a> = if app.picture_on() && app.patch.mode() == patch::Mode::Under {
-        // Only on the plain surface under the cloud; over the window's drawing the picture would
-        // need the surface under it, which is not one colour here.
-        let mut look = look(app, Kind::Big, ink, p.bg);
-        look.below = size::CLOUD_PLAYER;
-        hole(app.patch.clone(), look, moving).into()
-    } else {
-        moving
-    };
+    // The blurred cover when it is chosen and ready (Settings → Appearance → Player background).
+    let backdrop = app.backdrop();
+    let moving: El<'a> =
+        if app.picture_on() && app.patch.mode() == patch::Mode::Under && backdrop.is_none() {
+            // Only on the plain surface under the cloud; over the window's drawing the picture would
+            // need the surface under it, which is not one colour here.
+            let mut look = look(app, Kind::Big, ink, p.bg);
+            look.below = size::CLOUD_PLAYER;
+            hole(app.patch.clone(), look, moving).into()
+        } else {
+            moving
+        };
     let left = column![
         container(cover_el).center(Length::Fill),
         Space::new().height(10),
@@ -189,13 +193,25 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             .height(Length::Fill),
         );
     }
-    wash(
-        paints.cloud,
-        size::CLOUD_PLAYER,
-        app.scale,
-        column![Space::new().height(Length::Fixed(f.top)), head, body]
-            .width(Length::Fill)
-            .height(Length::Fill),
-    )
-    .into()
+    let page = column![Space::new().height(Length::Fixed(f.top)), head, body]
+        .width(Length::Fill)
+        .height(Length::Fill);
+    match backdrop {
+        // PlayerCloud.kt `PlayerCoverBackdrop`: the cover filling the player, blurred, under
+        // the floor at the dim the words need. A still picture: nothing moves at rest.
+        Some(b) => stack![
+            image(b.picture.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Cover)
+                .filter_method(FilterMethod::Linear),
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(styles::surface(alpha(p.bg, b.dim))),
+            page,
+        ]
+        .into(),
+        None => wash(paints.cloud, size::CLOUD_PLAYER, app.scale, page).into(),
+    }
 }

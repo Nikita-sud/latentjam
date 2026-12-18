@@ -624,3 +624,14 @@ id: Pindahkan file lainnya ke Sampah
 [dup_bin_files]
 en: Move the other files to the Recycle Bin
 id: Pindahkan file lainnya ke Recycle Bin
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+id: Urutan dan halaman awal
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+id: Seret untuk mengubah urutan.

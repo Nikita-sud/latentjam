@@ -4,6 +4,7 @@
 //! Drawing the window: layout A of the boards (sidebar, page, right panel, player bar), the big
 //! player over it, and menus over everything.
 
+mod appearance;
 mod backup;
 mod bar;
 mod big;
@@ -15,6 +16,8 @@ mod folders;
 mod foryou;
 #[cfg(test)]
 mod lang_shots;
+#[cfg(test)]
+mod look_shots;
 mod map;
 #[cfg(test)]
 mod map_shots;
@@ -22,6 +25,9 @@ mod map_shots;
 mod memory_probe;
 #[cfg(test)]
 mod output_shots;
+mod page_order;
+#[cfg(test)]
+mod page_shots;
 mod pages;
 mod panel;
 mod playlists;

@@ -309,10 +309,36 @@ impl App {
         });
         match own {
             Some(path) => self.picture_thumb(&path, look),
-            None => songs.first().and_then(|&i| self.thumb(i, look)),
+            None => self
+                .first_with_picture(songs.iter().copied())
+                .and_then(|i| self.thumb(i, look)),
         }
     }
+
+    /// The first of `songs` that may have a picture: the phone's `firstNotNullOfOrNull {
+    /// it.artworkUri }` (PlaylistsTab.kt:375, :444). The phone knows every track's artwork from
+    /// the system's library; the desktop knows a file has none only once the cover workers have
+    /// read it, so the walk passes over the tracks known to have none and stops at the first
+    /// one not known to: its picture is asked for, and should it have none the next frame goes
+    /// one further. Nothing is read ahead of need.
+    ///
+    /// At most [`PICTURE_WALK`] tracks from the top: past that a playlist of songs without
+    /// pictures would have its files read one after another for a picture it does not have.
+    pub fn first_with_picture(&self, songs: impl IntoIterator<Item = usize>) -> Option<usize> {
+        songs.into_iter().take(PICTURE_WALK).find(|&i| {
+            self.lib
+                .songs
+                .get(i)
+                .is_some_and(|s| !self.has_no_picture(s.key))
+        })
+    }
 }
+
+/// How far down a playlist [`App::first_with_picture`] looks. The phone has no such number (it
+/// reads no files for this); 32 is the desktop's own: the tags of 32 files are read in well
+/// under a second, once, since the cover workers keep what they found, and a playlist whose
+/// first 32 songs all lack a picture shows the placeholder rather than having every file read.
+pub const PICTURE_WALK: usize = 32;
 
 /// The picked file made into a playlist cover and stored; its reference.
 fn store_picked(data: &Path, path: &Path) -> Option<String> {

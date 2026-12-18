@@ -19,7 +19,7 @@ use super::{
 };
 use crate::covers::Done;
 use crate::theme::accent::Accent;
-use crate::theme::{size, Look, Pal, Shape};
+use crate::theme::{size, Look, Shape};
 use crate::ui::menu::{self, Entry};
 use crate::ui::selection;
 use crate::ui::vlist::Offsets;
@@ -354,6 +354,7 @@ impl App {
                     match d {
                         Done::Image { thumb, rgba } => {
                             let rgba = Arc::try_unwrap(rgba).unwrap_or_else(|a| (*a).clone());
+                            self.note_backdrop(thumb, &rgba);
                             self.memory.insert(thumb, rgba);
                         }
                         Done::None { key } => {
@@ -495,10 +496,12 @@ impl App {
                 // The next view is built in it; the menu bar and the For You page (its mixes'
                 // titles are made with the page) follow.
                 #[cfg(target_os = "macos")]
-                lj_platform::relabel_app_menu(crate::strings::menu_titles());
+                lj_platform::relabel_app_menu(super::page_order::menu_titles(&self.settings));
                 self.sync_foryou()
             }
             Message::ToggleRemaining => self.update(Message::ToggleTime),
+            Message::Look(lk) => self.update_look(lk),
+            Message::Pages(po) => self.update_pages(po),
             Message::SearchInput(q) => {
                 self.search = q;
                 if self.page != Page::Search {
@@ -570,13 +573,18 @@ impl App {
 
     pub(super) fn apply_look(&mut self) {
         let shape = Shape::from_name(&self.settings.shape).unwrap_or_default();
-        let p = Pal::of(self.is_dark());
+        let p = self.palette();
         let look = Look { p, shape };
         if look == self.look {
             return;
         }
-        let theme_changed = look.p != self.look.p;
+        let theme_changed = look.p.dark != self.look.p.dark;
+        let floor_changed = look.p != self.look.p;
         self.look = look;
+        if floor_changed {
+            // The blurred cover's dim is worked out for the floor it lies on.
+            self.make_backdrop();
+        }
         if theme_changed {
             // Nothing to fade from: the old colour belongs to the other theme.
             let seed = self.seed_for_playing().flatten();
@@ -1289,7 +1297,11 @@ impl App {
                 self.big = false;
                 return operation::focus(SEARCH_FIELD);
             }
-            Action::Tab(i) => return self.go(Page::SIDEBAR[i].clone()),
+            Action::Tab(i) => {
+                if let Some(page) = self.sidebar_pages().get(i).cloned() {
+                    return self.go(page);
+                }
+            }
             Action::Settings => return self.go(Page::Settings),
             Action::AddFolder => return self.update(Message::AddFolder),
             // On For You: the page built again (the phone's pull to refresh).
@@ -1363,6 +1375,7 @@ impl App {
             Action::EditTags => return self.key_edit(),
             Action::Rename => return self.key_rename(),
             Action::Focus(_) => {}
+            Action::MoveItem(d) if self.pages_open() => self.key_move_page(d),
             Action::MoveItem(d) => {
                 let in_playlist = matches!(self.page, Page::Playlist(super::extra::PlRef::User(_)))
                     && !self.x.pl_positions.is_empty()

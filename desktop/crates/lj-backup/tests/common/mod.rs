@@ -15,8 +15,9 @@ use std::sync::Arc;
 
 use lj_backup::codec::{self, BackupListen, Snapshot, TrackReference};
 use lj_backup::settings::{
-    BackupSettings, PageLayout, ShapeStyle, StartPage, ThemeMode, DEFAULT_ALBUM_SORT,
-    DEFAULT_SMART_QUEUE_LENGTH, DEFAULT_SONG_SORT,
+    BackupSettings, CloudStrength, PageLayout, PlayerBackground, ShapeStyle, StartPage, ThemeMode,
+    TrackColorMode, CUSTOM_ACCENT_PALETTE, DEFAULT_ALBUM_SORT, DEFAULT_SMART_QUEUE_LENGTH,
+    DEFAULT_SONG_SORT,
 };
 use lj_backup::{
     BackupError, DesktopSettings, KnownTracks, RestoreMode, RestoreReport, Sections,
@@ -77,6 +78,13 @@ pub fn default_desktop() -> DesktopSettings {
         adaptive_crossfade: false,
         include_novelty_mixes: false,
         custom_equalizer_presets: Vec::new(),
+        track_color_mode: TrackColorMode::Dynamic,
+        custom_accent: CUSTOM_ACCENT_PALETTE[0],
+        pure_black: false,
+        cloud: CloudStrength::Normal,
+        player_background: PlayerBackground::Cloud,
+        page_layout: PageLayout::default(),
+        start_page: StartPage::Tracks,
     }
 }
 
