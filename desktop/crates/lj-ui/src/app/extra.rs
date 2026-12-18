@@ -20,6 +20,7 @@ use lj_player::Command;
 
 use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
+use super::m3u::M3;
 use super::stats::{Period, StatsData};
 use super::tagform::{self, BulkForm, Field, Saved, TagForm};
 use super::{Act, App, Message, Page};
@@ -116,11 +117,13 @@ pub enum Dialog {
     AnalysisFailures,
     /// "How SMART works".
     HowSmart,
+    /// What picked or opened M3U files came to, before anything is written.
+    M3u(Arc<super::m3u::Offer>),
 }
 
 impl Dialog {
     /// Closing it would lose typed changes.
-    fn has_changes(&self) -> bool {
+    pub(super) fn has_changes(&self) -> bool {
         match self {
             Dialog::Tags {
                 form: Some(f),
@@ -280,6 +283,8 @@ pub struct State {
     /// About's licence files where this copy has them (`lj_platform::docs::Doc::ALL` order);
     /// looked up once: a few file checks.
     pub docs: [Option<PathBuf>; 5],
+    /// Files dropped on the window and not taken yet (`M3::DropsDone`).
+    pub dropped: Vec<PathBuf>,
 }
 
 impl State {
@@ -321,6 +326,7 @@ impl State {
                 let models = lj_app_analysis::locate_models();
                 lj_platform::docs::Doc::ALL.map(|d| lj_platform::docs::find(d, models.as_deref()))
             },
+            dropped: Vec::new(),
         }
     }
 
@@ -579,6 +585,11 @@ impl App {
         )
     }
 
+    /// A snackbar without Undo.
+    pub(super) fn show_snack(&mut self, text: String) -> Task<Message> {
+        self.snack(text, None)
+    }
+
     fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });
@@ -812,8 +823,12 @@ impl App {
                         (!songs.is_empty()).then(|| Act::X(X::AddAllFavorites(id.clone()))),
                     )
                     .into(),
-                    MenuItem::new(s::export_m3u(), crate::ui::icons::Icon::PlaylistPlay, None)
-                        .into(),
+                    MenuItem::new(
+                        s::export_m3u(),
+                        crate::ui::icons::Icon::PlaylistPlay,
+                        Some(Act::M3u(M3::Export(Some(id.clone())))),
+                    )
+                    .into(),
                     MenuItem::new(
                         s::keep_together(),
                         crate::ui::icons::Icon::QueueMusic,
@@ -836,8 +851,12 @@ impl App {
                 let mut v: Vec<Entry<Act>> = Vec::new();
                 if *k == AutoPlaylistKind::Favorites {
                     v.push(
-                        MenuItem::new(s::export_m3u(), crate::ui::icons::Icon::PlaylistPlay, None)
-                            .into(),
+                        MenuItem::new(
+                            s::export_m3u(),
+                            crate::ui::icons::Icon::PlaylistPlay,
+                            Some(Act::M3u(M3::Export(None))),
+                        )
+                        .into(),
                     );
                     v.push(Entry::Divider);
                 }

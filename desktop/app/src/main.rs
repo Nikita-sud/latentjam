@@ -26,6 +26,17 @@ fn files_on_command_line() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Sends the M3U playlist files among `paths` to the window, which imports them; the rest are
+/// for the player.
+fn playlists_to_window(paths: Vec<PathBuf>, to_window: &lj_ui::OutsideSender) -> Vec<PathBuf> {
+    let (lists, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|p| lj_ui::is_playlist_file(p));
+    if !lists.is_empty() {
+        to_window.send(lj_ui::Outside::Open(lists));
+    }
+    rest
+}
+
 fn main() -> std::process::ExitCode {
     lj_platform::memory::keep_large_blocks_apart();
     // The library analysis runs in a process of its own: this program, started by itself with
@@ -42,11 +53,19 @@ fn main() -> std::process::ExitCode {
     // in place before the window toolkit starts the run loop. They wait here for the player.
     let player_slot: Arc<Mutex<Option<Sender<Command>>>> = Arc::new(Mutex::new(None));
     let waiting: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    // The window's way in: playlist files opened with the app. What is sent before the window is
+    // up waits for it.
+    let (to_window, window_inbox) = lj_ui::outside();
     #[cfg(target_os = "macos")]
     {
         let slot = player_slot.clone();
         let waiting = waiting.clone();
+        let to_window = to_window.clone();
         lj_platform::on_files_opened(move |paths| {
+            let paths = playlists_to_window(paths, &to_window);
+            if paths.is_empty() {
+                return;
+            }
             let slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
             match slot.as_ref() {
                 Some(player) => {
@@ -107,7 +126,7 @@ fn main() -> std::process::ExitCode {
         *slot = Some(player.sender());
         let mut opened =
             std::mem::take(&mut *waiting.lock().unwrap_or_else(PoisonError::into_inner));
-        opened.extend(files_on_command_line());
+        opened.extend(playlists_to_window(files_on_command_line(), &to_window));
         if !opened.is_empty() {
             player.send(Command::OpenFiles(opened));
         }
@@ -159,6 +178,7 @@ fn main() -> std::process::ExitCode {
         player: player.clone(),
         analysis: analysis.clone(),
         smart: smart.clone(),
+        outside: window_inbox,
     };
     let result = lj_ui::run(deps);
     // Saves the queue and writes the listen in progress.

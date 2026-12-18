@@ -14,6 +14,7 @@ use super::pages::{hero_buttons, main_area, selection_header, sort_pill_dir, Hea
 use super::rows::{item, song_row, virtual_list};
 use super::El;
 use crate::app::extra::{auto_name, playlist_sort_label, PlDrag, PlRef, X};
+use crate::app::m3u::M3;
 use crate::app::{App, Message, Page, HERO_COVER, MAIN_LIST, TILE_COVER};
 use crate::strings as s;
 use crate::theme::styles;
@@ -155,8 +156,8 @@ pub fn page<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 p.dim,
                 None,
                 true,
-                None,
-                s::m3u_soon(),
+                Some(Message::M3u(M3::Import)),
+                s::import_m3u(),
                 p
             ),
         ]

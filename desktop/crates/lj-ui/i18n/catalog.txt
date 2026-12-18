@@ -217,7 +217,34 @@ add_all_favorites = action_add_all_favorites
 keep_together = action_smart_keep_together
 keep_together_note : SMART keeps this playlist’s tracks together.
 export_m3u = action_export_m3u
-m3u_soon : M3U files are not in the desktop app yet
+import_m3u = action_import_m3u
+m3u_imported_all = snack_m3u_imported_all
+m3u_imported_partial = snack_m3u_imported_partial
+m3u_import_found = m3u_import_found
+m3u_import_playlists = m3u_import_playlists
+m3u_import_skipped = m3u_import_skipped_files
+m3u_playlists_partial = m3u_import_playlists_partial
+new_playlist_count = playlist_new_count
+playlist_imported_name = playlist_imported_name
+manage_failed = settings_library_manage_failed
+relative_paths = settings_playlist_relative_paths
+relative_paths_body = settings_playlist_relative_paths_body
+## The kind of file in the system's file chooser when importing or exporting a playlist.
+m3u_files : M3U playlists
+## After "Export as M3U" wrote the file; %1$s is the file's name.
+m3u_exported : Playlist saved as %1$s
+## The import report: why a line of an M3U file found no track.
+m3u_not_in_library : Not in your library
+m3u_ambiguous : More than one track matches
+m3u_contradicted : Its details point to a different track
+m3u_not_a_file : Not a file
+m3u_line_too_long : The line is too long
+m3u_control_characters : The line has unreadable characters
+## The import report: a line naming an internet stream, not a file; %1$s is its scheme (http, rtsp).
+m3u_stream : An internet stream (%1$s), not a file
+## The import report: an M3U file that could not be read at all.
+m3u_unreadable : This file could not be read
+m3u_too_many : Too many lines: this file was not read
 change_cover = action_change_playlist_cover
 your_playlists = playlists_yours upper
 playlists_empty : Create a playlist to keep your music together.

@@ -241,6 +241,19 @@ impl Stores {
         self.after(r)
     }
 
+    /// One playlist per imported M3U file that found tracks, in order; a failure stops the run
+    /// and keeps what was made (`create_playlists_from_imports`).
+    pub fn create_from_imports(
+        &mut self,
+        reports: &[lj_library::m3u::ImportReport],
+        fallback_name: &str,
+    ) -> lj_library::m3u::PlaylistsCreated {
+        let made =
+            lj_library::m3u::create_playlists_from_imports(&self.playlists, reports, fallback_name);
+        self.reload_playlists();
+        made
+    }
+
     pub fn rename_playlist(&mut self, id: &str, name: &str) -> io::Result<()> {
         let r = self.playlists.rename(id, name);
         self.after(r)

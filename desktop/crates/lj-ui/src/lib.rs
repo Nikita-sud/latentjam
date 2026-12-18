@@ -18,13 +18,57 @@ mod theme;
 mod ui;
 mod views;
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use iced::{window, Size};
 use lj_core::{AppDirs, TagReader};
 use lj_player::Player;
 
 use app::App;
+
+/// A request that reaches the window from outside it.
+#[derive(Clone, Debug)]
+pub enum Outside {
+    /// Playlist files opened with the app: imported as the Import button does.
+    Open(Vec<PathBuf>),
+}
+
+/// Where requests for the window are sent from; they wait until the window is up.
+#[derive(Clone)]
+pub struct OutsideSender(iced::futures::channel::mpsc::UnboundedSender<Outside>);
+
+impl OutsideSender {
+    pub fn send(&self, o: Outside) {
+        let _ = self.0.unbounded_send(o);
+    }
+}
+
+/// The window's end of [`outside`], taken once when it opens.
+#[derive(Clone, Default)]
+pub struct OutsideInbox(
+    Arc<Mutex<Option<iced::futures::channel::mpsc::UnboundedReceiver<Outside>>>>,
+);
+
+impl OutsideInbox {
+    fn take(&self) -> Option<iced::futures::channel::mpsc::UnboundedReceiver<Outside>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// A way into the window for the rest of the program.
+pub fn outside() -> (OutsideSender, OutsideInbox) {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    (
+        OutsideSender(tx),
+        OutsideInbox(Arc::new(Mutex::new(Some(rx)))),
+    )
+}
+
+/// Whether a file opened with the app is an M3U playlist (imported, not played).
+pub fn is_playlist_file(path: &std::path::Path) -> bool {
+    path.is_file() && path.to_str().is_some_and(lj_library::m3u::is_m3u_file_name)
+}
 
 /// What the window needs from the rest of the program.
 #[derive(Clone)]
@@ -36,6 +80,8 @@ pub struct Deps {
     pub analysis: Arc<lj_app_analysis::Analysis>,
     /// SMART: the engine answering the player's top-ups.
     pub smart: Arc<lj_smart_service::SmartService>,
+    /// Requests from outside the window ([`outside`]).
+    pub outside: OutsideInbox,
 }
 
 /// Roboto 3.015 (variable: weights 100–900, widths 75–100), Open Font License 1.1.

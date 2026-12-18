@@ -82,6 +82,7 @@ fn deps(root: &Path) -> Deps {
         player,
         analysis,
         smart,
+        outside: Default::default(),
     }
 }
 

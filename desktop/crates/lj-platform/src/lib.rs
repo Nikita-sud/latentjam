@@ -170,6 +170,34 @@ pub async fn pick_folder(title: &str) -> Option<PathBuf> {
         .map(|h| h.path().to_path_buf())
 }
 
+/// Shows the system's chooser for several files of the kinds `extensions` (without dots),
+/// named `kind` in its list of types. Returns `None` when the user cancels.
+pub async fn pick_files(title: &str, kind: &str, extensions: &[&str]) -> Option<Vec<PathBuf>> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter(kind, extensions)
+        .pick_files()
+        .await
+        .map(|files| files.iter().map(|h| h.path().to_path_buf()).collect())
+}
+
+/// Shows the system's "save as" chooser, offering `file_name` of the kinds `extensions`,
+/// named `kind`. Returns `None` when the user cancels.
+pub async fn save_file(
+    title: &str,
+    file_name: &str,
+    kind: &str,
+    extensions: &[&str],
+) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter(kind, extensions)
+        .save_file()
+        .await
+        .map(|h| h.path().to_path_buf())
+}
+
 fn non_empty_env(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|v| !v.is_empty())
 }

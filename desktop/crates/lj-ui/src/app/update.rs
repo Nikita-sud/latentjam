@@ -499,6 +499,8 @@ impl App {
             Message::ForYou(m) => self.update_foryou(m),
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
+            Message::M3u(m) => self.update_m3u(m),
+            Message::Outside(o) => self.on_outside(o),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
                     let q = self.search.trim().to_string();
@@ -656,6 +658,13 @@ impl App {
     }
 
     /// Lays out the page's list again (new page, new sort, new library).
+    /// A request from outside the window: playlist files to import.
+    pub(super) fn on_outside(&mut self, o: crate::Outside) -> Task<Message> {
+        match o {
+            crate::Outside::Open(paths) => self.update_m3u(super::m3u::M3::Open(paths)),
+        }
+    }
+
     pub(super) fn rebuild(&mut self) {
         let lib = self.lib.clone();
         let one = |songs: Vec<usize>| Sections::from_groups(vec![(String::new(), songs)]);
@@ -1207,6 +1216,7 @@ impl App {
             Act::X(x) => return self.update_x(x),
             Act::ForYou(m) => return self.update_foryou(m),
             Act::Map(m) => return self.update_map(m),
+            Act::M3u(m) => return self.update_m3u(m),
         }
         Task::none()
     }

@@ -612,6 +612,23 @@ fn library<'a>(app: &'a App) -> El<'a> {
             .spacing(12)
             .into()
         ),
+        // The phone's Library > Playlists section.
+        card(
+            app,
+            s::tab_playlists(),
+            setting_row(
+                app,
+                s::relative_paths(),
+                s::relative_paths_body(),
+                switch(
+                    look,
+                    app.settings.relative_playlist_paths,
+                    Message::M3u(crate::app::m3u::M3::RelativePaths(
+                        !app.settings.relative_playlist_paths
+                    ))
+                )
+            )
+        ),
     ]
     .spacing(12)
     .into()
