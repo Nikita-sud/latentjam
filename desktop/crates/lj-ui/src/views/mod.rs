@@ -14,6 +14,8 @@ mod duplicates;
 mod eq_preset_shots;
 mod folders;
 mod foryou;
+#[cfg(test)]
+mod hearts_shots;
 mod interrupted;
 #[cfg(test)]
 mod interrupted_shots;

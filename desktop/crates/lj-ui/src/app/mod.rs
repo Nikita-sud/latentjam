@@ -19,6 +19,7 @@ pub mod eq_presets;
 pub mod extra;
 pub mod foryou;
 pub mod gate;
+pub mod hearts;
 pub mod interrupted;
 pub mod keys;
 pub mod library;
@@ -422,6 +423,8 @@ pub struct App {
     pub dups: duplicates::DupState,
     /// Settings → Library → Interrupted saves: the tag saves that were cut off.
     pub interrupted: interrupted::Interrupted,
+    /// When each heart was given (`hearts`).
+    pub hearts: hearts::Hearts,
     /// Settings → Appearance: the blurred cover behind the big player.
     pub look_state: look::LookState,
     /// Settings → Pages: the chosen and the dragged row.
@@ -450,6 +453,7 @@ impl App {
         let library = Library::open(&deps.dirs);
         let x = extra::State::open(&deps.dirs.data);
         let fy = foryou::ForYou::new(&deps.dirs.data, lj_platform::LocalZone::system());
+        let hearts = hearts::Hearts::in_dir(&deps.dirs.data);
         let settings = Settings::load(&deps.dirs.data);
         let opening = page_order::opening_page(&settings);
         // The tests speak English whatever this computer's languages are.
@@ -577,6 +581,7 @@ impl App {
             backup: backup::BackupState::default(),
             dups: duplicates::DupState::default(),
             interrupted: interrupted::Interrupted::default(),
+            hearts,
             listens: listens::ListensState::default(),
             look_state: look::LookState::default(),
             page_state: page_order::PageState::default(),
@@ -816,6 +821,12 @@ impl App {
         let stores = &self.x.stores;
         if self.smart_sent.lists != Some(stores.lists_revision) {
             self.smart_sent.lists = Some(stores.lists_revision);
+            // The heart times follow the same changes (`launchFavoriteRecorder`, AppGraph.kt:359).
+            self.hearts.observe(
+                &stores.favorite_list,
+                self.settings.save_history,
+                self.clock.now_ms(),
+            );
             smart.set_favourites(stores.favorite_list.clone());
             smart.set_playlists(
                 stores
