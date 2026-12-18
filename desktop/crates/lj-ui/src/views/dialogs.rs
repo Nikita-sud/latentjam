@@ -778,6 +778,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         Dialog::Backup(ask) => backup_dialog(app, f, ask),
         Dialog::HistoryImported(summary) => history_imported_dialog(app, f, summary),
         Dialog::Duplicates(ask) => super::duplicates::dialog(app, f, ask),
+        Dialog::ForgetSave(save) => super::interrupted::forget_dialog(app, f, save),
         Dialog::Delete(ask) => modal(
             app,
             f,

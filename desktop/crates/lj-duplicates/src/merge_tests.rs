@@ -217,6 +217,60 @@ fn rejected_favorites_cas_aborts_before_tracks_are_removed() {
 }
 
 #[test]
+fn a_merge_gives_the_kept_copy_the_earliest_heart_time_of_the_copies() {
+    use lj_history::favorite_times::FavoriteTimes;
+    let times = FavoriteTimes::new(MemoryLinesStore::default());
+    times.update(&[HistoryId::new("duplicate")], &[], 200);
+    times.update(&[HistoryId::new("other")], &[], 100);
+    times.update(&[HistoryId::new("survivor")], &[], 300);
+    let backing = hearts(&["duplicate", "other", "survivor"]);
+    let history = history_of(&[]);
+    let mut hidden = Vec::new();
+    merge(
+        &[track("survivor"), track("duplicate"), track("other")],
+        "survivor",
+        &playlists(),
+        &TimedFavorites {
+            favorites: &backing,
+            times: &times,
+        },
+        &history,
+        &mut hidden,
+    )
+    .unwrap();
+    assert_eq!(hearted(&backing), strings(&["survivor"]));
+    let kept: Vec<(String, i64)> = times
+        .all()
+        .iter()
+        .map(|(id, at)| (id.as_str().to_owned(), *at))
+        .collect();
+    assert_eq!(kept, [("survivor".to_owned(), 100)]);
+}
+
+#[test]
+fn a_merge_of_copies_no_one_hearted_leaves_the_heart_times_alone() {
+    use lj_history::favorite_times::FavoriteTimes;
+    let times = FavoriteTimes::new(MemoryLinesStore::default());
+    times.update(&[HistoryId::new("elsewhere")], &[], 50);
+    let backing = hearts(&["elsewhere"]);
+    let mut hidden = Vec::new();
+    merge(
+        &[track("survivor"), track("duplicate")],
+        "survivor",
+        &playlists(),
+        &TimedFavorites {
+            favorites: &backing,
+            times: &times,
+        },
+        &history_of(&[]),
+        &mut hidden,
+    )
+    .unwrap();
+    assert_eq!(times.all().len(), 1);
+    assert_eq!(times.all().get(&HistoryId::new("elsewhere")), Some(&50));
+}
+
+#[test]
 fn successful_merge_rewrites_references_before_hiding_losers() {
     let p = playlists();
     p.create(

@@ -3,11 +3,12 @@
 
 //! The right panel: Queue or Lyrics (340 px, 360 from 1600 px; the whole page in a narrow window).
 
-use iced::widget::{column, container, row, scrollable, text, Space};
+use iced::widget::{column, container, mouse_area, row, scrollable, text, Space};
 use iced::{Alignment, Background, Length, Padding};
 
 use super::rows::{track_row, RowKind, RowSpec};
 use super::El;
+use crate::app::lyrics::{Timeline, END_ROOM, LYRICS_NOW};
 use crate::app::{App, Message, Panel, QueueEvent, QUEUE_LIST};
 use crate::strings as s;
 use crate::theme::{size, styles, Type, BODY, MEDIUM, REGULAR, SEMIBOLD};
@@ -15,6 +16,7 @@ use crate::ui::components::{icon_button_under, label};
 use crate::ui::icons::Icon;
 use crate::ui::layout::Frame;
 use crate::ui::vlist;
+use crate::ui::widgets::hand::hand;
 use crate::ui::widgets::reorder::reorder;
 
 pub fn view<'a>(app: &'a App, which: Panel, f: &Frame) -> El<'a> {
@@ -216,7 +218,9 @@ pub fn queue_list<'a>(app: &'a App, pad_x: f32, height: f32) -> El<'a> {
         .into()
 }
 
-/// The playing track's words; with times, the line being sung stands out.
+/// The playing track's words; with times, the lines being sung stand out
+/// (`lyrics::Timeline::lit_at`), the list keeps them in view and a click on a timed line plays
+/// from there (NowPlayingScreen.kt's `SyncedLyricsBody`).
 pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
     let p = app.look.p;
     if app.ps.track.is_none() {
@@ -233,50 +237,61 @@ pub fn lyrics<'a>(app: &'a App, size_px: f32, pad: Padding) -> El<'a> {
             .center(Length::Fill)
             .into();
     };
-    let pos = app.ps.position_ms;
-    let current = if l.synced() {
-        l.lines
-            .iter()
-            .enumerate()
-            .filter(|(_, x)| x.time_ms.is_some_and(|t| t <= pos))
-            .map(|(i, _)| i)
-            .next_back()
+    let synced = l.synced();
+    let lit = if synced {
+        Timeline::new(&l.lines).lit_at(app.ps.position_ms)
     } else {
-        None
+        0..0
     };
     let mut col = column![];
     for (i, line) in l.lines.iter().enumerate() {
-        let on = current == Some(i) || current.is_none();
-        let color = if current.is_none() || on {
+        let on = lit.contains(&i);
+        // Plain lyrics are all one ink; timed ones dim but for the lines being sung.
+        let color = if !synced || on {
             p.on
         } else {
-            crate::theme::alpha(p.dim, 0.7)
+            crate::theme::alpha(p.dim, 0.6)
         };
-        let font = if current == Some(i) {
-            SEMIBOLD
+        let font = if on { SEMIBOLD } else { REGULAR };
+        // A timed but wordless line is an instrumental gap; it shows that it is one.
+        let words = if lj_tags::kt::is_blank(&line.text) && line.time_ms.is_some() {
+            "\u{266A}".to_string()
         } else {
-            REGULAR
+            line.text.clone()
         };
-        col = col.push(
-            container(
-                text(line.text.clone())
-                    .size(size_px)
-                    .line_height(text::LineHeight::Absolute((size_px + 8.0).into()))
-                    .font(font)
-                    .color(color),
-            )
-            .padding(Padding {
-                top: 0.0,
-                right: 0.0,
-                bottom: size_px - 4.0,
-                left: 0.0,
-            }),
-        );
-    }
-    scrollable(container(col.width(Length::Fill)).padding(pad))
-        .id(crate::app::LYRICS_LIST)
-        .style(styles::scrollbar(p))
+        let mut cell = container(
+            text(words)
+                .size(size_px)
+                .line_height(text::LineHeight::Absolute((size_px + 8.0).into()))
+                .font(font)
+                .color(color),
+        )
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .padding(Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: size_px - 4.0,
+            left: 0.0,
+        });
+        if i == lit.start && on {
+            cell = cell.id(LYRICS_NOW);
+        }
+        let cell: El<'a> = match line.time_ms {
+            Some(ms) => mouse_area(cell)
+                .on_press(Message::LyricsSeek(ms))
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into(),
+            None => cell.into(),
+        };
+        col = col.push(cell);
+    }
+    let list = scrollable(container(col.width(Length::Fill)).padding(Padding {
+        bottom: pad.bottom + if synced { END_ROOM } else { 0.0 },
+        ..pad
+    }))
+    .id(crate::app::LYRICS_LIST)
+    .style(styles::scrollbar(p))
+    .width(Length::Fill)
+    .height(Length::Fill);
+    hand(12.0, Message::LyricsHand, list).into()
 }

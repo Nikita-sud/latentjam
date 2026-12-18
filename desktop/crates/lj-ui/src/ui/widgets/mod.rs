@@ -4,6 +4,7 @@
 //! Widgets iced 0.14 does not have.
 
 pub mod clip;
+pub mod hand;
 pub mod hole;
 pub mod reorder;
 pub mod row;

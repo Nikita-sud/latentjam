@@ -15,9 +15,16 @@ mod eq_preset_shots;
 mod folders;
 mod foryou;
 #[cfg(test)]
+mod hearts_shots;
+mod interrupted;
+#[cfg(test)]
+mod interrupted_shots;
+#[cfg(test)]
 mod lang_shots;
 #[cfg(test)]
 mod look_shots;
+#[cfg(test)]
+mod lyrics_shots;
 mod map;
 #[cfg(test)]
 mod map_shots;
