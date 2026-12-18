@@ -102,6 +102,14 @@ Checked in Ubuntu 24.04 (`tools/desktop/linux-check`, aarch64, a release build) 
   (`dbus-send`) answered `DesktopEntry` `latentjam`. With a music folder it analysed the files
   with the models from `share/latentjam/ml`, and About offered the Rust standard library notices,
   which only `share/licenses/latentjam/` holds.
+- Wayland alone (`DISPLAY` unset, X11 not reachable), with the stand-ins of `desktop/patches/` in
+  place of `wayland-protocols-plasma` and `wayland-protocols-misc` (a `ci-release` build): under
+  sway 1.9's headless backend with its software renderer, the window stayed up 12 s, `swaymsg -t
+  get_tree` showed an `xdg_shell` window with app id `latentjam`, and `WAYLAND_DEBUG=1` showed
+  `xdg_toplevel.set_app_id("latentjam")`; with the default renderer (wgpu; no GPU in the
+  container, so on Mesa's software drivers) and with `ICED_BACKEND=tiny-skia`. The same app id under KWin
+  5.27.11's virtual backend, which did not offer the blur global, so the blur protocol itself was
+  not exercised.
 - `uninstall.sh` left no file of the package and no file naming it; the folders it shares with
   other programs (`bin`, `share/applications`, the icon folders) and `mimeinfo.cache` stay. Installed
   into `~/.local` over an existing data folder, installing twice and uninstalling kept that
@@ -113,6 +121,5 @@ Linux job) builds the archive from the release binary, validates the launcher, l
 installs it into a temporary prefix and uninstalls it again.
 
 Not checked: a real desktop session (GNOME, KDE Plasma, others) showing the launcher, its icon in
-a dock or in the media controls, or "Open With" in a file manager; a Wayland compositor's app id
-(only X11's class was read); an x86-64 archive outside CI; other distributions. The archive is not
-signed.
+a dock or in the media controls, or "Open With" in a file manager; KWin's blur on a real Plasma
+session; an x86-64 archive outside CI; other distributions. The archive is not signed.
