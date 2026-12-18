@@ -65,6 +65,23 @@ Wayland or X11 and xkbcommon libraries, and D-Bus, are loaded from the system wh
 archive carries none of them. A program built on Ubuntu 24.04, as CI's and the one checked below
 are, asks for glibc 2.39 or later (`objdump -T`), so it does not start on older systems.
 
+### The C library it needs (measured 2026-12-18, aarch64, Rust 1.98.0, commit bcd3245d6)
+
+| Built on | Newest glibc version asked for | By | Starts on |
+|---|---|---|---|
+| Ubuntu 24.04 (glibc 2.39) | `GLIBC_2.39` | `pidfd_spawnp`, `pidfd_getpid` | 24.04; not 22.04 (`version 'GLIBC_2.39' not found`) |
+| Ubuntu 22.04 (glibc 2.35) | `GLIBC_2.35` | `hypotf` (libm) | 22.04 and 24.04 (window up, sound into nothing) |
+
+The two 2.39 symbols are weak references of Rust's standard library (`std::process`, which tries the
+pidfd spawn first where the C library has it): no crate of the workspace names them (`strings` over
+the build's `.rlib`s finds them only in `libstd`). A weak reference still carries its version, and
+the loader refuses a C library without that version. Built on 22.04 the newest version asked for is
+2.35, one symbol (`hypotf`, libm); everything else is 2.34 or older. By its versions that
+build also suits Debian 12 (glibc 2.36), which was not run. The 22.04 build's archive also installs
+and uninstalls there (`install.sh`, `uninstall.sh`, nothing left); 22.04's `desktop-file-validate`
+(0.26) does not know the launcher's `Version=1.5` and reports it as an error, which 24.04's (0.27)
+does not. x86-64 was not measured here.
+
 The `--no-ml` archive has the same name as the full one.
 
 ## What was checked, and what was not
