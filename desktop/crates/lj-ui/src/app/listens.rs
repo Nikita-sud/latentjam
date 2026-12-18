@@ -133,11 +133,16 @@ fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
 /// Reads `path` and folds its listens into `history` (on a worker thread): every scanned file is
 /// a candidate, hidden ones too (a hidden copy's listens go to the copy it was merged into).
 /// `progress` hears the rows read; `cancel` stops the import before anything is written.
+/// `merges` are the duplicate finder's (`mergedInto = merges::survivorOf`,
+/// ListenBrainzImportSettings.kt:126): a listen that fits only a hidden merged copy goes to the
+/// track it went into.
+#[allow(clippy::too_many_arguments)]
 pub fn import_job(
     path: &Path,
     history: &ListeningHistory<FileHistoryStore>,
     tracks: &[lj_core::Track],
     hidden: &HashSet<String>,
+    merges: &lj_backup::merges::MergeMap,
     now_ms: i64,
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64),
@@ -147,7 +152,11 @@ pub fn import_job(
         eprintln!("[listens] {} not opened: {e}", path.display());
         Failure::Failed
     })?;
-    let importer = Importer::new(&library, hidden, now_ms);
+    let merged_into = |copy: &str, shown: &dyn Fn(&str) -> bool| merges.survivor_of(copy, shown);
+    let importer = Importer {
+        merged_into: &merged_into,
+        ..Importer::new(&library, hidden, now_ms)
+    };
     let result = importer.import(history, std::io::BufReader::new(file), |rows| {
         progress(rows);
         if cancel.load(Ordering::Relaxed) {
@@ -199,11 +208,22 @@ impl App {
         let tracks = self.x.scanned.clone();
         let hidden: HashSet<String> = self.x.stores.hidden_set.iter().cloned().collect();
         let now = self.clock.now_ms();
+        let data = self.deps.dirs.data.clone();
         let (tx, rx) = iced::futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
-            let r = import_job(&path, &history, &tracks, &hidden, now, &cancel, |rows| {
-                let _ = tx.unbounded_send(ls(Ls::Progress(run, rows)));
-            });
+            let merges = lj_duplicates::records::merges(&data);
+            let r = import_job(
+                &path,
+                &history,
+                &tracks,
+                &hidden,
+                &merges,
+                now,
+                &cancel,
+                |rows| {
+                    let _ = tx.unbounded_send(ls(Ls::Progress(run, rows)));
+                },
+            );
             let _ = tx.unbounded_send(ls(Ls::Done(run, r)));
         });
         Task::run(rx, |m| m)
@@ -284,5 +304,70 @@ impl App {
                 Task::none()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str, title: &str) -> lj_core::Track {
+        lj_core::Track {
+            id: lj_core::TrackId(id.into()),
+            path: PathBuf::from(format!("{id}.mp3")),
+            title: title.into(),
+            artists: vec!["Band".into()],
+            album: None,
+            album_artist: None,
+            track_number: None,
+            disc_number: None,
+            year: None,
+            genre: None,
+            duration_ms: 200_000,
+            file_size: 1,
+            mtime_ms: 0,
+        }
+    }
+
+    /// The import takes the finder's merges: a listen that fits only the hidden merged-away copy
+    /// is written to the kept track (ListenBrainzFixesTest.kt:252, through the app's own job).
+    #[test]
+    fn the_import_writes_a_listen_of_a_merged_away_copy_to_the_kept_track() {
+        let dir = std::env::temp_dir().join(format!("lj-ui-listens-merged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let export = dir.join("listens.jsonl");
+        std::fs::write(
+            &export,
+            r#"{"listened_at":1700000000,"track_metadata":{"artist_name":"Band","track_name":"Song"}}"#,
+        )
+        .unwrap();
+        let tracks = [track("mp3", "Song"), track("flac", "Song (Album Version)")];
+        let hidden: HashSet<String> = ["mp3".to_string()].into();
+        let merges = lj_backup::merges::decode(Some(&lj_backup::merges::remember(
+            None,
+            &[("mp3".into(), "flac".into())],
+        )));
+        let history = ListeningHistory::new(FileHistoryStore::in_directory(&dir));
+        let report = import_job(
+            &export,
+            &history,
+            &tracks,
+            &hidden,
+            &merges,
+            1_800_000_000_000,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(report.imported, 1);
+        let written: Vec<String> = history
+            .all_events()
+            .unwrap()
+            .iter()
+            .map(|e| e.track_id.as_str().to_owned())
+            .collect();
+        assert_eq!(written, ["flac"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -14,6 +14,8 @@ lj-core.workspace = true
 lj-audio.workspace = true
 lj-dsp = { path = "../lj-dsp" }
 lj-history = { path = "../lj-history" }
+# Where a duplicate merge put a copy (`duplicate_merges.txt`): a listen of it is written under the kept track.
+lj-backup = { path = "../lj-backup" }
 lj-library = { path = "../lj-library" }
 lj-tags = { path = "../lj-tags" }
 lj-playback = { path = "../lj-playback" }

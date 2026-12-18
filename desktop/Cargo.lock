@@ -1709,6 +1709,7 @@ name = "lj-player"
 version = "0.1.0"
 dependencies = [
  "lj-audio",
+ "lj-backup",
  "lj-core",
  "lj-dsp",
  "lj-history",

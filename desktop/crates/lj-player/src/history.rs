@@ -9,10 +9,12 @@
 //! finds that file in the library, the track is renamed ([`HistoryRecorder::rename`]) and the
 //! listen in progress is written under the library's id, from its real start (the tracker keeps
 //! one listen; nothing is split or restarted). A pause that holds for a second ends the sitting (`PAUSE_SETTLE_MS`), as on the
-//! phone when the app is not on screen, and so do Stop and quitting.
+//! phone when the app is not on screen, and so do Stop and quitting. A listen of a copy a
+//! duplicate merge put into another track is written under that track (`writtenAs`,
+//! PlaybackHistoryRecorder.kt:76); SMART's log still hears of the row that played.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lj_history::files::FileHistoryStore;
@@ -67,6 +69,8 @@ pub struct HistoryRecorder {
     /// The queue the log last asked about, and its ids (made again only when it changes).
     smart_queue: Option<Queue>,
     smart_queue_ids: HashSet<lj_history::types::TrackId>,
+    /// The data folder, where the duplicate finder keeps its merges (`duplicate_merges.txt`).
+    data_dir: PathBuf,
 }
 
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
@@ -97,6 +101,19 @@ impl HistoryRecorder {
             smart_log: Arc::new(SmartLogRecorder::in_directory(data_dir)),
             smart_queue: None,
             smart_queue_ids: HashSet::new(),
+            data_dir: data_dir.to_path_buf(),
+        }
+    }
+
+    /// The track a listen of `id` is written under: itself, or the track a duplicate merge put it
+    /// into (`DuplicateMerges.read(settings).survivorOf(id)`, AppGraph.kt:356). A merged copy that
+    /// was playing, or still stands in the queue, plays on under its own id; the merges are read
+    /// as the listen is written, so one made while it played counts.
+    fn written_as(&self, id: &str) -> String {
+        match std::fs::read_to_string(self.data_dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE))
+        {
+            Ok(text) if !text.is_empty() => lj_backup::merges::decode(Some(&text)).survivor(id),
+            _ => id.to_owned(),
         }
     }
 
@@ -318,8 +335,18 @@ impl HistoryRecorder {
             held.push((event, by_pause, at_ms));
             return;
         }
-        // As on the phone, a failed write costs this listen only; recording goes on.
-        match self.history.record(event.clone()) {
+        let written = self.written_as(event.track_id.as_str());
+        let recorded = if written == event.track_id.as_str() {
+            event.clone()
+        } else {
+            ListenEvent {
+                track_id: lj_history::types::TrackId::new(&written),
+                ..event.clone()
+            }
+        };
+        // As on the phone, a failed write costs this listen only; recording goes on. SMART's log
+        // follows the queue's own ids and hears of the row that played.
+        match self.history.record(recorded) {
             Ok(()) => self.smart_log.on_listen(&event, by_pause, at_ms),
             Err(e) => eprintln!("[history] a listen could not be written: {e}"),
         }
@@ -408,6 +435,89 @@ mod tests {
         log.planned("q2", 0, 0, "chain", &[row("c")], 2);
         let after = std::fs::read_to_string(dir.join("smart_impressions.log")).unwrap();
         assert_eq!(after, text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port of `a listen of a merged copy still in the queue is written under the survivor`
+    /// (PlaybackHistoryRecorderTest.kt:335): a is merged into c while it plays; the queue keeps a
+    /// and plays it on. Its listen is c's, and SMART's log still hears of a.
+    #[test]
+    fn a_listen_of_a_merged_copy_still_in_the_queue_is_written_under_the_survivor() {
+        use lj_history::smart_log::{parse, SmartLogLine};
+        use lj_history::smart_recorder::SmartPlanRow;
+        let dir = std::env::temp_dir().join(format!("lj-player-merged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        let log = recorder.smart_log();
+        let row = |id: &str| SmartPlanRow {
+            track_id: lj_history::types::TrackId::new(id),
+            track_key: format!("key-{id}"),
+            score: f64::NAN,
+            probability: 1.0,
+            tie: false,
+            source: "chain".into(),
+        };
+        log.planned("q", 0, 0, "chain", &[row("a"), row("b")], 0);
+        log.served(&lj_history::types::TrackId::new("a"));
+        let queue: Queue = Arc::from(vec![
+            lj_playback::model::TrackDescriptor::new(TrackId("a".into())),
+            lj_playback::model::TrackDescriptor::new(TrackId("b".into())),
+        ]);
+        let view = |id: &str, pos: i64, seq: i64| HistoryView {
+            track_id: Some(TrackId(id.into())),
+            position_ms: pos,
+            duration_ms: 100_000,
+            playing: true,
+            start: Some(PlaybackStart {
+                sequence: seq,
+                track_id: TrackId(id.into()),
+                cause: Some(StartCause::AutoAdvance),
+            }),
+            shuffle_mode: "SMART",
+            smart_plan_position: Some(1),
+            parent_id: None,
+        };
+        recorder.on_state(&view("a", 0, 1), &queue, 1_000);
+        // Settings → Library → Audio duplicates: a goes into c while it plays.
+        let merges = lj_backup::merges::remember(None, &[("a".into(), "c".into())]);
+        std::fs::write(dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE), merges).unwrap();
+        recorder.on_state(&view("a", 90_000, 1), &queue, 91_000);
+        recorder.on_state(&view("b", 0, 2), &queue, 92_000);
+        recorder.on_state(&view("b", 60_000, 2), &queue, 152_000);
+        recorder.on_state(&view("a", 0, 3), &queue, 153_000);
+
+        // Under a, a track nobody can open, the listen counted in the totals and showed nowhere.
+        assert_eq!(ids(&recorder), ["c", "b"]);
+        let events = recorder.history().all_events().unwrap();
+        assert_eq!(events[0].played_ms, 90_000);
+        // What follows the queue itself (SMART's log) still hears of the row that played.
+        let text = std::fs::read_to_string(dir.join("smart_impressions.log")).unwrap();
+        let outcomes: Vec<_> = text
+            .lines()
+            .filter_map(parse)
+            .filter_map(|l| match l {
+                SmartLogLine::Outcome(o) => Some((o.track, o.kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outcomes.first().map(|o| o.0.as_str()), Some("key-a"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// No merges file, or one that names another copy: the listen keeps its own id.
+    #[test]
+    fn a_listen_of_a_track_never_merged_keeps_its_id() {
+        let dir = std::env::temp_dir().join(format!("lj-player-unmerged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("a", 1_000), false, 1_000);
+        let merges = lj_backup::merges::remember(None, &[("x".into(), "y".into())]);
+        std::fs::write(dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE), merges).unwrap();
+        recorder.write(listen("a", 2_000), false, 2_000);
+        recorder.write(listen("x", 3_000), false, 3_000);
+        assert_eq!(ids(&recorder), ["a", "a", "y"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
