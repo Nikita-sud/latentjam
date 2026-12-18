@@ -12,6 +12,7 @@ pub mod foryou;
 pub mod gate;
 pub mod keys;
 pub mod library;
+pub mod listens;
 pub mod m3u;
 pub mod map;
 mod menus;
@@ -275,6 +276,8 @@ pub enum Message {
     M3u(m3u::M3),
     /// Settings → Local backup: export and restore.
     Backup(backup::Bk),
+    /// Settings → Local backup: a listening history imported.
+    Listens(listens::Ls),
     /// A request from outside the window (a playlist file opened with the app, the system's
     /// media controls).
     Outside(crate::Outside),
@@ -376,6 +379,8 @@ pub struct App {
     pub clock: clock::Clock,
     /// Settings → Local backup: an export or a restore under way.
     pub backup: backup::BackupState,
+    /// Settings → Local backup: a listening history import under way.
+    pub listens: listens::ListensState,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -516,6 +521,7 @@ impl App {
             map_service,
             clock: clock::Clock::system(),
             backup: backup::BackupState::default(),
+            listens: listens::ListensState::default(),
         };
         app.sync_smart();
         app.list.height = app.size.height;

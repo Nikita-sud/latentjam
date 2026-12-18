@@ -3,7 +3,8 @@
 
 //! Settings → Local backup in the real window: the entries are there, an export writes a backup
 //! that reads back, a phone's backup restores into the lists and the player with the phone's
-//! message, and a file that is no backup changes nothing. Everything happens in temporary
+//! message, and a file that is no backup changes nothing; a ListenBrainz export and a Last.fm CSV
+//! add their listens with the phone's counts, and an import stopped while it reads writes none. Everything happens in temporary
 //! folders with synthetic libraries; the window plays into nothing, at the pinned clock. The
 //! system's choosers are left out (a test starts after them); the worker threads are the
 //! window's own Tasks, run to their end and their messages handed back to the window.
@@ -444,6 +445,175 @@ fn a_file_that_is_no_backup_changes_nothing() {
     assert_eq!(snack(&a), Some(s::backup_invalid()));
     assert_eq!(files(&root.join("data")), before);
     assert_eq!(a.x.stores.favorite_list, ["d03"]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The listens of a file, as the player's log holds them: (track, start in seconds).
+fn logged(app: &App) -> Vec<(String, i64)> {
+    let history = app.deps.player.shared_history().expect("the player's log");
+    let mut out: Vec<(String, i64)> = history
+        .all_events()
+        .unwrap()
+        .iter()
+        .map(|e| (e.track_id.as_str().to_owned(), e.started_at_ms / 1000))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Hands the messages of a finished import to the window.
+fn take(a: &mut App, messages: Vec<Message>) {
+    for m in messages {
+        let _ = a.update(m);
+    }
+}
+
+/// A ListenBrainz export (JSON Lines) and a Last.fm CSV, each picked, read on its thread and
+/// folded into the player's log; the phone's summary counts them, and its "Turn on" switches on
+/// "Learn from my habits".
+#[test]
+fn a_listenbrainz_export_and_a_last_fm_csv_add_listens_with_the_phones_counts() {
+    use crate::app::listens::Ls;
+    let root = scratch("listens");
+    let r = renderer();
+    let mut a = window(&root);
+    // The card's caption, in capitals as every card's.
+    assert!(shows(&r, &a, &s::history_import_section().to_uppercase()));
+    assert!(shows(&r, &a, s::history_import_body()));
+    let pick = click_text(&r, &a, s::history_import());
+    assert!(
+        matches!(pick.as_slice(), [Message::Listens(Ls::Pick)]),
+        "{pick:?}"
+    );
+
+    let listens = root.join("listens.jsonl");
+    std::fs::write(
+        &listens,
+        "{\"listened_at\": 1796000000, \"track_metadata\": {\"artist_name\": \"Artist 0\", \"track_name\": \"Song 1\", \"release_name\": \"Album 1\"}}\n\
+         {\"listened_at\": 1796000600, \"track_metadata\": {\"artist_name\": \"Artist 1\", \"track_name\": \"Song 2\", \"release_name\": \"Album 1\"}}\n\
+         {\"listened_at\": 1796001200, \"track_metadata\": {\"artist_name\": \"Nobody\", \"track_name\": \"Not here\"}}\n",
+    )
+    .unwrap();
+    let task = a.update(Message::Listens(Ls::Picked(Some(vec![listens]))));
+    assert_eq!(a.listens.progress, Some(0));
+    // One at a time: the backup's buttons wait.
+    assert!(shows(&r, &a, &s::history_import_progress(0)));
+    assert!(click_text(&r, &a, s::backup_export()).is_empty());
+    take(&mut a, finish(task));
+    assert_eq!(a.listens.progress, None);
+    let Some(Dialog::HistoryImported(summary)) = &a.x.dialog else {
+        panic!("no summary: {:?}", a.x.dialog.is_some());
+    };
+    assert_eq!(summary.report.listens_read, 3);
+    assert_eq!(summary.report.imported, 2);
+    assert!(!summary.offer_habits, "the switch is on already");
+    for line in [
+        s::history_import_imported(2),
+        s::history_import_songs(2),
+        s::history_import_not_in_library(1),
+        s::history_import_already_present(0),
+    ] {
+        assert!(shows(&r, &a, &line), "{line}");
+    }
+    assert!(!shows(&r, &a, s::history_import_habits_hint()));
+    assert_eq!(
+        logged(&a),
+        [
+            ("d00".to_string(), 1_796_000_000),
+            ("d01".to_string(), 1_796_000_600)
+        ]
+    );
+    let close = click_text(&r, &a, s::close());
+    take(&mut a, close);
+    assert!(a.x.dialog.is_none());
+
+    // A Last.fm CSV: two new listens and one the log has from the export.
+    let _ = a.update(Message::X(X::LearnHabits(false)));
+    let csv = root.join("scrobbles.csv");
+    std::fs::write(
+        &csv,
+        "uts,utc_time,artist,artist_mbid,album,album_mbid,track,track_mbid\r\n\
+         1796002000,,Artist 2,,Album 1,,Song 3,\r\n\
+         1796003000,,Artist 3,,Album 1,,Song 4,\r\n\
+         1796000000,,Artist 0,,Album 1,,Song 1,\r\n",
+    )
+    .unwrap();
+    let task = a.update(Message::Listens(Ls::Picked(Some(vec![csv]))));
+    take(&mut a, finish(task));
+    let Some(Dialog::HistoryImported(summary)) = &a.x.dialog else {
+        panic!("no summary");
+    };
+    assert_eq!(summary.report.imported, 2);
+    assert_eq!(summary.report.already_present, 1);
+    assert!(summary.offer_habits);
+    assert!(shows(&r, &a, &s::history_import_already_present(1)));
+    assert!(shows(&r, &a, s::history_import_habits_hint()));
+    assert_eq!(logged(&a).len(), 4);
+    let on = click_text(&r, &a, s::history_import_habits_on());
+    assert!(matches!(on.as_slice(), [Message::Listens(Ls::HabitsOn)]));
+    take(&mut a, on);
+    assert!(a.settings.learn_from_habits && a.x.dialog.is_none());
+
+    // A file that is neither: the phone's words, and the log as it was.
+    let other = root.join("notes.csv");
+    std::fs::write(&other, "just some words\nwithout any listens\n").unwrap();
+    let task = a.update(Message::Listens(Ls::Picked(Some(vec![other]))));
+    take(&mut a, finish(task));
+    assert!(a.x.dialog.is_none());
+    assert_eq!(snack(&a), Some(s::history_import_invalid()));
+    assert_eq!(logged(&a).len(), 4);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Cancel while the import reads: nothing is written and nothing is said. The export comes
+/// through a pipe that the test fills only after Cancel, so the stop always comes first.
+#[cfg(unix)]
+#[test]
+fn an_import_cancelled_while_it_reads_writes_nothing() {
+    use crate::app::listens::Ls;
+    use std::io::Write as _;
+    let root = scratch("cancel");
+    let r = renderer();
+    let mut a = window(&root);
+    let pipe = root.join("export.jsonl");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let task = a.update(Message::Listens(Ls::Picked(Some(vec![pipe.clone()]))));
+    assert!(a.listens.running());
+    let cancel = click_text(&r, &a, s::cancel());
+    assert!(
+        matches!(cancel.as_slice(), [Message::Listens(Ls::Cancel)]),
+        "{cancel:?}"
+    );
+    take(&mut a, cancel);
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+    writer
+        .write_all(
+            b"{\"listened_at\": 1796000000, \"track_metadata\": {\"artist_name\": \"Artist 0\", \"track_name\": \"Song 1\"}}\n",
+        )
+        .unwrap();
+    drop(writer);
+    let done = finish(task);
+    assert!(
+        matches!(
+            done.last(),
+            Some(Message::Listens(Ls::Done(
+                _,
+                Err(crate::app::listens::Failure::Cancelled)
+            )))
+        ),
+        "{done:?}"
+    );
+    take(&mut a, done);
+    assert!(!a.listens.running());
+    assert!(a.x.dialog.is_none() && a.x.snack.is_none());
+    assert!(logged(&a).is_empty());
+    assert!(shows(&r, &a, s::history_import()));
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

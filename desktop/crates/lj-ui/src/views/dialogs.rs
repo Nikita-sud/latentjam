@@ -585,6 +585,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         Dialog::AnalysisFailures => failures_dialog(app, f),
         Dialog::M3u(offer) => m3u_dialog(app, f, offer),
         Dialog::Backup(ask) => backup_dialog(app, f, ask),
+        Dialog::HistoryImported(summary) => history_imported_dialog(app, f, summary),
         Dialog::HowSmart => modal(
             app,
             f,
@@ -835,6 +836,66 @@ fn backup_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::backup::Ask) 
     ]
     .spacing(20);
     modal(app, f, 520.0, body.into())
+}
+
+/// What an imported listening history came to (the phone's report), with its offer to turn on
+/// "Learn from my habits".
+fn history_imported_dialog<'a>(
+    app: &'a App,
+    f: &Frame,
+    summary: &'a crate::app::listens::Summary,
+) -> El<'a> {
+    use crate::app::listens::Ls;
+    let p = app.look.p;
+    let look = app.look;
+    let mut lines = column![].spacing(4);
+    for line in summary.lines() {
+        lines = lines.push(para(line, BODY, p.on));
+    }
+    if summary.offer_habits {
+        lines = lines.push(
+            container(para(s::history_import_habits_hint(), BODY, p.dim)).padding(Padding {
+                top: 8.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            }),
+        );
+    }
+    let actions = if summary.offer_habits {
+        vec![
+            kind_button(look, Kind::Text, s::close(), None, 40.0, Some(x(X::Cancel))),
+            kind_button(
+                look,
+                Kind::Filled,
+                s::history_import_habits_on(),
+                None,
+                40.0,
+                Some(Message::Listens(Ls::HabitsOn)),
+            ),
+        ]
+    } else {
+        vec![kind_button(
+            look,
+            Kind::Filled,
+            s::close(),
+            None,
+            40.0,
+            Some(x(X::Cancel)),
+        )]
+    };
+    let body = column![
+        title(app, s::history_import_section()),
+        container(
+            scrollable(lines)
+                .style(styles::scrollbar(p))
+                .height(Length::Shrink),
+        )
+        .max_height(fields_room(f, 48.0)),
+        buttons(actions),
+    ]
+    .spacing(20);
+    modal(app, f, 480.0, body.into())
 }
 
 /// The tracks the analysis could not analyse: each file and why.
