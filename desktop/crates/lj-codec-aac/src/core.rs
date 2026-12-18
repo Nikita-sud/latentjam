@@ -1221,6 +1221,8 @@ const ID_SCE: u32 = 0;
 const ID_CPE: u32 = 1;
 const ID_CCE: u32 = 2;
 const ID_LFE: u32 = 3;
+/// Spectral coefficients an LFE element may carry (see [`FrameDecoder::limit_lfe`]).
+const LFE_LINES: usize = 12;
 const ID_DSE: u32 = 4;
 const ID_PCE: u32 = 5;
 const ID_FIL: u32 = 6;
@@ -1490,6 +1492,27 @@ impl FrameDecoder {
     }
 
     /// The slot an element of `kind` and `tag` fills in this access unit.
+    /// The LFE element's band limit. From memory of ISO/IEC 13818-7 and 14496-3 (no copy of
+    /// either is at hand, so this rests on memory, not the text): the LFE element has the
+    /// syntax of a single channel element, with restrictions on the encoder: long windows only
+    /// (enforced where the element is read: other windows damage the frame), and only its
+    /// lowest 12 spectral coefficients may be non-zero, so max_sfb need only reach the band
+    /// that holds coefficient 11. A stream that codes more bands is read to their end (the bit
+    /// stream stays in step, and `max_sfb` is never past the rate's band count: the ICS info
+    /// refuses that), and its lines from 12 up are dropped here, after TNS and coupling, before
+    /// the filterbank: the LFE output is the one a conforming stream gives, and a stream that
+    /// merely signals spare zero bands still plays.
+    fn limit_lfe(&mut self) {
+        let Some(program) = self.program.as_ref() else {
+            return;
+        };
+        for slot in program.slots.iter().filter(|s| s.kind == Kind::Lfe) {
+            if let Some(c) = self.channel.get_mut(slot.first) {
+                c.coefficient[LFE_LINES..].fill(0.0);
+            }
+        }
+    }
+
     fn slot(&self, kind: Kind, tag: u32) -> Option<Slot> {
         let p = self.program.as_ref()?;
         let i = p.slot_for(kind, tag as u8, &self.filled)?;
@@ -1732,6 +1755,9 @@ impl FrameDecoder {
                 apply_tns(c, rate_index);
             }
             failed = !self.couple_spectra(true);
+        }
+        if !failed {
+            self.limit_lfe();
         }
         let samples = self.frame_samples();
         let channels = self.output_channels;
