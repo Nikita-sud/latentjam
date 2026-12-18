@@ -6,14 +6,20 @@ on:
       - "desktop/**"
       - "tools/desktop/**"
       - "tools/fuzz/corpus/**"
-      - "androidApp/src/main/assets/ml/*.onnx"
+      - "androidApp/src/main/assets/ml/**"
+      - "branding/**"
+      - "LICENSE"
+      - "NOTICE"
       - ".github/workflows/desktop.yml"
   pull_request:
     paths:
       - "desktop/**"
       - "tools/desktop/**"
       - "tools/fuzz/corpus/**"
-      - "androidApp/src/main/assets/ml/*.onnx"
+      - "androidApp/src/main/assets/ml/**"
+      - "branding/**"
+      - "LICENSE"
+      - "NOTICE"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
 permissions:
