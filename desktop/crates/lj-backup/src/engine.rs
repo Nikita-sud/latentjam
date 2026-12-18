@@ -24,6 +24,7 @@ use lj_library::{AlbumSort, DefaultPlaylists, Playlist, PlaylistStore, SongSort,
 use crate::codec::{self, BackupListen, BackupPlaylist, Snapshot, TrackReference};
 use crate::dismissals;
 use crate::eq_presets;
+use crate::merges::{self, DUPLICATE_MERGES_FILE};
 use crate::resolve::Resolver;
 use crate::settings::{
     sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
@@ -40,7 +41,7 @@ pub const BACKUP_SETTINGS_FILE: &str = "backup_settings.txt";
 pub const MAX_CAPTURE_HISTORY: usize = 500_000;
 
 /// Every file of the data folder a backup reads or a restore may write.
-pub const FILES: [&str; 8] = [
+pub const FILES: [&str; 9] = [
     PLAYLISTS_FILE_NAME,
     names::FAVORITES,
     names::LISTENING_HISTORY,
@@ -49,6 +50,8 @@ pub const FILES: [&str; 8] = [
     names::SMART_EXCLUSIONS,
     DUPLICATE_DISMISSALS_FILE,
     BACKUP_SETTINGS_FILE,
+    // Read only: where the duplicate finder's merged copies went (see `merged_copy_survivors`).
+    DUPLICATE_MERGES_FILE,
 ];
 
 /// The files as read: name to bytes, `None` for a file that does not exist.
@@ -242,6 +245,7 @@ struct Stores {
     /// The exclusions' store, shared: it holds what they wrote.
     exclusions_lines: MemoryLinesStore,
     dismissals: Option<String>,
+    merges: Option<String>,
 }
 
 impl Stores {
@@ -280,6 +284,10 @@ impl Stores {
             exclusions_lines,
             dismissals: files
                 .get(DUPLICATE_DISMISSALS_FILE)
+                .and_then(Option::as_ref)
+                .map(|b| String::from_utf8_lossy(b).into_owned()),
+            merges: files
+                .get(DUPLICATE_MERGES_FILE)
                 .and_then(Option::as_ref)
                 .map(|b| String::from_utf8_lossy(b).into_owned()),
         })
@@ -571,6 +579,8 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         }
     }
     let lookup = |id: &str| -> Option<String> { resolved.get(id).cloned().flatten() };
+    let survivor_of =
+        merged_copy_survivors(snapshot, mode, sections, &stores, &current_tracks, &lookup);
 
     let mut report = RestoreReport {
         completed_sections: Vec::new(),
@@ -596,19 +606,23 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             .map(|b| Playlist {
                 id: b.id.clone(),
                 name: b.name.clone(),
-                track_ids: b
-                    .track_reference_ids
-                    .iter()
-                    .filter_map(|id| lookup(id))
-                    .collect(),
+                track_ids: merges::merged_list(
+                    b.track_reference_ids
+                        .iter()
+                        .filter_map(|id| lookup(id))
+                        .collect(),
+                    &*survivor_of,
+                ),
                 created_at_ms: b.created_at_ms,
                 include_in_smart: b.include_in_smart,
                 custom_artwork_ref: None,
-                added_track_ids: b
-                    .added_track_reference_ids
-                    .iter()
-                    .filter_map(|id| lookup(id))
-                    .collect(),
+                added_track_ids: merges::merged_list(
+                    b.added_track_reference_ids
+                        .iter()
+                        .filter_map(|id| lookup(id))
+                        .collect(),
+                    &*survivor_of,
+                ),
             })
             .collect();
         stores.playlists.update(|stored| match mode {
@@ -641,7 +655,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         let imported: Vec<lj_history::TrackId> = snapshot
             .favorite_track_reference_ids
             .iter()
-            .filter_map(|id| lookup(id))
+            .filter_map(|id| lookup(id).map(|id| survivor_of(&id)))
             .filter(|id| seen.insert(id.clone()))
             .map(lj_history::TrackId::new)
             .collect();
@@ -670,7 +684,9 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         let imported: Vec<ListenEvent> = snapshot
             .listening_history
             .iter()
-            .filter_map(|e| lookup(&e.track_reference_id).map(|id| listen_event(e, &id)))
+            .filter_map(|e| {
+                lookup(&e.track_reference_id).map(|id| listen_event(e, &survivor_of(&id)))
+            })
             .collect();
         report.listening_events_applied = match mode {
             RestoreMode::Replace => {
@@ -801,6 +817,43 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     report.resolved_track_references = resolved_count;
     report.unresolved_track_references = resolved.len() - resolved_count;
     Ok(Plan { report, writes })
+}
+
+/// `mergedCopySurvivors`: where a restored playlist row, heart or listen lands. On its own track,
+/// or, for a copy a duplicate merge put into another one (`duplicate_merges.txt`), on that track:
+/// a backup made before the merge names the copy, which the library still knows while it is
+/// hidden, and restored as written its listens stood beside the ones the merge had moved.
+///
+/// A copy the library shows is a track of its own and keeps what the backup gives it. Shown is
+/// read as it will be once this restore is done: a replace that brings its own hidden list
+/// un-hides every copy that list does not name.
+fn merged_copy_survivors(
+    snapshot: &Snapshot,
+    mode: RestoreMode,
+    sections: &Sections,
+    stores: &Stores,
+    current_tracks: &[TrackDescriptor],
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Box<dyn Fn(&str) -> String> {
+    let map = merges::decode(stores.merges.as_deref());
+    if map.is_empty() {
+        return Box::new(|id: &str| id.to_owned());
+    }
+    let hidden: HashSet<String> = if sections.hidden_tracks && mode == RestoreMode::Replace {
+        snapshot
+            .hidden_track_reference_ids
+            .iter()
+            .filter_map(|id| lookup(id))
+            .collect()
+    } else {
+        stores.hidden.iter().cloned().collect()
+    };
+    let shown: HashSet<String> = current_tracks
+        .iter()
+        .map(|t| t.id.0.clone())
+        .filter(|id| !hidden.contains(id))
+        .collect();
+    Box::new(move |id: &str| map.survivor_of(id, &|t| shown.contains(t)))
 }
 
 /// `heldOnThisDevice`: the unconfirmed ids this device's own lists hold today for a track the

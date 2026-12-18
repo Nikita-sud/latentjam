@@ -1,0 +1,380 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Settings → Library → Audio duplicates (SettingsScreens.kt, `DuplicatesSettings`): the
+//! finder's progress, then a summary with "Keep recommended copies" and a card a group, each copy
+//! with its facts and path; "Keep selected copy" asks first, as the phone does.
+
+use iced::widget::{button, column, container, progress_bar, row, scrollable, Space};
+use iced::{Alignment, Background, Border, Length, Padding};
+
+use super::dialogs::{buttons, modal, title};
+use super::pages::card;
+use super::El;
+use crate::app::duplicates::{megabytes, Ask, Dp};
+use crate::app::extra::X;
+use crate::app::{App, Message};
+use crate::i18n::{fmt, tmpl};
+use crate::strings as s;
+use crate::theme::styles::{self, Kind};
+use crate::theme::{alpha, Type, BODY, CAPTION, SECONDARY, SEMIBOLD};
+use crate::ui::components::{icon_button, kind_button, label, para};
+use crate::ui::icons::Icon;
+use crate::ui::layout::Frame;
+use crate::ui::widgets::clip::clip;
+use lj_duplicates::{DuplicateCopy, DuplicateGroup};
+
+fn dp(d: Dp) -> Message {
+    Message::Duplicates(d)
+}
+
+fn dotted(parts: Vec<String>) -> String {
+    parts
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
+/// A radio mark (20 px): a ring, with a dot when chosen.
+fn radio<'a>(app: &'a App, on: bool) -> El<'a> {
+    let p = app.look.p;
+    let ink = if on { p.primary } else { p.dim };
+    let dot: El<'a> = if on {
+        container(Space::new())
+            .width(10.0)
+            .height(10.0)
+            .style(styles::rounded(ink, 5.0))
+            .into()
+    } else {
+        Space::new().into()
+    };
+    container(dot)
+        .width(20.0)
+        .height(20.0)
+        .center_x(20.0)
+        .center_y(20.0)
+        .style(move |_| container::Style {
+            border: Border {
+                color: ink,
+                width: 2.0,
+                radius: 10.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// One copy (`DuplicateCopyRow`): format · kbps · MB, else the file's name; its path; album ·
+/// listens · ♥; "Recommended"; and "Hide this copy".
+fn copy_row<'a>(
+    app: &'a App,
+    group: &'a DuplicateGroup,
+    copy: &'a DuplicateCopy,
+    chosen: bool,
+    enabled: bool,
+) -> El<'a> {
+    let p = app.look.p;
+    let t = &copy.track;
+    let facts: Vec<String> = [
+        copy.format.clone(),
+        copy.bitrate_kbps.map(|k| fmt(tmpl::kbps(), &[&k])),
+        t.size_bytes.map(megabytes),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let headline = if facts.is_empty() {
+        t.file_name
+            .clone()
+            .or_else(|| t.folder_path.clone())
+            .or_else(|| t.title.clone())
+            .unwrap_or_else(|| s::untitled().to_string())
+    } else {
+        dotted(facts.clone())
+    };
+    let path: Vec<String> = [
+        t.folder_path
+            .as_deref()
+            .map(|f| f.trim_end_matches('/').to_string())
+            .filter(|f| !f.is_empty()),
+        t.file_name.clone().filter(|_| !facts.is_empty()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let details = dotted(
+        [
+            t.album.clone(),
+            (copy.plays > 0).then(|| s::listens(copy.plays as usize)),
+            copy.favorite.then(|| "\u{2665}".to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    );
+    let mut words = column![clip(headline, BODY).color(p.on)].spacing(2);
+    if !path.is_empty() {
+        words = words.push(clip(path.join("/"), CAPTION).color(p.dim));
+    }
+    if !details.is_empty() {
+        words = words.push(clip(details, CAPTION).color(p.dim));
+    }
+    if copy.track.id == group.recommended.track.id {
+        words = words.push(label(s::dup_recommended(), CAPTION, p.primary));
+    }
+    let key = group.key();
+    let id = t.id.0.clone();
+    let pick = button(
+        row![radio(app, chosen), words.width(Length::Fill)]
+            .spacing(12)
+            .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([8.0, 4.0]))
+    .width(Length::Fill)
+    .style(styles::bare(p.on))
+    .on_press_maybe(enabled.then(|| dp(Dp::Choose(key.clone(), id.clone()))));
+    row![
+        pick,
+        icon_button(
+            Icon::VisibilityOff,
+            32.0,
+            18.0,
+            p.dim,
+            None,
+            false,
+            enabled.then(|| dp(Dp::HideCopy(key, id))),
+            s::dup_hide_copy(),
+            p
+        )
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// A group (`DuplicateGroupCard`).
+fn group_card<'a>(app: &'a App, group: &'a DuplicateGroup, enabled: bool) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let survivor = app.dups.survivor(group);
+    let sub = dotted(
+        [
+            survivor.track.artist.clone(),
+            Some(fmt(tmpl::dup_copies(), &[&group.copies.len()])),
+            Some(fmt(
+                tmpl::dup_reclaimable(),
+                &[&megabytes(
+                    group.reclaimable_bytes_keeping(&survivor.track.id.0),
+                )],
+            )),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    );
+    let mut body = column![
+        clip(
+            survivor
+                .track
+                .title
+                .clone()
+                .unwrap_or_else(|| s::untitled().to_string()),
+            Type::new(16.0, 22.0, SEMIBOLD)
+        )
+        .color(p.on),
+        clip(sub, SECONDARY).color(p.dim),
+    ]
+    .spacing(2);
+    for (i, copy) in group.copies.iter().enumerate() {
+        if i > 0 {
+            body = body.push(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(1.0)
+                    .style(styles::line(p.line)),
+            );
+        }
+        body = body.push(copy_row(
+            app,
+            group,
+            copy,
+            copy.track.id == survivor.track.id,
+            enabled,
+        ));
+    }
+    let key = group.key();
+    body = body.push(buttons(vec![
+        kind_button(
+            look,
+            Kind::Text,
+            s::dup_not_duplicates(),
+            None,
+            36.0,
+            enabled.then(|| dp(Dp::Dismiss(key.clone()))),
+        ),
+        kind_button(
+            look,
+            Kind::Filled,
+            s::dup_keep_selected(),
+            None,
+            36.0,
+            enabled.then(|| dp(Dp::AskKeep(key))),
+        ),
+    ]));
+    container(body.spacing(6))
+        .padding(Padding::from([14.0, 16.0]))
+        .width(Length::Fill)
+        .style(styles::rounded(p.highest, look.r(12.0)))
+        .into()
+}
+
+/// Settings → Library's "Audio duplicates" card; only with SMART on, as on the phone.
+pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let d = &app.dups;
+    let enabled = !d.busy && d.scanning.is_none();
+    let mut body = column![para(s::dup_body(), SECONDARY, p.dim)].spacing(12);
+    if let Some(done) = d.scanning {
+        body = body.push(label(s::dup_scanning(), BODY, p.on)).push(
+            progress_bar(0.0..=1.0, done)
+                .girth(4.0)
+                .style(move |_| progress_bar::Style {
+                    background: Background::Color(alpha(p.primary, 0.2)),
+                    bar: Background::Color(p.primary),
+                    border: Border::default(),
+                }),
+        );
+    } else if d.failed {
+        body = body
+            .push(para(s::manage_failed(), BODY, p.on))
+            .push(kind_button(
+                look,
+                Kind::Tonal,
+                s::retry(),
+                None,
+                36.0,
+                Some(dp(Dp::Find)),
+            ));
+    } else if !d.asked {
+        body = body.push(kind_button(
+            look,
+            Kind::Tonal,
+            s::dup_find(),
+            None,
+            36.0,
+            (!d.busy).then_some(dp(Dp::Find)),
+        ));
+    } else if d.groups.is_empty() {
+        body = body
+            .push(para(s::dup_empty(), BODY, p.on))
+            .push(kind_button(
+                look,
+                Kind::Text,
+                s::dup_find(),
+                None,
+                36.0,
+                (!d.busy).then_some(dp(Dp::Find)),
+            ));
+    } else {
+        let reclaimable: i64 = d
+            .groups
+            .iter()
+            .map(|g| g.reclaimable_bytes_keeping(&d.survivor(g).track.id.0))
+            .sum();
+        let extra: usize = d.groups.iter().map(|g| g.copies.len() - 1).sum();
+        body = body.push(
+            row![
+                column![
+                    label(
+                        fmt(
+                            tmpl::dup_summary(),
+                            &[&d.groups.len(), &megabytes(reclaimable)]
+                        ),
+                        Type::new(14.0, 20.0, SEMIBOLD),
+                        p.on
+                    ),
+                    label(fmt(tmpl::dup_extra(), &[&extra]), CAPTION, p.dim),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                kind_button(
+                    look,
+                    Kind::Tonal,
+                    s::dup_keep_recommended(),
+                    None,
+                    36.0,
+                    enabled.then_some(dp(Dp::AskKeepAll)),
+                ),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+        body = body.push(label(
+            s::dup_groups().to_uppercase(),
+            Type::new(12.0, 16.0, crate::theme::MEDIUM),
+            p.dim,
+        ));
+        for group in &d.groups {
+            body = body.push(group_card(app, group, enabled));
+        }
+    }
+    card(app, s::dup_title(), body.into())
+}
+
+/// The merge question: what stays, that the other copies are hidden (the only choice here: the
+/// desktop never deletes a file).
+pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let others: usize = ask.merges.iter().map(|(g, _)| g.copies.len() - 1).sum();
+    let mut words = column![].spacing(8);
+    if ask.merges.len() > 1 {
+        words = words.push(para(
+            fmt(tmpl::dup_merge_all(), &[&ask.merges.len()]),
+            BODY,
+            p.dim,
+        ));
+    }
+    words = words.push(para(fmt(tmpl::dup_merge_body(), &[&others]), BODY, p.dim));
+    words = words.push(
+        row![radio(app, true), label(s::dup_hide_files(), BODY, p.on)]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    );
+    modal(
+        app,
+        f,
+        460.0,
+        column![
+            title(app, s::dup_title()),
+            container(scrollable(words).style(styles::scrollbar(p)))
+                .max_height((f.height - 260.0).max(120.0)),
+            buttons(vec![
+                kind_button(
+                    look,
+                    Kind::Text,
+                    s::cancel(),
+                    None,
+                    40.0,
+                    Some(Message::X(X::Cancel))
+                ),
+                kind_button(
+                    look,
+                    Kind::Filled,
+                    if ask.merges.len() > 1 {
+                        s::dup_keep_recommended()
+                    } else {
+                        s::dup_keep_selected()
+                    },
+                    None,
+                    40.0,
+                    Some(dp(Dp::Merge))
+                ),
+            ]),
+        ]
+        .spacing(20)
+        .into(),
+    )
+}

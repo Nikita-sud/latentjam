@@ -8,6 +8,7 @@ mod backup;
 mod bar;
 mod big;
 mod dialogs;
+mod duplicates;
 #[cfg(test)]
 mod eq_preset_shots;
 mod folders;

@@ -26,7 +26,7 @@ fn x(m: X) -> Message {
 }
 
 /// The dialog's box: 24 padding, radius 24, over a scrim; a click on the scrim is Cancel.
-fn modal<'a>(app: &'a App, f: &Frame, width: f32, inner: El<'a>) -> El<'a> {
+pub(super) fn modal<'a>(app: &'a App, f: &Frame, width: f32, inner: El<'a>) -> El<'a> {
     let p = app.look.p;
     let width = width.min(f.width - 32.0).max(280.0);
     let boxed = container(inner)
@@ -63,7 +63,7 @@ fn fields_room(f: &Frame, head: f32) -> f32 {
     (f.height - 96.0 - 36.0 - 40.0 - 40.0 - head).max(120.0)
 }
 
-fn title<'a>(app: &'a App, t: &str) -> El<'a> {
+pub(super) fn title<'a>(app: &'a App, t: &str) -> El<'a> {
     label(
         t.to_string(),
         Type::new(22.0, 28.0, SEMIBOLD),
@@ -71,7 +71,7 @@ fn title<'a>(app: &'a App, t: &str) -> El<'a> {
     )
 }
 
-fn buttons<'a>(items: Vec<El<'a>>) -> El<'a> {
+pub(super) fn buttons<'a>(items: Vec<El<'a>>) -> El<'a> {
     let mut r = row![Space::new().width(Length::Fill)]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -777,6 +777,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         Dialog::M3u(offer) => m3u_dialog(app, f, offer),
         Dialog::Backup(ask) => backup_dialog(app, f, ask),
         Dialog::HistoryImported(summary) => history_imported_dialog(app, f, summary),
+        Dialog::Duplicates(ask) => super::duplicates::dialog(app, f, ask),
         Dialog::HowSmart => modal(
             app,
             f,

@@ -11,7 +11,7 @@
 //! tracks to this library.
 //!
 //! Two files are the backup's own: `duplicate_dismissals.txt` keeps the duplicate finder's
-//! verdicts and `backup_settings.txt` the phone settings the desktop has no switch for, so a
+//! verdicts (`duplicate_merges.txt`, its merges, is read by a restore and never carried) and `backup_settings.txt` the phone settings the desktop has no switch for, so a
 //! phone's backup restored here and exported again gives them back to the phone.
 //!
 //! [`export_to_path`] writes a backup; [`restore_from_path`] applies one, every section or none,
@@ -26,6 +26,7 @@ pub mod dismissals;
 pub mod engine;
 pub mod eq_presets;
 pub mod kt;
+pub mod merges;
 pub mod resolve;
 pub mod settings;
 
