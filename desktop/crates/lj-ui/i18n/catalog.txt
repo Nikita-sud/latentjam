@@ -638,3 +638,27 @@ menu_window : Window
 menu_minimize : Minimize
 menu_zoom : Zoom
 menu_bring_all_to_front : Bring All to Front
+## Settings → Library → Audio duplicates (the phone's DUPLICATES page).
+dup_title = settings_duplicates
+dup_body = settings_duplicates_body
+dup_scanning = settings_duplicates_scanning
+dup_empty = settings_duplicates_empty
+dup_summary = duplicates_summary_title
+dup_extra = duplicates_summary_extra
+dup_copies = duplicates_copy_count
+dup_groups = duplicates_groups
+dup_keep_recommended = duplicates_keep_recommended
+dup_keep_selected = duplicates_keep_selected
+dup_not_duplicates = duplicates_not_duplicates
+dup_recommended = duplicates_recommended
+dup_hide_copy = duplicates_hide_copy
+dup_hide_files = duplicates_hide_files
+dup_merge_all = duplicates_merge_all_confirm
+dup_merge_body = duplicates_merge_confirm_body
+dup_reclaimable = duplicates_reclaimable
+dup_merged = snack_duplicates_merged
+dup_dismissed = snack_duplicates_dismissed
+retry = action_retry
+## Settings → Library → Audio duplicates: the button that starts the comparison (the phone
+## compares as its page opens; the desktop compares when asked).
+dup_find : Find duplicates
