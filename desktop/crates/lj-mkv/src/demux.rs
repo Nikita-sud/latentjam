@@ -28,14 +28,25 @@ const MAX_LACED: usize = 256;
 const RESYNC_BUDGET: u64 = 64 << 20;
 /// Level-1 elements one walk of the Segment looks at, at most.
 const MAX_LEVEL1: usize = 1 << 20;
+/// Without Cues, the last cluster is looked for in this much of the file's end, then in
+/// [`TAIL_WIDE`] when that holds no cluster start (one long cluster).
+const TAIL: u64 = 1 << 20;
+const TAIL_WIDE: u64 = 16 << 20;
+/// The estimate reads at most this much of the last cluster, and this many blocks.
+const ESTIMATE_BYTES: u64 = 32 << 20;
+const ESTIMATE_BLOCKS: usize = 100_000;
 
 /// The Segment's Info.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentInfo {
     /// Nanoseconds per tick of the Segment's timestamps (default 1,000,000: milliseconds).
     pub timestamp_scale: u64,
-    /// The Segment's duration in ticks (a float), when stated.
+    /// The Segment's duration in ticks (a float), when stated; else estimated from the last
+    /// block of the audio track, when one was found ([`duration_estimated`](Self::duration_estimated)).
     pub duration: Option<f64>,
+    /// The file states no Duration and [`duration`](Self::duration) is the end of its last
+    /// audio block (from the Cues, else from the clusters at the end of the file).
+    pub duration_estimated: bool,
     pub title: Option<String>,
 }
 
@@ -44,6 +55,7 @@ impl Default for SegmentInfo {
         SegmentInfo {
             timestamp_scale: 1_000_000,
             duration: None,
+            duration_estimated: false,
             title: None,
         }
     }
@@ -539,7 +551,7 @@ impl<R: Read + Seek> MkvDemuxer<R> {
                 }
             }
         }
-        Ok(MkvDemuxer {
+        let mut d = MkvDemuxer {
             src,
             doc_type: layout.doc_type,
             seg_data: layout.seg_data,
@@ -557,7 +569,105 @@ impl<R: Read + Seek> MkvDemuxer<R> {
             data: Vec::new(),
             frames: Vec::new(),
             damaged: 0,
-        })
+        };
+        if d.info.duration_ns().is_none() {
+            if let Some(ticks) = d.estimate_end_ticks()? {
+                d.info.duration = Some(ticks as f64);
+                d.info.duration_estimated = true;
+            }
+        }
+        Ok(d)
+    }
+
+    /// The end of the audio track's last block, in ticks: for a file that states no Duration
+    /// (a recording cut short, a stream saved to disk). The last cluster is the last cue
+    /// point's, or the last cluster start in the file's end; it alone is read, bounded, and the
+    /// demuxer is left where it was. A block's length is its BlockDuration, else the track's
+    /// DefaultDuration per frame, else nothing (the estimate is then short by one block).
+    fn estimate_end_ticks(&mut self) -> Result<Option<i64>> {
+        let Some(start) = self.last_cluster_start()? else {
+            return Ok(None);
+        };
+        // The clusters noted while reading here would make the seek walk start at the last.
+        let saved = (self.pos, self.cluster, self.ended, self.damaged);
+        let known = std::mem::take(&mut self.clusters);
+        self.pos = start;
+        self.cluster = None;
+        self.ended = false;
+        let stop = start.saturating_add(ESTIMATE_BYTES);
+        let mut last: Option<BlockInfo> = None;
+        for _ in 0..ESTIMATE_BLOCKS {
+            if self.pos > stop {
+                break;
+            }
+            match self.next_block()? {
+                Some(b) => {
+                    if last.is_none_or(|l| b.timestamp >= l.timestamp) {
+                        last = Some(b);
+                    }
+                }
+                None => break,
+            }
+        }
+        (self.pos, self.cluster, self.ended, self.damaged) = saved;
+        self.clusters = known;
+        let Some(b) = last else {
+            return Ok(None);
+        };
+        let scale = self.info.timestamp_scale.max(1);
+        let length = match b.duration {
+            Some(ticks) => ticks as i64,
+            None => self.tracks[self.track]
+                .default_duration_ns
+                .map_or(0, |ns| (ns.saturating_mul(b.frames as u64) / scale) as i64),
+        };
+        Ok(Some(b.timestamp.saturating_add(length).max(0)))
+    }
+
+    /// Where the last cluster starts: the last Cluster ID in the file's last megabyte that reads
+    /// as a cluster header, else the last cue point that is a cluster (the Cues may point at
+    /// every few clusters only), else the last cluster start in a wider end.
+    fn last_cluster_start(&mut self) -> Result<Option<u64>> {
+        if let Some(at) = self.last_cluster_in(TAIL)? {
+            return Ok(Some(at));
+        }
+        for &(_, at) in self.cues.iter().rev().take(4) {
+            if matches!(read_header(&mut self.src, at), Ok(Some(h)) if h.id == ebml::CLUSTER) {
+                return Ok(Some(at));
+            }
+        }
+        self.last_cluster_in(TAIL_WIDE)
+    }
+
+    /// The last cluster start in the Segment's last `tail` bytes (never before the first).
+    fn last_cluster_in(&mut self, tail: u64) -> Result<Option<u64>> {
+        const ID: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
+        {
+            let from = self.seg_end.saturating_sub(tail).max(self.first_cluster);
+            let mut found = None;
+            let mut pos = from;
+            while pos + 4 <= self.seg_end {
+                let w = self.src.peek(pos, 64 * 1024)?;
+                if w.len() < 4 {
+                    break;
+                }
+                let hits: Vec<u64> = w
+                    .windows(4)
+                    .enumerate()
+                    .filter(|(_, x)| *x == ID)
+                    .map(|(i, _)| pos + i as u64)
+                    .collect();
+                let step = (w.len() - 3) as u64;
+                for at in hits {
+                    if matches!(read_header(&mut self.src, at), Ok(Some(h)) if h.id == ebml::CLUSTER)
+                    {
+                        found = Some(at);
+                    }
+                }
+                pos += step;
+            }
+            Ok(found)
+        }
     }
 
     /// "matroska" or "webm".
