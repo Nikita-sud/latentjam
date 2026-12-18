@@ -395,6 +395,51 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             Message::X(X::EqPreset(i)),
         ));
     }
+    // Then the ones the listener saved, and what can be done with them
+    // (EqualizerCustomPresets.kt:64-98).
+    let saved = app.saved_eq_presets();
+    let playing = app.playing_eq_preset(&saved);
+    for (i, preset) in saved.iter().enumerate() {
+        chips.push(chip(
+            look,
+            &preset.name,
+            playing == Some(i),
+            crate::app::eq_presets::ep(crate::app::eq_presets::Ep::Apply(i)),
+        ));
+    }
+    let preset_tools = {
+        use crate::app::eq_presets::{ep, Ep};
+        // A curve that is not heard is not offered for saving: the equalizer must be on.
+        let mut r = row![kind_button(
+            look,
+            Kind::Tonal,
+            s::eq_preset_save(),
+            None,
+            32.0,
+            eq.enabled.then(|| ep(Ep::AskSave))
+        )]
+        .spacing(8);
+        if playing.is_some() {
+            r = r
+                .push(kind_button(
+                    look,
+                    Kind::Text,
+                    s::rename(),
+                    None,
+                    32.0,
+                    Some(ep(Ep::AskRename)),
+                ))
+                .push(kind_button(
+                    look,
+                    Kind::Text,
+                    s::delete(),
+                    None,
+                    32.0,
+                    Some(ep(Ep::AskDelete)),
+                ));
+        }
+        r
+    };
     let curve_w = (width - 36.0).clamp(200.0, 620.0);
     let scale = crate::ui::icons::scale().max(1.0);
     let (img, headroom) = curve(
@@ -475,6 +520,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         s::presets(),
         column![
             chips_row(chips),
+            preset_tools,
             row![
                 label(s::freq_response(), BODY, p.on),
                 Space::new().width(Length::Fill),

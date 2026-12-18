@@ -120,6 +120,8 @@ pub enum Dialog {
     AnalysisFailures,
     /// "Rebuild SMART analysis?"
     RebuildSmart,
+    /// Save, rename or delete a saved equalizer preset.
+    EqPreset(super::eq_presets::EqDialog),
     /// "How SMART works".
     HowSmart,
     /// What picked or opened M3U files came to, before anything is written.
@@ -257,6 +259,8 @@ pub enum X {
     DocFailed,
     /// Settings → SMART's status, Rebuild and the log export.
     Smart(super::smart_page::Sp),
+    /// Settings → Sound's saved equalizer presets.
+    EqPresets(super::eq_presets::Ep),
 }
 
 pub struct State {
@@ -305,6 +309,8 @@ pub struct State {
     pub m3u_waiting: Vec<PathBuf>,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
+    /// Settings → Sound's saved equalizer presets.
+    pub eq_presets: super::eq_presets::EqPresets,
 }
 
 impl State {
@@ -349,6 +355,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             smart: Default::default(),
+            eq_presets: Default::default(),
         }
     }
 
@@ -1526,6 +1533,7 @@ impl App {
             }
             X::DocFailed => self.snack(s::doc_open_failed().to_string(), None),
             X::Smart(p) => self.update_smart(p),
+            X::EqPresets(e) => self.update_eq_presets(e),
             X::RestoreHidden => {
                 let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
                 if let Err(e) = self.x.stores.unhide(&all) {
@@ -2015,6 +2023,10 @@ impl App {
             }
             Some(Dialog::ClearHistory) => self.update_x(X::ClearHistory),
             Some(Dialog::RebuildSmart) => self.update_smart(super::smart_page::Sp::Rebuild),
+            Some(d @ Dialog::EqPreset(_)) => {
+                self.x.dialog = Some(d);
+                self.update_eq_presets(super::eq_presets::Ep::Confirm)
+            }
             other => {
                 self.x.dialog = other;
                 Task::none()

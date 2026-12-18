@@ -280,6 +280,9 @@ impl App {
             crossfade_seconds: self.ps.crossfade_seconds,
             normalize_volume: self.ps.normalize_volume,
             adaptive_crossfade: self.ps.adaptive_crossfade,
+            custom_equalizer_presets: lj_backup::eq_presets::decode(
+                &self.settings.equalizer_presets,
+            ),
         }
     }
 
@@ -317,6 +320,7 @@ impl App {
         st.smart_queue_length = d.smart_queue_length;
         st.artist_variety = d.artist_variety;
         st.learn_from_habits = d.learn_from_habits;
+        st.equalizer_presets = lj_backup::eq_presets::encode(&d.custom_equalizer_presets);
         st.save(&self.deps.dirs.data);
         if history_was != d.save_listening_history {
             self.send(Command::SetHistoryEnabled(d.save_listening_history));
