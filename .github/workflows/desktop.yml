@@ -90,7 +90,7 @@ jobs:
             echo "::error title=apt-get update::Ubuntu's own package index could not be fetched"
             exit 1
           fi
-          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev python3
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev python3 desktop-file-utils
       - name: Rust toolchain
         run: |
           # On Windows on Arm the build and the tests are to be Arm's own, not x64 ones run by emulation.
@@ -150,3 +150,22 @@ jobs:
           $arch = if ($env:RUNNER_ARCH -eq "ARM64") { "arm64" } else { "x64" }
           $setup = ./tools/desktop/windows/package.ps1 -Arch $arch | Select-Object -Last 1
           ./tools/desktop/windows/check-installer.ps1 -Setup $setup -Exe desktop/target/release/latentjam.exe
+      # The Linux archive is built from the release binary, its launcher checked by the
+      # freedesktop.org validator, its contents listed, and it is installed into a temporary
+      # prefix and uninstalled again. Nothing is uploaded.
+      - name: Linux package
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          archive=$(tools/desktop/linux/package.sh | tail -n 1)
+          desktop-file-validate tools/desktop/linux/latentjam.desktop
+          tar -tvzf "$archive"
+          unpacked="$RUNNER_TEMP/linux-package"
+          prefix="$RUNNER_TEMP/linux-prefix"
+          mkdir -p "$unpacked"
+          tar -xzf "$archive" -C "$unpacked"
+          "$unpacked"/LatentJam-*/install.sh --prefix "$prefix"
+          desktop-file-validate "$prefix/share/applications/latentjam.desktop"
+          "$unpacked"/LatentJam-*/uninstall.sh --prefix "$prefix"
+          left=$(find "$prefix" -name '*latentjam*' -print; grep -rl latentjam "$prefix" || true)
+          if [ -n "$left" ]; then echo "left after uninstalling: $left"; exit 1; fi
