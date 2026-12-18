@@ -600,3 +600,35 @@ he: הבא הכל לחזית
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 he: חיפוש כפילויות
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+he: "%1$s" יועבר לאשפה.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+he: הרצועות שנבחרו (%1$d) יועברו לאשפה.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+he: לא ניתן להעביר את הקובץ לאשפה. דבר לא נמחק.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+he: "%1$s" יועבר לסל המיחזור.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+he: הרצועות שנבחרו (%1$d) יועברו לסל המיחזור.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+he: לא ניתן להעביר את הקובץ לסל המיחזור. דבר לא נמחק.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+he: העברת הקבצים האחרים לאשפה
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+he: העברת הקבצים האחרים לסל המיחזור

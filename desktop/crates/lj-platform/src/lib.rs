@@ -49,6 +49,9 @@ pub mod instance;
 /// How much memory the program may use (physical memory, or a container's limit).
 pub mod memory;
 
+/// Moving a file to the system's Trash or Recycle Bin, never deleting it.
+pub mod trash;
+
 /// The models and data packs that came with the program: inside the app bundle on macOS, beside
 /// the program on Windows, beside the program or under its install prefix on Linux
 /// (`<exe dir>/ml`, then `<exe dir>/../share/latentjam/ml`).

@@ -1353,6 +1353,11 @@ impl App {
                     return self.key_delete();
                 }
             }
+            Action::DeleteFromDevice => {
+                if !self.big {
+                    return self.key_delete_from_device();
+                }
+            }
             Action::Favorite => return self.key_favorite(),
             Action::Info => return self.key_info(),
             Action::EditTags => return self.key_edit(),

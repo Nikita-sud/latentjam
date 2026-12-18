@@ -592,3 +592,35 @@ id: Bawa Semua ke Depan
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 id: Cari duplikat
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+id: "%1$s" akan dipindahkan ke Tempat Sampah.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+id: Lagu yang dipilih (%1$d) akan dipindahkan ke Tempat Sampah.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+id: File tidak dapat dipindahkan ke Tempat Sampah. Tidak ada yang dihapus.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+id: "%1$s" akan dipindahkan ke Recycle Bin.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+id: Lagu yang dipilih (%1$d) akan dipindahkan ke Recycle Bin.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+id: File tidak dapat dipindahkan ke Recycle Bin. Tidak ada yang dihapus.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+id: Pindahkan file lainnya ke Sampah
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+id: Pindahkan file lainnya ke Recycle Bin

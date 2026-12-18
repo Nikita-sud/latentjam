@@ -592,3 +592,35 @@ ja: すべてを手前に移動
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 ja: 重複を検索
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+ja: 「%1$s」はゴミ箱に移動されます。
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+ja: 選択したトラック（%1$d）はゴミ箱に移動されます。
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+ja: ファイルをゴミ箱に移動できませんでした。何も削除されていません。
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+ja: 「%1$s」はごみ箱に移動されます。
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+ja: 選択したトラック（%1$d）はごみ箱に移動されます。
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+ja: ファイルをごみ箱に移動できませんでした。何も削除されていません。
+
+[dup_trash_files]
+en: Move the other files to the Trash
+ja: ほかのファイルをゴミ箱に移動
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+ja: ほかのファイルをごみ箱に移動
