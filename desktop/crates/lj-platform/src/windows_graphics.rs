@@ -10,6 +10,11 @@
 //! The list is the one the system keeps for DirectX (DXGI), the same list the window toolkit
 //! reads. Reading it makes no graphics device and wakes no card.
 
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use crate::card_memory;
+
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
 };
@@ -77,6 +82,39 @@ fn cards() -> Option<Vec<Card>> {
 /// Whether a real graphics card is there; `None` when that could not be found out.
 pub fn real_graphics_card() -> Option<bool> {
     real_among(&cards()?)
+}
+
+/// A start that went by a remembered answer: the cache folder and the answer, until the system
+/// has been asked again.
+static REMEMBERED: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
+
+/// [`real_graphics_card`] without the wait: the answer of the last start, from a file in `cache`
+/// (see `card_memory`). Follow it with [`ask_graphics_card_again`] once the window is up.
+pub fn real_graphics_card_remembered(cache: &Path) -> Option<bool> {
+    let start = card_memory::at_start(cache, real_graphics_card);
+    if let (true, Some(answer)) = (start.remembered, start.answer) {
+        *REMEMBERED.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((cache.to_path_buf(), answer));
+    }
+    start.answer
+}
+
+/// Asks the system once more, on a thread of its own, when this start went by a remembered
+/// answer, and keeps a changed answer for the next start. Once per run; later calls do nothing.
+pub fn ask_graphics_card_again() {
+    let Some((cache, remembered)) = REMEMBERED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    else {
+        return;
+    };
+    // No thread, no second question: the remembered answer then stays for another start.
+    let _ = std::thread::Builder::new()
+        .name("graphics-card".into())
+        .spawn(move || {
+            card_memory::ask_again(&cache, remembered, real_graphics_card);
+        });
 }
 
 #[cfg(test)]

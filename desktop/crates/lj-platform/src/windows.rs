@@ -36,7 +36,7 @@ pub use session::{on_session_end, SESSION_END_WINDOW_CLASS};
 #[path = "windows_graphics.rs"]
 mod graphics;
 
-pub use graphics::real_graphics_card;
+pub use graphics::{ask_graphics_card_again, real_graphics_card, real_graphics_card_remembered};
 
 const APP_FOLDER: &str = "LatentJam";
 

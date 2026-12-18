@@ -960,17 +960,26 @@ fn draws_in(said: &str) -> u32 {
         .sum()
 }
 
+/// What one measured start showed.
+struct Measured {
+    card: bool,
+    window_ms: u128,
+    frame_ms: u128,
+}
+
 /// One start for measuring: `backend` as the toolkit's switch takes it (none: its own choice),
 /// `song` to play into nothing from the start. Waits for the first drawn frame, then until
 /// `until` after the start, and writes what the program cost to `drawing.log`. Says whether a
-/// graphics card drew the window (the program's own line about it).
+/// graphics card drew the window (the program's own line about it), and when the window and its
+/// first drawn frame came. Without `table` nothing is written to `drawing.log`.
 fn measure(
     what: &str,
     backend: Option<&str>,
     home: &Path,
     song: Option<&Path>,
     until: Duration,
-) -> bool {
+    table: bool,
+) -> Measured {
     let shots = shots_dir();
     let log_path = shots.join(format!(
         "drawing-{}.log",
@@ -1043,13 +1052,19 @@ fn measure(
         "{what}: a song would have been heard:\n{text}"
     );
     use std::io::Write;
-    let mut table = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(shots.join("drawing.log"))
-        .unwrap();
+    let mut sink: Box<dyn Write> = if table {
+        Box::new(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(shots.join("drawing.log"))
+                .unwrap(),
+        )
+    } else {
+        Box::new(std::io::sink())
+    };
     writeln!(
-        table,
+        sink,
         "{what}\n  {card}\n  window after {window_ms} ms, first drawn frame after {frame_ms} ms\n  \
          at the first frame: private {:.0} MB, in memory {:.0} MB, processor {:.2} s\n  \
          after {} s: private {:.0} MB, in memory {:.0} MB, processor {:.2} s \
@@ -1082,7 +1097,11 @@ fn measure(
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "{what}: ended with {status}:\n{}", said());
-    card_line.is_some()
+    Measured {
+        card: card_line.is_some(),
+        window_ms,
+        frame_ms,
+    }
 }
 
 /// The program starts, draws, plays into nothing and closes in each way of drawing, and its own
@@ -1122,9 +1141,9 @@ fn what_drawing_costs_is_written_down() {
         ("tiny-skia", Some("tiny-skia")),
     ] {
         let at_rest = format!("{name}, at rest");
-        let card_at_rest = measure(&at_rest, backend, &home, None, AT_REST);
+        let card_at_rest = measure(&at_rest, backend, &home, None, AT_REST, true).card;
         let playing = format!("{name}, playing");
-        let card_playing = measure(&playing, backend, &home, Some(&song), PLAYING);
+        let card_playing = measure(&playing, backend, &home, Some(&song), PLAYING, true).card;
         let expected = match (backend, real) {
             (None, Some(real)) => Some(real),
             (None, None) => None,
@@ -1138,6 +1157,100 @@ fn what_drawing_costs_is_written_down() {
                 "{name}: a card drew the window (at rest, playing), with a real card: {real:?}"
             );
         }
+    }
+
+    // The answer about the graphics card is kept between starts. What that saves: the first
+    // drawn frame of starts that ask the system (the file taken away before each) beside starts
+    // that go by the file. One start scatters by tens of milliseconds on a runner, as much as
+    // the saving, so there are several of each and the middle one is the number to read.
+    const STARTS: usize = 5;
+    let memory = home
+        .join("cache")
+        .join(lj_platform::GRAPHICS_CARD_MEMORY_FILE);
+    let kept = || {
+        std::fs::read_to_string(&memory)
+            .ok()
+            .map(|t| t.trim().to_string())
+    };
+    let word = |real: bool| if real { "real" } else { "software" };
+    let mut lines = Vec::new();
+    for remembered in [false, true] {
+        let mut frames = Vec::new();
+        let mut windows = Vec::new();
+        for start in 1..=STARTS {
+            if !remembered {
+                let _ = std::fs::remove_file(&memory);
+            }
+            let name = format!(
+                "start {start} {}",
+                if remembered { "remembered" } else { "asked" }
+            );
+            let seen = measure(&name, None, &home, None, Duration::ZERO, false);
+            frames.push(seen.frame_ms);
+            windows.push(seen.window_ms);
+            if let Some(real) = real {
+                assert_eq!(seen.card, real, "{name}: a card drew the window");
+                assert_eq!(
+                    kept().as_deref(),
+                    Some(word(real)),
+                    "{name}: the kept answer"
+                );
+            }
+        }
+        let middle = |v: &[u128]| {
+            let mut v = v.to_vec();
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        lines.push(format!(
+            "  {}: window after {windows:?} ms (middle {}), first drawn frame after {frames:?} ms (middle {})",
+            if remembered {
+                "going by the kept answer"
+            } else {
+                "asking the system"
+            },
+            middle(&windows),
+            middle(&frames),
+        ));
+    }
+    {
+        use std::io::Write;
+        let mut table = std::fs::OpenOptions::new()
+            .append(true)
+            .open(shots_dir().join("drawing.log"))
+            .unwrap();
+        writeln!(
+            table,
+            "the program's choice, {STARTS} starts each way\n{}",
+            lines.join("\n")
+        )
+        .unwrap();
+    }
+
+    // A kept answer that is no longer true (the card taken out, or put in) lives for one start:
+    // that start goes by it, asks the system once its window is up and writes the true answer
+    // down, and the next start goes by that.
+    if let Some(real) = real {
+        std::fs::write(&memory, word(!real)).unwrap();
+        let wrong = measure("a wrong kept answer", None, &home, None, SETTLE, false);
+        assert_eq!(
+            wrong.card, !real,
+            "the start with a wrong kept answer goes by it"
+        );
+        assert_eq!(
+            kept().as_deref(),
+            Some(word(real)),
+            "the answer was not put right once the window was up"
+        );
+        let after = measure(
+            "after a wrong kept answer",
+            None,
+            &home,
+            None,
+            SETTLE,
+            false,
+        );
+        assert_eq!(after.card, real, "the start after a wrong kept answer");
     }
     let _ = std::fs::remove_dir_all(&home);
 }

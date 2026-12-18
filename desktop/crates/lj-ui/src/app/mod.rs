@@ -608,6 +608,9 @@ impl App {
                 .and_then(window::raw_id::<Message>)
                 .then(|raw| {
                     lj_platform::set_window_icons(raw);
+                    // The start went by last time's answer about the graphics card: now that
+                    // the window is up, the system is asked again for the next start.
+                    lj_platform::ask_graphics_card_again();
                     Task::none()
                 }),
         ]);

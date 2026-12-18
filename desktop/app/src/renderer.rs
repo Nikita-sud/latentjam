@@ -41,7 +41,9 @@ pub fn settle() {
     let backend = std::env::var(BACKEND_ENV).ok();
     let power = std::env::var(POWER_ENV).ok();
     let choice = choose(
-        lj_platform::real_graphics_card(),
+        // The answer of the last start where there is one (the question costs the start some
+        // tens of milliseconds); the window asks again once it is up.
+        lj_platform::real_graphics_card_remembered(&lj_platform::app_dirs().cache),
         backend.as_deref(),
         power.as_deref(),
     );
