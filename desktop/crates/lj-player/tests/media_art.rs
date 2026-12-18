@@ -274,9 +274,13 @@ fn an_opened_file_gives_the_media_panel_its_own_artists() {
     .unwrap();
     let seen: Told = Arc::new(Mutex::new(Vec::new()));
     let mut rig = Rig::new(config(None));
-    rig.core.set_tag_reader(Arc::new(lj_audio::OwnTagReader));
     rig.core
         .set_media_controls(Box::new(Recorder(seen.clone())));
+    // Played once with no tag reader (no artists), as a queue saved before can bring the same
+    // track back: opening it again must still give its list.
+    rig.send(Command::OpenFiles(vec![path.clone()]));
+    rig.run_ms(50);
+    rig.core.set_tag_reader(Arc::new(lj_audio::OwnTagReader));
     rig.send(Command::OpenFiles(vec![path]));
     rig.run_ms(100);
     let s = seen.lock().unwrap();

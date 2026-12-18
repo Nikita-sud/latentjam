@@ -570,6 +570,8 @@ impl PlayerCore {
             Command::SetLibrary(tracks) => {
                 self.library = tracks;
                 self.library_index = None;
+                // A track's artists may have changed (its tags edited): details made again.
+                self.media_details_key = None;
                 self.adopt_library_tracks();
             }
             Command::PlayAt(row) => {
@@ -1060,6 +1062,8 @@ impl PlayerCore {
     fn open_files(&mut self, paths: &[PathBuf]) {
         let paths = expand_opened(paths);
         self.opened_artists.clear();
+        // The artists' source changed: the details are made again even for the same track.
+        self.media_details_key = None;
         let mut tracks = Vec::new();
         let mut failed = Vec::new();
         for path in &paths {
