@@ -19,10 +19,13 @@ pub mod eq_presets;
 pub mod extra;
 pub mod foryou;
 pub mod gate;
+pub mod hearts;
+pub mod interrupted;
 pub mod keys;
 pub mod library;
 pub mod listens;
 pub mod look;
+pub mod lyrics;
 pub mod m3u;
 pub mod map;
 mod menus;
@@ -246,6 +249,10 @@ pub enum Message {
     BigPlayer(bool),
     Covers(Vec<covers::Done>),
     Lyrics(String, Option<lj_tags::Lyrics>),
+    /// A hand on the lyrics list (`true`: its scrollbar pressed) or leaving it.
+    LyricsHand(bool),
+    /// A timed lyric line clicked: play from its time.
+    LyricsSeek(i64),
     /// A frame while the accent changes.
     Frame,
     Resized(Size),
@@ -299,6 +306,8 @@ pub enum Message {
     Listens(listens::Ls),
     /// Settings → Library → Audio duplicates.
     Duplicates(duplicates::Dp),
+    /// Settings → Library → Interrupted saves.
+    Interrupted(interrupted::Is),
     /// A request from outside the window (a playlist file opened with the app, the system's
     /// media controls).
     Outside(crate::Outside),
@@ -382,6 +391,8 @@ pub struct App {
     pub queue_sel: Option<usize>,
     pub drag: Option<usize>,
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
+    /// How the lyrics list follows the line being sung.
+    pub lyrics_follow: lyrics::Follow,
     pub covers: Covers,
     pub memory: Memory,
     pub no_picture: HashSet<FileKey>,
@@ -410,6 +421,10 @@ pub struct App {
     pub listens: listens::ListensState,
     /// Settings → Library → Audio duplicates: what the finder found.
     pub dups: duplicates::DupState,
+    /// Settings → Library → Interrupted saves: the tag saves that were cut off.
+    pub interrupted: interrupted::Interrupted,
+    /// When each heart was given (`hearts`).
+    pub hearts: hearts::Hearts,
     /// Settings → Appearance: the blurred cover behind the big player.
     pub look_state: look::LookState,
     /// Settings → Pages: the chosen and the dragged row.
@@ -438,6 +453,7 @@ impl App {
         let library = Library::open(&deps.dirs);
         let x = extra::State::open(&deps.dirs.data);
         let fy = foryou::ForYou::new(&deps.dirs.data, lj_platform::LocalZone::system());
+        let hearts = hearts::Hearts::in_dir(&deps.dirs.data);
         let settings = Settings::load(&deps.dirs.data);
         let opening = page_order::opening_page(&settings);
         // The tests speak English whatever this computer's languages are.
@@ -539,6 +555,7 @@ impl App {
             queue_sel: None,
             drag: None,
             lyrics: None,
+            lyrics_follow: lyrics::Follow::default(),
             covers,
             memory: Memory::new(48 << 20),
             no_picture: HashSet::new(),
@@ -563,6 +580,8 @@ impl App {
             }),
             backup: backup::BackupState::default(),
             dups: duplicates::DupState::default(),
+            interrupted: interrupted::Interrupted::default(),
+            hearts,
             listens: listens::ListensState::default(),
             look_state: look::LookState::default(),
             page_state: page_order::PageState::default(),
@@ -682,6 +701,8 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         let plays = app.load_plays();
+        // The tag saves a closed program cut off, read once now (Settings lists them).
+        let interrupted = app.update_interrupted(interrupted::Is::Refresh);
         // The system says when a sound device comes or goes, on a thread of its own: the window
         // is only sent word.
         let devices = if cfg!(test) {
@@ -710,6 +731,7 @@ impl App {
                 window,
                 theme,
                 plays,
+                interrupted,
                 tour::start(),
             ]),
         )
@@ -799,6 +821,12 @@ impl App {
         let stores = &self.x.stores;
         if self.smart_sent.lists != Some(stores.lists_revision) {
             self.smart_sent.lists = Some(stores.lists_revision);
+            // The heart times follow the same changes (`launchFavoriteRecorder`, AppGraph.kt:359).
+            self.hearts.observe(
+                &stores.favorite_list,
+                self.settings.save_history,
+                self.clock.now_ms(),
+            );
             smart.set_favourites(stores.favorite_list.clone());
             smart.set_playlists(
                 stores
@@ -875,8 +903,9 @@ impl App {
         let Some((_, Some(l))) = &self.lyrics else {
             return all;
         };
+        // The rows light up a little before their time (`lyrics::LEAD_MS`).
         patch::quiet(
-            l.lines.iter().filter_map(|x| x.time_ms),
+            lyrics::Timeline::new(&l.lines).changes(),
             self.ps.position_ms,
         )
     }

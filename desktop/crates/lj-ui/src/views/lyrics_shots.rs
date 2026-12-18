@@ -1,0 +1,208 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The lyrics panel of the phone's lyrics sheet (NowPlayingScreen.kt's `SyncedLyricsBody`), laid
+//! out in the real window at the pinned clock: the lines being sung are kept 35 % down the list,
+//! a hand on the list holds that, a click on a timed line plays from its time. No sound device
+//! is opened.
+
+use std::sync::Arc;
+
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::widget::operation::{Outcome, Scrollable};
+use iced::advanced::widget::{Id, Operation, Tree};
+use iced::advanced::{clipboard, Shell};
+use iced::{mouse, Point, Rectangle, Size, Vector};
+use lj_player::TrackDescriptor;
+use lj_tags::{LyricLine, Lyrics};
+
+use super::sound_shots::{click, deps, renderer, scratch, texts, tracks};
+use crate::app::library::Lib;
+use crate::app::lyrics::{self, ACTIVE_LINE_FRACTION, LYRICS_NOW};
+use crate::app::{App, Message, Panel, LYRICS_LIST};
+
+/// 40 lines two seconds apart from 10 s, every fifth with an unstamped translation under it.
+fn song_words() -> Lyrics {
+    let mut lines = Vec::new();
+    for i in 0..40i64 {
+        lines.push(LyricLine {
+            time_ms: Some(10_000 + i * 2_000),
+            text: format!("Line {i}"),
+        });
+        if i % 5 == 0 {
+            lines.push(LyricLine {
+                time_ms: None,
+                text: format!("Translation {i}"),
+            });
+        }
+    }
+    Lyrics { lines }
+}
+
+/// The lyrics list's place and the followed line's, as laid out with the scroll it has now.
+#[derive(Default)]
+struct Seen {
+    inside: bool,
+    list: Option<(Rectangle, Rectangle, Vector)>,
+    now: Option<Rectangle>,
+}
+
+impl Operation for Seen {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        _state: &mut dyn Scrollable,
+    ) {
+        self.inside = id == Some(&Id::new(LYRICS_LIST));
+        if self.inside {
+            self.list = Some((bounds, content, translation));
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if self.inside && id == Some(&Id::new(LYRICS_NOW)) {
+            self.now = Some(bounds);
+        }
+    }
+}
+
+/// Runs the window's follow operation on the laid out view, as the runtime would, and answers
+/// where the followed line then sits in the list, as a share of the list's height.
+fn follow_and_place(r: &iced::Renderer, app: &App) -> f32 {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let mut op =
+        lyrics::follow_line::<()>(LYRICS_LIST.into(), LYRICS_NOW.into(), ACTIVE_LINE_FRACTION);
+    root.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), r, &mut op);
+    let Outcome::Chain(mut next) = op.finish() else {
+        let mut seen = Seen::default();
+        root.as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), r, &mut seen);
+        panic!(
+            "the follow found no line to aim at: at {} ms, list {:?}, line {:?}",
+            app.ps.position_ms, seen.list, seen.now
+        );
+    };
+    root.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), r, &mut next);
+    let mut seen = Seen::default();
+    root.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), r, &mut seen);
+    let (list, _, scroll) = seen.list.expect("the lyrics list");
+    let now = seen.now.expect("the followed line");
+    (now.y - scroll.y - list.y) / list.height
+}
+
+/// The messages a wheel step over `at` gives.
+fn wheel(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let mut messages = Vec::new();
+    let mut shell = Shell::new(&mut messages);
+    root.as_widget_mut().update(
+        &mut tree,
+        &iced::Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+        }),
+        Layout::new(&node),
+        mouse::Cursor::Available(at),
+        r,
+        &mut clipboard::Null,
+        &mut shell,
+        &Rectangle::with_size(app.size),
+    );
+    messages
+}
+
+#[test]
+fn the_lyrics_panel_keeps_the_sung_line_a_third_down_and_a_click_plays_from_a_line() {
+    let root = scratch("lyrics");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let songs = tracks();
+    let lib = Lib::build(Arc::from(songs.clone()));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    a.size = Size::new(1280.0, 800.0);
+    let playing = TrackDescriptor::from(&songs[0]);
+    let id = playing.id.0.clone();
+    a.ps.track = Some(playing);
+    a.ps.position_ms = 0;
+    let _ = a.update(Message::TogglePanel(Panel::Lyrics));
+    let _ = a.update(Message::Lyrics(id, Some(song_words())));
+
+    // Before the first line: nothing lit, the list at its top.
+    let shown = texts(&r, &a);
+    let first = shown
+        .iter()
+        .find(|(t, _)| t == "Line 0")
+        .map(|(_, b)| *b)
+        .expect("the first line on screen");
+    assert_eq!(
+        lyrics::followed(a.lyrics.as_ref().unwrap().1.as_ref().unwrap(), 0),
+        None
+    );
+
+    // A click on a timed line plays from its time; the translation under it has none.
+    let clicked = click(&r, &a, Point::new(first.x + 4.0, first.center_y()));
+    assert!(
+        clicked
+            .iter()
+            .any(|m| matches!(m, Message::LyricsSeek(10_000))),
+        "{clicked:?}"
+    );
+    let translation = shown
+        .iter()
+        .find(|(t, _)| t == "Translation 0")
+        .map(|(_, b)| *b)
+        .expect("the translation on screen");
+    let clicked = click(
+        &r,
+        &a,
+        Point::new(translation.x + 4.0, translation.center_y()),
+    );
+    assert!(!clicked.iter().any(|m| matches!(m, Message::LyricsSeek(_))));
+
+    // Line 20 (and no translation) at 50 s less the lead: followed, 35 % down the list.
+    // As the player reports it (the window catches up with the newest report it has).
+    a.ps.position_ms = 50_000 - lyrics::LEAD_MS;
+    a.patch.note_position(a.ps.position_ms);
+    let _ = a.update(Message::Nothing);
+    let at = follow_and_place(&r, &a);
+    assert!((at - ACTIVE_LINE_FRACTION).abs() < 0.01, "{at}");
+
+    // A wheel step over the list: the next lines are not followed for four seconds.
+    let list = texts(&r, &a)
+        .iter()
+        .find(|(t, _)| t.starts_with("Line "))
+        .map(|(_, b)| *b)
+        .expect("a line");
+    let hands = wheel(&r, &a, Point::new(list.x + 4.0, list.center_y()));
+    assert!(
+        matches!(hands.as_slice(), [Message::LyricsHand(false)]),
+        "{hands:?}"
+    );
+    for m in hands {
+        let _ = a.update(m);
+    }
+    let now = a.clock.now_ms();
+    assert!(a.lyrics_follow.held(now));
+    assert!(a.lyrics_follow.held(now + lyrics::HOLD_MS - 1));
+    assert!(!a.lyrics_follow.held(now + lyrics::HOLD_MS));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

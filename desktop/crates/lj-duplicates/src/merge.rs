@@ -19,6 +19,7 @@ use std::fmt;
 use std::io;
 use std::sync::Arc;
 
+use lj_history::favorite_times::FavoriteTimes;
 use lj_history::favorites::Favorites;
 use lj_history::files::LinesStore;
 use lj_history::smart_exclusions::SmartExclusions;
@@ -72,6 +73,9 @@ pub trait MergeFavorites {
         expected: &[HistoryId],
         replacement: &[HistoryId],
     ) -> io::Result<bool>;
+    /// The heart times of `hearted` copies go to `survivor`, before the favourites are rewritten
+    /// (`favoriteTimes?.move(heartedDuplicates, survivor.id)`); nothing without heart times.
+    fn move_heart_times(&self, _hearted: &[HistoryId], _survivor: &HistoryId) {}
 }
 
 impl<S: LinesStore> MergeFavorites for Favorites<S> {
@@ -85,6 +89,31 @@ impl<S: LinesStore> MergeFavorites for Favorites<S> {
         replacement: &[HistoryId],
     ) -> io::Result<bool> {
         Favorites::replace_if_unchanged(self, expected, replacement)
+    }
+}
+
+/// The favourites with their heart times: a merge gives the kept copy the hearted copies' times
+/// (`mergeDuplicateGroup`'s `favoriteTimes`, TrackDuplicates.kt:924-928).
+pub struct TimedFavorites<'a, S: LinesStore, T: LinesStore> {
+    pub favorites: &'a Favorites<S>,
+    pub times: &'a FavoriteTimes<T>,
+}
+
+impl<S: LinesStore, T: LinesStore> MergeFavorites for TimedFavorites<'_, S, T> {
+    fn all(&self) -> io::Result<Vec<HistoryId>> {
+        self.favorites.all()
+    }
+
+    fn replace_if_unchanged(
+        &self,
+        expected: &[HistoryId],
+        replacement: &[HistoryId],
+    ) -> io::Result<bool> {
+        self.favorites.replace_if_unchanged(expected, replacement)
+    }
+
+    fn move_heart_times(&self, hearted: &[HistoryId], survivor: &HistoryId) {
+        self.times.move_times(hearted, survivor);
     }
 }
 
@@ -318,6 +347,14 @@ pub fn merge_duplicate_group(
         .map(|id| id.as_str().to_owned())
         .collect();
     if let Some(replacement) = merged_membership(&current, &duplicates, survivor) {
+        let hearted: Vec<String> = current
+            .iter()
+            .filter(|id| duplicates.contains(*id))
+            .cloned()
+            .collect();
+        if !hearted.is_empty() {
+            favorites.move_heart_times(&history_ids(&hearted), &HistoryId::new(survivor));
+        }
         if !favorites.replace_if_unchanged(&history_ids(&current), &history_ids(&replacement))? {
             return Err(MergeError::Changed(
                 "Favorites changed during duplicate merge",
