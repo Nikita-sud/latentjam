@@ -272,13 +272,6 @@ impl Routing {
     }
 }
 
-/// What the device's own messages say when the output asks the player to open it again because
-/// of the user's choice, not because something broke: the chosen device came back, or the user
-/// chose another output. The player opens again as for a lost device, keeping its place; it
-/// should not show these as errors.
-pub const REOPEN_CHOSEN_BACK: &str = "the chosen sound device is back";
-pub const REOPEN_CHOICE_CHANGED: &str = "another sound device was chosen";
-
 /// The user's output choice, shared between the output (which reads it when it opens a device)
 /// and whoever changes it (the player's command, the settings). Cheap to clone. Never touched by
 /// the audio callback.
@@ -294,6 +287,9 @@ pub(crate) struct Selection {
     pub(crate) playing: Option<OutputDevice>,
     /// The choice changed since the last open.
     pub(crate) changed: bool,
+    /// Moves on whenever what [`OutputSelection::playing`] or [`OutputSelection::fell_back`]
+    /// answers may have changed.
+    pub(crate) version: u64,
 }
 
 impl OutputSelection {
@@ -312,12 +308,54 @@ impl OutputSelection {
     }
 
     /// Changes the choice. An output playing on another device asks the player to open it again
-    /// (at its next tick, through [`REOPEN_CHOICE_CHANGED`]); the place in the track is kept.
+    /// (at its next tick, through [`lj_core::OutputEvent::Reopen`]); the place in the track is
+    /// kept.
     pub fn set_choice(&self, choice: OutputChoice) {
         let mut s = self.lock();
         if s.routing.set_choice(choice) {
             s.changed = true;
+            s.version += 1;
         }
+    }
+
+    /// A number that moves on whenever [`playing`](Self::playing) or
+    /// [`fell_back`](Self::fell_back) may answer differently: one lock and a read, so the player
+    /// can look at every tick without copying anything.
+    pub fn version(&self) -> u64 {
+        self.lock().version
+    }
+
+    /// Records the device that plays now (at an open, or when the system moved the stream).
+    pub(crate) fn set_playing(&self, device: Option<OutputDevice>) {
+        let mut s = self.lock();
+        s.playing = device;
+        s.version += 1;
+    }
+
+    /// For an output other than the sound device's (a stand-in, a test's): does at open what
+    /// [`CpalOutput`](crate::CpalOutput) does. `find` looks for the chosen device among the
+    /// output's own; `default` is what plays when nothing is chosen or the chosen one is missing.
+    /// Returns the device that plays.
+    pub fn open_with(
+        &self,
+        find: impl FnOnce(&OutputDeviceId) -> Option<OutputDevice>,
+        default: Option<OutputDevice>,
+    ) -> Option<OutputDevice> {
+        let generation = crate::device_watch::generation();
+        let playing = {
+            let mut s = self.lock();
+            s.changed = false;
+            s.routing.on_open(generation, find).or(default)
+        };
+        self.set_playing(playing.clone());
+        playing
+    }
+
+    /// For an output other than the sound device's: whether the choice changed since its last
+    /// open, so it should ask to be opened again ([`lj_core::OutputEvent::Reopen`]). Answers
+    /// true once per change.
+    pub fn take_choice_change(&self) -> bool {
+        std::mem::take(&mut self.lock().changed)
     }
 
     /// The device the music goes to now (the system default's own device when that is the
@@ -692,5 +730,49 @@ mod tests {
         assert!(r.set_choice(OutputChoice::SystemDefault));
         assert!(!r.fell_back());
         assert!(!r.should_return(9, |_| panic!("nothing chosen")));
+    }
+
+    fn device(id_text: &str, name: &str, kind: OutputKind, is_default: bool) -> OutputDevice {
+        OutputDevice {
+            id: id(id_text),
+            name: name.into(),
+            kind,
+            is_default,
+        }
+    }
+
+    #[test]
+    fn a_stand_in_output_records_what_plays_and_the_fallback() {
+        let speakers = device("coreaudio:Built-in", "Speakers", OutputKind::Speaker, true);
+        let dac = device("coreaudio:DAC", "DacMagic", OutputKind::Usb, false);
+        let selection = OutputSelection::default();
+        assert_eq!(selection.playing(), None);
+        let v0 = selection.version();
+        // The system default: nothing to look for.
+        let playing = selection.open_with(|_| panic!("nothing chosen"), Some(speakers.clone()));
+        assert_eq!(playing, Some(speakers.clone()));
+        assert_eq!(selection.playing(), Some(speakers.clone()));
+        assert!(!selection.fell_back());
+        let v1 = selection.version();
+        assert!(v1 > v0);
+        // The DAC is chosen: one change to answer, then none.
+        selection.set_choice(OutputChoice::Device(dac.id.clone()));
+        assert!(selection.version() > v1);
+        assert!(selection.take_choice_change());
+        assert!(!selection.take_choice_change());
+        // Not there: the default plays, as a fallback.
+        selection.open_with(|_| None, Some(speakers.clone()));
+        assert!(selection.fell_back());
+        assert_eq!(selection.playing(), Some(speakers.clone()));
+        // There: it plays.
+        let found = dac.clone();
+        selection.open_with(move |_| Some(found), Some(speakers));
+        assert!(!selection.fell_back());
+        assert_eq!(selection.playing(), Some(dac));
+        // The same choice again changes nothing.
+        let v = selection.version();
+        selection.set_choice(selection.choice());
+        assert_eq!(selection.version(), v);
+        assert!(!selection.take_choice_change());
     }
 }

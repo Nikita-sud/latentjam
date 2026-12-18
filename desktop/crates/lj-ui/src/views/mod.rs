@@ -16,6 +16,8 @@ mod map;
 mod map_shots;
 #[cfg(test)]
 mod memory_probe;
+#[cfg(test)]
+mod output_shots;
 mod pages;
 mod panel;
 mod playlists;

@@ -256,6 +256,19 @@ impl Rig {
         format: PcmFormat,
         factory: Arc<dyn DecoderFactory + Sync>,
     ) -> Rig {
+        Rig::with_output(config, format, factory, |device| {
+            Box::new(ManualOutput(device))
+        })
+    }
+
+    /// As [`Rig::with_factory`], the test's device wrapped by `output` (an output that also
+    /// chooses among devices).
+    pub fn with_output(
+        config: PlayerConfig,
+        format: PcmFormat,
+        factory: Arc<dyn DecoderFactory + Sync>,
+        output: impl FnOnce(Device) -> Box<dyn AudioOutput>,
+    ) -> Rig {
         let device = Device {
             format: Arc::new(Mutex::new(format)),
             callback: Arc::new(Mutex::new(None)),
@@ -269,7 +282,7 @@ impl Rig {
         let core = PlayerCore::with_clock(
             config,
             factory,
-            Box::new(ManualOutput(device.clone())),
+            output(device.clone()),
             Box::new(move || c.load(Ordering::SeqCst)),
         );
         Rig {

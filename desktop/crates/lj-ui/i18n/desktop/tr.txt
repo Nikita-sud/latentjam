@@ -320,6 +320,28 @@ tr: Frekans (Hz) · kazanç (dB)
 en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
 tr: Çalan her şeyin sesini ekolayzırdan önce kısar: yükseltilen bantlar kırpılma olmadan sığar.
 
+[output_system_default]
+## Settings → Sound, the list of sound devices: the entry that follows the system's own choice
+## of device (macOS and Windows sound settings).
+en: System default
+tr: Sistem varsayılanı
+
+[output_system_default_named]
+## The same entry, with the name of the device the system plays on now.
+en: System default (%1$s)
+tr: Sistem varsayılanı (%1$s)
+
+[output_not_connected]
+## Under the list of sound devices, when the device chosen there is unplugged or switched off.
+en: Not connected — playing on the system default
+tr: Bağlı değil — sistem varsayılanında çalıyor
+
+[output_refresh]
+## Settings → Sound: reads the list of sound devices again (Linux, where the system does not say
+## when a device comes or goes).
+en: Refresh
+tr: Yenile
+
 [gapless_note]
 ## Under the smooth transitions (crossfade) setting.
 en: With transitions off, albums made to play without gaps play without gaps.

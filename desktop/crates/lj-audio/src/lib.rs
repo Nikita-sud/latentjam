@@ -25,7 +25,7 @@ pub use device_watch::{on_output_devices_changed, output_devices_watched};
 pub use null_output::NullOutput;
 pub use output_device::{
     list_output_devices, refresh_output_devices, OutputChoice, OutputDevice, OutputDeviceId,
-    OutputKind, OutputSelection, REOPEN_CHOICE_CHANGED, REOPEN_CHOSEN_BACK, SYSTEM_DEFAULT_STORED,
+    OutputKind, OutputSelection, SYSTEM_DEFAULT_STORED,
 };
 pub use tags::OwnTagReader;
 

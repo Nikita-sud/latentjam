@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use lj_audio::{OutputChoice, OutputDevice};
 use lj_core::{MediaButton, Track};
 use lj_dsp::EqSettings;
 use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
@@ -126,7 +127,22 @@ pub enum Command {
     RemoveQueueItem(usize),
     PlayNext(TrackDescriptor),
     AddToQueue(TrackDescriptor),
+    /// The equalizer's curve and the output level of the output in use.
     SetEqualizer(EqSettings),
+    /// The equalizer's curve only (on or off, the bands, the bass); the output level in it is
+    /// left as it is. The level is the output's own: [`Command::SetOutputLevel`].
+    SetEqualizerCurve(EqSettings),
+    /// The output level (millibels, -3000..=0) of the output in use, kept for that output
+    /// (`EqualizerController.setPreamp`). With `route`, only while that output
+    /// ([`PlayerState::output_route`]) is still the one in use: a level asked for one output
+    /// never lands on the next.
+    SetOutputLevel {
+        millibels: i32,
+        route: Option<String>,
+    },
+    /// Where the music goes: the system default, or a device (the system default standing in
+    /// while it is not there). Kept across restarts; a playing track goes on in its place.
+    SetOutputDevice(OutputChoice),
     SleepTimer(SleepRequest),
     /// The privacy switch for the listening history: off, no listen is written (the one in
     /// progress is dropped); on again, recording starts with the next play.
@@ -172,7 +188,18 @@ pub struct PlayerState {
     /// Where normalization stands for the playing track.
     pub normalization: NormalizationStatus,
     pub adaptive_crossfade: bool,
+    /// The equalizer; its `preamp` is the output level of the output in use.
     pub equalizer: EqSettings,
+    /// Where the listener wants the music to go.
+    pub output_choice: OutputChoice,
+    /// The device the music goes to now (`None` before the device first opens, and for an
+    /// output that is no sound device).
+    pub output_device: Option<OutputDevice>,
+    /// The chosen device was not there at the last open: the system default plays instead.
+    pub output_fell_back: bool,
+    /// The output the level belongs to (`EqualizerPreampRoutes.keyFor`), for
+    /// [`Command::SetOutputLevel`].
+    pub output_route: String,
     pub sleep_timer: SleepTimerState,
     /// The last thing that went wrong (a file that would not play, the sound device), for the
     /// window to show. Cleared when a track starts.
@@ -203,6 +230,11 @@ impl Default for PlayerState {
             normalization: NormalizationStatus::default(),
             adaptive_crossfade: false,
             equalizer: EqSettings::default(),
+            output_choice: OutputChoice::SystemDefault,
+            output_device: None,
+            output_fell_back: false,
+            output_route: lj_playback::preamp_routes::EqualizerPreampRoutes::DEFAULT_KEY
+                .to_string(),
             sleep_timer: SleepTimerState::Off,
             last_error: None,
             user_starts: 0,
