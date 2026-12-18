@@ -584,6 +584,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         ),
         Dialog::AnalysisFailures => failures_dialog(app, f),
         Dialog::M3u(offer) => m3u_dialog(app, f, offer),
+        Dialog::Backup(ask) => backup_dialog(app, f, ask),
         Dialog::HowSmart => modal(
             app,
             f,
@@ -746,6 +747,94 @@ fn m3u_dialog<'a>(app: &'a App, f: &Frame, offer: &'a crate::app::m3u::Offer) ->
     ]
     .spacing(20);
     modal(app, f, 600.0, body.into())
+}
+
+/// The phone's restore question: merge or replace, and which sections; Replace asks again with
+/// the phone's warning.
+fn backup_dialog<'a>(app: &'a App, f: &Frame, ask: &'a crate::app::backup::Ask) -> El<'a> {
+    use crate::app::backup::{any_chosen, Bk, Part};
+    let p = app.look.p;
+    let look = app.look;
+    let bk = Message::Backup;
+    if ask.replace {
+        return modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, s::backup_replace()),
+                para(s::backup_replace_warning(), BODY, p.dim),
+                buttons(vec![
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::cancel(),
+                        None,
+                        40.0,
+                        Some(bk(Bk::Back))
+                    ),
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        s::backup_replace(),
+                        None,
+                        40.0,
+                        Some(bk(Bk::Replace))
+                    ),
+                ]),
+            ]
+            .spacing(20)
+            .into(),
+        );
+    }
+    let mut chips = row![].spacing(8);
+    for part in Part::ALL {
+        chips = chips.push(crate::ui::components::chip(
+            look,
+            part.label(),
+            part.chosen(&ask.sections),
+            bk(Bk::Toggle(part)),
+        ));
+    }
+    let any = any_chosen(&ask.sections);
+    let body = column![
+        title(app, s::backup_import_title()),
+        para(s::backup_import_body(), BODY, p.dim),
+        container(
+            scrollable(chips.wrap().vertical_spacing(8))
+                .style(styles::scrollbar(p))
+                .height(Length::Shrink),
+        )
+        .max_height(fields_room(f, 80.0)),
+        buttons(vec![
+            kind_button(
+                look,
+                Kind::Text,
+                s::cancel(),
+                None,
+                40.0,
+                Some(x(X::Cancel))
+            ),
+            kind_button(
+                look,
+                Kind::Text,
+                s::backup_replace(),
+                None,
+                40.0,
+                any.then_some(bk(Bk::AskReplace))
+            ),
+            kind_button(
+                look,
+                Kind::Filled,
+                s::backup_merge(),
+                None,
+                40.0,
+                any.then_some(bk(Bk::Merge))
+            ),
+        ]),
+    ]
+    .spacing(20);
+    modal(app, f, 520.0, body.into())
 }
 
 /// The tracks the analysis could not analyse: each file and why.

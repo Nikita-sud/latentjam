@@ -151,6 +151,10 @@ pub struct DesktopSettings {
     pub learn_from_habits: bool,
     /// The player's crossfade, 0..=12 seconds.
     pub crossfade_seconds: i32,
+    /// The player's "Volume normalization" (`normalizeVolume`).
+    pub normalize_volume: bool,
+    /// The player's "Smart crossfade" (`adaptiveCrossfade`).
+    pub adaptive_crossfade: bool,
 }
 
 /// `settings` with every value the desktop holds taken from `desktop`, in the form the phone
@@ -169,6 +173,8 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.artist_variety = sanitize_artist_variety(desktop.artist_variety);
     settings.learn_from_habits = Some(desktop.learn_from_habits);
     settings.crossfade_seconds = desktop.crossfade_seconds.clamp(0, MAX_CROSSFADE_SECONDS);
+    settings.normalize_volume = desktop.normalize_volume;
+    settings.adaptive_crossfade = Some(desktop.adaptive_crossfade);
     settings
 }
 
@@ -866,7 +872,7 @@ fn restored_settings(
     kept.track_color_mode = file.track_color_mode;
     applied.smart_queue_length = file.smart_queue_length;
     kept.include_novelty_mixes = file.include_novelty_mixes;
-    kept.normalize_volume = file.normalize_volume;
+    applied.normalize_volume = file.normalize_volume;
     applied.crossfade_seconds = file.crossfade_seconds;
     applied.artist_variety = file.artist_variety;
     applied.song_sort = file.song_sort;
@@ -884,7 +890,7 @@ fn restored_settings(
         applied.learn_from_habits = habits;
     }
     if let Some(adaptive) = file.adaptive_crossfade {
-        kept.adaptive_crossfade = Some(adaptive);
+        applied.adaptive_crossfade = adaptive;
     }
     if let Some(restored) = &file.album_folders {
         applied.album_folders = match mode {

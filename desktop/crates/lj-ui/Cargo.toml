@@ -22,6 +22,8 @@ lj-tags = { path = "../lj-tags" }
 lj-history = { path = "../lj-history" }
 lj-dsp = { path = "../lj-dsp" }
 lj-playback = { path = "../lj-playback" }
+# The phone's local backup (Settings → Local backup).
+lj-backup = { path = "../lj-backup" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # GPU renderer first, software renderer (tiny-skia) when no GPU works; ICED_BACKEND=tiny-skia
@@ -45,6 +47,9 @@ unicode-script = "0.5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
+# Runs a window's Task to its end in a test (the worker threads' results); already in the build:
+# iced's own runtime.
+iced_runtime = { version = "0.14", default-features = false }
 lj-audio.workspace = true
 # Matroska files written for the tag sheet's tests.
 lj-mkv = { workspace = true, features = ["mux"] }

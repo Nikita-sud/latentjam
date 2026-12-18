@@ -430,6 +430,24 @@ remember_searches = privacy_recent_searches
 remember_searches_body : Show what you searched for before you type.
 on_device = settings_section_privacy
 on_device_body = privacy_local_body
+## Settings → Local backup: the phone's backup page (export and restore).
+set_backup = settings_backup
+set_backup_sub = settings_backup_subtitle
+backup_body = settings_backup_body
+backup_destination = backup_destination_warning
+backup_export = backup_export
+backup_import = backup_import
+backup_import_title = backup_import_title
+backup_import_body = backup_import_body
+backup_duplicate_decisions = backup_section_duplicate_decisions
+backup_merge = backup_merge
+backup_replace = backup_replace
+backup_replace_warning = backup_replace_warning
+backup_exported = backup_export_success
+backup_restored = backup_import_success
+backup_partial = backup_import_partial
+backup_failed = backup_failed
+backup_invalid = backup_invalid
 ## About: what the app is.
 about_body : An on-device music player. Free software under the Apache License 2.0.
 ## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
@@ -471,6 +489,8 @@ sleep_remaining = sleep_timer_active_minutes
 search_hint = search_hint_count
 search_none = search_no_matches
 listens = privacy_history_listens
+backup_restored_unmatched = backup_import_success_unmatched
+backup_decisions_not_kept = backup_import_decisions_not_kept
 favorites_added = snack_favorites_added
 favorites_removed = snack_favorites_removed
 playlist_created = snack_playlist_created
