@@ -20,6 +20,7 @@ pub mod outputs;
 pub mod pace;
 pub mod release;
 pub mod search;
+pub mod smart_page;
 pub mod stats;
 #[cfg(test)]
 mod tag_e2e;

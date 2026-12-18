@@ -36,6 +36,8 @@ pub enum Outside {
     Raise,
     /// End the program as closing the window does (MPRIS `Quit`): the queue is saved.
     Quit,
+    /// SMART's status changed (`SmartService`'s `on_status`).
+    SmartStatus,
 }
 
 /// Where requests for the window are sent from; they wait until the window is up.

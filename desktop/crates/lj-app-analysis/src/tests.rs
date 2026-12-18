@@ -976,3 +976,72 @@ fn smart_off_from_the_start_analyses_nothing() {
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert_eq!(s.done, 2);
 }
+
+/// "Rebuild SMART analysis": a pass under way is ended first, the stored analysis and the
+/// failures remembered for it go, nothing else in the folder does, and the whole library is
+/// analysed again, unpaused.
+#[test]
+fn rebuild_deletes_the_analysis_and_analyses_everything_again() {
+    let music = Scratch::new("rebuild-music");
+    let data = Scratch::new("rebuild-data");
+    let names: Vec<String> = (0..30).map(|i| format!("f{i:02}.mp3")).collect();
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    names.push("bad.mp3");
+    let tracks = library(&music.0, &names);
+    // Files of the listener's that sit beside the analysis.
+    let keep = [
+        "listening_history.log",
+        "smart_impressions.log",
+        "smart_exclusions.txt",
+    ];
+    for k in keep {
+        std::fs::write(data.0.join(k), "kept\n").unwrap();
+    }
+    let r = rig(&data.0, Duration::from_millis(2));
+    r.analysis.set_library(tracks.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.failures.len()), (30, 1));
+    let before = r.seen.started.lock().unwrap().len();
+
+    // Idle (no pass under way): deleted at once, analysed again from nothing.
+    r.analysis.rebuild().unwrap();
+    let s = wait_for(&r.analysis, "done again", |s| {
+        s.state == State::Done && r.seen.started.lock().unwrap().len() >= before + 30
+    });
+    assert_eq!((s.done, s.total), (30, 31), "{s:?}");
+    for k in keep {
+        assert_eq!(
+            std::fs::read_to_string(data.0.join(k)).unwrap(),
+            "kept\n",
+            "{k}"
+        );
+    }
+
+    // Under way and paused: the process ends first, the pause goes with the rebuild.
+    let r = {
+        drop(r);
+        rig(&data.0, Duration::from_millis(40))
+    };
+    let mut changed = tracks.clone();
+    for t in changed.iter_mut() {
+        t.mtime_ms += 7;
+    }
+    r.analysis.set_library(changed.into(), [], true);
+    wait_for(&r.analysis, "running", |s| s.done >= 2);
+    r.analysis.set_paused(true);
+    wait_for(&r.analysis, "paused", |s| s.state == State::Paused);
+    let cancels = r.seen.cancels.load(Ordering::SeqCst);
+    r.analysis.rebuild().unwrap();
+    assert!(r.seen.cancels.load(Ordering::SeqCst) > cancels);
+    let s = wait_for(&r.analysis, "running again", |s| {
+        matches!(
+            s.state,
+            State::Running | State::Syncing | State::Loading | State::Done
+        )
+    });
+    assert_ne!(s.state, State::Paused);
+    let s = wait_for(&r.analysis, "done after the rebuild", |s| {
+        s.state == State::Done
+    });
+    assert_eq!(s.done, 30, "{s:?}");
+}

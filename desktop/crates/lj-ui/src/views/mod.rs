@@ -26,6 +26,8 @@ mod rows;
 mod settings;
 mod sidebar;
 #[cfg(test)]
+mod smart_page_shots;
+#[cfg(test)]
 mod smart_shots;
 #[cfg(test)]
 mod sound_shots;

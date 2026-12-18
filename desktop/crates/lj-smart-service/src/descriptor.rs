@@ -35,6 +35,46 @@ pub fn smart_descriptor(t: &lj_core::Track) -> TrackDescriptor {
     }
 }
 
+/// The track's content key (`SaltedKey.contentKey`): "v1|" + volume + "|" + the path relative to
+/// that volume's root (NFC, "/" separators) + "|" + size in bytes + "|" + duration in ms (0 if
+/// unknown); without a file name the track's id takes the path's place. The impression log names
+/// tracks by its [`content_hash`].
+pub fn content_key(t: &TrackDescriptor) -> String {
+    let name = t.file_name.as_deref().filter(|n| !n.trim().is_empty());
+    let path = match name {
+        Some(name) => {
+            let folder = t
+                .folder_path
+                .as_deref()
+                .map(|f| f.trim_matches('/'))
+                .filter(|f| !f.is_empty());
+            match folder {
+                Some(folder) => format!("{folder}/{name}"),
+                None => name.to_owned(),
+            }
+        }
+        None => t.id.clone(),
+    };
+    let relative = lj_smart::text::unicode::normalize_unicode(
+        &path.replace('\\', "/"),
+        lj_smart::text::unicode::UnicodeForm::Nfc,
+    );
+    let size = t.size_bytes.filter(|s| *s >= 0).unwrap_or(0);
+    let duration = t.duration_ms.filter(|d| *d > 0).unwrap_or(0);
+    format!(
+        "v1|{}|{relative}|{size}|{duration}",
+        t.storage_volume.as_deref().unwrap_or("")
+    )
+}
+
+/// `SaltedKey.contentHash`: the first 8 bytes of the SHA-256 of `key`'s UTF-8 bytes, as 16
+/// lowercase hex digits.
+pub fn content_hash(key: &str) -> String {
+    let mut h = lj_smart::golden::sha256::Sha256::new();
+    h.update(key.as_bytes());
+    h.finish()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A queue row SMART does not find in the library (a queue restored before the scan) as SMART
 /// takes it: no revision, so its stored rows are not trusted and it plans from its tags.
 pub fn descriptor_of_row(t: &PlaybackTrack) -> TrackDescriptor {
@@ -56,6 +96,36 @@ pub fn descriptor_of_row(t: &PlaybackTrack) -> TrackDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SaltedKeyTest.kt's keys, and SHA-256's own "abc" vector for the hash.
+    #[test]
+    fn content_keys_and_hashes_are_the_phones() {
+        let t = TrackDescriptor {
+            storage_volume: Some("external_primary".into()),
+            folder_path: Some("Music".into()),
+            file_name: Some("a.mp3".into()),
+            size_bytes: Some(1234),
+            duration_ms: Some(180_000),
+            ..TrackDescriptor::new("42".to_string())
+        };
+        assert_eq!(
+            content_key(&t),
+            "v1|external_primary|Music/a.mp3|1234|180000"
+        );
+        assert_eq!(
+            content_key(&TrackDescriptor::new("ipod-library://item/7".to_string())),
+            "v1||ipod-library://item/7|0|0"
+        );
+        let decomposed = TrackDescriptor {
+            folder_path: Some("/Muzica/".into()),
+            file_name: Some("Cafe\u{301}.flac".into()),
+            size_bytes: Some(9),
+            duration_ms: Some(-5),
+            ..TrackDescriptor::new("1".to_string())
+        };
+        assert_eq!(content_key(&decomposed), "v1||Muzica/Caf\u{e9}.flac|9|0");
+        assert_eq!(content_hash("abc"), "ba7816bf8f01cfea");
+    }
     use lj_analysis::identity::audio_vector_identity;
     use std::path::PathBuf;
 

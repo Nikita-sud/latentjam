@@ -691,6 +691,7 @@ impl App {
             }
             // As closing the window: the program saves the queue once the window's loop ends.
             crate::Outside::Quit => iced::exit(),
+            crate::Outside::SmartStatus => self.update_smart(super::smart_page::Sp::Status),
         }
     }
 
