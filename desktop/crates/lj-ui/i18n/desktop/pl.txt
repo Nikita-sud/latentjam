@@ -224,6 +224,11 @@ pl: Nie udało się odczytać tego pliku
 en: Too many lines: this file was not read
 pl: Za dużo wierszy: ten plik nie został odczytany
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+pl: Obrazy JPEG lub PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 pl: Utwórz playlistę, aby zebrać swoją muzykę.

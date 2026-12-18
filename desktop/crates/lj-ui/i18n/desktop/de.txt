@@ -224,6 +224,11 @@ de: Diese Datei konnte nicht gelesen werden
 en: Too many lines: this file was not read
 de: Zu viele Zeilen: Diese Datei wurde nicht gelesen
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+de: JPEG- oder PNG-Bilder
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 de: Erstelle eine Playlist, um deine Musik zu sammeln.

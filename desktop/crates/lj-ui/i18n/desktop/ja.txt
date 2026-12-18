@@ -224,6 +224,11 @@ ja: このファイルを読み込めませんでした
 en: Too many lines: this file was not read
 ja: 行が多すぎるため、このファイルは読み込まれませんでした
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+ja: JPEG または PNG の画像
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 ja: プレイリストを作成して音楽をまとめましょう。

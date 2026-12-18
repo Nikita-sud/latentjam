@@ -224,6 +224,11 @@ ar: تعذّرت قراءة هذا الملف
 en: Too many lines: this file was not read
 ar: عدد الأسطر كبير جدًا: لم تتم قراءة هذا الملف
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+ar: صور JPEG أو PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 ar: أنشئ قائمة تشغيل لتجمع موسيقاك معًا.
