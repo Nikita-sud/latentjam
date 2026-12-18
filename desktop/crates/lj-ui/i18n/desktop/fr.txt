@@ -596,3 +596,14 @@ fr: Tout ramener au premier plan
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 fr: Rechercher les doublons
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+fr: Ordre et page d’accueil
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+fr: Faites glisser pour réorganiser.

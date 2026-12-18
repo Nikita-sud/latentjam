@@ -496,11 +496,12 @@ impl App {
                 // The next view is built in it; the menu bar and the For You page (its mixes'
                 // titles are made with the page) follow.
                 #[cfg(target_os = "macos")]
-                lj_platform::relabel_app_menu(crate::strings::menu_titles());
+                lj_platform::relabel_app_menu(super::page_order::menu_titles(&self.settings));
                 self.sync_foryou()
             }
             Message::ToggleRemaining => self.update(Message::ToggleTime),
             Message::Look(lk) => self.update_look(lk),
+            Message::Pages(po) => self.update_pages(po),
             Message::SearchInput(q) => {
                 self.search = q;
                 if self.page != Page::Search {
@@ -1296,7 +1297,11 @@ impl App {
                 self.big = false;
                 return operation::focus(SEARCH_FIELD);
             }
-            Action::Tab(i) => return self.go(Page::SIDEBAR[i].clone()),
+            Action::Tab(i) => {
+                if let Some(page) = self.sidebar_pages().get(i).cloned() {
+                    return self.go(page);
+                }
+            }
             Action::Settings => return self.go(Page::Settings),
             Action::AddFolder => return self.update(Message::AddFolder),
             // On For You: the page built again (the phone's pull to refresh).
@@ -1365,6 +1370,7 @@ impl App {
             Action::EditTags => return self.key_edit(),
             Action::Rename => return self.key_rename(),
             Action::Focus(_) => {}
+            Action::MoveItem(d) if self.pages_open() => self.key_move_page(d),
             Action::MoveItem(d) => {
                 let in_playlist = matches!(self.page, Page::Playlist(super::extra::PlRef::User(_)))
                     && !self.x.pl_positions.is_empty()

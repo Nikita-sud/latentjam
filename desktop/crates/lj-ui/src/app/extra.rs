@@ -39,6 +39,8 @@ pub enum PlRef {
 pub enum Section {
     #[default]
     Appearance,
+    /// The sidebar's order and the opening page.
+    Pages,
     Sound,
     Library,
     Smart,
@@ -49,8 +51,9 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Appearance,
+        Section::Pages,
         Section::Sound,
         Section::Library,
         Section::Smart,

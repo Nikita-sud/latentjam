@@ -25,6 +25,9 @@ mod map_shots;
 mod memory_probe;
 #[cfg(test)]
 mod output_shots;
+mod page_order;
+#[cfg(test)]
+mod page_shots;
 mod pages;
 mod panel;
 mod playlists;

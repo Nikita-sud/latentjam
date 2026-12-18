@@ -31,6 +31,7 @@ const NAV: f32 = 300.0;
 fn meta(sec: Section) -> (&'static str, &'static str, Icon) {
     match sec {
         Section::Appearance => (s::appearance(), s::set_appearance_sub(), Icon::Settings),
+        Section::Pages => (s::pages(), s::pages_sub(), Icon::Sort),
         Section::Sound => (s::set_sound(), s::set_sound_sub(), Icon::VolumeUp),
         Section::Library => (s::library(), s::set_library_sub(), Icon::Folder),
         Section::Smart => (s::set_smart(), s::set_smart_sub(), Icon::Mark),
@@ -42,7 +43,7 @@ fn meta(sec: Section) -> (&'static str, &'static str, Icon) {
 
 fn group_of(sec: Section) -> &'static str {
     match sec {
-        Section::Appearance | Section::Sound => s::set_preferences(),
+        Section::Appearance | Section::Pages | Section::Sound => s::set_preferences(),
         Section::Library | Section::Smart => s::set_music(),
         Section::Privacy | Section::Backup | Section::About => s::set_data(),
     }
@@ -1290,6 +1291,7 @@ pub(super) fn bar<'a>(app: &'a App, share: f32) -> El<'a> {
 fn section<'a>(app: &'a App, width: f32) -> El<'a> {
     match app.x.section {
         Section::Appearance => appearance(app),
+        Section::Pages => super::page_order::section(app),
         Section::Sound => sound(app, width),
         Section::Library => library(app),
         Section::Smart => smart(app),

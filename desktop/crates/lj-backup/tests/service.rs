@@ -466,10 +466,8 @@ fn legacy_backups_restore_default_pages_and_repair_a_hidden_map_start() {
     .unwrap();
     assert_eq!(PageLayout::default(), legacy.settings.page_layout);
     let mut destination = device(Vec::new());
-    let mut kept = destination.phone_settings();
-    kept.page_layout = PageLayout::new(StartPage::ALL.to_vec(), &[]);
-    kept.start_page = StartPage::Map;
-    destination.set_phone_settings(&kept);
+    destination.desktop.page_layout = PageLayout::new(StartPage::ALL.to_vec(), &[]);
+    destination.desktop.start_page = StartPage::Map;
 
     destination
         .restore(&legacy, REPLACE, Sections::default())
@@ -477,14 +475,15 @@ fn legacy_backups_restore_default_pages_and_repair_a_hidden_map_start() {
 
     assert_eq!(PageLayout::default(), destination.settings().page_layout);
     assert_eq!(StartPage::ForYou, destination.settings().start_page);
+    // The desktop takes them as the phone would open.
+    assert_eq!(PageLayout::default(), destination.desktop.page_layout);
+    assert_eq!(StartPage::ForYou, destination.desktop.start_page);
 }
 
 fn phone_with_layout(layout: &PageLayout, start: StartPage) -> Device {
-    let d = device(Vec::new());
-    let mut kept = d.phone_settings();
-    kept.page_layout = layout.clone();
-    kept.start_page = layout.resolve_start_page(start);
-    d.set_phone_settings(&kept);
+    let mut d = device(Vec::new());
+    d.desktop.page_layout = layout.clone();
+    d.desktop.start_page = layout.resolve_start_page(start);
     d
 }
 
@@ -499,6 +498,8 @@ fn backup_restores_layout_before_selecting_an_enabled_map_start() {
     destination.import(&source.export(), REPLACE);
     assert_eq!(layout, destination.settings().page_layout);
     assert_eq!(StartPage::Map, destination.settings().start_page);
+    assert_eq!(layout, destination.desktop.page_layout);
+    assert_eq!(StartPage::Map, destination.desktop.start_page);
 }
 
 #[test]
@@ -594,8 +595,8 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
         .exclude_artist("Various Artists")
         .unwrap();
     source.desktop.theme = ThemeMode::Dark;
+    source.desktop.start_page = StartPage::ForYou;
     let mut kept = source.phone_settings();
-    kept.start_page = StartPage::ForYou;
     kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
     source.set_phone_settings(&kept);
     source.desktop.track_color_mode = TrackColorMode::Smart;
@@ -663,6 +664,7 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     assert_eq!(ThemeMode::Dark, destination.desktop.theme);
     let settings = destination.settings();
     assert_eq!(StartPage::ForYou, settings.start_page);
+    assert_eq!(StartPage::ForYou, destination.desktop.start_page);
     assert_eq!(TrackColorMode::Smart, settings.track_color_mode);
     assert_eq!(TrackColorMode::Smart, destination.desktop.track_color_mode);
     assert_eq!(40, destination.desktop.smart_queue_length);

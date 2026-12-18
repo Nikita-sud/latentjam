@@ -83,6 +83,8 @@ pub fn default_desktop() -> DesktopSettings {
         pure_black: false,
         cloud: CloudStrength::Normal,
         player_background: PlayerBackground::Cloud,
+        page_layout: PageLayout::default(),
+        start_page: StartPage::Tracks,
     }
 }
 

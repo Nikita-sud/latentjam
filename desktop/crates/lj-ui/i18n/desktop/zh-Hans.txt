@@ -592,3 +592,14 @@ zh-Hans: 前置全部窗口
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 zh-Hans: 查找重复项
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+zh-Hans: 顺序和启动页面
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+zh-Hans: 拖动以调整顺序。

@@ -65,7 +65,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
     .center_y(Length::Fixed(40.0));
 
     let mut items = column![].spacing(2);
-    for (i, page) in Page::SIDEBAR.iter().enumerate() {
+    for (i, page) in app.sidebar_pages().iter().enumerate() {
         let on = current.as_ref() == Some(page);
         items = items.push(hover(item(app, page, on), key_hint(app, on, i + 1)));
     }
@@ -254,7 +254,7 @@ fn rail<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let roomy = f.body_height() >= 570.0;
     let gap = if roomy { 4.0 } else { 0.0 };
     let mut pages = column![].spacing(gap).align_x(Alignment::Center);
-    for page in Page::SIDEBAR.iter() {
+    for page in app.sidebar_pages().iter() {
         pages = pages.push(rail_item(app, page, current.as_ref() == Some(page)));
     }
     let pages = scrollable(pages)

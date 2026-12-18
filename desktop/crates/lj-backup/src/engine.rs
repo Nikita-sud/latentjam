@@ -28,8 +28,8 @@ use crate::merges::{self, DUPLICATE_MERGES_FILE};
 use crate::resolve::Resolver;
 use crate::settings::{
     sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
-    CloudStrength, PlayerBackground, ShapeStyle, SortChoice, ThemeMode, TrackColorMode,
-    CUSTOM_ACCENT_PALETTE, MAX_CROSSFADE_SECONDS,
+    CloudStrength, PageLayout, PlayerBackground, ShapeStyle, SortChoice, StartPage, ThemeMode,
+    TrackColorMode, CUSTOM_ACCENT_PALETTE, MAX_CROSSFADE_SECONDS,
 };
 use crate::{BackupError, BackupLibrary};
 
@@ -171,6 +171,10 @@ pub struct DesktopSettings {
     pub pure_black: bool,
     pub cloud: CloudStrength,
     pub player_background: PlayerBackground,
+    /// The browse pages' order, with the pages the phone switches off (`pageLayout`), and the
+    /// page the app opens on (`startPage`).
+    pub page_layout: PageLayout,
+    pub start_page: StartPage,
 }
 
 /// `settings` with every value the desktop holds taken from `desktop`, in the form the phone
@@ -190,6 +194,8 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.appearance.pure_black = desktop.pure_black;
     settings.appearance.cloud = desktop.cloud;
     settings.appearance.player_background = desktop.player_background;
+    settings.page_layout = desktop.page_layout.normalized();
+    settings.start_page = desktop.start_page;
     settings.song_sort = song_sort_in_backup_form(desktop.song_sort);
     settings.album_sort = desktop.album_sort;
     settings.save_listening_history = desktop.save_listening_history;
@@ -947,8 +953,9 @@ fn restored_settings(
     applied.save_listening_history = file.save_listening_history;
     applied.remember_searches = file.remember_searches;
     applied.theme = file.theme_mode;
-    kept.page_layout = file.page_layout.clone();
-    kept.start_page = file.page_layout.resolve_start_page(file.start_page);
+    // Always restored: older files carry the default layout (LocalBackup.kt restores it so).
+    applied.page_layout = file.page_layout.clone();
+    applied.start_page = file.page_layout.resolve_start_page(file.start_page);
     applied.track_color_mode = file.track_color_mode;
     applied.smart_queue_length = file.smart_queue_length;
     applied.include_novelty_mixes = file.include_novelty_mixes;

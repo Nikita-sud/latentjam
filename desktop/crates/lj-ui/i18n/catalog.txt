@@ -723,3 +723,14 @@ retry = action_retry
 ## Settings → Library → Audio duplicates: the button that starts the comparison (the phone
 ## compares as its page opens; the desktop compares when asked).
 dup_find : Find duplicates
+## Settings → Pages: the sidebar's order and the page the window opens on.
+pages = settings_pages
+pages_sub : Order and opening page
+pages_body : Drag to reorder.
+start_page = settings_start_page
+opens_on_launch = settings_opens_on_launch
+start_page_body = settings_start_page_body
+pages_order = settings_pages_order
+page_move_up = settings_page_move_up
+page_move_down = settings_page_move_down
+pages_reset = settings_pages_reset

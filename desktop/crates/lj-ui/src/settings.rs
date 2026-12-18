@@ -78,6 +78,11 @@ pub struct Settings {
     pub cloud: String,
     /// The big player's background: "cloud" (the phone's default) or "cover".
     pub player_background: String,
+    /// The sidebar's order in the phone's stored form (`page_layout`, "LJPL1|order|hidden");
+    /// empty: never changed, the phone's default (AppSettings.kt:33-36).
+    pub page_layout: String,
+    /// The page the window opens on (`start_page`), Tracks as on the phone (AppSettings.kt:156).
+    pub start_page: String,
 }
 
 impl Default for Settings {
@@ -112,6 +117,8 @@ impl Default for Settings {
             pure_black: false,
             cloud: "normal".to_string(),
             player_background: "cloud".to_string(),
+            page_layout: String::new(),
+            start_page: "tracks".to_string(),
         }
     }
 }
@@ -175,6 +182,11 @@ mod tests {
         assert_eq!(
             (s.cloud.as_str(), s.player_background.as_str()),
             ("normal", "cloud")
+        );
+        // The pages of a file from before Settings → Pages: the phone's order, opening on Tracks.
+        assert_eq!(
+            (s.page_layout.as_str(), s.start_page.as_str()),
+            ("", "tracks")
         );
     }
 }
