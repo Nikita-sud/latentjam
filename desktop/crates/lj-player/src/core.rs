@@ -1280,6 +1280,11 @@ impl PlayerCore {
                     self.last_error = Some(format!("Sound device: {why}"));
                     self.rebuild();
                 }
+                // Another device was chosen, or the chosen one is back: nothing went wrong.
+                OutputEvent::Reopen => {
+                    eprintln!("[player] opening the sound device again for the chosen output");
+                    self.rebuild();
+                }
             }
         }
         if self.session.is_none() && self.pending.as_ref().is_some_and(|p| p.play) {
