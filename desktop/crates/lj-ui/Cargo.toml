@@ -11,6 +11,8 @@ publish.workspace = true
 
 [dependencies]
 lj-core.workspace = true
+# The sound devices Settings → Sound lists and the watch on them.
+lj-audio.workspace = true
 lj-platform.workspace = true
 lj-app-analysis.workspace = true
 lj-player.workspace = true
@@ -45,7 +47,6 @@ unicode-script = "0.5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
-lj-audio.workspace = true
 # Matroska files written for the tag sheet's tests.
 lj-mkv = { workspace = true, features = ["mux"] }
 # The Map's pictures lay out stand libraries (synthetic, from the golden inputs) as the map

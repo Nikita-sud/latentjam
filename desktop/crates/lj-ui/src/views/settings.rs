@@ -338,6 +338,47 @@ fn trim(v: f32) -> String {
     s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
 }
 
+/// Where the music goes (the phone's output chooser, AudioOutputChooser.android.kt): the system
+/// default first, named after the device it is now, then every device; a note when the chosen
+/// device is not there; a Refresh button where the system does not say when devices come or go.
+fn output_device<'a>(app: &'a App) -> El<'a> {
+    use crate::app::outputs::Out;
+    use lj_audio::OutputChoice;
+    let p = app.look.p;
+    let look = app.look;
+    let choice = &app.ps.output_choice;
+    let default_name = app.outputs.default_device().map(|d| d.name.as_str());
+    let mut chips = vec![chip(
+        look,
+        &s::output_system_default_named(default_name),
+        *choice == OutputChoice::SystemDefault,
+        Message::Output(Out::Choose(OutputChoice::SystemDefault)),
+    )];
+    for d in &app.outputs.devices {
+        chips.push(chip(
+            look,
+            &d.name,
+            choice.device() == Some(&d.id),
+            Message::Output(Out::Choose(OutputChoice::Device(d.id.clone()))),
+        ));
+    }
+    let mut col = column![chips_row(chips)].spacing(10);
+    if app.ps.output_fell_back {
+        col = col.push(para(s::output_not_connected(), CAPTION, p.primary));
+    }
+    if !app.outputs.source.watched {
+        col = col.push(kind_button(
+            look,
+            Kind::Tonal,
+            s::output_refresh(),
+            None,
+            32.0,
+            Some(Message::Output(Out::Refresh)),
+        ));
+    }
+    card(app, s::output_title(), col.into())
+}
+
 fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
@@ -449,12 +490,19 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .into(),
     );
     let pre = eq.preamp;
+    // The level is the output's own: say which output it is for.
+    let mut level_words = column![para(s::output_level_note(), SECONDARY, p.dim)]
+        .spacing(4)
+        .width(Length::Fill);
+    if let Some(d) = &app.ps.output_device {
+        level_words = level_words.push(para(s::output_route(&d.name), CAPTION, p.dim));
+    }
     let level = card(
         app,
         s::output_level(),
         column![
             row![
-                para(s::output_level_note(), SECONDARY, p.dim).width(Length::Fill),
+                level_words,
                 label(s::db_words(pre as f32 / 100.0), BODY.weight(SEMIBOLD), p.on)
             ]
             .spacing(12),
@@ -551,9 +599,16 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         .spacing(12)
         .into(),
     );
-    column![eq_head, presets_card, level, normalization, transitions]
-        .spacing(12)
-        .into()
+    column![
+        output_device(app),
+        eq_head,
+        presets_card,
+        level,
+        normalization,
+        transitions
+    ]
+    .spacing(12)
+    .into()
 }
 
 fn library<'a>(app: &'a App) -> El<'a> {

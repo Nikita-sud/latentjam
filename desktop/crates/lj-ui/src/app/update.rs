@@ -504,6 +504,7 @@ impl App {
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
             Message::M3u(m) => self.update_m3u(m),
+            Message::Output(o) => self.update_output(o),
             Message::Outside(o) => self.on_outside(o),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
@@ -625,6 +626,7 @@ impl App {
         let load = match self.page {
             Page::Statistics => self.load_stats(),
             Page::Playlists | Page::Playlist(_) => self.load_plays(),
+            Page::Settings => self.update_output(super::outputs::Out::Shown),
             _ => Task::none(),
         };
         Task::batch([load, self.scroll_top()])
