@@ -65,6 +65,7 @@ impl App {
         self.sync_smart();
         let task = Task::batch([
             task,
+            self.follow_lyrics(),
             self.sync_foryou(),
             self.sync_map(),
             self.sync_search(),
@@ -324,6 +325,7 @@ impl App {
                         self.panel = None;
                     }
                 }
+                self.lyrics_follow.again();
                 if self.panel == Some(Panel::Lyrics) && self.lyrics.is_none() {
                     return self.load_lyrics();
                 }
@@ -338,6 +340,8 @@ impl App {
             }
             Message::BigPlayer(open) => {
                 self.big = open && self.ps.track.is_some();
+                // The lyrics are another list there.
+                self.lyrics_follow.again();
                 self.menu = None;
                 if self.big && self.panel == Some(Panel::Queue) {
                     self.panel = None;
@@ -376,11 +380,26 @@ impl App {
             Message::Lyrics(id, l) => {
                 if self.ps.track.as_ref().map(|t| &t.id.0) == Some(&id) {
                     self.lyrics = Some((id, l));
+                    self.lyrics_follow.reset();
+                }
+                Task::none()
+            }
+            Message::LyricsHand(on) => {
+                self.lyrics_follow.hand(on, self.clock.now_ms());
+                Task::none()
+            }
+            Message::LyricsSeek(ms) => {
+                if self.ps.track.is_some() {
+                    let to = ms.max(0);
+                    self.send(Command::SeekTo(to));
+                    self.ps.position_ms = to;
+                    self.patch.note_position(to);
                 }
                 Task::none()
             }
             Message::Resized(s) => {
                 self.size = s;
+                self.lyrics_follow.again();
                 self.place_later()
             }
             Message::FieldEscape => match self.menu {
@@ -604,20 +623,36 @@ impl App {
         blocking(
             move || {
                 let path = std::path::PathBuf::from(path);
-                let embedded = lj_tags::FileSource::open(&path)
-                    .ok()
-                    .and_then(|s| lj_tags::read_lyrics(&s).ok().flatten());
-                let sidecar = path.file_name().and_then(|name| {
-                    let dir = path.parent()?;
-                    lj_tags::sidecar_lyrics::candidate_names(&name.to_string_lossy())
-                        .into_iter()
-                        .find_map(|n| std::fs::read(dir.join(n)).ok())
-                        .and_then(|b| lj_tags::sidecar_lyrics::decode(&b))
-                });
-                (id, lj_tags::sidecar_lyrics::choose(embedded, sidecar))
+                (id, super::lyrics::for_panel(&path))
             },
             |(id, l)| Message::Lyrics(id, l),
         )
+    }
+
+    /// Keeps the line being sung in view (`lyrics::Follow`): only when it changes, the lyrics
+    /// or their list are new, or the window changes size; never while a hand holds the list.
+    fn follow_lyrics(&mut self) -> Task<Message> {
+        if self.panel != Some(Panel::Lyrics) {
+            self.lyrics_follow.again();
+            return Task::none();
+        }
+        let Some((_, Some(l))) = &self.lyrics else {
+            return Task::none();
+        };
+        let line = super::lyrics::followed(l, self.ps.position_ms);
+        match self.lyrics_follow.aim(line, self.clock.now_ms()) {
+            super::lyrics::Aim::Stay => Task::none(),
+            super::lyrics::Aim::Top => {
+                operation::scroll_to(super::LYRICS_LIST, AbsoluteOffset { x: 0.0, y: 0.0 })
+            }
+            super::lyrics::Aim::Line => {
+                iced::advanced::widget::operate(super::lyrics::follow_line(
+                    super::LYRICS_LIST.into(),
+                    super::lyrics::LYRICS_NOW.into(),
+                    super::lyrics::ACTIVE_LINE_FRACTION,
+                ))
+            }
+        }
     }
 
     // ----- pages and lists -----

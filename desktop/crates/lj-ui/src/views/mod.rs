@@ -18,6 +18,8 @@ mod foryou;
 mod lang_shots;
 #[cfg(test)]
 mod look_shots;
+#[cfg(test)]
+mod lyrics_shots;
 mod map;
 #[cfg(test)]
 mod map_shots;

@@ -1,0 +1,497 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! A track's lyrics as the phone reads them (TrackLyrics.android.kt), the lines lit at a
+//! position (LyricsFollowing.kt's `LyricsTimeline`) and how the list follows them
+//! (`followLyrics`, NowPlayingScreen.kt's `SyncedLyricsBody`).
+//!
+//! The desktop reads every folder the way Android 9 and older do, with no folder to grant: a
+//! `.lrc` beside the song is opened directly. The phone's "Folders with .lrc files" exist only
+//! where the system hides such files (`lyricsFoldersNeedGrants`, LyricsFolders.kt:25), and they
+//! only grant access to the songs' own folders; there is nothing of that kind to choose here.
+//!
+//! The list follows without a clock of its own: it moves when the line being sung changes (a
+//! report of the player, which the window gets anyway for that change), when lyrics arrive, the
+//! panel opens or the window changes size. A scroll by hand holds it for four seconds; the phone
+//! comes back at the end of the hold even with no new line, the desktop at the first new line
+//! after it, as it draws nothing in between.
+
+use std::io::Read;
+use std::ops::Range;
+use std::path::Path;
+
+use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
+use iced::advanced::widget::operation::{self, Operation, Outcome};
+use iced::advanced::widget::Id;
+use iced::{Rectangle, Vector};
+use lj_tags::sidecar_lyrics::{self, MAX_BYTES};
+use lj_tags::{LyricLine, Lyrics};
+
+/// Lines light up slightly before they are sung (LyricsFollowing.kt:79 `LYRICS_LEAD_MS`).
+pub const LEAD_MS: i64 = 150;
+/// A scroll by hand holds the following this long (LyricsFollowing.kt:80 `LYRICS_SCROLL_HOLD`).
+pub const HOLD_MS: i64 = 4_000;
+/// The line being sung sits this far down the list (NowPlayingScreen.kt
+/// `LYRICS_ACTIVE_LINE_FRACTION`).
+pub const ACTIVE_LINE_FRACTION: f32 = 0.35;
+/// Room under the last line, so it too can come up to its place (the phone's 160 dp bottom
+/// padding of the lyrics list).
+pub const END_ROOM: f32 = 160.0;
+/// The first lit line's id, which the list is scrolled to.
+pub const LYRICS_NOW: &str = "lyrics-now";
+
+/// The song's lyrics: embedded in its file, and a `.lrc` beside it chosen over them by
+/// `SidecarLyrics.choose`. `Err` when the file itself cannot be read (the search reads it again
+/// next time); a sidecar problem of any kind leaves the embedded lyrics in charge.
+#[allow(clippy::result_unit_err)]
+pub fn read(path: &Path) -> Result<Option<Lyrics>, ()> {
+    let source = lj_tags::FileSource::open(path).map_err(|_| ())?;
+    let embedded = lj_tags::read_lyrics(&source).map_err(|_| ())?;
+    drop(source);
+    Ok(sidecar_lyrics::choose(embedded, read_sidecar(path)))
+}
+
+/// What the lyrics panel shows: as [`read`], a file that cannot be read having none, and lyrics
+/// without a word in them none either (NowPlayingScreen.kt:410).
+pub fn for_panel(path: &Path) -> Option<Lyrics> {
+    read(path)
+        .ok()
+        .flatten()
+        .filter(|l| l.lines.iter().any(|x| !lj_tags::kt::is_blank(&x.text)))
+}
+
+/// The first `.lrc` beside `audio` that decodes, in the order of `candidateNames`
+/// (TrackLyrics.android.kt:96 `readSiblingFile`): a candidate that is not a file, is larger than
+/// [`MAX_BYTES`], cannot be read or decoded is passed over for the next.
+pub fn read_sidecar(audio: &Path) -> Option<Lyrics> {
+    let (dir, name) = (audio.parent()?, audio.file_name()?);
+    sidecar_lyrics::candidate_names(&name.to_string_lossy())
+        .into_iter()
+        .find_map(|n| {
+            let path = dir.join(n);
+            let meta = std::fs::metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+                return None;
+            }
+            sidecar_lyrics::decode(&read_at_most(&path, MAX_BYTES + 1).ok()?)
+        })
+}
+
+/// One byte past the cap at most, so a file that grew past it is declined without reading it
+/// all (TrackLyrics.android.kt:273 `decodeCapped`).
+fn read_at_most(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit as u64)
+        .read_to_end(&mut out)?;
+    Ok(out)
+}
+
+/// Each present `.lrc` candidate's name, size and modification time beside `audio`; "" when
+/// there is none (LyricsFolderDocuments.kt:97 `siblingFingerprint`).
+pub fn sidecar_fingerprint(audio: &Path) -> String {
+    let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
+        return String::new();
+    };
+    sidecar_lyrics::candidate_names(&name.to_string_lossy())
+        .into_iter()
+        .filter_map(|n| {
+            let m = std::fs::metadata(dir.join(&n)).ok()?;
+            if !m.is_file() {
+                return None;
+            }
+            let at = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as i64);
+            Some(format!("{n}:{}:{at}", m.len()))
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// The timed lines of some lyrics, in the order they are sung (LyricsFollowing.kt:15).
+pub struct Timeline<'a> {
+    lines: &'a [LyricLine],
+    /// (time, line) sorted by time; lines of one time keep their order.
+    timed: Vec<(i64, usize)>,
+}
+
+impl<'a> Timeline<'a> {
+    pub fn new(lines: &'a [LyricLine]) -> Timeline<'a> {
+        let mut timed: Vec<(i64, usize)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| l.time_ms.map(|t| (t, i)))
+            .collect();
+        timed.sort_by_key(|&(t, _)| t);
+        Timeline { lines, timed }
+    }
+
+    /// The line sung at `position_ms` (lit [`LEAD_MS`] early), or `None` before the first cue.
+    pub fn active_at(&self, position_ms: i64) -> Option<usize> {
+        let cue = position_ms.max(0).saturating_add(LEAD_MS);
+        let n = self.timed.partition_point(|&(t, _)| t <= cue);
+        n.checked_sub(1).map(|i| self.timed[i].1)
+    }
+
+    /// The rows lit at `position_ms`: the active line with every line of its own time next to
+    /// it, and one unstamped line right under them (a translation); several unstamped lines in
+    /// a row are not one and stay unlit (LyricsFollowing.kt:39 `litAt`). Empty before the first
+    /// cue.
+    pub fn lit_at(&self, position_ms: i64) -> Range<usize> {
+        let Some(active) = self.active_at(position_ms) else {
+            return 0..0;
+        };
+        let Some(time) = self.lines[active].time_ms else {
+            return 0..0;
+        };
+        let mut first = active;
+        while first > 0 && self.lines[first - 1].time_ms == Some(time) {
+            first -= 1;
+        }
+        let mut last = active;
+        while last + 1 < self.lines.len() && self.lines[last + 1].time_ms == Some(time) {
+            last += 1;
+        }
+        let unstamped = |i: usize| {
+            self.lines
+                .get(i)
+                .is_some_and(|l| l.time_ms.is_none() && !lj_tags::kt::is_blank(&l.text))
+        };
+        if unstamped(last + 1) && !unstamped(last + 2) {
+            last += 1;
+        }
+        first..last + 1
+    }
+
+    /// The positions at which the lit rows change: each cue, [`LEAD_MS`] early.
+    pub fn changes(&self) -> impl Iterator<Item = i64> + '_ {
+        self.timed.iter().map(|&(t, _)| t.saturating_sub(LEAD_MS))
+    }
+}
+
+/// The line the list keeps in view, for timed lyrics on screen at `position_ms`.
+pub fn followed(lyrics: &Lyrics, position_ms: i64) -> Option<usize> {
+    if !lyrics.synced() {
+        return None;
+    }
+    let lit = Timeline::new(&lyrics.lines).lit_at(position_ms);
+    (!lit.is_empty()).then_some(lit.start)
+}
+
+/// How the list follows the song.
+#[derive(Debug, Default)]
+pub struct Follow {
+    /// The line last followed (or passed over during a hold); `None`: aim again.
+    line: Option<Option<usize>>,
+    /// The scrollbar is held.
+    holding: bool,
+    /// When a hand last left the list (ms on the window's clock).
+    touched_ms: Option<i64>,
+}
+
+/// What the list is to do now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Aim {
+    Stay,
+    /// Back to the top (new lyrics before their first line).
+    Top,
+    /// The line with [`LYRICS_NOW`] to its place.
+    Line,
+}
+
+impl Follow {
+    /// Aim again at the next look: new lyrics, the panel opened, another size.
+    pub fn again(&mut self) {
+        self.line = None;
+    }
+
+    /// New lyrics: aimed again, any hold of the old ones forgotten.
+    pub fn reset(&mut self) {
+        *self = Follow::default();
+    }
+
+    /// A hand on the list (`true`: the scrollbar is pressed) or leaving it (a wheel step, the
+    /// scrollbar let go), at `now_ms`.
+    pub fn hand(&mut self, on: bool, now_ms: i64) {
+        self.holding = on;
+        if !on {
+            self.touched_ms = Some(now_ms);
+        }
+    }
+
+    /// Whether a hand holds the following at `now_ms`.
+    pub fn held(&self, now_ms: i64) -> bool {
+        self.holding || self.touched_ms.is_some_and(|t| now_ms - t < HOLD_MS)
+    }
+
+    /// What to do with `line` being followed now. A line passed over during a hold is not
+    /// followed later: the next one is.
+    pub fn aim(&mut self, line: Option<usize>, now_ms: i64) -> Aim {
+        let fresh = self.line.is_none();
+        if self.line == Some(line) {
+            return Aim::Stay;
+        }
+        self.line = Some(line);
+        match line {
+            None if fresh => Aim::Top,
+            None => Aim::Stay,
+            Some(_) if self.held(now_ms) => Aim::Stay,
+            Some(_) => Aim::Line,
+        }
+    }
+}
+
+/// Scrolls the list `list` so that the widget `line` in it sits `fraction` of the list's height
+/// from its top, as far as the list goes: one jump, the desktop having no scrolling motion.
+pub fn follow_line<T: Send + 'static>(list: Id, line: Id, fraction: f32) -> impl Operation<T> {
+    FollowLine {
+        list,
+        line,
+        fraction,
+        inside: false,
+        lists: None,
+        found: None,
+    }
+}
+
+struct FollowLine {
+    list: Id,
+    line: Id,
+    fraction: f32,
+    /// The traversal is inside the list.
+    inside: bool,
+    /// The list's bounds and its content's.
+    lists: Option<(Rectangle, Rectangle)>,
+    /// The line's top in the content's coordinates.
+    found: Option<f32>,
+}
+
+impl FollowLine {
+    /// The offset that puts the line in its place.
+    fn offset(&self) -> Option<f32> {
+        let ((list, content), top) = (self.lists?, self.found?);
+        let most = (content.height - list.height).max(0.0);
+        Some((top - list.height * self.fraction).clamp(0.0, most))
+    }
+}
+
+impl<T: Send + 'static> Operation<T> for FollowLine {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content_bounds: Rectangle,
+        _translation: Vector,
+        _state: &mut dyn operation::Scrollable,
+    ) {
+        self.inside = id == Some(&self.list);
+        if self.inside {
+            self.lists = Some((bounds, content_bounds));
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if self.inside && self.found.is_none() && id == Some(&self.line) {
+            if let Some((_, content)) = self.lists {
+                self.found = Some(bounds.y - content.y);
+            }
+        }
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        match self.offset() {
+            Some(y) => Outcome::Chain(Box::new(operation::scrollable::scroll_to(
+                self.list.clone(),
+                AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                },
+            ))),
+            None => Outcome::None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(t: Option<i64>, text: &str) -> LyricLine {
+        LyricLine {
+            time_ms: t,
+            text: text.to_string(),
+        }
+    }
+
+    // LyricsFollowingTest.kt: aLineAndItsTranslationAreLitTogether
+    #[test]
+    fn a_line_and_its_translation_are_lit_together() {
+        let lines = [
+            line(None, "Intro"),
+            line(Some(1_000), "原文"),
+            line(Some(1_000), "translation of the same line"),
+            line(Some(2_000), "Second"),
+            line(None, "its translation, with no stamp of its own"),
+            line(None, ""),
+            line(Some(5_000), "Last"),
+        ];
+        let t = Timeline::new(&lines);
+        assert_eq!(t.lit_at(1_000), 1..3);
+        assert_eq!(t.lit_at(2_000), 3..5);
+        assert_eq!(t.lit_at(9_000), 6..7);
+        assert!(t.lit_at(0).is_empty());
+    }
+
+    // aBlockOfUnstampedLinesUnderTheLastCueIsNotLitWithIt
+    #[test]
+    fn a_block_of_unstamped_lines_under_the_last_cue_is_not_lit_with_it() {
+        let lines = [
+            line(Some(1_000), "First line of the stanza"),
+            line(None, "second"),
+            line(None, "third"),
+            line(Some(5_000), "Last line"),
+            line(None, "Written by A"),
+            line(None, "Produced by B"),
+            line(None, "Published by C"),
+        ];
+        let t = Timeline::new(&lines);
+        assert_eq!(t.lit_at(1_000), 0..1);
+        assert_eq!(t.lit_at(9_000), 3..4);
+    }
+
+    // seeksResolveBeforeFirstCueAcrossTranslationsAndDuplicateTimes
+    #[test]
+    fn seeks_resolve_before_the_first_cue_across_translations_and_duplicate_times() {
+        let lines = [
+            line(None, "Intro"),
+            line(Some(1_000), "First"),
+            line(None, "Translation"),
+            line(Some(2_000), "Second"),
+            line(Some(2_000), "Simultaneous"),
+            line(Some(5_000), "Last"),
+        ];
+        let t = Timeline::new(&lines);
+        assert_eq!(t.active_at(849), None);
+        assert_eq!(t.active_at(850), Some(1));
+        assert_eq!(t.active_at(2_000), Some(4));
+        assert_eq!(t.active_at(20_000), Some(5));
+        assert_eq!(t.active_at(1_100), Some(1));
+    }
+
+    // saturatedCueDoesNotOverflowAndUntimedLyricsHaveNoActiveRow
+    #[test]
+    fn a_saturated_cue_does_not_overflow_and_untimed_lyrics_have_no_active_row() {
+        assert_eq!(Timeline::new(&[line(None, "Words")]).active_at(1_000), None);
+        let lines = [line(Some(i64::MAX), "Extreme offset")];
+        let t = Timeline::new(&lines);
+        assert_eq!(t.active_at(0), None);
+        assert_eq!(t.active_at(i64::MAX), Some(0));
+    }
+
+    #[test]
+    fn the_lit_rows_change_at_each_cue_less_the_lead() {
+        let lines = [line(Some(1_000), "a"), line(Some(100), "b")];
+        let t = Timeline::new(&lines);
+        assert_eq!(t.changes().collect::<Vec<_>>(), vec![-50, 850]);
+        assert_eq!(t.active_at(849), Some(1));
+        assert_eq!(t.active_at(850), Some(0));
+    }
+
+    #[test]
+    fn plain_lyrics_follow_no_line() {
+        let l = Lyrics {
+            lines: vec![line(None, "a"), line(None, "b")],
+        };
+        assert_eq!(followed(&l, 10_000), None);
+    }
+
+    #[test]
+    fn the_list_follows_each_new_line_and_a_hand_holds_it_four_seconds() {
+        let mut f = Follow::default();
+        // New lyrics before their first line: to the top, once.
+        assert_eq!(f.aim(None, 0), Aim::Top);
+        assert_eq!(f.aim(None, 10), Aim::Stay);
+        assert_eq!(f.aim(Some(0), 20), Aim::Line);
+        assert_eq!(f.aim(Some(0), 30), Aim::Stay);
+        // A wheel step at 1 s: lines until 5 s are passed over.
+        f.hand(false, 1_000);
+        assert_eq!(f.aim(Some(1), 4_999), Aim::Stay);
+        assert_eq!(f.aim(Some(1), 5_000), Aim::Stay);
+        assert_eq!(f.aim(Some(2), 5_000), Aim::Line);
+        // The scrollbar held: no following however long, then four seconds from its release.
+        f.hand(true, 6_000);
+        assert_eq!(f.aim(Some(3), 60_000), Aim::Stay);
+        f.hand(false, 61_000);
+        assert_eq!(f.aim(Some(4), 64_999), Aim::Stay);
+        assert_eq!(f.aim(Some(5), 65_000), Aim::Line);
+        // Another size: aimed again at once, unless held.
+        f.again();
+        assert_eq!(f.aim(Some(5), 65_001), Aim::Line);
+        f.hand(false, 70_000);
+        f.again();
+        assert_eq!(f.aim(Some(5), 70_001), Aim::Stay);
+        // New lyrics forget the hold.
+        f.reset();
+        assert_eq!(f.aim(Some(0), 70_002), Aim::Line);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod file_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lj-lyrics-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+        dir
+    }
+
+    #[test]
+    fn an_undecodable_or_oversized_lrc_gives_way_to_the_other_spelling() {
+        let dir = scratch("spellings");
+        let song = dir.join("Song.mp3");
+        std::fs::write(&song, b"not audio").unwrap();
+        // Windows-1251 without a BOM: declined.
+        std::fs::write(dir.join("Song.lrc"), [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]).unwrap();
+        std::fs::write(dir.join("Song.LRC"), "[00:01.00]Hello").unwrap();
+        // A case-blind folder holds one of the two names only; nothing to show then.
+        let both = std::fs::read_dir(&dir).unwrap().count() == 3;
+        if both {
+            let l = read_sidecar(&song).expect("the second spelling");
+            assert_eq!(l.lines[0].text, "Hello");
+            let mut big = b"[00:01.00]".to_vec();
+            big.resize(MAX_BYTES + 1, b'a');
+            std::fs::write(dir.join("Song.lrc"), &big).unwrap();
+            assert_eq!(read_sidecar(&song).unwrap().lines[0].text, "Hello");
+        }
+        // A folder of the name is no file.
+        let _ = std::fs::remove_file(dir.join("Song.lrc"));
+        let _ = std::fs::remove_file(dir.join("Song.LRC"));
+        std::fs::create_dir(dir.join("Song.lrc")).unwrap();
+        assert_eq!(read_sidecar(&song), None);
+        assert_eq!(sidecar_fingerprint(&song), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_panel_shows_no_lyrics_without_a_word() {
+        let dir = scratch("blank");
+        let song = dir.join("Song.flac");
+        std::fs::write(&song, b"not audio").unwrap();
+        std::fs::write(dir.join("Song.lrc"), "[00:01.00]   \n[00:02.00]").unwrap();
+        // The file reads (no tag in it), the sidecar has only blank lines.
+        assert!(read(&song).is_ok());
+        assert_eq!(for_panel(&song), None);
+        std::fs::write(dir.join("Song.lrc"), "[00:01.00]   \n[00:02.00]Words").unwrap();
+        assert!(for_panel(&song).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
