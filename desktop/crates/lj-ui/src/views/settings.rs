@@ -395,6 +395,51 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
             Message::X(X::EqPreset(i)),
         ));
     }
+    // Then the ones the listener saved, and what can be done with them
+    // (EqualizerCustomPresets.kt:64-98).
+    let saved = app.saved_eq_presets();
+    let playing = app.playing_eq_preset(&saved);
+    for (i, preset) in saved.iter().enumerate() {
+        chips.push(chip(
+            look,
+            &preset.name,
+            playing == Some(i),
+            crate::app::eq_presets::ep(crate::app::eq_presets::Ep::Apply(i)),
+        ));
+    }
+    let preset_tools = {
+        use crate::app::eq_presets::{ep, Ep};
+        // A curve that is not heard is not offered for saving: the equalizer must be on.
+        let mut r = row![kind_button(
+            look,
+            Kind::Tonal,
+            s::eq_preset_save(),
+            None,
+            32.0,
+            eq.enabled.then(|| ep(Ep::AskSave))
+        )]
+        .spacing(8);
+        if playing.is_some() {
+            r = r
+                .push(kind_button(
+                    look,
+                    Kind::Text,
+                    s::rename(),
+                    None,
+                    32.0,
+                    Some(ep(Ep::AskRename)),
+                ))
+                .push(kind_button(
+                    look,
+                    Kind::Text,
+                    s::delete(),
+                    None,
+                    32.0,
+                    Some(ep(Ep::AskDelete)),
+                ));
+        }
+        r
+    };
     let curve_w = (width - 36.0).clamp(200.0, 620.0);
     let scale = crate::ui::icons::scale().max(1.0);
     let (img, headroom) = curve(
@@ -475,6 +520,7 @@ fn sound<'a>(app: &'a App, width: f32) -> El<'a> {
         s::presets(),
         column![
             chips_row(chips),
+            preset_tools,
             row![
                 label(s::freq_response(), BODY, p.on),
                 Space::new().width(Length::Fill),
@@ -881,6 +927,7 @@ fn smart<'a>(app: &'a App) -> El<'a> {
         let length = app.settings.smart_queue_length;
         let variety = app.x.variety.unwrap_or(app.settings.artist_variety);
         let habits = app.settings.learn_from_habits;
+        let novelty = app.settings.include_novelty_mixes;
         col = col.push(card(
             app,
             "",
@@ -920,15 +967,131 @@ fn smart<'a>(app: &'a App) -> El<'a> {
                     s::learn_habits_body(),
                     switch(look, habits, Message::X(X::LearnHabits(!habits)))
                 ),
+                setting_row(
+                    app,
+                    s::novelty_mixes(),
+                    s::novelty_mixes_body(),
+                    switch(
+                        look,
+                        novelty,
+                        Message::X(X::Smart(crate::app::smart_page::Sp::NoveltyMixes(!novelty)))
+                    )
+                ),
             ]
             .spacing(10)
             .into(),
         ));
         col = col.push(exclusions(app));
         // Off, the library is not analysed (as on the phone, whose switch hides all below it).
+        col = col.push(smart_status(app));
         col = col.push(analysis(app));
+        col = col.push(smart_tools(app));
     }
     col.into()
+}
+
+/// The phone's Status rows (SettingsScreens.kt:2010-2040): the engine, the library and the sound
+/// fingerprints the engine holds, from the SMART service's status as last read.
+fn smart_status<'a>(app: &'a App) -> El<'a> {
+    use lj_app_analysis::State as A;
+    let p = app.look.p;
+    let st = &app.x.smart.status;
+    let loading = !app.x.scanned_once;
+    let target = app.lib.core.len();
+    let syncing = !st.loaded
+        && matches!(
+            app.x.analysis.state,
+            A::Syncing | A::Loading | A::Running | A::Finishing
+        );
+    let engine = if loading {
+        s::smart_library_loading().to_string()
+    } else if syncing {
+        s::analysis_syncing().to_string()
+    } else if st.loaded {
+        s::smart_ready().to_string()
+    } else {
+        s::smart_not_started().to_string()
+    };
+    let library = if loading {
+        s::smart_library_loading().to_string()
+    } else {
+        s::tracks(target)
+    };
+    let fingerprints = if loading {
+        s::smart_library_loading().to_string()
+    } else if target == 0 {
+        "\u{2014}".to_string()
+    } else if !st.loaded {
+        s::analysis_syncing().to_string()
+    } else {
+        s::analysis_progress(st.audio_rows.min(target), target, None)
+    };
+    let stat = |name: &'static str, value: String| {
+        El::from(
+            row![
+                container(label(name, BODY, p.on)).width(Length::Fill),
+                label(value, BODY, p.dim)
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center),
+        )
+    };
+    card(
+        app,
+        s::smart_status(),
+        column![
+            stat(s::smart_engine(), engine),
+            stat(s::smart_library(), library),
+            stat(s::smart_fingerprints(), fingerprints),
+        ]
+        .spacing(10)
+        .into(),
+    )
+}
+
+/// "Rebuild SMART analysis" (SettingsScreens.kt:2217-2227) and, in debug builds as on the phone,
+/// "Export SMART log (test)" (SettingsScreens.kt:2167-2181).
+fn smart_tools<'a>(app: &'a App) -> El<'a> {
+    let look = app.look;
+    let page = &app.x.smart;
+    let running = crate::app::smart_page::rebuild_blocked(&app.x.analysis.state);
+    let sub = if running {
+        s::smart_pause_to_rebuild()
+    } else {
+        s::smart_rebuild_body()
+    };
+    let rebuild = Message::X(X::Smart(crate::app::smart_page::Sp::AskRebuild));
+    let mut col = column![setting_row(
+        app,
+        s::smart_rebuild(),
+        sub,
+        kind_button(
+            look,
+            Kind::Tonal,
+            s::smart_rebuild(),
+            None,
+            36.0,
+            (!running && !page.rebuilding).then_some(rebuild)
+        )
+    )]
+    .spacing(10);
+    if crate::app::smart_page::LOG_EXPORT_SHOWN {
+        let export = Message::X(X::Smart(crate::app::smart_page::Sp::Export));
+        col = col.push(setting_row(
+            app,
+            s::smart_log_export(),
+            s::smart_log_export_body(),
+            kind_button(
+                look,
+                Kind::Text,
+                s::smart_log_export(),
+                Some(Icon::FileOpen),
+                36.0,
+                (!page.exporting).then_some(export),
+            ),
+        ));
+    }
+    card(app, "", col.into())
 }
 
 /// "Recommendation exclusions": each excluded track and artist with a way back, and Clear all.

@@ -60,6 +60,12 @@ pub struct Settings {
     pub language: String,
     /// "Relative paths in exported playlists" (the phone's `relativePlaylistPaths`, off).
     pub relative_playlist_paths: bool,
+    /// "Include novelty mixes" (the phone's `include_novelty_mixes`, off): For You shows the
+    /// regions of meme, viral and sound-effect tracks as mixes of their own.
+    pub include_novelty_mixes: bool,
+    /// The equalizer curves saved under names of their own, in the phone's stored form
+    /// (`custom_equalizer_presets`, CustomEqualizerPresets.encode).
+    pub equalizer_presets: String,
 }
 
 impl Default for Settings {
@@ -87,6 +93,8 @@ impl Default for Settings {
             artist_variety: 2,
             learn_from_habits: true,
             relative_playlist_paths: false,
+            include_novelty_mixes: false,
+            equalizer_presets: String::new(),
         }
     }
 }

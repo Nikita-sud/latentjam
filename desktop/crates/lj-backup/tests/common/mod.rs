@@ -75,6 +75,8 @@ pub fn default_desktop() -> DesktopSettings {
         crossfade_seconds: 0,
         normalize_volume: false,
         adaptive_crossfade: false,
+        include_novelty_mixes: false,
+        custom_equalizer_presets: Vec::new(),
     }
 }
 

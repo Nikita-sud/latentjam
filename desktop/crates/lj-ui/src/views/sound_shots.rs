@@ -23,7 +23,7 @@ use crate::app::library::Lib;
 use crate::app::{App, Message, Page};
 use crate::Deps;
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lj-sound-shots-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("data")).expect("data folder");
@@ -32,7 +32,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The program's parts as `main` joins them, over a silent output and no analysis models.
-fn deps(root: &Path) -> Deps {
+pub(super) fn deps(root: &Path) -> Deps {
     let dirs = AppDirs {
         data: root.join("data"),
         cache: root.join("cache"),
@@ -65,7 +65,7 @@ fn deps(root: &Path) -> Deps {
 }
 
 /// More tracks than For You leaves out as queued next, so no page runs short of them.
-fn tracks() -> Vec<Track> {
+pub(super) fn tracks() -> Vec<Track> {
     let count = lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION + 8;
     (0..count)
         .map(|i| Track {
@@ -99,7 +99,7 @@ impl Operation for Texts {
     }
 }
 
-fn renderer() -> iced::Renderer {
+pub(super) fn renderer() -> iced::Renderer {
     iced::advanced::graphics::text::font_system()
         .write()
         .expect("font system")
@@ -113,7 +113,7 @@ fn renderer() -> iced::Renderer {
 }
 
 /// The window's texts as laid out now.
-fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
+pub(super) fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
@@ -126,7 +126,7 @@ fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
 }
 
 /// The messages a click at `at` gives (a press and a release of the left button).
-fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
+pub(super) fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
@@ -171,7 +171,7 @@ fn row_of(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> (f32, f32, f
 
 /// Clicks along the setting's row from the right, where its switch is, and answers the first
 /// messages a click there gives (none when the switch takes no click).
-fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Message> {
+pub(super) fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Message> {
     let (y, left, right) = row_of(r, app, title, sub);
     let mut x = right - 2.0;
     while x > left {
@@ -184,7 +184,11 @@ fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Me
     Vec::new()
 }
 
-fn wait_for_player(app: &App, what: &str, done: impl Fn(&lj_player::PlayerState) -> bool) {
+pub(super) fn wait_for_player(
+    app: &App,
+    what: &str,
+    done: impl Fn(&lj_player::PlayerState) -> bool,
+) {
     let until = Instant::now() + Duration::from_secs(5);
     while !done(&app.deps.player.state()) {
         assert!(Instant::now() < until, "the player did not take {what}");

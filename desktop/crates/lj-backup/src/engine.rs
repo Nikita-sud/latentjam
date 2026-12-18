@@ -155,6 +155,10 @@ pub struct DesktopSettings {
     pub normalize_volume: bool,
     /// The player's "Smart crossfade" (`adaptiveCrossfade`).
     pub adaptive_crossfade: bool,
+    /// "Include novelty mixes" (`includeNoveltyMixes`).
+    pub include_novelty_mixes: bool,
+    /// The equalizer curves saved under names of their own (`customEqualizerPresets`).
+    pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
 }
 
 /// `settings` with every value the desktop holds taken from `desktop`, in the form the phone
@@ -175,6 +179,9 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.crossfade_seconds = desktop.crossfade_seconds.clamp(0, MAX_CROSSFADE_SECONDS);
     settings.normalize_volume = desktop.normalize_volume;
     settings.adaptive_crossfade = Some(desktop.adaptive_crossfade);
+    settings.include_novelty_mixes = desktop.include_novelty_mixes;
+    // As the phone's export: always the list, an empty one too (LocalBackup.kt:1249).
+    settings.custom_equalizer_presets = Some(desktop.custom_equalizer_presets.clone());
     settings
 }
 
@@ -871,7 +878,7 @@ fn restored_settings(
     kept.start_page = file.page_layout.resolve_start_page(file.start_page);
     kept.track_color_mode = file.track_color_mode;
     applied.smart_queue_length = file.smart_queue_length;
-    kept.include_novelty_mixes = file.include_novelty_mixes;
+    applied.include_novelty_mixes = file.include_novelty_mixes;
     applied.normalize_volume = file.normalize_volume;
     applied.crossfade_seconds = file.crossfade_seconds;
     applied.artist_variety = file.artist_variety;
@@ -903,14 +910,14 @@ fn restored_settings(
     if let Some(levels) = &file.output_levels {
         kept.output_levels = Some(levels.clone());
     }
+    // A list the listener built, as the marked folders: a merge keeps the desktop's and adds the
+    // file's other names, a replace takes the file's; a file from 0.9.7 or older says nothing
+    // (LocalBackup.kt:1486-1496).
     if let Some(restored) = &file.custom_equalizer_presets {
-        kept.custom_equalizer_presets = Some(match mode {
-            RestoreMode::Merge => eq_presets::merged(
-                kept.custom_equalizer_presets.as_deref().unwrap_or(&[]),
-                restored,
-            ),
+        applied.custom_equalizer_presets = match mode {
+            RestoreMode::Merge => eq_presets::merged(&applied.custom_equalizer_presets, restored),
             RestoreMode::Replace => restored.clone(),
-        });
+        };
     }
     if let Some(smart) = file.smart_enabled {
         applied.smart_enabled = smart;

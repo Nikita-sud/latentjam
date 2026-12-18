@@ -181,6 +181,89 @@ fn name_dialog<'a>(app: &'a App, f: &Frame, rename: bool, value: &'a str) -> El<
     modal(app, f, 400.0, body.into())
 }
 
+/// Save, Rename and Delete of a saved equalizer preset (EqualizerCustomPresets.kt:100-155,
+/// 214-253): the name field with the phone's note under it, the confirm button off while the
+/// name may not go.
+fn eq_preset_dialog<'a>(
+    app: &'a App,
+    f: &Frame,
+    d: &'a crate::app::eq_presets::EqDialog,
+) -> El<'a> {
+    use crate::app::eq_presets::{ep, Ep, EqDialog};
+    let p = app.look.p;
+    let look = app.look;
+    let cancel = kind_button(
+        look,
+        Kind::Text,
+        s::cancel(),
+        None,
+        40.0,
+        Some(x(X::Cancel)),
+    );
+    let body = match d {
+        EqDialog::Delete { name } => column![
+            title(
+                app,
+                &crate::i18n::fmt(crate::i18n::tmpl::eq_preset_delete_title(), &[name])
+            ),
+            para(s::eq_preset_delete_body(), BODY, p.dim),
+            buttons(vec![
+                cancel,
+                kind_button(
+                    look,
+                    Kind::Filled,
+                    s::delete(),
+                    None,
+                    40.0,
+                    Some(ep(Ep::Confirm))
+                ),
+            ])
+        ],
+        EqDialog::Save { value } | EqDialog::Rename { value, .. } => {
+            let verdict = app.eq_dialog_verdict(d);
+            let (confirm, note, error, allowed) = verdict
+                .map(|v| (v.confirm, v.note, v.error, v.allowed))
+                .unwrap_or((s::eq_preset_save(), None, false, false));
+            let head = if matches!(d, EqDialog::Save { .. }) {
+                s::eq_preset_save_title()
+            } else {
+                s::eq_preset_rename_title()
+            };
+            let mut col = column![
+                title(app, head),
+                field(
+                    app,
+                    s::eq_preset_name(),
+                    value,
+                    None,
+                    Some(DIALOG_FIELD),
+                    Some(Box::new(|v| ep(Ep::Name(v)))),
+                    "",
+                )
+            ]
+            .spacing(8);
+            if let Some(note) = note {
+                col = col.push(label(note, CAPTION, if error { p.err } else { p.dim }));
+            }
+            column![
+                col,
+                buttons(vec![
+                    cancel,
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        confirm,
+                        None,
+                        40.0,
+                        allowed.then(|| ep(Ep::Confirm))
+                    ),
+                ])
+            ]
+        }
+    };
+    modal(app, f, 420.0, body.spacing(20).into())
+}
+
 fn info_dialog<'a>(app: &'a App, f: &Frame, info: &'a crate::app::extra::Info) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
@@ -709,6 +792,37 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
                     40.0,
                     Some(x(X::Cancel))
                 )]),
+            ]
+            .spacing(20)
+            .into(),
+        ),
+        Dialog::EqPreset(d) => eq_preset_dialog(app, f, d),
+        // The phone's confirmation (SettingsScreens.kt:2237-2254).
+        Dialog::RebuildSmart => modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, s::smart_rebuild()),
+                para(s::smart_rebuild_confirm(), BODY, p.dim),
+                buttons(vec![
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::cancel(),
+                        None,
+                        40.0,
+                        Some(x(X::Cancel))
+                    ),
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        s::smart_rebuild(),
+                        None,
+                        40.0,
+                        Some(x(X::Smart(crate::app::smart_page::Sp::Rebuild)))
+                    ),
+                ])
             ]
             .spacing(20)
             .into(),

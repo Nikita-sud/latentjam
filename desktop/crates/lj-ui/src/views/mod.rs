@@ -8,6 +8,8 @@ mod backup;
 mod bar;
 mod big;
 mod dialogs;
+#[cfg(test)]
+mod eq_preset_shots;
 mod folders;
 mod foryou;
 #[cfg(test)]
@@ -25,6 +27,8 @@ mod playlists;
 mod rows;
 mod settings;
 mod sidebar;
+#[cfg(test)]
+mod smart_page_shots;
 #[cfg(test)]
 mod smart_shots;
 #[cfg(test)]

@@ -11,6 +11,7 @@ pub mod cover_edit;
 mod cover_shots;
 pub mod coverpick;
 pub mod data;
+pub mod eq_presets;
 pub mod extra;
 pub mod foryou;
 pub mod gate;
@@ -24,6 +25,7 @@ pub mod outputs;
 pub mod pace;
 pub mod release;
 pub mod search;
+pub mod smart_page;
 pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
