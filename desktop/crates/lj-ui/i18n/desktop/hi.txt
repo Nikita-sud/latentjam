@@ -620,3 +620,11 @@ hi: चुने गए ट्रैक (%1$d) रीसायकल बिन �
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 hi: फ़ाइल को रीसायकल बिन में नहीं ले जाया जा सका। कुछ भी नहीं हटाया गया।
+
+[dup_trash_files]
+en: Move the other files to the Trash
+hi: बाकी फ़ाइलें ट्रैश में ले जाएँ
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+hi: बाकी फ़ाइलें रीसायकल बिन में ले जाएँ

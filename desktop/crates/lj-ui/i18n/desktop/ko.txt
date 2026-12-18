@@ -616,3 +616,11 @@ ko: 선택한 트랙(%1$d개)이 휴지통으로 이동됩니다.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ko: 파일을 휴지통으로 이동할 수 없습니다. 삭제된 항목이 없습니다.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+ko: 다른 파일을 휴지통으로 이동
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+ko: 다른 파일을 휴지통으로 이동

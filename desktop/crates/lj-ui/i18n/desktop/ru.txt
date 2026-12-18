@@ -624,3 +624,11 @@ ru: Выбранные треки (%1$d) будут перемещены в Ко
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ru: Не удалось переместить файл в Корзину. Ничего не удалено.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+ru: Переместить остальные файлы в корзину
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+ru: Переместить остальные файлы в корзину

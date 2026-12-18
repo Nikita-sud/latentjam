@@ -620,3 +620,11 @@ es: Las pistas seleccionadas (%1$d) se moverán a la Papelera de reciclaje.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 es: No se pudo mover el archivo a la Papelera de reciclaje. No se ha eliminado nada.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+es: Mover los demás archivos a la papelera
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+es: Mover los demás archivos a la papelera de reciclaje

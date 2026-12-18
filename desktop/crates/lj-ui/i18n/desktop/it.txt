@@ -620,3 +620,11 @@ it: I brani selezionati (%1$d) verranno spostati nel Cestino.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+it: Sposta gli altri file nel Cestino
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+it: Sposta gli altri file nel Cestino

@@ -620,3 +620,11 @@ tr: Seçilen parçalar (%1$d) Geri Dönüşüm Kutusu'na taşınacak.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 tr: Dosya Geri Dönüşüm Kutusu'na taşınamadı. Hiçbir şey silinmedi.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+tr: Diğer dosyaları Çöp Sepeti'ne taşı
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+tr: Diğer dosyaları Geri Dönüşüm Kutusu'na taşı

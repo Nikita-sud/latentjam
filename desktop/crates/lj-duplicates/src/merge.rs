@@ -6,9 +6,9 @@
 //!
 //! A merge rewrites every playlist row and heart of the copies that go to the kept copy, each by
 //! compare-and-swap so that an edit made meanwhile stops the merge instead of being overwritten;
-//! then it gives the kept copy their listens; then the copies are hidden. Nothing deletes a file
-//! or writes into one: the desktop offers only the phone's "Hide the other copies; the files stay
-//! on the device".
+//! then it gives the kept copy their listens; then the copies are hidden, or, with the phone's
+//! "Delete the other files from the device", their files are handed to [`MergeHooks::delete`]
+//! (the window moves them to the Trash). Nothing here deletes a file or writes into one.
 //!
 //! The phone has no undo for a merge. The desktop keeps a [`MergeJournal`] of what each step
 //! changed, and [`undo_merge`] reverses it, again by compare-and-swap: a list edited since the
@@ -113,6 +113,11 @@ pub enum MergeError {
     History(lj_history::Error),
     /// The copies could not be hidden.
     Hide(String),
+    /// Deleting files was asked for, and a copy that goes is no file this can delete
+    /// (`require(canDeleteDuplicateFiles)`): nothing was changed.
+    Undeletable,
+    /// The copies' files could not be deleted; their references had moved.
+    Delete(String),
 }
 
 impl fmt::Display for MergeError {
@@ -122,6 +127,10 @@ impl fmt::Display for MergeError {
             MergeError::Io(e) => write!(f, "{e}"),
             MergeError::History(e) => write!(f, "{e}"),
             MergeError::Hide(e) => write!(f, "the copies could not be hidden: {e}"),
+            MergeError::Undeletable => {
+                f.write_str("Some duplicate copies cannot be deleted from this source")
+            }
+            MergeError::Delete(e) => write!(f, "the copies' files could not be deleted: {e}"),
         }
     }
 }
@@ -330,6 +339,12 @@ pub fn merge_duplicate_group(
 pub struct MergeHooks<'a> {
     #[allow(clippy::type_complexity)]
     pub hide: Box<dyn FnMut(&[TrackDescriptor]) -> Result<(), String> + 'a>,
+    /// `deleteFiles`: the copies that go are not hidden; their files are handed here, last of
+    /// all, once their references are safe and told (`onDeleteTracks`). `None`: they are hidden.
+    #[allow(clippy::type_complexity)]
+    pub delete: Option<Box<dyn FnMut(&[TrackDescriptor]) -> Result<(), String> + 'a>>,
+    /// Whether a copy's file can be deleted (`canDeleteTrack`); by default, one with a file.
+    pub can_delete: Box<dyn Fn(&TrackDescriptor) -> bool + 'a>,
     #[allow(clippy::type_complexity)]
     pub copies_merged: Box<dyn FnMut(&[(String, String)]) -> Result<(), String> + 'a>,
     pub listens_moved: Box<dyn FnMut() + 'a>,
@@ -340,6 +355,8 @@ impl Default for MergeHooks<'_> {
     fn default() -> Self {
         MergeHooks {
             hide: Box::new(|_| Ok(())),
+            delete: None,
+            can_delete: Box::new(has_file),
             copies_merged: Box::new(|_| Ok(())),
             listens_moved: Box::new(|| {}),
             data_changed: Box::new(|| Ok(())),
@@ -356,8 +373,42 @@ pub struct MergeOutcome {
     pub error: Option<MergeError>,
 }
 
-/// Merges every group into its chosen survivor, then hides the copies that go in one call
-/// (`performDuplicateMerge` with `deleteFiles = false`; the desktop deletes no file).
+/// `canDeleteTrack` with no source of the desktop's own to rule out: a track with a file.
+pub fn has_file(t: &TrackDescriptor) -> bool {
+    t.audio_uri.as_deref().is_some_and(|u| !u.trim().is_empty())
+}
+
+/// The copies a merge would take away, each once (`duplicateCopiesToRemove`).
+pub fn duplicate_copies_to_remove(
+    merges: &[(crate::DuplicateGroup, String)],
+) -> Vec<TrackDescriptor> {
+    let mut seen = HashSet::new();
+    merges
+        .iter()
+        .flat_map(|(group, survivor)| {
+            group
+                .copies
+                .iter()
+                .filter(move |c| c.track.id.0 != *survivor)
+                .map(|c| c.track.clone())
+        })
+        .filter(|t| seen.insert(t.id.0.clone()))
+        .collect()
+}
+
+/// Whether "Delete the other files" can be offered (`canDeleteDuplicateFiles`): there are copies
+/// to take away, and `can_delete` says yes to each.
+pub fn can_delete_duplicate_files(
+    merges: &[(crate::DuplicateGroup, String)],
+    can_delete: &dyn Fn(&TrackDescriptor) -> bool,
+) -> bool {
+    let copies = duplicate_copies_to_remove(merges);
+    !copies.is_empty() && copies.iter().all(can_delete)
+}
+
+/// Merges every group into its chosen survivor, then hides the copies that go in one call, or,
+/// with [`MergeHooks::delete`], hands their files over after everything else
+/// (`performDuplicateMerge`).
 pub fn perform_duplicate_merge(
     merges: &[(crate::DuplicateGroup, String)],
     playlists: &dyn MergePlaylists,
@@ -367,11 +418,17 @@ pub fn perform_duplicate_merge(
 ) -> MergeOutcome {
     let MergeHooks {
         mut hide,
+        mut delete,
+        can_delete,
         mut copies_merged,
         mut listens_moved,
         mut data_changed,
     } = hooks;
     let mut outcome = MergeOutcome::default();
+    if delete.is_some() && !can_delete_duplicate_files(merges, &*can_delete) {
+        outcome.error = Some(MergeError::Undeletable);
+        return outcome;
+    }
     let mut losers: Vec<TrackDescriptor> = Vec::new();
     let mut failure: Option<MergeError> = None;
     for (group, survivor) in merges {
@@ -408,7 +465,7 @@ pub fn perform_duplicate_merge(
     }
     let mut seen: HashSet<String> = HashSet::new();
     losers.retain(|t| seen.insert(t.id.0.clone()));
-    if failure.is_none() && !losers.is_empty() {
+    if failure.is_none() && !losers.is_empty() && delete.is_none() {
         match hide(&losers) {
             Ok(()) => outcome.journal.hidden = losers.iter().map(|t| t.id.0.clone()).collect(),
             Err(e) => failure = Some(MergeError::Hide(e)),
@@ -428,6 +485,14 @@ pub fn perform_duplicate_merge(
     }
     if let Err(e) = data_changed() {
         failure.get_or_insert(MergeError::Hide(e));
+    }
+    // The files last: after the references moved and were told.
+    if let Some(delete) = delete.as_mut() {
+        if failure.is_none() && !losers.is_empty() {
+            if let Err(e) = delete(&losers) {
+                failure = Some(MergeError::Delete(e));
+            }
+        }
     }
     outcome.error = failure;
     outcome

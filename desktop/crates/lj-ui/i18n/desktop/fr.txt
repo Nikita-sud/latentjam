@@ -620,3 +620,11 @@ fr: Les titres sélectionnés (%1$d) seront placés dans la Corbeille.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 fr: Impossible de placer le fichier dans la Corbeille. Rien n’a été supprimé.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+fr: Placer les autres fichiers dans la corbeille
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+fr: Placer les autres fichiers dans la corbeille

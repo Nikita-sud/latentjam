@@ -624,3 +624,11 @@ he: הרצועות שנבחרו (%1$d) יועברו לסל המיחזור.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 he: לא ניתן להעביר את הקובץ לסל המיחזור. דבר לא נמחק.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+he: העברת הקבצים האחרים לאשפה
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+he: העברת הקבצים האחרים לסל המיחזור

@@ -624,3 +624,11 @@ pl: Wybrane utwory (%1$d) zostaną przeniesione do Kosza.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 pl: Nie udało się przenieść pliku do Kosza. Nic nie zostało usunięte.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+pl: Przenieś pozostałe pliki do kosza
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+pl: Przenieś pozostałe pliki do Kosza
