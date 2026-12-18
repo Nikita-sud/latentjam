@@ -224,6 +224,11 @@ pt-PT: Não foi possível ler este ficheiro
 en: Too many lines: this file was not read
 pt-PT: Demasiadas linhas: este ficheiro não foi lido
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+pt-PT: Imagens JPEG ou PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 pt-PT: Crie uma playlist para reunir as suas músicas.

@@ -224,6 +224,11 @@ ro: Acest fișier nu a putut fi citit
 en: Too many lines: this file was not read
 ro: Prea multe rânduri: acest fișier nu a fost citit
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+ro: Imagini JPEG sau PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 ro: Creează un playlist ca să-ți păstrezi muzica laolaltă.

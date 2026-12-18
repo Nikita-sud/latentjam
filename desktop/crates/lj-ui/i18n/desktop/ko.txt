@@ -224,6 +224,11 @@ ko: 이 파일을 읽을 수 없습니다
 en: Too many lines: this file was not read
 ko: 줄이 너무 많아 이 파일을 읽지 않았습니다
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+ko: JPEG 또는 PNG 이미지
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 ko: 플레이리스트를 만들어 음악을 모아 보세요.

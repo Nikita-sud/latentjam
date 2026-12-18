@@ -224,6 +224,11 @@ fr: Impossible de lire ce fichier
 en: Too many lines: this file was not read
 fr: Trop de lignes : ce fichier n’a pas été lu
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+fr: Images JPEG ou PNG
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 fr: Créez une playlist pour regrouper votre musique.

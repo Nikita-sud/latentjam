@@ -224,6 +224,11 @@ hi: यह फ़ाइल पढ़ी नहीं जा सकी
 en: Too many lines: this file was not read
 hi: बहुत ज़्यादा पंक्तियाँ: यह फ़ाइल नहीं पढ़ी गई
 
+[image_files]
+## The kind of file in the system's file chooser when picking a cover.
+en: JPEG or PNG pictures
+hi: JPEG या PNG चित्र
+
 [playlists_empty]
 en: Create a playlist to keep your music together.
 hi: अपने संगीत को साथ रखने के लिए प्लेलिस्ट बनाएँ।
