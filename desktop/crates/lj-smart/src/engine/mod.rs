@@ -30,12 +30,17 @@ use lj_analysis::index::VectorTable;
 use lj_analysis::store::IndexStore;
 use lj_analysis::text::metadata_string;
 use lj_history::types::TrackId;
+use lj_playback::random::{shuffle, KotlinRandom};
 
 use crate::chain::engine_types::EngineError;
 use crate::chain::metadata_fallback::{self, TextRows};
 use crate::chain::rerank::{COMPANION_POINTS, JUDGED_WEIGHTS, SOUND_FLOOR};
 use crate::chain::smart_chain::{
     ChainResult, ChainWalk, EngineTuning, PickTrace, SmartChain, CANDIDATE_WIDTH, WALK_WINDOW,
+};
+use crate::chain::transition_fit::{
+    closeness_percentile, energy_gap, interquartile_range, transition_cosine, TransitionFit,
+    TRANSITION_SAMPLE_SIZE,
 };
 use crate::chain::{
     ChainSnapshot, ChainTuning, CompanionMembership, CompanionWeights, JourneySequencer,
@@ -51,6 +56,9 @@ use crate::types::{SmartHistoryEvent, TrackDescriptor};
 
 /// `TEXT_INDEX_VERSION`: the trusted text rows' store version.
 pub const TEXT_INDEX_VERSION: &str = lj_analysis::text::TEXT_INDEX_VERSION;
+/// `TRANSITION_SAMPLE_SEED` (DefaultSimilarityEngine.kt): the seed of the transition sample's
+/// shuffle.
+const TRANSITION_SAMPLE_SEED: i32 = 25;
 /// `MIN_AUDIO_CORPUS`: the warm-up requirement's ceiling.
 pub const MIN_AUDIO_CORPUS: usize = 64;
 /// `MIN_AUDIO_CORPUS_FLOOR`: below this the metadata queue is the more honest one.
@@ -344,6 +352,9 @@ pub struct SmartEngine {
     /// The audio plan of this call came out empty (the phone's second `queue=` line).
     audio_plan_empty: bool,
     embed_attempts: u32,
+    /// `transitionSample`: the library tracks a seam is placed against, with the index revision,
+    /// row count and hidden count it was drawn at.
+    transition_sample: Option<(i64, usize, usize, Vec<String>)>,
 }
 
 impl SmartEngine {
@@ -393,6 +404,7 @@ impl SmartEngine {
             printed: None,
             audio_plan_empty: false,
             embed_attempts: 0,
+            transition_sample: None,
         }
     }
 
@@ -424,6 +436,71 @@ impl SmartEngine {
     /// `energyCoverage()`: audio rows and stored energies.
     pub fn energy_coverage(&self) -> (usize, usize) {
         (self.index.len(), self.energies.len())
+    }
+
+    /// `transitionFit(from, to)`: how naturally `to` follows `from`, against a fixed sample of the
+    /// library ([`TRANSITION_SAMPLE_SIZE`] tracks): the share of it further in sound from `from`
+    /// than `to` is, and the two energies' gap against the sample's spread. `None` when either
+    /// track has no audio row or the sample is too small (the player then keeps its slider).
+    pub fn transition_fit(&mut self, from: &str, to: &str) -> Option<TransitionFit> {
+        let outgoing = self.index.vector(from)?;
+        let incoming = self.index.vector(to)?;
+        let sample: Vec<String> = self
+            .transition_sample()
+            .iter()
+            .filter(|id| id.as_str() != from && id.as_str() != to)
+            .cloned()
+            .collect();
+        let mut others = Vec::with_capacity(sample.len());
+        let mut row = vec![0.0f32; self.index.dim()];
+        for id in &sample {
+            if !self.index.copy_into(id, &mut row) {
+                continue;
+            }
+            let similarity = transition_cosine(&outgoing, &row);
+            if similarity.is_finite() {
+                others.push(similarity);
+            }
+        }
+        let closeness = closeness_percentile(transition_cosine(&outgoing, &incoming), &others)?;
+        let energies: Vec<f64> = sample
+            .iter()
+            .filter_map(|id| self.energies.get(id).map(|e| *e as f64))
+            .collect();
+        let spread = interquartile_range(&energies);
+        Some(TransitionFit {
+            closeness,
+            energy_gap: energy_gap(
+                self.energies.get(from).map(|e| *e as f64),
+                self.energies.get(to).map(|e| *e as f64),
+                spread,
+            ),
+        })
+    }
+
+    /// `transitionSampleLocked()`: a fixed random [`TRANSITION_SAMPLE_SIZE`] of the audio rows
+    /// (hidden tracks left out), in the phone's order (sorted by id, then Kotlin's shuffle with
+    /// `Random(TRANSITION_SAMPLE_SEED)`), drawn again only when the rows change.
+    fn transition_sample(&mut self) -> &[String] {
+        let key = (self.index_revision, self.index.len(), self.not_shown.len());
+        let fresh = matches!(&self.transition_sample, Some((r, n, h, _)) if (*r, *n, *h) == key);
+        if !fresh {
+            let mut drawn: Vec<String> = self
+                .index
+                .ids()
+                .into_iter()
+                .filter(|id| !self.not_shown.contains(id))
+                .collect();
+            drawn.sort_by(|a, b| lj_history::kotlin::cmp_utf16(a, b));
+            let mut random = KotlinRandom::new(TRANSITION_SAMPLE_SEED);
+            shuffle(&mut drawn, &mut random);
+            drawn.truncate(TRANSITION_SAMPLE_SIZE);
+            self.transition_sample = Some((key.0, key.1, key.2, drawn));
+        }
+        match &self.transition_sample {
+            Some((_, _, _, drawn)) => drawn,
+            None => &[],
+        }
     }
 
     /// The rows loaded into the audio, text and Engine B indexes.
