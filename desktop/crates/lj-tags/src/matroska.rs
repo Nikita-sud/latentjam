@@ -93,7 +93,8 @@ pub fn read_tags(src: &dyn RandomAccessSource) -> io::Result<Option<VorbisFieldV
     Ok(read_meta(src)?.map(|m| read_fields(&entries(&m))))
 }
 
-/// The playing time from the Segment's Duration less the track's CodecDelay.
+/// The playing time from the Segment's Duration (estimated from the last block when the file
+/// states none) less the track's CodecDelay.
 pub fn duration_ms(src: &dyn RandomAccessSource) -> Option<u64> {
     let m = read_meta(src).ok()??;
     m.playing_duration_ns().map(|ns| ns / 1_000_000)

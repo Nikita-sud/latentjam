@@ -21,6 +21,8 @@ pub struct MuxTrack {
     pub bit_depth: Option<u64>,
     pub codec_delay_ns: u64,
     pub seek_preroll_ns: u64,
+    /// DefaultDuration, when set.
+    pub default_duration_ns: Option<u64>,
     /// Written as ContentCompression algorithm 3 and stripped from every frame.
     pub header_stripping: Vec<u8>,
 }
@@ -38,6 +40,7 @@ impl MuxTrack {
             bit_depth: None,
             codec_delay_ns: 0,
             seek_preroll_ns: 0,
+            default_duration_ns: None,
             header_stripping: Vec::new(),
         }
     }
@@ -302,6 +305,9 @@ pub fn mux(track: &MuxTrack, packets: &[MuxPacket], o: &Options) -> Vec<u8> {
     }
     if track.seek_preroll_ns > 0 {
         a.extend(uint_el(ebml::SEEK_PRE_ROLL, track.seek_preroll_ns, w));
+    }
+    if let Some(d) = track.default_duration_ns {
+        a.extend(uint_el(ebml::DEFAULT_DURATION, d, w));
     }
     if !track.header_stripping.is_empty() {
         let mut comp = uint_el(ebml::CONTENT_COMP_ALGO, 3, w);

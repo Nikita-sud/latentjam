@@ -435,3 +435,82 @@ fn damaged_files_never_panic() {
         run(b);
     }
 }
+
+/// A file without a Duration (a recording cut short) gets the end of its last audio block as
+/// its length, from the clusters at its end or from the Cues, in every layout; a stated
+/// Duration is kept as stated; the demuxer reads on from its first block afterwards.
+#[test]
+fn a_missing_duration_is_estimated_from_the_last_block() {
+    let p = packets(500, 5);
+    let last_ms = 499 * 20;
+    for o in [
+        Options::default(),
+        Options {
+            cues: false,
+            seek_head: false,
+            ..Options::default()
+        },
+        Options {
+            cues: false,
+            unknown_sizes: true,
+            lacing: Lacing::Xiph,
+            per_block: 4,
+            ..Options::default()
+        },
+        Options {
+            block_groups: true,
+            voids: true,
+            wide_sizes: true,
+            cluster_ns: 5_000_000_000,
+            ..Options::default()
+        },
+        Options {
+            timestamp_scale: 100_000,
+            decoy_video: true,
+            ..Options::default()
+        },
+    ] {
+        let f = mux(&track(), &p, &o);
+        let mut d = MkvDemuxer::new(Cursor::new(f.clone())).unwrap();
+        let ms = d.info().duration_ns().expect("estimated") / 1_000_000;
+        assert!(d.info().duration_estimated);
+        // The last block's start; lacing puts the last packets in one block that starts earlier.
+        let laced = (o.per_block as u64 - 1) * 20;
+        assert!(
+            (last_ms - laced..=last_ms).contains(&ms),
+            "{ms} ms for {} ms",
+            last_ms
+        );
+        assert_eq!(
+            d.next_block().unwrap().unwrap().timestamp,
+            0,
+            "from the start"
+        );
+        let m = read_meta(Cursor::new(f)).unwrap();
+        assert_eq!(m.info.duration_ns().map(|n| n / 1_000_000), Some(ms));
+        assert!(m.info.duration_estimated);
+    }
+    // The track's DefaultDuration counts the last block's length.
+    let f = mux(
+        &MuxTrack {
+            default_duration_ns: Some(20_000_000),
+            ..track()
+        },
+        &p,
+        &Options::default(),
+    );
+    let d = MkvDemuxer::new(Cursor::new(f)).unwrap();
+    assert_eq!(d.info().duration_ns(), Some(10_000_000_000));
+    // Stated: kept.
+    let f = mux(
+        &track(),
+        &p,
+        &Options {
+            duration_ns: Some(10_000_000_000),
+            ..Options::default()
+        },
+    );
+    let d = MkvDemuxer::new(Cursor::new(f)).unwrap();
+    assert_eq!(d.info().duration_ns(), Some(10_000_000_000));
+    assert!(!d.info().duration_estimated);
+}

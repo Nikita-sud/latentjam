@@ -320,6 +320,13 @@ pub fn read_meta<R: Read + Seek>(r: R) -> Result<Meta> {
     for &at in &layout.attachments {
         list_attachments(&mut src, at, layout.seg_end, &mut meta.attachments)?;
     }
+    // No Duration: the end of the audio track's last block, as the demuxer estimates it.
+    if meta.info.duration_ns().is_none() && meta.audio.is_some() {
+        if let Ok(d) = crate::MkvDemuxer::new(src.into_inner()) {
+            meta.info.duration = d.info().duration;
+            meta.info.duration_estimated = d.info().duration_estimated;
+        }
+    }
     Ok(meta)
 }
 
