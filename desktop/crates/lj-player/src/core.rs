@@ -847,6 +847,15 @@ impl PlayerCore {
                     }
                 }
             }
+            Command::HoldHistory(hold) => {
+                if let Some(h) = self.history.as_mut() {
+                    if hold {
+                        h.hold();
+                    } else {
+                        h.release();
+                    }
+                }
+            }
             Command::SetCrossfadeSeconds(seconds) => {
                 self.crossfade_seconds = sanitize_crossfade_seconds(seconds);
                 if let Some(s) = self.session.as_mut() {
@@ -1400,6 +1409,8 @@ impl PlayerCore {
         self.publish(now, true);
         if let Some(h) = self.history.as_mut() {
             h.flush(now);
+            // Quitting during a restore: what was held is written all the same.
+            h.release();
         }
         // Quitting while playing comes back paused at the exact place.
         self.save(false);

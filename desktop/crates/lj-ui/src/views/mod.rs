@@ -4,6 +4,7 @@
 //! Drawing the window: layout A of the boards (sidebar, page, right panel, player bar), the big
 //! player over it, and menus over everything.
 
+mod backup;
 mod bar;
 mod big;
 mod dialogs;
@@ -29,6 +30,8 @@ mod smart_shots;
 #[cfg(test)]
 mod sound_shots;
 mod stats;
+#[cfg(test)]
+mod transfer_shots;
 
 use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
 use iced::{Element, Length};

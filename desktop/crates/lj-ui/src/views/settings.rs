@@ -35,6 +35,7 @@ fn meta(sec: Section) -> (&'static str, &'static str, Icon) {
         Section::Library => (s::library(), s::set_library_sub(), Icon::Folder),
         Section::Smart => (s::set_smart(), s::set_smart_sub(), Icon::Mark),
         Section::Privacy => (s::set_privacy(), s::set_privacy_sub(), Icon::VisibilityOff),
+        Section::Backup => (s::set_backup(), s::set_backup_sub(), Icon::FileOpen),
         Section::About => (s::set_about(), s::set_about_sub(), Icon::Info),
     }
 }
@@ -43,7 +44,7 @@ fn group_of(sec: Section) -> &'static str {
     match sec {
         Section::Appearance | Section::Sound => s::set_preferences(),
         Section::Library | Section::Smart => s::set_music(),
-        Section::Privacy | Section::About => s::set_data(),
+        Section::Privacy | Section::Backup | Section::About => s::set_data(),
     }
 }
 
@@ -1118,6 +1119,7 @@ fn section<'a>(app: &'a App, width: f32) -> El<'a> {
         Section::Library => library(app),
         Section::Smart => smart(app),
         Section::Privacy => privacy(app),
+        Section::Backup => super::backup::section(app),
         Section::About => about(app),
     }
 }

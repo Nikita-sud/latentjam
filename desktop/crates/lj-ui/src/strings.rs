@@ -296,6 +296,35 @@ pub fn m3u_exported(file: &str) -> String {
 pub fn m3u_stream(scheme: &str) -> String {
     f(tmpl::m3u_stream(), &[&scheme])
 }
+/// "Backup restored; 3 track references could not be matched on this device."
+pub fn backup_restored_unmatched(n: usize) -> String {
+    f(tmpl::backup_restored_unmatched(), &[&n])
+}
+pub fn backup_decisions_not_kept(n: usize) -> String {
+    count(tmpl::backup_decisions_not_kept, n)
+}
+/// The history import's lines: "Listens read: 5000" and the summary's counts.
+pub fn history_import_progress(n: u64) -> String {
+    f(tmpl::history_import_progress(), &[&n])
+}
+pub fn history_import_imported(n: usize) -> String {
+    f(tmpl::history_import_imported(), &[&n])
+}
+pub fn history_import_songs(n: usize) -> String {
+    f(tmpl::history_import_songs(), &[&n])
+}
+pub fn history_import_not_in_library(n: u64) -> String {
+    f(tmpl::history_import_not_in_library(), &[&n])
+}
+pub fn history_import_already_present(n: usize) -> String {
+    f(tmpl::history_import_already_present(), &[&n])
+}
+pub fn history_import_over_limit(n: usize) -> String {
+    f(tmpl::history_import_over_limit(), &[&n])
+}
+pub fn history_import_unreadable(n: u64) -> String {
+    f(tmpl::history_import_unreadable(), &[&n])
+}
 pub fn playlist_missing(n: usize) -> String {
     count(tmpl::playlist_missing, n)
 }

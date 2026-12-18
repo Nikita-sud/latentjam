@@ -73,6 +73,8 @@ pub fn default_desktop() -> DesktopSettings {
         artist_variety: 2,
         learn_from_habits: true,
         crossfade_seconds: 0,
+        normalize_volume: false,
+        adaptive_crossfade: false,
     }
 }
 
