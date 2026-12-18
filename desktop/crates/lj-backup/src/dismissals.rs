@@ -5,8 +5,8 @@
 
 //! The duplicate finder's "Not duplicates" verdicts, in the phone's own payload: one verdict a
 //! line, `v2|` and the hex of each track id joined by `|` (`v1|` lines are legacy pairs), oldest
-//! first, at most [`MAX_VERDICTS`] and 262,144 characters. The desktop has no duplicate finder
-//! yet; it keeps the payload beside its data so a phone's verdicts come back to a phone.
+//! first, at most [`MAX_VERDICTS`] and 262,144 characters. The desktop's duplicate finder writes
+//! the same payload beside its data, so a phone's verdicts and the desktop's come back to either.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,13 +21,15 @@ const PREFIX: &str = "v2|";
 /// One verdict: track ids, each once, in id order (UTF-16).
 pub type Verdict = Vec<String>;
 
-/// Each verdict a clique of ids that must stay apart (`DuplicateExclusions`).
-struct Exclusions {
+/// Each verdict a clique of ids that must stay apart (`DuplicateExclusions`). Membership lookup
+/// keeps a large dismissed group linear in storage, instead of expanding it to every pair.
+#[derive(Clone, Debug, Default)]
+pub struct Exclusions {
     membership: HashMap<String, HashSet<usize>>,
 }
 
 impl Exclusions {
-    fn new(records: &[Verdict]) -> Exclusions {
+    pub fn new(records: &[Verdict]) -> Exclusions {
         let mut membership: HashMap<String, HashSet<usize>> = HashMap::new();
         for (index, ids) in records.iter().enumerate() {
             for id in ids {
@@ -37,7 +39,12 @@ impl Exclusions {
         Exclusions { membership }
     }
 
-    fn excludes(&self, a: &str, b: &str) -> bool {
+    pub fn is_empty(&self) -> bool {
+        self.membership.is_empty()
+    }
+
+    /// Whether `a` and `b` were said to be different recordings.
+    pub fn excludes(&self, a: &str, b: &str) -> bool {
         if a == b {
             return false;
         }
@@ -51,7 +58,8 @@ impl Exclusions {
         }
     }
 
-    fn excludes_all(&self, ids: &[String]) -> bool {
+    /// Whether every pair of `ids` is already kept apart: a verdict on them would add nothing.
+    pub fn excludes_all(&self, ids: &[String]) -> bool {
         (0..ids.len())
             .all(|first| ((first + 1)..ids.len()).all(|o| self.excludes(&ids[first], &ids[o])))
     }
@@ -75,7 +83,7 @@ fn hex_to_id(hex: &str) -> Option<String> {
 }
 
 /// The last `max` UTF-16 units of `text` (`takeLast`), never splitting a character.
-fn take_last16(text: &str, max: usize) -> &str {
+pub(crate) fn take_last16(text: &str, max: usize) -> &str {
     if text.len() <= max {
         return text;
     }
@@ -90,7 +98,7 @@ fn take_last16(text: &str, max: usize) -> &str {
 }
 
 /// Kotlin's `lineSequence()`: lines split at `\n`, `\r\n` or `\r`.
-fn line_sequence(text: &str) -> Vec<&str> {
+pub(crate) fn line_sequence(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
     let mut start = 0;
@@ -214,8 +222,29 @@ pub fn restored(stored: &[Verdict], imported: &[Verdict]) -> (String, usize) {
     (payload, kept)
 }
 
+/// `DuplicateDismissals.merged`: `payload` with restored verdicts merged in, as [`restored`].
+pub fn merged(payload: Option<&str>, imported: &[Verdict]) -> String {
+    restored(&verdicts(payload), imported).0
+}
+
 fn verdicts_of(payload: &str) -> Vec<Verdict> {
     verdicts(Some(payload))
+}
+
+/// `DuplicateDismissals.decode`: the verdicts as the finder reads them.
+pub fn decode(payload: Option<&str>) -> Exclusions {
+    Exclusions::new(&verdicts(payload))
+}
+
+/// The desktop's Undo of a "Not duplicates": `payload` without the verdict on `group`, as it was
+/// before [`remember`] stored it; other verdicts, and their order, stay.
+pub fn forget(payload: Option<&str>, group: &[String]) -> String {
+    let verdict = sorted_distinct(group.iter().cloned());
+    let records: Vec<Verdict> = verdicts(payload)
+        .into_iter()
+        .filter(|v| *v != verdict)
+        .collect();
+    encode_records(&records)
 }
 
 /// `DuplicateDismissals.remember`: the finder's verdict on `group`, replacing an equal one.
@@ -255,5 +284,121 @@ mod tests {
         let (payload, kept) = restored(&stored, &[ids(&["c", "a"]), ids(&["x", "y"])]);
         assert_eq!(kept, 2);
         assert_eq!(payload, "v2|78|79\nv2|61|62|63");
+    }
+
+    // Kotlin: composeApp/src/commonTest/.../app/TrackDuplicatesTest.kt — the verdict store's tests.
+
+    #[test]
+    fn dismissals_round_trip_opaque_ids_through_their_payload() {
+        let all = ids(&["42", "Imported/Ночь|с трубой.flac", "7"]);
+        let decoded = decode(Some(&remember(None, &all)));
+        for a in &all {
+            for b in &all {
+                if a != b {
+                    assert!(decoded.excludes(a, b));
+                }
+            }
+        }
+        assert!(decode(None).is_empty());
+        assert!(decode(Some("v1|zz|00\nnonsense")).is_empty());
+    }
+
+    #[test]
+    fn a_large_dismissal_survives_restart_as_one_whole_verdict() {
+        // The part about the scan is lj-duplicates' test of the same name.
+        let all: Vec<String> = (0..100).map(|i| format!("copy-{i}")).collect();
+        let payload = remember(None, &all);
+        assert_eq!(1, line_sequence(&payload).len());
+        let dismissed = decode(Some(&payload));
+        for a in &all {
+            for b in &all {
+                if a != b {
+                    assert!(dismissed.excludes(a, b), "{a} / {b}");
+                }
+            }
+        }
+        assert!(!dismissed.excludes(&all[0], "new-copy"));
+    }
+
+    #[test]
+    fn dismissals_read_legacy_pairs_and_reject_malformed_ids_without_inventing_tracks() {
+        let legacy = "v1|61|62";
+        let current = remember(Some(legacy), &ids(&["c", "d"]));
+        let dismissed = decode(Some(&current));
+        assert!(dismissed.excludes("a", "b"));
+        assert!(dismissed.excludes("c", "d"));
+        assert!(!dismissed.excludes("a", "c"));
+        assert!(decode(Some("v1|ff|61\nv1|-1|61\nv1|61|61")).is_empty());
+        assert_eq!(current, remember(Some(&current), &ids(&["d", "c"])));
+    }
+
+    #[test]
+    fn decode_and_encode_keep_only_bounded_whole_recent_verdicts() {
+        let oversized_legacy: Vec<String> = (0..2_500)
+            .map(|i| format!("v1|{}|78", kt::hex(&i.to_string())))
+            .collect();
+        let legacy = decode(Some(&oversized_legacy.join("\n")));
+        assert!(!legacy.excludes("0", "x"));
+        assert!(legacy.excludes("2499", "x"));
+
+        let long = "x".repeat(2_000);
+        let mut payload = String::new();
+        for i in 0..100 {
+            payload = remember(Some(&payload), &[format!("a-{i}-{long}"), format!("b-{i}")]);
+        }
+        assert!(payload.len() <= 262_144);
+        let bounded = decode(Some(&payload));
+        assert!(!bounded.excludes(&format!("a-0-{long}"), "b-0"));
+        assert!(bounded.excludes(&format!("a-99-{long}"), "b-99"));
+    }
+
+    #[test]
+    fn restored_verdicts_merge_without_repeats_and_before_the_devices_own() {
+        let mut payload = remember(None, &ids(&["a", "b", "c"]));
+        payload = remember(Some(&payload), &ids(&["x", "y"]));
+        let all = merged(
+            Some(&payload),
+            &[
+                ids(&["y", "x"]),
+                ids(&["b", "a"]),
+                ids(&["e", "f"]),
+                ids(&["f", "e", "f"]),
+                ids(&["a", "d"]),
+                ids(&["solo"]),
+            ],
+        );
+        assert_eq!(
+            vec![
+                ids(&["e", "f"]),
+                ids(&["a", "d"]),
+                ids(&["a", "b", "c"]),
+                ids(&["x", "y"])
+            ],
+            verdicts(Some(&all))
+        );
+        assert_eq!(
+            all,
+            merged(Some(&all), &[ids(&["e", "f"]), ids(&["d", "a"])])
+        );
+    }
+
+    #[test]
+    fn a_full_store_keeps_every_verdict_of_its_own_and_leaves_the_restored_ones_out() {
+        let mut payload = String::new();
+        for i in 0..MAX_VERDICTS {
+            payload = remember(Some(&payload), &[format!("own-{i}"), format!("pair-{i}")]);
+        }
+        let stored = verdicts(Some(&payload));
+        assert_eq!(MAX_VERDICTS, stored.len());
+        let all = merged(Some(&payload), &[ids(&["new-a", "new-b"])]);
+        assert_eq!(stored, verdicts(Some(&all)));
+    }
+
+    #[test]
+    fn undo_forgets_only_the_verdict_it_stored() {
+        let first = remember(None, &ids(&["a", "b"]));
+        let both = remember(Some(&first), &ids(&["d", "c"]));
+        assert_eq!(first, forget(Some(&both), &ids(&["c", "d"])));
+        assert_eq!(both, forget(Some(&both), &ids(&["a", "c"])));
     }
 }
