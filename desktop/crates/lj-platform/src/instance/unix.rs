@@ -257,7 +257,8 @@ mod tests {
             use std::io::{Read, Write};
             let mut raw = UnixStream::connect(&second.socket).unwrap();
             raw.write_all(b"\x00\x01garbage").unwrap();
-            raw.shutdown(std::net::Shutdown::Write).unwrap();
+            // The first copy may have refused and closed already: then there is nothing to shut.
+            let _ = raw.shutdown(std::net::Shutdown::Write);
             let mut answer = Vec::new();
             let _ = raw.read_to_end(&mut answer);
             assert!(answer.is_empty());
