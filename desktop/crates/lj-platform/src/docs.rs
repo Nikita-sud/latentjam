@@ -11,7 +11,9 @@
 //! * Windows (`tools/desktop/windows/latentjam.iss`): beside `latentjam.exe`, the licence as
 //!   `LICENSE.txt`; the models' licence in `ml\`.
 //! * Linux: beside the program (a portable folder, an AppImage's tree), or under its install
-//!   prefix (`/usr/bin/latentjam` with `/usr/share/latentjam/` and `/usr/share/doc/latentjam/`).
+//!   prefix (`/usr/bin/latentjam` with `/usr/share/latentjam/`, `/usr/share/licenses/latentjam/`
+//!   or `/usr/share/doc/latentjam/`). The package of `tools/desktop/linux/package.sh` puts the
+//!   licence files in `share/licenses/latentjam/` and the models in `share/latentjam/ml/`.
 //! * A program run from the repository (`cargo run`, tests): the repository's own copies; the
 //!   Rust standard library's notices only come with a package, so that entry is absent there.
 
@@ -110,6 +112,7 @@ fn package_dirs(layout: Layout, exe: &Path) -> Vec<PathBuf> {
             let mut out = vec![dir.to_path_buf()];
             if let Some(prefix) = dir.parent() {
                 out.push(prefix.join("share").join("latentjam"));
+                out.push(prefix.join("share").join("licenses").join("latentjam"));
                 out.push(prefix.join("share").join("doc").join("latentjam"));
             }
             out
@@ -333,6 +336,7 @@ mod tests {
             [
                 PathBuf::from("/usr/bin/THIRD-PARTY-LICENSES.md"),
                 PathBuf::from("/usr/share/latentjam/THIRD-PARTY-LICENSES.md"),
+                PathBuf::from("/usr/share/licenses/latentjam/THIRD-PARTY-LICENSES.md"),
                 PathBuf::from("/usr/share/doc/latentjam/THIRD-PARTY-LICENSES.md"),
             ]
         );
