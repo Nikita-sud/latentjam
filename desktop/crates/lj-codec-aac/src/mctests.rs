@@ -4,7 +4,7 @@
 //! Multichannel tests over streams written here bit by bit (a test-only AAC-LC writer: channel
 //! elements with silent, noise or single-line spectra): every channel configuration's element
 //! order against the canonical output order, a program config element in the configuration and
-//! in band, the LFE element, coupling channel elements (read and dropped), and SBR with one tool
+//! in band, the LFE element, coupling channel elements (their targets), and SBR with one tool
 //! per element.
 
 use std::io::Cursor;
@@ -135,7 +135,7 @@ fn write_elements(
 
 /// An AudioSpecificConfig: AAC-LC at rate index `rate`, channel configuration `config`; with
 /// `sbr`, explicit HE-AAC signalling (object type 5) with the doubled rate.
-fn asc(rate: u32, config: u32, sbr: bool) -> BitWriter {
+pub(crate) fn asc(rate: u32, config: u32, sbr: bool) -> BitWriter {
     let mut w = BitWriter::default();
     if sbr {
         w.put(5, 5);
@@ -204,7 +204,7 @@ fn put_pce(w: &mut BitWriter, p: &PceSpec) {
     }
 }
 
-fn adts(config: u32, rate: u32, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn adts(config: u32, rate: u32, payload: &[u8]) -> Vec<u8> {
     let len = 7 + payload.len();
     let mut h = vec![
         0xff,
@@ -219,14 +219,14 @@ fn adts(config: u32, rate: u32, payload: &[u8]) -> Vec<u8> {
     h
 }
 
-fn decoder(config: &[u8]) -> FrameDecoder {
+pub(crate) fn decoder(config: &[u8]) -> FrameDecoder {
     let mut d = FrameDecoder::new();
     assert!(d.configure(config), "configuration refused");
     d
 }
 
 /// Decodes `frames` copies of `unit` and returns the last frame's output.
-fn decode_frames(d: &mut FrameDecoder, unit: &[u8], frames: usize) -> Vec<f32> {
+pub(crate) fn decode_frames(d: &mut FrameDecoder, unit: &[u8], frames: usize) -> Vec<f32> {
     let mut pcm = vec![0.0f32; MAX_OUTPUT];
     for _ in 0..frames {
         d.decode(unit, &mut pcm).expect("frame decodes");
@@ -236,7 +236,7 @@ fn decode_frames(d: &mut FrameDecoder, unit: &[u8], frames: usize) -> Vec<f32> {
 }
 
 /// The output channels that are not all zero.
-fn sounding(pcm: &[f32], channels: usize) -> Vec<usize> {
+pub(crate) fn sounding(pcm: &[f32], channels: usize) -> Vec<usize> {
     (0..channels)
         .filter(|&c| pcm.iter().skip(c).step_by(channels).any(|&x| x != 0.0))
         .collect()
@@ -495,9 +495,13 @@ fn put_coupling(w: &mut BitWriter, independent: bool, targets: &[(bool, bool)]) 
 }
 
 #[test]
-fn coupling_channel_elements_are_read_to_their_end_and_dropped() {
+fn coupling_channel_elements_are_read_to_their_end_and_reach_only_their_targets() {
+    // The coupling channels name the centre (tag 0) and the first pair of tag 0 (the front
+    // pair): those channels change, the surrounds and the LFE do not. (The coupling channel's
+    // own noise draws from the stream's one noise generator, so the left channel carries a line,
+    // not noise.) The crate's coupling tests check what is added.
     let a = asc(4, 6, false);
-    let plain = access_unit(&[0, 1, 1, 3], None, 1, Content::Noise(256 + 40));
+    let plain = access_unit(&[0, 1, 1, 3], None, 1, Content::Line(20));
     let mut reference = decoder(&a.bytes);
     let want = decode_frames(&mut reference, &plain, 3);
     for (independent, targets) in [
@@ -508,7 +512,7 @@ fn coupling_channel_elements_are_read_to_their_end_and_dropped() {
         let mut w = BitWriter::default();
         write_elements(&mut w, &[0, 1], None, &|i| {
             if i == 1 {
-                Content::Noise(256 + 40)
+                Content::Line(20)
             } else {
                 Content::Silent
             }
@@ -519,10 +523,29 @@ fn coupling_channel_elements_are_read_to_their_end_and_dropped() {
         w.align();
         let mut d = decoder(&a.bytes);
         let got = decode_frames(&mut d, &w.bytes, 3);
-        assert_eq!(got, want, "{independent} {targets:?}");
         assert_eq!(d.coupling_elements(), 3);
         // Every bit of the element was read: END comes right after it.
         assert_eq!(d.consumed_bits().div_ceil(8), w.bytes.len());
+        let changed: Vec<usize> = (0..6)
+            .filter(|&c| {
+                got.iter()
+                    .zip(&want)
+                    .skip(c)
+                    .step_by(6)
+                    .any(|(x, y)| x != y)
+            })
+            .collect();
+        let pair = targets.iter().any(|t| t.0);
+        let single = targets.iter().any(|t| !t.0);
+        let mut expected = Vec::new();
+        if pair {
+            expected.extend([0, 1]);
+        }
+        if single {
+            expected.push(2);
+        }
+        expected.sort();
+        assert_eq!(changed, expected, "{independent} {targets:?}");
     }
 }
 

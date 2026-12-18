@@ -13,7 +13,8 @@
 //! the multichannel channel configurations 3 to 7, 11 and 12 and channel configuration 0 with a
 //! program config element (in the AudioSpecificConfig, or in band as in ADTS) are decoded, up to
 //! eight channels: single, pair and LFE elements, with one SBR tool per element in HE-AAC.
-//! Coupling channel elements are read and dropped (see [`FrameDecoder::coupling_elements`]).
+//! Coupling channel elements are applied, switched dependently (before or after the targets' TNS)
+//! or independently (after their filterbank, before SBR): see [`FrameDecoder::decode`].
 //! Every stream's channels come out in the desktop's canonical order (`lj_core::channel_layout`:
 //! front left, front right, centre, LFE, back left, back right, ...), and
 //! [`lj_core::Decoder::channel_layout`] names them.
@@ -44,6 +45,8 @@
 
 pub mod adts;
 mod bits;
+#[cfg(test)]
+mod cctests;
 pub mod config;
 mod core;
 mod huffman;

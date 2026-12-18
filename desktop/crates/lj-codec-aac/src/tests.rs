@@ -45,6 +45,11 @@ impl BitWriter {
         self.put(row.code, row.length as u32);
     }
 
+    /// Bits written so far.
+    pub(crate) fn bits(&self) -> usize {
+        self.used
+    }
+
     /// Zero bits up to the next byte boundary.
     pub(crate) fn align(&mut self) {
         while !self.used.is_multiple_of(8) {

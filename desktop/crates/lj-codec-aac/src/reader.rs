@@ -422,8 +422,7 @@ impl<R: Read + Seek> AacReader<R> {
         self.layout
     }
 
-    /// Coupling channel elements read and dropped so far (see
-    /// [`FrameDecoder::coupling_elements`]).
+    /// Coupling channel elements decoded so far (see [`FrameDecoder::coupling_elements`]).
     pub fn coupling_elements(&self) -> u64 {
         self.dec.coupling_elements()
     }
