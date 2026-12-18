@@ -1525,8 +1525,11 @@ dependencies = [
  "lj-core",
  "lj-dsp",
  "lj-mkv",
+ "lj-playback",
  "lj-tags",
  "rubato",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
