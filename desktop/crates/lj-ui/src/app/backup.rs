@@ -330,9 +330,10 @@ impl App {
         self.apply_look();
     }
 
-    /// A restore or an export runs.
+    /// A restore or an export runs, or a history import: one at a time, as each rewrites the
+    /// history the other reads.
     pub fn transfer_busy(&self) -> bool {
-        self.backup.busy
+        self.backup.busy || self.listens.running()
     }
 
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {

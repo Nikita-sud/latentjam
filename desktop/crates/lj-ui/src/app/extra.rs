@@ -124,6 +124,8 @@ pub enum Dialog {
     M3u(Arc<super::m3u::Offer>),
     /// Restoring a local backup: how, and which sections.
     Backup(Box<super::backup::Ask>),
+    /// What an imported listening history came to.
+    HistoryImported(Box<super::listens::Summary>),
 }
 
 impl Dialog {

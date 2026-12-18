@@ -24,6 +24,8 @@ lj-dsp = { path = "../lj-dsp" }
 lj-playback = { path = "../lj-playback" }
 # The phone's local backup (Settings → Local backup).
 lj-backup = { path = "../lj-backup" }
+# Listening history from a ListenBrainz export or a Last.fm CSV (Settings → Local backup).
+lj-listens = { path = "../lj-listens" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # GPU renderer first, software renderer (tiny-skia) when no GPU works; ICED_BACKEND=tiny-skia
