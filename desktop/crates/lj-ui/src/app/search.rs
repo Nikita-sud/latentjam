@@ -364,41 +364,13 @@ fn load_entities() -> Option<EntityIndex> {
     EntityIndex::parse(lj_analysis::bytes::SharedBytes::new(bytes))
 }
 
-/// A song's lyrics as the player's lyrics panel reads them: embedded, or a `.lrc` beside the
-/// file. A file that cannot be read is a failure (read again next time), not "no lyrics".
+/// A song's lyrics as the player's lyrics panel reads them (`super::lyrics::read`): embedded,
+/// or a `.lrc` beside the file. A file that cannot be read is a failure (read again next time),
+/// not "no lyrics".
 fn read_lyrics(path: &Path) -> Result<Option<String>, ReadFailure> {
-    let source = lj_tags::FileSource::open(path).map_err(|_| ReadFailure::Failed)?;
-    let embedded = lj_tags::read_lyrics(&source).map_err(|_| ReadFailure::Failed)?;
-    drop(source);
-    let sidecar = path.file_name().and_then(|name| {
-        let dir = path.parent()?;
-        lj_tags::sidecar_lyrics::candidate_names(&name.to_string_lossy())
-            .into_iter()
-            .find_map(|n| std::fs::read(dir.join(n)).ok())
-            .and_then(|b| lj_tags::sidecar_lyrics::decode(&b))
-    });
-    Ok(lj_tags::sidecar_lyrics::choose(embedded, sidecar).map(|l| l.text()))
-}
-
-/// Each present `.lrc` candidate's name, size and modification time beside `audio`; "" when
-/// there is none (the phone's `siblingFingerprint`).
-fn sidecar_fingerprint(audio: &Path) -> String {
-    let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
-        return String::new();
-    };
-    lj_tags::sidecar_lyrics::candidate_names(&name.to_string_lossy())
-        .into_iter()
-        .filter_map(|n| {
-            let m = std::fs::metadata(dir.join(&n)).ok()?;
-            let at = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64);
-            Some(format!("{n}:{}:{at}", m.len()))
-        })
-        .collect::<Vec<_>>()
-        .join("|")
+    super::lyrics::read(path)
+        .map(|l| l.map(|l| l.text()))
+        .map_err(|()| ReadFailure::Failed)
 }
 
 fn load_lyrics(
@@ -432,7 +404,7 @@ fn load_lyrics(
             }
             let print = paths
                 .get(&t.id)
-                .map(|p| sidecar_fingerprint(p))
+                .map(|p| super::lyrics::sidecar_fingerprint(p))
                 .unwrap_or_default();
             out.insert(t.id.clone(), print);
         }

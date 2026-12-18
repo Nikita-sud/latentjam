@@ -23,6 +23,7 @@ pub mod keys;
 pub mod library;
 pub mod listens;
 pub mod look;
+pub mod lyrics;
 pub mod m3u;
 pub mod map;
 mod menus;
@@ -246,6 +247,10 @@ pub enum Message {
     BigPlayer(bool),
     Covers(Vec<covers::Done>),
     Lyrics(String, Option<lj_tags::Lyrics>),
+    /// A hand on the lyrics list (`true`: its scrollbar pressed) or leaving it.
+    LyricsHand(bool),
+    /// A timed lyric line clicked: play from its time.
+    LyricsSeek(i64),
     /// A frame while the accent changes.
     Frame,
     Resized(Size),
@@ -382,6 +387,8 @@ pub struct App {
     pub queue_sel: Option<usize>,
     pub drag: Option<usize>,
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
+    /// How the lyrics list follows the line being sung.
+    pub lyrics_follow: lyrics::Follow,
     pub covers: Covers,
     pub memory: Memory,
     pub no_picture: HashSet<FileKey>,
@@ -539,6 +546,7 @@ impl App {
             queue_sel: None,
             drag: None,
             lyrics: None,
+            lyrics_follow: lyrics::Follow::default(),
             covers,
             memory: Memory::new(48 << 20),
             no_picture: HashSet::new(),
@@ -875,8 +883,9 @@ impl App {
         let Some((_, Some(l))) = &self.lyrics else {
             return all;
         };
+        // The rows light up a little before their time (`lyrics::LEAD_MS`).
         patch::quiet(
-            l.lines.iter().filter_map(|x| x.time_ms),
+            lyrics::Timeline::new(&l.lines).changes(),
             self.ps.position_ms,
         )
     }
