@@ -445,3 +445,66 @@ fn a_planned_start_queues_the_library_after_its_seed_and_nothing_with_smart_off(
     assert!(service.plan_queue("t0", 20).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn search_by_meaning_answers_the_nearest_shown_text_rows_and_nothing_without_smart_or_model() {
+    let dir = temp_dir("semantic");
+    let tracks = library(60);
+    write_rows(&dir, &tracks, |_| true);
+    write_text_rows(&dir, &tracks);
+    let hidden = HashSet::from(["t5".to_string()]);
+
+    // Without the models nothing is encoded, so nothing is found.
+    let (bare, rx) = start(&dir, SmartSettings::default());
+    bare.set_library(Arc::clone(&tracks), hidden.clone(), true);
+    eligible_of(&rx);
+    assert!(bare.semantic_search("rock", 20).candidates.is_empty());
+    drop(bare);
+
+    let models = lj_analysis::assets::models_dir();
+    let service = SmartService::start(ServiceConfig {
+        settings: SmartSettings::default(),
+        models_dir: Some(models.clone()),
+        clock: Some(Arc::new(|| 1_797_336_000_000)),
+        zone: Some(Arc::new(|_ms: i64| 0)),
+        ..ServiceConfig::new(dir.clone())
+    });
+    let (tx, rx) = mpsc::channel();
+    service.connect(tx);
+    service.set_library(Arc::clone(&tracks), hidden.clone(), true);
+    eligible_of(&rx);
+
+    // The answer is the nearest rows to the query's vector, the hidden track left out.
+    let encoder = lj_analysis::text::TextEncoder::new(
+        &std::fs::read(models.join(lj_analysis::assets::TEXT_MODEL)).unwrap(),
+        &std::fs::read_to_string(models.join(lj_analysis::assets::TEXT_VOCAB)).unwrap(),
+    )
+    .unwrap();
+    let query = lj_search::meaning::encode_query(&encoder, "rock").unwrap();
+    let mut table = lj_analysis::index::VectorTable::new(lj_smart::snapshot::TEXT_DIM, false);
+    for (i, t) in tracks.iter().enumerate() {
+        let id = smart_descriptor(t).id;
+        table
+            .upsert(&id, &vector(i + 1000)[..lj_smart::snapshot::TEXT_DIM])
+            .unwrap();
+    }
+    let hidden_ids: HashSet<String> = tracks
+        .iter()
+        .filter(|t| hidden.contains(&t.id.0))
+        .map(|t| smart_descriptor(t).id)
+        .collect();
+    let expected = lj_search::meaning::nearest(&table, &query, 200, &hidden_ids);
+    let answer = service.semantic_search(" rock ", 200);
+    assert_eq!(answer.candidates.len(), 59);
+    assert_eq!(answer.candidates, expected);
+    assert!(answer.encode > Duration::ZERO);
+
+    assert!(service.semantic_search("   ", 200).candidates.is_empty());
+    assert!(service.semantic_search("rock", 0).candidates.is_empty());
+    service.set_settings(SmartSettings {
+        enabled: false,
+        ..SmartSettings::default()
+    });
+    assert!(service.semantic_search("rock", 200).candidates.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1727,6 +1727,7 @@ dependencies = [
  "lj-platform",
  "lj-playback",
  "lj-player",
+ "lj-search",
  "lj-smart",
 ]
 
