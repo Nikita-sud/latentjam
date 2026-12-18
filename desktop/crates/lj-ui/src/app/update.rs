@@ -63,7 +63,12 @@ impl App {
         let name = began.map(|_| crate::frames::name(&message));
         let task = self.update_inner(message);
         self.sync_smart();
-        let task = Task::batch([task, self.sync_foryou(), self.sync_map()]);
+        let task = Task::batch([
+            task,
+            self.sync_foryou(),
+            self.sync_map(),
+            self.sync_search(),
+        ]);
         crate::frames::step_done(began, || format!("update {}", name.unwrap_or_default()));
         self.catch_up();
         let (from, until) = self.quiet();
@@ -500,6 +505,7 @@ impl App {
                 self.rebuild();
                 self.scroll_top()
             }
+            Message::Search(sx) => self.update_search(sx),
             Message::ForYou(m) => self.update_foryou(m),
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),
@@ -698,7 +704,7 @@ impl App {
         }
         self.list.sections = match &self.page {
             Page::Tracks => library::track_sections(&lib, self.track_sort.0, self.track_sort.1),
-            Page::Search => one(library::search(&lib, &self.search)),
+            Page::Search => one(self.searching.songs.clone()),
             Page::Album(key) => match lib.album_index.get(key) {
                 Some(&i) => one(lib.indices(&lj_library::catalog::in_album_order(
                     &lib.catalog.albums[i].tracks,
@@ -775,8 +781,13 @@ impl App {
             Page::Artists | Page::Genres => size::GROUP_ROW,
             _ => size::ROW,
         };
+        // A search result found by its lyrics has their line under the artist.
+        let lyrics = (self.page == Page::Search).then_some(&self.searching.snippets);
         Offsets::new(self.list.sections.items.iter().map(|it| match it {
             Item::Header(_) => size::LETTER,
+            Item::Row(_, song) if lyrics.is_some_and(|l| l.contains_key(song)) => {
+                super::search::row_height(true)
+            }
             Item::Row(..) => row,
             Item::Folder(_) => size::GROUP_ROW,
         }))

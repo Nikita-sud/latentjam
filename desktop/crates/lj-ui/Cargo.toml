@@ -22,6 +22,10 @@ lj-tags = { path = "../lj-tags" }
 lj-history = { path = "../lj-history" }
 lj-dsp = { path = "../lj-dsp" }
 lj-playback = { path = "../lj-playback" }
+# The phone's library search (names, years, lyrics, meaning).
+lj-search = { path = "../lj-search" }
+# The alias index search reads artists' other names from.
+lj-analysis = { path = "../lj-analysis" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # GPU renderer first, software renderer (tiny-skia) when no GPU works; ICED_BACKEND=tiny-skia
@@ -51,7 +55,6 @@ lj-mkv = { workspace = true, features = ["mux"] }
 # The Map's pictures lay out stand libraries (synthetic, from the golden inputs) as the map
 # service does.
 lj-map = { path = "../lj-map" }
-lj-analysis = { path = "../lj-analysis" }
 
 # Not part of the app: draws the Map page's cloud of points two ways and reports the cost.
 [[example]]
