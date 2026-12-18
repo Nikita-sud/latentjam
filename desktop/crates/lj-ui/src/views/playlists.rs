@@ -91,7 +91,7 @@ fn playlist_row<'a>(app: &'a App, id: &str) -> El<'a> {
         return Space::new().into();
     };
     let songs = user_songs(app, id);
-    let picture = songs.first().and_then(|&i| app.thumb(i, TILE_COVER));
+    let picture = app.playlist_picture(id, &songs, TILE_COVER);
     let mut name = row![clip(pl.name.clone(), BODY).color(p.on)]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -265,10 +265,13 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
             .unwrap_or_default(),
         PlRef::Auto(k) => auto_name(*k).to_string(),
     };
-    let picture = songs.first().and_then(|&song| {
-        let k = app.lib.songs[song].key;
-        app.thumb_of(k, &app.lib.core[song].path, side, HERO_COVER.1, false)
-    });
+    let picture = match r {
+        PlRef::User(id) => app.playlist_picture(id, &songs, (side, HERO_COVER.1)),
+        PlRef::Auto(_) => songs.first().and_then(|&song| {
+            let k = app.lib.songs[song].key;
+            app.thumb_of(k, &app.lib.core[song].path, side, HERO_COVER.1, false)
+        }),
+    };
     let mut info = column![
         clip(title, ALBUM_TITLE).color(p.on),
         label(tracks_and_time(app, &songs), BODY, p.dim),
