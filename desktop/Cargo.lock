@@ -1618,6 +1618,17 @@ name = "lj-dsp"
 version = "0.1.0"
 
 [[package]]
+name = "lj-duplicates"
+version = "0.1.0"
+dependencies = [
+ "lj-backup",
+ "lj-history",
+ "lj-library",
+ "lj-playback",
+ "lj-tags",
+]
+
+[[package]]
 name = "lj-foryou"
 version = "0.1.0"
 dependencies = [
