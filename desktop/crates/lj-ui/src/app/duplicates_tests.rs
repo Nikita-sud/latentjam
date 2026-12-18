@@ -1,0 +1,437 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Settings → Library → Audio duplicates in the real window over a synthetic library in a temp
+//! folder: "Find duplicates", the group card, the merge question, the merge and its Undo, and
+//! "Not duplicates". The tasks the window starts are run to their end here; the finder's own
+//! thread is stood in for by the function it runs (`scan_job`). No music file exists: nothing is read,
+//! deleted or written but the data folder's own files. Nothing plays; the clock is pinned.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::renderer::Headless;
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::{clipboard, Shell};
+use iced::{mouse, Pixels, Point, Rectangle, Size};
+use lj_core::{AppDirs, Track, TrackId};
+use lj_player::{Player, PlayerConfig, PlayerCore};
+
+use super::*;
+use crate::app::extra::{Section, X};
+use crate::app::library::Lib;
+use crate::app::Page;
+use crate::Deps;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lj-duplicates-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).expect("data folder");
+    std::fs::create_dir_all(dir.join("cache")).expect("cache folder");
+    std::fs::create_dir_all(dir.join("vectors")).expect("vectors folder");
+    dir
+}
+
+/// The program's parts as `main` joins them, over a silent output and no analysis models.
+fn deps(root: &Path) -> Deps {
+    let dirs = AppDirs {
+        data: root.join("data"),
+        cache: root.join("cache"),
+    };
+    let mut core = PlayerCore::new(
+        PlayerConfig {
+            data_dir: Some(dirs.data.clone()),
+            ..PlayerConfig::default()
+        },
+        Arc::new(lj_audio::AppDecoders),
+        Box::new(lj_audio::NullOutput::new(None)),
+    );
+    let smart = Arc::new(lj_smart_service::SmartService::start(
+        lj_smart_service::ServiceConfig::new(dirs.data.clone()),
+    ));
+    core.set_smart_planner(smart.planner());
+    let player = Arc::new(Player::start(core));
+    smart.connect(player.sender());
+    let mut config = lj_app_analysis::Config::for_app(dirs.data.clone());
+    config.models_dir = Some(root.join("models"));
+    let analysis = Arc::new(lj_app_analysis::Analysis::start(config));
+    Deps {
+        dirs,
+        tag_reader: Arc::new(lj_audio::OwnTagReader),
+        player,
+        analysis,
+        smart,
+        outside: Default::default(),
+    }
+}
+
+/// Two copies of one song (a FLAC and an MP3 in two folders), then more tracks than For You
+/// leaves out as queued next. The files are names only.
+fn tracks(root: &Path) -> Vec<Track> {
+    let song = |n: usize, path: PathBuf, title: String| Track {
+        id: TrackId(path.to_string_lossy().into_owned()),
+        path,
+        title,
+        artists: vec![format!("Artist {}", n % 5)],
+        album: Some(format!("Album {}", n / 4 + 1)),
+        album_artist: None,
+        track_number: Some(n as u32 % 4 + 1),
+        disc_number: None,
+        year: Some(2021),
+        genre: None,
+        duration_ms: 200_000 + n as u64 * 7_000,
+        file_size: 30_000_000,
+        mtime_ms: 0,
+    };
+    let mut out = vec![
+        song(0, root.join("music/a/song.flac"), "Echo".into()),
+        song(0, root.join("music/b/song.mp3"), "Echo".into()),
+    ];
+    out[1].file_size = 8_000_000;
+    for i in 1..lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION + 8 {
+        out.push(song(
+            i,
+            root.join(format!("music/c/t{i:02}.flac")),
+            format!("Song {i}"),
+        ));
+    }
+    out
+}
+
+/// SMART's stored sound rows for `tracks`: the two copies the same row, every other track one
+/// of its own (a basis direction, so no two are alike).
+fn write_vectors(dir: &Path, tracks: &[Track]) {
+    use lj_analysis::store::{Snapshot, StoredRow};
+    let dim = lj_smart::snapshot::AUDIO_DIM;
+    let rows = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut v = vec![0.0f32; dim];
+            v[i.max(1)] = 1.0;
+            StoredRow {
+                id: t.id.0.clone(),
+                vector: v,
+                identity: None,
+            }
+        })
+        .collect();
+    lj_analysis::library::Stores::in_dir(dir)
+        .audio
+        .save_snapshot(
+            lj_smart::chain::engine_config::AUDIO_MODEL_VERSION,
+            &Snapshot {
+                rows,
+                failed: Vec::new(),
+            },
+        )
+        .expect("stored rows");
+}
+
+struct Texts(Vec<(String, Rectangle)>);
+
+impl Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+        self.0.push((text.to_string(), bounds));
+    }
+}
+
+fn renderer() -> iced::Renderer {
+    iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("font system")
+        .load_font(std::borrow::Cow::Borrowed(crate::ROBOTO));
+    iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::theme::REGULAR,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("the software renderer")
+}
+
+fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let mut found = Texts(Vec::new());
+    root.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), r, &mut found);
+    found.0
+}
+
+fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let viewport = Rectangle::with_size(app.size);
+    let mut messages = Vec::new();
+    for event in [
+        iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut shell = Shell::new(&mut messages);
+        root.as_widget_mut().update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(at),
+            r,
+            &mut clipboard::Null,
+            &mut shell,
+            &viewport,
+        );
+    }
+    messages
+}
+
+/// Runs a Task the window gave to its end (the thread it started): the messages it produces.
+fn finish(task: iced::Task<Message>) -> Vec<Message> {
+    use iced::futures::StreamExt as _;
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    iced::futures::executor::block_on(
+        stream
+            .filter_map(|action| async move {
+                match action {
+                    iced_runtime::Action::Output(m) => Some(m),
+                    _ => None,
+                }
+            })
+            .collect(),
+    )
+}
+
+fn shows(r: &iced::Renderer, app: &App, words: &str) -> bool {
+    texts(r, app).iter().any(|(t, _)| t == words)
+}
+
+/// Clicks the last text `words` shown (a dialog's button is drawn over the page) and answers
+/// what the click gives.
+fn press(r: &iced::Renderer, app: &App, words: &str) -> Vec<Message> {
+    let shown = texts(r, app);
+    let at = shown
+        .iter()
+        .rev()
+        .find(|(t, _)| t == words)
+        .map(|(_, b)| b.center())
+        .unwrap_or_else(|| panic!("{words:?} is not on the page: {shown:?}"));
+    click(r, app, at)
+}
+
+/// The window over the library, at Settings → Library, tall enough to show the whole section.
+fn window(root: &Path) -> App {
+    let (mut a, _) = App::boot(deps(root));
+    a.set_clock(crate::app::clock::Clock::pinned(
+        1_797_424_200_000,
+        lj_platform::LocalZone::utc_fallback(),
+    ));
+    let lib = Lib::build(Arc::from(tracks(root)));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    a.size = Size::new(1280.0, 3200.0);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Library)));
+    a
+}
+
+/// "Find duplicates" as the window runs it, the stored rows read from `vectors`.
+fn find(r: &iced::Renderer, a: &mut App, vectors: &Path) {
+    let messages = press(r, a, s::dup_find());
+    assert!(
+        matches!(messages.as_slice(), [Message::Duplicates(Dp::Find)]),
+        "{messages:?}"
+    );
+    for m in messages {
+        let _ = a.update(m);
+    }
+    assert!(shows(r, a, s::dup_scanning()));
+    let mut job = a.scan_job_now();
+    job.dir = vectors.to_path_buf();
+    let found = scan_job(job, &AtomicBool::new(false), &mut |_| {}).map(Arc::new);
+    let _ = a.update(dp(Dp::Found(a.dups.run, found)));
+}
+
+fn extra_copies(n: usize) -> String {
+    crate::i18n::fmt(crate::i18n::tmpl::dup_extra(), &[&n])
+}
+
+#[cfg(unix)]
+#[test]
+fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_back() {
+    let root = scratch("merge");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    // The MP3 is the one hearted and in a playlist.
+    favorites_in(&data)
+        .add_all(&[lj_history::TrackId::new(&mp3)])
+        .expect("heart");
+    playlists_in(&data)
+        .create("Mix", &[lj_library::TrackId::new(&mp3)])
+        .expect("playlist");
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(&root);
+    assert!(shows(&r, &a, &s::dup_title().to_uppercase()));
+
+    find(&r, &mut a, &root.join("vectors"));
+    assert_eq!(a.dups.groups.len(), 1, "one group of two copies");
+    let group = a.dups.groups[0].clone();
+    // The FLAC is recommended: lossless first.
+    assert_eq!(group.recommended.track.id.0, flac);
+    // The titles and paths are clipped runs (no text to read here); the labels are.
+    assert!(shows(&r, &a, s::dup_keep_recommended()));
+    assert!(shows(&r, &a, s::dup_recommended()));
+    assert!(shows(&r, &a, &extra_copies(1)));
+
+    // "Keep selected copy" asks first.
+    for m in press(&r, &a, s::dup_keep_selected()) {
+        let _ = a.update(m);
+    }
+    let merges = match &a.x.dialog {
+        Some(Dialog::Duplicates(ask)) => ask.merges.clone(),
+        _ => panic!("no question"),
+    };
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].1, flac);
+    assert!(shows(&r, &a, s::dup_hide_files()));
+
+    // The question's button, then the merge as its thread runs it.
+    let messages = press(&r, &a, s::dup_keep_selected());
+    assert!(
+        matches!(messages.as_slice(), [Message::Duplicates(Dp::Merge)]),
+        "{messages:?}"
+    );
+    let task = a.update(dp(Dp::Merge));
+    assert!(a.dups.busy && a.x.dialog.is_none());
+    let done = finish(task);
+    assert!(
+        matches!(done.as_slice(), [Message::Duplicates(Dp::Merged(m))] if m.ok),
+        "{done:?}"
+    );
+    for m in done {
+        let _ = a.update(m);
+    }
+    assert!(a.dups.groups.is_empty() && !a.dups.busy);
+    assert!(a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&flac));
+    assert!(!a.x.stores.favorite_set.contains(&mp3));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![flac.clone()]);
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    assert_eq!(snack.text, s::dup_merged());
+    let Some(Undo::Duplicates(Undone::Merge(journal))) = snack.undo.clone() else {
+        panic!("the snackbar has no Undo of the merge");
+    };
+
+    // Undo, as the snackbar's button and then its thread run it.
+    assert!(!journal.is_empty());
+    let task = a.update(Message::X(X::SnackAction));
+    assert!(a.dups.busy);
+    let done = finish(task);
+    assert!(
+        matches!(done.as_slice(), [Message::Duplicates(Dp::Undone(true))]),
+        "{done:?}"
+    );
+    for m in done {
+        let _ = a.update(m);
+    }
+    assert!(!a.dups.busy);
+    assert!(!a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&mp3));
+    assert!(!a.x.stores.favorite_set.contains(&flac));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![mp3.clone()]);
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), mp3);
+    // No music file came to be.
+    assert!(!root.join("music").exists());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn not_duplicates_is_remembered_and_undo_forgets_it() {
+    let root = scratch("dismiss");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(&root);
+    find(&r, &mut a, &root.join("vectors"));
+    assert_eq!(a.dups.groups.len(), 1);
+    let ids = a.dups.groups[0].ids();
+
+    let messages = press(&r, &a, s::dup_not_duplicates());
+    assert!(
+        matches!(messages.as_slice(), [Message::Duplicates(Dp::Dismiss(_))]),
+        "{messages:?}"
+    );
+    let task = a.update(messages.into_iter().next().expect("a message"));
+    assert!(a.dups.busy);
+    for m in finish(task) {
+        let _ = a.update(m);
+    }
+    assert!(!a.dups.busy);
+    assert!(a.dups.groups.is_empty());
+    assert!(records::dismissed(&data).excludes_all(&ids));
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    assert_eq!(snack.text, s::dup_dismissed());
+    assert!(matches!(
+        snack.undo,
+        Some(Undo::Duplicates(Undone::Dismiss(_)))
+    ));
+    // The verdict holds for the next look, which reads the data folder's records.
+    let vectors = root.join("vectors");
+    let mut job = a.scan_job_now();
+    job.dir = vectors.clone();
+    std::fs::copy(
+        data.join(lj_backup::DUPLICATE_DISMISSALS_FILE),
+        vectors.join(lj_backup::DUPLICATE_DISMISSALS_FILE),
+    )
+    .expect("the verdicts");
+    let again = scan_job(job, &AtomicBool::new(false), &mut |_| {}).expect("scan");
+    assert!(
+        again.is_empty(),
+        "a group said not to be duplicates stays apart"
+    );
+
+    let task = a.update(Message::X(X::SnackAction));
+    assert!(a.dups.busy);
+    let done = finish(task);
+    assert!(
+        matches!(done.as_slice(), [Message::Duplicates(Dp::Undone(true))]),
+        "{done:?}"
+    );
+    for m in done {
+        let _ = a.update(m);
+    }
+    assert!(!a.dups.busy);
+    assert!(!records::dismissed(&data).excludes_all(&ids));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_card_is_there_only_with_smart_on() {
+    let root = scratch("smart-off");
+    let r = renderer();
+    let mut a = window(&root);
+    assert!(shows(&r, &a, s::dup_find()));
+    a.settings.smart_enabled = false;
+    assert!(!shows(&r, &a, s::dup_find()));
+    assert!(!shows(&r, &a, &s::dup_title().to_uppercase()));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

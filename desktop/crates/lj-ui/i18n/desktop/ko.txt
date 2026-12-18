@@ -586,3 +586,9 @@ ko: 확대/축소
 [menu_bring_all_to_front]
 en: Bring All to Front
 ko: 모두 앞으로 가져오기
+
+[dup_find]
+## Settings → Library → Audio duplicates: the button that starts the comparison (the phone
+## compares as its page opens; the desktop compares when asked).
+en: Find duplicates
+ko: 중복 찾기

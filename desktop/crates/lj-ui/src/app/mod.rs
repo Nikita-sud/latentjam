@@ -11,6 +11,7 @@ pub mod cover_edit;
 mod cover_shots;
 pub mod coverpick;
 pub mod data;
+pub mod duplicates;
 pub mod eq_presets;
 pub mod extra;
 pub mod foryou;
@@ -288,6 +289,8 @@ pub enum Message {
     Backup(backup::Bk),
     /// Settings → Local backup: a listening history imported.
     Listens(listens::Ls),
+    /// Settings → Library → Audio duplicates.
+    Duplicates(duplicates::Dp),
     /// A request from outside the window (a playlist file opened with the app, the system's
     /// media controls).
     Outside(crate::Outside),
@@ -397,6 +400,8 @@ pub struct App {
     pub backup: backup::BackupState,
     /// Settings → Local backup: a listening history import under way.
     pub listens: listens::ListensState,
+    /// Settings → Library → Audio duplicates: what the finder found.
+    pub dups: duplicates::DupState,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -544,6 +549,7 @@ impl App {
                 outputs::Source::system()
             }),
             backup: backup::BackupState::default(),
+            dups: duplicates::DupState::default(),
             listens: listens::ListensState::default(),
         };
         app.sync_smart();
