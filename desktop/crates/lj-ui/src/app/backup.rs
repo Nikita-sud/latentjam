@@ -289,6 +289,8 @@ impl App {
             pure_black: self.settings.pure_black,
             cloud: self.cloud_strength(),
             player_background: self.player_background(),
+            page_layout: super::page_order::layout(&self.settings),
+            start_page: super::page_order::start_page(&self.settings),
         }
     }
 
@@ -333,6 +335,13 @@ impl App {
         st.pure_black = d.pure_black;
         st.cloud = d.cloud.persisted().to_string();
         st.player_background = d.player_background.persisted().to_string();
+        st.page_layout = if d.page_layout.normalized() == lj_backup::settings::PageLayout::default()
+        {
+            String::new()
+        } else {
+            d.page_layout.encode()
+        };
+        st.start_page = d.start_page.persisted().to_string();
         st.save(&self.deps.dirs.data);
         if history_was != d.save_listening_history {
             self.send(Command::SetHistoryEnabled(d.save_listening_history));

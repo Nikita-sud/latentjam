@@ -592,3 +592,14 @@ ko: 모두 앞으로 가져오기
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 ko: 중복 찾기
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+ko: 순서 및 시작 페이지
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+ko: 드래그하여 순서를 변경하세요.

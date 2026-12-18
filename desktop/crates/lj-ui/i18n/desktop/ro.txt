@@ -600,3 +600,14 @@ ro: Adu-le pe toate în față
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 ro: Găsește duplicatele
+
+[pages_sub]
+## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
+## page is shown on the desktop; only the order and the opening page are chosen).
+en: Order and opening page
+ro: Ordine și pagina de pornire
+
+[pages_body]
+## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
+en: Drag to reorder.
+ro: Trage pentru a reordona.
