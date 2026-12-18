@@ -113,7 +113,9 @@ fn the_cover_goes_to_the_media_panel_once_per_track() {
 }
 
 /// What the panel was told, in order: details ("D") and titles ("N").
-struct Recorder(Arc<Mutex<Vec<(char, Option<MediaDetails>)>>>);
+type Told = Arc<Mutex<Vec<(char, Option<MediaDetails>)>>>;
+
+struct Recorder(Told);
 
 impl MediaControls for Recorder {
     fn set_now_playing(&mut self, _: Option<&NowPlaying>) {
