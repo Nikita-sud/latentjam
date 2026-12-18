@@ -6,8 +6,9 @@
 //! a save asks lj-tags for. Saving itself goes through lj-tags' durable writer (`save`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use lj_tags::tag_model::{TagEdits, TagNumbers};
+use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
 use lj_tags::write::{DurableWriter, FileRecoveryDirectory, FileTargetFile, WriteResult};
 use lj_tags::{TagRefusal, TagSnapshot};
 
@@ -116,6 +117,59 @@ impl Field {
     }
 }
 
+/// A picture picked for the cover, made ready by the phone's rules (`coverpick::TAG_RULE`),
+/// with its preview for the form.
+#[derive(Clone)]
+pub struct PickedCover {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+    pub preview: Option<iced::widget::image::Handle>,
+}
+
+impl std::fmt::Debug for PickedCover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PickedCover({}, {} bytes)", self.mime, self.bytes.len())
+    }
+}
+
+/// What a save does with the cover (TagEditorForm.kt `CoverChoice`).
+#[derive(Clone, Debug, Default)]
+pub enum CoverChoice {
+    #[default]
+    Keep,
+    Remove,
+    Replace(Arc<PickedCover>),
+}
+
+impl CoverChoice {
+    pub fn is_keep(&self) -> bool {
+        matches!(self, CoverChoice::Keep)
+    }
+
+    pub fn edit(&self) -> CoverEdit {
+        match self {
+            CoverChoice::Keep => CoverEdit::Keep,
+            CoverChoice::Remove => CoverEdit::Remove,
+            CoverChoice::Replace(c) => CoverEdit::Replace {
+                bytes: c.bytes.clone(),
+                mime: c.mime.to_string(),
+            },
+        }
+    }
+}
+
+/// The form's cover row (TagEditorFields.kt `CoverEditRow`).
+#[derive(Clone, Debug, Default)]
+pub struct CoverField {
+    pub choice: CoverChoice,
+    /// A picked picture is being read; the row's buttons and Save wait.
+    pub picking: bool,
+    /// A file holds a cover, so "Remove" is offered.
+    pub can_remove: bool,
+    /// The file's other pictures, kept by every edit.
+    pub others: i32,
+}
+
 /// What is wrong with `value` in `field`, in the phone's words; none when it can be saved.
 pub fn problem(field: Field, value: &str) -> Option<&'static str> {
     let v = value.trim();
@@ -135,6 +189,7 @@ pub fn problem(field: Field, value: &str) -> Option<&'static str> {
 pub fn refusal_words(r: TagRefusal) -> &'static str {
     match r {
         TagRefusal::UnsupportedFormat => s::tag_unsupported(),
+        TagRefusal::UnsupportedImage => s::tag_bad_image(),
         _ => s::tag_damaged(),
     }
 }
@@ -148,6 +203,7 @@ pub struct TagForm {
     pub value: [String; 11],
     /// Why the file cannot be edited, when it cannot.
     pub refused: Option<&'static str>,
+    pub cover: CoverField,
 }
 
 impl TagForm {
@@ -159,6 +215,11 @@ impl TagForm {
             value: original.clone(),
             original,
             refused: snap.refusal.map(refusal_words),
+            cover: CoverField {
+                can_remove: snap.cover.is_some(),
+                others: snap.other_pictures.max(0),
+                ..CoverField::default()
+            },
         }
     }
 
@@ -175,13 +236,15 @@ impl TagForm {
     }
 
     pub fn changed(&self) -> bool {
-        Field::ALL
-            .iter()
-            .any(|f| self.value[f.index()] != self.original[f.index()])
+        !self.cover.choice.is_keep()
+            || Field::ALL
+                .iter()
+                .any(|f| self.value[f.index()] != self.original[f.index()])
     }
 
     pub fn can_save(&self) -> bool {
         self.refused.is_none()
+            && !self.cover.picking
             && self.changed()
             && Field::ALL.iter().all(|f| self.error(*f).is_none())
     }
@@ -200,6 +263,7 @@ impl TagForm {
                 f.set(&mut e, Some(v));
             }
         }
+        e.cover = self.cover.choice.edit();
         e
     }
 }
@@ -233,6 +297,7 @@ pub struct BulkForm {
     pub fields: Vec<(Field, BulkField)>,
     /// Files whose tags cannot be edited; left out of the save.
     pub refused: usize,
+    pub cover: CoverField,
 }
 
 impl BulkForm {
@@ -261,6 +326,10 @@ impl BulkForm {
             files: ok.iter().map(|x| (x.0.clone(), x.1.clone())).collect(),
             fields,
             refused,
+            cover: CoverField {
+                can_remove: ok.iter().any(|x| x.2.cover.is_some()),
+                ..CoverField::default()
+            },
         }
     }
 
@@ -277,12 +346,31 @@ impl BulkForm {
         }
     }
 
+    /// How many fields a save writes, the cover included (BulkTagForm.kt `changedFieldCount`).
     pub fn changed_count(&self) -> usize {
         self.fields.iter().filter(|x| x.1.changed()).count()
+            + usize::from(!self.cover.choice.is_keep())
+    }
+
+    /// The fields in the order the entry point suggests: an album leads with the album, any
+    /// other choice of tracks with the artist (BulkTagEditorSheet.kt `BulkFields`).
+    pub fn ordered(&self, album: bool) -> Vec<&(Field, BulkField)> {
+        let lead: &[Field] = if album {
+            &[Field::Album, Field::AlbumArtist, Field::Artist, Field::Genre]
+        } else {
+            &[Field::Artist, Field::Album, Field::AlbumArtist, Field::Genre]
+        };
+        let mut out: Vec<&(Field, BulkField)> = lead
+            .iter()
+            .filter_map(|f| self.fields.iter().find(|x| x.0 == *f))
+            .collect();
+        out.extend(self.fields.iter().filter(|x| !lead.contains(&x.0)));
+        out
     }
 
     pub fn can_save(&self) -> bool {
         !self.files.is_empty()
+            && !self.cover.picking
             && self.changed_count() > 0
             && Field::BULK.iter().all(|f| self.error(*f).is_none())
     }
@@ -302,6 +390,7 @@ impl BulkForm {
                 }),
             );
         }
+        e.cover = self.cover.choice.edit();
         e
     }
 }
@@ -426,6 +515,77 @@ mod tests {
         f.set(Field::Title, "New".into());
         assert_eq!(f.refused, Some(s::tag_damaged()));
         assert!(!f.can_save());
+    }
+
+    fn picked() -> CoverChoice {
+        CoverChoice::Replace(Arc::new(PickedCover {
+            bytes: vec![1, 2, 3],
+            mime: "image/png",
+            preview: None,
+        }))
+    }
+
+    #[test]
+    fn the_cover_is_an_edit_of_its_own() {
+        let mut t = snap();
+        t.cover = Some(lj_tags::tag_model::CoverInfo::of(&[9], "image/jpeg"));
+        t.other_pictures = 2;
+        let mut f = TagForm::new("/x.flac".into(), "x".into(), &t);
+        assert!(f.cover.can_remove && f.cover.others == 2);
+        assert_eq!(f.edits().cover, CoverEdit::Keep);
+        f.cover.choice = CoverChoice::Remove;
+        assert!(f.changed() && f.can_save());
+        assert_eq!(f.edits().cover, CoverEdit::Remove);
+        assert_eq!(f.edits().title, None, "the fields stay as they are");
+        f.cover.choice = picked();
+        assert_eq!(
+            f.edits().cover,
+            CoverEdit::Replace {
+                bytes: vec![1, 2, 3],
+                mime: "image/png".into()
+            }
+        );
+        // While a picked picture is read, Save waits.
+        f.cover.picking = true;
+        assert!(!f.can_save());
+        let bare = TagForm::new("/y.flac".into(), "y".into(), &snap());
+        assert!(!bare.cover.can_remove);
+        assert_eq!(
+            refusal_words(TagRefusal::UnsupportedImage),
+            s::tag_bad_image()
+        );
+    }
+
+    #[test]
+    fn the_bulk_cover_counts_as_a_field_and_the_album_leads_an_album() {
+        let mut a = snap();
+        a.cover = Some(lj_tags::tag_model::CoverInfo::of(&[9], "image/jpeg"));
+        let mut form = BulkForm::new(vec![
+            ("/a".into(), "a".into(), a),
+            ("/b".into(), "b".into(), snap()),
+        ]);
+        assert!(form.cover.can_remove);
+        assert_eq!(form.changed_count(), 0);
+        form.cover.choice = picked();
+        assert_eq!(form.changed_count(), 1);
+        assert!(form.can_save());
+        assert!(matches!(form.edits().cover, CoverEdit::Replace { .. }));
+        let order = |album| -> Vec<Field> { form.ordered(album).iter().map(|x| x.0).collect() };
+        assert_eq!(
+            order(true),
+            [
+                Field::Album,
+                Field::AlbumArtist,
+                Field::Artist,
+                Field::Genre,
+                Field::Year,
+                Field::TrackTotal,
+                Field::Disc,
+                Field::DiscTotal
+            ]
+        );
+        assert_eq!(order(false)[..3], [Field::Artist, Field::Album, Field::AlbumArtist]);
+        assert_eq!(order(false).len(), Field::BULK.len());
     }
 
     #[test]
