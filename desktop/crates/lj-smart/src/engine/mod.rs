@@ -426,6 +426,22 @@ impl SmartEngine {
         (self.index.len(), self.energies.len())
     }
 
+    /// `state.value is EngineState.Ready`: the stored rows are loaded.
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+
+    /// The trusted metadata vectors (`textIndex`): what a search by meaning compares the query's
+    /// text vector with.
+    pub fn text_index(&self) -> &VectorTable {
+        &self.text_index
+    }
+
+    /// The device's tracks the library does not show (`notShownIds`): in no search result.
+    pub fn not_shown(&self) -> &HashSet<String> {
+        &self.not_shown
+    }
+
     /// The rows loaded into the audio, text and Engine B indexes.
     pub fn loaded_rows(&self) -> (usize, usize, Option<usize>) {
         (
