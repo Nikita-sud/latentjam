@@ -1,0 +1,588 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Volume normalization, as the phone's `LoudnessNormalizer` (LoudnessNormalization.kt) does it:
+//! each track is measured once, in full (EBU R128 integrated loudness and true peak through
+//! [`lj_playback::loudness::NativeLoudnessMeter`], as the phone's libebur128 meter), while the
+//! track before it plays or on its own first play, and remembered until its file changes. The
+//! gain is `IntegratedLoudness::normalization_volume`: attenuation only, toward -14 LUFS, the
+//! true peak kept under -1 dBTP. There is no library-wide pass.
+//!
+//! The scan decodes the file on a thread of its own, started at the first scan and then waiting
+//! on its channel (no timer, no polling); a scan no longer wanted (the track and the one after it
+//! changed) stops at its next chunk. A failed scan is not tried again in this run. Files opened
+//! from outside the library play at their own level and are not measured.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use lj_core::DecoderFactory;
+use lj_playback::loudness::{IntegratedLoudness, LoudnessScanLimits, NativeLoudnessMeter};
+use lj_playback::model::{TrackDescriptor, TrackId};
+use lj_playback::temporary::is_temporary_track_id;
+
+/// The measurements, in the data folder.
+pub const FILE_NAME: &str = "track-loudness.txt";
+
+/// The rows' version: the phone's R128 measurement (one-channel files counted as they play, from
+/// both speakers), without the sound edges the phone's rows also carry (the desktop's seams do
+/// not use them).
+const CACHE_VERSION: &str = "desktop-r128-v1";
+
+/// Where normalization stands for the playing track (`NormalizationPhase`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NormalizationPhase {
+    /// Normalization is off.
+    #[default]
+    Off,
+    /// Nothing plays (or a file from outside the library, which is not measured).
+    Waiting,
+    Measuring,
+    Ready,
+    /// The track could not be measured: it plays at its own level.
+    Unavailable,
+}
+
+/// `NormalizationStatus`: the phase and, when ready, how far the track is turned down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NormalizationStatus {
+    pub phase: NormalizationPhase,
+    /// dB the track is reduced by (0 when it needs no reduction).
+    pub reduction_db: f32,
+}
+
+/// What a scan of one file came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scan {
+    Measured(IntegratedLoudness),
+    /// Unreadable, unsupported, too long, incomplete or silent: the track keeps its own level.
+    Failed,
+    /// Stopped because it was no longer wanted.
+    Dropped,
+}
+
+/// Measures the whole file at `path` (`AndroidIntegratedLoudnessMeter.measure`): the meter takes
+/// the decoded PCM at the file's own rate and channels (one or two; others are refused, as on the
+/// phone), in chunks of [`LoudnessScanLimits::CHUNK_FRAMES`]. The scan must reach the end of the
+/// file and be complete for the length the container (else the library) gives
+/// ([`LoudnessScanLimits::complete`]), within the wall and stall budgets. `keep` is asked before
+/// each read: false stops the scan ([`Scan::Dropped`]).
+pub fn scan_file(
+    factory: &dyn DecoderFactory,
+    path: &Path,
+    duration_ms: Option<i64>,
+    keep: &dyn Fn() -> bool,
+) -> Scan {
+    let started = Instant::now();
+    let wall = Duration::from_millis(LoudnessScanLimits::WALL_BUDGET_MS as u64);
+    let idle = Duration::from_millis(LoudnessScanLimits::IDLE_BUDGET_MS as u64);
+    if duration_ms.is_some_and(|d| d > LoudnessScanLimits::MAX_DURATION_MS) {
+        return Scan::Failed;
+    }
+    let Ok(mut decoder) = factory.open(path) else {
+        return Scan::Failed;
+    };
+    let format = decoder.format();
+    let expected = decoder
+        .duration_ms()
+        .map(|d| d.min(i64::MAX as u64) as i64)
+        .filter(|d| *d > 0)
+        .or(duration_ms);
+    if expected.is_some_and(|d| d > LoudnessScanLimits::MAX_DURATION_MS) {
+        return Scan::Failed;
+    }
+    let channels = usize::from(format.channels);
+    let rate = i32::try_from(format.sample_rate).unwrap_or(0);
+    if !(1..=2).contains(&channels) || !(8_000..=192_000).contains(&rate) {
+        return Scan::Failed;
+    }
+    let mut meter = NativeLoudnessMeter::new(rate, channels);
+    let mut block = Vec::new();
+    let mut frames: i64 = 0;
+    let chunk = LoudnessScanLimits::CHUNK_FRAMES as usize;
+    loop {
+        if !keep() {
+            return Scan::Dropped;
+        }
+        if started.elapsed() > wall {
+            return Scan::Failed;
+        }
+        let read_at = Instant::now();
+        let n = match decoder.read(&mut block) {
+            Ok(n) => n,
+            Err(_) => return Scan::Failed,
+        };
+        // A decoder that took this long over one block has stalled.
+        if read_at.elapsed() > idle {
+            return Scan::Failed;
+        }
+        if n == 0 {
+            break;
+        }
+        if block.len() < n * channels {
+            return Scan::Failed;
+        }
+        let mut at = 0;
+        while at < n {
+            let count = chunk.min(n - at);
+            if !meter.add(&block[at * channels..], count) {
+                return Scan::Failed;
+            }
+            at += count;
+            frames += count as i64;
+        }
+    }
+    if !LoudnessScanLimits::complete(frames, rate, expected, true) {
+        return Scan::Failed;
+    }
+    match meter.finish() {
+        Some(loudness) => Scan::Measured(loudness),
+        None => Scan::Failed,
+    }
+}
+
+/// A track's measurement and the file it was made of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredLoudness {
+    pub loudness: IntegratedLoudness,
+    /// [`audio_identity`] of the file measured.
+    pub identity: String,
+}
+
+/// What names the audio a measurement was made of (`loudnessAudioIdentity`): the same id is not
+/// the same audio. The file's path, the track's length, and the file's size and modification
+/// time where the desktop's descriptor has no source revision.
+pub fn audio_identity(track: &TrackDescriptor) -> String {
+    let path = track.audio_uri.as_deref();
+    let meta = path.and_then(|p| std::fs::metadata(p).ok());
+    let size = meta.as_ref().map(|m| m.len().to_string());
+    let modified = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis().to_string());
+    let mut out = String::from("lj-r128");
+    for field in [
+        path.map(str::to_string),
+        track.duration_ms.map(|d| d.to_string()),
+        size,
+        modified,
+    ] {
+        out.push('|');
+        match field {
+            Some(f) => {
+                out.push_str(&f.len().to_string());
+                out.push(':');
+                out.push_str(&f);
+            }
+            None => out.push_str("-1:"),
+        }
+    }
+    out
+}
+
+fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<String> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect();
+    String::from_utf8(bytes?).ok()
+}
+
+/// The measurements as the file holds them, one per line (`encodeTrackLoudness`): the version,
+/// the id and the identity in hex, the loudness and the true peak in hundredths (cut toward zero,
+/// as the phone's `toInt()`). Invalid measurements are left out.
+pub fn encode(measured: &HashMap<String, StoredLoudness>) -> String {
+    let mut ids: Vec<&String> = measured.keys().collect();
+    ids.sort();
+    let mut out = String::new();
+    for id in ids {
+        let stored = &measured[id];
+        if !stored.loudness.is_valid() {
+            continue;
+        }
+        out.push_str(&format!(
+            "{CACHE_VERSION}|{}|{}|{}|{}\n",
+            hex(id),
+            hex(&stored.identity),
+            (stored.loudness.lufs * 100.0) as i32,
+            (stored.loudness.true_peak_dbtp * 100.0) as i32,
+        ));
+    }
+    out
+}
+
+/// [`encode`]'s lines read back; a line of another version or that does not read is skipped.
+pub fn decode(payload: &str) -> HashMap<String, StoredLoudness> {
+    let mut out = HashMap::new();
+    for line in payload.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        if parts.len() != 5 || parts[0] != CACHE_VERSION {
+            continue;
+        }
+        let (Some(id), Some(identity)) = (unhex(parts[1]), unhex(parts[2])) else {
+            continue;
+        };
+        let (Ok(lufs), Ok(peak)) = (parts[3].parse::<i32>(), parts[4].parse::<i32>()) else {
+            continue;
+        };
+        let loudness = IntegratedLoudness::new(lufs as f32 / 100.0, peak as f32 / 100.0);
+        if loudness.is_valid() {
+            out.insert(id, StoredLoudness { loudness, identity });
+        }
+    }
+    out
+}
+
+/// One scan asked of the measuring thread.
+struct Job {
+    attempt: String,
+    id: TrackId,
+    identity: String,
+    path: PathBuf,
+    duration_ms: Option<i64>,
+}
+
+/// A scan's end.
+struct Done {
+    attempt: String,
+    id: TrackId,
+    identity: String,
+    scan: Scan,
+}
+
+/// The measuring thread and the scans it is to keep going.
+struct Measurer {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+    wanted: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Measurer {
+    fn start(factory: Arc<dyn DecoderFactory + Sync>) -> Option<Measurer> {
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (report, done) = mpsc::channel::<Done>();
+        let wanted: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let theirs = Arc::clone(&wanted);
+        std::thread::Builder::new()
+            .name("loudness".into())
+            .spawn(move || {
+                while let Ok(job) = inbox.recv() {
+                    let keep = || {
+                        theirs
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .contains(&job.attempt)
+                    };
+                    let scan = if keep() {
+                        scan_file(factory.as_ref(), &job.path, job.duration_ms, &keep)
+                    } else {
+                        Scan::Dropped
+                    };
+                    let done = Done {
+                        attempt: job.attempt,
+                        id: job.id,
+                        identity: job.identity,
+                        scan,
+                    };
+                    if report.send(done).is_err() {
+                        return;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Measurer { jobs, done, wanted })
+    }
+
+    fn want(&self, attempts: HashSet<String>) {
+        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = attempts;
+    }
+}
+
+/// A track the normalizer looks at: its id, its identity and the attempt that names both.
+#[derive(Clone, Debug, PartialEq)]
+struct Seen {
+    track: TrackDescriptor,
+    identity: String,
+    attempt: String,
+}
+
+impl Seen {
+    fn of(track: &TrackDescriptor) -> Seen {
+        let identity = audio_identity(track);
+        Seen {
+            attempt: format!("{}|{identity}", track.id.0),
+            identity,
+            track: track.clone(),
+        }
+    }
+}
+
+/// The phone's `LoudnessNormalizer`, driven by the player: [`Normalizer::step`] with the playing
+/// track and the one after it, whenever the player publishes.
+pub struct Normalizer {
+    enabled: bool,
+    factory: Arc<dyn DecoderFactory + Sync>,
+    cache_path: Option<PathBuf>,
+    loaded: bool,
+    measured: HashMap<String, StoredLoudness>,
+    failed: HashSet<String>,
+    in_flight: HashSet<String>,
+    measurer: Option<Measurer>,
+    /// The playing and the next track's ids last stepped with, and what was made of them.
+    ids: (Option<TrackId>, Option<TrackId>),
+    current: Option<Seen>,
+    upcoming: Option<Seen>,
+    status: NormalizationStatus,
+    /// The gains changed since the last [`Normalizer::step`] said so.
+    dirty: bool,
+}
+
+impl Normalizer {
+    /// Off; measurements are kept in `data_dir` (none with `None`).
+    pub fn new(factory: Arc<dyn DecoderFactory + Sync>, data_dir: Option<&Path>) -> Normalizer {
+        Normalizer {
+            enabled: false,
+            factory,
+            cache_path: data_dir.map(|d| d.join(FILE_NAME)),
+            loaded: false,
+            measured: HashMap::new(),
+            failed: HashSet::new(),
+            in_flight: HashSet::new(),
+            measurer: None,
+            ids: (None, None),
+            current: None,
+            upcoming: None,
+            status: NormalizationStatus::default(),
+            dirty: false,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Switches normalization on or off; the gains follow at the next [`step`](Self::step).
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            // Looked at afresh: a track seen while off was not measured.
+            self.ids = (None, None);
+            self.dirty = true;
+        }
+    }
+
+    pub fn status(&self) -> NormalizationStatus {
+        self.status
+    }
+
+    /// The per-track gains playback applies (`normalizationVolumes`): every measured track's
+    /// with normalization on, none (every track at 1) with it off.
+    pub fn volumes(&self) -> HashMap<TrackId, f32> {
+        if !self.enabled {
+            return HashMap::new();
+        }
+        self.measured
+            .iter()
+            .map(|(id, s)| (TrackId(id.clone()), s.loudness.normalization_volume()))
+            .collect()
+    }
+
+    /// Takes in finished scans, measures what is wanted and sets the status, for `current` (the
+    /// playing track) and `upcoming` (the row after it). True when [`volumes`](Self::volumes)
+    /// changed. Cheap when nothing changed: the ids are compared, nothing else.
+    pub fn step(
+        &mut self,
+        current: Option<&TrackDescriptor>,
+        upcoming: Option<&TrackDescriptor>,
+    ) -> bool {
+        self.take_finished();
+        if !self.enabled {
+            if !self.in_flight.is_empty() {
+                if let Some(m) = &self.measurer {
+                    m.want(HashSet::new());
+                }
+            }
+            self.current = None;
+            self.upcoming = None;
+            self.status = NormalizationStatus::default();
+            return std::mem::take(&mut self.dirty);
+        }
+        if !self.loaded {
+            self.loaded = true;
+            if let Some(path) = &self.cache_path {
+                if let Ok(text) = std::fs::read_to_string(path) {
+                    self.measured = decode(&text);
+                    self.dirty = true;
+                }
+            }
+        }
+        // A file opened from outside the library plays at its own level.
+        let current = current.filter(|t| !is_temporary_track_id(&t.id.0));
+        let upcoming = upcoming
+            .filter(|t| !is_temporary_track_id(&t.id.0))
+            .filter(|t| current.is_none_or(|c| c.id != t.id));
+        if self.ids.0.as_ref() != current.map(|t| &t.id)
+            || self.ids.1.as_ref() != upcoming.map(|t| &t.id)
+        {
+            self.ids = (
+                current.map(|t| t.id.clone()),
+                upcoming.map(|t| t.id.clone()),
+            );
+            self.current = current.map(Seen::of);
+            self.upcoming = upcoming.map(Seen::of);
+            self.measure_wanted();
+        }
+        self.status = match &self.current {
+            None => NormalizationStatus {
+                phase: NormalizationPhase::Waiting,
+                reduction_db: 0.0,
+            },
+            Some(seen) => match self.measured.get(&seen.track.id.0) {
+                Some(stored) if stored.identity == seen.identity => {
+                    let volume = stored.loudness.normalization_volume();
+                    NormalizationStatus {
+                        phase: NormalizationPhase::Ready,
+                        reduction_db: if volume >= 1.0 {
+                            0.0
+                        } else {
+                            -20.0 * volume.log10()
+                        },
+                    }
+                }
+                _ if self.failed.contains(&seen.attempt) => NormalizationStatus {
+                    phase: NormalizationPhase::Unavailable,
+                    reduction_db: 0.0,
+                },
+                _ => NormalizationStatus {
+                    phase: NormalizationPhase::Measuring,
+                    reduction_db: 0.0,
+                },
+            },
+        };
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// Finished scans: a measurement is kept and written down, a failure remembered for this run.
+    fn take_finished(&mut self) {
+        let Some(m) = &self.measurer else {
+            return;
+        };
+        let mut changed = false;
+        while let Ok(done) = m.done.try_recv() {
+            self.in_flight.remove(&done.attempt);
+            match done.scan {
+                Scan::Measured(loudness) => {
+                    self.measured.insert(
+                        done.id.0,
+                        StoredLoudness {
+                            loudness,
+                            identity: done.identity,
+                        },
+                    );
+                    changed = true;
+                }
+                Scan::Failed => {
+                    self.failed.insert(done.attempt);
+                }
+                Scan::Dropped => {}
+            }
+        }
+        if changed {
+            self.dirty = true;
+            self.write();
+        }
+    }
+
+    /// Starts the scans the playing track and the next one need (the playing one first) and lets
+    /// every other go.
+    fn measure_wanted(&mut self) {
+        let mut changed = false;
+        let mut wanted = HashSet::new();
+        let mut jobs = Vec::new();
+        for seen in [&self.current, &self.upcoming].into_iter().flatten() {
+            let id = &seen.track.id.0;
+            match self.measured.get(id) {
+                Some(stored) if stored.identity == seen.identity => continue,
+                // Another file under this id: its old gain goes before the new one is measured.
+                Some(_) => {
+                    self.measured.remove(id);
+                    changed = true;
+                }
+                None => {}
+            }
+            if self.failed.contains(&seen.attempt) {
+                continue;
+            }
+            let Some(path) = seen.track.audio_uri.as_deref() else {
+                continue;
+            };
+            wanted.insert(seen.attempt.clone());
+            if !self.in_flight.contains(&seen.attempt) {
+                jobs.push(Job {
+                    attempt: seen.attempt.clone(),
+                    id: seen.track.id.clone(),
+                    identity: seen.identity.clone(),
+                    path: PathBuf::from(path),
+                    duration_ms: seen.track.duration_ms,
+                });
+            }
+        }
+        if changed {
+            self.dirty = true;
+            self.write();
+        }
+        if self.measurer.is_none() && !jobs.is_empty() {
+            self.measurer = Measurer::start(Arc::clone(&self.factory));
+        }
+        if let Some(m) = &self.measurer {
+            m.want(wanted);
+            for job in jobs {
+                let attempt = job.attempt.clone();
+                if m.jobs.send(job).is_ok() {
+                    self.in_flight.insert(attempt);
+                }
+            }
+        }
+    }
+
+    /// Writes the measurements down; a failure only costs measuring again next time.
+    fn write(&self) {
+        let Some(path) = &self.cache_path else {
+            return;
+        };
+        let tmp = path.with_extension("tmp");
+        let written =
+            std::fs::write(&tmp, encode(&self.measured)).and_then(|()| std::fs::rename(&tmp, path));
+        if let Err(e) = written {
+            eprintln!("[loudness] the measurements could not be saved: {e}");
+        }
+    }
+
+    /// Blocks until every scan started has ended and its result is taken in (tests).
+    #[doc(hidden)]
+    pub fn settle(&mut self, timeout: Duration) -> bool {
+        let until = Instant::now() + timeout;
+        while !self.in_flight.is_empty() {
+            if Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            // Taken in: the gains and the status follow at the next step.
+            self.take_finished();
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

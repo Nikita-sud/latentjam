@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
+use lj_playback::adaptive_crossfade::TransitionFitSource;
 use lj_playback::model::{TrackDescriptor, TrackId};
 
 /// How many rows before the queue's tail the chooser is shown (`RECENT_WINDOW`,
@@ -76,6 +77,13 @@ impl SmartAnswer {
 pub trait SmartPlanner: Send {
     /// Asks for the track after `request.seed`.
     fn plan(&mut self, request: SmartRequest);
+
+    /// Where smart crossfade reads a seam's fit (`transitionFit`): a source that asks without
+    /// waiting, its answer coming back as [`crate::Command::TransitionFit`]. `None`: no fits, every
+    /// seam keeps the slider.
+    fn transition_fits(&self) -> Option<Box<dyn TransitionFitSource + Send>> {
+        None
+    }
 }
 
 /// A [`SmartPlanner`] that hands requests to a channel; the SMART service reads the other end.

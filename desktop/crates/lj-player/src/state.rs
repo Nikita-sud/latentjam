@@ -12,6 +12,9 @@ use lj_dsp::EqSettings;
 use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 use lj_playback::sleep_timer::SleepTimerState;
 
+use lj_playback::adaptive_crossfade::TransitionFit;
+
+use crate::loudness::NormalizationStatus;
 use crate::smart::SmartAnswer;
 
 /// A request to the player. Rows are indices into the queue as [`PlayerState::queue`] shows it.
@@ -102,6 +105,19 @@ pub enum Command {
     /// 0..=1.
     SetVolume(f32),
     SetCrossfadeSeconds(i32),
+    /// "Volume normalization" (`normalizeVolume`, off by default): loud tracks are turned down
+    /// toward one level, measured as they come to play.
+    SetNormalizeVolume(bool),
+    /// "Smart crossfade" (`adaptiveCrossfade`, off by default): the crossfade slider becomes the
+    /// longest blend, and SMART shortens a seam across a change of sound or pace.
+    SetAdaptiveCrossfade(bool),
+    /// SMART's fit of the seam `outgoing` → `incoming`, read in the background
+    /// ([`crate::SmartPlanner::transition_fits`]); `None` when the pair cannot be read.
+    TransitionFit {
+        outgoing: TrackId,
+        incoming: TrackId,
+        fit: Option<TransitionFit>,
+    },
     /// Moves row `from` so it ends up at `to`.
     MoveQueueItem {
         from: usize,
@@ -152,6 +168,10 @@ pub struct PlayerState {
     pub smart_continuations: Arc<[TrackId]>,
     pub volume: f32,
     pub crossfade_seconds: i32,
+    pub normalize_volume: bool,
+    /// Where normalization stands for the playing track.
+    pub normalization: NormalizationStatus,
+    pub adaptive_crossfade: bool,
     pub equalizer: EqSettings,
     pub sleep_timer: SleepTimerState,
     /// The last thing that went wrong (a file that would not play, the sound device), for the
@@ -179,6 +199,9 @@ impl Default for PlayerState {
             smart_continuations: Arc::from(Vec::new()),
             volume: 1.0,
             crossfade_seconds: 0,
+            normalize_volume: false,
+            normalization: NormalizationStatus::default(),
+            adaptive_crossfade: false,
             equalizer: EqSettings::default(),
             sleep_timer: SleepTimerState::Off,
             last_error: None,
