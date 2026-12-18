@@ -838,6 +838,12 @@ impl App {
         self.fade.at(Instant::now()).paints(&self.look.p)
     }
 
+    /// The ring around what the keys are on (a For You card): the accent's ink, the colour of
+    /// the Map's ring around a chosen dot and of the playing row's title, in either theme.
+    pub fn focus_ring(&self) -> iced::Color {
+        self.paints().ink
+    }
+
     /// The thumbnail of song `i` at a size, asking for it when it is not ready.
     pub fn thumb(
         &self,

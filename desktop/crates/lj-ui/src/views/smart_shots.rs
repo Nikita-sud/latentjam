@@ -693,7 +693,7 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
         ));
     };
     let (_, none) = render(&mut r, &a, "fy-3-wide-dark-no-keys", None);
-    let ring = a.look.p.primary;
+    let ring = a.focus_ring();
     let width = a.size.width as usize;
     press(&mut a, Named::ArrowDown);
     assert_eq!(a.fy.cursor, Some(0), "Down chooses the hero");
@@ -763,6 +763,33 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
         foryou_tracks(now),
     );
     draw(&mut r, &a, "fy-4-wide-light");
+    // The keys' ring is the accent, as the Map's ring around a chosen dot and the playing row's
+    // title are, in both themes: a playing track's colour, not the near-white of Play.
+    for (dark, name) in [
+        (true, "fy-4b-ring-accent-dark"),
+        (false, "fy-4c-ring-accent-light"),
+    ] {
+        let mut a = foryou_app(
+            &stand(name, true),
+            &clock,
+            dark,
+            1280.0,
+            800.0,
+            foryou_tracks(now),
+        );
+        let seed = crate::theme::accent::identity_seed("t-accent");
+        a.fade
+            .snap(crate::theme::accent::Accent::target(Some(seed), &a.look.p));
+        let ring = a.focus_ring();
+        assert_eq!(ring, a.paints().ink);
+        assert_ne!(ring, a.look.p.primary);
+        let (_, none) = render(&mut r, &a, &format!("{name}-none"), None);
+        press(&mut a, Named::ArrowDown);
+        let (_, hero) = render(&mut r, &a, name, None);
+        let (_, coloured) =
+            difference(&none, &hero, a.size.width as usize, ring).expect("the ring shows");
+        assert!(coloured > 600, "{name}: {coloured} pixels of the ring");
+    }
 
     // Narrow, dark, a tall window: all the rows.
     let a = foryou_app(
