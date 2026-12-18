@@ -600,3 +600,27 @@ pl: Wszystko na wierzch
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 pl: Znajdź duplikaty
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+pl: „%1$s” zostanie przeniesiony do Kosza.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+pl: Wybrane utwory (%1$d) zostaną przeniesione do Kosza.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+pl: Nie udało się przenieść pliku do Kosza. Nic nie zostało usunięte.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+pl: „%1$s” zostanie przeniesiony do Kosza.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+pl: Wybrane utwory (%1$d) zostaną przeniesione do Kosza.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+pl: Nie udało się przenieść pliku do Kosza. Nic nie zostało usunięte.

@@ -600,3 +600,27 @@ ru: Все окна — на передний план
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 ru: Найти дубликаты
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+ru: «%1$s» будет перемещён в Корзину.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+ru: Выбранные треки (%1$d) будут перемещены в Корзину.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+ru: Не удалось переместить файл в Корзину. Ничего не удалено.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+ru: «%1$s» будет перемещён в Корзину.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+ru: Выбранные треки (%1$d) будут перемещены в Корзину.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+ru: Не удалось переместить файл в Корзину. Ничего не удалено.

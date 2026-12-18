@@ -596,3 +596,27 @@ hi: सभी को सामने लाएँ
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 hi: डुप्लिकेट खोजें
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+hi: "%1$s" को ट्रैश में ले जाया जाएगा।
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+hi: चुने गए ट्रैक (%1$d) ट्रैश में ले जाए जाएँगे।
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+hi: फ़ाइल को ट्रैश में नहीं ले जाया जा सका। कुछ भी नहीं हटाया गया।
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+hi: "%1$s" को रीसायकल बिन में ले जाया जाएगा।
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+hi: चुने गए ट्रैक (%1$d) रीसायकल बिन में ले जाए जाएँगे।
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+hi: फ़ाइल को रीसायकल बिन में नहीं ले जाया जा सका। कुछ भी नहीं हटाया गया।

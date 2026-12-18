@@ -596,3 +596,27 @@ fr: Tout ramener au premier plan
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 fr: Rechercher les doublons
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+fr: « %1$s » sera placé dans la Corbeille.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+fr: Les titres sélectionnés (%1$d) seront placés dans la Corbeille.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+fr: Impossible de placer le fichier dans la Corbeille. Rien n’a été supprimé.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+fr: « %1$s » sera placé dans la Corbeille.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+fr: Les titres sélectionnés (%1$d) seront placés dans la Corbeille.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+fr: Impossible de placer le fichier dans la Corbeille. Rien n’a été supprimé.

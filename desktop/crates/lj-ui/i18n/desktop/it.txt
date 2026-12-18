@@ -596,3 +596,27 @@ it: Porta tutto in primo piano
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 it: Trova duplicati
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+it: "%1$s" verrà spostato nel Cestino.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+it: I brani selezionati (%1$d) verranno spostati nel Cestino.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+it: "%1$s" verrà spostato nel Cestino.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+it: I brani selezionati (%1$d) verranno spostati nel Cestino.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
