@@ -192,3 +192,26 @@ fn serials_increase_and_are_never_reused() {
     assert_eq!(fake.read().unwrap().serial, a);
     assert_eq!(fake.read().unwrap().serial, b);
 }
+
+#[test]
+fn a_silent_bus_ends_the_handshake_and_a_quiet_one_keeps_the_serving_thread() {
+    // Nobody answers the authentication: the handshake gives up after its limit.
+    let (ours, _silent) = UnixStream::pair().unwrap();
+    let started = std::time::Instant::now();
+    assert!(Bus::open(ours, 1000).is_err());
+    let waited = started.elapsed();
+    assert!(
+        waited >= REPLY_TIMEOUT && waited < REPLY_TIMEOUT * 3,
+        "{waited:?}"
+    );
+
+    // Once serving, a bus that says nothing for longer than that is no broken bus.
+    let ((bus, incoming), mut fake) = pair();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _thread = serve(bus.clone(), incoming, move |_, m| tx.send(m).unwrap()).unwrap();
+    std::thread::sleep(REPLY_TIMEOUT + Duration::from_millis(300));
+    assert!(!bus.is_closed());
+    fake.send(&Message::signal("/", "a.b", "Late", Vec::new()));
+    assert_eq!(rx.recv().unwrap().member.as_deref(), Some("Late"));
+    bus.close();
+}
