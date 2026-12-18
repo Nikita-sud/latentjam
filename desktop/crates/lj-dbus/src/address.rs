@@ -110,6 +110,8 @@ mod tests {
         assert!(parse("launchd:env=X").is_empty());
     }
 
+    // The bus and its file addresses are Unix paths: on Windows they are not absolute.
+    #[cfg(unix)]
     #[test]
     fn without_the_variable_the_runtime_dir_is_tried() {
         assert_eq!(
