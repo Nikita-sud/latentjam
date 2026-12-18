@@ -45,6 +45,8 @@ pub enum Sp {
     Export,
     ExportTo(Option<PathBuf>),
     Exported(Result<(), String>),
+    /// "Include novelty mixes" (SettingsScreens.kt:2182-2188).
+    NoveltyMixes(bool),
 }
 
 fn sp(p: Sp) -> Message {
@@ -75,6 +77,12 @@ pub fn rebuild_blocked(state: &lj_app_analysis::State) -> bool {
 impl App {
     pub(super) fn update_smart(&mut self, p: Sp) -> Task<Message> {
         match p {
+            Sp::NoveltyMixes(on) => {
+                self.settings.include_novelty_mixes = on;
+                self.settings.save(&self.deps.dirs.data);
+                // For You's key holds the switch: the page is built again.
+                self.sync_foryou()
+            }
             Sp::Status => {
                 self.x.smart.status = self.deps.smart.status();
                 Task::none()
