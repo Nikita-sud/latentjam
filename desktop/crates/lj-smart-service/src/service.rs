@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use lj_analysis::text::TextEncoder;
 use lj_history::files::{FileHistoryStore, LinesFile};
 use lj_history::history::ListeningHistory;
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
@@ -96,6 +97,18 @@ pub struct PlannedQueue {
     pub label: Option<QueueLabel>,
 }
 
+/// The engine's answer to a search by meaning (`semanticSearch`), with what it cost.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SemanticAnswer {
+    /// The tracks whose metadata vector is nearest the query's text vector, best first; empty
+    /// with SMART switched off, without the text encoder or before the engine is ready.
+    pub candidates: Vec<lj_search::ScoredTrack>,
+    /// Time spent running the text encoder on the query.
+    pub encode: Duration,
+    /// Time spent comparing the query's vector with the library's.
+    pub nearest: Duration,
+}
+
 enum Input {
     Connect(Sender<Command>),
     Request(Box<SmartRequest>),
@@ -108,6 +121,11 @@ enum Input {
         seed: String,
         length: i32,
         reply: Sender<Option<PlannedQueue>>,
+    },
+    Semantic {
+        query: String,
+        limit: usize,
+        reply: Sender<SemanticAnswer>,
     },
     Library {
         tracks: Arc<[lj_core::Track]>,
@@ -252,6 +270,21 @@ impl SmartService {
             reply,
         });
         answer.recv().ok().flatten()
+    }
+
+    /// The `limit` library tracks whose trusted metadata vector is nearest the text vector of
+    /// `query` (`semanticSearch(query, limit)`), for search by meaning, and waits for them. The
+    /// text encoder is loaded from the models on the first call. Blocks behind a SMART press in
+    /// progress: call it off the window's thread, after the typing pauses
+    /// ([`lj_search::meaning::SEMANTIC_DEBOUNCE_MS`]).
+    pub fn semantic_search(&self, query: &str, limit: usize) -> SemanticAnswer {
+        let (reply, answer) = mpsc::channel();
+        self.send(Input::Semantic {
+            query: query.to_owned(),
+            limit,
+            reply,
+        });
+        answer.recv().unwrap_or_default()
     }
 
     /// Where answers and SMART's library go: the player's commands.
@@ -571,6 +604,9 @@ struct Worker {
     loaded_at: Option<Instant>,
     analysis_running: bool,
     last_label: Option<QueueLabel>,
+    /// The text encoder search by meaning runs, once looked for (`None` inside when the models
+    /// have none of this index's version).
+    text_encoder: Option<Option<Arc<TextEncoder>>>,
 }
 
 impl Worker {
@@ -615,6 +651,7 @@ impl Worker {
             loaded_at: None,
             analysis_running: false,
             last_label: None,
+            text_encoder: None,
         }
     }
 
@@ -669,6 +706,13 @@ impl Worker {
                 reply,
             } => {
                 let _ = reply.send(self.plan_queue(&seed, length));
+            }
+            Input::Semantic {
+                query,
+                limit,
+                reply,
+            } => {
+                let _ = reply.send(self.semantic_search(&query, limit));
             }
             Input::Library {
                 tracks,
@@ -1073,6 +1117,63 @@ impl Worker {
     }
 
     /// `smartQueue(seed, library, length, smartHistoryFor(history, seed), companionGroups)`.
+    /// `semanticSearch(query, limit)`: nothing with SMART off, for a blank query or a limit of
+    /// zero, before the engine is ready or without the text encoder; else the nearest rows of the
+    /// trusted text index to the trimmed query's vector, the tracks the library does not show
+    /// left out.
+    fn semantic_search(&mut self, query: &str, limit: usize) -> SemanticAnswer {
+        let mut answer = SemanticAnswer::default();
+        if !self.settings.enabled || limit == 0 || lj_search::meaning::is_blank(query) {
+            return answer;
+        }
+        self.ensure_engine();
+        self.sync();
+        if !self.engine.as_ref().is_some_and(SmartEngine::is_ready) {
+            return answer;
+        }
+        let Some(encoder) = self.text_encoder() else {
+            return answer;
+        };
+        let started = Instant::now();
+        let vector = lj_search::meaning::encode_query(&encoder, query);
+        answer.encode = started.elapsed();
+        let (Some(vector), Some(engine)) = (vector, self.engine.as_ref()) else {
+            return answer;
+        };
+        let started = Instant::now();
+        answer.candidates =
+            lj_search::meaning::nearest(engine.text_index(), &vector, limit, engine.not_shown());
+        answer.nearest = started.elapsed();
+        answer
+    }
+
+    /// The text encoder of the shipped models, read once; `None` when its version is not the
+    /// stored text index's (as the analysis decides).
+    fn text_encoder(&mut self) -> Option<Arc<TextEncoder>> {
+        if self.text_encoder.is_none() {
+            let loaded = self.models_dir.as_deref().and_then(|dir| {
+                let version =
+                    std::fs::read_to_string(dir.join(lj_analysis::assets::TEXT_ENCODER_VERSION))
+                        .ok()?;
+                if version.trim() != lj_analysis::text::TEXT_INDEX_VERSION {
+                    return None;
+                }
+                let model = std::fs::read(dir.join(lj_analysis::assets::TEXT_MODEL)).ok()?;
+                let vocab =
+                    std::fs::read_to_string(dir.join(lj_analysis::assets::TEXT_VOCAB)).ok()?;
+                match TextEncoder::new(&model, &vocab) {
+                    Ok(e) => Some(Arc::new(e)),
+                    Err(e) => {
+                        eprintln!("[smart] the text encoder could not be loaded: {e}");
+                        None
+                    }
+                }
+            });
+            self.text_encoder = Some(loaded);
+        }
+        self.text_encoder.clone().flatten()
+    }
+
     fn plan_queue(&mut self, seed: &str, length: i32) -> Option<PlannedQueue> {
         if !self.settings.enabled || length <= 0 {
             return None;
