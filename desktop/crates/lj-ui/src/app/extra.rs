@@ -66,6 +66,8 @@ pub enum Undo {
     Hide(Vec<String>),
     Playlist(Box<Playlist>, usize),
     Removed(String, Box<PlaylistTrackChange>),
+    /// A duplicate merge or a "Not duplicates".
+    Duplicates(super::duplicates::Undone),
 }
 
 pub struct Snack {
@@ -126,6 +128,8 @@ pub enum Dialog {
     Backup(Box<super::backup::Ask>),
     /// What an imported listening history came to.
     HistoryImported(Box<super::listens::Summary>),
+    /// Merging duplicate copies: what stays, what is hidden.
+    Duplicates(Box<super::duplicates::Ask>),
 }
 
 impl Dialog {
@@ -605,7 +609,7 @@ impl App {
         self.snack(text, None)
     }
 
-    fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
+    pub(super) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });
         blocking(
@@ -1780,6 +1784,7 @@ impl App {
                         self.rebuild();
                         Task::none()
                     }
+                    Some(Undo::Duplicates(undone)) => self.undo_duplicates(undone),
                     None => Task::none(),
                 }
             }

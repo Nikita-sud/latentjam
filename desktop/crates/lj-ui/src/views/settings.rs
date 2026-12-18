@@ -706,6 +706,12 @@ fn library<'a>(app: &'a App) -> El<'a> {
             .spacing(12)
             .into()
         ),
+        // The phone's Library > Audio duplicates, only with SMART on (it compares SMART's vectors).
+        if app.settings.smart_enabled {
+            super::duplicates::card_view(app)
+        } else {
+            Space::new().height(0.0).into()
+        },
         // The phone's Library > Playlists section.
         card(
             app,
