@@ -1,0 +1,21 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-listens"
+description = "LatentJam desktop: listening history imported from a ListenBrainz export or a Last.fm CSV and matched to the library, and the desktop's own history written in ListenBrainz's format; a Rust port of the app's ListenBrainzExport.kt, LastFmCsv.kt and ListenBrainzImport.kt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The history the listens are folded into, and Kotlin's number parsing.
+lj-history = { path = "../lj-history" }
+# Credits as sets of artists (ArtistSets) and Unicode normalisation, as the phone's matcher uses them.
+lj-smart = { path = "../lj-smart" }
+# Kotlin's JDK 21 string rules (lowercase, trim, case-insensitive characters, UTF-16 order).
+lj-library = { path = "../lj-library" }
+# Raw DEFLATE for the ZIP the site exports. Already in the program (image's PNG decoder through
+# flate2); the phone uses the platform's own inflater (java.util.zip, the system zlib) the same way.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
