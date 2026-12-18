@@ -32,6 +32,10 @@ use app::App;
 pub enum Outside {
     /// Playlist files opened with the app: imported as the Import button does.
     Open(Vec<PathBuf>),
+    /// Bring the window to the front (MPRIS `Raise`).
+    Raise,
+    /// End the program as closing the window does (MPRIS `Quit`): the queue is saved.
+    Quit,
 }
 
 /// Where requests for the window are sent from; they wait until the window is up.
@@ -51,6 +55,22 @@ pub struct OutsideInbox(
 );
 
 impl OutsideInbox {
+    /// What was sent and not taken yet (for checks: the window takes the inbox whole).
+    pub fn drain(&self) -> Vec<Outside> {
+        let mut out = Vec::new();
+        if let Some(rx) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            while let Ok(o) = rx.try_recv() {
+                out.push(o);
+            }
+        }
+        out
+    }
+
     fn take(&self) -> Option<iced::futures::channel::mpsc::UnboundedReceiver<Outside>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }

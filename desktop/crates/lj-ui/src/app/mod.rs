@@ -272,7 +272,8 @@ pub enum Message {
     Map(map::Mp),
     /// M3U playlists in and out.
     M3u(m3u::M3),
-    /// A request from outside the window (a playlist file opened with the app).
+    /// A request from outside the window (a playlist file opened with the app, the system's
+    /// media controls).
     Outside(crate::Outside),
     /// A press the anchor widget took before the button under it.
     Nothing,
