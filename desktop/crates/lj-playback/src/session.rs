@@ -6,7 +6,8 @@
 //! Two halves, one per thread:
 //!
 //! * [`PlaybackSession`] (control thread: the player thread, the UI): owns the queue, decides what
-//!   plays next with the ported rules (repeat, Previous, album seams, crossfade length), opens
+//!   plays next with the ported rules (repeat, Previous, album seams, crossfade length, the
+//!   length SMART fits to a seam when smart crossfade is on), opens
 //!   files through a [`SourceOpener`] and keeps their decoders fed ([`PlaybackSession::poll`]).
 //! * [`SessionRenderer`] (audio thread): [`SessionRenderer::render`] fills the device's buffer:
 //!   the current track, sample after sample into the next one (gapless), or the two overlapped
@@ -35,6 +36,9 @@ use std::sync::Arc;
 use lj_core::{DecoderFactory, PcmFormat};
 use lj_dsp::{EqControl, Equalizer};
 
+use crate::adaptive_crossfade::{
+    NoTransitionFits, SeamCrossfades, TransitionFit, TransitionFitSource,
+};
 use crate::crossfade::{
     continues_album, normalization_ramp_volume, overlap_in_gain, overlap_knee, overlap_length_ms,
     overlap_out_gain, sanitize_crossfade_seconds, soft_clip, NORMALIZATION_RAMP_MS,
@@ -297,6 +301,8 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// The track the queue ended on: playback rests at its end, the row still current.
     ended: Option<LiveDeck>,
     track_volumes: HashMap<TrackId, f32>,
+    /// Smart crossfade: each seam's length, fitted by SMART to the pair (off until switched on).
+    seams: SeamCrossfades<Box<dyn TransitionFitSource + Send>>,
     ledger: PlaybackStartLedger,
     failures: Vec<PlaybackFailure>,
     /// Tracks that would not open while choosing the track after the current one: not tried again
@@ -385,6 +391,7 @@ impl<O: SourceOpener> PlaybackSession<O> {
             queued: None,
             ended: None,
             track_volumes: HashMap::new(),
+            seams: SeamCrossfades::new(Box::new(NoTransitionFits)),
             ledger: PlaybackStartLedger::new(),
             failures: Vec::new(),
             failed_ahead: HashSet::new(),
@@ -608,6 +615,56 @@ impl<O: SourceOpener> PlaybackSession<O> {
         }
     }
 
+    /// Smart crossfade (`setAdaptiveCrossfade`): the slider becomes the longest blend, and each
+    /// seam is as long as SMART's fit of the two tracks gives ([`fitted_crossfade_ms`]). Off, every
+    /// seam is the slider.
+    ///
+    /// [`fitted_crossfade_ms`]: crate::adaptive_crossfade::fitted_crossfade_ms
+    pub fn set_adaptive_crossfade(&mut self, enabled: bool) {
+        if self.seams.enabled() != enabled {
+            self.seams.set_enabled(enabled);
+            self.requeue();
+        }
+    }
+
+    pub fn adaptive_crossfade(&self) -> bool {
+        self.seams.enabled()
+    }
+
+    /// Where seams' fits are read: asked once per pair, when the track after the current one is
+    /// queued. A source that only starts the read answers through
+    /// [`transition_fit_arrived`](Self::transition_fit_arrived). Keeps whether smart crossfade is
+    /// on.
+    pub fn set_transition_fits(&mut self, source: Box<dyn TransitionFitSource + Send>) {
+        let enabled = self.seams.enabled();
+        self.seams = SeamCrossfades::new(source);
+        self.seams.set_enabled(enabled);
+        self.requeue();
+    }
+
+    /// A fit read in the background has landed: the track queued behind the current one is
+    /// planned again with it when it is that seam's and the seam has not begun.
+    pub fn transition_fit_arrived(
+        &mut self,
+        outgoing: &TrackId,
+        incoming: &TrackId,
+        fit: Option<TransitionFit>,
+    ) {
+        // The renderer's news first: a seam that has begun is not planned again.
+        self.poll();
+        if !self.seams.arrived(outgoing, incoming, fit) {
+            return;
+        }
+        let row_id = |deck: &Option<LiveDeck>| {
+            deck.as_ref()
+                .and_then(|d| self.queue.get(d.index as usize))
+                .map(|t| &t.id)
+        };
+        if row_id(&self.current) == Some(outgoing) && row_id(&self.queued) == Some(incoming) {
+            self.requeue();
+        }
+    }
+
     /// The sleep timer's "end of this track": nothing is queued after the current track.
     pub fn set_finishing_current_track(&mut self, finishing: bool) {
         if self.finishing_current_track != finishing {
@@ -642,6 +699,11 @@ impl<O: SourceOpener> PlaybackSession<O> {
                 self.send(Command::SetGain(deck.seq, gain));
             }
         }
+    }
+
+    /// The loudness-normalisation gains the session holds now (empty: every track at 1).
+    pub fn track_volumes(&self) -> &HashMap<TrackId, f32> {
+        &self.track_volumes
     }
 
     /// Replaces the queue, keeping the playing row at `current_index` (an edit on the queue page).
@@ -942,8 +1004,12 @@ impl<O: SourceOpener> PlaybackSession<O> {
             match self.open_deck(&next, row, 0, Some(cause), after) {
                 Some((mut deck, live)) => {
                     if fades {
+                        // The slider, or the length SMART fitted to this pair.
+                        let seam_ms =
+                            self.seams
+                                .length_for(&previous.id, &next.id, self.crossfade_ms);
                         let overlap_ms = overlap_length_ms(
-                            self.crossfade_ms,
+                            seam_ms,
                             current.duration_ms.unwrap_or(0),
                             live.duration_ms.unwrap_or(0),
                         );

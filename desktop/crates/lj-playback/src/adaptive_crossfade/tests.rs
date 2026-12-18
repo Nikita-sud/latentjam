@@ -98,3 +98,45 @@ fn seam_lengths_read_each_pair_once_and_only_while_enabled() {
     assert_eq!(8_000, seams.length_for(&id("b"), &id("c"), 8_000));
     assert_eq!(3, seams.source_mut().reads.len());
 }
+
+/// A source that only starts a read, as the player's does (the SMART thread answers later).
+struct Asks(Vec<(TrackId, TrackId)>);
+
+impl TransitionFitSource for Asks {
+    fn fit(&mut self, from: &TrackId, to: &TrackId) -> Option<TransitionFit> {
+        self.0.push((from.clone(), to.clone()));
+        None
+    }
+}
+
+#[test]
+fn a_fit_that_arrives_later_sizes_its_own_pair_only() {
+    let mut seams = SeamCrossfades::new(Asks(Vec::new()));
+    // Off: an answer changes nothing.
+    assert!(!seams.arrived(&id("a"), &id("b"), fit(0.3, Some(0.0))));
+    seams.set_enabled(true);
+    // The slider until the answer lands, as on the phone; the pair is asked once.
+    assert_eq!(8_000, seams.length_for(&id("a"), &id("b"), 8_000));
+    assert_eq!(8_000, seams.length_for(&id("a"), &id("b"), 8_000));
+    assert_eq!(1, seams.source_mut().0.len());
+    // An answer for another pair is dropped.
+    assert!(!seams.arrived(&id("a"), &id("c"), fit(0.3, Some(0.0))));
+    assert_eq!(8_000, seams.length_for(&id("a"), &id("b"), 8_000));
+    // The pair's own answer: the seam is planned again with it.
+    assert!(seams.arrived(&id("a"), &id("b"), fit(0.3, Some(0.0))));
+    assert_eq!(2_400, seams.length_for(&id("a"), &id("b"), 8_000));
+    // The same answer again changes nothing; an unknown fit is no change either.
+    assert!(!seams.arrived(&id("a"), &id("b"), fit(0.3, Some(0.0))));
+    let mut fresh = SeamCrossfades::new(Asks(Vec::new()));
+    fresh.set_enabled(true);
+    assert_eq!(8_000, fresh.length_for(&id("a"), &id("b"), 8_000));
+    assert!(!fresh.arrived(&id("a"), &id("b"), None));
+}
+
+#[test]
+fn a_boxed_source_is_a_source() {
+    let source: Box<dyn TransitionFitSource + Send> = Box::new(NoTransitionFits);
+    let mut seams = SeamCrossfades::new(source);
+    seams.set_enabled(true);
+    assert_eq!(5_000, seams.length_for(&id("a"), &id("b"), 5_000));
+}
