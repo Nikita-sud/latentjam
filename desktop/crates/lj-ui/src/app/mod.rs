@@ -14,6 +14,7 @@ pub mod library;
 pub mod m3u;
 pub mod map;
 mod menus;
+pub mod outputs;
 pub mod pace;
 pub mod release;
 pub mod stats;
@@ -277,6 +278,8 @@ pub enum Message {
     Outside(crate::Outside),
     /// A press the anchor widget took before the button under it.
     Nothing,
+    /// Settings → Sound's sound devices.
+    Output(outputs::Out),
 }
 
 /// An open menu: where it is and what it holds.
@@ -371,6 +374,8 @@ pub struct App {
     pub map_service: Arc<lj_smart_service::map_service::MapService>,
     /// The time and zone For You and Statistics are built for (the machine's; tests pin it).
     pub clock: clock::Clock,
+    /// The sound devices Settings → Sound offers.
+    pub outputs: outputs::Outputs,
 }
 
 /// What the window last passed on about SMART, so only a change is passed on.
@@ -510,6 +515,12 @@ impl App {
             map: map::MapState::default(),
             map_service,
             clock: clock::Clock::system(),
+            // The tests give their own devices; none of this computer's is listed.
+            outputs: outputs::Outputs::new(if cfg!(test) {
+                outputs::Source::none()
+            } else {
+                outputs::Source::system()
+            }),
         };
         app.sync_smart();
         app.list.height = app.size.height;
@@ -626,6 +637,17 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         let plays = app.load_plays();
+        // The system says when a sound device comes or goes, on a thread of its own: the window
+        // is only sent word.
+        let devices = if cfg!(test) {
+            Task::none()
+        } else {
+            let (tx, rx) = mpsc::unbounded();
+            lj_audio::on_output_devices_changed(move || {
+                let _ = tx.unbounded_send(Message::Output(outputs::Out::Changed));
+            });
+            Task::run(rx, |m| m)
+        };
         let outside = match app.deps.outside.take() {
             Some(rx) => Task::run(rx, Message::Outside),
             None => Task::none(),
@@ -634,6 +656,7 @@ impl App {
             app,
             Task::batch([
                 outside,
+                devices,
                 player_updates,
                 analysis_updates,
                 cover_results,

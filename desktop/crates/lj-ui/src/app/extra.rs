@@ -1370,6 +1370,9 @@ impl App {
                 if sec == Section::Privacy || sec == Section::Library {
                     return self.load_plays();
                 }
+                if sec == Section::Sound {
+                    return self.update_output(super::outputs::Out::Shown);
+                }
                 Task::none()
             }
             X::SectionBack => {
@@ -1405,9 +1408,14 @@ impl App {
                 self.set_eq(eq)
             }
             X::Preamp(mb) => {
-                let mut eq = self.ps.equalizer;
-                eq.preamp = preamp_step(eq.preamp, mb);
-                self.set_eq(eq)
+                // The level of the output in use only: one that changed meanwhile keeps its own.
+                let level = preamp_step(self.ps.equalizer.preamp, mb);
+                self.ps.equalizer.preamp = level;
+                self.send(Command::SetOutputLevel {
+                    millibels: level,
+                    route: Some(self.ps.output_route.clone()),
+                });
+                Task::none()
             }
             X::Crossfade(sec) => {
                 let sec = sec.clamp(0, 12);
@@ -1856,7 +1864,8 @@ impl App {
 
     fn set_eq(&mut self, eq: EqSettings) -> Task<Message> {
         self.ps.equalizer = eq;
-        self.send(Command::SetEqualizer(eq));
+        // The curve: the output level is the output's own (`X::Preamp`).
+        self.send(Command::SetEqualizerCurve(eq));
         Task::none()
     }
 
