@@ -118,6 +118,8 @@ pub enum Dialog {
     ClearHistory,
     /// The tracks the analysis could not analyse.
     AnalysisFailures,
+    /// "Rebuild SMART analysis?"
+    RebuildSmart,
     /// "How SMART works".
     HowSmart,
     /// What picked or opened M3U files came to, before anything is written.
@@ -253,6 +255,8 @@ pub enum X {
     OpenDoc(usize),
     /// The system could not open it.
     DocFailed,
+    /// Settings → SMART's status, Rebuild and the log export.
+    Smart(super::smart_page::Sp),
 }
 
 pub struct State {
@@ -299,6 +303,8 @@ pub struct State {
     /// Playlist files that came before the first library was read (opened with the program
     /// at its start): they are looked up once the library is here (`LibraryReady`).
     pub m3u_waiting: Vec<PathBuf>,
+    /// Settings → SMART's status and tools.
+    pub smart: super::smart_page::SmartPage,
 }
 
 impl State {
@@ -342,6 +348,7 @@ impl State {
             },
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
+            smart: Default::default(),
         }
     }
 
@@ -1380,6 +1387,9 @@ impl App {
                 if sec == Section::Sound {
                     return self.update_output(super::outputs::Out::Shown);
                 }
+                if sec == Section::Smart {
+                    return self.update_smart(super::smart_page::Sp::Status);
+                }
                 Task::none()
             }
             X::SectionBack => {
@@ -1515,6 +1525,7 @@ impl App {
                 )
             }
             X::DocFailed => self.snack(s::doc_open_failed().to_string(), None),
+            X::Smart(p) => self.update_smart(p),
             X::RestoreHidden => {
                 let all: Vec<String> = self.x.stores.hidden_set.iter().cloned().collect();
                 if let Err(e) = self.x.stores.unhide(&all) {
@@ -2003,6 +2014,7 @@ impl App {
                 Task::none()
             }
             Some(Dialog::ClearHistory) => self.update_x(X::ClearHistory),
+            Some(Dialog::RebuildSmart) => self.update_smart(super::smart_page::Sp::Rebuild),
             other => {
                 self.x.dialog = other;
                 Task::none()

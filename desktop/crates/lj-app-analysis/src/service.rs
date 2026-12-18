@@ -276,6 +276,8 @@ enum Input {
     Pause(bool),
     Playing(bool),
     Enabled(bool),
+    /// Rebuild SMART analysis; told when the files are deleted.
+    Rebuild(Sender<std::io::Result<()>>),
     Worker(u64, WorkerEvent),
     Shutdown(Sender<()>),
 }
@@ -400,6 +402,20 @@ impl Analysis {
         self.shared.revision.load(Ordering::Acquire)
     }
 
+    /// "Rebuild SMART analysis" (`AppGraph.rebuildAnalysis`): the pass under way is cancelled
+    /// and its process ended before the stored analysis is deleted (the sound vectors, the
+    /// energies and both text tables, with the failures remembered for them), so no old job
+    /// writes rows after it; then the pass starts again for the whole library, unpaused, even when
+    /// a deletion failed. Nothing else in the data folder is touched. Returns once the files are
+    /// deleted, with the first deletion that failed; blocks: call it off the window's thread.
+    pub fn rebuild(&self) -> std::io::Result<()> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Input::Rebuild(reply));
+        answer
+            .recv()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the analysis has stopped")))
+    }
+
     /// Stops the analysis: the process is told to cancel, saves and ends (ended after a few
     /// seconds if it does not); the scheduler's state is saved. Waits for all that. A second call
     /// does nothing.
@@ -453,8 +469,12 @@ struct Scheduler {
     in_flight: HashSet<String>,
     /// "Use SMART" is on.
     enabled: bool,
-    /// The process was told to save and end ("Use SMART" off); nothing starts until it has.
+    /// The process was told to save and end ("Use SMART" off, a rebuild); nothing starts until
+    /// it has.
     stopping: bool,
+    /// Rebuilds waiting for the process to end, and when it is ended if it has not by then.
+    rebuilds: Vec<Sender<std::io::Result<()>>>,
+    rebuild_kill_at: Option<Instant>,
     user_paused: bool,
     playing: bool,
     power: Option<Power>,
@@ -510,6 +530,8 @@ impl Scheduler {
             in_flight: HashSet::new(),
             enabled: true,
             stopping: false,
+            rebuilds: Vec::new(),
+            rebuild_kill_at: None,
             playing: false,
             power: None,
             battery_wait: false,
@@ -612,6 +634,26 @@ impl Scheduler {
             Input::Playing(on) => {
                 self.playing = on;
                 self.apply_controls();
+            }
+            Input::Rebuild(reply) => {
+                self.rebuilds.push(reply);
+                if self.worker.is_some() {
+                    if !self.stopping {
+                        self.restart_at = None;
+                        self.linger_until = None;
+                        self.in_flight.clear();
+                        if let Some(w) = self.worker.as_mut() {
+                            let _ = w.send(&ToWorker::Cancel);
+                            w.close();
+                        }
+                        self.stopping = true;
+                    }
+                    // A process that does not end in time is ended, as at quitting.
+                    self.rebuild_kill_at
+                        .get_or_insert(Instant::now() + SHUTDOWN_WAIT);
+                } else {
+                    self.finish_rebuild();
+                }
             }
             Input::Worker(generation, event) => {
                 if generation == self.generation {
@@ -948,13 +990,15 @@ impl Scheduler {
             WorkerEvent::Exited { clean } => {
                 self.worker = None;
                 if std::mem::take(&mut self.stopping) {
-                    // Ended because SMART was switched off: nothing to charge. Switched on again
-                    // meanwhile: the pass goes on.
+                    // Ended because SMART was switched off or for a rebuild: nothing to charge.
+                    // Switched on again meanwhile: the pass goes on.
                     self.jobs_sent = 0;
                     self.jobs_done = 0;
                     self.linger_until = None;
                     self.in_flight.clear();
-                    if self.enabled {
+                    if !self.rebuilds.is_empty() {
+                        self.finish_rebuild();
+                    } else if self.enabled {
                         self.start_job();
                     }
                     return;
@@ -986,6 +1030,49 @@ impl Scheduler {
                     self.restart_at = Some(now + self.cfg.restart_delay);
                 }
             }
+        }
+    }
+
+    /// The process has ended (or there was none): the stored analysis is deleted, what the
+    /// scheduler remembered of it goes (`analysisRetries.prune`, the pause, the stop reason), and
+    /// the pass starts again for the whole library.
+    fn finish_rebuild(&mut self) {
+        self.rebuild_kill_at = None;
+        // The tables as the analysis opens them (each store knows its files once read), then
+        // deleted as `clearAnalysis` deletes them.
+        let first = lj_analysis::library::Library::open_dir(&self.cfg.data_dir)
+            .clear()
+            .err();
+        match &first {
+            Some(e) => eprintln!("[analysis] rebuild: the analysis could not all be deleted: {e}"),
+            None => eprintln!("[analysis] rebuild: the analysis was deleted; analysing again"),
+        }
+        self.persisted.strikes.clear();
+        self.persisted.reasons.clear();
+        self.persisted.last = None;
+        self.persisted.paused = false;
+        self.persisted.save(&self.cfg.data_dir);
+        self.user_paused = false;
+        self.failed_ids.clear();
+        self.give_up_sent.clear();
+        self.paths.clear();
+        self.bare_crashes = 0;
+        self.analysed = 0;
+        self.indexed = 0;
+        self.to_do = 0;
+        self.failed_now = 0;
+        self.eta = None;
+        self.wait_since = None;
+        let text = first.as_ref().map(|e| (e.kind(), e.to_string()));
+        for reply in std::mem::take(&mut self.rebuilds) {
+            let _ = reply.send(match &text {
+                None => Ok(()),
+                Some((kind, words)) => Err(std::io::Error::new(*kind, words.clone())),
+            });
+        }
+        if self.enabled {
+            self.state = State::WaitingForLibrary;
+            self.start_job();
         }
     }
 
@@ -1054,6 +1141,13 @@ impl Scheduler {
                 if let Some(w) = self.worker.as_mut() {
                     w.close();
                 }
+            }
+        }
+        if self.rebuild_kill_at.is_some_and(|at| now >= at) {
+            self.rebuild_kill_at = None;
+            if let Some(w) = self.worker.as_mut() {
+                eprintln!("[analysis] the analysis process did not end in time; ending it");
+                w.kill();
             }
         }
         if self.restart_at.is_some_and(|at| now >= at) {

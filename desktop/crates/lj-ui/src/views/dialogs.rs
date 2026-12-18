@@ -605,6 +605,36 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .spacing(20)
             .into(),
         ),
+        // The phone's confirmation (SettingsScreens.kt:2237-2254).
+        Dialog::RebuildSmart => modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, s::smart_rebuild()),
+                para(s::smart_rebuild_confirm(), BODY, p.dim),
+                buttons(vec![
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::cancel(),
+                        None,
+                        40.0,
+                        Some(x(X::Cancel))
+                    ),
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        s::smart_rebuild(),
+                        None,
+                        40.0,
+                        Some(x(X::Smart(crate::app::smart_page::Sp::Rebuild)))
+                    ),
+                ])
+            ]
+            .spacing(20)
+            .into(),
+        ),
         Dialog::ClearHistory => modal(
             app,
             f,

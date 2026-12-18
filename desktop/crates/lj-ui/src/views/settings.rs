@@ -926,9 +926,115 @@ fn smart<'a>(app: &'a App) -> El<'a> {
         ));
         col = col.push(exclusions(app));
         // Off, the library is not analysed (as on the phone, whose switch hides all below it).
+        col = col.push(smart_status(app));
         col = col.push(analysis(app));
+        col = col.push(smart_tools(app));
     }
     col.into()
+}
+
+/// The phone's Status rows (SettingsScreens.kt:2010-2040): the engine, the library and the sound
+/// fingerprints the engine holds, from the SMART service's status as last read.
+fn smart_status<'a>(app: &'a App) -> El<'a> {
+    use lj_app_analysis::State as A;
+    let p = app.look.p;
+    let st = &app.x.smart.status;
+    let loading = !app.x.scanned_once;
+    let target = app.lib.core.len();
+    let syncing = !st.loaded
+        && matches!(
+            app.x.analysis.state,
+            A::Syncing | A::Loading | A::Running | A::Finishing
+        );
+    let engine = if loading {
+        s::smart_library_loading().to_string()
+    } else if syncing {
+        s::analysis_syncing().to_string()
+    } else if st.loaded {
+        s::smart_ready().to_string()
+    } else {
+        s::smart_not_started().to_string()
+    };
+    let library = if loading {
+        s::smart_library_loading().to_string()
+    } else {
+        s::tracks(target)
+    };
+    let fingerprints = if loading {
+        s::smart_library_loading().to_string()
+    } else if target == 0 {
+        "\u{2014}".to_string()
+    } else if !st.loaded {
+        s::analysis_syncing().to_string()
+    } else {
+        s::analysis_progress(st.audio_rows.min(target), target, None)
+    };
+    let stat = |name: &'static str, value: String| {
+        El::from(
+            row![
+                container(label(name, BODY, p.on)).width(Length::Fill),
+                label(value, BODY, p.dim)
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center),
+        )
+    };
+    card(
+        app,
+        s::smart_status(),
+        column![
+            stat(s::smart_engine(), engine),
+            stat(s::smart_library(), library),
+            stat(s::smart_fingerprints(), fingerprints),
+        ]
+        .spacing(10)
+        .into(),
+    )
+}
+
+/// "Rebuild SMART analysis" (SettingsScreens.kt:2217-2227) and, in debug builds as on the phone,
+/// "Export SMART log (test)" (SettingsScreens.kt:2167-2181).
+fn smart_tools<'a>(app: &'a App) -> El<'a> {
+    let look = app.look;
+    let page = &app.x.smart;
+    let running = crate::app::smart_page::rebuild_blocked(&app.x.analysis.state);
+    let sub = if running {
+        s::smart_pause_to_rebuild()
+    } else {
+        s::smart_rebuild_body()
+    };
+    let rebuild = Message::X(X::Smart(crate::app::smart_page::Sp::AskRebuild));
+    let mut col = column![setting_row(
+        app,
+        s::smart_rebuild(),
+        sub,
+        kind_button(
+            look,
+            Kind::Tonal,
+            s::smart_rebuild(),
+            None,
+            36.0,
+            (!running && !page.rebuilding).then_some(rebuild)
+        )
+    )]
+    .spacing(10);
+    if crate::app::smart_page::LOG_EXPORT_SHOWN {
+        let export = Message::X(X::Smart(crate::app::smart_page::Sp::Export));
+        col = col.push(setting_row(
+            app,
+            s::smart_log_export(),
+            s::smart_log_export_body(),
+            kind_button(
+                look,
+                Kind::Text,
+                s::smart_log_export(),
+                Some(Icon::FileOpen),
+                36.0,
+                (!page.exporting).then_some(export),
+            ),
+        ));
+    }
+    card(app, "", col.into())
 }
 
 /// "Recommendation exclusions": each excluded track and artist with a way back, and Clear all.

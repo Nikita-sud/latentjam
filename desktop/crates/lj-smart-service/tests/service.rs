@@ -563,3 +563,95 @@ fn search_by_meaning_answers_the_nearest_shown_text_rows_and_nothing_without_sma
     assert!(service.semantic_search("rock", 200).candidates.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A press's plan goes to SMART's impression log (one si1 line per planned row, a new queue named
+/// after the seed's content hash), the served row is followed, and hearts after the first list
+/// are logged by content hash.
+#[test]
+fn a_press_logs_its_plan_and_hearts_go_to_the_log() {
+    use lj_history::smart_log::{parse, SmartLogLine};
+    let dir = temp_dir("smart-log");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let log = Arc::new(lj_history::smart_recorder::SmartLogRecorder::in_directory(
+        &dir,
+    ));
+    let service = SmartService::start(ServiceConfig {
+        clock: Some(Arc::new(|| 1_797_336_000_000)),
+        zone: Some(Arc::new(|_ms: i64| 0)),
+        smart_log: Some(Arc::clone(&log)),
+        ..ServiceConfig::new(dir.clone())
+    });
+    let (tx, rx) = mpsc::channel();
+    service.connect(tx);
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    let a = ask(&service, &rx, request(1, "t5", &["t5"]));
+    assert!(a.track.is_some());
+    let read = || -> Vec<SmartLogLine> {
+        std::fs::read_to_string(dir.join("smart_impressions.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(parse)
+            .collect()
+    };
+    let lines = read();
+    assert_eq!(
+        lines.len(),
+        lj_smart::engine::chooser::CHAIN_LENGTH,
+        "{lines:?}"
+    );
+    let seed = lj_smart_service::descriptor::content_hash(
+        &lj_smart_service::descriptor::content_key(&smart_descriptor(&tracks[5])),
+    );
+    for (i, l) in lines.iter().enumerate() {
+        let SmartLogLine::Impression(imp) = l else {
+            panic!("{l:?}")
+        };
+        assert_eq!(imp.queue, format!("{}.c.1797336000000", &seed[..12]));
+        assert_eq!(
+            (imp.plan, imp.hop, imp.rank),
+            (0, i as i32 + 1, i as i32 + 1)
+        );
+        assert_eq!(imp.track.len(), 16);
+    }
+    // Hearts: the first list is the baseline, the next one's change is logged.
+    service.set_favourites(vec!["t1".into()]);
+    service.set_favourites(vec!["t1".into(), "t2".into()]);
+    let until = Instant::now() + Duration::from_secs(10);
+    while read().len() == lj_smart::engine::chooser::CHAIN_LENGTH {
+        assert!(Instant::now() < until, "no heart logged");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let hearts: Vec<_> = read()
+        .into_iter()
+        .filter_map(|l| match l {
+            SmartLogLine::Favorite(f) => Some((f.track, f.favourite)),
+            _ => None,
+        })
+        .collect();
+    let t2 = lj_smart_service::descriptor::content_hash(
+        &lj_smart_service::descriptor::content_key(&smart_descriptor(&tracks[2])),
+    );
+    assert_eq!(hearts, [(t2, true)]);
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rebuild: once told the analysis was deleted, the engine reads the stores again.
+#[test]
+fn a_cleared_analysis_is_read_again() {
+    let dir = temp_dir("cleared");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |_| true);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(Arc::clone(&tracks), HashSet::new(), true);
+    eligible_of(&rx);
+    wait_for(&service, |s| s.loaded && s.audio_rows == 100);
+    lj_analysis::library::Library::open_dir(&dir)
+        .clear()
+        .unwrap();
+    service.analysis_cleared();
+    wait_for(&service, |s| s.loaded && s.audio_rows == 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

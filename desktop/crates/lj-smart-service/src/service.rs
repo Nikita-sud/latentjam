@@ -22,6 +22,7 @@ use lj_analysis::text::TextEncoder;
 use lj_history::files::{FileHistoryStore, LinesFile};
 use lj_history::history::ListeningHistory;
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
+use lj_history::smart_recorder::{favourite_changes, SmartLogRecorder, SmartPlanRow};
 use lj_history::time::LocalOffset;
 use lj_playback::adaptive_crossfade::{TransitionFit, TransitionFitSource};
 use lj_playback::model::TrackDescriptor as PlaybackTrack;
@@ -41,7 +42,7 @@ use lj_smart::text::knowledge::SmartKnowledge;
 use lj_smart::{SmartHistoryEvent, SmartPlaylist, TrackDescriptor};
 
 use crate::continuation::Continuations;
-use crate::descriptor::{descriptor_of_row, smart_descriptor};
+use crate::descriptor::{content_hash, content_key, descriptor_of_row, smart_descriptor};
 
 /// While the analysis runs, its new rows are read at most this often.
 pub const RELOAD_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -142,6 +143,8 @@ enum Input {
     Favourites(Vec<String>),
     Settings(SmartSettings),
     AnalysisRunning(bool),
+    /// The stored analysis was deleted (Rebuild SMART analysis).
+    AnalysisCleared,
     Shutdown,
 }
 
@@ -161,6 +164,9 @@ pub struct ServiceConfig {
     pub clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     /// The listener's time zone (the habits' calendar days); `None` is the system's.
     pub zone: Option<Arc<dyn LocalOffset>>,
+    /// SMART's impression log, shared with the player's history recorder (`SmartLogRecorder`);
+    /// `None` logs nothing.
+    pub smart_log: Option<Arc<SmartLogRecorder>>,
 }
 
 impl ServiceConfig {
@@ -175,6 +181,7 @@ impl ServiceConfig {
             on_status: None,
             clock: None,
             zone: None,
+            smart_log: None,
         }
     }
 }
@@ -343,6 +350,13 @@ impl SmartService {
 
     /// The analysis process runs (its new rows are read after a press at most every
     /// [`RELOAD_EVERY`]) or has stopped (they are read at once).
+    /// The analysis files were deleted (Rebuild SMART analysis): the engine and the plan made
+    /// from them go now, and the engine reads the stores again as the new pass fills them.
+    /// Call it after the files are gone.
+    pub fn analysis_cleared(&self) {
+        self.send(Input::AnalysisCleared);
+    }
+
     pub fn set_analysis_running(&self, running: bool) {
         // Cheap: only a change is passed on (called with every status of the analysis).
         if self
@@ -427,6 +441,8 @@ impl EmbeddingBackend for AnalysedElsewhere {
 struct Labelled<'a> {
     engine: &'a mut SmartEngine,
     label: Option<QueueLabel>,
+    /// The ids of the plan made, for the impression log.
+    planned: Option<Vec<String>>,
 }
 
 impl QueuePlanner for Labelled<'_> {
@@ -450,6 +466,7 @@ impl QueuePlanner for Labelled<'_> {
             personal,
         );
         self.label = Some(plan.label);
+        self.planned = Some(plan.ids.clone());
         if let Some(line) = plan.second_log_line() {
             // The phone's own line, in the app's log.
             eprintln!("[smart] {line}");
@@ -607,6 +624,13 @@ struct Worker {
     /// The text encoder search by meaning runs, once looked for (`None` inside when the models
     /// have none of this index's version).
     text_encoder: Option<Option<Arc<TextEncoder>>>,
+    /// SMART's impression log, the name of the SMART queue being served there and how many plans
+    /// it has had (`queueId`, `plansInQueue`).
+    smart_log: Option<Arc<SmartLogRecorder>>,
+    log_queue: String,
+    log_plans: i32,
+    /// The hearts last seen (the first list is the baseline: it records nothing).
+    hearts_seen: Option<Vec<String>>,
 }
 
 impl Worker {
@@ -652,6 +676,10 @@ impl Worker {
             analysis_running: false,
             last_label: None,
             text_encoder: None,
+            smart_log: config.smart_log,
+            log_queue: String::new(),
+            log_plans: 0,
+            hearts_seen: None,
         }
     }
 
@@ -757,7 +785,10 @@ impl Worker {
                     self.tell(Command::InvalidateSmartFuture);
                 }
             }
-            Input::Favourites(ids) => self.favourites = ids,
+            Input::Favourites(ids) => {
+                self.log_hearts(&ids);
+                self.favourites = ids;
+            }
             Input::Settings(settings) => {
                 let variety_changed = settings.artist_variety != self.settings.artist_variety;
                 self.settings = settings;
@@ -782,8 +813,84 @@ impl Worker {
                 }
             }
             Input::AnalysisRunning(running) => self.analysis_running = running,
+            Input::AnalysisCleared => {
+                // As switching SMART off drops it: read again from the emptied stores at the
+                // next catch-up; the cached plan goes with the analysis it came from.
+                self.engine = None;
+                self.personal = None;
+                self.signature = Vec::new();
+                self.loaded_at = None;
+                self.chooser = EngineNextTrackChooser::new();
+                self.update_status();
+            }
         }
         true
+    }
+
+    /// Hearts given and taken back go to the impression log, by content hash
+    /// (`launchFavoriteRecorder`); the first list seen is the baseline.
+    fn log_hearts(&mut self, ids: &[String]) {
+        let before = self.hearts_seen.replace(ids.to_vec());
+        let (Some(log), Some(before)) = (self.smart_log.as_ref(), before) else {
+            return;
+        };
+        let (added, removed) = favourite_changes(&before, ids);
+        let key = |id: &String| {
+            self.by_id
+                .get(id)
+                .map(|&i| content_hash(&content_key(&self.all[i])))
+                .unwrap_or_default()
+        };
+        let added: Vec<String> = added.iter().map(key).collect();
+        let removed: Vec<String> = removed.iter().map(key).collect();
+        log.favourites_changed(&added, &removed, (self.clock)());
+    }
+
+    /// A new plan of `ids` from `seed` goes to the impression log (EngineNextTrackChooser.kt:157):
+    /// a new queue when nothing preceded the seed.
+    fn log_plan(
+        &mut self,
+        seed: &TrackDescriptor,
+        recent: &[String],
+        candidates: &[TrackDescriptor],
+        ids: &[String],
+    ) {
+        let Some(log) = self.smart_log.clone() else {
+            return;
+        };
+        let now = (self.clock)();
+        if recent.is_empty() || self.log_queue.is_empty() {
+            let seed_hash = content_hash(&content_key(seed));
+            self.log_queue = format!("{}.c.{now}", &seed_hash[..12]);
+            self.log_plans = 0;
+        } else {
+            self.log_plans += 1;
+        }
+        let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let keys: HashMap<&str, String> = candidates
+            .iter()
+            .filter(|t| wanted.contains(t.id.as_str()))
+            .map(|t| (t.id.as_str(), content_hash(&content_key(t))))
+            .collect();
+        let rows: Vec<SmartPlanRow> = ids
+            .iter()
+            .map(|id| SmartPlanRow {
+                track_id: lj_history::types::TrackId::new(id),
+                track_key: keys.get(id.as_str()).cloned().unwrap_or_default(),
+                score: f64::NAN,
+                probability: 1.0,
+                tie: false,
+                source: "chain".into(),
+            })
+            .collect();
+        log.planned(
+            &self.log_queue,
+            self.log_plans,
+            recent.len() as i32,
+            "chain",
+            &rows,
+            now,
+        );
     }
 
     fn tell(&self, command: Command) {
@@ -1075,15 +1182,23 @@ impl Worker {
         let mut planner = Labelled {
             engine,
             label: None,
+            planned: None,
         };
         let choice = self
             .chooser
             .choose(&mut planner, &mut inputs, &seed, &recent, &candidates);
-        if let Some(label) = planner.label {
+        let Labelled { label, planned, .. } = planner;
+        if let Some(label) = label {
             self.last_label = Some(label);
             self.update_status();
         }
+        if let Some(ids) = planned {
+            self.log_plan(&seed, &recent, &candidates, &ids);
+        }
         if let Some(choice) = choice {
+            if let Some(log) = &self.smart_log {
+                log.served(&lj_history::types::TrackId::new(&choice.track.id));
+            }
             return SmartAnswer {
                 token: r.token,
                 track: Some(self.playback_track(&choice.track.id, r)),
