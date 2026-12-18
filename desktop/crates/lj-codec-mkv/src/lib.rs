@@ -239,11 +239,15 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
                 .unwrap_or(1)
                 .max(1);
         }
+        // A damaged CodecDelay or SeekPreRoll of years is kept from overflowing the position
+        // arithmetic: the delay bounded far past any file, the pre-roll at ten seconds (real
+        // ones are tens of milliseconds).
         let delay = if track.codec_delay_ns > 0 {
             ns_to_samples(track.codec_delay_ns, rate)
         } else {
             codecs::opus_pre_skip(&track) as i64
-        };
+        }
+        .min(i64::MAX / 16);
         let mut preroll_ns = track.seek_preroll_ns;
         if track.codec_id == "A_OPUS" {
             // RFC 7845: at least 80 ms of pre-roll for Opus.
@@ -261,7 +265,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             origin: origin.unwrap_or(0),
             grid,
             delay,
-            preroll: ns_to_samples(preroll_ns, rate),
+            preroll: ns_to_samples(preroll_ns, rate).min(10 * rate as i64),
             pos: None,
             discard_before: 0,
             warmup_left: 0,
@@ -294,7 +298,11 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
     /// nanosecond first) up to, not including, `x + tick`.
     fn tick_window(&self, ts: i64) -> Span {
         let tick = self.tick_ns as i128;
-        let x = (ts as i128 - self.origin as i128) * tick;
+        // Far past any position a file can reach (2^100 ns), and small enough that the
+        // products below fit.
+        let x = (ts as i128 - self.origin as i128)
+            .saturating_mul(tick)
+            .clamp(-(1 << 100), 1 << 100);
         let rate = self.rate as i128;
         let d = self.delay as i128;
         let clamp = |v: i128| (v - d).clamp(i64::MIN as i128 / 4, i64::MAX as i128 / 4) as i64;

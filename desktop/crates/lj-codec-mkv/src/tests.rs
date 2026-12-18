@@ -933,6 +933,97 @@ fn damaged_files_never_panic() {
     }
 }
 
+/// A file built element by element with header values at their extremes: 8-byte
+/// TimestampScale, CodecDelay, SeekPreRoll and cluster Timestamps (raw, so a value past
+/// `i64::MAX` reads negative), DiscardPadding at either end. PCM, 16-bit stereo, 100 frames
+/// per block.
+fn extreme_file(scale: u64, delay: u64, preroll: u64, clusters: &[u64], discard: i64) -> Vec<u8> {
+    use lj_mkv::ebml::*;
+    use lj_mkv::mux::{el, uint_el};
+    let w = false;
+    let raw8 = |id: u32, v: u64| el(id, &v.to_be_bytes(), w);
+    let mut head = el(DOC_TYPE, b"matroska", w);
+    head.extend(uint_el(EBML_MAX_ID_LENGTH, 4, w));
+    head.extend(uint_el(EBML_MAX_SIZE_LENGTH, 8, w));
+    let mut file = el(EBML, &head, w);
+    let mut seg = el(INFO, &raw8(TIMESTAMP_SCALE, scale), w);
+    let mut audio = el(SAMPLING_FREQUENCY, &44100f64.to_be_bytes(), w);
+    audio.extend(uint_el(CHANNELS, 2, w));
+    audio.extend(uint_el(BIT_DEPTH, 16, w));
+    let mut entry = uint_el(TRACK_NUMBER, 1, w);
+    entry.extend(uint_el(TRACK_TYPE, 2, w));
+    entry.extend(el(CODEC_ID, b"A_PCM/INT/LIT", w));
+    entry.extend(raw8(CODEC_DELAY, delay));
+    entry.extend(raw8(SEEK_PRE_ROLL, preroll));
+    entry.extend(el(AUDIO, &audio, w));
+    seg.extend(el(TRACKS, &el(TRACK_ENTRY, &entry, w), w));
+    for (k, &ts) in clusters.iter().enumerate() {
+        let mut c = raw8(TIMESTAMP, ts);
+        for (j, rel) in [0i16, 2, i16::MAX, i16::MIN].into_iter().enumerate() {
+            let mut b = vec![0x81];
+            b.extend(rel.to_be_bytes());
+            b.push(0x80);
+            b.extend(vec![(k * 4 + j) as u8; 400]);
+            if j == 1 {
+                let mut g = el(BLOCK, &b, w);
+                g.extend(el(DISCARD_PADDING, &discard.to_be_bytes(), w));
+                c.extend(el(BLOCK_GROUP, &g, w));
+            } else {
+                c.extend(el(SIMPLE_BLOCK, &b, w));
+            }
+        }
+        seg.extend(el(CLUSTER, &c, w));
+    }
+    file.extend(el(SEGMENT, &seg, w));
+    file
+}
+
+/// Header values at their extremes never overflow the position arithmetic (debug builds check
+/// every operation): reading, seeking and the duration all end.
+#[test]
+fn extreme_header_values_never_overflow() {
+    let big = [0, 1, 1 << 20, i64::MAX as u64, u64::MAX];
+    let clusters: [&[u64]; 4] = [
+        &[0, 1, 2],
+        &[i64::MAX as u64, 0, u64::MAX],
+        &[u64::MAX, u64::MAX - 1],
+        &[1 << 62, 1 << 63, 3 << 62],
+    ];
+    let mut opened = 0;
+    for &scale in &big {
+        for &delay in &[0, 1000, u64::MAX] {
+            for &preroll in &[0, u64::MAX] {
+                for c in clusters {
+                    for discard in [0, i64::MIN, i64::MAX, -1, 1] {
+                        let f = extreme_file(scale, delay, preroll, c, discard);
+                        let Ok(mut d) = MkvDecoder::new(Cursor::new(f)) else {
+                            continue;
+                        };
+                        opened += 1;
+                        let _ = d.duration_ms();
+                        let mut buf = Vec::new();
+                        let mut n = 0;
+                        while matches!(d.read(&mut buf), Ok(k) if k > 0) {
+                            n += 1;
+                            assert!(n < 1000);
+                        }
+                        for t in [0, 1, 150, 1 << 40, u64::MAX] {
+                            let _ = d.seek_sample(t);
+                            let mut n = 0;
+                            while matches!(d.read(&mut buf), Ok(k) if k > 0) {
+                                n += 1;
+                                assert!(n < 1000);
+                            }
+                            let _ = d.seek(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(opened > 100, "{opened}");
+}
+
 // --- Channel layouts ----------------------------------------------------------------------
 
 /// The decoder names the speakers the codec's own configuration gives, as the codec's own
