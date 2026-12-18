@@ -156,6 +156,10 @@ impl App {
                 self.accent_for = None;
                 self.on_player_change();
                 self.rebuild();
+                if self.scanning.is_none() && !self.x.m3u_waiting.is_empty() {
+                    let waiting = std::mem::take(&mut self.x.m3u_waiting);
+                    return self.update_m3u(super::m3u::M3::Open(waiting));
+                }
                 Task::none()
             }
             Message::AddFolder => Task::perform(

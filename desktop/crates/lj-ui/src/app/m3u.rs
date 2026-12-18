@@ -241,6 +241,12 @@ impl App {
                 if paths.is_empty() {
                     return Task::none();
                 }
+                // A file opened with the program arrives while the first scan still runs:
+                // against an empty library every row would read "not in your library".
+                if self.scanning.is_some() && self.lib.tracks.is_empty() {
+                    self.x.m3u_waiting.extend(paths);
+                    return Task::none();
+                }
                 let tracks = self.lib.tracks.clone();
                 run_blocking(
                     move || Arc::new(read_files(&paths, &tracks)),
