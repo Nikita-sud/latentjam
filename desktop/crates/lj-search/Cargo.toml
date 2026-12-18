@@ -1,0 +1,24 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-search"
+description = "LatentJam desktop: the phone's library search (exact and fuzzy names, years and decades, lyrics, search by meaning), without a window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The search fold (accents, Cyrillic as Latin, "ph" as "f"), already ported from SearchFold.kt.
+lj-playback = { path = "../lj-playback" }
+# Kotlin's JDK 21 character classes, case and string order.
+lj-library = { path = "../lj-library" }
+# Kotlin's digit values and `toInt` over Unicode digits.
+lj-tags = { path = "../lj-tags" }
+# The listening statistics the order within a tier reads.
+lj-history = { path = "../lj-history" }
+# The text encoder and the vector table a query by meaning is compared with.
+lj-analysis = { path = "../lj-analysis" }
+# The general categories of marks (Unicode 15), as the SMART text layer reads them.
+lj-smart = { path = "../lj-smart" }

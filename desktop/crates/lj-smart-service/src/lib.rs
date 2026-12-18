@@ -22,5 +22,6 @@ pub mod map_service;
 pub mod service;
 
 pub use service::{
-    load_knowledge, PlannedQueue, ServiceConfig, SmartService, SmartSettings, SmartStatus,
+    load_knowledge, PlannedQueue, SemanticAnswer, ServiceConfig, SmartService, SmartSettings,
+    SmartStatus,
 };

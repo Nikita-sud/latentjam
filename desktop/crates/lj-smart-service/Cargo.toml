@@ -18,4 +18,6 @@ lj-analysis = { path = "../lj-analysis" }
 lj-history = { path = "../lj-history" }
 lj-playback = { path = "../lj-playback" }
 lj-smart = { path = "../lj-smart" }
+# Search by meaning: the query's text vector against the engine's text index.
+lj-search = { path = "../lj-search" }
 lj-map = { path = "../lj-map" }
