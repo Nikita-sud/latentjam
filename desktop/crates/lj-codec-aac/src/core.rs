@@ -984,56 +984,236 @@ pub enum FrameError {
     Damaged,
 }
 
-/// Reads a coupling_channel_element (ISO/IEC 14496-3, 4.4.2.1 and 4.6.8.3) to its end and drops
-/// it: its target list, its own channel stream and its gain element lists. What the element
-/// would add to its target channels is not added (see [`FrameDecoder::coupling_elements`]).
-pub(crate) fn skip_coupling(
-    bits: &mut BitReader,
-    channel: &mut Channel,
-    rate_index: i32,
-    quantised: &mut [i32; FRAME],
-) -> bool {
-    let t = tables();
-    bits.read(4); // element_instance_tag
-    let independent = bits.read(1) != 0;
-    let coupled = bits.read(3);
-    let mut gain_lists = 0;
-    for _ in 0..=coupled {
-        gain_lists += 1;
-        let is_pair = bits.read(1) != 0;
-        bits.read(4); // cc_target_tag_select
-        if is_pair {
-            let left = bits.read(1) != 0;
-            let right = bits.read(1) != 0;
-            if left && right {
-                gain_lists += 1;
-            }
+/// Most elements one coupling channel element couples into (`num_coupled_elements` is 3 bits).
+const MAX_COUPLED: usize = 8;
+/// Most gain element lists: two per coupled channel pair.
+const MAX_GAIN_LISTS: usize = 2 * MAX_COUPLED;
+/// Distinct coupling channel elements an access unit may carry: one per element_instance_tag.
+const MAX_COUPLING: usize = 16;
+
+/// One element a coupling channel element couples into, and the gain element list of each of its
+/// channels that is coupled.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CouplingTarget {
+    /// `cc_target_is_cpe`: a channel pair element, else a single channel element.
+    pub pair: bool,
+    /// `cc_target_tag_select`
+    pub tag: u8,
+    /// The gain element list of the (first / only) channel, if it is coupled.
+    pub left: Option<u8>,
+    /// The gain element list of a pair's second channel, if it is coupled.
+    pub right: Option<u8>,
+}
+
+/// A coupling_channel_element (ISO/IEC 14496-3, syntax 4.4.2.1, decoding 4.6.8.3): its own
+/// channel, decoded as a single channel's would be (its own TNS included), its targets and the
+/// gain of each target channel per window group and scalefactor band.
+pub(crate) struct Coupling {
+    pub channel: Channel,
+    /// `ind_sw_cce_flag`: added to the targets' time signal after their filterbank, with one
+    /// gain per target channel, rather than to their spectra.
+    pub independent: bool,
+    /// `cc_domain`: a dependently switched element is added after the targets' TNS (else
+    /// before it).
+    pub after_tns: bool,
+    pub targets: [CouplingTarget; MAX_COUPLED],
+    pub target_count: usize,
+    /// `gain[list][group][sfb]` for lists 1 and on; list 0 is not sent and is 1.
+    pub gain: [[[f32; MAX_SFB]; 8]; MAX_GAIN_LISTS],
+    /// The common gain of each list (1 for list 0): the only gain of an independently switched
+    /// element.
+    pub common: [f32; MAX_GAIN_LISTS],
+    /// The element came in this access unit.
+    pub present: bool,
+    /// An independently switched element whose time signal was made in the last frame: its
+    /// overlap half is current.
+    pub overlapping: bool,
+}
+
+impl Coupling {
+    pub(crate) fn new() -> Self {
+        Coupling {
+            channel: Channel::new(),
+            independent: false,
+            after_tns: false,
+            targets: [CouplingTarget::default(); MAX_COUPLED],
+            target_count: 0,
+            gain: [[[0.0; MAX_SFB]; 8]; MAX_GAIN_LISTS],
+            common: [1.0; MAX_GAIN_LISTS],
+            present: false,
+            overlapping: false,
         }
     }
-    bits.read(1); // cc_domain
-    bits.read(1); // gain_element_sign
-    bits.read(2); // gain_element_scale
-    if !read_channel(bits, channel, false, rate_index, quantised) {
+
+    /// The gain of `list` in window group `g`, band `sfb`.
+    #[inline]
+    pub(crate) fn gain(&self, list: u8, g: usize, sfb: usize) -> f32 {
+        if list == 0 {
+            1.0
+        } else {
+            self.gain[list as usize][g][sfb]
+        }
+    }
+}
+
+/// The gain a gain element `value` stands for: `cc_scale` to the power of minus the value, where
+/// `cc_scale` is 2^(1/8), 2^(1/4), 2^(1/2) or 2 by `gain_element_scale`; with `signed` (the
+/// element's `gain_element_sign`), the value's lowest bit is the sign (set: negative) and the
+/// rest, shifted down, the exponent.
+pub(crate) fn coupling_gain(value: i32, scale: u32, signed: bool) -> f32 {
+    let (negative, exponent) = if signed {
+        (value & 1 != 0, value >> 1)
+    } else {
+        (false, value)
+    };
+    let magnitude = 2.0f64.powf(-(exponent as f64) / (1u32 << (3 - scale)) as f64) as f32;
+    if negative {
+        -magnitude
+    } else {
+        magnitude
+    }
+}
+
+/// Reads the rest of a coupling_channel_element (after its element_instance_tag) into `cc`: its
+/// targets, its own channel (reconstructed, its TNS applied) and the gain element lists.
+///
+/// The gain element lists are sent for lists 1 and on: list 0, the first coupled channel's, is 1
+/// in every band. A list's gain is either one common gain element, or one DPCM gain element per
+/// band whose book is not the zero book, summed from 0 across the window groups and bands. A
+/// common gain element is taken without a sign even where `gain_element_sign` is set; only the
+/// band-wise gains carry one (as ffmpeg's decoder does; see the crate's coupling tests).
+pub(crate) fn read_coupling(
+    bits: &mut BitReader,
+    cc: &mut Coupling,
+    rate_index: i32,
+    quantised: &mut [i32; FRAME],
+    noise_seed: &mut u32,
+) -> bool {
+    let t = tables();
+    cc.independent = bits.read(1) != 0;
+    cc.target_count = bits.read(3) as usize + 1;
+    let mut lists = 0u8;
+    for target in cc.targets.iter_mut().take(cc.target_count) {
+        target.pair = bits.read(1) != 0;
+        target.tag = bits.read(4) as u8;
+        let list = lists;
+        lists += 1;
+        if target.pair {
+            let left = bits.read(1) != 0;
+            let right = bits.read(1) != 0;
+            (target.left, target.right) = match (left, right) {
+                (true, true) => {
+                    lists += 1;
+                    (Some(list), Some(list + 1))
+                }
+                (true, false) => (Some(list), None),
+                (false, true) => (None, Some(list)),
+                // Neither flag: one gain element list is still sent for the pair, and it is
+                // applied to both of its channels (as ffmpeg's decoder does).
+                (false, false) => (Some(list), Some(list)),
+            };
+        } else {
+            (target.left, target.right) = (Some(list), None);
+        }
+    }
+    cc.after_tns = bits.read(1) != 0;
+    let signed = bits.read(1) != 0;
+    let scale = bits.read(2);
+    if !read_channel(bits, &mut cc.channel, false, rate_index, quantised) {
         return false;
     }
-    let ics = &channel.ics;
-    for _ in 1..gain_lists {
-        let common = independent || bits.read(1) != 0;
+    let ics = &cc.channel.ics;
+    for list in 1..lists as usize {
+        let common = cc.independent || bits.read(1) != 0;
         if common {
-            if t.scalefactor.decode(bits).is_none() {
+            let Some(delta) = t.scalefactor.decode(bits) else {
                 return false;
+            };
+            let gain = coupling_gain(delta[0] as i32 - 60, scale, false);
+            cc.common[list] = gain;
+            for row in cc.gain[list].iter_mut().take(ics.groups as usize) {
+                row[..ics.max_sfb as usize].fill(gain);
             }
             continue;
         }
+        cc.common[list] = 0.0;
+        let mut value = 0i32;
         for g in 0..ics.groups as usize {
             for sfb in 0..ics.max_sfb as usize {
-                if ics.book[g][sfb] != ZERO_BOOK && t.scalefactor.decode(bits).is_none() {
-                    return false;
+                if ics.book[g][sfb] == ZERO_BOOK {
+                    cc.gain[list][g][sfb] = 0.0;
+                    continue;
                 }
+                let Some(delta) = t.scalefactor.decode(bits) else {
+                    return false;
+                };
+                value += delta[0] as i32 - 60;
+                cc.gain[list][g][sfb] = coupling_gain(value, scale, signed);
             }
         }
     }
-    !bits.overrun()
+    if bits.overrun() || !reconstruct(&mut cc.channel, quantised, noise_seed, None, None) {
+        return false;
+    }
+    apply_tns(&mut cc.channel, rate_index);
+    true
+}
+
+/// Adds a dependently switched coupling channel's spectrum to `target`'s at the gains of its gain
+/// element list `list`, band by band over the coupling channel's window groups and bands
+/// (ISO/IEC 14496-3, 4.6.8.3). False
+/// when the two are not on the same grid of windows (one in eight short windows, the other not).
+pub(crate) fn couple_spectrum(cc: &Coupling, list: u8, target: &mut Channel) -> bool {
+    let ics = &cc.channel.ics;
+    if (ics.sequence == EIGHT_SHORT) != (target.ics.sequence == EIGHT_SHORT) {
+        return false;
+    }
+    let mut window = 0;
+    for g in 0..ics.groups as usize {
+        for sfb in 0..ics.max_sfb as usize {
+            if ics.book[g][sfb] == ZERO_BOOK {
+                continue;
+            }
+            let gain = cc.gain(list, g, sfb);
+            let start = ics.swb[sfb] as usize;
+            let end = ics.swb[sfb + 1] as usize;
+            for w in 0..ics.group_length[g] as usize {
+                let base = if ics.sequence == EIGHT_SHORT {
+                    (window + w) * SHORT
+                } else {
+                    0
+                };
+                for k in base + start..base + end {
+                    target.coefficient[k] += gain * cc.channel.coefficient[k];
+                }
+            }
+        }
+        window += ics.group_length[g] as usize;
+    }
+    true
+}
+
+/// The first channel of the element a coupling channel element's `target` names: the first
+/// element of the access unit of its kind (single or pair) that carried its tag. `None` when no
+/// such element came: the target is passed over (a coupling channel may name elements of another
+/// programme).
+fn coupled_slot(
+    program: &Program,
+    filled: &[bool],
+    slot_tag: &[u8],
+    target: &CouplingTarget,
+) -> Option<usize> {
+    let kind = if target.pair {
+        Kind::Pair
+    } else {
+        Kind::Single
+    };
+    program
+        .slots
+        .iter()
+        .enumerate()
+        .find(|&(i, s)| s.kind == kind && filled[i] && slot_tag[i] == target.tag)
+        .map(|(_, s)| s.first)
 }
 
 /// Element ids of a raw_data_block (ISO/IEC 14496-3 Table 4.85).
@@ -1061,8 +1241,11 @@ pub struct FrameDecoder {
     program: Option<Program>,
     /// The programme's channels, in element order.
     channel: Vec<Box<Channel>>,
-    /// Where a coupling channel element's own channel stream is read (and dropped).
-    coupling: Box<Channel>,
+    /// The coupling channel elements, by element_instance_tag, made when a tag first comes.
+    coupling: Vec<Option<Box<Coupling>>>,
+    /// The tags of this access unit's coupling channel elements, in the order they came.
+    coupling_order: [u8; MAX_COUPLING],
+    coupling_count: usize,
     long_transform: Imdct,
     short_transform: Imdct,
     /// One SBR tool per channel element (LFE included: it passes the core through the same
@@ -1077,6 +1260,9 @@ pub struct FrameDecoder {
     /// Per slot: the element came in this access unit; its SBR data came.
     filled: Vec<bool>,
     sbr_read: Vec<bool>,
+    /// Per slot: the element_instance_tag its element carried in this access unit (what a
+    /// coupling channel element names its targets by).
+    slot_tag: Vec<u8>,
     /// Bits the last `decode` read, up to and including the END element.
     consumed_bits: usize,
     coupling_elements: u64,
@@ -1098,7 +1284,9 @@ impl FrameDecoder {
             output_channels: 1,
             program: None,
             channel: Vec::new(),
-            coupling: Box::new(Channel::new()),
+            coupling: (0..MAX_COUPLING).map(|_| None).collect(),
+            coupling_order: [0; MAX_COUPLING],
+            coupling_count: 0,
             long_transform: Imdct::new(FRAME),
             short_transform: Imdct::new(SHORT),
             sbr: Vec::new(),
@@ -1110,6 +1298,7 @@ impl FrameDecoder {
             sbr_out: Box::new([[0.0; 2 * FRAME]; 2]),
             filled: Vec::new(),
             sbr_read: Vec::new(),
+            slot_tag: Vec::new(),
             consumed_bits: 0,
             coupling_elements: 0,
         };
@@ -1137,6 +1326,7 @@ impl FrameDecoder {
         };
         self.filled = vec![false; program.slots.len()];
         self.sbr_read = vec![false; program.slots.len()];
+        self.slot_tag = vec![0; program.slots.len()];
         // A mono stream with SBR always comes out as two channels: parametric stereo may start
         // with any frame, and many files with it name only SBR, or nothing.
         self.output_channels = if program.is_mono() && self.doubled {
@@ -1273,9 +1463,8 @@ impl FrameDecoder {
         self.noise_seed != NOISE_SEED
     }
 
-    /// Coupling channel elements read so far. Each is read to its end and dropped: what it
-    /// would add to its target channels (a signal shared by several channels, such as a common
-    /// reverberation) is missing from the output.
+    /// Coupling channel elements decoded so far (each added to its target channels: see
+    /// [`decode`](Self::decode)).
     pub fn coupling_elements(&self) -> u64 {
         self.coupling_elements
     }
@@ -1295,6 +1484,9 @@ impl FrameDecoder {
         for s in self.sbr.iter_mut() {
             s.reset();
         }
+        for cc in self.coupling.iter_mut().flatten() {
+            cc.overlapping = false;
+        }
     }
 
     /// The slot an element of `kind` and `tag` fills in this access unit.
@@ -1307,6 +1499,18 @@ impl FrameDecoder {
     /// Decodes one access unit (a raw_data_block) to interleaved samples in the canonical
     /// channel order. `out` must hold [`MAX_OUTPUT`] values; `frame_samples() * channels()` of
     /// them are written. A damaged access unit gives `Err(Damaged)` and a frame of silence.
+    ///
+    /// Coupling channel elements (ISO/IEC 14496-3, 4.6.8.3) are applied once every element of
+    /// the access unit has been read, so they may come before or after their targets. A target
+    /// is the first single or pair element of the access unit with the tag the coupling element
+    /// names; a tag no element carried is passed over. A dependently switched element is added
+    /// to its targets' spectra, before their TNS or after it by its `cc_domain`, and must be on
+    /// their grid of windows (long or eight short), else the frame is damaged. An independently
+    /// switched element goes through a filterbank of its own and is added to its targets' time
+    /// signal, which then goes through SBR with the rest of the target. Its overlap from one
+    /// frame to the next is kept only while it comes in every frame (an access unit without it,
+    /// a damaged one or a reset drops it). Two coupling elements of one tag in an access unit
+    /// damage it.
     pub fn decode(&mut self, data: &[u8], out: &mut [f32]) -> Result<usize, FrameError> {
         if !self.configured {
             return Err(FrameError::NotConfigured);
@@ -1315,6 +1519,10 @@ impl FrameDecoder {
         let mut bits = BitReader::new(data);
         self.filled.fill(false);
         self.sbr_read.fill(false);
+        self.coupling_count = 0;
+        for cc in self.coupling.iter_mut().flatten() {
+            cc.present = false;
+        }
         // The element a fill element's SBR data belongs to: the channel element right before it.
         let mut last: Option<usize> = None;
         let mut failed = false;
@@ -1347,9 +1555,9 @@ impl FrameDecoder {
                     failed = true;
                     break;
                 }
-                apply_tns(c, rate_index);
                 let index = self.index_of(slot);
                 self.filled[index] = true;
+                self.slot_tag[index] = tag as u8;
                 last = Some(index);
             } else if id == ID_CPE {
                 let tag = bits.read(4);
@@ -1416,21 +1624,32 @@ impl FrameDecoder {
                 if common {
                     apply_stereo(l, r, ms_present, &self.ms_used[..]);
                 }
-                apply_tns(l, rate_index);
-                apply_tns(r, rate_index);
                 let index = self.index_of(slot);
                 self.filled[index] = true;
+                self.slot_tag[index] = tag as u8;
                 last = Some(index);
             } else if id == ID_CCE {
-                if !skip_coupling(
+                let tag = bits.read(4) as usize;
+                // Targets are named by tag, and so is the state an independently switched
+                // element keeps: two elements of one tag in an access unit cannot both be meant.
+                if self.coupling[tag].as_ref().is_some_and(|cc| cc.present) {
+                    failed = true;
+                    break;
+                }
+                let cc = self.coupling[tag].get_or_insert_with(|| Box::new(Coupling::new()));
+                if !read_coupling(
                     &mut bits,
-                    &mut self.coupling,
+                    cc,
                     rate_index,
                     &mut self.quantised,
+                    &mut self.noise_seed,
                 ) {
                     failed = true;
                     break;
                 }
+                cc.present = true;
+                self.coupling_order[self.coupling_count] = tag as u8;
+                self.coupling_count += 1;
                 self.coupling_elements += 1;
                 last = None;
             } else if id == ID_DSE {
@@ -1502,6 +1721,18 @@ impl FrameDecoder {
                 self.output_channels = 2;
             }
         }
+        // Dependently switched coupling before TNS, TNS, dependently switched coupling after it
+        // (ISO/IEC 14496-3, 4.6.8.3): with every element of the access unit read, wherever the
+        // coupling channel elements came among them.
+        if !failed {
+            failed = !self.couple_spectra(false);
+        }
+        if !failed {
+            for c in self.channel.iter_mut() {
+                apply_tns(c, rate_index);
+            }
+            failed = !self.couple_spectra(true);
+        }
         let samples = self.frame_samples();
         let channels = self.output_channels;
         if failed {
@@ -1515,7 +1746,6 @@ impl FrameDecoder {
             .as_ref()
             .expect("a decoded frame has a programme");
         let core_channels = program.channels();
-        let mut sane = true;
         for ch in 0..core_channels {
             synthesise(
                 &mut self.channel[ch],
@@ -1524,6 +1754,50 @@ impl FrameDecoder {
                 &mut self.window,
                 &mut self.block,
             );
+        }
+        // Independently switched coupling: the coupling channel through its own filterbank,
+        // added to its targets' time signal. That is the AAC core's output, which SBR takes in
+        // (ISO/IEC 14496-3, 4.6.18): the coupled signal goes through the target's SBR tool like
+        // the rest of the target channel.
+        for i in 0..self.coupling_count {
+            let Some(cc) = self.coupling[self.coupling_order[i] as usize].as_deref_mut() else {
+                continue;
+            };
+            if !cc.independent {
+                continue;
+            }
+            if !cc.overlapping {
+                cc.channel.overlap.fill(0.0);
+                cc.channel.previous_shape = 0;
+            }
+            synthesise(
+                &mut cc.channel,
+                &mut self.long_transform,
+                &mut self.short_transform,
+                &mut self.window,
+                &mut self.block,
+            );
+            for t in &cc.targets[..cc.target_count] {
+                let Some(first) = coupled_slot(program, &self.filled, &self.slot_tag, t) else {
+                    continue;
+                };
+                for (offset, list) in [(0, t.left), (1, t.right)] {
+                    let Some(list) = list else {
+                        continue;
+                    };
+                    let gain = cc.common[list as usize];
+                    let target = &mut self.channel[first + offset].time;
+                    for n in 0..FRAME {
+                        target[n] += gain * cc.channel.time[n];
+                    }
+                }
+            }
+        }
+        for cc in self.coupling.iter_mut().flatten() {
+            cc.overlapping = cc.present && cc.independent;
+        }
+        let mut sane = true;
+        for ch in 0..core_channels {
             // A frame of valid syntax can still ask for a gain no sound has: its samples
             // overflow, and would stay in every filter that feeds back.
             for &x in self.channel[ch].time.iter() {
@@ -1596,6 +1870,36 @@ impl FrameDecoder {
             }
         }
         Ok(2 * FRAME)
+    }
+
+    /// Adds every dependently switched coupling channel element of this access unit whose
+    /// `cc_domain` is `after_tns` to its targets' spectra, in the order the elements came. False
+    /// when one cannot be added (see [`couple_spectrum`]).
+    fn couple_spectra(&mut self, after_tns: bool) -> bool {
+        let Some(program) = self.program.as_ref() else {
+            return false;
+        };
+        for i in 0..self.coupling_count {
+            let Some(cc) = self.coupling[self.coupling_order[i] as usize].as_deref() else {
+                continue;
+            };
+            if cc.independent || cc.after_tns != after_tns {
+                continue;
+            }
+            for t in &cc.targets[..cc.target_count] {
+                let Some(first) = coupled_slot(program, &self.filled, &self.slot_tag, t) else {
+                    continue;
+                };
+                for (offset, list) in [(0, t.left), (1, t.right)] {
+                    if let Some(list) = list {
+                        if !couple_spectrum(cc, list, &mut self.channel[first + offset]) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// The index of `slot` in the programme.
