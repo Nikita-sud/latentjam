@@ -10,6 +10,12 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use lj_core::{AudioOutput, Error, OutputEvent, PcmFormat, RenderCallback, Result};
 
+use crate::device_watch;
+use crate::output_device::{
+    describe, find_device, OutputDeviceId, OutputSelection, REOPEN_CHOICE_CHANGED,
+    REOPEN_CHOSEN_BACK,
+};
+
 /// Samples rendered at once for a device that does not take `f32` (converted afterwards). Sized
 /// before the stream starts, so the callback never allocates; a bigger device buffer is filled in
 /// several renders.
@@ -49,7 +55,8 @@ impl RatePolicy {
     }
 }
 
-/// Plays through the system's default sound device with cpal, pulling samples from the player's
+/// Plays through the sound device the [`OutputSelection`] names (the system's default unless the
+/// user chose another) with cpal, pulling samples from the player's
 /// render callback inside cpal's data callback.
 ///
 /// The cpal stream lives on its own thread because it is not `Send` on every OS; this struct only
@@ -58,8 +65,16 @@ impl RatePolicy {
 /// the stream was opened with (the system converts a second time when the new device runs at
 /// another rate), so the player compares [`AudioOutput::device_format`] and opens again when it
 /// differs; after a loss the stream is dead and is opened again in any case.
+///
+/// The system default is opened as cpal's default device, so where the system moves its streams
+/// (macOS) it plays on wherever the default goes; a chosen device is opened by its id and stays on
+/// it. A chosen device that is missing at open (unplugged, or gone mid-playback, which the player
+/// answers by opening again) is replaced by the system default; the choice is kept, and when the
+/// system says the device list changed and the device is back, [`AudioOutput::poll_event`] asks
+/// the player to open again ([`REOPEN_CHOSEN_BACK`]).
 pub struct CpalOutput {
     policy: RatePolicy,
+    selection: OutputSelection,
     opened: Option<Chosen>,
     stream: Option<StreamThread>,
     events: Arc<Events>,
@@ -70,6 +85,8 @@ pub struct CpalOutput {
 struct Chosen {
     config: StreamConfig,
     sample_format: SampleFormat,
+    /// The device opened: `None` for the system default.
+    device: Option<OutputDeviceId>,
 }
 
 #[derive(Default)]
@@ -103,8 +120,14 @@ impl CpalOutput {
     }
 
     pub fn with_rate_policy(policy: RatePolicy) -> CpalOutput {
+        CpalOutput::with_selection(policy, OutputSelection::default())
+    }
+
+    /// Plays where `selection` says; the caller keeps a clone to change it.
+    pub fn with_selection(policy: RatePolicy, selection: OutputSelection) -> CpalOutput {
         CpalOutput {
             policy,
+            selection,
             opened: None,
             stream: None,
             events: Arc::new(Events::default()),
@@ -125,6 +148,15 @@ fn default_device() -> Result<cpal::Device> {
     cpal::default_host()
         .default_output_device()
         .ok_or_else(|| Error::Device("no output device".into()))
+}
+
+/// The device `id` names, or the system default for `None`.
+fn device_for(id: Option<&OutputDeviceId>) -> Result<cpal::Device> {
+    match id {
+        Some(id) => find_device(id)
+            .ok_or_else(|| Error::Device(format!("the sound device {id} is not there"))),
+        None => default_device(),
+    }
 }
 
 fn usable(format: SampleFormat) -> bool {
@@ -240,9 +272,26 @@ where
 impl AudioOutput for CpalOutput {
     fn open(&mut self, preferred: PcmFormat) -> Result<PcmFormat> {
         self.stop_stream();
-        let device = default_device()?;
+        let generation = device_watch::generation();
+        let (device, chosen) = {
+            let mut s = self.selection.lock();
+            s.changed = false;
+            let found = s
+                .routing
+                .on_open(generation, |id| find_device(id).map(|d| (d, id.clone())));
+            if s.routing.fell_back() {
+                if let Some(id) = s.routing.choice().device() {
+                    eprintln!("[audio] the chosen device {id} is not there: the default plays");
+                }
+            }
+            match found {
+                Some((device, id)) => (device, Some(id)),
+                None => (default_device()?, None),
+            }
+        };
         let (config, sample_format) = choose_config(&device, preferred, self.policy)?;
         let format = format_of(&config);
+        self.selection.lock().playing = describe(&device, chosen.is_none());
         eprintln!(
             "[audio] device {:?}: {} Hz, {} ch, {sample_format:?} (music {} Hz, {} ch)",
             device
@@ -257,6 +306,7 @@ impl AudioOutput for CpalOutput {
         self.opened = Some(Chosen {
             config,
             sample_format,
+            device: chosen,
         });
         self.events.changed.store(false, Ordering::Release);
         self.events.lost.store(false, Ordering::Release);
@@ -275,11 +325,12 @@ impl AudioOutput for CpalOutput {
             .name("audio-device".into())
             .spawn(move || {
                 let built = (|| {
-                    let device = default_device()?;
                     let Chosen {
                         config,
                         sample_format,
+                        device,
                     } = chosen;
+                    let device = device_for(device.as_ref())?;
                     let stream = match sample_format {
                         SampleFormat::I16 => build_stream::<i16>(&device, config, render, events),
                         SampleFormat::I32 => build_stream::<i32>(&device, config, render, events),
@@ -350,11 +401,27 @@ impl AudioOutput for CpalOutput {
         if self.events.changed.swap(false, Ordering::AcqRel) {
             return Some(OutputEvent::DeviceChanged);
         }
+        // Nothing open: the next open reads the choice anyway.
+        self.opened.as_ref()?;
+        let mut s = self.selection.lock();
+        if s.changed {
+            s.changed = false;
+            return Some(OutputEvent::DeviceLost(REOPEN_CHOICE_CHANGED.into()));
+        }
+        // One atomic read unless the system said the device list changed while the default
+        // stands in for a missing chosen device.
+        if s.routing
+            .should_return(device_watch::generation(), |id| find_device(id).is_some())
+        {
+            eprintln!("[audio] the chosen device is back: opening it again");
+            return Some(OutputEvent::DeviceLost(REOPEN_CHOSEN_BACK.into()));
+        }
         None
     }
 
     fn device_format(&mut self, preferred: PcmFormat) -> Result<PcmFormat> {
-        let device = default_device()?;
+        let open = self.opened.as_ref().and_then(|c| c.device.as_ref());
+        let device = device_for(open).or_else(|_| default_device())?;
         let (config, _) = choose_config(&device, preferred, self.policy)?;
         Ok(format_of(&config))
     }
@@ -363,5 +430,66 @@ impl AudioOutput for CpalOutput {
 impl Drop for CpalOutput {
     fn drop(&mut self) {
         self.stop_stream();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output_device::{OutputChoice, OutputDeviceId};
+
+    const MUSIC: PcmFormat = PcmFormat {
+        sample_rate: 44_100,
+        channels: 2,
+    };
+
+    /// Opens (never starts: no stream, no sound) with a chosen device that cannot exist. Skipped
+    /// on a machine without any output device.
+    #[test]
+    fn a_missing_chosen_device_falls_back_to_the_default_and_is_kept() {
+        if cpal::default_host().default_output_device().is_none() {
+            return;
+        }
+        let gone = OutputDeviceId::parse(if cfg!(target_os = "macos") {
+            "coreaudio:no-such-device-uid"
+        } else if cfg!(windows) {
+            "wasapi:{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}"
+        } else {
+            "alsa:plughw:CARD=NoSuchCard,DEV=0"
+        })
+        .unwrap();
+        let selection = OutputSelection::new(OutputChoice::Device(gone.clone()));
+        let mut out = CpalOutput::with_selection(RatePolicy::KeepDevice, selection.clone());
+        if out.open(MUSIC).is_err() {
+            return; // a default device that cannot be opened: nothing to see here
+        }
+        assert!(selection.fell_back());
+        assert_eq!(selection.choice(), OutputChoice::Device(gone));
+        assert!(selection.playing().is_some_and(|d| d.is_default));
+        assert!(out.device_format(MUSIC).is_ok());
+        // The list changes, but the device is still not there: nothing to do.
+        crate::refresh_output_devices().ok();
+        assert_eq!(out.poll_event(), None);
+        // The user picks the system default: the output asks to be opened again, once.
+        selection.set_choice(OutputChoice::SystemDefault);
+        assert_eq!(
+            out.poll_event(),
+            Some(OutputEvent::DeviceLost(REOPEN_CHOICE_CHANGED.into()))
+        );
+        assert_eq!(out.poll_event(), None);
+        out.open(MUSIC).unwrap();
+        assert!(!selection.fell_back());
+        out.stop();
+    }
+
+    #[test]
+    fn nothing_is_asked_before_the_first_open() {
+        let selection = OutputSelection::default();
+        let mut out = CpalOutput::with_selection(RatePolicy::KeepDevice, selection.clone());
+        selection.set_choice(OutputChoice::Device(
+            OutputDeviceId::parse("alsa:plughw:CARD=X,DEV=0").unwrap(),
+        ));
+        assert_eq!(out.poll_event(), None);
+        assert_eq!(selection.playing(), None);
     }
 }
