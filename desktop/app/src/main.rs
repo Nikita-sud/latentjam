@@ -38,6 +38,33 @@ fn playlists_to_window(paths: Vec<PathBuf>, to_window: &lj_ui::OutsideSender) ->
     rest
 }
 
+/// Files opened with the program after it started (from Finder or the Dock on macOS, or handed
+/// over by a later start of the program): the playlists go to the window, the rest to the player,
+/// or wait for it while it is not made yet, as the command line's files do.
+fn open_later(
+    paths: Vec<PathBuf>,
+    player: &Mutex<Option<Sender<Command>>>,
+    waiting: &Mutex<Vec<PathBuf>>,
+    to_window: &lj_ui::OutsideSender,
+) {
+    let paths = playlists_to_window(paths, to_window);
+    if paths.is_empty() {
+        return;
+    }
+    // The player's place stays locked while the files wait: `main` takes the waiting files and
+    // fills the place under the same lock.
+    let slot = player.lock().unwrap_or_else(PoisonError::into_inner);
+    match slot.as_ref() {
+        Some(player) => {
+            let _ = player.send(Command::OpenFiles(paths));
+        }
+        None => waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(paths),
+    }
+}
+
 /// Where a media-controls command goes: the player's command, or `None` once it went to the
 /// window (Raise, Quit, an opened playlist file).
 fn media_command(command: MediaCommand, to_window: &lj_ui::OutsideSender) -> Option<Command> {
@@ -74,6 +101,21 @@ fn main() -> std::process::ExitCode {
     {
         return lj_app_analysis::worker_main();
     }
+    // One running copy per data folder: a later start hands its files to the running copy, which
+    // opens them as if started with them and comes to the front, and ends here. Before anything
+    // else is started; it never keeps the program from starting (lj_platform::instance).
+    let dirs = lj_platform::app_dirs();
+    let opened_at_start = files_on_command_line();
+    let instance = match lj_platform::instance::start(
+        &dirs.data,
+        &dirs.cache,
+        &opened_at_start,
+        lj_platform::instance::part_from_env(),
+    ) {
+        lj_platform::instance::Start::HandedOver => return std::process::ExitCode::SUCCESS,
+        lj_platform::instance::Start::First(listener) => Some(listener),
+        lj_platform::instance::Start::Alone => None,
+    };
     // Which renderer and which graphics card: before the toolkit and before any thread.
     renderer::settle();
     // Files opened from Finder or the Dock arrive through the application delegate, which must be
@@ -88,26 +130,24 @@ fn main() -> std::process::ExitCode {
         let slot = player_slot.clone();
         let waiting = waiting.clone();
         let to_window = to_window.clone();
-        lj_platform::on_files_opened(move |paths| {
-            let paths = playlists_to_window(paths, &to_window);
-            if paths.is_empty() {
-                return;
-            }
-            let slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-            match slot.as_ref() {
-                Some(player) => {
-                    let _ = player.send(Command::OpenFiles(paths));
-                }
-                None => waiting
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .extend(paths),
-            }
-        });
+        lj_platform::on_files_opened(move |paths| open_later(paths, &slot, &waiting, &to_window));
     }
+    // Later starts of the program: their files as above, and the window to the front (also when
+    // they had no files).
+    let serving = instance.and_then(|listener| {
+        let slot = player_slot.clone();
+        let waiting = waiting.clone();
+        let to_window = to_window.clone();
+        listener
+            .serve(move |paths| {
+                open_later(paths, &slot, &waiting, &to_window);
+                to_window.send(lj_ui::Outside::Raise);
+            })
+            .inspect_err(|e| eprintln!("[instance] not listening for later starts: {e}"))
+            .ok()
+    });
 
     graphics::listen_if_asked();
-    let dirs = lj_platform::app_dirs();
     eprintln!(
         "[app] data {} | cache {}",
         dirs.data.display(),
@@ -165,7 +205,7 @@ fn main() -> std::process::ExitCode {
         *slot = Some(player.sender());
         let mut opened =
             std::mem::take(&mut *waiting.lock().unwrap_or_else(PoisonError::into_inner));
-        opened.extend(playlists_to_window(files_on_command_line(), &to_window));
+        opened.extend(playlists_to_window(opened_at_start, &to_window));
         if !opened.is_empty() {
             player.send(Command::OpenFiles(opened));
         }
@@ -220,6 +260,10 @@ fn main() -> std::process::ExitCode {
         outside: window_inbox,
     };
     let result = lj_ui::run(deps);
+    // The window is closed and the program is ending: a start from now on is a new first copy.
+    if let Some(serving) = serving {
+        serving.end();
+    }
     // Saves the queue and writes the listen in progress.
     player.shutdown();
     // Tells the analysis process to stop; what it did is saved.
