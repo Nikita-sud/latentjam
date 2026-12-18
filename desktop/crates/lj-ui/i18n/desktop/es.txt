@@ -596,3 +596,35 @@ es: Traer todo al frente
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 es: Buscar duplicados
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+es: «%1$s» se moverá a la Papelera.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+es: Las pistas seleccionadas (%1$d) se moverán a la Papelera.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+es: No se pudo mover el archivo a la Papelera. No se ha eliminado nada.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+es: «%1$s» se moverá a la Papelera de reciclaje.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+es: Las pistas seleccionadas (%1$d) se moverán a la Papelera de reciclaje.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+es: No se pudo mover el archivo a la Papelera de reciclaje. No se ha eliminado nada.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+es: Mover los demás archivos a la papelera
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+es: Mover los demás archivos a la papelera de reciclaje

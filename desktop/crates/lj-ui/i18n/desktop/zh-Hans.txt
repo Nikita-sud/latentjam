@@ -592,3 +592,35 @@ zh-Hans: 前置全部窗口
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 zh-Hans: 查找重复项
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+zh-Hans: “%1$s”将被移到废纸篓。
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+zh-Hans: 所选曲目（%1$d）将被移到废纸篓。
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+zh-Hans: 无法将文件移到废纸篓。未删除任何内容。
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+zh-Hans: “%1$s”将被移到回收站。
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+zh-Hans: 所选曲目（%1$d）将被移到回收站。
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+zh-Hans: 无法将文件移到回收站。未删除任何内容。
+
+[dup_trash_files]
+en: Move the other files to the Trash
+zh-Hans: 将其他文件移到废纸篓
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+zh-Hans: 将其他文件移到回收站

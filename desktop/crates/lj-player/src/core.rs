@@ -880,6 +880,7 @@ impl PlayerCore {
             }
             Command::MoveQueueItem { from, to } => self.move_row(from, to),
             Command::RemoveQueueItem(row) => self.remove_row(row),
+            Command::RemoveTracks(ids) => self.remove_tracks(&ids),
             Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
             Command::SetEqualizer(settings) => {
@@ -1179,6 +1180,27 @@ impl PlayerCore {
         } else if let Some(p) = self.pending.as_mut() {
             p.position_ms = 0;
         }
+    }
+
+    /// [`Command::RemoveTracks`]: the other rows from the last, then the playing one.
+    fn remove_tracks(&mut self, ids: &std::collections::HashSet<TrackId>) {
+        let (queue, index) = self.queue_and_index();
+        let playing_goes = queue
+            .get(usize::try_from(index).unwrap_or(usize::MAX))
+            .is_some_and(|t| ids.contains(&t.id));
+        let rows: Vec<usize> = (0..queue.len())
+            .filter(|&r| ids.contains(&queue[r].id) && r as i32 != index)
+            .collect();
+        for &row in rows.iter().rev() {
+            self.remove_row(row);
+        }
+        if playing_goes {
+            let (_, index) = self.queue_and_index();
+            if let Ok(row) = usize::try_from(index) {
+                self.remove_row(row);
+            }
+        }
+        self.source_queue.retain(|t| !ids.contains(&t.id));
     }
 
     /// Temporary tracks (files opened from outside the library) that the new library holds

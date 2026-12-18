@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Kotlin: composeApp/src/commonTest/.../app/TrackDuplicatesTest.kt (DuplicateMergeTest,
-// MergedMembershipTest) and DuplicateMergeActionTest.kt, with the same expectations. Not ported,
-// because the desktop has no such path: the seven tests of deleting files (the desktop only
-// hides copies) and the three of coroutine cancellation (a desktop merge runs to its end on a
-// thread of its own). The undo tests at the end are the desktop's own.
+// MergedMembershipTest) and DuplicateMergeActionTest.kt, with the same expectations, five of the
+// seven tests of deleting files among them. Not ported, because the desktop has no such path:
+// the three of coroutine cancellation, and the two of deleting files that are about a page left
+// under a running merge (leavingDuringFinalRefreshCannotOpenANativeDeletePrompt,
+// aMergeThePageWasLeftUnderMovesEverythingAndAsksToDeleteNothing): a desktop merge runs to its
+// end on a thread of its own, and its question was the window's own dialog, not a system prompt
+// that could open over another page. The undo tests at the end are the desktop's own.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -717,4 +720,167 @@ fn an_undo_keeps_what_the_listener_changed_since_the_merge() {
     assert!(hearted(&favorites).is_empty());
     // The moved listen goes back; the new one stays the kept copy's.
     assert_eq!(track_ids(&history), strings(&["2", "1"]));
+}
+
+fn file(id: &str) -> TrackDescriptor {
+    TrackDescriptor {
+        audio_uri: Some(format!("/music/{id}.mp3")),
+        ..track(id)
+    }
+}
+
+fn file_selection(
+    keep: TrackDescriptor,
+    other: TrackDescriptor,
+) -> (crate::DuplicateGroup, String) {
+    let id = keep.id.0.clone();
+    let group = describe_duplicate_group(&[keep, other], &|_| 0, &HashSet::new(), &HashMap::new());
+    (group, id)
+}
+
+#[test]
+fn deletion_availability_follows_the_discarded_copies_source() {
+    // A source this cannot delete from (the phone's iOS Music library): kept, it does not matter.
+    let library_only = |t: &TrackDescriptor| has_file(t) && !t.id.0.starts_with("ios-media:");
+    let imported = file("Imported/song");
+    let music = file("ios-media:123");
+    assert!(can_delete_duplicate_files(
+        &[file_selection(music.clone(), imported.clone())],
+        &library_only
+    ));
+    assert!(!can_delete_duplicate_files(
+        &[file_selection(imported.clone(), music)],
+        &library_only
+    ));
+    assert!(!can_delete_duplicate_files(&[], &library_only));
+    assert!(!can_delete_duplicate_files(
+        &[file_selection(imported, track("missing"))],
+        &has_file
+    ));
+    let blank = TrackDescriptor {
+        audio_uri: Some(" ".into()),
+        ..track("blank")
+    };
+    assert!(!has_file(&blank));
+}
+
+#[test]
+fn unavailable_delete_cannot_rewrite_playlists_or_favorites() {
+    let p = playlists();
+    p.create("Mix", &[TrackId::new("other")]).unwrap();
+    let favorites = hearts(&["other"]);
+    let outcome = perform_duplicate_merge(
+        &[file_selection(file("keep"), track("other"))],
+        &p,
+        &favorites,
+        &history_of(&[]),
+        MergeHooks {
+            hide: Box::new(|_| panic!("must not hide")),
+            delete: Some(Box::new(|_| panic!("must not delete"))),
+            data_changed: Box::new(|| panic!("must not mutate")),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(matches!(outcome.error, Some(MergeError::Undeletable)));
+    assert_eq!(rows(&p), strings(&["other"]));
+    assert_eq!(hearted(&favorites), strings(&["other"]));
+    assert!(outcome.journal.is_empty());
+}
+
+#[test]
+fn a_delete_that_fails_is_reported_after_publishing_safe_references() {
+    // The phone's nativeRequestFailureIsReportedAfterPublishingSafeReferences.
+    let p = playlists();
+    p.create("Mix", &[TrackId::new("2")]).unwrap();
+    let favorites = hearts(&["2"]);
+    let published = RefCell::new(false);
+    let outcome = perform_duplicate_merge(
+        &[file_selection(file("1"), file("2"))],
+        &p,
+        &favorites,
+        &history_of(&[]),
+        MergeHooks {
+            hide: Box::new(|_| panic!("deletion must not hide files")),
+            delete: Some(Box::new(|copies| {
+                assert!(*published.borrow());
+                assert_eq!(
+                    copies.iter().map(|t| t.id.0.clone()).collect::<Vec<_>>(),
+                    strings(&["2"])
+                );
+                Err("the Trash refused".into())
+            })),
+            data_changed: Box::new(|| {
+                *published.borrow_mut() = true;
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(matches!(outcome.error, Some(MergeError::Delete(ref m)) if m == "the Trash refused"));
+    assert_eq!(rows(&p), strings(&["1"]));
+    assert_eq!(hearted(&favorites), strings(&["1"]));
+    assert!(outcome.journal.hidden.is_empty());
+}
+
+#[test]
+fn listens_follow_the_kept_copy_before_a_file_is_deleted() {
+    let history = history_of(&[listen("2", 200, true)]);
+    let events = RefCell::new(Vec::<String>::new());
+    let outcome = perform_duplicate_merge(
+        &[file_selection(file("1"), file("2"))],
+        &playlists(),
+        &hearts(&[]),
+        &history,
+        MergeHooks {
+            hide: Box::new(|_| panic!("deletion must not hide files")),
+            delete: Some(Box::new(|_| {
+                events.borrow_mut().push("delete".into());
+                Ok(())
+            })),
+            listens_moved: Box::new(|| events.borrow_mut().push("history".into())),
+            data_changed: Box::new(|| {
+                events.borrow_mut().push("publish".into());
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert!(outcome.error.is_none());
+    // The delete is the last step, made after the listens were moved and announced.
+    assert_eq!(*events.borrow(), strings(&["history", "publish", "delete"]));
+    assert_eq!(track_ids(&history), strings(&["1"]));
+}
+
+#[test]
+fn a_deleted_copy_is_remembered_before_its_file_goes() {
+    let events = RefCell::new(Vec::<String>::new());
+    perform_duplicate_merge(
+        &[file_selection(file("1"), file("2"))],
+        &playlists(),
+        &hearts(&[]),
+        &history_of(&[]),
+        MergeHooks {
+            hide: Box::new(|_| panic!("deletion must not hide files")),
+            delete: Some(Box::new(|_| {
+                events.borrow_mut().push("delete".into());
+                Ok(())
+            })),
+            copies_merged: Box::new(|merged| {
+                let (copy, kept) = &merged[0];
+                events
+                    .borrow_mut()
+                    .push(format!("remember {copy} as {kept}"));
+                Ok(())
+            }),
+            data_changed: Box::new(|| {
+                events.borrow_mut().push("publish".into());
+                Ok(())
+            }),
+            ..MergeHooks::default()
+        },
+    );
+    assert_eq!(
+        *events.borrow(),
+        strings(&["remember 2 as 1", "publish", "delete"])
+    );
 }

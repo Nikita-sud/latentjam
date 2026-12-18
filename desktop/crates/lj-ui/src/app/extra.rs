@@ -136,6 +136,8 @@ pub enum Dialog {
     HistoryImported(Box<super::listens::Summary>),
     /// Merging duplicate copies: what stays, what is hidden.
     Duplicates(Box<super::duplicates::Ask>),
+    /// "Delete from device": the files go to the Trash.
+    Delete(Box<super::delete::Ask>),
 }
 
 impl Dialog {
@@ -176,6 +178,12 @@ pub enum PlDrag {
 pub enum X {
     Favorite(Arc<[usize]>),
     Hide(Arc<[usize]>),
+    /// "Delete from device": asks first.
+    Delete(Arc<[usize]>),
+    /// The question's Delete.
+    ConfirmDelete,
+    /// What the delete did.
+    Deleted(Arc<super::delete::Report>),
     NewPlaylist(Arc<[usize]>),
     AddTo(String, Arc<[usize]>),
     RemoveFromPlaylist(Arc<[usize]>),
@@ -323,6 +331,8 @@ pub struct State {
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
     pub eq_presets: super::eq_presets::EqPresets,
+    /// "Delete from device": the Trash files go to.
+    pub delete: super::delete::DeleteState,
 }
 
 impl State {
@@ -375,6 +385,7 @@ impl State {
             m3u_waiting: Vec::new(),
             smart: Default::default(),
             eq_presets: Default::default(),
+            delete: Default::default(),
         }
     }
 
@@ -1161,6 +1172,15 @@ impl App {
                 let snack = self.snack(s::hidden(n), Some(Undo::Hide(ids)));
                 Task::batch([rebuild, snack])
             }
+            X::Delete(songs) => self.ask_delete(&songs),
+            X::ConfirmDelete => match self.x.dialog.take() {
+                Some(Dialog::Delete(ask)) => self.confirm_delete(*ask),
+                other => {
+                    self.x.dialog = other;
+                    Task::none()
+                }
+            },
+            X::Deleted(report) => self.after_delete(&report),
             X::NewPlaylist(songs) => {
                 self.menu = None;
                 self.x.dialog = Some(Dialog::Name {

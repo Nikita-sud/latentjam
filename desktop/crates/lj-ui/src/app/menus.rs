@@ -223,10 +223,14 @@ impl App {
             .into_iter()
             .chain(self.remove_from_playlist(&songs))
             .chain([
-                item(s::remove_from_app(), Icon::VisibilityOff, x(X::Hide(songs)))
-                    .hint(self.hide_hint())
-                    .into(),
-                item(s::delete_from_device(), Icon::Delete, None)
+                item(
+                    s::remove_from_app(),
+                    Icon::VisibilityOff,
+                    x(X::Hide(songs.clone())),
+                )
+                .hint(self.hide_hint())
+                .into(),
+                item(s::delete_from_device(), Icon::Delete, x(X::Delete(songs)))
                     .hint("Shift Del")
                     .danger()
                     .into(),
@@ -279,10 +283,14 @@ impl App {
             self.no_rec_track(Some(song)).into(),
             self.no_rec_artist(Some(song)).into(),
             Entry::Divider,
-            item(s::remove_from_app(), Icon::VisibilityOff, x(X::Hide(one)))
-                .hint(self.hide_hint())
-                .into(),
-            item(s::delete_from_device(), Icon::Delete, None)
+            item(
+                s::remove_from_app(),
+                Icon::VisibilityOff,
+                x(X::Hide(one.clone())),
+            )
+            .hint(self.hide_hint())
+            .into(),
+            item(s::delete_from_device(), Icon::Delete, x(X::Delete(one)))
                 .hint("Shift Del")
                 .danger()
                 .into(),
@@ -471,12 +479,16 @@ impl App {
             item(
                 s::remove_from_app(),
                 Icon::VisibilityOff,
-                one.and_then(|o| x(X::Hide(o))),
+                one.clone().and_then(|o| x(X::Hide(o))),
             )
             .into(),
-            item(s::delete_from_device(), Icon::Delete, None)
-                .danger()
-                .into(),
+            item(
+                s::delete_from_device(),
+                Icon::Delete,
+                one.and_then(|o| x(X::Delete(o))),
+            )
+            .danger()
+            .into(),
         ]
     }
 

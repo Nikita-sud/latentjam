@@ -4,8 +4,9 @@
 //! Settings → Library → Audio duplicates in the real window over a synthetic library in a temp
 //! folder: "Find duplicates", the group card, the merge question, the merge and its Undo, and
 //! "Not duplicates". The tasks the window starts are run to their end here; the finder's own
-//! thread is stood in for by the function it runs (`scan_job`). No music file exists: nothing is read,
-//! deleted or written but the data folder's own files. Nothing plays; the clock is pinned.
+//! thread is stood in for by the function it runs (`scan_job`). No music file exists but the two
+//! small ones the Trash test writes into its temp folder and moves into a fake Trash there.
+//! Nothing plays; the clock is pinned.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -432,6 +433,67 @@ fn the_card_is_there_only_with_smart_on() {
     a.settings.smart_enabled = false;
     assert!(!shows(&r, &a, s::dup_find()));
     assert!(!shows(&r, &a, &s::dup_title().to_uppercase()));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo() {
+    // The copies' files exist this time, in the library's folder; the Trash is a folder of the
+    // test's own.
+    let root = scratch("trash");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    for t in &tracks[..2] {
+        std::fs::create_dir_all(t.path.parent().unwrap()).unwrap();
+        std::fs::write(&t.path, "a copy").unwrap();
+    }
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    favorites_in(&data)
+        .add_all(&[lj_history::TrackId::new(&mp3)])
+        .expect("heart");
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(&root);
+    a.library
+        .add_folder(root.join("music"))
+        .expect("the library's folder");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let into = bin.clone();
+    a.x.delete.trash =
+        Arc::new(move |p: &Path| std::fs::rename(p, into.join(p.file_name().unwrap())));
+    find(&r, &mut a, &root.join("vectors"));
+    for m in press(&r, &a, s::dup_keep_selected()) {
+        let _ = a.update(m);
+    }
+    // Hiding is chosen when the question opens; the Trash is offered beside it.
+    assert!(
+        matches!(&a.x.dialog, Some(Dialog::Duplicates(ask)) if ask.can_delete && !ask.delete_files)
+    );
+    for m in press(&r, &a, s::dup_trash_files()) {
+        let _ = a.update(m);
+    }
+    assert!(matches!(&a.x.dialog, Some(Dialog::Duplicates(ask)) if ask.delete_files));
+    let messages = press(&r, &a, s::dup_keep_selected());
+    let mut done = Vec::new();
+    for m in messages {
+        done.extend(finish(a.update(m)));
+    }
+    for m in done {
+        let _ = a.update(m);
+    }
+    assert!(!tracks[1].path.exists(), "the MP3 went");
+    assert_eq!(std::fs::read(bin.join("song.mp3")).unwrap(), b"a copy");
+    assert!(tracks[0].path.exists(), "the kept FLAC stays");
+    // Not hidden: the scan takes it away. Its heart and the record went to the FLAC first.
+    assert!(!a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&flac));
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    assert_eq!(snack.text, s::track_deleted());
+    assert!(snack.undo.is_none(), "no Undo for a file in the Trash");
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

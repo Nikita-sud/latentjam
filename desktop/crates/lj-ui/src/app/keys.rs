@@ -35,6 +35,8 @@ pub enum Action {
     Enter,
     SelectAll,
     Delete,
+    /// Shift+Del (⇧⌘⌫ on macOS): the selected tracks' files to the Trash, after asking.
+    DeleteFromDevice,
     /// Alt+↑ / Alt+↓ in the queue: -1 / +1.
     MoveItem(i32),
     Back,
@@ -173,6 +175,12 @@ fn named(n: Named, m: Modifiers, primary: bool, plain: bool, mac: bool) -> Optio
         Named::Enter if plain && !m.shift() => Some(Action::Enter),
         Named::Delete if !mac && !primary && !m.alt() && !m.shift() => Some(Action::Delete),
         Named::Backspace if mac && primary && !m.alt() && !m.shift() => Some(Action::Delete),
+        Named::Delete if !mac && !primary && !m.alt() && m.shift() => {
+            Some(Action::DeleteFromDevice)
+        }
+        Named::Backspace if mac && primary && !m.alt() && m.shift() => {
+            Some(Action::DeleteFromDevice)
+        }
         Named::Backspace if !mac && plain && !m.shift() => Some(Action::Back),
         Named::Escape => Some(Action::Escape),
         Named::F5 if !primary => Some(Action::Refresh),
@@ -380,6 +388,23 @@ mod tests {
         assert_eq!(
             action(&named_key(Named::Backspace), Modifiers::LOGO, true),
             Some(Action::Delete)
+        );
+        // Delete from device: Shift+Del elsewhere, ⇧⌘⌫ on macOS (the menus' "Shift Del").
+        assert_eq!(
+            action(&named_key(Named::Delete), Modifiers::SHIFT, false),
+            Some(Action::DeleteFromDevice)
+        );
+        assert_eq!(
+            action(
+                &named_key(Named::Backspace),
+                Modifiers::LOGO | Modifiers::SHIFT,
+                true
+            ),
+            Some(Action::DeleteFromDevice)
+        );
+        assert_eq!(
+            action(&named_key(Named::Backspace), Modifiers::SHIFT, false),
+            None
         );
         // Back: Backspace and Alt+← elsewhere; ⌘[ and ⌥← on macOS, never a bare ⌫.
         assert_eq!(

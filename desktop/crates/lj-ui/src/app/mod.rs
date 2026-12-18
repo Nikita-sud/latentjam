@@ -11,6 +11,9 @@ pub mod cover_edit;
 mod cover_shots;
 pub mod coverpick;
 pub mod data;
+pub mod delete;
+#[cfg(test)]
+mod delete_tests;
 pub mod duplicates;
 pub mod eq_presets;
 pub mod extra;
