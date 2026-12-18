@@ -133,6 +133,8 @@ fn track_paths_are_valid_and_distinct() {
     assert_eq!(track_object_path("a/b"), "/org/latentjam/track/x612f62");
 }
 
+// The bus and its file addresses are Unix paths: on Windows they are not absolute.
+#[cfg(unix)]
 #[test]
 fn file_uris_are_percent_encoded_and_read_back() {
     let p = Path::new("/home/me/Музыка/a b#1%.flac");

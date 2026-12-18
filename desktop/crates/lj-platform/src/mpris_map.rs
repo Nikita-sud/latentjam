@@ -255,6 +255,8 @@ mod tests {
         assert_eq!(field("xesam:artist"), Value::strings(&["A", "B"]));
         assert_eq!(field("xesam:genre"), Value::strings(&["Rock", "Pop"]));
         assert_eq!(field("xesam:albumArtist"), Value::strings(&["A"]));
+        // The file is a Unix path: on Windows it is not absolute and has no address.
+        #[cfg(unix)]
         assert_eq!(field("xesam:url"), Value::str("file:///music/a%20b.flac"));
         assert_eq!(field("mpris:artUrl"), Value::str("file:///c/1.jpg"));
         assert_eq!(field("mpris:length"), Value::I64(200_000_000));
