@@ -46,6 +46,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 
 [dev-dependencies]
 lj-audio.workspace = true
+# Matroska files written for the tag sheet's tests.
+lj-mkv = { workspace = true, features = ["mux"] }
 # The Map's pictures lay out stand libraries (synthetic, from the golden inputs) as the map
 # service does.
 lj-map = { path = "../lj-map" }

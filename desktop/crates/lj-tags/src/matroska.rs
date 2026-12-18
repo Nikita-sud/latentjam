@@ -34,7 +34,7 @@ use lj_mkv::{Meta, MkvError, SimpleTag, Tag};
 
 use crate::pictures::ImageProbe;
 use crate::tag_io::RandomAccessSource;
-use crate::tag_model::CoverPicture;
+use crate::tag_model::{CoverPicture, TagFormat, TagRefusal, TagSnapshot};
 use crate::vorbis_comments::{read_fields, VorbisEntry, VorbisFieldValues};
 
 const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
@@ -91,6 +91,49 @@ pub fn read_meta(src: &dyn RandomAccessSource) -> io::Result<Option<Meta>> {
 /// The tags of a Matroska file as Vorbis-comment fields; `None` when it is not Matroska.
 pub fn read_tags(src: &dyn RandomAccessSource) -> io::Result<Option<VorbisFieldValues>> {
     Ok(read_meta(src)?.map(|m| read_fields(&entries(&m))))
+}
+
+/// The tags as the editor shows them: the fields of [`read_tags`], refused as
+/// [`TagRefusal::UnsupportedFormat`] since no tag codec writes Matroska; `None` when it is not
+/// Matroska.
+pub fn read_snapshot(src: &dyn RandomAccessSource) -> io::Result<Option<TagSnapshot>> {
+    let Some(m) = read_meta(src)? else {
+        return Ok(None);
+    };
+    let f = read_fields(&entries(&m));
+    let version = if m.doc_type == "webm" {
+        "WebM"
+    } else {
+        "Matroska"
+    };
+    Ok(Some(TagSnapshot {
+        title: f.title,
+        artist: f.artist,
+        album: f.album,
+        album_artist: f.album_artist,
+        genre: f.genre,
+        year: f.year,
+        track_number: f.track_number,
+        track_total: f.track_total,
+        disc_number: f.disc_number,
+        disc_total: f.disc_total,
+        lyrics: f.lyrics,
+        artists: f.artists,
+        original_dates: f.original_dates,
+        ..TagSnapshot::refused(TagFormat::Matroska, version, TagRefusal::UnsupportedFormat)
+    }))
+}
+
+/// The tags as `KEY=value` pairs, the form the facts and lyrics readers take; `None` when it
+/// is not Matroska.
+pub fn comments(src: &dyn RandomAccessSource) -> io::Result<Option<Vec<(String, String)>>> {
+    Ok(read_meta(src)?.map(|m| {
+        entries(&m)
+            .iter()
+            .filter(|e| e.is_well_formed())
+            .map(|e| (e.key(), e.value()))
+            .collect()
+    }))
 }
 
 /// The playing time from the Segment's Duration (estimated from the last block when the file
@@ -410,5 +453,55 @@ mod tests {
             let _ = read_tags(&s);
             let _ = read_cover(&s, 1 << 20);
         }
+    }
+
+    /// What the editor, Information and the lyrics read of a Matroska file: the fields, refused
+    /// so nothing saves them, the facts (artists as a list, the original year) and the lyrics.
+    #[test]
+    fn the_editor_facts_and_lyrics_read_matroska() {
+        let f = file(Options {
+            tags: vec![MuxTag::new(
+                Some(50),
+                &[
+                    ("TITLE", "Song"),
+                    ("ARTIST", "A & B"),
+                    ("ARTISTS", "A"),
+                    ("ARTISTS", "B"),
+                    ("ALBUM", "Album"),
+                    ("DATE", "2019"),
+                    ("ORIGINALDATE", "1975"),
+                    ("LYRICS", "[00:01.00]First\n[00:02.00]Second"),
+                ],
+            )],
+            ..Options::default()
+        });
+        let src = ByteArraySource::new(&f);
+        let t = crate::read_tags_to_show(&src).unwrap().unwrap();
+        assert_eq!(t.format, TagFormat::Matroska);
+        assert_eq!(t.version, "Matroska");
+        assert_eq!(t.refusal, Some(TagRefusal::UnsupportedFormat));
+        assert!(!t.editable());
+        assert_eq!(t.title.as_deref(), Some("Song"));
+        assert_eq!(t.artists, ["A", "B"]);
+        assert_eq!(t.album.as_deref(), Some("Album"));
+        assert_eq!(t.year.as_deref(), Some("2019"));
+        // The codecs' own reader still says it is not theirs.
+        assert!(crate::read_tags(&src).unwrap().is_none());
+        let facts = crate::read_facts(&src).unwrap();
+        assert_eq!(facts.artists, ["A", "B"]);
+        assert_eq!(facts.original_year, Some(1975));
+        assert_eq!(facts.album.as_deref(), Some("Album"));
+        let lyrics = crate::read_lyrics(&src).unwrap().unwrap();
+        assert!(lyrics.synced());
+        assert_eq!(lyrics.lines.len(), 2);
+        // WebM says so.
+        let w = file(Options {
+            doc_type: "webm".into(),
+            ..Options::default()
+        });
+        let t = crate::read_tags_to_show(&ByteArraySource::new(&w))
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.version, "WebM");
     }
 }

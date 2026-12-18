@@ -98,6 +98,9 @@ fn field<'a>(
         .padding(Padding::from([10.0, 12.0]))
         .style(move |_, status| {
             let focused = matches!(status, text_input::Status::Focused { .. });
+            // Read only (a file the editor does not write, or a save under way): a fainter
+            // outline and quieter words.
+            let off = matches!(status, text_input::Status::Disabled);
             text_input::Style {
                 background: Background::Color(if p.dark { p.cont } else { p.bg }),
                 border: Border {
@@ -105,6 +108,8 @@ fn field<'a>(
                         p.err
                     } else if focused {
                         p.on
+                    } else if off {
+                        alpha(p.outline, 0.5)
                     } else {
                         p.outline
                     },
@@ -113,7 +118,7 @@ fn field<'a>(
                 },
                 icon: p.dim,
                 placeholder: alpha(p.dim, 0.8),
-                value: p.on,
+                value: if off { p.dim } else { p.on },
                 selection: alpha(p.primary, 0.35),
             }
         })
@@ -329,19 +334,21 @@ fn tags_dialog<'a>(
         .get(song)
         .map(|t| t.path.display().to_string())
         .unwrap_or_default();
-    let head = row![
-        cover(p, picture, 72.0, app.look.r(10.0), 1.0),
-        column![
-            title(app, s::edit_tags()),
-            clip(app.lib.title(song).to_string(), BODY).color(p.dim),
-            clip(path, CAPTION).color(p.dim),
-            clip(s::edit_note(), CAPTION).color(p.dim)
-        ]
-        .spacing(2)
-        .width(Length::Fill)
+    // "Saved into the file itself" is not said of a file nothing is saved into.
+    let read_only = form.is_some_and(|f| f.refused.is_some());
+    let mut words = column![
+        title(app, s::edit_tags()),
+        clip(app.lib.title(song).to_string(), BODY).color(p.dim),
+        clip(path, CAPTION).color(p.dim),
     ]
-    .spacing(16)
-    .align_y(Alignment::Center);
+    .spacing(2)
+    .width(Length::Fill);
+    if !read_only {
+        words = words.push(clip(s::edit_note(), CAPTION).color(p.dim));
+    }
+    let head = row![cover(p, picture, 72.0, app.look.r(10.0), 1.0), words]
+        .spacing(16)
+        .align_y(Alignment::Center);
     let width = 640.0f32.min(f.width - 32.0);
     let wide = width >= 520.0;
     let mut body = column![head].spacing(18);

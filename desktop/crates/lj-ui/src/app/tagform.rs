@@ -314,10 +314,10 @@ pub enum Saved {
     Failed(String),
 }
 
-/// Reads a file's tags.
+/// Reads a file's tags; a Matroska or WebM file's come refused (shown, never saved).
 pub fn read(path: &Path) -> Result<TagSnapshot, String> {
     let src = lj_tags::FileSource::open(path).map_err(|_| s::tag_unreadable().to_string())?;
-    match lj_tags::read_tags(&src) {
+    match lj_tags::read_tags_to_show(&src) {
         Ok(Some(t)) => Ok(t),
         Ok(None) => Err(s::tag_unsupported().to_string()),
         Err(_) => Err(s::tag_unreadable().to_string()),

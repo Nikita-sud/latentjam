@@ -126,6 +126,8 @@ pub enum TagFormat {
     Opus,
     Vorbis,
     Mp4,
+    /// Matroska and WebM: read, never written (always refused, `UnsupportedFormat`).
+    Matroska,
 }
 
 /// Why a file's tags would be left alone by an editor.

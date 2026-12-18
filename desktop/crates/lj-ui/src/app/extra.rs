@@ -454,6 +454,8 @@ fn kind_of(t: &lj_tags::TagSnapshot, path: &Path) -> String {
             .extension()
             .map(|e| e.to_string_lossy().to_uppercase())
             .unwrap_or_else(|| "MP4".into()),
+        // "Matroska" or "WebM".
+        F::Matroska => t.version.clone(),
     }
 }
 
