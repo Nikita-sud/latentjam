@@ -895,3 +895,40 @@ fn broken_files_are_skipped_with_an_error() {
     assert!(state(&mut rig).playing || state(&mut rig).queue_index == 5);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Deleted tracks leave the queue (`retainQueue`): the others first, the playing one as if it
+/// ended, so the next one plays and is none of them.
+#[test]
+fn deleted_tracks_leave_the_queue_and_the_playing_one_ends() {
+    let dir = temp_dir("remove-tracks");
+    let mut tracks = three_levels(&dir, 2.0);
+    let four = dir.join("four.flac");
+    write_flac(&four, RATE, &level(L1, 2.0, RATE));
+    tracks.push(track(&four, "four", 2_000));
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: tracks.clone(),
+        index: 1,
+    });
+    rig.run_ms(300);
+    let gone: std::collections::HashSet<_> = [
+        tracks[0].id.clone(),
+        tracks[1].id.clone(),
+        tracks[2].id.clone(),
+    ]
+    .into();
+    rig.send(Command::RemoveTracks(gone));
+    rig.run_ms(300);
+    let s = state(&mut rig);
+    let ids: Vec<_> = s.queue.iter().map(|t| t.id.0.clone()).collect();
+    assert_eq!(ids, ["id:four"]);
+    assert_eq!(s.track.as_ref().map(|t| t.id.0.as_str()), Some("id:four"));
+    assert!(s.playing, "what plays next plays on");
+    // Nothing of them left: an empty queue stops.
+    rig.send(Command::RemoveTracks([tracks[3].id.clone()].into()));
+    rig.run_ms(100);
+    let s = state(&mut rig);
+    assert!(s.queue.is_empty());
+    assert!(s.track.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

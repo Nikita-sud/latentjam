@@ -596,3 +596,27 @@ pt-PT: Trazer tudo para a frente
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 pt-PT: Procurar duplicados
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+pt-PT: "%1$s" será movida para o Lixo.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+pt-PT: As faixas selecionadas (%1$d) serão movidas para o Lixo.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+pt-PT: Não foi possível mover o ficheiro para o Lixo. Nada foi eliminado.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+pt-PT: "%1$s" será movida para a Reciclagem.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+pt-PT: As faixas selecionadas (%1$d) serão movidas para a Reciclagem.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+pt-PT: Não foi possível mover o ficheiro para a Reciclagem. Nada foi eliminado.

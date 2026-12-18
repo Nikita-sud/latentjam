@@ -600,3 +600,27 @@ ro: Adu-le pe toate în față
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 ro: Găsește duplicatele
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+ro: „%1$s” va fi mutată în Coșul de gunoi.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+ro: Piesele selectate (%1$d) vor fi mutate în Coșul de gunoi.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+ro: Fișierul nu a putut fi mutat în Coșul de gunoi. Nu s-a șters nimic.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+ro: „%1$s” va fi mutată în Coșul de reciclare.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+ro: Piesele selectate (%1$d) vor fi mutate în Coșul de reciclare.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+ro: Fișierul nu a putut fi mutat în Coșul de reciclare. Nu s-a șters nimic.

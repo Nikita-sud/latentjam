@@ -703,3 +703,21 @@ retry = action_retry
 ## Settings → Library → Audio duplicates: the button that starts the comparison (the phone
 ## compares as its page opens; the desktop compares when asked).
 dup_find : Find duplicates
+## Delete from device: the phone's question and snackbars; the files go to the system's Trash
+## (the Recycle Bin on Windows), so the desktop says so instead of "cannot be undone".
+delete_track_title = dialog_delete_track_title
+delete_tracks_title = dialog_delete_tracks_title
+track_deleted = snack_track_deleted
+track_delete_summary = snack_track_delete_summary
+## Delete from device, one track (macOS, Linux): %1$s is its title.
+delete_track_trash : "%1$s" will be moved to the Trash.
+## Delete from device, several tracks (macOS, Linux): %1$d is how many.
+delete_tracks_trash : The selected tracks (%1$d) will be moved to the Trash.
+## Delete from device: the Trash did not take the file (macOS, Linux); the file stays.
+delete_failed_trash : Could not move the file to the Trash. Nothing was deleted.
+## As delete_track_trash, on Windows.
+delete_track_bin : "%1$s" will be moved to the Recycle Bin.
+## As delete_tracks_trash, on Windows.
+delete_tracks_bin : The selected tracks (%1$d) will be moved to the Recycle Bin.
+## As delete_failed_trash, on Windows.
+delete_failed_bin : Could not move the file to the Recycle Bin. Nothing was deleted.

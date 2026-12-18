@@ -125,6 +125,10 @@ pub enum Command {
         to: usize,
     },
     RemoveQueueItem(usize),
+    /// Every row of these tracks leaves the queue: their files were deleted (`retainQueue`,
+    /// PlaybackController.kt:412). The playing one goes last, as if it ended: what plays next is
+    /// none of them.
+    RemoveTracks(HashSet<TrackId>),
     PlayNext(TrackDescriptor),
     AddToQueue(TrackDescriptor),
     /// The equalizer's curve and the output level of the output in use.

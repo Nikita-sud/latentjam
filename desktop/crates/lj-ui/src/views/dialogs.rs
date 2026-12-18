@@ -778,6 +778,35 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         Dialog::Backup(ask) => backup_dialog(app, f, ask),
         Dialog::HistoryImported(summary) => history_imported_dialog(app, f, summary),
         Dialog::Duplicates(ask) => super::duplicates::dialog(app, f, ask),
+        Dialog::Delete(ask) => modal(
+            app,
+            f,
+            440.0,
+            column![
+                title(app, &crate::app::delete::ask_title(ask)),
+                para(crate::app::delete::ask_words(ask), BODY, p.dim),
+                buttons(vec![
+                    kind_button(
+                        look,
+                        Kind::Text,
+                        s::cancel(),
+                        None,
+                        40.0,
+                        Some(x(X::Cancel))
+                    ),
+                    kind_button(
+                        look,
+                        Kind::Filled,
+                        s::delete(),
+                        None,
+                        40.0,
+                        Some(x(X::ConfirmDelete))
+                    ),
+                ])
+            ]
+            .spacing(20)
+            .into(),
+        ),
         Dialog::HowSmart => modal(
             app,
             f,

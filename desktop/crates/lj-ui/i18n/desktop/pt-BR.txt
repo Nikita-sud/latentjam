@@ -596,3 +596,27 @@ pt-BR: Trazer Tudo para a Frente
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 pt-BR: Encontrar duplicatas
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+pt-BR: "%1$s" será movida para a Lixeira.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+pt-BR: As faixas selecionadas (%1$d) serão movidas para a Lixeira.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+pt-BR: Não foi possível mover o arquivo para a Lixeira. Nada foi excluído.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+pt-BR: "%1$s" será movida para a Lixeira.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+pt-BR: As faixas selecionadas (%1$d) serão movidas para a Lixeira.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+pt-BR: Não foi possível mover o arquivo para a Lixeira. Nada foi excluído.

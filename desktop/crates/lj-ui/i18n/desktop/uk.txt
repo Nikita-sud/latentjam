@@ -600,3 +600,27 @@ uk: Усі вікна на передній план
 ## compares as its page opens; the desktop compares when asked).
 en: Find duplicates
 uk: Знайти дублікати
+
+[delete_track_trash]
+en: "%1$s" will be moved to the Trash.
+uk: «%1$s» буде переміщено в Кошик.
+
+[delete_tracks_trash]
+en: The selected tracks (%1$d) will be moved to the Trash.
+uk: Вибрані треки (%1$d) буде переміщено в Кошик.
+
+[delete_failed_trash]
+en: Could not move the file to the Trash. Nothing was deleted.
+uk: Не вдалося перемістити файл у Кошик. Нічого не видалено.
+
+[delete_track_bin]
+en: "%1$s" will be moved to the Recycle Bin.
+uk: «%1$s» буде переміщено в Кошик.
+
+[delete_tracks_bin]
+en: The selected tracks (%1$d) will be moved to the Recycle Bin.
+uk: Вибрані треки (%1$d) буде переміщено в Кошик.
+
+[delete_failed_bin]
+en: Could not move the file to the Recycle Bin. Nothing was deleted.
+uk: Не вдалося перемістити файл у Кошик. Нічого не видалено.
