@@ -1,0 +1,914 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Kotlin: app/LocalBackup.kt — LocalBackupService (capture, restore, heldOnThisDevice,
+// mergeFavorites, mergeHistoryLog, mergePlaylists), mergedFavorites; app/PlaylistTrackReorder.kt
+// (mergePlaylistOccurrences).
+
+//! What a backup holds and what a restore makes of this device's files, computed in memory from
+//! the files' bytes as they were read. Nothing here touches the disk: [`crate::device`] reads the
+//! files and commits what this module returns, all of it or none.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io;
+use std::sync::Arc;
+
+use lj_history::files::{names, MemoryLinesStore};
+use lj_history::linked::LinkedSet;
+use lj_history::recent_searches::{self, RecentSearches};
+use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
+use lj_history::{kotlin, ListenEvent, ListeningHistory, MemoryHistoryStore};
+use lj_library::playlist::{reconcile_playlist_added_order, PLAYLISTS_FILE_NAME};
+use lj_library::{AlbumSort, DefaultPlaylists, Playlist, PlaylistStore, SongSort, TrackDescriptor};
+
+use crate::codec::{self, BackupListen, BackupPlaylist, Snapshot, TrackReference};
+use crate::dismissals;
+use crate::eq_presets;
+use crate::resolve::Resolver;
+use crate::settings::{
+    sanitize_artist_variety, sanitize_smart_queue_length, song_sort_in_backup_form, BackupSettings,
+    ShapeStyle, SortChoice, ThemeMode, MAX_CROSSFADE_SECONDS,
+};
+use crate::{BackupError, BackupLibrary};
+
+/// The duplicate finder's verdicts, in the phone's payload (`AppSettings` keeps it as a string).
+pub const DUPLICATE_DISMISSALS_FILE: &str = "duplicate_dismissals.txt";
+/// The phone settings the desktop has no switch for, kept as a settings-only backup document so a
+/// backup this desktop writes gives them back to the phone.
+pub const BACKUP_SETTINGS_FILE: &str = "backup_settings.txt";
+/// The most listens a backup carries (`MAX_CAPTURE_HISTORY`).
+pub const MAX_CAPTURE_HISTORY: usize = 500_000;
+
+/// Every file of the data folder a backup reads or a restore may write.
+pub const FILES: [&str; 8] = [
+    PLAYLISTS_FILE_NAME,
+    names::FAVORITES,
+    names::LISTENING_HISTORY,
+    names::RECENT_SEARCHES,
+    lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME,
+    names::SMART_EXCLUSIONS,
+    DUPLICATE_DISMISSALS_FILE,
+    BACKUP_SETTINGS_FILE,
+];
+
+/// The files as read: name to bytes, `None` for a file that does not exist.
+pub type Files = BTreeMap<&'static str, Option<Vec<u8>>>;
+
+/// Import behaviour (`LocalBackupRestoreMode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RestoreMode {
+    /// Adds the backup's state to this device's.
+    Merge,
+    /// Makes this device's state the backup's.
+    Replace,
+}
+
+/// The sections a restore applies, each on its own (`LocalBackupSections`); all by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Sections {
+    pub settings: bool,
+    pub playlists: bool,
+    pub listening_history: bool,
+    pub recent_searches: bool,
+    pub hidden_tracks: bool,
+    pub smart_exclusions: bool,
+    /// From backup v9; an older file carries no favourites, and the current ones stay.
+    pub favorites: bool,
+    /// The duplicate finder's "Not duplicates", from v9 like the favourites.
+    pub duplicate_decisions: bool,
+}
+
+impl Default for Sections {
+    fn default() -> Self {
+        Sections {
+            settings: true,
+            playlists: true,
+            listening_history: true,
+            recent_searches: true,
+            hidden_tracks: true,
+            smart_exclusions: true,
+            favorites: true,
+            duplicate_decisions: true,
+        }
+    }
+}
+
+/// One section of a restore (`LocalBackupSection`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Section {
+    Playlists,
+    ListeningHistory,
+    RecentSearches,
+    HiddenTracks,
+    SmartExclusions,
+    Favorites,
+    DuplicateDecisions,
+    Settings,
+}
+
+/// What a restore applied (`LocalBackupRestoreReport`), plus the settings the desktop must take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreReport {
+    /// In the order the phone applies them.
+    pub completed_sections: Vec<Section>,
+    pub resolved_track_references: usize,
+    /// References no track of this library matched: what they named was left out.
+    pub unresolved_track_references: usize,
+    pub playlists_applied: usize,
+    pub listening_events_applied: usize,
+    pub recent_searches_applied: usize,
+    pub hidden_tracks_applied: usize,
+    pub smart_track_exclusions_applied: usize,
+    pub smart_artist_exclusions_applied: usize,
+    /// Restored hearts that matched a track here; 0 for a file older than v9.
+    pub favorites_applied: usize,
+    /// Restored verdicts the store keeps, each with at least two matched tracks; 0 before v9.
+    pub duplicate_decisions_applied: usize,
+    /// Restored verdicts with two matched tracks the store could not keep.
+    pub duplicate_decisions_not_kept: usize,
+    /// With the settings section: the desktop's settings as the restore leaves them, to apply.
+    pub settings: Option<DesktopSettings>,
+}
+
+/// The settings the desktop has a switch for, as the backup speaks of them. The UI hands its
+/// current ones to export and restore, and applies the ones a restore returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopSettings {
+    pub theme: ThemeMode,
+    /// The corner shape ("round", "soft", "sharp"): the phone's look carries it.
+    pub shape: ShapeStyle,
+    pub song_sort: SortChoice<SongSort>,
+    pub album_sort: SortChoice<AlbumSort>,
+    pub save_listening_history: bool,
+    pub remember_searches: bool,
+    /// Folders marked "show as an album", by their `volume:path` key.
+    pub album_folders: BTreeSet<String>,
+    pub smart_enabled: bool,
+    /// 10, 20 or 40.
+    pub smart_queue_length: i32,
+    /// 0..=4.
+    pub artist_variety: i32,
+    pub learn_from_habits: bool,
+    /// The player's crossfade, 0..=12 seconds.
+    pub crossfade_seconds: i32,
+}
+
+/// `settings` with every value the desktop holds taken from `desktop`, in the form the phone
+/// reads: a Tracks order by date modified travels as date added, out-of-range numbers snap into
+/// range.
+pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> BackupSettings {
+    settings.theme_mode = desktop.theme;
+    settings.appearance.shape = desktop.shape;
+    settings.song_sort = song_sort_in_backup_form(desktop.song_sort);
+    settings.album_sort = desktop.album_sort;
+    settings.save_listening_history = desktop.save_listening_history;
+    settings.remember_searches = desktop.remember_searches;
+    settings.album_folders = Some(desktop.album_folders.clone());
+    settings.smart_enabled = Some(desktop.smart_enabled);
+    settings.smart_queue_length = sanitize_smart_queue_length(desktop.smart_queue_length);
+    settings.artist_variety = sanitize_artist_variety(desktop.artist_variety);
+    settings.learn_from_habits = Some(desktop.learn_from_habits);
+    settings.crossfade_seconds = desktop.crossfade_seconds.clamp(0, MAX_CROSSFADE_SECONDS);
+    settings
+}
+
+fn text(files: &Files, name: &str) -> String {
+    match files.get(name).and_then(Option::as_ref) {
+        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        None => String::new(),
+    }
+}
+
+/// Lines as the JVM's `readLines` and the desktop stores read them.
+fn lines(files: &Files, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(bytes) = files.get(name).and_then(Option::as_ref) {
+        kotlin::jvm_lines(bytes, |line| out.push(line.to_owned()));
+    }
+    out
+}
+
+/// The phone settings kept beside the desktop's data, or the defaults of a phone never changed.
+fn stored_settings(files: &Files) -> BackupSettings {
+    files
+        .get(BACKUP_SETTINGS_FILE)
+        .and_then(Option::as_ref)
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .and_then(|t| codec::decode(t).ok())
+        .map_or_else(BackupSettings::phone_defaults, |s| s.settings)
+}
+
+fn settings_document(settings: &BackupSettings) -> Result<Vec<u8>, BackupError> {
+    Ok(codec::encode(&Snapshot::empty(0, settings.clone()))?.into_bytes())
+}
+
+/// An in-memory [`PlaylistStore`] over the lines of `playlists.txt`.
+struct MemoryPlaylists {
+    lines: Vec<String>,
+}
+
+impl PlaylistStore for MemoryPlaylists {
+    fn read(&mut self) -> io::Result<Vec<String>> {
+        Ok(self.lines.clone())
+    }
+
+    fn write(&mut self, lines: &[String]) -> io::Result<()> {
+        self.lines = lines.to_vec();
+        Ok(())
+    }
+}
+
+/// The device's stores, loaded from the files' bytes.
+struct Stores {
+    playlists: DefaultPlaylists<MemoryPlaylists>,
+    favorites: lj_history::favorites::Favorites<MemoryLinesStore>,
+    history: ListeningHistory<MemoryHistoryStore>,
+    searches: RecentSearches<MemoryLinesStore>,
+    hidden: BTreeSet<String>,
+    exclusions: SmartExclusions<MemoryLinesStore>,
+    /// The exclusions' store, shared: it holds what they wrote.
+    exclusions_lines: MemoryLinesStore,
+    dismissals: Option<String>,
+}
+
+impl Stores {
+    fn load(files: &Files) -> Result<Stores, BackupError> {
+        let playlists = DefaultPlaylists::new(MemoryPlaylists {
+            lines: lj_library::playlist::read_lines(&text(files, PLAYLISTS_FILE_NAME)),
+        });
+        let searches = match files.get(names::RECENT_SEARCHES).and_then(Option::as_ref) {
+            Some(bytes) => recent_searches::decode(&String::from_utf8_lossy(bytes))?,
+            None => Vec::new(),
+        };
+        let hidden = match files
+            .get(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME)
+            .and_then(Option::as_ref)
+        {
+            Some(bytes) => lj_library::hidden_tracks::decode(
+                std::str::from_utf8(bytes)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+            ),
+            None => BTreeSet::new(),
+        };
+        let exclusions_lines = MemoryLinesStore::new(lines(files, names::SMART_EXCLUSIONS));
+        Ok(Stores {
+            playlists,
+            favorites: lj_history::favorites::Favorites::new(MemoryLinesStore::new(lines(
+                files,
+                names::FAVORITES,
+            ))),
+            history: ListeningHistory::new(MemoryHistoryStore::new(lines(
+                files,
+                names::LISTENING_HISTORY,
+            ))),
+            searches: RecentSearches::new(MemoryLinesStore::new(searches)),
+            hidden,
+            exclusions: SmartExclusions::new(exclusions_lines.clone()),
+            exclusions_lines,
+            dismissals: files
+                .get(DUPLICATE_DISMISSALS_FILE)
+                .and_then(Option::as_ref)
+                .map(|b| String::from_utf8_lossy(b).into_owned()),
+        })
+    }
+}
+
+fn distinct_tracks(mut tracks: Vec<TrackDescriptor>) -> Vec<TrackDescriptor> {
+    let mut seen = HashSet::new();
+    tracks.retain(|t| seen.insert(t.id.clone()));
+    tracks
+}
+
+/// `capture`: the snapshot of this device, as the phone builds it.
+pub fn capture<L: BackupLibrary + ?Sized>(
+    files: &Files,
+    library: &mut L,
+    desktop: &DesktopSettings,
+    created_at_ms: i64,
+) -> Result<Snapshot, BackupError> {
+    let stores = Stores::load(files)?;
+    let stored_playlists = stores.playlists.all()?;
+    let recent = stores.history.recent_events(MAX_CAPTURE_HISTORY + 1)?;
+    if recent.len() > MAX_CAPTURE_HISTORY {
+        return Err(BackupError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Listening history is too large to export",
+        )));
+    }
+    let chronological: Vec<Arc<ListenEvent>> = recent.into_iter().rev().collect();
+    let searches = stores.searches.recent(usize::MAX)?;
+    let exclusions = stores.exclusions.load()?;
+    let hearts = stores.favorites.all()?;
+    let verdicts = dismissals::verdicts(stores.dismissals.as_deref());
+    // associateByIdValue: the last track of an id wins.
+    let descriptors: HashMap<String, TrackDescriptor> = library
+        .all_known_tracks()?
+        .into_iter()
+        .map(|t| (t.id.0.clone(), t))
+        .collect();
+    let mut referenced: LinkedSet<String> = LinkedSet::new();
+    for playlist in &stored_playlists {
+        for id in &playlist.track_ids {
+            referenced.insert(id.clone());
+        }
+    }
+    for event in &chronological {
+        referenced.insert(event.track_id.as_str().to_owned());
+    }
+    for id in &stores.hidden {
+        referenced.insert(id.clone());
+    }
+    for id in exclusions.track_ids.iter() {
+        referenced.insert(id.as_str().to_owned());
+    }
+    for id in &hearts {
+        referenced.insert(id.as_str().to_owned());
+    }
+    for verdict in &verdicts {
+        for id in verdict {
+            referenced.insert(id.clone());
+        }
+    }
+    let tracks = referenced
+        .iter()
+        .map(|id| match descriptors.get(id) {
+            Some(d) => TrackReference {
+                original_id: id.clone(),
+                title: d.title.clone(),
+                artist: d.artist.clone(),
+                album: d.album.clone(),
+                duration_ms: d.duration_ms,
+            },
+            None => TrackReference::bare(id.clone()),
+        })
+        .collect();
+    let snapshot = Snapshot {
+        format_version: codec::FORMAT_VERSION,
+        created_at_ms,
+        settings: with_desktop(stored_settings(files), desktop),
+        tracks,
+        playlists: stored_playlists
+            .into_iter()
+            .map(|p| BackupPlaylist {
+                id: p.id,
+                name: p.name,
+                created_at_ms: p.created_at_ms,
+                track_reference_ids: p.track_ids,
+                include_in_smart: p.include_in_smart,
+                added_track_reference_ids: p.added_track_ids,
+            })
+            .collect(),
+        listening_history: chronological
+            .iter()
+            .map(|e| BackupListen {
+                track_reference_id: e.track_id.as_str().to_owned(),
+                started_at_ms: e.started_at_ms,
+                played_ms: e.played_ms,
+                track_duration_ms: e.track_duration_ms,
+                completed: e.completed,
+                skipped: e.skipped,
+                shuffle_mode: e.shuffle_mode.as_deref().map(str::to_owned),
+                listened_ms: e.listened_ms,
+                origin: e.origin.clone(),
+            })
+            .collect(),
+        recent_searches: searches,
+        hidden_track_reference_ids: stores.hidden.iter().cloned().collect(),
+        smart_excluded_track_reference_ids: exclusions
+            .track_ids
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect(),
+        smart_excluded_artists: exclusions.artists.clone(),
+        favorite_track_reference_ids: hearts.iter().map(|id| id.as_str().to_owned()).collect(),
+        duplicate_verdicts: verdicts,
+    };
+    codec::validate(&snapshot)?;
+    Ok(snapshot)
+}
+
+/// A restore's result before it is committed: the report and the new bytes of each file.
+pub struct Plan {
+    pub report: RestoreReport,
+    pub writes: Vec<(&'static str, Vec<u8>)>,
+}
+
+/// `mergePlaylistOccurrences`: the greater occurrence count, existing rows unmoved.
+fn merge_occurrences(existing: &[String], imported: &[String]) -> Vec<String> {
+    let mut remaining: HashMap<&str, usize> = HashMap::new();
+    for id in existing {
+        *remaining.entry(id).or_insert(0) += 1;
+    }
+    let mut out = existing.to_vec();
+    for id in imported {
+        match remaining.get_mut(id.as_str()) {
+            Some(count) if *count > 0 => *count -= 1,
+            _ => out.push(id.clone()),
+        }
+    }
+    out
+}
+
+/// `mergePlaylists`: by id first, then by a name (ignoring case) no other has taken, else new.
+fn merge_playlists(existing: Vec<Playlist>, imported: &[Playlist]) -> Vec<Playlist> {
+    let mut result = existing;
+    let stored_index_by_id: HashMap<String, usize> = result
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.id.clone(), i))
+        .collect();
+    let mut taken: HashSet<usize> = imported
+        .iter()
+        .filter_map(|p| stored_index_by_id.get(&p.id).copied())
+        .collect();
+    for (index, playlist) in imported.iter().enumerate() {
+        let stored = stored_index_by_id.get(&playlist.id).copied().or_else(|| {
+            (0..result.len()).find(|i| {
+                !taken.contains(i) && kotlin::equals_ignore_case(&result[*i].name, &playlist.name)
+            })
+        });
+        if let Some(stored) = stored {
+            taken.insert(stored);
+            let current = &result[stored];
+            let membership = merge_occurrences(&current.track_ids, &playlist.track_ids);
+            let added = reconcile_playlist_added_order(
+                &merge_occurrences(&current.added_track_ids, &playlist.added_track_ids),
+                &membership,
+            );
+            let include = current.include_in_smart || playlist.include_in_smart;
+            let current = &mut result[stored];
+            current.track_ids = membership;
+            current.added_track_ids = added;
+            current.include_in_smart = include;
+        } else {
+            let used: HashSet<&str> = result.iter().map(|p| p.id.as_str()).collect();
+            let unique = if !used.contains(playlist.id.as_str()) {
+                playlist.id.clone()
+            } else {
+                let mut candidate = format!("{}-imported-{}", playlist.id, index + 1);
+                while used.contains(candidate.as_str()) {
+                    candidate.push_str("-1");
+                }
+                candidate
+            };
+            let mut added = playlist.clone();
+            added.id = unique;
+            result.push(added);
+            taken.insert(result.len() - 1);
+        }
+    }
+    result
+}
+
+/// `mergedFavorites`: every current heart in place, the restored ones it lacked after them.
+pub fn merged_favorites(
+    current: &[lj_history::TrackId],
+    restored: &[lj_history::TrackId],
+) -> Vec<lj_history::TrackId> {
+    let mut present: HashSet<&lj_history::TrackId> = current.iter().collect();
+    let mut out = current.to_vec();
+    for id in restored {
+        if present.insert(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// `mergeHistoryLog`: the union, a listen identified by its record without the pick surface and
+/// personal flag, ordered by start (stable: the device's before the file's).
+fn merge_history(
+    existing: &[Arc<ListenEvent>],
+    imported: &[Arc<ListenEvent>],
+) -> Vec<Arc<ListenEvent>> {
+    let mut seen: HashSet<ListenEvent> = HashSet::new();
+    let mut out: Vec<Arc<ListenEvent>> = Vec::new();
+    for event in existing.iter().chain(imported) {
+        let mut key = (**event).clone();
+        if let Some(origin) = key.origin.as_mut() {
+            origin.pick_surface = None;
+            origin.personal_changed = None;
+        }
+        if seen.insert(key) {
+            out.push(event.clone());
+        }
+    }
+    out.sort_by_key(|e| e.started_at_ms);
+    out
+}
+
+fn listen_event(event: &BackupListen, track: &str) -> ListenEvent {
+    ListenEvent {
+        track_id: lj_history::TrackId::new(track),
+        started_at_ms: event.started_at_ms,
+        played_ms: event.played_ms,
+        track_duration_ms: event.track_duration_ms,
+        completed: event.completed,
+        skipped: event.skipped,
+        shuffle_mode: event.shuffle_mode.as_deref().map(Arc::from),
+        listened_ms: event.listened_ms,
+        origin: event.origin.clone(),
+    }
+}
+
+/// `restoreLocked`: the report and the files' new bytes for `snapshot` over `files`.
+pub fn plan_restore<L: BackupLibrary + ?Sized>(
+    snapshot: &Snapshot,
+    mode: RestoreMode,
+    sections: &Sections,
+    files: &Files,
+    library: &mut L,
+    desktop: &DesktopSettings,
+) -> Result<Plan, BackupError> {
+    codec::validate(snapshot)?;
+    let stores = Stores::load(files)?;
+    let current_tracks = distinct_tracks(library.all_known_tracks()?);
+    let resolver = Resolver::new(&current_tracks, &snapshot.tracks);
+    let confirmed: HashMap<&str, Option<String>> = snapshot
+        .tracks
+        .iter()
+        .map(|r| (r.original_id.as_str(), resolver.resolve(r)))
+        .collect();
+    // Matching none of the references is no evidence that the tracks are gone (a library that
+    // did not answer): a replace that would drop them is refused before anything is applied.
+    let new_sections = snapshot.carries_favorites_and_duplicate_decisions();
+    let replaces_references = sections.playlists
+        || sections.listening_history
+        || sections.hidden_tracks
+        || sections.smart_exclusions
+        || (new_sections && (sections.favorites || sections.duplicate_decisions));
+    let replace = mode == RestoreMode::Replace;
+    if replace
+        && replaces_references
+        && !snapshot.tracks.is_empty()
+        && confirmed.values().all(Option::is_none)
+    {
+        return Err(BackupError::LibraryUnavailable);
+    }
+    let mut resolved = confirmed;
+    if replace && replaces_references && resolver.ids_trusted() {
+        let shown: HashSet<&str> = current_tracks.iter().map(|t| t.id.0.as_str()).collect();
+        let unconfirmed: Vec<&str> = resolved
+            .iter()
+            .filter(|(id, track)| track.is_none() && !shown.contains(**id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in held_on_this_device(&stores, &unconfirmed, library)? {
+            resolved.insert(id, Some(id.to_owned()));
+        }
+    }
+    let lookup = |id: &str| -> Option<String> { resolved.get(id).cloned().flatten() };
+
+    let mut report = RestoreReport {
+        completed_sections: Vec::new(),
+        resolved_track_references: 0,
+        unresolved_track_references: 0,
+        playlists_applied: 0,
+        listening_events_applied: 0,
+        recent_searches_applied: 0,
+        hidden_tracks_applied: 0,
+        smart_track_exclusions_applied: 0,
+        smart_artist_exclusions_applied: 0,
+        favorites_applied: 0,
+        duplicate_decisions_applied: 0,
+        duplicate_decisions_not_kept: 0,
+        settings: None,
+    };
+    let mut writes: Vec<(&'static str, Vec<u8>)> = Vec::new();
+
+    if sections.playlists {
+        let imported: Vec<Playlist> = snapshot
+            .playlists
+            .iter()
+            .map(|b| Playlist {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                track_ids: b
+                    .track_reference_ids
+                    .iter()
+                    .filter_map(|id| lookup(id))
+                    .collect(),
+                created_at_ms: b.created_at_ms,
+                include_in_smart: b.include_in_smart,
+                custom_artwork_ref: None,
+                added_track_ids: b
+                    .added_track_reference_ids
+                    .iter()
+                    .filter_map(|id| lookup(id))
+                    .collect(),
+            })
+            .collect();
+        stores.playlists.update(|stored| match mode {
+            // A backup carries no cover: a playlist on this device keeps the one it has.
+            RestoreMode::Replace => {
+                let covers: HashMap<String, Option<String>> = stored
+                    .into_iter()
+                    .map(|p| (p.id, p.custom_artwork_ref))
+                    .collect();
+                imported
+                    .iter()
+                    .map(|p| {
+                        let mut p = p.clone();
+                        p.custom_artwork_ref = covers.get(&p.id).cloned().flatten();
+                        p
+                    })
+                    .collect()
+            }
+            RestoreMode::Merge => merge_playlists(stored, &imported),
+        })?;
+        let lines = stores.playlists.with_store(|s| s.lines.clone());
+        writes.push((PLAYLISTS_FILE_NAME, lines.join("\n").into_bytes()));
+        report.playlists_applied = imported.len();
+        report.completed_sections.push(Section::Playlists);
+    }
+
+    if sections.favorites && new_sections {
+        // Two references can name one track; the first, newer, keeps its place.
+        let mut seen = HashSet::new();
+        let imported: Vec<lj_history::TrackId> = snapshot
+            .favorite_track_reference_ids
+            .iter()
+            .filter_map(|id| lookup(id))
+            .filter(|id| seen.insert(id.clone()))
+            .map(lj_history::TrackId::new)
+            .collect();
+        match mode {
+            RestoreMode::Replace => stores.favorites.replace(&imported)?,
+            RestoreMode::Merge => {
+                let current = stores.favorites.all()?;
+                let merged = merged_favorites(&current, &imported);
+                if merged != current {
+                    stores.favorites.replace(&merged)?;
+                }
+            }
+        }
+        let hearts: Vec<String> = stores
+            .favorites
+            .all()?
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        writes.push((names::FAVORITES, hearts.join("\n").into_bytes()));
+        report.favorites_applied = imported.len();
+        report.completed_sections.push(Section::Favorites);
+    }
+
+    if sections.listening_history {
+        let imported: Vec<ListenEvent> = snapshot
+            .listening_history
+            .iter()
+            .filter_map(|e| lookup(&e.track_reference_id).map(|id| listen_event(e, &id)))
+            .collect();
+        report.listening_events_applied = match mode {
+            RestoreMode::Replace => {
+                let count = imported.len();
+                stores.history.replace(imported)?;
+                count
+            }
+            RestoreMode::Merge => {
+                let imported: Vec<Arc<ListenEvent>> = imported.into_iter().map(Arc::new).collect();
+                stores
+                    .history
+                    .merge(&imported, MAX_CAPTURE_HISTORY, |existing, imported| {
+                        Some(merge_history(existing, imported))
+                    })?
+            }
+        };
+        let mut log = String::new();
+        for line in stores.history.with_store(|s| s.snapshot()) {
+            log.push_str(&line);
+            log.push('\n');
+        }
+        writes.push((names::LISTENING_HISTORY, log.into_bytes()));
+        report.completed_sections.push(Section::ListeningHistory);
+    }
+
+    if sections.recent_searches {
+        match mode {
+            RestoreMode::Replace => stores.searches.replace(&snapshot.recent_searches)?,
+            RestoreMode::Merge => stores.searches.merge(&snapshot.recent_searches)?,
+        }
+        let queries = stores.searches.recent(usize::MAX)?;
+        report.recent_searches_applied = queries.len();
+        writes.push((
+            names::RECENT_SEARCHES,
+            recent_searches::encode(&queries)?.into_bytes(),
+        ));
+        report.completed_sections.push(Section::RecentSearches);
+    }
+
+    if sections.hidden_tracks {
+        let imported: LinkedSet<String> = snapshot
+            .hidden_track_reference_ids
+            .iter()
+            .filter_map(|id| lookup(id))
+            .collect();
+        let hidden: BTreeSet<String> = match mode {
+            RestoreMode::Replace => imported.iter().cloned().collect(),
+            RestoreMode::Merge => stores
+                .hidden
+                .iter()
+                .chain(imported.iter())
+                .cloned()
+                .collect(),
+        };
+        writes.push((
+            lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME,
+            lj_library::hidden_tracks::encode(&hidden).into_bytes(),
+        ));
+        report.hidden_tracks_applied = imported.len();
+        report.completed_sections.push(Section::HiddenTracks);
+    }
+
+    if sections.smart_exclusions {
+        let tracks: LinkedSet<lj_history::TrackId> = snapshot
+            .smart_excluded_track_reference_ids
+            .iter()
+            .filter_map(|id| lookup(id))
+            .map(lj_history::TrackId::new)
+            .collect();
+        let artists: LinkedSet<String> = snapshot
+            .smart_excluded_artists
+            .iter()
+            .map(|a| kotlin::trim(a))
+            .filter(|a| !a.is_empty())
+            .map(str::to_owned)
+            .collect();
+        report.smart_track_exclusions_applied = tracks.len();
+        report.smart_artist_exclusions_applied = artists.len();
+        let imported = SmartExclusionState {
+            track_ids: tracks,
+            artists,
+        };
+        match mode {
+            RestoreMode::Replace => stores.exclusions.replace(&imported)?,
+            RestoreMode::Merge => stores.exclusions.merge(&imported)?,
+        }
+        let lines = stores.exclusions_lines.snapshot();
+        writes.push((names::SMART_EXCLUSIONS, lines.join("\n").into_bytes()));
+        report.completed_sections.push(Section::SmartExclusions);
+    }
+
+    if sections.duplicate_decisions && new_sections {
+        // A verdict keeps apart the tracks it names that are here; one left with a single track
+        // says nothing.
+        let imported: Vec<Vec<String>> = snapshot
+            .duplicate_verdicts
+            .iter()
+            .filter_map(|verdict| {
+                let mut seen = HashSet::new();
+                let ids: Vec<String> = verdict
+                    .iter()
+                    .filter_map(|id| lookup(id))
+                    .filter(|id| seen.insert(id.clone()))
+                    .collect();
+                (ids.len() >= 2).then_some(ids)
+            })
+            .collect();
+        let stored = if replace {
+            Vec::new()
+        } else {
+            dismissals::verdicts(stores.dismissals.as_deref())
+        };
+        let (payload, kept) = dismissals::restored(&stored, &imported);
+        writes.push((DUPLICATE_DISMISSALS_FILE, payload.into_bytes()));
+        report.duplicate_decisions_applied = kept;
+        report.duplicate_decisions_not_kept = imported.len() - kept;
+        report.completed_sections.push(Section::DuplicateDecisions);
+    }
+
+    if sections.settings {
+        let (kept, applied) = restored_settings(snapshot, mode, stored_settings(files), desktop);
+        writes.push((BACKUP_SETTINGS_FILE, settings_document(&kept)?));
+        report.settings = Some(applied);
+        report.completed_sections.push(Section::Settings);
+    }
+
+    let resolved_count = resolved.values().filter(|v| v.is_some()).count();
+    report.resolved_track_references = resolved_count;
+    report.unresolved_track_references = resolved.len() - resolved_count;
+    Ok(Plan { report, writes })
+}
+
+/// `heldOnThisDevice`: the unconfirmed ids this device's own lists hold today for a track the
+/// library cannot show now rather than one it can prove gone.
+fn held_on_this_device<'a, L: BackupLibrary + ?Sized>(
+    stores: &Stores,
+    unconfirmed: &[&'a str],
+    library: &mut L,
+) -> Result<Vec<&'a str>, BackupError> {
+    if unconfirmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut held: HashSet<String> = HashSet::new();
+    for playlist in stores.playlists.all()? {
+        held.extend(playlist.track_ids);
+        held.extend(playlist.added_track_ids);
+    }
+    held.extend(
+        stores
+            .favorites
+            .all()?
+            .iter()
+            .map(|id| id.as_str().to_owned()),
+    );
+    held.extend(stores.hidden.iter().cloned());
+    held.extend(
+        stores
+            .exclusions
+            .load()?
+            .track_ids
+            .iter()
+            .map(|id| id.as_str().to_owned()),
+    );
+    held.extend(
+        stores
+            .history
+            .all_events()?
+            .iter()
+            .map(|e| e.track_id.as_str().to_owned()),
+    );
+    let candidates: Vec<&'a str> = unconfirmed
+        .iter()
+        .copied()
+        .filter(|id| held.contains(*id))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<lj_library::TrackId> = candidates
+        .iter()
+        .map(|id| lj_library::TrackId::new(*id))
+        .collect();
+    let gone = library.missing_track_ids(&ids)?;
+    Ok(candidates
+        .into_iter()
+        .filter(|id| !gone.contains(&lj_library::TrackId::new(*id)))
+        .collect())
+}
+
+/// The settings section (`restoreLocked`'s last step): the phone settings kept beside the data,
+/// and the desktop's settings as the restore leaves them.
+fn restored_settings(
+    snapshot: &Snapshot,
+    mode: RestoreMode,
+    stored: BackupSettings,
+    desktop: &DesktopSettings,
+) -> (BackupSettings, DesktopSettings) {
+    let file = &snapshot.settings;
+    let mut kept = with_desktop(stored, desktop);
+    let mut applied = desktop.clone();
+    applied.save_listening_history = file.save_listening_history;
+    applied.remember_searches = file.remember_searches;
+    applied.theme = file.theme_mode;
+    kept.page_layout = file.page_layout.clone();
+    kept.start_page = file.page_layout.resolve_start_page(file.start_page);
+    kept.track_color_mode = file.track_color_mode;
+    applied.smart_queue_length = file.smart_queue_length;
+    kept.include_novelty_mixes = file.include_novelty_mixes;
+    kept.normalize_volume = file.normalize_volume;
+    applied.crossfade_seconds = file.crossfade_seconds;
+    applied.artist_variety = file.artist_variety;
+    applied.song_sort = file.song_sort;
+    applied.album_sort = file.album_sort;
+    kept.artist_album_sort = file.artist_album_sort;
+    kept.group_sort_orders = file.group_sort_orders;
+    // A backup from before v11 has no look: restoring it keeps the one chosen since.
+    if snapshot.carries_appearance() {
+        kept.appearance = file.appearance;
+        kept.page_header_style = file.page_header_style;
+        applied.shape = file.appearance.shape;
+    }
+    // Switches a file does not speak of stay as they are.
+    if let Some(habits) = file.learn_from_habits {
+        applied.learn_from_habits = habits;
+    }
+    if let Some(adaptive) = file.adaptive_crossfade {
+        kept.adaptive_crossfade = Some(adaptive);
+    }
+    if let Some(restored) = &file.album_folders {
+        applied.album_folders = match mode {
+            RestoreMode::Merge => applied.album_folders.union(restored).cloned().collect(),
+            RestoreMode::Replace => restored.clone(),
+        };
+    }
+    // The phone hands these to its player, which only ever lowers a level with them; the desktop
+    // sets no per-output level, so it keeps the file's for the next backup.
+    if let Some(levels) = &file.output_levels {
+        kept.output_levels = Some(levels.clone());
+    }
+    if let Some(restored) = &file.custom_equalizer_presets {
+        kept.custom_equalizer_presets = Some(match mode {
+            RestoreMode::Merge => eq_presets::merged(
+                kept.custom_equalizer_presets.as_deref().unwrap_or(&[]),
+                restored,
+            ),
+            RestoreMode::Replace => restored.clone(),
+        });
+    }
+    if let Some(smart) = file.smart_enabled {
+        applied.smart_enabled = smart;
+    }
+    let kept = with_desktop(kept, &applied);
+    (kept, applied)
+}

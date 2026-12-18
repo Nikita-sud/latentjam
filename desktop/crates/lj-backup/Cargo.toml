@@ -1,0 +1,15 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-backup"
+description = "LatentJam desktop: the phone's local backup (.ljbackup), written and restored byte for byte as the phone does, over the desktop's own data folder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The stores a backup reads and restores, with the phone's file formats and Kotlin string rules.
+lj-history = { path = "../lj-history" }
+lj-library = { path = "../lj-library" }
