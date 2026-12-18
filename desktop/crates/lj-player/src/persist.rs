@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What the player remembers across restarts: the queue and its row, the place in the track, the
-//! repeat and shuffle modes (SMART's labels with them), the volume, the crossfade and the equalizer. The phone saves the queue
+//! repeat and shuffle modes (SMART's labels with them), the volume, the crossfade, the equalizer,
+//! the sound device chosen and the output level of each output. The phone saves the queue
 //! as track ids it looks up in its library again (`ResumePlayback`, AppGraph.kt); the desktop keeps
 //! each row whole (file, title, length), so a queue plays at launch before the library is scanned,
 //! and a file opened from outside the library comes back too.
@@ -151,7 +152,15 @@ pub struct SavedPlayback {
     pub normalize_volume: bool,
     /// "Smart crossfade" (`adaptiveCrossfade`; off, as on the phone).
     pub adaptive_crossfade: bool,
+    /// The equalizer. Its `preamp` is the output level of the output that played last; files
+    /// written before the level was kept per output hold the one level there was.
     pub equalizer: SavedEqualizer,
+    /// Where the music goes: [`lj_audio::OutputChoice::to_stored`] (`"default"` or a device's
+    /// id). Empty in files written before the choice existed: the system default.
+    pub output_device: String,
+    /// The output level of each output, as the phone stores it (`EqualizerPreampRoutes`' v1
+    /// text). `None` in files written before levels were kept per output.
+    pub output_levels: Option<String>,
 }
 
 impl Default for SavedPlayback {
@@ -172,6 +181,8 @@ impl Default for SavedPlayback {
             normalize_volume: false,
             adaptive_crossfade: false,
             equalizer: SavedEqualizer::default(),
+            output_device: String::new(),
+            output_levels: None,
         }
     }
 }
