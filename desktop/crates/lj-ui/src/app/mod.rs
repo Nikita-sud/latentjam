@@ -1141,17 +1141,25 @@ fn start_map_service(
 fn analysis_updates(app: &App) -> Task<Message> {
     use std::sync::atomic::Ordering::Relaxed;
     let (tx, rx) = mpsc::unbounded();
-    let analysis = app.deps.analysis.clone();
     let shown = app.x.window_shown.clone();
     let watched = app.analysis_watched.clone();
-    let first = analysis.status();
+    let first = app.deps.analysis.status();
     let mut pace = pace::Pace::new(first.state.clone(), Instant::now());
     let _ = tx.unbounded_send(Box::new(first));
-    let mut seen = analysis.revision();
+    let mut seen = app.deps.analysis.revision();
+    // Held weakly, and the loop ends with the window's listener: this thread must not keep the
+    // analysis (and its scheduler's thread) alive after the window that asked is gone.
+    let analysis = Arc::downgrade(&app.deps.analysis);
     std::thread::Builder::new()
         .name("lj-ui-analysis".into())
         .spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
+            if tx.is_closed() {
+                break;
+            }
+            let Some(analysis) = analysis.upgrade() else {
+                break;
+            };
             if !shown.load(Relaxed) {
                 continue;
             }

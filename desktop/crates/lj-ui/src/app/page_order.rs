@@ -104,6 +104,7 @@ pub fn opening_page(st: &Settings) -> Page {
 }
 
 /// The macOS menu's page titles in the sidebar's order, so Cmd+1…9 name what they open.
+#[cfg(target_os = "macos")]
 pub fn menu_titles(st: &Settings) -> lj_platform::MenuTitles {
     let mut t = crate::strings::menu_titles();
     for (slot, p) in t.pages.iter_mut().zip(order(st)) {
