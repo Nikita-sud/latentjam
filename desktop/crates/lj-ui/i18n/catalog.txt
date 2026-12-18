@@ -393,6 +393,19 @@ bass = equalizer_preset_bass
 output_level = equalizer_preamp
 ## Under the output level slider (a pre-amplifier before the equalizer).
 output_level_note : Lowers everything that plays, before the equalizer: room for raised bands without clipping.
+## Settings → Sound: the card that chooses the sound device, and the output the level is for.
+output_title = output_title
+output_route = equalizer_preamp_route
+## Settings → Sound, the list of sound devices: the entry that follows the system's own choice
+## of device (macOS and Windows sound settings).
+output_system_default : System default
+## The same entry, with the name of the device the system plays on now.
+output_system_default_named : System default (%1$s)
+## Under the list of sound devices, when the device chosen there is unplugged or switched off.
+output_not_connected : Not connected — playing on the system default
+## Settings → Sound: reads the list of sound devices again (Linux, where the system does not say
+## when a device comes or goes).
+output_refresh : Refresh
 transitions = settings_crossfade
 transitions_note = settings_crossfade_subtitle
 transitions_off = state_off
