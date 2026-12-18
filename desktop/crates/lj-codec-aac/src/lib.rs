@@ -12,7 +12,11 @@
 //! takes mono and stereo only (Android and iOS hand everything else to the platform's decoder),
 //! the multichannel channel configurations 3 to 7, 11 and 12 and channel configuration 0 with a
 //! program config element (in the AudioSpecificConfig, or in band as in ADTS) are decoded, up to
-//! eight channels: single, pair and LFE elements, with one SBR tool per element in HE-AAC.
+//! eight channels: single, pair and LFE elements, with one SBR tool per element in HE-AAC. The
+//! LFE element takes long windows only and sounds its lowest 12 spectral lines only (lines a
+//! stream codes above them are dropped): the standard's restrictions on that element as
+//! remembered, not read from it (no copy of ISO/IEC 14496-3 was at hand; see the decoder's
+//! `limit_lfe`).
 //! Coupling channel elements are applied, switched dependently (before or after the targets' TNS)
 //! or independently (after their filterbank, before SBR): see [`FrameDecoder::decode`].
 //! Every stream's channels come out in the desktop's canonical order (`lj_core::channel_layout`:
