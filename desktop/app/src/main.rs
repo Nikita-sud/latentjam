@@ -159,11 +159,9 @@ fn main() -> std::process::ExitCode {
         ..PlayerConfig::default()
     };
     let tag_reader = Arc::new(lj_audio::OwnTagReader);
-    let mut core = PlayerCore::new(
-        config,
-        Arc::new(lj_audio::AppDecoders),
-        lj_audio::default_output(),
-    );
+    // The sound device the listener chose (the system default unless they chose another), kept
+    // by the player.
+    let mut core = PlayerCore::with_device_output(config, Arc::new(lj_audio::AppDecoders));
     core.set_tag_reader(tag_reader.clone());
     // The system's media panel and keys: made here, on the main thread, once.
     if let Some(mut media) = lj_platform::system_media_controls() {
