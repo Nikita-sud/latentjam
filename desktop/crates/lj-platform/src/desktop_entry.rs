@@ -37,7 +37,9 @@ pub const AUDIO_MIME_TYPES: &[(&str, &[&str])] = &[
 
 /// The MIME types of the playlist files the app imports when it is opened with them: M3U and
 /// M3U8 (`lj_library::m3u::is_m3u_file_name`). shared-mime-info gives both extensions both
-/// types: `audio/x-mpegurl` (alias `audio/mpegurl`) and `application/vnd.apple.mpegurl`.
+/// types: `audio/x-mpegurl` (alias `audio/mpegurl`) and `application/vnd.apple.mpegurl`. It also
+/// gives `audio/x-mpegurl`, and only it, to `*.vlc`, so claiming that type means being handed
+/// `.vlc` files: the same text M3U, imported as one.
 pub const PLAYLIST_MIME_TYPES: &[(&str, &[&str])] = &[
     (
         "m3u",
@@ -55,6 +57,7 @@ pub const PLAYLIST_MIME_TYPES: &[(&str, &[&str])] = &[
             "application/vnd.apple.mpegurl",
         ],
     ),
+    ("vlc", &["audio/x-mpegurl", "audio/mpegurl"]),
 ];
 
 /// Every type in `table`, each once, in the table's order.
