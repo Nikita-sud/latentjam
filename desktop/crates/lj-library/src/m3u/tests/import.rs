@@ -131,6 +131,13 @@ fn a_playlist_is_known_by_its_extension() {
     assert!(!is_m3u_file_name("content://media/external/audio/media/42"));
     assert!(!is_m3u_file_name("file:///sdcard/Music/song.mp3"));
     assert!(!is_m3u_file_name("content://x/notes.m3u.txt"));
+    // The desktop's addition: shared-mime-info's M3U type also matches `*.vlc`.
+    assert!(is_m3u_file_name("/home/me/Mix.VLC"));
+    assert!(!is_m3u_file_name("/home/me/vlc"));
+    assert_eq!(
+        playlist_name_from_file_name("/home/me/Mix.vlc").as_deref(),
+        Some("Mix")
+    );
 }
 
 // --- PlaylistM3uPathMatchTest: the import ---

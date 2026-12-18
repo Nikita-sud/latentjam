@@ -209,8 +209,8 @@ fn report_of(
     report
 }
 
-/// A playlist's name from its file's name: the last path segment without an `.m3u` or `.m3u8`
-/// extension (any case), trimmed; dots and other extensions stay part of the name. `None` when
+/// A playlist's name from its file's name: the last path segment without an `.m3u`, `.m3u8` or
+/// `.vlc` extension (any case, see [`is_m3u_file_name`]), trimmed; dots and other extensions stay part of the name. `None` when
 /// nothing is left.
 pub fn playlist_name_from_file_name(file_name: &str) -> Option<String> {
     let name = kt::trim(kt::substring_after_last(
@@ -220,7 +220,7 @@ pub fn playlist_name_from_file_name(file_name: &str) -> Option<String> {
     let lower = name.to_ascii_lowercase();
     let stem = if lower.ends_with(".m3u8") {
         &name[..name.len() - 5]
-    } else if lower.ends_with(".m3u") {
+    } else if lower.ends_with(".m3u") || lower.ends_with(".vlc") {
         &name[..name.len() - 4]
     } else {
         name
@@ -231,10 +231,14 @@ pub fn playlist_name_from_file_name(file_name: &str) -> Option<String> {
 
 /// Whether a file or URI's name says it is an M3U playlist (`.m3u` or `.m3u8`, any case; a
 /// query or fragment aside), as the phone decides for a file opened without a useful type.
+///
+/// Also `.vlc` (the desktop's addition): shared-mime-info's `freedesktop.org.xml` gives `*.vlc`
+/// the M3U type itself, `audio/x-mpegurl` ("Media playlist", a sub-class of `text/plain`, magic
+/// `#EXTM3U`), which the Linux launcher claims, so a file manager hands such files over as M3U.
 pub fn is_m3u_file_name(name: &str) -> bool {
     let path = name.split(['#', '?']).next().unwrap_or("");
     let lower = path.to_ascii_lowercase();
-    lower.ends_with(".m3u") || lower.ends_with(".m3u8")
+    lower.ends_with(".m3u") || lower.ends_with(".m3u8") || lower.ends_with(".vlc")
 }
 
 /// Creates a playlist from `report`'s found tracks in file order, named as the report says or

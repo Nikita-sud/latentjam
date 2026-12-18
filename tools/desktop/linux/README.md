@@ -19,8 +19,10 @@ One folder, `LatentJam-<version>-linux-<arch>/`, laid out as an install prefix:
   `lj_platform::desktop_entry::APP_ID`, which the program also gives its window (Wayland app id,
   X11 `WM_CLASS`, also in `StartupWMClass`) and MPRIS (`DesktopEntry`): the desktop takes the
   window's and the media controls' name and icon from it. `Exec=latentjam %F`: the program opens
-  the files and folders given on its command line, and imports the M3U/M3U8 playlists among them.
-  `MimeType` lists the audio types the program plays and the two playlist types, exactly
+  the files and folders given on its command line, and imports the M3U/M3U8 playlists among them
+  (and `.vlc` files: shared-mime-info gives `*.vlc` the M3U type `audio/x-mpegurl` itself, so a
+  file manager hands them over as M3U).
+  `MimeType` lists the audio types the program plays and the playlist types, exactly
   `lj_platform::desktop_entry::opened_mime_types()`. The program is not made the default player.
 - `share/icons/hicolor/`: `latentjam.png` at 16, 22, 24, 32, 48, 64, 128, 256 and 512 px, and
   `scalable/apps/latentjam.svg`, which is `branding/logo.svg`, the mark the phone, Windows and
