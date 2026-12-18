@@ -492,3 +492,25 @@ impl PackedListens {
         sorted
     }
 }
+
+/// Removes every imported listen (ListenBrainz or Last.fm) from the history, told by the import's
+/// fingerprint ([`ListenEvent::is_imported`]); listens recorded here stay. Returns how many were
+/// removed. A listen recorded by a build so old that it kept no listen time, with no origin, that
+/// played exactly its track's length from a whole second, carries the same fingerprint and goes
+/// too.
+pub fn remove_imported<S: HistoryStore>(
+    history: &ListeningHistory<S>,
+) -> Result<usize, lj_history::Error> {
+    let _one_at_a_time = import_lock();
+    let mut removed = 0;
+    history.merge(&[], usize::MAX, |existing, _| {
+        let kept: Vec<Arc<ListenEvent>> = existing
+            .iter()
+            .filter(|e| !e.is_imported())
+            .cloned()
+            .collect();
+        removed = existing.len() - kept.len();
+        (removed > 0).then_some(kept)
+    })?;
+    Ok(removed)
+}

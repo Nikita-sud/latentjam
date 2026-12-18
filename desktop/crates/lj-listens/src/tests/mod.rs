@@ -4,7 +4,7 @@
 // Kotlin: ListenBrainzExportReaderTest.kt (ListenBrainzTestExports), the shared helpers.
 
 //! The phone's tests of the import, ported with the same expectations, and the desktop's own
-//! (hostile input). Synthetic data only.
+//! (hostile input, removal, export). Synthetic data only.
 
 use std::collections::HashSet;
 use std::io::{self, Read};
@@ -14,6 +14,7 @@ use lj_smart::TrackDescriptor;
 
 use crate::reader::{self, ListenRow, ReadError, ReadSummary};
 
+mod export;
 mod fixes;
 mod hostile;
 mod import;
