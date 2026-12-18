@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 #[cfg(unix)]
-pub use service::Service;
+pub use service::{Connector, Service, RETRY_DELAYS};
 
 use crate::message::{Kind, Message};
 use crate::sig::Type;
@@ -355,6 +355,17 @@ impl Model {
         } else {
             vec![properties_changed(ROOT_INTERFACE, changed)]
         }
+    }
+
+    /// The whole player state as one `PropertiesChanged`, for a connection made again: a client
+    /// that saw the name come back reads the state itself, and one that only listens learns it
+    /// from this.
+    pub fn announce(&self) -> Message {
+        let all = PLAYER_SIGNALLED
+            .iter()
+            .filter_map(|name| Some((name.to_string(), player_property(&self.player, name)?)))
+            .collect();
+        properties_changed(PLAYER_INTERFACE, all)
     }
 
     /// Answers one incoming message. Anything but a method call needs no answer.

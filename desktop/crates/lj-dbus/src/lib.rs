@@ -36,7 +36,9 @@
 //! The connection's thread sleeps in a blocking read of the socket and does nothing until a
 //! message arrives. Replies and signals are written by whichever thread has them, under a lock.
 //! There are no timers: properties a client can compute (the position) are computed when asked,
-//! and `PropertiesChanged` is sent only when a property really changed.
+//! and `PropertiesChanged` is sent only when a property really changed. The one exception is a
+//! lost connection while the player plays: the MPRIS service then tries again after a few
+//! growing delays, about two minutes in all, and stops (`mpris::Service` says when it tries).
 
 pub mod address;
 pub mod auth;
