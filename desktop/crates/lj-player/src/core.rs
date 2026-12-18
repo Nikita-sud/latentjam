@@ -165,6 +165,9 @@ pub struct PlayerCore {
     media_published: Option<(lj_core::NowPlaying, i64)>,
     /// The details last given to the media controls (sent again only when they change).
     media_details: Option<lj_core::MediaDetails>,
+    /// The artists of the files opened last that the library does not hold, by their
+    /// temporary ids.
+    opened_artists: HashMap<TrackId, Vec<String>>,
     /// What [`Self::media_details`] were made from.
     media_details_key: Option<MediaDetailsKey>,
     /// The track whose cover the media controls were given (its id), and the cover being read
@@ -251,6 +254,7 @@ impl PlayerCore {
             media_published: None,
             media_details: None,
             media_details_key: None,
+            opened_artists: HashMap::new(),
             media_art_for: None,
             media_art: None,
             user_starts: 0,
@@ -1055,6 +1059,7 @@ impl PlayerCore {
     /// with `play(listOf(track), 0)`); one the library does not hold is a temporary track.
     fn open_files(&mut self, paths: &[PathBuf]) {
         let paths = expand_opened(paths);
+        self.opened_artists.clear();
         let mut tracks = Vec::new();
         let mut failed = Vec::new();
         for path in &paths {
@@ -1079,7 +1084,7 @@ impl PlayerCore {
         }
     }
 
-    fn temporary_track(&self, path: &Path) -> std::io::Result<TrackDescriptor> {
+    fn temporary_track(&mut self, path: &Path) -> std::io::Result<TrackDescriptor> {
         let meta = std::fs::metadata(path)?;
         if !meta.is_file() {
             return Err(std::io::Error::other("not a file"));
@@ -1093,6 +1098,9 @@ impl PlayerCore {
         let track = Track::from_tags(path.to_path_buf(), tags, meta.len(), 0);
         let mut descriptor = TrackDescriptor::from(&track);
         descriptor.id = temporary_track_id(&hash);
+        // The descriptor keeps only the joined credit; the media controls want the list.
+        self.opened_artists
+            .insert(descriptor.id.clone(), track.artists);
         Ok(descriptor)
     }
 
@@ -1490,8 +1498,12 @@ impl PlayerCore {
         })
     }
 
-    /// The library's list of a track's artists (empty for a track it does not hold).
+    /// The list of a track's artists: the library's, or an opened file's own (empty when
+    /// neither knows the track).
     fn library_artists(&mut self, id: &TrackId) -> Vec<String> {
+        if let Some(a) = self.opened_artists.get(id) {
+            return a.clone();
+        }
         let library = &self.library;
         let index = self.library_index.get_or_insert_with(|| {
             library
