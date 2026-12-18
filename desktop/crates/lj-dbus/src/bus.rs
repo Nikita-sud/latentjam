@@ -39,6 +39,12 @@ pub const ALREADY_OWNER: u32 = 4;
 /// kernel only times a write that is blocked).
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long the handshake (authentication, `Hello`, `RequestName`) waits for the bus to answer.
+/// A live bus answers these in milliseconds; one that does not answer within the same two seconds
+/// as [`WRITE_TIMEOUT`] is stuck, and a reconnection running on its own thread must not wait on it
+/// for ever. [`serve`] lifts the limit: the serving thread sleeps in its read until a client calls.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// The sending side of a connection, shared by every thread that sends.
 pub struct Bus {
     writer: Mutex<UnixStream>,
@@ -93,6 +99,7 @@ impl Bus {
 
     /// Authenticates as `uid` over a fresh stream to a bus and says hello.
     pub fn open(mut stream: UnixStream, uid: u32) -> Result<(Arc<Bus>, Incoming)> {
+        stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
         auth::authenticate(&mut stream, uid)?;
         stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
         let mut incoming = Incoming {
@@ -221,9 +228,22 @@ pub fn connect(endpoint: &Endpoint) -> std::io::Result<UnixStream> {
 /// connection is closed so the bus drops our names).
 pub fn serve(
     bus: Arc<Bus>,
+    incoming: Incoming,
+    handle: impl FnMut(&Bus, Message) + Send + 'static,
+) -> std::io::Result<JoinHandle<()>> {
+    serve_then(bus, incoming, handle, || {})
+}
+
+/// [`serve`], and `ended` is called on the reading thread once the connection has ended and is
+/// closed: that is the moment a broken connection is found without anyone looking.
+pub fn serve_then(
+    bus: Arc<Bus>,
     mut incoming: Incoming,
     mut handle: impl FnMut(&Bus, Message) + Send + 'static,
+    ended: impl FnOnce() + Send + 'static,
 ) -> std::io::Result<JoinHandle<()>> {
+    // The handshake's limit ends here: from now on a quiet bus is a normal bus.
+    incoming.stream.set_read_timeout(None)?;
     std::thread::Builder::new()
         .name("dbus".into())
         .spawn(move || {
@@ -231,6 +251,7 @@ pub fn serve(
                 handle(&bus, m);
             }
             bus.close();
+            ended();
         })
 }
 

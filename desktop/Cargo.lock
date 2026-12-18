@@ -1644,6 +1644,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lj-listens"
+version = "0.1.0"
+dependencies = [
+ "lj-history",
+ "lj-library",
+ "lj-smart",
+ "miniz_oxide 0.9.1",
+]
+
+[[package]]
 name = "lj-map"
 version = "0.1.0"
 
