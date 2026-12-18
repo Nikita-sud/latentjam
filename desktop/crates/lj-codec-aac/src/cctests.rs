@@ -785,7 +785,7 @@ fn a_damaged_coupling_element_gives_a_silent_frame() {
 
 // ----------------------------------------------------------------- against ffmpeg's decoder
 
-fn ffmpeg() -> Option<String> {
+pub(crate) fn ffmpeg() -> Option<String> {
     [
         "/opt/homebrew/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",

@@ -265,6 +265,106 @@ mod tests {
         assert!(Program::from_configuration(1).unwrap().is_mono());
     }
 
+    /// ISO/IEC 14496-3 Table 1.19 (channelConfiguration): the elements of each configuration in
+    /// the order they are sent, and the speaker of each of their channels. The masks pin the
+    /// WAVE_FORMAT_EXTENSIBLE speaker bits `lj_core` gives these speakers.
+    #[test]
+    fn table_1_19_elements_in_order_and_their_speakers() {
+        use Kind::*;
+        let (c, l, r) = (FRONT_CENTER, FRONT_LEFT, FRONT_RIGHT);
+        type Elements<'a> = &'a [(Kind, &'a [u32])];
+        let cases: [(i32, Elements, u32); 9] = [
+            (1, &[(Single, &[c])], 0x4),
+            (2, &[(Pair, &[l, r])], 0x3),
+            (3, &[(Single, &[c]), (Pair, &[l, r])], 0x7),
+            // Cs, the rear surround centre.
+            (
+                4,
+                &[(Single, &[c]), (Pair, &[l, r]), (Single, &[BACK_CENTER])],
+                0x107,
+            ),
+            (
+                5,
+                &[
+                    (Single, &[c]),
+                    (Pair, &[l, r]),
+                    (Pair, &[BACK_LEFT, BACK_RIGHT]),
+                ],
+                0x37,
+            ),
+            (
+                6,
+                &[
+                    (Single, &[c]),
+                    (Pair, &[l, r]),
+                    (Pair, &[BACK_LEFT, BACK_RIGHT]),
+                    (Lfe, &[LOW_FREQUENCY]),
+                ],
+                0x3F,
+            ),
+            // Centre, left and right centre front (inner pair), left and right outside front
+            // (outer pair), surround pair, LFE.
+            (
+                7,
+                &[
+                    (Single, &[c]),
+                    (Pair, &[FRONT_LEFT_OF_CENTER, FRONT_RIGHT_OF_CENTER]),
+                    (Pair, &[l, r]),
+                    (Pair, &[BACK_LEFT, BACK_RIGHT]),
+                    (Lfe, &[LOW_FREQUENCY]),
+                ],
+                0xFF,
+            ),
+            // 6.1: surround pair, rear surround centre (Cs), LFE.
+            (
+                11,
+                &[
+                    (Single, &[c]),
+                    (Pair, &[l, r]),
+                    (Pair, &[SIDE_LEFT, SIDE_RIGHT]),
+                    (Single, &[BACK_CENTER]),
+                    (Lfe, &[LOW_FREQUENCY]),
+                ],
+                0x70F,
+            ),
+            // 7.1: surround pair (Ls Rs), rear surround pair (Lsr Rsr), LFE.
+            (
+                12,
+                &[
+                    (Single, &[c]),
+                    (Pair, &[l, r]),
+                    (Pair, &[SIDE_LEFT, SIDE_RIGHT]),
+                    (Pair, &[BACK_LEFT, BACK_RIGHT]),
+                    (Lfe, &[LOW_FREQUENCY]),
+                ],
+                0x63F,
+            ),
+        ];
+        for (config, elements, mask) in cases {
+            let p = Program::from_configuration(config).unwrap();
+            assert_eq!(p.layout.mask, mask, "configuration {config}");
+            assert_eq!(p.slots.len(), elements.len(), "configuration {config}");
+            for (slot, (kind, speakers)) in p.slots.iter().zip(elements) {
+                assert_eq!(slot.kind, *kind, "configuration {config}");
+                for (k, &speaker) in speakers.iter().enumerate() {
+                    let at = p.output[slot.first + k];
+                    assert_eq!(
+                        p.layout.speaker(at),
+                        Some(speaker),
+                        "configuration {config}, element channel {}",
+                        slot.first + k
+                    );
+                }
+            }
+        }
+        // 0 is a program config element's; 8 to 10 and 15 are reserved; 13 (22.2) and 14 (7.1
+        // with a front height pair) are not decoded.
+        for config in [0, 8, 9, 10, 13, 14, 15] {
+            assert!(Program::from_configuration(config).is_none(), "{config}");
+            assert!(!crate::config::configuration_supported(config));
+        }
+    }
+
     fn el(is_cpe: bool, tag: u8) -> PceElement {
         PceElement { is_cpe, tag }
     }
