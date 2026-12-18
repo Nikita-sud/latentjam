@@ -175,9 +175,54 @@ pl: Przewiń w prawo
 en: SMART keeps this playlist’s tracks together.
 pl: SMART trzyma utwory tej playlisty razem.
 
-[m3u_soon]
-en: M3U files are not in the desktop app yet
-pl: Pliki M3U nie są jeszcze obsługiwane w aplikacji na komputer
+[m3u_files]
+## The kind of file in the system's file chooser when importing or exporting a playlist.
+en: M3U playlists
+pl: Playlisty M3U
+
+[m3u_exported]
+## After "Export as M3U" wrote the file; %1$s is the file's name.
+en: Playlist saved as %1$s
+pl: Zapisano playlistę jako %1$s
+
+[m3u_not_in_library]
+## The import report: why a line of an M3U file found no track.
+en: Not in your library
+pl: Nie ma w bibliotece
+
+[m3u_ambiguous]
+en: More than one track matches
+pl: Pasuje więcej niż jeden utwór
+
+[m3u_contradicted]
+en: Its details point to a different track
+pl: Jego dane wskazują inny utwór
+
+[m3u_not_a_file]
+en: Not a file
+pl: To nie jest plik
+
+[m3u_line_too_long]
+en: The line is too long
+pl: Wiersz jest za długi
+
+[m3u_control_characters]
+en: The line has unreadable characters
+pl: Wiersz zawiera nieczytelne znaki
+
+[m3u_stream]
+## The import report: a line naming an internet stream, not a file; %1$s is its scheme (http, rtsp).
+en: An internet stream (%1$s), not a file
+pl: Strumień internetowy (%1$s), nie plik
+
+[m3u_unreadable]
+## The import report: an M3U file that could not be read at all.
+en: This file could not be read
+pl: Nie udało się odczytać tego pliku
+
+[m3u_too_many]
+en: Too many lines: this file was not read
+pl: Za dużo wierszy: ten plik nie został odczytany
 
 [playlists_empty]
 en: Create a playlist to keep your music together.

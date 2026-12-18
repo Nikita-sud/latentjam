@@ -1,0 +1,392 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! M3U playlists in and out, as the phone does it (`PlaylistM3uImport.kt`, `PlaylistM3u.kt`).
+//!
+//! Import: the files (picked, opened with the app, or dropped on the window) are read and matched
+//! off the window's thread; the report comes first, and nothing is written until a choice in it:
+//! a new playlist per file that found tracks, or the found tracks added to Favorites. Where the
+//! phone says only "Found 12 of 20 tracks", the window also lists each file's lines that found
+//! nothing, and why.
+//!
+//! Export: a playlist (its own order) or Favorites (newest first) to a `.m3u8` file chosen in the
+//! system's "save as" chooser. Rows are absolute paths unless "Relative paths in exported
+//! playlists" is on (the phone's setting, off by default).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use iced::Task;
+use lj_library::m3u::{
+    export_file_name, export_m3u_file, import_m3u_file, is_m3u_file_name, ExportOptions,
+    ImportReport, M3uLibrary, PathStyle, Platform, UnresolvedReason,
+};
+use lj_player::Command;
+
+use super::extra::{run_blocking, Dialog};
+use super::{App, Message};
+use crate::strings as s;
+
+/// The file types the choosers offer.
+const EXTENSIONS: [&str; 2] = ["m3u8", "m3u"];
+
+#[derive(Debug, Clone)]
+pub enum M3 {
+    /// "Import M3U": the system's chooser.
+    Import,
+    Picked(Option<Vec<PathBuf>>),
+    /// Playlist files to import (opened with the app, dropped, or picked).
+    Open(Vec<PathBuf>),
+    /// A file dropped on the window; the drops of one gesture are taken together.
+    Dropped(PathBuf),
+    DropsDone,
+    /// The files read and matched.
+    Read(Arc<Offer>),
+    NewPlaylists,
+    Favorites,
+    /// "Export as M3U" of a playlist (its id), or of Favorites (`None`).
+    Export(Option<String>),
+    ExportTo(Arc<Export>, Option<PathBuf>),
+    Exported(Result<String, String>),
+    RelativePaths(bool),
+}
+
+/// One picked file and what came of it.
+#[derive(Debug, Clone)]
+pub struct FileReport {
+    pub file_name: String,
+    /// `Err`: the file could not be read (gone, not readable, past the size bound).
+    pub report: Result<ImportReport, ()>,
+}
+
+/// What the files come to, shown before anything is written (the phone's `M3uImportOffer`).
+#[derive(Debug, Clone, Default)]
+pub struct Offer {
+    pub files: Vec<FileReport>,
+}
+
+impl Offer {
+    /// The files that were read and have lines (the phone leaves the others out and counts them
+    /// as skipped).
+    pub fn imports(&self) -> impl Iterator<Item = &ImportReport> {
+        self.files
+            .iter()
+            .filter_map(|f| f.report.as_ref().ok())
+            .filter(|r| r.entries_total > 0 && !r.too_many_entries)
+    }
+
+    /// The files that become playlists: those with at least one found track.
+    pub fn playlists(&self) -> Vec<ImportReport> {
+        self.imports()
+            .filter(|r| !r.resolved.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    pub fn skipped(&self) -> usize {
+        self.files.len() - self.imports().count()
+    }
+
+    /// Lines of the files, found or not.
+    pub fn entry_count(&self) -> usize {
+        self.imports().map(|r| r.entries_total).sum()
+    }
+
+    /// Lines that found their track.
+    pub fn matched_count(&self) -> usize {
+        self.imports().map(|r| r.resolved.len()).sum()
+    }
+
+    /// The found tracks in the files' order, each once.
+    pub fn matched(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.imports()
+            .flat_map(|r| r.tracks())
+            .map(|t| t.0)
+            .filter(|t| seen.insert(t.clone()))
+            .collect()
+    }
+
+    /// Whether one file is offered (the files left out aside): the phone's single-playlist
+    /// wording.
+    pub fn single(&self) -> bool {
+        self.imports().count() <= 1
+    }
+
+    /// The sheet's title: the one file's playlist name, or how many files are offered.
+    pub fn title(&self) -> String {
+        if self.single() {
+            return self
+                .imports()
+                .next()
+                .and_then(|r| r.name.clone())
+                .unwrap_or_else(|| s::playlist_imported_name().to_string());
+        }
+        s::m3u_import_playlists(self.imports().count())
+    }
+
+    /// "Found 12 of 20 tracks", and the files left out.
+    pub fn found_line(&self) -> String {
+        let found = s::m3u_import_found(self.matched_count(), self.entry_count());
+        match self.skipped() {
+            0 => found,
+            n => format!("{found} \u{b7} {}", s::m3u_import_skipped(n)),
+        }
+    }
+
+    /// The snackbar after the playlists were made (`m3uImportedMessage`): how many tracks they
+    /// hold, or how many of the lines came in when some found nothing.
+    pub fn imported_message(&self) -> String {
+        let (found, of) = (self.matched_count(), self.entry_count());
+        if found == of {
+            s::m3u_imported_all(self.playlists().iter().map(|r| r.tracks().len()).sum())
+        } else {
+            s::m3u_imported_partial(found, of)
+        }
+    }
+}
+
+/// Why a line found no track, in the window's words.
+pub fn reason_words(r: UnresolvedReason) -> &'static str {
+    match r {
+        UnresolvedReason::NotInLibrary => s::m3u_not_in_library(),
+        UnresolvedReason::Ambiguous => s::m3u_ambiguous(),
+        UnresolvedReason::Contradicted => s::m3u_contradicted(),
+        UnresolvedReason::NotAFile => s::m3u_not_a_file(),
+        UnresolvedReason::LineTooLong => s::m3u_line_too_long(),
+        UnresolvedReason::ControlCharacters => s::m3u_control_characters(),
+    }
+}
+
+/// A playlist to write: its name and tracks in order.
+#[derive(Debug)]
+pub struct Export {
+    pub name: String,
+    /// What the chooser offers (`export_file_name`).
+    pub file_name: String,
+    pub tracks: Vec<lj_library::Track>,
+    pub relative: bool,
+}
+
+/// Reads and matches `paths` against `tracks` (on a worker thread).
+pub fn read_files(paths: &[PathBuf], tracks: &[lj_library::Track]) -> Offer {
+    let library = M3uLibrary::new(
+        tracks.iter().map(|t| &**t),
+        &HashMap::new(),
+        Platform::current(),
+    );
+    Offer {
+        files: paths
+            .iter()
+            .map(|p| FileReport {
+                file_name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string()),
+                report: import_m3u_file(p, &library).map_err(|e| {
+                    eprintln!("[m3u] {} not read: {e}", p.display());
+                }),
+            })
+            .collect(),
+    }
+}
+
+/// Writes `export` to `target`: the file name, or why it failed.
+pub fn write_file(export: &Export, target: &Path) -> Result<String, String> {
+    let options = ExportOptions {
+        paths: if export.relative {
+            PathStyle::Relative
+        } else {
+            PathStyle::Absolute
+        },
+        platform: Platform::current(),
+    };
+    export_m3u_file(
+        target,
+        &export.name,
+        export.tracks.iter().map(|t| &**t),
+        &HashMap::new(),
+        options,
+    )
+    .map(|()| {
+        target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Splits opened or dropped paths into playlist files and the rest.
+pub fn split_playlists(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    paths
+        .into_iter()
+        .partition(|p| p.to_str().is_some_and(is_m3u_file_name) && p.is_file())
+}
+
+fn m3(m: M3) -> Message {
+    Message::M3u(m)
+}
+
+impl App {
+    pub(super) fn update_m3u(&mut self, m: M3) -> Task<Message> {
+        match m {
+            M3::Import => Task::perform(
+                lj_platform::pick_files(s::import_m3u(), s::m3u_files(), &EXTENSIONS),
+                |p| m3(M3::Picked(p)),
+            ),
+            M3::Picked(None) => Task::none(),
+            M3::Picked(Some(paths)) | M3::Open(paths) => {
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                let tracks = self.lib.tracks.clone();
+                run_blocking(
+                    move || Arc::new(read_files(&paths, &tracks)),
+                    |o| m3(M3::Read(o)),
+                )
+            }
+            M3::Dropped(path) => {
+                let first = self.x.dropped.is_empty();
+                self.x.dropped.push(path);
+                if first {
+                    Task::done(m3(M3::DropsDone))
+                } else {
+                    Task::none()
+                }
+            }
+            M3::DropsDone => {
+                let (lists, files) = split_playlists(std::mem::take(&mut self.x.dropped));
+                if !files.is_empty() {
+                    self.send(Command::OpenFiles(files));
+                }
+                if lists.is_empty() {
+                    Task::none()
+                } else {
+                    Task::done(m3(M3::Open(lists)))
+                }
+            }
+            M3::Read(offer) => {
+                let offer = match &self.x.dialog {
+                    // Files that come in while a report is open (a second drop) join it.
+                    Some(Dialog::M3u(old)) => {
+                        let mut files = old.files.clone();
+                        files.extend(offer.files.iter().cloned());
+                        Arc::new(Offer { files })
+                    }
+                    // Typed changes are not thrown away for it.
+                    Some(d) if d.has_changes() => {
+                        eprintln!("[m3u] a dialog with changes is open: the import is dropped");
+                        return Task::none();
+                    }
+                    _ => offer,
+                };
+                self.menu = None;
+                self.x.dialog = Some(Dialog::M3u(offer));
+                Task::none()
+            }
+            M3::NewPlaylists => {
+                let Some(Dialog::M3u(offer)) = self.x.dialog.take() else {
+                    return Task::none();
+                };
+                let reports = offer.playlists();
+                if reports.is_empty() {
+                    return Task::none();
+                }
+                let made = self
+                    .x
+                    .stores
+                    .create_from_imports(&reports, s::playlist_imported_name());
+                self.rebuild();
+                let text = match made.failure {
+                    None => offer.imported_message(),
+                    Some(e) => {
+                        eprintln!("[m3u] playlists not saved: {e}");
+                        if made.created.is_empty() {
+                            s::manage_failed().to_string()
+                        } else {
+                            s::m3u_playlists_partial(made.created.len(), reports.len())
+                        }
+                    }
+                };
+                self.show_snack(text)
+            }
+            M3::Favorites => {
+                let Some(Dialog::M3u(offer)) = self.x.dialog.take() else {
+                    return Task::none();
+                };
+                let missing: Vec<String> = offer
+                    .matched()
+                    .into_iter()
+                    .filter(|t| !self.x.stores.is_favorite(t))
+                    .collect();
+                if missing.is_empty() {
+                    return self.show_snack(s::favorites_added(0));
+                }
+                match self.x.stores.toggle_favorites(&missing) {
+                    Ok((added, _)) => {
+                        self.rebuild();
+                        self.show_snack(s::favorites_added(added))
+                    }
+                    Err(e) => {
+                        eprintln!("[m3u] favorites not saved: {e}");
+                        self.show_snack(s::manage_failed().to_string())
+                    }
+                }
+            }
+            M3::Export(id) => {
+                self.menu = None;
+                let (name, ids): (String, Vec<String>) = match &id {
+                    Some(id) => match self.x.stores.playlist(id) {
+                        Some(pl) => (pl.name.clone(), pl.track_ids.clone()),
+                        None => return Task::none(),
+                    },
+                    None => (
+                        s::auto_favorites().to_string(),
+                        self.x.stores.favorite_list.clone(),
+                    ),
+                };
+                let tracks: Vec<lj_library::Track> = ids
+                    .iter()
+                    .filter_map(|t| self.lib.by_id.get(t))
+                    .filter_map(|&i| self.lib.tracks.get(i).cloned())
+                    .collect();
+                let export = Arc::new(Export {
+                    file_name: export_file_name(&name),
+                    name,
+                    tracks,
+                    relative: self.settings.relative_playlist_paths,
+                });
+                let offered = export.file_name.clone();
+                Task::perform(
+                    async move {
+                        lj_platform::save_file(
+                            s::export_m3u(),
+                            &offered,
+                            s::m3u_files(),
+                            &EXTENSIONS,
+                        )
+                        .await
+                    },
+                    move |target| m3(M3::ExportTo(export.clone(), target)),
+                )
+            }
+            M3::ExportTo(_, None) => Task::none(),
+            M3::ExportTo(export, Some(target)) => run_blocking(
+                move || write_file(&export, &target),
+                |r| m3(M3::Exported(r)),
+            ),
+            M3::Exported(Ok(file)) => self.show_snack(s::m3u_exported(&file)),
+            M3::Exported(Err(e)) => {
+                eprintln!("[m3u] playlist not written: {e}");
+                self.show_snack(s::manage_failed().to_string())
+            }
+            M3::RelativePaths(on) => {
+                self.settings.relative_playlist_paths = on;
+                self.settings.save(&self.deps.dirs.data);
+                Task::none()
+            }
+        }
+    }
+}

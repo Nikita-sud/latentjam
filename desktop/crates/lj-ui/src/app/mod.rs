@@ -11,6 +11,7 @@ pub mod foryou;
 pub mod gate;
 pub mod keys;
 pub mod library;
+pub mod m3u;
 pub mod map;
 mod menus;
 pub mod pace;
@@ -170,6 +171,7 @@ pub enum Act {
     X(extra::X),
     ForYou(foryou::Fy),
     Map(map::Mp),
+    M3u(m3u::M3),
 }
 
 /// Menus that open under a button.
@@ -268,6 +270,10 @@ pub enum Message {
     ForYou(foryou::Fy),
     /// The Map page.
     Map(map::Mp),
+    /// M3U playlists in and out.
+    M3u(m3u::M3),
+    /// A request from outside the window (a playlist file opened with the app).
+    Outside(crate::Outside),
     /// A press the anchor widget took before the button under it.
     Nothing,
 }
@@ -616,9 +622,14 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         let plays = app.load_plays();
+        let outside = match app.deps.outside.take() {
+            Some(rx) => Task::run(rx, Message::Outside),
+            None => Task::none(),
+        };
         (
             app,
             Task::batch([
+                outside,
                 player_updates,
                 analysis_updates,
                 cover_results,
@@ -651,6 +662,9 @@ impl App {
                 iced::Event::Window(window::Event::Rescaled(s)) => Some(Message::Scale(s)),
                 iced::Event::Window(window::Event::Moved(p)) => Some(Message::Moved(p)),
                 iced::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
+                iced::Event::Window(window::Event::FileDropped(p)) => {
+                    Some(Message::M3u(m3u::M3::Dropped(p)))
+                }
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),

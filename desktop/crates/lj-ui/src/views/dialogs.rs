@@ -583,6 +583,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .into(),
         ),
         Dialog::AnalysisFailures => failures_dialog(app, f),
+        Dialog::M3u(offer) => m3u_dialog(app, f, offer),
         Dialog::HowSmart => modal(
             app,
             f,
@@ -632,6 +633,119 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
             .into(),
         ),
     })
+}
+
+/// How many of a file's lines that found nothing are listed; the rest are counted.
+const M3U_ROWS_SHOWN: usize = 200;
+
+/// What picked M3U files came to, before anything is written: the phone's title and "Found 12
+/// of 20 tracks", then each file's lines that found nothing and why, then the phone's choices.
+fn m3u_dialog<'a>(app: &'a App, f: &Frame, offer: &'a crate::app::m3u::Offer) -> El<'a> {
+    use crate::app::m3u::{reason_words, M3};
+    let p = app.look.p;
+    let look = app.look;
+    let several = offer.files.len() > 1;
+    let mut rows = column![].spacing(10);
+    for file in &offer.files {
+        let mut part = column![].spacing(4);
+        let summary = match &file.report {
+            Err(()) => s::m3u_unreadable().to_string(),
+            Ok(r) if r.too_many_entries => s::m3u_too_many().to_string(),
+            Ok(r) => s::m3u_import_found(r.resolved.len(), r.entries_total),
+        };
+        if several {
+            part = part.push(clip(file.file_name.clone(), BODY).color(p.on));
+            part = part.push(label(summary, SECONDARY, p.dim));
+        } else if file.report.is_err() || file.report.as_ref().is_ok_and(|r| r.too_many_entries) {
+            part = part.push(label(summary, SECONDARY, p.dim));
+        }
+        if let Ok(r) = &file.report {
+            // Every line that found nothing, in the file's order, with its line number.
+            let mut lines: Vec<(usize, &str, String)> = r
+                .unresolved
+                .iter()
+                .map(|u| (u.line, u.text.as_str(), reason_words(u.reason).to_string()))
+                .chain(
+                    r.unsupported
+                        .iter()
+                        .map(|u| (u.line, u.text.as_str(), s::m3u_stream(&u.scheme))),
+                )
+                .collect();
+            lines.sort_by_key(|l| l.0);
+            let more = lines.len().saturating_sub(M3U_ROWS_SHOWN);
+            for (line, text_, why) in lines.into_iter().take(M3U_ROWS_SHOWN) {
+                part = part.push(
+                    row![
+                        container(label(line.to_string(), CAPTION, p.dim))
+                            .width(Length::Fixed(44.0)),
+                        column![
+                            clip(text_.to_string(), SECONDARY).color(p.on),
+                            label(why, CAPTION, p.dim),
+                        ]
+                        .spacing(1)
+                        .width(Length::Fill),
+                    ]
+                    .spacing(8),
+                );
+            }
+            if more > 0 {
+                part = part.push(label(format!("+{more}"), CAPTION, p.dim));
+            }
+        }
+        rows = rows.push(part);
+    }
+    let playlists = offer.playlists().len();
+    let any = playlists > 0;
+    let body = column![
+        column![
+            title(app, &offer.title()),
+            label(offer.found_line(), BODY, p.dim),
+        ]
+        .spacing(4),
+        container(
+            scrollable(container(rows).padding(Padding {
+                top: 0.0,
+                right: 12.0,
+                bottom: 0.0,
+                left: 0.0,
+            }))
+            .style(styles::scrollbar(p))
+            .height(Length::Shrink),
+        )
+        .max_height(fields_room(f, 60.0)),
+        buttons(vec![
+            kind_button(
+                look,
+                Kind::Text,
+                s::cancel(),
+                None,
+                40.0,
+                Some(x(X::Cancel))
+            ),
+            kind_button(
+                look,
+                Kind::Text,
+                s::add_favorite(),
+                Some(crate::ui::icons::Icon::Favorite),
+                40.0,
+                any.then_some(Message::M3u(M3::Favorites))
+            ),
+            kind_button(
+                look,
+                Kind::Filled,
+                &if !offer.single() {
+                    s::new_playlist_count(playlists)
+                } else {
+                    s::new_playlist().to_string()
+                },
+                Some(crate::ui::icons::Icon::PlaylistAdd),
+                40.0,
+                any.then_some(Message::M3u(M3::NewPlaylists))
+            ),
+        ]),
+    ]
+    .spacing(20);
+    modal(app, f, 600.0, body.into())
 }
 
 /// The tracks the analysis could not analyse: each file and why.

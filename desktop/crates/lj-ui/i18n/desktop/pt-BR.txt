@@ -175,9 +175,54 @@ pt-BR: Rolar para a direita
 en: SMART keeps this playlist’s tracks together.
 pt-BR: O SMART mantém juntas as faixas desta playlist.
 
-[m3u_soon]
-en: M3U files are not in the desktop app yet
-pt-BR: Os arquivos M3U ainda não estão no app para computador
+[m3u_files]
+## The kind of file in the system's file chooser when importing or exporting a playlist.
+en: M3U playlists
+pt-BR: Playlists M3U
+
+[m3u_exported]
+## After "Export as M3U" wrote the file; %1$s is the file's name.
+en: Playlist saved as %1$s
+pt-BR: Playlist salva como %1$s
+
+[m3u_not_in_library]
+## The import report: why a line of an M3U file found no track.
+en: Not in your library
+pt-BR: Não está na sua biblioteca
+
+[m3u_ambiguous]
+en: More than one track matches
+pt-BR: Mais de uma faixa corresponde
+
+[m3u_contradicted]
+en: Its details point to a different track
+pt-BR: Os dados apontam para outra faixa
+
+[m3u_not_a_file]
+en: Not a file
+pt-BR: Não é um arquivo
+
+[m3u_line_too_long]
+en: The line is too long
+pt-BR: A linha é longa demais
+
+[m3u_control_characters]
+en: The line has unreadable characters
+pt-BR: A linha tem caracteres ilegíveis
+
+[m3u_stream]
+## The import report: a line naming an internet stream, not a file; %1$s is its scheme (http, rtsp).
+en: An internet stream (%1$s), not a file
+pt-BR: Uma transmissão da internet (%1$s), não um arquivo
+
+[m3u_unreadable]
+## The import report: an M3U file that could not be read at all.
+en: This file could not be read
+pt-BR: Não foi possível ler este arquivo
+
+[m3u_too_many]
+en: Too many lines: this file was not read
+pt-BR: Linhas demais: este arquivo não foi lido
 
 [playlists_empty]
 en: Create a playlist to keep your music together.

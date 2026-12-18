@@ -63,6 +63,7 @@ fn deps(root: &Path) -> Deps {
         player,
         analysis,
         smart,
+        outside: Default::default(),
     }
 }
 
@@ -601,5 +602,132 @@ fn the_tag_sheet_shows_matroska_tags_read_only() {
     let mut r = renderer("tiny-skia").expect("the software renderer");
     let (_, px) = render(&mut r, &a, "tags-matroska-read-only", None);
     assert!(px.iter().any(|&b| b != 0));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// "Import M3U": the report comes first (found lines, and each line that found nothing with its
+/// reason), nothing is written until a choice; a new playlist keeps the file's order, Favorites
+/// gets the found tracks; files that cannot be read or hold nothing are counted as skipped.
+/// "Export as M3U" writes absolute rows by default, relative ones when asked, and both read back.
+#[test]
+fn m3u_files_are_reported_then_imported_and_exported() {
+    use crate::app::extra::Dialog;
+    use crate::app::m3u::{read_files, split_playlists, write_file, Export, M3};
+    let root = scratch("m3u");
+    let mix = root.join("Road mix.m3u8");
+    std::fs::write(
+        &mix,
+        "#EXTM3U\n/music/t03.flac\n/music/t00.flac\n/music/missing.flac\n\
+         http://radio.example/stream\n/music/t03.flac\n",
+    )
+    .unwrap();
+    let empty = root.join("empty.m3u");
+    std::fs::write(&empty, "#EXTM3U\n").unwrap();
+    let gone = root.join("gone.m3u");
+    let mut a = app(&root, true, 1280.0, 800.0);
+
+    let offer = read_files(std::slice::from_ref(&mix), &a.lib.tracks);
+    assert_eq!((offer.matched_count(), offer.entry_count()), (3, 5));
+    assert_eq!(offer.title(), "Road mix");
+    assert_eq!(offer.found_line(), "Found 3 of 5 tracks");
+    let r = offer.files[0].report.as_ref().unwrap();
+    assert_eq!(r.unresolved.len(), 1);
+    assert_eq!(r.unsupported.len(), 1);
+    let _ = a.update(Message::M3u(M3::Read(Arc::new(offer))));
+    assert!(matches!(a.x.dialog, Some(Dialog::M3u(_))));
+    // Nothing is written before the choice.
+    assert!(a.x.stores.playlist_list.is_empty());
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let (_, px) = render(&mut r, &a, "m3u-report", None);
+    assert!(px.iter().any(|&b| b != 0));
+    let _ = a.update(Message::M3u(M3::NewPlaylists));
+    assert!(a.x.dialog.is_none());
+    let made = &a.x.stores.playlist_list;
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].name, "Road mix");
+    assert_eq!(
+        made[0].track_ids,
+        ["t03", "t00"],
+        "the file's order, each once"
+    );
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some("Imported 3 of 5 tracks")
+    );
+
+    // Several files: one that holds nothing and one that is gone are counted, not offered.
+    let offer = read_files(&[mix.clone(), empty, gone], &a.lib.tracks);
+    assert_eq!(offer.skipped(), 2);
+    // As on the phone: the files left out are counted, so one file is offered.
+    assert_eq!(offer.title(), "Road mix");
+    assert_eq!(
+        offer.found_line(),
+        "Found 3 of 5 tracks \u{b7} 2 files skipped"
+    );
+    assert_eq!(offer.playlists().len(), 1);
+    let _ = a.update(Message::M3u(M3::Read(Arc::new(offer))));
+    let (_, _) = render(&mut r, &a, "m3u-report-several", None);
+    let _ = a.update(Message::M3u(M3::Favorites));
+    let copy = root.join("Copy.m3u");
+    std::fs::copy(&mix, &copy).unwrap();
+    let two = read_files(&[mix.clone(), copy], &a.lib.tracks);
+    assert_eq!(
+        (two.title(), two.playlists().len()),
+        ("2 playlists".to_string(), 2)
+    );
+    assert!(a.x.stores.is_favorite("t03") && a.x.stores.is_favorite("t00"));
+    assert_eq!(
+        a.x.stores.playlist_list.len(),
+        1,
+        "Favorites makes no playlist"
+    );
+
+    // Export: absolute rows by default, in the playlist's order; relative ones read back too.
+    let tracks: Vec<lj_library::Track> = ["t03", "t00"]
+        .iter()
+        .map(|id| a.lib.tracks[*a.lib.by_id.get(id).unwrap()].clone())
+        .collect();
+    // A relative row needs a folder in common: the same tracks, kept beside the playlist.
+    let beside: Vec<lj_library::Track> = tracks
+        .iter()
+        .map(|t| {
+            let mut t = (**t).clone();
+            t.folder_path = Some(root.join("music").to_string_lossy().into_owned());
+            Arc::new(t)
+        })
+        .collect();
+    for relative in [false, true] {
+        let out = root.join("lists").join(format!("out-{relative}.m3u8"));
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let tracks = if relative { &beside } else { &tracks };
+        let export = Export {
+            name: "Road mix".into(),
+            file_name: lj_library::m3u::export_file_name("Road mix"),
+            tracks: tracks.clone(),
+            relative,
+        };
+        assert_eq!(export.file_name, "Road mix.m3u8");
+        assert_eq!(
+            write_file(&export, &out).as_deref(),
+            Ok(out.file_name().unwrap().to_str().unwrap())
+        );
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.starts_with("#EXTM3U\n#PLAYLIST:Road mix\n"), "{text}");
+        let rows: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        if relative {
+            assert_eq!(rows, ["../music/t03.flac", "../music/t00.flac"]);
+        } else {
+            assert_eq!(rows, ["/music/t03.flac", "/music/t00.flac"]);
+        }
+        let back = read_files(&[out], tracks);
+        assert_eq!(back.matched(), ["t03", "t00"], "{relative}: {text}");
+    }
+
+    // Dropped or opened files: playlists are imported, the rest played.
+    let song = root.join("song.flac");
+    std::fs::write(&song, b"x").unwrap();
+    let (lists, rest) = split_playlists(vec![song.clone(), mix.clone()]);
+    assert_eq!((lists, rest), (vec![mix.clone()], vec![song]));
+    assert!(crate::is_playlist_file(&mix));
     let _ = std::fs::remove_dir_all(&root);
 }

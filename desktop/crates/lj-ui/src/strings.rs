@@ -267,6 +267,35 @@ pub fn added_to_playlist(name: &str) -> String {
 pub fn removed_from_playlist(name: &str) -> String {
     f(tmpl::removed_from_playlist(), &[&name])
 }
+pub fn m3u_imported_all(n: usize) -> String {
+    count(tmpl::m3u_imported_all, n)
+}
+/// "Imported 3 of 5 tracks": the plural follows the whole.
+pub fn m3u_imported_partial(found: usize, of: usize) -> String {
+    f(tmpl::m3u_imported_partial(of as u64), &[&found, &of])
+}
+/// "Found 3 of 5 tracks": the plural follows the whole.
+pub fn m3u_import_found(found: usize, of: usize) -> String {
+    f(tmpl::m3u_import_found(of as u64), &[&found, &of])
+}
+pub fn m3u_import_playlists(n: usize) -> String {
+    count(tmpl::m3u_import_playlists, n)
+}
+pub fn m3u_import_skipped(n: usize) -> String {
+    count(tmpl::m3u_import_skipped, n)
+}
+pub fn m3u_playlists_partial(made: usize, of: usize) -> String {
+    f(tmpl::m3u_playlists_partial(), &[&made, &of])
+}
+pub fn new_playlist_count(n: usize) -> String {
+    count(tmpl::new_playlist_count, n)
+}
+pub fn m3u_exported(file: &str) -> String {
+    f(tmpl::m3u_exported(), &[&file])
+}
+pub fn m3u_stream(scheme: &str) -> String {
+    f(tmpl::m3u_stream(), &[&scheme])
+}
 pub fn playlist_missing(n: usize) -> String {
     count(tmpl::playlist_missing, n)
 }

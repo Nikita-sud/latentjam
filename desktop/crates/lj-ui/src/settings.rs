@@ -58,6 +58,8 @@ pub struct Settings {
     /// The window's language: "system" (the system's list of preferred languages) or a tag
     /// ("de", "pt-BR", "zh-Hans").
     pub language: String,
+    /// "Relative paths in exported playlists" (the phone's `relativePlaylistPaths`, off).
+    pub relative_playlist_paths: bool,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             smart_queue_length: lj_player::smart::DEFAULT_SMART_LOOKAHEAD,
             artist_variety: 2,
             learn_from_habits: true,
+            relative_playlist_paths: false,
         }
     }
 }
