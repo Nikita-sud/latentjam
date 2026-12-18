@@ -589,3 +589,9 @@ ro: Zoom
 [menu_bring_all_to_front]
 en: Bring All to Front
 ro: Adu-le pe toate în față
+
+[dup_find]
+## Settings → Library → Audio duplicates: the button that starts the comparison (the phone
+## compares as its page opens; the desktop compares when asked).
+en: Find duplicates
+ro: Găsește duplicatele

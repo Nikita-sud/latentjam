@@ -601,3 +601,9 @@ ar: تكبير/تصغير
 [menu_bring_all_to_front]
 en: Bring All to Front
 ar: إحضار الكل إلى الأمام
+
+[dup_find]
+## Settings → Library → Audio duplicates: the button that starts the comparison (the phone
+## compares as its page opens; the desktop compares when asked).
+en: Find duplicates
+ar: البحث عن التكرارات
