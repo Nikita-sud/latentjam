@@ -276,6 +276,9 @@ impl Measurer {
         std::thread::Builder::new()
             .name("loudness".into())
             .spawn(move || {
+                // Background work the listener is not waiting on: below the window and the
+                // player, as the map thread.
+                lj_platform::prio::lower_this_thread();
                 while let Ok(job) = inbox.recv() {
                     let keep = || {
                         theirs

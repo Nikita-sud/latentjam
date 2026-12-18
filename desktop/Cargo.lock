@@ -1702,6 +1702,7 @@ dependencies = [
  "lj-dsp",
  "lj-history",
  "lj-library",
+ "lj-platform",
  "lj-playback",
  "lj-tags",
  "serde",
