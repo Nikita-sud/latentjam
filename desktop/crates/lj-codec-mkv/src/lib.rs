@@ -5,11 +5,8 @@
 //! the app's own decoders: Opus, Vorbis, FLAC, AAC (with the legacy `A_AAC/MPEG2|4/...`
 //! CodecIDs), MPEG Layer I/II/III, ALAC and integer and float PCM.
 //!
-//! Positions. Block timestamps are rounded to the file's TimestampScale (usually 1 ms), so a
-//! block's sample position is the timestamp in samples snapped to the codec's packet grid
-//! (2.5 ms for Opus, the frame for AAC, MPEG and ALAC, the short block's hop for Vorbis, the
-//! first block's length for PCM); FLAC frames carry their own sample numbers. From the start
-//! the output is counted sample by sample, so a whole-file decode is exact. CodecDelay (or the
+//! Positions. From the start the output is counted sample by sample, so a whole-file decode
+//! is exact; after a seek see below. CodecDelay (or the
 //! OpusHead pre-skip when a file has no CodecDelay) is dropped from the start; DiscardPadding
 //! trims a block's end (positive) or start (negative). Duration is the Segment's Duration
 //! less CodecDelay (writers include the delay in it).
@@ -17,9 +14,23 @@
 //! Seeking. [`MkvDecoder::seek`] starts decoding before the target by the codec's pre-roll
 //! (SeekPreRoll, 80 ms at least for Opus) plus warm-up packets (Vorbis 1, AAC 2 or 8 with SBR,
 //! MPEG 10, as the crates' own readers do), drops everything before the target, and reports
-//! where the output really starts. Where the snapping grid is coarser than the TimestampScale
-//! (every codec here at 1 ms, except Vorbis with 128-sample short blocks at high rates) the
-//! landing is sample-exact.
+//! where the output really starts: the Cues give the cluster, or without them a walk over the
+//! cluster headers only (each cluster's Timestamp, never its blocks).
+//!
+//! Where a seek lands on the decoded timeline. A decode from the start counts samples, so it
+//! is exact; after a seek a block's position must come from timestamps, which are rounded to
+//! the TimestampScale and set by the writer's own convention (rounded or truncated to the
+//! tick; ffmpeg counts the samples of a first Vorbis packet, which decodes to nothing). So at
+//! open the first blocks' packet lengths (read from the packets, nothing decoded) are counted
+//! as the decode from the start counts them, which gives the writer's offset between
+//! timestamp and position. After a seek every block start before the target narrows the
+//! position (packets fall on the codec's grid: 2.5 ms for Opus, the frame for AAC, MPEG and
+//! ALAC, a quarter of the short block for Vorbis); where one timestamp leaves more than one
+//! grid point open (Vorbis with 128- or 256-sample short blocks at 1 ms ticks) the decode
+//! starts further back, and again further back while the timestamps leave it open. FLAC
+//! frames carry their own sample numbers. The output after a seek is then the decode from the
+//! start's, sample for sample for the codecs whose decode carries no state past the warm-up
+//! (Vorbis, FLAC, PCM, MPEG, ALAC); Opus and AAC restart from a pre-roll and converge.
 #![forbid(unsafe_code)]
 
 mod codecs;
@@ -113,6 +124,17 @@ pub struct MkvDecoder<R> {
     /// Output before this position is dropped (the delay, a seek's pre-roll).
     discard_before: i64,
     warmup_left: usize,
+    /// Where the writer's timestamps sit on the decoded timeline: the samples `o` for which
+    /// every block whose position is known exactly has `ticks(position + o)` equal to its
+    /// timestamp, ticks counted by truncation. A writer that rounds to the nearest tick has
+    /// `o` near half a tick; one that counts a first Vorbis packet's phantom samples (which
+    /// decode to nothing) has them in `o` too.
+    offset: Span,
+    /// After a seek, until the first sample is given: the corrections to the provisional
+    /// position that every block timestamp seen since agrees with.
+    anchor: Option<Span>,
+    /// The last settling left more than one grid point open.
+    unsure: bool,
     block: Option<BlockInfo>,
     next_frame: usize,
     pkt: Vec<f32>,
@@ -123,6 +145,60 @@ pub struct MkvDecoder<R> {
 
 fn ns_to_samples(ns: u64, rate: u32) -> i64 {
     ((ns as u128 * rate as u128 + 500_000_000) / 1_000_000_000).min(i64::MAX as u128) as i64
+}
+
+/// An inclusive range of samples.
+type Span = (i64, i64);
+
+fn intersect(a: Span, b: Span) -> Option<Span> {
+    let s = (a.0.max(b.0), a.1.min(b.1));
+    (s.0 <= s.1).then_some(s)
+}
+
+/// Blocks read at open (their packets' lengths only, nothing decoded) to see where the
+/// writer's timestamps sit on the decoded timeline.
+const LEARN_BLOCKS: usize = 64;
+
+/// Extra packets decoded before a seek target where one block timestamp leaves more than one
+/// point of the packet grid open: each block start among them narrows the position.
+const ANCHOR_PACKETS: i64 = 32;
+
+/// Tries of a seek, each from four times further back than the last.
+const SEEK_TRIES: usize = 4;
+
+/// The corrections (multiples of the grid) a span of allowed corrections offers: the one
+/// nearest zero, zero when there is none.
+fn nearest_on_grid(span: Span, grid: i64) -> i64 {
+    let g = grid.max(1);
+    let (lo, hi) = span;
+    if lo <= 0 && 0 <= hi {
+        return 0;
+    }
+    let c = if hi < 0 {
+        hi.div_euclid(g) * g
+    } else {
+        (lo + g - 1).div_euclid(g) * g
+    };
+    if lo <= c && c <= hi {
+        c
+    } else {
+        0
+    }
+}
+
+/// Where the samples of frame `i` of block `b`, `n` long, are kept: DiscardPadding trims the
+/// block's start (negative) or end (positive).
+fn kept_range(b: &BlockInfo, i: usize, n: usize, rate: u32) -> (usize, usize) {
+    let mut a = 0;
+    let mut e = n;
+    if i == 0 && b.discard_padding_ns < 0 {
+        a = (ns_to_samples(b.discard_padding_ns.unsigned_abs(), rate) as usize).min(n);
+    }
+    if i + 1 == b.frames && b.discard_padding_ns > 0 {
+        let trim = ns_to_samples(b.discard_padding_ns as u64, rate) as usize;
+        e = n - trim.min(n - a);
+    }
+    (a, e)
 }
 
 impl<R: Read + Seek + Send> MkvDecoder<R> {
@@ -177,7 +253,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         let duration_ms = info
             .duration_ns()
             .map(|d| d.saturating_sub(track.codec_delay_ns) / 1_000_000);
-        Ok(MkvDecoder {
+        let mut d = MkvDecoder {
             tick_ns: info.timestamp_scale.max(1),
             demux,
             rate,
@@ -189,6 +265,9 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             pos: None,
             discard_before: 0,
             warmup_left: 0,
+            offset: (0, 0),
+            anchor: None,
+            unsure: false,
             block: None,
             next_frame: 0,
             pkt: Vec::new(),
@@ -196,7 +275,9 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             pending_pos: 0,
             duration_ms,
             codec,
-        })
+        };
+        d.offset = d.learn_offset();
+        Ok(d)
     }
 
     pub fn demuxer(&self) -> &MkvDemuxer<R> {
@@ -208,16 +289,98 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         self.demux.damaged()
     }
 
-    /// The played-timeline position of a block's first sample.
+    /// The samples, in the played timeline, whose position plus the writer's offset is in the
+    /// tick `ts`: from `x - 1 ns` (half a nanosecond for a writer that rounded to the
+    /// nanosecond first) up to, not including, `x + tick`.
+    fn tick_window(&self, ts: i64) -> Span {
+        let tick = self.tick_ns as i128;
+        let x = (ts as i128 - self.origin as i128) * tick;
+        let rate = self.rate as i128;
+        let d = self.delay as i128;
+        let clamp = |v: i128| (v - d).clamp(i64::MIN as i128 / 4, i64::MAX as i128 / 4) as i64;
+        let ceil = |ns: i128| -(-ns * rate).div_euclid(1_000_000_000);
+        (clamp(ceil(x - 1)), clamp(ceil(x + tick) - 1))
+    }
+
+    /// Where a block with timestamp `ts` can start on the decoded timeline.
+    fn block_window(&self, ts: i64) -> Span {
+        let w = self.tick_window(ts);
+        (
+            w.0.saturating_sub(self.offset.1),
+            w.1.saturating_sub(self.offset.0),
+        )
+    }
+
+    /// Where, without anything else to go by, a block with timestamp `ts` starts: the middle
+    /// of the samples its timestamp allows, on the packet grid.
     fn block_pos(&self, ts: i64) -> i64 {
-        let ns = (ts as i128 - self.origin as i128) * self.tick_ns as i128;
-        let s = ns * self.rate as i128;
-        let mut s = (s + s.signum() * 500_000_000) / 1_000_000_000;
-        if self.grid > 1 {
-            let g = self.grid as i128;
-            s = (s + s.signum() * g / 2) / g * g;
+        let (lo, hi) = self.block_window(ts);
+        let s = (lo as i128 + hi as i128).div_euclid(2) + self.delay as i128;
+        let g = self.grid.max(1) as i128;
+        let s = (s + g / 2).div_euclid(g) * g;
+        s.clamp(i64::MIN as i128 / 4, i64::MAX as i128 / 4) as i64 - self.delay
+    }
+
+    /// Samples one block timestamp leaves open.
+    fn window_width(&self) -> i64 {
+        let tick = (self.tick_ns as u128 * self.rate as u128 / 1_000_000_000).min(1 << 40) as i64;
+        tick + (self.offset.1 - self.offset.0) + 4
+    }
+
+    /// How far the correction [`settle`](Self::settle) applies can move a position.
+    fn anchor_reach(&self) -> i64 {
+        2 * (self.window_width() + self.grid as i64)
+    }
+
+    /// Reads the first blocks (packet lengths only, as the codec tells them without decoding)
+    /// and counts their exact positions as a decode from the start does, for the offsets that
+    /// agree with all their timestamps; then goes back to the start. Without lengths, or
+    /// without a block to go by, the offsets of writers that round or truncate to the tick.
+    fn learn_offset(&mut self) -> Span {
+        let half = (self.tick_ns as u128 * self.rate as u128 / 2_000_000_000).min(1 << 40) as i64;
+        let guess = (-1, half + 1);
+        let mut o: Option<Span> = None;
+        let mut pos = -self.delay;
+        let mut state = 0u64;
+        'blocks: for _ in 0..LEARN_BLOCKS {
+            let b = match self.demux.next_block() {
+                Ok(Some(b)) => b,
+                _ => break,
+            };
+            for i in 0..b.frames {
+                let Some(n) = self.codec.scan_len(self.demux.frame(i), &mut state) else {
+                    break 'blocks;
+                };
+                let n = n.min(1 << 32) as usize;
+                if i == 0 && n > 0 {
+                    let w = self.tick_window(b.timestamp);
+                    let here = (w.0.saturating_sub(pos), w.1.saturating_sub(pos));
+                    match o.map_or(Some(here), |o| intersect(o, here)) {
+                        Some(x) => o = Some(x),
+                        // A timestamp that disagrees: what came before stands.
+                        None => break 'blocks,
+                    }
+                }
+                let (a, e) = kept_range(&b, i, n, self.rate);
+                pos = pos.saturating_add((e - a) as i64);
+            }
         }
-        s.clamp(i64::MIN as i128 / 2, i64::MAX as i128 / 2) as i64 - self.delay
+        self.demux.rewind();
+        // An offset of more than a second is no writer's rounding: timestamps then go unheeded
+        // beyond the guess.
+        o.filter(|o| o.0 > -(self.rate as i64) && o.1 < self.rate as i64)
+            .unwrap_or(guess)
+    }
+
+    /// Ends the narrowing after a seek: moves the provisional position by the correction
+    /// nearest zero that all timestamps seen allow.
+    fn settle(&mut self) {
+        if let (Some(a), Some(p)) = (self.anchor.take(), self.pos) {
+            let g = self.grid.max(1) as i64;
+            let first = -(-a.0).div_euclid(g) * g;
+            self.unsure = first.saturating_add(g) <= a.1;
+            self.pos = Some(p + nearest_on_grid(a, g));
+        }
     }
 
     /// Decodes until some output is pending; `false` at the end.
@@ -234,10 +397,16 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
                         self.block = Some(b);
                         self.next_frame = 0;
                     }
-                    Ok(None) => return Ok(false),
+                    Ok(None) => {
+                        self.settle();
+                        return Ok(false);
+                    }
                     Err(MkvError::Io(e)) => return Err(Error::Io(e)),
                     // Damage the demuxer could not step over ends the stream.
-                    Err(_) => return Ok(false),
+                    Err(_) => {
+                        self.settle();
+                        return Ok(false);
+                    }
                 }
             }
             let Some(b) = self.block else {
@@ -252,6 +421,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             if let Some(p) = self.codec.exact_position() {
                 self.pos = Some(p as i64 - self.delay);
                 self.warmup_left = 0;
+                self.anchor = None;
             } else if self.pos.is_none() {
                 if self.warmup_left > 0 {
                     self.warmup_left -= 1;
@@ -260,19 +430,32 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
                 if i != 0 {
                     continue;
                 }
-                self.pos = Some(self.block_pos(b.timestamp));
+                // From the start the first block is at the start, exactly; after a seek a
+                // first guess the timestamps that follow narrow.
+                self.pos = Some(if self.anchor.is_some() {
+                    self.block_pos(b.timestamp)
+                } else {
+                    -self.delay
+                });
             }
-            let mut a = 0;
-            let mut e = n;
-            if i == 0 && b.discard_padding_ns < 0 {
-                a = (ns_to_samples(b.discard_padding_ns.unsigned_abs(), self.rate) as usize).min(n);
+            if i == 0 && n > 0 {
+                if let (Some(a), Some(pos)) = (self.anchor, self.pos) {
+                    let w = self.block_window(b.timestamp);
+                    let here = (w.0.saturating_sub(pos), w.1.saturating_sub(pos));
+                    // A timestamp that disagrees with those before is passed over.
+                    self.anchor = Some(intersect(a, here).unwrap_or(a));
+                }
             }
-            if i + 1 == b.frames && b.discard_padding_ns > 0 {
-                let trim = ns_to_samples(b.discard_padding_ns as u64, self.rate) as usize;
-                e = n - trim.min(n - a);
+            let (a, e) = kept_range(&b, i, n, self.rate);
+            let kept = (e - a) as i64;
+            if self.anchor.is_some()
+                && self.discard_before - self.pos.unwrap_or(0) < kept + self.anchor_reach()
+            {
+                // Near the first sample to give (as near as a correction can move it): the
+                // position is as exact as the timestamps seen make it.
+                self.settle();
             }
             let pos = self.pos.unwrap_or(0);
-            let kept = (e - a) as i64;
             let lo = (self.discard_before - pos).clamp(0, kept);
             if lo < kept {
                 if self.pending.is_empty() {
@@ -291,14 +474,45 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
     /// Moves to sample `target` (played timeline) and returns where the output now starts.
     pub fn seek_sample(&mut self, target: u64) -> Result<u64> {
         let target = target.min(i64::MAX as u64 / 4) as i64;
+        let packet = self.codec.max_packet() as i64;
+        let mut margin = self.preroll + (self.codec.warmup() as i64 + 1) * packet;
+        // The decode may start up to the anchor's reach later than the first guess says.
+        margin += self.anchor_reach();
+        if self.grid as i64 <= self.window_width() {
+            margin += ANCHOR_PACKETS * packet;
+        }
+        let mut tries = 0;
+        let landed = loop {
+            tries += 1;
+            let (landed, from_start) = self.seek_from(target, margin)?;
+            // Started too late (the first block whose start counts came after the target: a
+            // block of many laced packets, a sparse cluster), or the timestamps before the
+            // target left the position open: again from further back.
+            let late = landed.is_some_and(|l| l > target) || self.unsure;
+            if from_start || !late || tries == SEEK_TRIES {
+                break landed;
+            }
+            margin = margin.saturating_mul(4).max(1);
+        };
+        Ok(match landed {
+            Some(l) => l.max(0),
+            // Past the end: the end.
+            None => self.pos.map_or(target, |p| p.clamp(0, target)),
+        } as u64)
+    }
+
+    /// One try of [`seek_sample`](Self::seek_sample): decoding from `margin` samples before
+    /// `target`. Returns where the output starts (`None` past the end) and whether the decode
+    /// started at the stream's start.
+    fn seek_from(&mut self, target: i64, margin: i64) -> Result<(Option<i64>, bool)> {
         self.pending.clear();
         self.block = None;
         self.next_frame = 0;
         self.pos = None;
+        self.anchor = None;
+        self.unsure = false;
         self.discard_before = target;
-        let margin =
-            self.preroll + (self.codec.warmup() as i64 + 1) * self.codec.max_packet() as i64;
-        let from = target + self.delay - margin;
+        let from = target.saturating_add(self.delay).saturating_sub(margin);
         let from_start = if from <= 0 {
             self.demux.rewind();
             true
@@ -311,12 +525,11 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         };
         self.codec.reset();
         self.warmup_left = if from_start { 0 } else { self.codec.warmup() };
-        if self.decode_next()? {
-            Ok(self.pending_pos.max(0) as u64)
-        } else {
-            // Past the end: the end.
-            Ok(self.pos.map_or(target, |p| p.clamp(0, target)) as u64)
+        if !from_start {
+            self.anchor = Some((i64::MIN / 4, i64::MAX / 4));
         }
+        let landed = self.decode_next()?.then_some(self.pending_pos);
+        Ok((landed, from_start))
     }
 }
 

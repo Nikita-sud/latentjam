@@ -76,6 +76,37 @@ fn check_seeks(file: &[u8], full: &[f32], ch: usize, targets: &[u64], exact: boo
     }
 }
 
+/// As [`check_seeks`] with `exact`, but compares only the first few thousand samples after
+/// each landing (and the length when the end is that near).
+fn check_seeks_near(file: &[u8], full: &[f32], ch: usize, targets: &[u64]) {
+    const NEAR: usize = 3000;
+    let mut d = open(file);
+    let total = full.len() / ch;
+    let mut buf = Vec::new();
+    for &t in targets {
+        let landed = d.seek_sample(t).expect("seek") as usize;
+        let t = (t as usize).min(total);
+        assert_eq!(landed, t, "landed for target {t}");
+        let mut got = Vec::new();
+        while got.len() < NEAR * ch {
+            if d.read(&mut buf).expect("read") == 0 {
+                assert_eq!(got.len(), (total - t) * ch, "length after {t}");
+                break;
+            }
+            got.extend_from_slice(&buf);
+        }
+        let n = got.len().min(full.len() - t * ch);
+        assert!(got[..n] == full[t * ch..t * ch + n], "samples after {t}");
+    }
+}
+
+fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
 // --- PCM ----------------------------------------------------------------------------------
 
 fn pcm_track(id: &str, bits: u64, ch: u64) -> MuxTrack {
@@ -299,6 +330,97 @@ fn vorbis_matches_the_ogg_path() {
     }
 }
 
+/// A Vorbis stream in Matroska. `floor_ticks`: the writer truncates timestamps to the tick
+/// instead of rounding them.
+fn vorbis_file(s: &lj_codec_vorbis::testenc::Stream, o: &Options, floor_ticks: bool) -> Vec<u8> {
+    use lj_codec_vorbis::testenc::*;
+    let cfg = s.cfg;
+    let private = xiph_private(&[&ident_packet(&cfg), &comment_packet(), &setup_packet(&cfg)]);
+    let track = MuxTrack::audio("A_VORBIS", private, cfg.rate as f64, cfg.channels as u64);
+    let tick = o.timestamp_scale as i64;
+    let p: Vec<MuxPacket> = s
+        .packets
+        .iter()
+        .enumerate()
+        .map(|(k, d)| {
+            let start = if k == 0 { 0 } else { s.ends[k - 1] };
+            let mut ns = start * 1_000_000_000 / cfg.rate as i64;
+            if floor_ticks {
+                // The muxer rounds to the tick: hand it the tick's start.
+                ns = ns / tick * tick;
+            }
+            MuxPacket {
+                ts_ns: ns,
+                data: d.clone(),
+                discard_padding_ns: 0,
+            }
+        })
+        .collect();
+    lj_mkv::mux::mux(&track, &p, o)
+}
+
+/// Seeks into Vorbis whose packet grid (a quarter of the short block) is finer than the
+/// TimestampScale: the landing and every sample after it match the straight decode, with and
+/// without Cues, at the start, the end and around cluster boundaries, for writers that round
+/// and that truncate timestamps.
+#[test]
+fn vorbis_seeks_are_sample_exact_on_a_grid_finer_than_a_tick() {
+    use lj_codec_vorbis::testenc::Config;
+    let mut r = Rng(41);
+    for (rate, exps) in [
+        (48000, [7, 10]),
+        (44100, [7, 9]),
+        (96000, [8, 11]),
+        (44100, [8, 11]),
+    ] {
+        let cfg = Config {
+            channels: 2,
+            rate,
+            exps,
+            residue_type: 2,
+            couple: true,
+        };
+        let blocks: Vec<bool> = (0..240).map(|_| !r.next().is_multiple_of(3)).collect();
+        let s = lj_codec_vorbis::testenc::stream(cfg, 23, &blocks);
+        for floor_ticks in [false, true] {
+            for o in [
+                Options {
+                    cluster_ns: 250_000_000,
+                    ..Options::default()
+                },
+                Options {
+                    lacing: Lacing::Xiph,
+                    per_block: 3,
+                    cluster_ns: 200_000_000,
+                    cues: false,
+                    ..Options::default()
+                },
+                Options {
+                    cues: false,
+                    unknown_sizes: true,
+                    cluster_ns: 300_000_000,
+                    ..Options::default()
+                },
+            ] {
+                let f = vorbis_file(&s, &o, floor_ticks);
+                let want = drain(&mut open(&f));
+                let total = (want.len() / 2) as u64;
+                let mut targets =
+                    vec![0, 1, 31, 32, 33, total / 3, total / 2 + 7, total - 1, total];
+                // Around each cluster boundary.
+                let c = rate as u64 * o.cluster_ns / 1_000_000_000;
+                for k in 1..total / c {
+                    targets.extend([k * c - 1, k * c, k * c + 1]);
+                }
+                for _ in 0..20 {
+                    targets.push(r.next() % total);
+                }
+                check_seeks_near(&f, &want, 2, &targets);
+            }
+        }
+    }
+}
+
 // --- Opus ---------------------------------------------------------------------------------
 
 fn opus_head(ch: u8, pre_skip: u16) -> Vec<u8> {
@@ -396,6 +518,15 @@ fn opus_matches_the_ogg_path_with_delay_and_end_trim() {
         );
         // From the start it is exact.
         check_seeks(&f, &want, 2, &[0, 100, 3000], true);
+        // After the pre-roll the output is the straight decode's, within float tolerance.
+        let mut d = open(&f);
+        for t in [4000u64, 7777, 48_000, 100_000, frames - 3000] {
+            assert_eq!(d.seek_sample(t).unwrap(), t);
+            let rest = drain(&mut d);
+            assert_eq!(rest.len(), want.len() - t as usize * 2);
+            let worst = max_diff(&rest, &want[t as usize * 2..]);
+            assert!(worst <= 1e-4, "Opus after {t}: {worst}");
+        }
     }
 }
 
@@ -567,6 +698,123 @@ fn alac_matches_its_frame_decoder() {
     let f = mux(&track, &timed(&packets, &lens, 44100), &Options::default());
     assert!(drain(&mut open(&f)) == want);
     check_seeks(&f, &want, 2, &[0, 5, 4096, 40_000, 50_151], true);
+}
+
+// --- Files from another writer --------------------------------------------------------------
+
+/// Matroska files written by ffmpeg (run as a black box on a generated two-tone chirp: its own
+/// muxer, libvorbis, libopus, its AAC and FLAC encoders), with Cues (a file) and without them
+/// (written to a pipe, so the muxer cannot go back), small clusters: every seek lands on its
+/// target and gives the straight decode's samples, exactly for Vorbis and FLAC, within a small
+/// tolerance for Opus and AAC (their decoders restart from a pre-roll). Run with `--ignored
+/// --nocapture`; needs ffmpeg, writes only temporary files.
+#[test]
+#[ignore]
+fn seeks_in_ffmpeg_files_match_the_straight_decode() {
+    use std::process::{Command, Stdio};
+    let Some(ff) = [
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+    ]
+    .into_iter()
+    .find(|p| std::path::Path::new(p).exists()) else {
+        eprintln!("no ffmpeg");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("lj-mkv-seek-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases: [(&str, u32, &[&str], bool); 7] = [
+        ("vorbis", 44100, &["-c:a", "libvorbis", "-q:a", "4"], true),
+        ("vorbis", 48000, &["-c:a", "libvorbis", "-q:a", "2"], true),
+        ("vorbis", 22050, &["-c:a", "libvorbis"], true),
+        ("vorbis", 96000, &["-c:a", "libvorbis"], true),
+        ("opus", 48000, &["-c:a", "libopus", "-b:a", "96k"], false),
+        ("aac", 44100, &["-c:a", "aac", "-b:a", "128k"], false),
+        ("flac", 44100, &["-c:a", "flac"], true),
+    ];
+    let mut r = Rng(99);
+    for (name, rate, codec, exact) in cases {
+        let src = format!(
+            "aevalsrc=0.3*sin(2*PI*440*t)+0.2*sin(2*PI*(200+300*t)*t)|0.3*sin(2*PI*660*t)+0.1*sin(2*PI*3000*t*t/8):s={rate}:d=8"
+        );
+        for cues in [true, false] {
+            let mut args: Vec<String> = [
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &src,
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            args.extend(codec.iter().map(|s| s.to_string()));
+            args.extend(["-cluster_time_limit", "300", "-f", "matroska"].map(String::from));
+            let bytes = if cues {
+                let out = dir.join(format!("{name}-{rate}.mka"));
+                args.push("-y".into());
+                args.push(out.display().to_string());
+                assert!(Command::new(ff).args(&args).status().unwrap().success());
+                std::fs::read(&out).unwrap()
+            } else {
+                args.push("pipe:1".into());
+                let o = Command::new(ff)
+                    .args(&args)
+                    .stdout(Stdio::piped())
+                    .output()
+                    .unwrap();
+                assert!(o.status.success());
+                o.stdout
+            };
+            let mut d = open(&bytes);
+            assert_eq!(d.demuxer().has_cues(), cues, "{name} {rate}");
+            let ch = d.format().channels as usize;
+            let full = drain(&mut d);
+            let total = (full.len() / ch) as u64;
+            let mut targets = vec![0, 1, 63, 64, 65, 1000, total / 2, total - 1, total];
+            for _ in 0..60 {
+                targets.push(r.next() % total);
+            }
+            let mut worst = 0f32;
+            for &t in &targets {
+                let landed = d.seek_sample(t).expect("seek");
+                assert_eq!(landed, t, "{name} {rate} cues {cues}: landed");
+                let mut got = Vec::new();
+                let mut buf = Vec::new();
+                while got.len() < 4096 * ch && d.read(&mut buf).unwrap() > 0 {
+                    got.extend_from_slice(&buf);
+                }
+                let from = t as usize * ch;
+                if got.len() < 4096 * ch {
+                    assert_eq!(
+                        got.len(),
+                        full.len() - from,
+                        "{name} {rate}: length after {t}"
+                    );
+                }
+                let n = got.len().min(full.len() - from);
+                let diff = max_diff(&got[..n], &full[from..from + n]);
+                if exact {
+                    assert!(
+                        diff == 0.0,
+                        "{name} {rate} cues {cues}: samples after {t} differ by {diff}"
+                    );
+                }
+                worst = worst.max(diff);
+            }
+            eprintln!(
+                "{name} {rate} Hz, cues {cues}: {} targets, worst difference {worst}",
+                targets.len()
+            );
+            if !exact {
+                assert!(worst < 5e-3, "{name} {rate}: {worst}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- Not ours, damage ---------------------------------------------------------------------
