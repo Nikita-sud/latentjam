@@ -130,7 +130,15 @@ pub fn run(deps: Deps) -> iced::Result {
             fullsize_content_view: true,
         }
     };
-    #[cfg(not(target_os = "macos"))]
+    // Linux: the window's Wayland app id and X11 `WM_CLASS` are the `.desktop` file's name, which
+    // MPRIS names too; the desktop takes the window's name and icon from that file. Left empty,
+    // iced would give the window an empty id and class.
+    #[cfg(target_os = "linux")]
+    let platform_specific = window::settings::PlatformSpecific {
+        application_id: lj_platform::desktop_entry::APP_ID.to_string(),
+        ..window::settings::PlatformSpecific::default()
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let platform_specific = window::settings::PlatformSpecific::default();
     iced::application(move || App::boot(deps.clone()), App::update, App::view)
         .title(App::title)

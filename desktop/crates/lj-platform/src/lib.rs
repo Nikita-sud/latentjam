@@ -33,6 +33,10 @@ pub mod power;
 /// The user's preferred languages, most preferred first.
 pub mod languages;
 
+/// The program's id on a Linux desktop (the `.desktop` file, the window's app id, MPRIS) and the
+/// file types it opens.
+pub mod desktop_entry;
+
 /// The licence files installed with the program, and opening a file in the system's app for it.
 pub mod docs;
 
