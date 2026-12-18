@@ -1,0 +1,299 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+// Kotlin: app/LocalBackup.kt — LocalBackupService.TrackReferenceResolver, IndexedTrack,
+// NormalizedReference, MetadataKey, MetadataCandidates, normalizedBackupIdentity and
+// backupDurationsNear.
+
+//! Which track of this library a backup's reference names, by the phone's rule:
+//!
+//! 1. The id still names a track: taken when the reference fits it (every field it gives equal
+//!    after [`crate::kt::normalized_identity`], the length within 2 s), or, for a reference that
+//!    is its id alone, while every described reference of the backup fits its id's track.
+//! 2. Else the title (with the artist and album the reference gives) names one track within 2 s
+//!    of the saved length, or several of which exactly one has the saved length.
+//! 3. Else, on the device that made the backup (its ids trusted), the id's track if its length is
+//!    within 2 s: the tags were edited since.
+
+use std::collections::{HashMap, HashSet};
+
+use lj_library::TrackDescriptor;
+
+use crate::codec::TrackReference;
+use crate::kt::normalized_identity;
+
+/// The length difference two copies of one recording may show.
+pub const DURATION_TOLERANCE_MS: i64 = 2_000;
+
+/// `backupDurationsNear`, with the JVM's wrapping arithmetic.
+pub fn durations_near(first: i64, second: i64) -> bool {
+    if first >= second {
+        second >= first.wrapping_sub(DURATION_TOLERANCE_MS)
+    } else {
+        first >= second.wrapping_sub(DURATION_TOLERANCE_MS)
+    }
+}
+
+struct IndexedTrack<'a> {
+    track: &'a TrackDescriptor,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+}
+
+struct NormalizedReference {
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_ms: Option<i64>,
+}
+
+impl NormalizedReference {
+    fn new(reference: &TrackReference) -> Self {
+        NormalizedReference {
+            title: normalized_identity(reference.title.as_deref()),
+            artist: normalized_identity(reference.artist.as_deref()),
+            album: normalized_identity(reference.album.as_deref()),
+            duration_ms: reference.duration_ms,
+        }
+    }
+
+    fn has_identity(&self) -> bool {
+        self.title.is_some()
+            || self.artist.is_some()
+            || self.album.is_some()
+            || self.duration_ms.is_some()
+    }
+
+    fn is_compatible_with(&self, track: &IndexedTrack<'_>) -> bool {
+        (self.title.is_none() || self.title == track.title)
+            && (self.artist.is_none() || self.artist == track.artist)
+            && (self.album.is_none() || self.album == track.album)
+            && self.duration_ms.is_none_or(|saved| {
+                track
+                    .track
+                    .duration_ms
+                    .is_some_and(|current| durations_near(saved, current))
+            })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MetadataKey {
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+}
+
+/// The library's tracks under one metadata key, sorted by length when first asked.
+struct MetadataCandidates {
+    tracks: Vec<usize>,
+    duration_sorted: std::cell::OnceCell<Vec<(i64, usize)>>,
+}
+
+impl MetadataCandidates {
+    fn unique_near(&self, indexed: &[IndexedTrack<'_>], duration_ms: Option<i64>) -> Option<usize> {
+        let Some(duration) = duration_ms else {
+            return (self.tracks.len() == 1).then(|| self.tracks[0]);
+        };
+        let sorted = self.duration_sorted.get_or_init(|| {
+            let mut sorted: Vec<(i64, usize)> = self
+                .tracks
+                .iter()
+                .filter_map(|i| indexed[*i].track.duration_ms.map(|d| (d, *i)))
+                .collect();
+            sorted.sort_by_key(|(d, _)| *d);
+            sorted
+        });
+        let minimum = duration.wrapping_sub(DURATION_TOLERANCE_MS).max(0);
+        let maximum = if duration > i64::MAX - DURATION_TOLERANCE_MS {
+            i64::MAX
+        } else {
+            duration + DURATION_TOLERANCE_MS
+        };
+        let first = sorted.partition_point(|(d, _)| *d < minimum);
+        let after_last = sorted.partition_point(|(d, _)| *d <= maximum);
+        if after_last.saturating_sub(first) == 1 {
+            return Some(sorted[first].1);
+        }
+        // Several copies within the tolerance: the one of exactly the saved length is the file the
+        // reference was made from; two of that length stay unresolved.
+        let exact_first = sorted.partition_point(|(d, _)| *d < duration);
+        let exact_after = sorted.partition_point(|(d, _)| *d <= duration);
+        (exact_after.saturating_sub(exact_first) == 1).then(|| sorted[exact_first].1)
+    }
+}
+
+/// The library indexed once for a whole restore (`TrackReferenceResolver`).
+pub struct Resolver<'a> {
+    indexed: Vec<IndexedTrack<'a>>,
+    normalized_by_id: HashMap<&'a str, NormalizedReference>,
+    exact_by_id: HashMap<&'a str, usize>,
+    metadata_by_key: HashMap<MetadataKey, MetadataCandidates>,
+    ids_preserved: bool,
+    ids_trusted: bool,
+}
+
+impl<'a> Resolver<'a> {
+    /// `tracks` without repeated ids (the first of each kept, as the caller's `distinctBy`).
+    pub fn new(tracks: &'a [TrackDescriptor], references: &'a [TrackReference]) -> Self {
+        let normalized_by_id: HashMap<&str, NormalizedReference> = references
+            .iter()
+            .map(|r| (r.original_id.as_str(), NormalizedReference::new(r)))
+            .collect();
+        let requested: HashSet<MetadataKey> = normalized_by_id
+            .values()
+            .filter_map(|r| {
+                r.title.as_ref().map(|title| MetadataKey {
+                    title: title.clone(),
+                    artist: r.artist.clone(),
+                    album: r.album.clone(),
+                })
+            })
+            .collect();
+        let indexed: Vec<IndexedTrack<'a>> = tracks
+            .iter()
+            .map(|track| IndexedTrack {
+                track,
+                title: normalized_identity(track.title.as_deref()),
+                artist: normalized_identity(track.artist.as_deref()),
+                album: normalized_identity(track.album.as_deref()),
+            })
+            .collect();
+        let mut exact_by_id: HashMap<&str, usize> = HashMap::new();
+        for (index, item) in indexed.iter().enumerate() {
+            let id = item.track.id.0.as_str();
+            if normalized_by_id.contains_key(id) {
+                // associateBy: the last track of an id wins.
+                exact_by_id.insert(id, index);
+            }
+        }
+        let ids_preserved = normalized_by_id.iter().all(|(id, reference)| {
+            if !reference.has_identity() {
+                return true;
+            }
+            exact_by_id
+                .get(id)
+                .is_some_and(|i| reference.is_compatible_with(&indexed[*i]))
+        });
+        let mut held = 0usize;
+        let mut fitting = 0usize;
+        for (id, reference) in &normalized_by_id {
+            if !reference.has_identity() {
+                continue;
+            }
+            let Some(index) = exact_by_id.get(id) else {
+                continue;
+            };
+            held += 1;
+            // A reference that gives a length alone fits any track of that length: no evidence.
+            if reference.title.is_some() && reference.is_compatible_with(&indexed[*index]) {
+                fitting += 1;
+            }
+        }
+        let ids_trusted = fitting > 0 && fitting * 2 >= held;
+        let mut builders: HashMap<MetadataKey, Vec<usize>> = HashMap::new();
+        for (index, item) in indexed.iter().enumerate() {
+            let Some(title) = &item.title else { continue };
+            let mut add = |artist: Option<&String>, album: Option<&String>| {
+                let key = MetadataKey {
+                    title: title.clone(),
+                    artist: artist.cloned(),
+                    album: album.cloned(),
+                };
+                if requested.contains(&key) {
+                    builders.entry(key).or_default().push(index);
+                }
+            };
+            add(None, None);
+            if item.artist.is_some() {
+                add(item.artist.as_ref(), None);
+            }
+            if item.album.is_some() {
+                add(None, item.album.as_ref());
+            }
+            if item.artist.is_some() && item.album.is_some() {
+                add(item.artist.as_ref(), item.album.as_ref());
+            }
+        }
+        let metadata_by_key = builders
+            .into_iter()
+            .map(|(key, tracks)| {
+                (
+                    key,
+                    MetadataCandidates {
+                        tracks,
+                        duration_sorted: std::cell::OnceCell::new(),
+                    },
+                )
+            })
+            .collect();
+        Resolver {
+            indexed,
+            normalized_by_id,
+            exact_by_id,
+            metadata_by_key,
+            ids_preserved,
+            ids_trusted,
+        }
+    }
+
+    /// True while the backup's ids are this device's: of the described references whose id the
+    /// library holds, at least half (and at least one, with a title) still describe that track.
+    pub fn ids_trusted(&self) -> bool {
+        self.ids_trusted
+    }
+
+    /// The id of the track `reference` names here, if one does.
+    pub fn resolve(&self, reference: &TrackReference) -> Option<String> {
+        let normalized = self.normalized_by_id.get(reference.original_id.as_str())?;
+        let exact = self
+            .exact_by_id
+            .get(reference.original_id.as_str())
+            .copied();
+        if let Some(index) = exact {
+            let matches = if normalized.has_identity() {
+                normalized.is_compatible_with(&self.indexed[index])
+            } else {
+                self.ids_preserved
+            };
+            if matches {
+                return Some(self.indexed[index].track.id.0.clone());
+            }
+        }
+        if let Some(title) = &normalized.title {
+            let key = MetadataKey {
+                title: title.clone(),
+                artist: normalized.artist.clone(),
+                album: normalized.album.clone(),
+            };
+            if let Some(found) = self
+                .metadata_by_key
+                .get(&key)
+                .and_then(|c| c.unique_near(&self.indexed, normalized.duration_ms))
+            {
+                return Some(self.indexed[found].track.id.0.clone());
+            }
+        }
+        // The id still names a track of the same length and the description singles out no
+        // other: the tags were edited after the backup. Only on the device that made it.
+        let index = exact?;
+        let saved = normalized.duration_ms?;
+        let current = self.indexed[index].track.duration_ms?;
+        (self.ids_trusted && durations_near(saved, current))
+            .then(|| self.indexed[index].track.id.0.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_near_is_symmetric_and_inclusive() {
+        assert!(durations_near(1_000, 3_000));
+        assert!(durations_near(3_000, 1_000));
+        assert!(!durations_near(1_000, 3_001));
+        assert!(durations_near(i64::MAX, i64::MAX - 2_000));
+    }
+}

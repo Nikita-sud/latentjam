@@ -1530,6 +1530,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lj-backup"
+version = "0.1.0"
+dependencies = [
+ "lj-history",
+ "lj-library",
+]
+
+[[package]]
 name = "lj-codec-aac"
 version = "0.1.0"
 dependencies = [
