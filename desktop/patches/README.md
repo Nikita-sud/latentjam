@@ -41,3 +41,9 @@ smithay-client-toolkit uses `zwp_input_method_v2::client::...` (and re-exports t
 the `wayland-protocols` crate, as in the original. The copyright block of the XML file is printed in
 `THIRD-PARTY-NOTICES.txt`.
 
+## Checks
+
+`tools/third_party_licenses.py --check` fails if a protocol description that a crate of the
+build compiles, a licence the crate declares, or a licence text it ships names a copyleft licence
+(GPL, LGPL, AGPL, MPL, EPL, CDDL, EUPL and the like), except where the script names the exception
+and why.
