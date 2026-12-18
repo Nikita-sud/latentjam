@@ -19,6 +19,7 @@ pub mod eq_presets;
 pub mod extra;
 pub mod foryou;
 pub mod gate;
+pub mod interrupted;
 pub mod keys;
 pub mod library;
 pub mod listens;
@@ -304,6 +305,8 @@ pub enum Message {
     Listens(listens::Ls),
     /// Settings → Library → Audio duplicates.
     Duplicates(duplicates::Dp),
+    /// Settings → Library → Interrupted saves.
+    Interrupted(interrupted::Is),
     /// A request from outside the window (a playlist file opened with the app, the system's
     /// media controls).
     Outside(crate::Outside),
@@ -417,6 +420,8 @@ pub struct App {
     pub listens: listens::ListensState,
     /// Settings → Library → Audio duplicates: what the finder found.
     pub dups: duplicates::DupState,
+    /// Settings → Library → Interrupted saves: the tag saves that were cut off.
+    pub interrupted: interrupted::Interrupted,
     /// Settings → Appearance: the blurred cover behind the big player.
     pub look_state: look::LookState,
     /// Settings → Pages: the chosen and the dragged row.
@@ -571,6 +576,7 @@ impl App {
             }),
             backup: backup::BackupState::default(),
             dups: duplicates::DupState::default(),
+            interrupted: interrupted::Interrupted::default(),
             listens: listens::ListensState::default(),
             look_state: look::LookState::default(),
             page_state: page_order::PageState::default(),
@@ -690,6 +696,8 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         let plays = app.load_plays();
+        // The tag saves a closed program cut off, read once now (Settings lists them).
+        let interrupted = app.update_interrupted(interrupted::Is::Refresh);
         // The system says when a sound device comes or goes, on a thread of its own: the window
         // is only sent word.
         let devices = if cfg!(test) {
@@ -718,6 +726,7 @@ impl App {
                 window,
                 theme,
                 plays,
+                interrupted,
                 tour::start(),
             ]),
         )

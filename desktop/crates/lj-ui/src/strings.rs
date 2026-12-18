@@ -255,6 +255,26 @@ pub fn hidden(n: usize) -> String {
     count(tmpl::hidden, n)
 }
 
+pub fn interrupted_saves_body(n: usize) -> String {
+    count(tmpl::interrupted_saves_body, n)
+}
+
+pub fn tag_recovery_done(n: usize) -> String {
+    count(tmpl::tag_recovery_done, n)
+}
+
+pub fn tag_recovery_undone(n: usize) -> String {
+    count(tmpl::tag_recovery_undone, n)
+}
+
+pub fn tag_recovery_left(n: usize) -> String {
+    count(tmpl::tag_recovery_left, n)
+}
+
+pub fn tag_recovery_waiting(n: usize) -> String {
+    count(tmpl::tag_recovery_waiting, n)
+}
+
 pub fn playlist_created(name: &str) -> String {
     f(tmpl::playlist_created(), &[&name])
 }
