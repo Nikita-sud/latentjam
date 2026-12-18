@@ -926,7 +926,9 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
         // (and the typing) when the first letter swaps the hint for results.
         return main_area(app, head, body.into(), true);
     }
-    if app.list.sections.count() == 0 {
+    // While a search runs with no answer to show yet, nothing ("No matches" is only said of an
+    // answer); the progress line follows once it lasts (`app::search`).
+    if app.list.sections.count() == 0 && !app.search_answer_waits() {
         return main_area(
             app,
             head,
@@ -934,8 +936,18 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
             true,
         );
     }
+    if app.list.sections.count() == 0 {
+        let body = progress_over(app, Space::new().height(Length::Fill).into());
+        return main_area(app, head, body, true);
+    }
+    // A list cut at its limit says no count: "80 tracks" there reads as all there are.
+    let count = app.list.sections.count();
     let caption = container(label(
-        s::search_count(app.list.sections.count()),
+        if count >= lj_search::SEARCH_RESULT_LIMIT {
+            String::new()
+        } else {
+            s::search_count(count)
+        },
         CAPTION,
         p.dim,
     ))
@@ -949,7 +961,24 @@ fn search<'a>(app: &'a App, f: &Frame) -> El<'a> {
     let list = virtual_list(app, &offsets, Some((caption.into(), 28.0)), |i| {
         item(app, i, |n, song| song_row(app, n, song, album_w, true))
     });
-    main_area(app, head, list_body(app, list, false, &offsets), true)
+    let body = progress_over(app, list_body(app, list, false, &offsets));
+    main_area(app, head, body, true)
+}
+
+/// The search's progress line over the top of its results, once a search has lasted (the
+/// phone's thin line; still, so it costs no frames). The layers are the same with the line
+/// hidden: the list under it keeps its place when the line comes and goes.
+fn progress_over<'a>(app: &'a App, body: El<'a>) -> El<'a> {
+    let ink = if app.searching.progress {
+        app.paints().ink
+    } else {
+        Color::TRANSPARENT
+    };
+    let line = container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(2.0))
+        .style(styles::rounded(ink, 0.0));
+    iced::widget::stack![body, line].into()
 }
 
 pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
