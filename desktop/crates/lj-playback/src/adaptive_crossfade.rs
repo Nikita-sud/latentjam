@@ -23,8 +23,26 @@ pub struct TransitionFit {
 
 /// Where a seam's [`TransitionFit`] comes from (the SMART engine's `transitionFit` on the phone,
 /// a suspending call there). `None` when the pair cannot be read; a failed read is also `None`.
+///
+/// A source may also only start the read and answer `None`; the fit then reaches the seam through
+/// [`SeamCrossfades::arrived`] when it lands.
 pub trait TransitionFitSource {
     fn fit(&mut self, from: &TrackId, to: &TrackId) -> Option<TransitionFit>;
+}
+
+impl<T: TransitionFitSource + ?Sized> TransitionFitSource for Box<T> {
+    fn fit(&mut self, from: &TrackId, to: &TrackId) -> Option<TransitionFit> {
+        (**self).fit(from, to)
+    }
+}
+
+/// A source that knows no fit: every seam keeps the slider.
+pub struct NoTransitionFits;
+
+impl TransitionFitSource for NoTransitionFits {
+    fn fit(&mut self, _from: &TrackId, _to: &TrackId) -> Option<TransitionFit> {
+        None
+    }
 }
 
 /// Below a typical library track's closeness, the seam is treated as a full change.
@@ -72,9 +90,11 @@ pub fn fitted_crossfade_ms(slider_ms: i64, fit: Option<TransitionFit>) -> i64 {
 /// Per-seam crossfade lengths for the player, looked up while it plans a seam.
 ///
 /// The phone reads the pair's fit in the background on first sight of the pair (the start of the
-/// outgoing track) and answers the slider until that read lands; here the read is a synchronous
-/// call to the [`TransitionFitSource`], done once per pair and cached, so even the first answer is
-/// the fitted length. One pair is remembered: a new pair replaces it. Call it off the audio thread.
+/// outgoing track) and answers the slider until that read lands. Here the
+/// [`TransitionFitSource`] is asked once per pair, on first sight: a source that answers at once
+/// gives the fitted length from the first answer; one that only starts the read answers `None`
+/// (the slider), and its fit lands later through [`SeamCrossfades::arrived`]. One pair is
+/// remembered: a new pair replaces it. Call it off the audio thread.
 pub struct SeamCrossfades<S: TransitionFitSource> {
     source: S,
     enabled: bool,
@@ -124,6 +144,23 @@ impl<S: TransitionFitSource> SeamCrossfades<S> {
             self.fit = self.source.fit(outgoing, incoming);
         }
         fitted_crossfade_ms(slider_ms, self.fit)
+    }
+
+    /// A fit read in the background has landed for `outgoing` → `incoming`. True when it is the
+    /// remembered pair's and changes its length: the seam is to be planned again. An answer for
+    /// a pair no longer asked about, or while off, is dropped.
+    pub fn arrived(
+        &mut self,
+        outgoing: &TrackId,
+        incoming: &TrackId,
+        fit: Option<TransitionFit>,
+    ) -> bool {
+        let ours = matches!(&self.pair, Some((o, i)) if o == outgoing && i == incoming);
+        if !self.enabled || !ours || self.fit == fit {
+            return false;
+        }
+        self.fit = fit;
+        true
     }
 }
 

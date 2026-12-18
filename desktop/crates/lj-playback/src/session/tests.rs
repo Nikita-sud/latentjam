@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use lj_core::{Decoder, PcmFormat};
 
 use super::*;
+use crate::adaptive_crossfade::{fitted_crossfade_ms, TransitionFit, TransitionFitSource};
 use crate::crossfade::{overlap_in_gain, overlap_knee, overlap_out_gain, soft_clip};
 use crate::source::FnSource;
 use crate::transport_fade::{TRANSPORT_FADE_IN_MS, TRANSPORT_FADE_OUT_MS};
@@ -270,6 +271,73 @@ fn a_crossfade_overlaps_with_the_equal_power_curves_at_the_right_frame() {
         "{middle}"
     );
     assert_eq!(session.now_playing().queue_index, 1);
+}
+
+/// A fit source that only records what it was asked, as the player's asks the SMART thread.
+#[derive(Clone, Default)]
+struct AskedFits(std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+impl TransitionFitSource for AskedFits {
+    fn fit(&mut self, from: &TrackId, to: &TrackId) -> Option<TransitionFit> {
+        self.0.lock().unwrap().push((from.0.clone(), to.0.clone()));
+        None
+    }
+}
+
+/// Where the overlap of `a` (0.5) into `b` (0.4) begins in `out`'s left channel: the first
+/// frame after which the output is no longer `a` alone.
+fn overlap_start(out: &[f32]) -> usize {
+    out.iter().position(|&s| s != 0.5).expect("the seam") - 1
+}
+
+#[test]
+fn smart_crossfade_sizes_a_seam_by_its_fit_and_off_keeps_the_slider() {
+    // 30 s each, slider 10 s: a plain seam overlaps min(10 s, a third of either track) = 10 s.
+    let frames = 1_440_000u64;
+    let fit = TransitionFit {
+        closeness: 0.3,
+        energy_gap: Some(0.0),
+    };
+    for adaptive in [false, true] {
+        let opener = TestOpener::default()
+            .with("a", level(frames, 0.5))
+            .with("b", level(frames, 0.4));
+        let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+        let asked = AskedFits::default();
+        session.set_transition_fits(Box::new(asked.clone()));
+        session.set_crossfade_seconds(10);
+        session.set_adaptive_crossfade(adaptive);
+        assert_eq!(session.adaptive_crossfade(), adaptive);
+        session.play(vec![track("a"), track("b")], 0);
+        let mut out = left(&run(&mut session, &mut renderer, 4_800, 480));
+        let asks = asked.0.lock().unwrap().clone();
+        if adaptive {
+            // The seam a → b is asked about once, when b is queued behind a; until the answer
+            // lands it keeps the slider, as on the phone.
+            assert_eq!(asks, [("a".to_string(), "b".to_string())]);
+            session.transition_fit_arrived(&TrackId("a".into()), &TrackId("b".into()), Some(fit));
+        } else {
+            assert!(asks.is_empty(), "{asks:?}");
+            // An answer while off changes nothing.
+            session.transition_fit_arrived(&TrackId("a".into()), &TrackId("b".into()), Some(fit));
+        }
+        out.extend(left(&run(
+            &mut session,
+            &mut renderer,
+            frames as usize,
+            480,
+        )));
+        // fitted_crossfade_ms(10 000, closeness 0.3) = 30 % of the slider: 3 s; off, 10 s.
+        let overlap_ms = if adaptive {
+            fitted_crossfade_ms(10_000, Some(fit))
+        } else {
+            10_000
+        };
+        assert_eq!(overlap_ms, if adaptive { 3_000 } else { 10_000 });
+        let begins = frames as usize - overlap_ms as usize * 48;
+        assert_eq!(overlap_start(&out), begins, "adaptive {adaptive}");
+        assert_eq!(session.now_playing().queue_index, 1);
+    }
 }
 
 #[test]

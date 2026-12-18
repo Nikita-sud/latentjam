@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `TransitionFit.kt`: how naturally one track follows another, relative to the listener's own
-//! library (the player sizes the crossfade with it, issue #25). The engine's `transitionFit`
-//! that samples the library is not ported here; these are its pure parts.
+//! library (the player sizes the crossfade with it, issue #25). These are its pure parts; the
+//! engine's `transitionFit`, which samples the library, is `SmartEngine::transition_fit`.
 
 use crate::kt::coerce_in_f32;
 
