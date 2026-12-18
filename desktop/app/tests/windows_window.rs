@@ -485,7 +485,8 @@ struct Shot {
 /// Starts the program on `home` with a window of `size` points, waits for the window (and, with
 /// `tracks`, for the library to have been read), takes the picture, closes the window and checks
 /// the program ended well. Returns the picture; none, with a note, when the screen cannot hold
-/// that size or is not at the scale `dpi`.
+/// that size or is not at the scale `dpi`. `open` goes on the command line, as "Open with" in
+/// the file manager puts files there.
 fn start_look_close(
     name: &str,
     home: &Path,
@@ -493,6 +494,7 @@ fn start_look_close(
     size: (u32, u32),
     dpi: u32,
     tracks: &[&str],
+    open: &[PathBuf],
 ) -> Option<Shot> {
     if screen_dpi() != dpi {
         note(&format!(
@@ -515,6 +517,7 @@ fn start_look_close(
         .env("LATENTJAM_HOME", home)
         .env("LATENTJAM_WINDOW", format!("{}x{}", size.0, size.1))
         .env("LATENTJAM_THEME", theme)
+        .args(open)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)
@@ -634,7 +637,7 @@ fn the_window_comes_up_is_drawn_and_closes() {
     see_real_dots();
     let mut screen = Screen::prepared();
     let look = |name: &str, home: &Path, theme: &str, size, dpi, tracks: &[&str]| {
-        start_look_close(name, home, theme, size, dpi, tracks)
+        start_look_close(name, home, theme, size, dpi, tracks, &[])
     };
     let at_start = screen_dpi();
 
@@ -678,6 +681,63 @@ fn the_window_comes_up_is_drawn_and_closes() {
         assert!(
             differ(dark, light),
             "the light theme looks like the dark one"
+        );
+    }
+
+    // Two playlists opened with the program, written the ways Windows programs write them: the
+    // report of what was found in them is over the list. One is UTF-8 with a full path in
+    // backslashes, a row relative to the playlist, a `file:` address and a song that is not
+    // there; the other, with a Cyrillic name of its own, is in the Cyrillic code page of older
+    // programs (Windows-1251).
+    let lists = home.join("Lists");
+    std::fs::create_dir_all(&lists).unwrap();
+    let full = |name: &str| home.join("music").join(format!("{name}.wav"));
+    let address: String = full("Песня")
+        .to_str()
+        .unwrap()
+        .replace('\\', "/")
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'.' | b'-' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let road = lists.join("Road.m3u8");
+    std::fs::write(
+        &road,
+        format!(
+            "#EXTM3U\r\n{}\r\n..\\music\\Second song.wav\r\nfile:///{address}\r\n\
+             D:\\Gone\\Missing.mp3\r\n",
+            full("First song").display()
+        ),
+    )
+    .unwrap();
+    let old = lists.join("Старое.m3u");
+    // "..\music\Песня.wav" in Windows-1251.
+    let mut row = b"..\\music\\".to_vec();
+    row.extend([0xCF, 0xE5, 0xF1, 0xED, 0xFF]);
+    row.extend(b".wav\r\n");
+    std::fs::write(&old, row).unwrap();
+    let import = start_look_close(
+        "import-dark",
+        &home,
+        "dark",
+        USUAL,
+        at_start,
+        read,
+        &[road, old],
+    );
+    if let (Some(import), Some(dark)) = (&import, &dark) {
+        assert!(
+            differ(import, dark),
+            "two playlists opened with the program changed nothing in the window"
+        );
+        let said = std::fs::read_to_string(shots_dir().join("import-dark.log")).unwrap();
+        assert!(
+            !said.contains("not read"),
+            "a playlist was not read:\n{said}"
         );
     }
 
