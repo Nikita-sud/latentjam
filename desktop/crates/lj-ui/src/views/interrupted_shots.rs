@@ -16,7 +16,6 @@ use super::sound_shots::{click, deps, renderer, scratch, texts, tracks};
 use crate::app::extra::{Dialog, Section, X};
 use crate::app::interrupted::{self, Finished, Is};
 use crate::app::library::Lib;
-use crate::app::tagform;
 use crate::app::{App, Message, Page};
 use crate::strings as s;
 
@@ -203,8 +202,8 @@ fn a_save_of_a_file_whose_interrupted_save_cannot_be_finished_waits_for_it() {
         ..Default::default()
     };
     assert_eq!(
-        tagform::save(&interrupted::recovery_dir(&data), &file, "a", &edits),
-        tagform::Saved::Failed(s::tag_recovery_pending().to_string())
+        crate::app::tagform::save(&interrupted::recovery_dir(&data), &file, "a", &edits),
+        crate::app::tagform::Saved::Failed(s::tag_recovery_pending().to_string())
     );
     let _ = std::fs::remove_dir_all(&root);
 }
