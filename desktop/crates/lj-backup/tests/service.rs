@@ -352,10 +352,8 @@ fn saved_equalizer_presets_survive_backup_restore_without_a_new_format_version()
     );
     let buds = CustomEqualizerPreset::new("Наушники", (0..10).map(|i| 100 * i).collect(), 0);
     let presets_device = |presets: Vec<CustomEqualizerPreset>| {
-        let d = device(Vec::new());
-        let mut kept = d.phone_settings();
-        kept.custom_equalizer_presets = Some(presets);
-        d.set_phone_settings(&kept);
+        let mut d = device(Vec::new());
+        d.desktop.custom_equalizer_presets = presets;
         d
     };
     let mut source = presets_device(vec![iem.clone(), buds.clone()]);

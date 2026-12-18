@@ -7,6 +7,7 @@
 pub mod backup;
 pub mod clock;
 pub mod data;
+pub mod eq_presets;
 pub mod extra;
 pub mod foryou;
 pub mod gate;

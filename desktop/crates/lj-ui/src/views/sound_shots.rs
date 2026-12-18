@@ -184,7 +184,11 @@ fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Me
     Vec::new()
 }
 
-fn wait_for_player(app: &App, what: &str, done: impl Fn(&lj_player::PlayerState) -> bool) {
+pub(super) fn wait_for_player(
+    app: &App,
+    what: &str,
+    done: impl Fn(&lj_player::PlayerState) -> bool,
+) {
     let until = Instant::now() + Duration::from_secs(5);
     while !done(&app.deps.player.state()) {
         assert!(Instant::now() < until, "the player did not take {what}");

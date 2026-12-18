@@ -8,6 +8,8 @@ mod backup;
 mod bar;
 mod big;
 mod dialogs;
+#[cfg(test)]
+mod eq_preset_shots;
 mod folders;
 mod foryou;
 #[cfg(test)]

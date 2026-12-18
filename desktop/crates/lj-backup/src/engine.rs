@@ -155,6 +155,8 @@ pub struct DesktopSettings {
     pub normalize_volume: bool,
     /// The player's "Smart crossfade" (`adaptiveCrossfade`).
     pub adaptive_crossfade: bool,
+    /// The equalizer curves saved under names of their own (`customEqualizerPresets`).
+    pub custom_equalizer_presets: Vec<eq_presets::CustomEqualizerPreset>,
 }
 
 /// `settings` with every value the desktop holds taken from `desktop`, in the form the phone
@@ -175,6 +177,8 @@ pub fn with_desktop(mut settings: BackupSettings, desktop: &DesktopSettings) -> 
     settings.crossfade_seconds = desktop.crossfade_seconds.clamp(0, MAX_CROSSFADE_SECONDS);
     settings.normalize_volume = desktop.normalize_volume;
     settings.adaptive_crossfade = Some(desktop.adaptive_crossfade);
+    // As the phone's export: always the list, an empty one too (LocalBackup.kt:1249).
+    settings.custom_equalizer_presets = Some(desktop.custom_equalizer_presets.clone());
     settings
 }
 
@@ -903,14 +907,14 @@ fn restored_settings(
     if let Some(levels) = &file.output_levels {
         kept.output_levels = Some(levels.clone());
     }
+    // A list the listener built, as the marked folders: a merge keeps the desktop's and adds the
+    // file's other names, a replace takes the file's; a file from 0.9.7 or older says nothing
+    // (LocalBackup.kt:1486-1496).
     if let Some(restored) = &file.custom_equalizer_presets {
-        kept.custom_equalizer_presets = Some(match mode {
-            RestoreMode::Merge => eq_presets::merged(
-                kept.custom_equalizer_presets.as_deref().unwrap_or(&[]),
-                restored,
-            ),
+        applied.custom_equalizer_presets = match mode {
+            RestoreMode::Merge => eq_presets::merged(&applied.custom_equalizer_presets, restored),
             RestoreMode::Replace => restored.clone(),
-        });
+        };
     }
     if let Some(smart) = file.smart_enabled {
         applied.smart_enabled = smart;
