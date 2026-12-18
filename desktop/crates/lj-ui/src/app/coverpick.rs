@@ -544,7 +544,10 @@ mod tests {
     }
 
     fn dims(bytes: &[u8]) -> (u32, u32) {
-        image::load_from_memory(bytes).unwrap().into_rgb8().dimensions()
+        image::load_from_memory(bytes)
+            .unwrap()
+            .into_rgb8()
+            .dimensions()
     }
 
     #[test]
@@ -587,7 +590,10 @@ mod tests {
         let pl = prepare(&small, &PLAYLIST_RULE).unwrap();
         assert_eq!(pl.mime, JPEG);
         assert_eq!(dims(&pl.bytes), (40, 30));
-        assert_eq!(dims(&prepare(&png, &PLAYLIST_RULE).unwrap().bytes), (768, 384));
+        assert_eq!(
+            dims(&prepare(&png, &PLAYLIST_RULE).unwrap().bytes),
+            (768, 384)
+        );
     }
 
     #[test]
@@ -677,7 +683,10 @@ mod tests {
         // Young covers stay; a day later the one nobody names goes.
         assert!(orphan_playlist_covers(&stored, &named, now).is_empty());
         let later = now + PLAYLIST_COVER_ORPHAN_AGE_MS;
-        assert_eq!(orphan_playlist_covers(&stored, &named, later), [b.clone()]);
+        assert_eq!(
+            orphan_playlist_covers(&stored, &named, later),
+            std::slice::from_ref(&b)
+        );
         // Unknown age, or not a cover's name: never.
         let odd = [
             StoredCover {
@@ -699,7 +708,7 @@ mod tests {
                 .into_iter()
                 .map(|c| c.reference)
                 .collect::<Vec<_>>(),
-            [a.clone()]
+            std::slice::from_ref(&a)
         );
         assert!(delete_playlist_cover(&data, &a));
         assert!(delete_playlist_cover(&data, &a), "already gone");

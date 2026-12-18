@@ -108,6 +108,8 @@ pub enum Dialog {
     },
     Bulk {
         count: usize,
+        /// Opened as "Edit album": the album's fields lead.
+        album: bool,
         form: Option<Box<BulkForm>>,
         error: Option<String>,
         saving: bool,
@@ -211,6 +213,10 @@ pub enum X {
     Info(usize),
     InfoReady(u64, Box<Info>),
     EditTags(Arc<[usize]>),
+    /// "Edit album": the editor over the album's tracks, the album's fields first.
+    EditAlbum(Arc<[usize]>),
+    /// Changing a cover: the editors' and a playlist's.
+    Cover(super::cover_edit::Ce),
     TagsReady(u64, Result<Box<TagForm>, String>),
     BulkReady(u64, Result<Box<BulkForm>, String>),
     Input(Field, String),
@@ -280,7 +286,9 @@ pub struct State {
     pub pl_positions: Vec<usize>,
     /// How many of the playlist's tracks are not in the library.
     pub pl_missing: usize,
-    dialog_for: u64,
+    pub(super) dialog_for: u64,
+    /// A playlist cover being picked or stored.
+    pub cover_edit: super::cover_edit::CoverState,
     pub folder_tree: Option<(FolderSort, SongSortDirection, Arc<FolderTree>)>,
     /// The folder the Folders page shows (the tree's root, or the open folder).
     pub folder: Option<Arc<FolderNode>>,
@@ -303,8 +311,14 @@ pub struct State {
 
 impl State {
     pub fn open(data: &Path) -> State {
+        let stores = Stores::open(data);
+        super::coverpick::sweep_orphan_playlist_covers(
+            data,
+            stores.playlist_cover_refs(),
+            super::clock::Clock::system().now_ms(),
+        );
         State {
-            stores: Stores::open(data),
+            stores,
             scanned: Arc::from(Vec::new()),
             plays: Arc::new(Plays::default()),
             autos: Vec::new(),
@@ -324,6 +338,7 @@ impl State {
             pl_positions: Vec::new(),
             pl_missing: 0,
             dialog_for: 0,
+            cover_edit: Default::default(),
             folder_tree: None,
             folder: None,
             scanned_once: false,
@@ -823,15 +838,15 @@ impl App {
                     .stores
                     .playlist(id)
                     .is_some_and(|p| p.include_in_smart);
-                vec![
-                    MenuItem::new(
-                        s::rename(),
-                        crate::ui::icons::Icon::Edit,
-                        x(X::RenamePlaylist(id.clone())),
-                    )
-                    .hint("F2")
-                    .into(),
-                    MenuItem::new(s::change_cover(), crate::ui::icons::Icon::Album, None).into(),
+                let mut v = vec![MenuItem::new(
+                    s::rename(),
+                    crate::ui::icons::Icon::Edit,
+                    x(X::RenamePlaylist(id.clone())),
+                )
+                .hint("F2")
+                .into()];
+                v.extend(self.playlist_cover_items(id));
+                v.extend([
                     MenuItem::new(
                         s::add_all_favorites(),
                         crate::ui::icons::Icon::Favorite,
@@ -860,7 +875,8 @@ impl App {
                     .hint("Del")
                     .danger()
                     .into(),
-                ]
+                ]);
+                v
             }
             Page::Playlist(PlRef::Auto(k)) => {
                 let mut v: Vec<Entry<Act>> = Vec::new();
@@ -1586,6 +1602,7 @@ impl App {
                 }
                 self.x.dialog = Some(Dialog::Bulk {
                     count: files.len(),
+                    album: false,
                     form: None,
                     error: None,
                     saving: false,
@@ -1607,6 +1624,14 @@ impl App {
                     move |r| xm(X::BulkReady(g, r)),
                 )
             }
+            X::EditAlbum(songs) => {
+                let t = self.update_x(X::EditTags(songs));
+                if let Some(Dialog::Bulk { album, .. }) = &mut self.x.dialog {
+                    *album = true;
+                }
+                t
+            }
+            X::Cover(m) => self.update_cover(m),
             X::TagsReady(g, r) => {
                 if g != self.x.dialog_for {
                     return Task::none();
@@ -1962,6 +1987,7 @@ impl App {
             }
             Some(Dialog::Bulk {
                 count,
+                album,
                 form: Some(form),
                 error,
                 saving: false,
@@ -1970,6 +1996,7 @@ impl App {
                 if !form.can_save() {
                     self.x.dialog = Some(Dialog::Bulk {
                         count,
+                        album,
                         form: Some(form),
                         error,
                         saving: false,
@@ -1981,6 +2008,7 @@ impl App {
                 let files = form.files.clone();
                 self.x.dialog = Some(Dialog::Bulk {
                     count,
+                    album,
                     form: Some(form),
                     error: None,
                     saving: true,

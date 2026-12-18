@@ -482,7 +482,12 @@ impl App {
 
     pub(super) fn album_menu(&self, songs: Arc<[usize]>) -> Vec<Entry<Act>> {
         vec![
-            item(s::edit_album(), Icon::Edit, None).into(),
+            item(
+                s::edit_album(),
+                Icon::Edit,
+                (!songs.is_empty()).then(|| Act::X(X::EditAlbum(songs.clone()))),
+            )
+            .into(),
             Entry::Divider,
             item(
                 s::play(),

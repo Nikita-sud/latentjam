@@ -10,8 +10,9 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 use super::El;
+use crate::app::cover_edit::{Ce, PREVIEW};
 use crate::app::extra::{Dialog, HistoryChoice, DIALOG_FIELD, X};
-use crate::app::tagform::{BulkForm, Field, TagForm};
+use crate::app::tagform::{BulkForm, CoverChoice, CoverField, Field, TagForm};
 use crate::app::{App, Message};
 use crate::strings as s;
 use crate::theme::styles::{self, Kind};
@@ -273,6 +274,69 @@ fn discard_box<'a>(app: &'a App, f: &Frame) -> El<'a> {
     modal(app, f, 400.0, body.into())
 }
 
+/// The picture a cover row shows: the file's, none when it will be removed, or the picked one.
+fn cover_picture(
+    current: Option<iced::widget::image::Handle>,
+    field: &CoverField,
+) -> Option<iced::widget::image::Handle> {
+    match &field.choice {
+        CoverChoice::Keep => current,
+        CoverChoice::Remove => None,
+        CoverChoice::Replace(c) => c.preview.clone(),
+    }
+}
+
+/// The cover's caption and its buttons (TagEditorFields.kt `CoverEditRow`): Replace, then Keep
+/// current once something is chosen, else Remove when there is a cover; the other pictures the
+/// file keeps under them.
+fn cover_controls<'a>(app: &'a App, field: &CoverField, enabled: bool) -> El<'a> {
+    let p = app.look.p;
+    let look = app.look;
+    let caption = match field.choice {
+        CoverChoice::Keep => s::info_cover(),
+        CoverChoice::Remove => s::cover_removed(),
+        CoverChoice::Replace(_) => s::cover_new(),
+    };
+    let on = enabled && !field.picking;
+    let mut buttons = row![kind_button(
+        look,
+        Kind::Text,
+        s::cover_replace(),
+        None,
+        32.0,
+        on.then(|| x(X::Cover(Ce::Pick))),
+    )]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    if !field.choice.is_keep() {
+        buttons = buttons.push(kind_button(
+            look,
+            Kind::Text,
+            s::cover_keep(),
+            None,
+            32.0,
+            on.then(|| x(X::Cover(Ce::Keep))),
+        ));
+    } else if field.can_remove {
+        buttons = buttons.push(kind_button(
+            look,
+            Kind::Text,
+            s::remove(),
+            None,
+            32.0,
+            on.then(|| x(X::Cover(Ce::Remove))),
+        ));
+    }
+    if field.picking {
+        buttons = buttons.push(label(s::reading_file(), CAPTION, p.dim));
+    }
+    let mut col = column![label(caption.to_string(), CAPTION, p.dim), buttons].spacing(2);
+    if field.others > 0 {
+        col = col.push(label(s::cover_more(field.others as usize), CAPTION, p.dim));
+    }
+    col.width(Length::Fill).into()
+}
+
 fn tag_fields<'a>(app: &'a App, form: &'a TagForm, saving: bool, wide: bool) -> El<'a> {
     let input = |fl: Field| -> El<'a> {
         let on: Option<Box<dyn Fn(String) -> Message + 'a>> = if saving || form.refused.is_some() {
@@ -296,6 +360,9 @@ fn tag_fields<'a>(app: &'a App, form: &'a TagForm, saving: bool, wide: bool) -> 
         .filter(|f| *f != Field::Lyrics)
         .collect();
     let mut col = column![].spacing(14);
+    if form.refused.is_none() {
+        col = col.push(cover_controls(app, &form.cover, !saving));
+    }
     if wide {
         for chunk in pairs.chunks(2) {
             let mut r = row![].spacing(16);
@@ -327,7 +394,11 @@ fn tags_dialog<'a>(
 ) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
-    let picture = app.thumb(song, (72.0, 10.0));
+    let current = app.thumb(song, PREVIEW);
+    let picture = match form {
+        Some(f) => cover_picture(current, &f.cover),
+        None => current,
+    };
     let path = app
         .lib
         .core
@@ -402,6 +473,7 @@ fn bulk_dialog<'a>(
     app: &'a App,
     f: &Frame,
     count: usize,
+    album: bool,
     form: Option<&'a BulkForm>,
     error: Option<&'a str>,
     saving: bool,
@@ -409,7 +481,14 @@ fn bulk_dialog<'a>(
     let p = app.look.p;
     let look = app.look;
     let mut body = column![
-        title(app, s::edit_tags()),
+        title(
+            app,
+            if album {
+                s::edit_album()
+            } else {
+                s::edit_tags()
+            }
+        ),
         label(s::bulk_files(count), SECONDARY, p.dim)
     ]
     .spacing(14);
@@ -421,7 +500,27 @@ fn bulk_dialog<'a>(
                 body = body.push(para(s::bulk_refused(form.refused), SECONDARY, p.dim));
             }
             let mut col = column![].spacing(14);
-            for (fl, b) in &form.fields {
+            // The first file's picture stands for "the cover" (BulkTagEditorSheet.kt).
+            let current = form
+                .files
+                .first()
+                .and_then(|(_, id)| app.lib.by_id.get(id.as_str()).copied())
+                .and_then(|i| app.thumb(i, PREVIEW));
+            col = col.push(
+                row![
+                    cover(
+                        p,
+                        cover_picture(current, &form.cover),
+                        PREVIEW.0,
+                        app.look.r(PREVIEW.1),
+                        1.0
+                    ),
+                    cover_controls(app, &form.cover, !saving)
+                ]
+                .spacing(16)
+                .align_y(Alignment::Center),
+            );
+            for (fl, b) in form.ordered(album) {
                 let fl = *fl;
                 let placeholder = if b.common.is_none() && !b.removed {
                     s::bulk_different()
@@ -540,11 +639,20 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> Option<El<'a>> {
         } => tags_dialog(app, f, *song, form.as_deref(), error.as_deref(), *saving),
         Dialog::Bulk {
             count,
+            album,
             form,
             error,
             saving,
             ..
-        } => bulk_dialog(app, f, *count, form.as_deref(), error.as_deref(), *saving),
+        } => bulk_dialog(
+            app,
+            f,
+            *count,
+            *album,
+            form.as_deref(),
+            error.as_deref(),
+            *saving,
+        ),
         Dialog::HistoryOff => modal(
             app,
             f,

@@ -356,9 +356,19 @@ impl BulkForm {
     /// other choice of tracks with the artist (BulkTagEditorSheet.kt `BulkFields`).
     pub fn ordered(&self, album: bool) -> Vec<&(Field, BulkField)> {
         let lead: &[Field] = if album {
-            &[Field::Album, Field::AlbumArtist, Field::Artist, Field::Genre]
+            &[
+                Field::Album,
+                Field::AlbumArtist,
+                Field::Artist,
+                Field::Genre,
+            ]
         } else {
-            &[Field::Artist, Field::Album, Field::AlbumArtist, Field::Genre]
+            &[
+                Field::Artist,
+                Field::Album,
+                Field::AlbumArtist,
+                Field::Genre,
+            ]
         };
         let mut out: Vec<&(Field, BulkField)> = lead
             .iter()
@@ -584,7 +594,10 @@ mod tests {
                 Field::DiscTotal
             ]
         );
-        assert_eq!(order(false)[..3], [Field::Artist, Field::Album, Field::AlbumArtist]);
+        assert_eq!(
+            order(false)[..3],
+            [Field::Artist, Field::Album, Field::AlbumArtist]
+        );
         assert_eq!(order(false).len(), Field::BULK.len());
     }
 
