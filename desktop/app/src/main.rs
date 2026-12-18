@@ -14,7 +14,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lj_player::{Command, Player, PlayerConfig, PlayerCore};
+use lj_core::{MediaCommand, MediaRepeat};
+use lj_player::{Command, Player, PlayerConfig, PlayerCore, RepeatMode};
 
 /// Files and folders given on the command line (flags and names that are neither are left out);
 /// a folder plays its audio files, or those of its sub-folders (`lj_player::expand_opened`).
@@ -37,6 +38,32 @@ fn playlists_to_window(paths: Vec<PathBuf>, to_window: &lj_ui::OutsideSender) ->
     rest
 }
 
+/// Where a media-controls command goes: the player's command, or `None` once it went to the
+/// window (Raise, Quit, an opened playlist file).
+fn media_command(command: MediaCommand, to_window: &lj_ui::OutsideSender) -> Option<Command> {
+    match command {
+        MediaCommand::SetRepeat(r) => Some(Command::SetRepeat(match r {
+            MediaRepeat::Off => RepeatMode::Off,
+            MediaRepeat::All => RepeatMode::All,
+            MediaRepeat::One => RepeatMode::One,
+        })),
+        MediaCommand::SetShuffle(on) => Some(Command::SetShuffled(on)),
+        MediaCommand::SetVolume(v) => Some(Command::SetVolume(v)),
+        MediaCommand::OpenFile(path) => {
+            let rest = playlists_to_window(vec![path], to_window);
+            (!rest.is_empty()).then_some(Command::OpenFiles(rest))
+        }
+        MediaCommand::Raise => {
+            to_window.send(lj_ui::Outside::Raise);
+            None
+        }
+        MediaCommand::Quit => {
+            to_window.send(lj_ui::Outside::Quit);
+            None
+        }
+    }
+}
+
 fn main() -> std::process::ExitCode {
     lj_platform::memory::keep_large_blocks_apart();
     // The library analysis runs in a process of its own: this program, started by itself with
@@ -53,8 +80,8 @@ fn main() -> std::process::ExitCode {
     // in place before the window toolkit starts the run loop. They wait here for the player.
     let player_slot: Arc<Mutex<Option<Sender<Command>>>> = Arc::new(Mutex::new(None));
     let waiting: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
-    // The window's way in: playlist files opened with the app. What is sent before the window is
-    // up waits for it.
+    // The window's way in: playlist files opened with the app, and the media controls' Raise and
+    // Quit. What is sent before the window is up waits for it.
     let (to_window, window_inbox) = lj_ui::outside();
     #[cfg(target_os = "macos")]
     {
@@ -104,6 +131,18 @@ fn main() -> std::process::ExitCode {
         media.set_button_handler(Box::new(move |button| {
             if let Some(player) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
                 let _ = player.send(Command::Media(button));
+            }
+        }));
+        // Repeat, shuffle, volume and a file to play go to the player; Raise and Quit to the
+        // window (MPRIS on Linux; the other systems' controls send none of them).
+        let slot = player_slot.clone();
+        let to_window = to_window.clone();
+        media.set_command_handler(Box::new(move |command| {
+            let to_player = media_command(command, &to_window);
+            if let Some(c) = to_player {
+                if let Some(player) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+                    let _ = player.send(c);
+                }
             }
         }));
         core.set_media_controls(media);
@@ -192,5 +231,55 @@ fn main() -> std::process::ExitCode {
             eprintln!("[app] {e}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MPRIS: loop, shuffle, volume and a file to play reach the player; Raise, Quit and a
+    /// playlist file reach the window.
+    #[test]
+    fn media_commands_go_to_the_player_or_the_window() {
+        let (tx, inbox) = lj_ui::outside();
+        let dir = std::env::temp_dir().join(format!("lj-app-media-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join("mix.m3u8");
+        std::fs::write(&list, "#EXTM3U\n").unwrap();
+        let song = dir.join("song.flac");
+        assert!(matches!(
+            media_command(MediaCommand::SetRepeat(MediaRepeat::One), &tx),
+            Some(Command::SetRepeat(RepeatMode::One))
+        ));
+        assert!(matches!(
+            media_command(MediaCommand::SetShuffle(true), &tx),
+            Some(Command::SetShuffled(true))
+        ));
+        assert!(matches!(
+            media_command(MediaCommand::SetVolume(0.25), &tx),
+            Some(Command::SetVolume(v)) if v == 0.25
+        ));
+        assert!(matches!(
+            media_command(MediaCommand::OpenFile(song.clone()), &tx),
+            Some(Command::OpenFiles(p)) if p == [song.clone()]
+        ));
+        assert!(media_command(MediaCommand::OpenFile(list.clone()), &tx).is_none());
+        assert!(media_command(MediaCommand::Raise, &tx).is_none());
+        assert!(media_command(MediaCommand::Quit, &tx).is_none());
+        let sent: Vec<String> = inbox
+            .drain()
+            .into_iter()
+            .map(|o| format!("{o:?}"))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                format!("Open([{list:?}])"),
+                "Raise".to_string(),
+                "Quit".to_string()
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

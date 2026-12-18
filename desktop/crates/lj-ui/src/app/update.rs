@@ -658,10 +658,25 @@ impl App {
     }
 
     /// Lays out the page's list again (new page, new sort, new library).
-    /// A request from outside the window: playlist files to import.
+    /// A request from outside the window: playlist files to import, Raise, Quit.
     pub(super) fn on_outside(&mut self, o: crate::Outside) -> Task<Message> {
         match o {
             crate::Outside::Open(paths) => self.update_m3u(super::m3u::M3::Open(paths)),
+            crate::Outside::Raise => {
+                let Some(id) = self.window else {
+                    return Task::none();
+                };
+                #[cfg(target_os = "macos")]
+                let shown = window::raw_id::<Message>(id).then(|raw| {
+                    lj_platform::show_window(raw);
+                    Task::none()
+                });
+                #[cfg(not(target_os = "macos"))]
+                let shown = Task::none();
+                Task::batch([shown, window::minimize(id, false), window::gain_focus(id)])
+            }
+            // As closing the window: the program saves the queue once the window's loop ends.
+            crate::Outside::Quit => iced::exit(),
         }
     }
 
