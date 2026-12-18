@@ -230,10 +230,14 @@ impl App {
                 )
                 .hint(self.hide_hint())
                 .into(),
-                item(s::delete_from_device(), Icon::Delete, x(X::Delete(songs)))
-                    .hint("Shift Del")
-                    .danger()
-                    .into(),
+                item(
+                    s::delete_from_device(),
+                    Icon::Delete,
+                    x(X::Delete(songs)).filter(|_| lj_platform::trash::AVAILABLE),
+                )
+                .hint("Shift Del")
+                .danger()
+                .into(),
             ])
             .collect();
         }
@@ -290,10 +294,14 @@ impl App {
             )
             .hint(self.hide_hint())
             .into(),
-            item(s::delete_from_device(), Icon::Delete, x(X::Delete(one)))
-                .hint("Shift Del")
-                .danger()
-                .into(),
+            item(
+                s::delete_from_device(),
+                Icon::Delete,
+                x(X::Delete(one)).filter(|_| lj_platform::trash::AVAILABLE),
+            )
+            .hint("Shift Del")
+            .danger()
+            .into(),
         ])
         .collect()
     }
@@ -485,7 +493,8 @@ impl App {
             item(
                 s::delete_from_device(),
                 Icon::Delete,
-                one.and_then(|o| x(X::Delete(o))),
+                one.and_then(|o| x(X::Delete(o)))
+                    .filter(|_| lj_platform::trash::AVAILABLE),
             )
             .danger()
             .into(),

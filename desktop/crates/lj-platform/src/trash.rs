@@ -20,6 +20,12 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 pub(crate) mod freedesktop;
 
+/// Whether this build moves files to the Trash at all. Not on Windows yet: nobody has checked on
+/// a real machine that a file the Recycle Bin cannot take (a bin switched off for the drive, a
+/// file larger than the bin) stays where it is instead of being destroyed. Until that is seen,
+/// [`move_to_trash`] refuses there and nothing is deleted.
+pub const AVAILABLE: bool = !cfg!(windows);
+
 /// Moves the file at `path` to the Trash. Gives where it went when the system says
 /// (macOS, Linux); `None` on Windows, whose Recycle Bin keeps its own names. A directory is
 /// refused, and so is a path that names nothing.
@@ -61,6 +67,12 @@ fn system(path: &Path) -> io::Result<Option<PathBuf>> {
         SHFileOperationW, SHQueryRecycleBinW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
         FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW, SHQUERYRBINFO,
     };
+    if !AVAILABLE {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "moving files to the Recycle Bin is not switched on in this build",
+        ));
+    }
     let wide = |p: &std::ffi::OsStr, nuls: usize| -> Vec<u16> {
         let mut w: Vec<u16> = p.encode_wide().collect();
         w.extend(std::iter::repeat_n(0, nuls));
