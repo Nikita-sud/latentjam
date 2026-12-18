@@ -137,9 +137,43 @@ jobs:
         env:
           LJ_INFER_NO_SIMD: "1"
       - name: Release binary
+        if: runner.os != 'Linux'
         run: |
           cargo build --locked --release
           ls -l target/release/latentjam*
+      # A program asks for the C library of the system it was built on, or newer: built here on
+      # Ubuntu 24.04 it would not start on Ubuntu 22.04 or Debian 12 (tools/desktop/linux/README.md).
+      # So the Linux release binary is built inside Ubuntu 22.04 (glibc 2.35), with the toolchain
+      # and the downloaded crates of this runner, and the step fails if the binary asks for a
+      # newer glibc than 2.35. Only target/release is built there; the checks above and the
+      # package's validation below stay on 24.04.
+      - name: Release binary, built on Ubuntu 22.04
+        if: runner.os == 'Linux'
+        run: |
+          toolchain=$(dirname "$(dirname "$(rustup which cargo)")")
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          docker run --rm \
+            -v "$PWD/..:/src" -v "$toolchain:/toolchain:ro" -v "$cargo_home:/cargo" \
+            -e CARGO_HOME=/cargo -e CARGO_TERM_COLOR -e CARGO_INCREMENTAL \
+            -e OWNER="$(id -u):$(id -g)" -w /src/desktop \
+            ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f \
+            bash -ec '
+              export DEBIAN_FRONTEND=noninteractive PATH="/toolchain/bin:$PATH"
+              trap "chown -R \"$OWNER\" /src/desktop/target /cargo" EXIT
+              for attempt in 1 2 3; do apt-get update && break; [ "$attempt" -lt 3 ]; sleep $((attempt * 15)); done
+              apt-get install -y --no-install-recommends ca-certificates build-essential pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev
+              ldd --version | head -n 1
+              cargo build --locked --release
+            '
+          ls -l target/release/latentjam
+          asked=$(objdump -T target/release/latentjam | grep -oE 'GLIBC_[0-9.]+' | sort -uV)
+          newest=$(printf '%s\n' "$asked" | tail -n 1)
+          echo "glibc versions asked for: $(echo $asked)"
+          objdump -T target/release/latentjam | grep -F "$newest" || true
+          if [ "$(printf '%s\n' GLIBC_2.35 "$newest" | sort -V | tail -n 1)" != GLIBC_2.35 ]; then
+            echo "::error title=glibc::the Linux binary asks for $newest, newer than Ubuntu 22.04 has (2.35)"
+            exit 1
+          fi
       # The installer is built from the release binary, installed for the runner's user, looked at
       # and uninstalled again. Nothing is uploaded.
       - name: Windows installer

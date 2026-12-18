@@ -62,8 +62,11 @@ uninstalling removes `ml` and leaves the library and settings.
 
 The program is linked against the system's C library and ALSA (`libasound.so.2`); the window's
 Wayland or X11 and xkbcommon libraries, and D-Bus, are loaded from the system while it runs. The
-archive carries none of them. A program built on Ubuntu 24.04, as CI's and the one checked below
-are, asks for glibc 2.39 or later (`objdump -T`), so it does not start on older systems.
+archive carries none of them. A program built on Ubuntu 24.04, as the one checked below is, asks
+for glibc 2.39 or later (`objdump -T`), so it does not start on older systems. CI therefore builds
+its release binary inside Ubuntu 22.04 (the "Release binary, built on Ubuntu 22.04" step of
+`.github/workflows/desktop.yml`) and fails if that binary asks for a glibc newer than 2.35; its
+tests and the launcher's validation stay on 24.04.
 
 ### The C library it needs (measured 2026-12-18, aarch64, Rust 1.98.0, commit bcd3245d6)
 
