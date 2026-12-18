@@ -48,10 +48,11 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetClientRect, GetSystemMetrics, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SendMessageTimeoutW, SendMessageW,
-    SystemParametersInfoW, ICON_BIG, SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, WM_CLOSE,
-    WM_ENDSESSION, WM_GETICON, WM_QUERYENDSESSION,
+    EnumWindows, FindWindowExW, GetClientRect, GetForegroundWindow, GetSystemMetrics,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    PostMessageW, SendMessageTimeoutW, SendMessageW, ShowWindow, SystemParametersInfoW, ICON_BIG,
+    SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE, WM_CLOSE, WM_ENDSESSION, WM_GETICON,
+    WM_QUERYENDSESSION,
 };
 
 const EXE: &str = env!("CARGO_BIN_EXE_latentjam");
@@ -877,6 +878,287 @@ fn the_program_saves_when_windows_ends_the_session() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert!(status.success(), "ended with {status}:\n{}", said());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A line for `instance.log` beside the pictures, and for the test's own output.
+fn note_instance(text: &str) {
+    use std::io::Write;
+    eprintln!("[instance-test] {text}");
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(shots_dir().join("instance.log"));
+    if let Ok(mut log) = log {
+        let _ = writeln!(log, "{text}");
+    }
+}
+
+/// Starts the program on `home`, silent, with `open` on the command line; what it says goes to
+/// `log`. `alone`: with `LATENTJAM_NEW_INSTANCE=1`.
+fn start_on(home: &Path, log: &Path, open: &[&Path], alone: bool) -> Running {
+    let mut command = Command::new(EXE);
+    command
+        .env("LATENTJAM_HOME", home)
+        .env("LATENTJAM_WINDOW", format!("{}x{}", USUAL.0, USUAL.1))
+        .env("LATENTJAM_THEME", "dark")
+        .env("LATENTJAM_AUDIO_OUTPUT", "null")
+        .env_remove(lj_platform::instance::NEW_INSTANCE_ENV)
+        .args(open)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(log).unwrap());
+    if alone {
+        command.env(lj_platform::instance::NEW_INSTANCE_ENV, "1");
+    }
+    Running(command.spawn().expect("latentjam.exe starts"))
+}
+
+fn said_in(log: &Path) -> String {
+    std::fs::read_to_string(log).unwrap_or_default()
+}
+
+/// The window of a start that is to have one.
+fn window_within(running: &mut Running, what: &str, log: &Path) -> HWND {
+    let started = Instant::now();
+    loop {
+        if let Some(window) = window_of(running.0.id()) {
+            return window;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && started.elapsed() < WINDOW_WAIT,
+            "{what}: no window:\n{}",
+            said_in(log)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Waits for a start that is to end by itself with success; how long it took.
+fn ends_well(running: &mut Running, what: &str, logs: &[&Path]) -> Duration {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = running.0.try_wait().unwrap() {
+            assert!(
+                status.success(),
+                "{what}: ended with {status}:\n{}",
+                logs.iter().map(|l| said_in(l)).collect::<String>()
+            );
+            return started.elapsed();
+        }
+        assert!(
+            window_of(running.0.id()).is_none(),
+            "{what}: got a window of its own:\n{}",
+            logs.iter().map(|l| said_in(l)).collect::<String>()
+        );
+        assert!(
+            started.elapsed() < EXIT_WAIT,
+            "{what}: still running after {EXIT_WAIT:?}:\n{}",
+            logs.iter().map(|l| said_in(l)).collect::<String>()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How many later starts the copy that wrote `log` says it took.
+fn taken_in(log: &Path) -> usize {
+    said_in(log).matches("a later start handed over").count()
+}
+
+/// Waits until the copy that wrote `log` has taken `count` later starts.
+fn taken_within(log: &Path, count: usize, what: &str) {
+    let started = Instant::now();
+    while taken_in(log) < count {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{what}: the running copy did not take it:\n{}",
+            said_in(log)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn is_in_front(window: HWND) -> bool {
+    // SAFETY: a plain call.
+    unsafe { GetForegroundWindow() == window }
+}
+
+fn close_and_end(running: &mut Running, window: HWND, what: &str, log: &Path) {
+    // SAFETY: a message with no pointers to a live window.
+    assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
+    let asked = Instant::now();
+    loop {
+        if let Some(status) = running.0.try_wait().unwrap() {
+            assert!(
+                status.success(),
+                "{what}: ended with {status}:\n{}",
+                said_in(log)
+            );
+            return;
+        }
+        assert!(
+            asked.elapsed() < EXIT_WAIT,
+            "{what}: still running:\n{}",
+            said_in(log)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One running copy per data folder, through the real program and the real named pipe: a second
+/// start with a file hands it to the running window and ends with success, without a window of
+/// its own; a start without files brings a minimised window back; a start asked to run alone
+/// gets its own window. What cannot be required of a test machine (whether Windows lets the
+/// window take the front; what a start does in the moment the first copy is ending) is written
+/// to `instance.log` for a person to read.
+#[test]
+fn a_second_start_goes_to_the_running_window() {
+    let _one = one_at_a_time();
+    see_real_dots();
+    let shots = shots_dir();
+    let _ = std::fs::remove_file(shots.join("instance.log"));
+    let home = scratch("second");
+    let song = home.join("Handed over.wav");
+    std::fs::write(&song, silence(20)).unwrap();
+    let data = home.join("home");
+
+    let first_log = shots.join("instance-first.log");
+    let mut first = start_on(&data, &first_log, &[], false);
+    let window = window_within(&mut first, "the first start", &first_log);
+    std::thread::sleep(SETTLE);
+    let (_, _, before) = picture_of(window);
+
+    // A second start with a file.
+    let second_log = shots.join("instance-second.log");
+    let mut second = start_on(&data, &second_log, &[&song], false);
+    let took = ends_well(&mut second, "the second start", &[&second_log, &first_log]);
+    taken_within(&first_log, 1, "the second start");
+    assert!(
+        said_in(&first_log).contains("handed over 1 path(s), 1 usable"),
+        "the file did not arrive whole:\n{}",
+        said_in(&first_log)
+    );
+    std::thread::sleep(SETTLE);
+    assert!(
+        first.0.try_wait().unwrap().is_none(),
+        "the first copy ended:\n{}",
+        said_in(&first_log)
+    );
+    let (w, h, after) = picture_of(window);
+    save_bmp(&shots.join("second-start.bmp"), w, h, &after);
+    note_instance(&format!(
+        "a second start with a file: ended with success after {} ms; the first window's picture changed: {}; the first window is in front: {}",
+        took.as_millis(),
+        before != after,
+        is_in_front(window)
+    ));
+
+    // A start without files, while the window is minimised: the window comes back.
+    // SAFETY: plain calls on a live window.
+    unsafe { ShowWindow(window, SW_MINIMIZE) };
+    std::thread::sleep(Duration::from_secs(1));
+    // SAFETY: as above.
+    assert_ne!(unsafe { IsIconic(window) }, 0, "the window was minimised");
+    let third_log = shots.join("instance-third.log");
+    let mut third = start_on(&data, &third_log, &[], false);
+    let took = ends_well(
+        &mut third,
+        "a start without files",
+        &[&third_log, &first_log],
+    );
+    taken_within(&first_log, 2, "a start without files");
+    let asked = Instant::now();
+    // SAFETY: as above.
+    while unsafe { IsIconic(window) } != 0 {
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "the minimised window did not come back:\n{}",
+            said_in(&first_log)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    note_instance(&format!(
+        "a start without files, the window minimised: ended with success after {} ms; the window came back after {} ms; it is in front: {}",
+        took.as_millis(),
+        asked.elapsed().as_millis().saturating_sub(1000),
+        is_in_front(window)
+    ));
+
+    // A start asked to run alone: its own window, nothing handed over.
+    let alone_log = shots.join("instance-alone.log");
+    let mut alone = start_on(&data, &alone_log, &[&song], true);
+    let alone_window = window_within(&mut alone, "a start asked to run alone", &alone_log);
+    assert_ne!(alone_window, window);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(taken_in(&first_log), 2, "{}", said_in(&first_log));
+    close_and_end(
+        &mut alone,
+        alone_window,
+        "a start asked to run alone",
+        &alone_log,
+    );
+    close_and_end(&mut first, window, "the first start", &first_log);
+
+    // A start in the moment the first copy is ending (its window was just closed). Nothing is
+    // required but that it neither hangs nor fails: it is written down what it did.
+    for delay in [0u64, 50, 200, 1000] {
+        let ending_log = shots.join(format!("instance-ending-{delay}.log"));
+        let late_log = shots.join(format!("instance-late-{delay}.log"));
+        let mut ending = start_on(&data, &ending_log, &[], false);
+        let ending_window = window_within(&mut ending, "a copy to end", &ending_log);
+        std::thread::sleep(SETTLE);
+        // SAFETY: a message with no pointers to a live window.
+        assert_ne!(unsafe { PostMessageW(ending_window, WM_CLOSE, 0, 0) }, 0);
+        let closed = Instant::now();
+        std::thread::sleep(Duration::from_millis(delay));
+        let mut late = start_on(&data, &late_log, &[&song], false);
+        let mut ended_after = None;
+        let did = loop {
+            if ended_after.is_none() && ending.0.try_wait().unwrap().is_some() {
+                ended_after = Some(closed.elapsed());
+            }
+            if let Some(status) = late.0.try_wait().unwrap() {
+                break format!(
+                    "ended with {status} after {} ms without a window; the ending copy says it took {} start(s): the file is lost",
+                    closed.elapsed().as_millis(),
+                    taken_in(&ending_log)
+                );
+            }
+            if let Some(late_window) = window_of(late.0.id()) {
+                let after = closed.elapsed();
+                close_and_end(&mut late, late_window, "a late start", &late_log);
+                break format!(
+                    "got its own window after {} ms; the ending copy says it took {} start(s)",
+                    after.as_millis(),
+                    taken_in(&ending_log)
+                );
+            }
+            assert!(
+                closed.elapsed() < WINDOW_WAIT,
+                "a late start neither ended nor got a window:\n{}\n{}",
+                said_in(&late_log),
+                said_in(&ending_log)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let asked = Instant::now();
+        while ended_after.is_none() {
+            if ending.0.try_wait().unwrap().is_some() {
+                ended_after = Some(closed.elapsed());
+            }
+            assert!(
+                asked.elapsed() < EXIT_WAIT,
+                "the closed copy still runs:\n{}",
+                said_in(&ending_log)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        note_instance(&format!(
+            "a start {delay} ms after the window was closed (the closed copy ended after {} ms): {did}",
+            ended_after.unwrap().as_millis()
+        ));
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
 
