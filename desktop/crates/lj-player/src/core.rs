@@ -7,8 +7,9 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use lj_audio::{OutputChoice, OutputDevice, OutputSelection};
 use lj_core::{
     track_key, AudioOutput, DecoderFactory, MediaButton, MediaControls, OutputEvent, PcmFormat,
     TagReader, Track,
@@ -16,7 +17,9 @@ use lj_core::{
 use lj_dsp::EqSettings;
 use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
 use lj_playback::crossfade::sanitize_crossfade_seconds;
+use lj_playback::equalizer::EqualizerOutputKind;
 use lj_playback::model::{NowPlaying, PlaybackStart, RepeatMode, TrackDescriptor, TrackId};
+use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
 use lj_playback::queue_transitions::{
     row_after_removing_current, source_queue_after_manual_insert,
     source_queue_after_visible_reorder, SourceQueueInsertion,
@@ -129,6 +132,64 @@ struct SaveKey {
     normalize: bool,
     adaptive: bool,
     equalizer: EqSettings,
+    output_device: String,
+    output_levels: Option<String>,
+}
+
+type LoadLevels = Box<dyn FnMut() -> Option<String> + Send>;
+type SaveLevels = Box<dyn FnMut(&str) + Send>;
+
+/// The output level of each output (the phone's `PreampRouteTable`), kept in the saved file.
+struct OutputLevels {
+    table: PreampRouteTable<LoadLevels, SaveLevels>,
+    /// What the table last wrote, or what the saved file held: the text the table reads.
+    text: Arc<Mutex<Option<String>>>,
+}
+
+impl OutputLevels {
+    fn new() -> OutputLevels {
+        let text: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let (load, save) = (text.clone(), text.clone());
+        OutputLevels {
+            table: PreampRouteTable::new(
+                Box::new(move || load.lock().unwrap_or_else(PoisonError::into_inner).clone()),
+                Box::new(move |encoded: &str| {
+                    *save.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(encoded.to_string());
+                }),
+            ),
+            text,
+        }
+    }
+
+    /// The saved table, read again.
+    fn restore(&mut self, saved: Option<String>) {
+        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = saved;
+        self.table.reload();
+    }
+
+    /// The table's text as it is to be saved.
+    fn text(&self) -> Option<String> {
+        self.text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// The phone's kind of output for a device (the kinds carry the phone's names).
+fn route_kind(device: &OutputDevice) -> Option<EqualizerOutputKind> {
+    EqualizerOutputKind::ENTRIES
+        .into_iter()
+        .find(|k| k.name() == device.kind.name())
+}
+
+/// A level from the table as the equalizer takes it.
+fn level_in_range(millibels: i32) -> i32 {
+    millibels.clamp(
+        lj_dsp::equalizer::PREAMP_RANGE.0,
+        lj_dsp::equalizer::PREAMP_RANGE.1,
+    )
 }
 
 pub struct PlayerCore {
@@ -193,6 +254,15 @@ pub struct PlayerCore {
     /// playing now.
     next_parent: Option<Arc<str>>,
     queue_parent: Option<Arc<str>>,
+    /// The listener's choice of output, shared with the output that opens the device.
+    selection: OutputSelection,
+    /// The [`OutputSelection::version`] last looked at.
+    selection_seen: Option<u64>,
+    output_device: Option<OutputDevice>,
+    output_fell_back: bool,
+    /// The output levels of every output, and the key of the one in use.
+    levels: OutputLevels,
+    route_key: String,
 }
 
 fn system_clock() -> i64 {
@@ -276,11 +346,43 @@ impl PlayerCore {
             queue_parent: None,
             listeners: Vec::new(),
             shut: false,
+            selection: OutputSelection::default(),
+            selection_seen: None,
+            output_device: None,
+            output_fell_back: false,
+            levels: OutputLevels::new(),
+            route_key: EqualizerPreampRoutes::DEFAULT_KEY.to_string(),
         };
         core.restore();
+        core.enter_route(None, EqualizerPreampRoutes::DEFAULT_KEY.to_string());
+        core.follow_output();
         core.state = core.build_state();
         core.saved_key = Some(core.save_key());
         core
+    }
+
+    /// The sound device's output with the listener's saved choice of device
+    /// ([`lj_audio::default_output_with`]: the null and WAV outputs of `LATENTJAM_AUDIO_OUTPUT`
+    /// too), the player keeping the choice to change it.
+    pub fn with_device_output(
+        config: PlayerConfig,
+        factory: Arc<dyn DecoderFactory + Sync>,
+    ) -> PlayerCore {
+        let selection = OutputSelection::default();
+        let output = lj_audio::default_output_with(selection.clone());
+        let mut core = PlayerCore::new(config, factory, output);
+        core.set_output_selection(selection);
+        core
+    }
+
+    /// The choice of device the output reads when it opens (the one given to
+    /// [`lj_audio::default_output_with`], or a test output's). It takes the saved choice at once.
+    pub fn set_output_selection(&mut self, selection: OutputSelection) {
+        selection.set_choice(self.selection.choice());
+        self.selection = selection;
+        self.selection_seen = None;
+        self.follow_output();
+        self.state = self.build_state();
     }
 
     /// Reads tags of opened files that the library does not hold.
@@ -349,6 +451,20 @@ impl PlayerCore {
         self.adaptive_crossfade = saved.adaptive_crossfade;
         self.normalizer.set_enabled(saved.normalize_volume);
         self.equalizer = saved.equalizer.settings();
+        self.selection
+            .set_choice(OutputChoice::from_stored(Some(&saved.output_device)));
+        match saved.output_levels.clone() {
+            Some(levels) => self.levels.restore(Some(levels)),
+            // A file from before the level was kept per output: its one level is what the phone
+            // calls a level set before any output could be named (`DEFAULT_KEY`), which moves to
+            // the first output met that is not the speaker (`EqualizerPreampRoutes.enter`).
+            None if self.equalizer.preamp < 0 => {
+                self.levels
+                    .table
+                    .set(EqualizerPreampRoutes::DEFAULT_KEY, self.equalizer.preamp);
+            }
+            None => {}
+        }
         self.source_queue = saved.source_tracks();
         if let Some((index, position_ms)) = saved.start() {
             let queue = saved.tracks();
@@ -402,6 +518,8 @@ impl PlayerCore {
 
     fn build(&mut self, preferred: PcmFormat) -> lj_core::Result<()> {
         let format = self.output.open(preferred)?;
+        // The level of the device just opened, before anything sounds on it.
+        self.follow_output();
         let ring_frames = (format.sample_rate as usize * self.config.ring_seconds.max(1) as usize)
             .max(self.config.max_block_frames * 2);
         let config = SessionConfig {
@@ -485,6 +603,43 @@ impl PlayerCore {
         self.retry_at = None;
         if self.pending.is_some() {
             self.ensure_session();
+        }
+    }
+
+    /// Takes the level of the output `key` (`kind` its kind) as the one in use, recording the
+    /// use (`PreampRouteTable.enter`), and gives it to the equalizer.
+    fn enter_route(&mut self, kind: Option<EqualizerOutputKind>, key: String) {
+        let level = level_in_range(self.levels.table.enter(kind, &key));
+        self.route_key = key;
+        self.apply_output_level(level);
+    }
+
+    fn apply_output_level(&mut self, millibels: i32) {
+        if self.equalizer.preamp == millibels {
+            return;
+        }
+        self.equalizer.preamp = millibels;
+        if let Some(eq) = self.session.as_ref().and_then(|s| s.equalizer()) {
+            eq.set_settings(&self.equalizer);
+        }
+    }
+
+    /// Looks at what the output says plays now (one lock while nothing changed): a new device
+    /// brings its own output level, as the phone's level follows the route
+    /// (`EqualizerPreampRoutes.switchTo`). No device at all (before the first open, an output
+    /// that is none) keeps the level in use.
+    fn follow_output(&mut self) {
+        let version = self.selection.version();
+        if self.selection_seen == Some(version) {
+            return;
+        }
+        self.selection_seen = Some(version);
+        self.output_device = self.selection.playing();
+        self.output_fell_back = self.selection.fell_back();
+        let kind = self.output_device.as_ref().and_then(route_kind);
+        let name = self.output_device.as_ref().map(|d| d.name.as_str());
+        if let Some(key) = EqualizerPreampRoutes::switch_to(&self.route_key, kind, name) {
+            self.enter_route(kind, key);
         }
     }
 
@@ -719,11 +874,20 @@ impl PlayerCore {
             Command::PlayNext(track) => self.insert(track, SourceQueueInsertion::PlayNext),
             Command::AddToQueue(track) => self.insert(track, SourceQueueInsertion::Append),
             Command::SetEqualizer(settings) => {
-                self.equalizer = settings;
-                if let Some(eq) = self.session.as_ref().and_then(|s| s.equalizer()) {
-                    eq.set_settings(&self.equalizer);
+                if settings.preamp != self.equalizer.preamp {
+                    let level = self.levels.table.set(&self.route_key, settings.preamp);
+                    self.equalizer.preamp = level_in_range(level);
+                }
+                self.set_curve(settings);
+            }
+            Command::SetEqualizerCurve(settings) => self.set_curve(settings),
+            Command::SetOutputLevel { millibels, route } => {
+                if route.as_ref().is_none_or(|r| *r == self.route_key) {
+                    let level = self.levels.table.set(&self.route_key, millibels);
+                    self.apply_output_level(level_in_range(level));
                 }
             }
+            Command::SetOutputDevice(choice) => self.selection.set_choice(choice),
             Command::SleepTimer(request) => self.sleep_timer(request),
             Command::Media(button) => self.handle(match button {
                 MediaButton::Play => Command::Play,
@@ -739,8 +903,20 @@ impl PlayerCore {
         self.smart_top_up();
         self.wake_output();
         self.apply_sleep_requests();
+        self.follow_output();
         let now = (self.clock)();
         self.publish(now, false);
+    }
+
+    /// The curve of `settings`; the output level stays the output's own.
+    fn set_curve(&mut self, settings: EqSettings) {
+        self.equalizer = EqSettings {
+            preamp: self.equalizer.preamp,
+            ..settings
+        };
+        if let Some(eq) = self.session.as_ref().and_then(|s| s.equalizer()) {
+            eq.set_settings(&self.equalizer);
+        }
     }
 
     fn play(&mut self) {
@@ -1280,8 +1456,14 @@ impl PlayerCore {
                     self.last_error = Some(format!("Sound device: {why}"));
                     self.rebuild();
                 }
+                // Another device was chosen, or the chosen one is back: nothing went wrong.
+                OutputEvent::Reopen => {
+                    eprintln!("[player] opening the sound device again for the chosen output");
+                    self.rebuild();
+                }
             }
         }
+        self.follow_output();
         if self.session.is_none() && self.pending.as_ref().is_some_and(|p| p.play) {
             self.ensure_session();
         }
@@ -1420,6 +1602,10 @@ impl PlayerCore {
             normalization: self.normalizer.status(),
             adaptive_crossfade: self.adaptive_crossfade,
             equalizer: self.equalizer,
+            output_choice: self.selection.choice(),
+            output_device: self.output_device.clone(),
+            output_fell_back: self.output_fell_back,
+            output_route: self.route_key.clone(),
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
             user_starts: self.user_starts,
@@ -1613,6 +1799,8 @@ impl PlayerCore {
             normalize: self.normalizer.enabled(),
             adaptive: self.adaptive_crossfade,
             equalizer: self.equalizer,
+            output_device: self.selection.choice().to_stored(),
+            output_levels: self.levels.text(),
         }
     }
 
@@ -1669,6 +1857,8 @@ impl PlayerCore {
             normalize_volume: self.normalizer.enabled(),
             adaptive_crossfade: self.adaptive_crossfade,
             equalizer: (&self.equalizer).into(),
+            output_device: key.output_device.clone(),
+            output_levels: key.output_levels.clone(),
             ..SavedPlayback::default()
         };
         match persist::save(&path, &saved) {
@@ -1696,6 +1886,10 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.normalization == b.normalization
         && a.adaptive_crossfade == b.adaptive_crossfade
         && a.equalizer == b.equalizer
+        && a.output_choice == b.output_choice
+        && a.output_device == b.output_device
+        && a.output_fell_back == b.output_fell_back
+        && a.output_route == b.output_route
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
         && a.user_starts == b.user_starts

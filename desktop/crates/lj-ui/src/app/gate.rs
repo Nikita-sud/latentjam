@@ -36,7 +36,7 @@ pub struct Rest(String);
 impl Rest {
     pub fn of(s: &PlayerState) -> Rest {
         Rest(format!(
-            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}",
+            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}",
             s.track.as_ref().map(|t| &t.id),
             s.playing,
             s.duration_ms,
@@ -56,6 +56,11 @@ impl Rest {
             s.equalizer,
             s.sleep_timer,
             s.last_error,
+            // Settings → Sound's device list and output level follow these.
+            s.output_choice.to_stored(),
+            s.output_device.as_ref().map(|d| (&d.id, &d.name)),
+            s.output_fell_back,
+            s.output_route,
         ))
     }
 }

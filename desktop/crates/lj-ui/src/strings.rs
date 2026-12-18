@@ -396,6 +396,17 @@ pub fn level_reserve(db: f32) -> String {
 pub fn db_words(db: f32) -> String {
     f(tmpl::db_value(), &[&db_number(db)])
 }
+/// "Output: DacMagic": the output the level is for.
+pub fn output_route(name: &str) -> String {
+    f(tmpl::output_route(), &[&name])
+}
+/// "System default (MacBook Pro Speakers)", or without a name where the system gives none.
+pub fn output_system_default_named(name: Option<&str>) -> String {
+    match name {
+        Some(name) => f(tmpl::output_system_default_named(), &[&name]),
+        None => output_system_default().to_string(),
+    }
+}
 fn db_number(db: f32) -> String {
     let r = (db * 10.0).round() / 10.0;
     if r == 0.0 {

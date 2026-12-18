@@ -58,6 +58,10 @@ pub enum OutputEvent {
     DeviceChanged,
     /// The device went away (unplugged, disabled). Open again on whatever is the default now.
     DeviceLost(String),
+    /// Nothing broke: the output should be opened again because of the listener's choice (another
+    /// device was chosen, or the chosen device came back while the default stood in for it). Open
+    /// again keeping the place and whether it plays; this is not an error to show.
+    Reopen,
 }
 
 /// A sound device (or a stand-in for one) that pulls interleaved `f32` from a render callback.
