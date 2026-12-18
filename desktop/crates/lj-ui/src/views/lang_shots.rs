@@ -633,7 +633,7 @@ fn m3u_files_are_reported_then_imported_and_exported() {
         let generation = a.scan_generation;
         a.scanning = Some(Default::default());
         let _ = a.update(Message::M3u(M3::Open(vec![mix.clone()])));
-        assert_eq!(a.x.m3u_waiting, [mix.clone()]);
+        assert_eq!(a.x.m3u_waiting, std::slice::from_ref(&mix));
         assert!(a.x.dialog.is_none());
         let _ = a.update(Message::LibraryReady(generation, lib));
         assert!(a.scanning.is_none());
