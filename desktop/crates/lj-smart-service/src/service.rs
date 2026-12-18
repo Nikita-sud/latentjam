@@ -22,6 +22,7 @@ use lj_history::files::{FileHistoryStore, LinesFile};
 use lj_history::history::ListeningHistory;
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
 use lj_history::time::LocalOffset;
+use lj_playback::adaptive_crossfade::{TransitionFit, TransitionFitSource};
 use lj_playback::model::TrackDescriptor as PlaybackTrack;
 use lj_playback::temporary::is_temporary_track_id;
 use lj_player::{Command, SmartAnswer, SmartPlanner, SmartRequest, TrackId};
@@ -98,6 +99,11 @@ pub struct PlannedQueue {
 enum Input {
     Connect(Sender<Command>),
     Request(Box<SmartRequest>),
+    /// Smart crossfade asks how `outgoing` → `incoming` fits (`transitionFit`).
+    Fit {
+        outgoing: TrackId,
+        incoming: TrackId,
+    },
     Plan {
         seed: String,
         length: i32,
@@ -178,6 +184,25 @@ struct Planner(Sender<Input>);
 impl SmartPlanner for Planner {
     fn plan(&mut self, request: SmartRequest) {
         let _ = self.0.send(Input::Request(Box::new(request)));
+    }
+
+    fn transition_fits(&self) -> Option<Box<dyn TransitionFitSource + Send>> {
+        Some(Box::new(FitAsker(self.0.clone())))
+    }
+}
+
+/// Smart crossfade's seams, read on the service's thread: a seam is asked about without waiting,
+/// and the answer comes back to the player as [`Command::TransitionFit`] (the phone's
+/// `SeamCrossfades` launches the same read and keeps the slider until it lands).
+struct FitAsker(Sender<Input>);
+
+impl TransitionFitSource for FitAsker {
+    fn fit(&mut self, from: &TrackId, to: &TrackId) -> Option<TransitionFit> {
+        let _ = self.0.send(Input::Fit {
+            outgoing: from.clone(),
+            incoming: to.clone(),
+        });
+        None
     }
 }
 
@@ -630,6 +655,14 @@ impl Worker {
                     let _ = p.send(Command::SmartAnswer(answer));
                 }
             }
+            Input::Fit { outgoing, incoming } => {
+                let fit = self.transition_fit(&outgoing, &incoming);
+                self.tell(Command::TransitionFit {
+                    outgoing,
+                    incoming,
+                    fit,
+                });
+            }
             Input::Plan {
                 seed,
                 length,
@@ -913,6 +946,24 @@ impl Worker {
             let _s = lj_smart::stage::t("warm_smart");
             e.warm_smart();
         }
+    }
+
+    /// The engine's fit of a seam (`transitionFit`), in the player's terms; `None` with SMART off
+    /// (a plain player holds no SMART), or for a pair the engine cannot read.
+    fn transition_fit(&mut self, outgoing: &TrackId, incoming: &TrackId) -> Option<TransitionFit> {
+        if !self.settings.enabled {
+            return None;
+        }
+        self.ensure_engine();
+        self.sync();
+        let fit = self
+            .engine
+            .as_mut()?
+            .transition_fit(&outgoing.0, &incoming.0)?;
+        Some(TransitionFit {
+            closeness: fit.closeness,
+            energy_gap: fit.energy_gap,
+        })
     }
 
     fn answer(&mut self, r: &SmartRequest) -> SmartAnswer {
