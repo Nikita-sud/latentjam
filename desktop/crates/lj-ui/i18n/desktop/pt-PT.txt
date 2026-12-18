@@ -620,3 +620,11 @@ pt-PT: As faixas selecionadas (%1$d) serão movidas para a Reciclagem.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 pt-PT: Não foi possível mover o ficheiro para a Reciclagem. Nada foi eliminado.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+pt-PT: Mover os outros ficheiros para o Lixo
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+pt-PT: Mover os outros ficheiros para a Reciclagem

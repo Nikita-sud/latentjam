@@ -636,3 +636,11 @@ ar: سيتم نقل المقاطع المحددة (%1$d) إلى سلة المح�
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ar: تعذّر نقل الملف إلى سلة المحذوفات. لم يُحذف أي شيء.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+ar: نقل الملفات الأخرى إلى سلة المهملات
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+ar: نقل الملفات الأخرى إلى سلة المحذوفات

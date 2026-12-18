@@ -616,3 +616,11 @@ ja: 選択したトラック（%1$d）はごみ箱に移動されます。
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ja: ファイルをごみ箱に移動できませんでした。何も削除されていません。
+
+[dup_trash_files]
+en: Move the other files to the Trash
+ja: ほかのファイルをゴミ箱に移動
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+ja: ほかのファイルをごみ箱に移動

@@ -45,6 +45,8 @@ pub enum Dp {
     AskKeep(String),
     /// "Keep recommended copies": every group, each with its chosen copy.
     AskKeepAll,
+    /// The question's choice: hide the other copies (`false`) or move their files to the Trash.
+    DeleteFiles(bool),
     /// The question's confirm button.
     Merge,
     Merged(Arc<Merged>),
@@ -95,6 +97,12 @@ impl DupState {
 #[derive(Debug, Clone)]
 pub struct Ask {
     pub merges: Vec<(DuplicateGroup, String)>,
+    /// "Move the other files to the Trash" chosen: always off when the question opens (the
+    /// phone's dialog starts from the safe choice every time).
+    pub delete_files: bool,
+    /// Every copy that goes is a file inside the library's folders (`canDeleteDuplicateFiles`):
+    /// the choice is offered.
+    pub can_delete: bool,
 }
 
 /// What a merge did: its journal, for Undo, and whether it went through.
@@ -103,6 +111,8 @@ pub struct Merged {
     pub journal: MergeJournal,
     pub keys: Vec<String>,
     pub ok: bool,
+    /// With "Move the other files to the Trash": what became of the files.
+    pub deleted: Option<super::delete::Report>,
 }
 
 /// What a snackbar's Undo puts back.
@@ -267,6 +277,15 @@ struct MergeJob {
     dir: PathBuf,
     history: Arc<ListeningHistory<FileHistoryStore>>,
     merges: Vec<(DuplicateGroup, String)>,
+    /// "Move the other files to the Trash": where each copy's file is, the library's folders and
+    /// the Trash.
+    delete: Option<DeleteJob>,
+}
+
+struct DeleteJob {
+    paths: HashMap<String, PathBuf>,
+    folders: Vec<PathBuf>,
+    trash: super::delete::Trash,
 }
 
 fn playlists_in(dir: &Path) -> DefaultPlaylists<FilePlaylistStore> {
@@ -288,7 +307,9 @@ fn merge_job(job: MergeJob) -> Merged {
         dir,
         history,
         merges,
+        delete,
     } = job;
+    let to_delete = std::cell::RefCell::new(Vec::new());
     let keys = merges.iter().map(|(g, _)| g.key()).collect();
     let playlists = playlists_in(&dir);
     let favorites = favorites_in(&dir);
@@ -313,10 +334,36 @@ fn merge_job(job: MergeJob) -> Merged {
                 }
                 records::remember_merges(&dir, merged).map_err(|e| e.to_string())
             }),
+            delete: delete.as_ref().map(|_| {
+                Box::new(|copies: &[lj_library::TrackDescriptor]| {
+                    *to_delete.borrow_mut() = copies.to_vec();
+                    Ok(())
+                })
+                    as Box<dyn FnMut(&[lj_library::TrackDescriptor]) -> Result<(), String>>
+            }),
+            can_delete: Box::new(|t| {
+                delete
+                    .as_ref()
+                    .is_some_and(|d| d.paths.contains_key(&t.id.0))
+            }),
             ..MergeHooks::default()
         },
     );
     outcome.journal.excluded = excluded.into_inner();
+    // The files last, once everything kept for them is the kept copy's (`onDeleteTracks`).
+    let deleted = delete.map(|d| {
+        let targets: Vec<super::delete::Target> = to_delete
+            .into_inner()
+            .iter()
+            .filter_map(|t| {
+                d.paths.get(&t.id.0).map(|p| super::delete::Target {
+                    id: t.id.0.clone(),
+                    path: p.clone(),
+                })
+            })
+            .collect();
+        super::delete::delete_files(&targets, &d.folders, &d.trash)
+    });
     if let Some(e) = &outcome.error {
         eprintln!("[duplicates] merge stopped: {e}");
     }
@@ -324,6 +371,7 @@ fn merge_job(job: MergeJob) -> Merged {
         ok: outcome.error.is_none(),
         journal: outcome.journal,
         keys,
+        deleted,
     }
 }
 
@@ -386,12 +434,34 @@ impl App {
         }
     }
 
-    fn merge_job_now(&self, merges: Vec<(DuplicateGroup, String)>) -> MergeJob {
+    fn merge_job_now(&self, merges: Vec<(DuplicateGroup, String)>, delete: bool) -> MergeJob {
+        let delete = delete.then(|| DeleteJob {
+            paths: self.copy_paths(&merges),
+            folders: self.library.folders().to_vec(),
+            trash: Arc::clone(&self.x.delete.trash),
+        });
         MergeJob {
             dir: self.deps.dirs.data.clone(),
             history: self.history_for_duplicates(),
             merges,
+            delete,
         }
+    }
+
+    /// Where the file of each copy a merge takes away is, for those inside the library's folders.
+    fn copy_paths(&self, merges: &[(DuplicateGroup, String)]) -> HashMap<String, PathBuf> {
+        let going: HashSet<String> = lj_duplicates::duplicate_copies_to_remove(merges)
+            .into_iter()
+            .map(|t| t.id.0)
+            .collect();
+        let folders = self.library.folders();
+        self.lib
+            .core
+            .iter()
+            .filter(|t| going.contains(&t.id.0))
+            .filter(|t| super::delete::inside_folders(&t.path, folders))
+            .map(|t| (t.id.0.clone(), t.path.clone()))
+            .collect()
     }
 
     /// Starts the finder over the library as it is now; one that was running stops.
@@ -468,7 +538,14 @@ impl App {
             return Task::none();
         }
         self.menu = None;
-        self.x.dialog = Some(Dialog::Duplicates(Box::new(Ask { merges })));
+        let paths = self.copy_paths(&merges);
+        let can_delete =
+            lj_duplicates::can_delete_duplicate_files(&merges, &|t| paths.contains_key(&t.id.0));
+        self.x.dialog = Some(Dialog::Duplicates(Box::new(Ask {
+            merges,
+            delete_files: false,
+            can_delete,
+        })));
         Task::none()
     }
 
@@ -561,6 +638,12 @@ impl App {
                     .collect();
                 self.ask_merge(merges)
             }
+            Dp::DeleteFiles(on) => {
+                if let Some(Dialog::Duplicates(ask)) = self.x.dialog.as_mut() {
+                    ask.delete_files = on && ask.can_delete;
+                }
+                Task::none()
+            }
             Dp::Merge => {
                 let ask = match self.x.dialog.take() {
                     Some(Dialog::Duplicates(ask)) => ask,
@@ -573,8 +656,20 @@ impl App {
                     return Task::none();
                 }
                 self.dups.busy = true;
-                let job = self.merge_job_now(ask.merges);
+                let delete = ask.delete_files && ask.can_delete;
+                let job = self.merge_job_now(ask.merges, delete);
                 run_blocking(move || Arc::new(merge_job(job)), |m| dp(Dp::Merged(m)))
+            }
+            Dp::Merged(m) if m.deleted.is_some() => {
+                // As the phone after its delete request: no "merged" words and no Undo (the
+                // files are in the Trash); the delete's own snackbar, the queue and a scan.
+                self.dups.busy = false;
+                let reload = self.reload_after_duplicates();
+                let report = m.deleted.clone().unwrap_or_default();
+                if !m.ok && report.deleted.is_empty() && report.failed == 0 {
+                    return Task::batch([reload, self.show_snack(s::manage_failed().to_string())]);
+                }
+                Task::batch([reload, self.after_delete(&report)])
             }
             Dp::Merged(m) => {
                 self.dups.busy = false;

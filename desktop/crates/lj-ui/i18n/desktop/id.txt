@@ -616,3 +616,11 @@ id: Lagu yang dipilih (%1$d) akan dipindahkan ke Recycle Bin.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 id: File tidak dapat dipindahkan ke Recycle Bin. Tidak ada yang dihapus.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+id: Pindahkan file lainnya ke Sampah
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+id: Pindahkan file lainnya ke Recycle Bin

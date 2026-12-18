@@ -624,3 +624,11 @@ uk: Вибрані треки (%1$d) буде переміщено в Кошик
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 uk: Не вдалося перемістити файл у Кошик. Нічого не видалено.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+uk: Перемістити інші файли в кошик
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+uk: Перемістити інші файли в кошик

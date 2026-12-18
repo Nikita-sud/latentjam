@@ -620,3 +620,11 @@ pt-BR: As faixas selecionadas (%1$d) serão movidas para a Lixeira.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 pt-BR: Não foi possível mover o arquivo para a Lixeira. Nada foi excluído.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+pt-BR: Mover os outros arquivos para a Lixeira
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+pt-BR: Mover os outros arquivos para a Lixeira

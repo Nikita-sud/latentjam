@@ -323,8 +323,9 @@ pub(super) fn card_view<'a>(app: &'a App) -> El<'a> {
     card(app, s::dup_title(), body.into())
 }
 
-/// The merge question: what stays, that the other copies are hidden (the only choice here: the
-/// desktop never deletes a file).
+/// The merge question: what stays, and what becomes of the other copies: hidden (the safe
+/// choice, chosen whenever the question opens) or their files moved to the Trash, offered when
+/// every one is a file inside the library's folders.
 pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
@@ -338,11 +339,30 @@ pub(super) fn dialog<'a>(app: &'a App, f: &Frame, ask: &'a Ask) -> El<'a> {
         ));
     }
     words = words.push(para(fmt(tmpl::dup_merge_body(), &[&others]), BODY, p.dim));
-    words = words.push(
-        row![radio(app, true), label(s::dup_hide_files(), BODY, p.on)]
-            .spacing(8)
-            .align_y(Alignment::Center),
-    );
+    let trash = if cfg!(windows) {
+        s::dup_bin_files()
+    } else {
+        s::dup_trash_files()
+    };
+    let choices = [(false, s::dup_hide_files()), (true, trash)];
+    for (delete, words_of) in choices {
+        if delete && !ask.can_delete {
+            continue;
+        }
+        words = words.push(
+            button(
+                row![
+                    radio(app, ask.delete_files == delete),
+                    label(words_of, BODY, p.on)
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .style(styles::bare(p.on))
+            .on_press(dp(Dp::DeleteFiles(delete))),
+        );
+    }
     modal(
         app,
         f,

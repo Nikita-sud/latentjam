@@ -620,3 +620,11 @@ de: Die ausgewählten Titel (%1$d) werden in den Papierkorb verschoben.
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 de: Die Datei konnte nicht in den Papierkorb verschoben werden. Es wurde nichts gelöscht.
+
+[dup_trash_files]
+en: Move the other files to the Trash
+de: Die anderen Dateien in den Papierkorb verschieben
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+de: Die anderen Dateien in den Papierkorb verschieben

@@ -616,3 +616,11 @@ zh-Hans: 所选曲目（%1$d）将被移到回收站。
 [delete_failed_bin]
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 zh-Hans: 无法将文件移到回收站。未删除任何内容。
+
+[dup_trash_files]
+en: Move the other files to the Trash
+zh-Hans: 将其他文件移到废纸篓
+
+[dup_bin_files]
+en: Move the other files to the Recycle Bin
+zh-Hans: 将其他文件移到回收站

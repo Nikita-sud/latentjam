@@ -9,7 +9,8 @@
 //! - [`groups`]: the facts beside each copy, the copy the finder recommends keeping, and the
 //!   size labels.
 //! - [`merge`]: a merge moves a group's playlist rows, hearts and listens to the kept copy and
-//!   hides the others. It deletes no file and writes no music file. The desktop adds what the
+//!   hides the others, or hands their files to the caller to delete (the window moves them to
+//!   the Trash). It deletes no file itself and writes no music file. The desktop adds what the
 //!   phone has not: a [`merge::MergeJournal`] from which [`merge::undo_merge`] puts it all back.
 //!
 //! The "not duplicates" verdicts and the record of merged copies live in `lj_backup`
@@ -30,8 +31,9 @@ pub use groups::{
     picks_after_scan, recommended_copy, DuplicateCopy, DuplicateGroup,
 };
 pub use merge::{
-    carry_smart_exclusions, merge_duplicate_group, merged_membership, perform_duplicate_merge,
-    undo_merge, MergeError, MergeHooks, MergeJournal, MergeOutcome,
+    can_delete_duplicate_files, carry_smart_exclusions, duplicate_copies_to_remove, has_file,
+    merge_duplicate_group, merged_membership, perform_duplicate_merge, undo_merge, MergeError,
+    MergeHooks, MergeJournal, MergeOutcome,
 };
 pub use scan::{
     audio_duplicate_groups, find_audio_duplicates, is_duplicate_pair, is_duplicate_verdict,
