@@ -63,7 +63,7 @@ fn user_songs(app: &App, id: &str) -> Vec<usize> {
 fn auto_card<'a>(app: &'a App, kind: AutoPlaylistKind, side: f32) -> El<'a> {
     let p = app.look.p;
     let tracks = app.auto(kind).map(|a| a.tracks.as_slice()).unwrap_or(&[]);
-    let first = tracks.first().and_then(|t| app.lib.index_of(t));
+    let first = app.first_with_picture(tracks.iter().filter_map(|t| app.lib.index_of(t)));
     let picture = first.and_then(|i| {
         let k = app.lib.songs[i].key;
         app.thumb_of(k, &app.lib.core[i].path, side, 16.0, false)
@@ -267,10 +267,12 @@ pub fn playlist<'a>(app: &'a App, f: &Frame, r: &PlRef) -> El<'a> {
     };
     let picture = match r {
         PlRef::User(id) => app.playlist_picture(id, &songs, (side, HERO_COVER.1)),
-        PlRef::Auto(_) => songs.first().and_then(|&song| {
-            let k = app.lib.songs[song].key;
-            app.thumb_of(k, &app.lib.core[song].path, side, HERO_COVER.1, false)
-        }),
+        PlRef::Auto(_) => app
+            .first_with_picture(songs.iter().copied())
+            .and_then(|song| {
+                let k = app.lib.songs[song].key;
+                app.thumb_of(k, &app.lib.core[song].path, side, HERO_COVER.1, false)
+            }),
     };
     let mut info = column![
         clip(title, ALBUM_TITLE).color(p.on),
