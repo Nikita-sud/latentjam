@@ -11,43 +11,49 @@ use crate::app::library::Item;
 use crate::app::{App, Message, QueueEvent, RowEvent, ROW_COVER, TILE_COVER};
 use crate::strings;
 use crate::theme::styles;
-use crate::theme::{size, BODY, SECONDARY};
+use crate::theme::{size, Type, BODY, SECONDARY};
 use crate::ui::components::{cover, label, letter_header, playing_bars, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::vlist::Offsets;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::row::{anchor, row as row_area};
 
-/// Where `q` is in `title`, ignoring case (byte range of `title`); only when lowering case keeps
-/// each character one character, so the range maps back exactly.
-pub fn match_range(title: &str, q: &str) -> Option<(usize, usize)> {
-    if q.is_empty() {
-        return None;
+/// One line of a row with the search's matches in semibold, in `mark`; plain (with "…" where it
+/// is cut) when nothing matches.
+fn marked_line<'a>(
+    text: String,
+    query: Option<&str>,
+    ty: Type,
+    color: Color,
+    mark: Color,
+) -> El<'a> {
+    let parts = query
+        .map(|q| crate::app::search::marked_parts(&text, q))
+        .unwrap_or_default();
+    if parts.is_empty() {
+        return clip(text, ty).color(color).into();
     }
-    let low = |c: char| {
-        let mut l = c.to_lowercase();
-        match (l.next(), l.next()) {
-            (Some(x), None) => x,
-            _ => c,
-        }
-    };
-    let t: Vec<(usize, char)> = title.char_indices().map(|(i, c)| (i, low(c))).collect();
-    let qv: Vec<char> = q.chars().map(low).collect();
-    if qv.len() > t.len() {
-        return None;
-    }
-    for start in 0..=t.len() - qv.len() {
-        if t[start..start + qv.len()]
-            .iter()
-            .map(|x| x.1)
-            .eq(qv.iter().copied())
-        {
-            let a = t[start].0;
-            let b = t.get(start + qv.len()).map_or(title.len(), |x| x.0);
-            return Some((a, b));
-        }
-    }
-    None
+    let spans: Vec<iced::advanced::text::Span<'a, ()>> = parts
+        .into_iter()
+        .map(|(r, marked)| {
+            iced::widget::span(text[r].to_string())
+                .font(if marked {
+                    crate::theme::SEMIBOLD
+                } else {
+                    ty.font
+                })
+                .color(if marked { mark } else { color })
+        })
+        .collect();
+    container(
+        iced::widget::rich_text(spans)
+            .size(ty.size)
+            .line_height(iced::widget::text::LineHeight::Absolute(ty.line.into()))
+            .wrapping(iced::widget::text::Wrapping::None),
+    )
+    .clip(true)
+    .width(Length::Fill)
+    .into()
 }
 
 /// Where a track row lives: its clicks mean different things.
@@ -77,6 +83,8 @@ pub struct RowSpec {
     /// A note on the row, shown as a mark with its words in a tooltip (a queue row SMART did not
     /// recommend: rows are one height here, so the phone's third line does not fit).
     pub note: Option<&'static str>,
+    /// A search result found by its lyrics: the excerpt around the match, a line of its own.
+    pub lyric: Option<String>,
 }
 
 pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
@@ -93,41 +101,19 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
         if s.played { 0.6 } else { 1.0 },
     );
     let title_color = if s.playing { paints.ink } else { p.on };
-    // Search results: the matched part of the title in bold.
-    let found = (s.kind == RowKind::Page && app.page == crate::app::Page::Search)
-        .then(|| match_range(&s.title, app.search.trim()))
-        .flatten();
-    let title: El<'a> = match found {
-        Some((a, b)) => {
-            let t = s.title;
-            let span = |x: String, bold: bool| -> iced::advanced::text::Span<'a, ()> {
-                iced::widget::span(x)
-                    .font(if bold {
-                        crate::theme::SEMIBOLD
-                    } else {
-                        crate::theme::REGULAR
-                    })
-                    .color(title_color)
-            };
-            container(
-                iced::widget::rich_text![
-                    span(t[..a].to_string(), false),
-                    span(t[a..b].to_string(), true),
-                    span(t[b..].to_string(), false)
-                ]
-                .size(BODY.size)
-                .line_height(iced::widget::text::LineHeight::Absolute(BODY.line.into()))
-                .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .clip(true)
-            .width(Length::Fill)
-            .into()
-        }
-        None => clip(s.title, BODY).color(title_color).into(),
-    };
+    // Search results: what matches the query the answer is for, marked as the phone marks it.
+    let query = (s.kind == RowKind::Page && app.page == crate::app::Page::Search)
+        .then_some(app.searching.result_query.as_str())
+        .filter(|q| !q.is_empty());
+    let mark = paints.ink;
+    let title = marked_line(s.title, query, BODY, title_color, mark);
     let mut text_col = column![title];
     if s.artist_line {
-        text_col = text_col.push(clip(s.artist, SECONDARY).color(p.dim));
+        text_col = text_col.push(marked_line(s.artist, query, SECONDARY, p.dim, mark));
+    }
+    let height = crate::app::search::row_height(s.lyric.is_some());
+    if let Some(lyric) = s.lyric {
+        text_col = text_col.push(marked_line(lyric, query, SECONDARY, p.dim, mark));
     }
     let mut base = row![cov, text_col.width(Length::Fill)]
         .spacing(12)
@@ -139,7 +125,7 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
         base = base.push(tip(
             container(icon(Icon::Info, 16.0, p.dim, false))
                 .center_x(Length::Fixed(20.0))
-                .center_y(Length::Fixed(size::ROW)),
+                .center_y(Length::Fixed(height)),
             words,
             p,
             iced::widget::tooltip::Position::Top,
@@ -147,8 +133,14 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
     }
     if let Some(w) = s.album_w {
         base = base.push(
-            container(clip(s.album.unwrap_or_default(), SECONDARY).color(p.dim))
-                .width(Length::Fixed(w)),
+            container(marked_line(
+                s.album.unwrap_or_default(),
+                query,
+                SECONDARY,
+                p.dim,
+                mark,
+            ))
+            .width(Length::Fixed(w)),
         );
     }
     if s.duration_ms > 0 {
@@ -168,8 +160,8 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
             bottom: 0.0,
             left: s.pad,
         })
-        .height(Length::Fixed(size::ROW))
-        .center_y(Length::Fixed(size::ROW));
+        .height(Length::Fixed(height))
+        .center_y(Length::Fixed(height));
 
     // Shown under the pointer: the play glyph over the cover, and ⋮.
     let play_msg = match s.kind {
@@ -211,8 +203,8 @@ pub fn track_row<'a>(app: &'a App, s: RowSpec) -> El<'a> {
                 bottom: 0.0,
                 left: s.pad,
             })
-            .height(Length::Fixed(size::ROW))
-            .center_y(Length::Fixed(size::ROW));
+            .height(Length::Fixed(height))
+            .center_y(Length::Fixed(height));
 
     let bg = match (s.playing, s.selected) {
         (true, true) => Some(styles::mix(paints.row, p.sel, 1.0)),
@@ -270,6 +262,9 @@ pub fn song_row<'a>(
             played: false,
             kind: RowKind::Page,
             note: None,
+            lyric: (app.page == crate::app::Page::Search)
+                .then(|| app.searching.snippets.get(&song).cloned())
+                .flatten(),
         },
     )
 }
@@ -373,13 +368,32 @@ pub fn item<'a>(app: &'a App, i: usize, row: impl Fn(usize, usize) -> El<'a>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::match_range;
+    use crate::app::search::marked_parts;
+
+    fn marked<'a>(text: &'a str, q: &str) -> Vec<&'a str> {
+        marked_parts(text, q)
+            .into_iter()
+            .filter(|(_, m)| *m)
+            .map(|(r, _)| &text[r])
+            .collect()
+    }
 
     #[test]
-    fn search_match_is_found_without_case() {
-        assert_eq!(match_range("Blinding Lights", "light"), Some((9, 14)));
-        assert_eq!(match_range("Кино — Группа крови", "ГРУППА"), Some((13, 25)));
-        assert_eq!(match_range("abc", "x"), None);
-        assert_eq!(match_range("abc", ""), None);
+    fn the_marks_land_on_the_matched_text() {
+        assert_eq!(marked("Blinding Lights", "light"), ["Light"]);
+        assert_eq!(marked("Кино — Группа крови", "ГРУППА"), ["Группа"]);
+        // Folded as the search folds: accents, Cyrillic typed in Latin.
+        assert_eq!(marked("Beyoncé — Café", "cafe"), ["Café"]);
+        assert_eq!(marked("Кино", "kino"), ["Кино"]);
+        // Every occurrence, and the parts cover the whole text in order.
+        assert_eq!(marked("la la land", "la"), ["la", "la", "la"]);
+        let parts = marked_parts("la la land", "la");
+        assert_eq!(parts.first().unwrap().0.start, 0);
+        assert_eq!(parts.last().unwrap().0.end, "la la land".len());
+        assert!(parts.windows(2).all(|w| w[0].0.end == w[1].0.start));
+        // Nothing marked: no parts (the row draws its plain line).
+        assert!(marked_parts("abc", "x").is_empty());
+        assert!(marked_parts("abc", "").is_empty());
+        assert!(marked_parts("abc", "  ").is_empty());
     }
 }

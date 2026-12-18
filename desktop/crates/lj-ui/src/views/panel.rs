@@ -153,6 +153,7 @@ fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
                 .smart_continuations
                 .contains(&t.id)
                 .then_some(s::queue_continuation()),
+            lyric: None,
         },
     )
 }

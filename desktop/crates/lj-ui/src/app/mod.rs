@@ -19,6 +19,7 @@ mod menus;
 pub mod outputs;
 pub mod pace;
 pub mod release;
+pub mod search;
 pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
@@ -258,6 +259,8 @@ pub enum Message {
     ToggleRemaining,
     SearchInput(String),
     SearchSubmit,
+    /// The search's threads answer.
+    Search(search::Sx),
     Key(keyboard::Key, keyboard::Modifiers),
     /// A command of the system menu bar (macOS), as the action its shortcut would give.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -340,6 +343,8 @@ pub struct App {
     pub track_sort: (SongSort, SongSortDirection),
     pub album_sort: (AlbumSort, SongSortDirection),
     pub search: String,
+    /// The search engine's state (`search`).
+    pub searching: search::Searching,
     pub ps: PlayerState,
     /// Where the seek line is held while it is dragged (ms).
     pub seeking: Option<f32>,
@@ -499,6 +504,7 @@ impl App {
             track_sort,
             album_sort,
             search: String::new(),
+            searching: Default::default(),
             seeking: None,
             playing_from: String::new(),
             panel: None,

@@ -389,34 +389,6 @@ pub fn name_sections(names: impl Iterator<Item = Option<String>>) -> Sections<us
     Sections::from_groups(groups)
 }
 
-/// Case-insensitive search over title, artist and album; the best matches (title starts with the
-/// query) first.
-pub fn search(lib: &Lib, query: &str) -> Vec<usize> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let mut hits: Vec<(u8, usize)> = (0..lib.songs.len())
-        .filter_map(|i| {
-            let title = lib.title(i).to_lowercase();
-            let rank = if title.starts_with(&q) {
-                0
-            } else if title.contains(&q) {
-                1
-            } else if lib.artist(i).to_lowercase().contains(&q) {
-                2
-            } else if lib.album(i).is_some_and(|a| a.to_lowercase().contains(&q)) {
-                3
-            } else {
-                return None;
-            };
-            Some((rank, i))
-        })
-        .collect();
-    hits.sort_by_key(|h| h.0);
-    hits.into_iter().map(|h| h.1).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,14 +554,5 @@ mod tests {
                 assert_eq!(rows(&want), rows(&got), "{by:?} {dir:?}");
             }
         }
-    }
-
-    #[test]
-    fn search_ranks_title_starts_first() {
-        let l = lib();
-        let hits = search(&l, "a");
-        assert_eq!(l.title(hits[0]), "Apple");
-        assert_eq!(search(&l, "кино").len(), 1);
-        assert!(search(&l, "  ").is_empty());
     }
 }
