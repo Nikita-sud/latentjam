@@ -1,0 +1,249 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Synthetic tones written here (no sound device, no music of anyone's): the scan, the file of
+//! measurements and the normalizer's choice of what to measure.
+
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::*;
+
+const RATE: u32 = 48_000;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lj-loudness-test-{}-{name}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A 16-bit WAV of a 1 kHz sine at `amplitude` on `channels` channels.
+fn tone(path: &Path, channels: u16, amplitude: f64, seconds: f64) {
+    let frames = (seconds * f64::from(RATE)) as usize;
+    let data = (frames * usize::from(channels) * 2) as u32;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&channels.to_le_bytes());
+    b.extend_from_slice(&RATE.to_le_bytes());
+    b.extend_from_slice(&(RATE * u32::from(channels) * 2).to_le_bytes());
+    b.extend_from_slice(&(channels * 2).to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    for i in 0..frames {
+        let v = amplitude * (2.0 * PI * 1000.0 * i as f64 / f64::from(RATE)).sin();
+        let s = (v * 32767.0).round() as i16;
+        for _ in 0..channels {
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+fn track(path: &Path, id: &str, seconds: f64) -> TrackDescriptor {
+    TrackDescriptor {
+        duration_ms: Some((seconds * 1000.0) as i64),
+        audio_uri: Some(path.to_string_lossy().into_owned()),
+        ..TrackDescriptor::new(TrackId(id.into()))
+    }
+}
+
+fn decoders() -> Arc<dyn DecoderFactory + Sync> {
+    Arc::new(lj_audio::AppDecoders)
+}
+
+fn measured(scan: Scan) -> IntegratedLoudness {
+    match scan {
+        Scan::Measured(l) => l,
+        other => panic!("not measured: {other:?}"),
+    }
+}
+
+#[test]
+fn a_tone_is_measured_at_its_calibrated_loudness() {
+    let dir = scratch("scan");
+    // A 1 kHz sine at 0.1 reads -20 LUFS and -20 dBTP, one channel as two (it plays from both).
+    for channels in [1, 2] {
+        let path = dir.join(format!("tone{channels}.wav"));
+        tone(&path, channels, 0.1, 3.0);
+        let l = measured(scan_file(decoders().as_ref(), &path, Some(3_000), &|| true));
+        assert!((l.lufs + 20.0).abs() < 0.15, "{channels} ch: {l:?}");
+        assert!(
+            (l.true_peak_dbtp + 20.0).abs() < 0.15,
+            "{channels} ch: {l:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_scan_that_is_not_whole_or_not_wanted_measures_nothing() {
+    let dir = scratch("refused");
+    let path = dir.join("tone.wav");
+    tone(&path, 2, 0.1, 3.0);
+    let f = decoders();
+    // Stopped: not wanted any more.
+    assert_eq!(scan_file(f.as_ref(), &path, None, &|| false), Scan::Dropped);
+    // Silence has no integrated loudness; a missing file is no file.
+    let quiet = dir.join("quiet.wav");
+    tone(&quiet, 2, 0.0, 3.0);
+    assert_eq!(scan_file(f.as_ref(), &quiet, None, &|| true), Scan::Failed);
+    assert_eq!(
+        scan_file(f.as_ref(), &dir.join("gone.wav"), None, &|| true),
+        Scan::Failed
+    );
+    // Longer than six hours by the library's word: not opened.
+    assert_eq!(
+        scan_file(
+            f.as_ref(),
+            &path,
+            Some(LoudnessScanLimits::MAX_DURATION_MS + 1),
+            &|| true
+        ),
+        Scan::Failed
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_measurements_file_reads_back_in_hundredths() {
+    let mut m = HashMap::new();
+    m.insert(
+        "id:é|1".to_string(),
+        StoredLoudness {
+            loudness: IntegratedLoudness::new(-9.876, -0.129),
+            identity: "lj-r128|4:/a|b".into(),
+        },
+    );
+    m.insert(
+        "bad".to_string(),
+        StoredLoudness {
+            loudness: IntegratedLoudness::new(f32::NAN, 0.0),
+            identity: "x".into(),
+        },
+    );
+    let text = encode(&m);
+    assert_eq!(text.lines().count(), 1, "an invalid row is left out");
+    let back = decode(&format!("{text}garbage|line\nr128-v4|00|00|1|2|3|4\n"));
+    assert_eq!(back.len(), 1);
+    let row = &back["id:é|1"];
+    assert_eq!(row.identity, "lj-r128|4:/a|b");
+    // Cut toward zero, as the phone's `toInt()`.
+    assert_eq!(row.loudness.lufs, -9.87);
+    assert_eq!(row.loudness.true_peak_dbtp, -0.12);
+}
+
+#[test]
+fn the_identity_changes_with_the_file() {
+    let dir = scratch("identity");
+    let path = dir.join("a.wav");
+    tone(&path, 2, 0.1, 1.0);
+    let t = track(&path, "a", 1.0);
+    let first = audio_identity(&t);
+    assert_eq!(first, audio_identity(&t));
+    tone(&path, 2, 0.1, 2.0);
+    assert_ne!(first, audio_identity(&t), "a new file of another size");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (b) at the normalizer: on, each track of a small queue gets the gain its measurement gives;
+/// off, none (every track at 1).
+#[test]
+fn on_the_playing_and_next_track_get_their_gains_and_off_none() {
+    let dir = scratch("normalizer");
+    let loud = dir.join("loud.wav");
+    let medium = dir.join("medium.wav");
+    let quiet = dir.join("quiet.wav");
+    tone(&loud, 2, 0.5, 2.0);
+    tone(&medium, 2, 0.25, 2.0);
+    tone(&quiet, 2, 0.1, 2.0);
+    let (a, b, c) = (
+        track(&loud, "a", 2.0),
+        track(&medium, "b", 2.0),
+        track(&quiet, "c", 2.0),
+    );
+    let mut n = Normalizer::new(decoders(), Some(&dir));
+    // Off: nothing is measured, nothing is applied.
+    assert!(!n.step(Some(&a), Some(&b)));
+    assert!(n.volumes().is_empty());
+    assert_eq!(n.status().phase, NormalizationPhase::Off);
+
+    n.set_enabled(true);
+    n.step(Some(&a), Some(&b));
+    assert_eq!(n.status().phase, NormalizationPhase::Measuring);
+    assert!(n.settle(Duration::from_secs(20)));
+    assert!(n.step(Some(&a), Some(&b)), "the gains changed");
+    let v = n.volumes();
+    assert_eq!(v.len(), 2, "the playing track and the next: {v:?}");
+    // A 1 kHz sine at amplitude x in two channels reads 20·log10(x) LUFS and dBTP. 0.5 is
+    // -6.02 LUFS: down 7.98 dB to -14 LUFS (0.399); 0.25 is -12.04: down 1.96 dB (0.798).
+    assert!((v[&TrackId("a".into())] - 0.399).abs() < 0.01, "{v:?}");
+    assert!((v[&TrackId("b".into())] - 0.798).abs() < 0.01, "{v:?}");
+    let status = n.status();
+    assert_eq!(status.phase, NormalizationPhase::Ready);
+    assert!((status.reduction_db - 7.98).abs() < 0.1, "{status:?}");
+
+    // The queue moves on: the quiet track is measured and not boosted (attenuation only).
+    n.step(Some(&b), Some(&c));
+    assert!(n.settle(Duration::from_secs(20)));
+    n.step(Some(&b), Some(&c));
+    assert_eq!(n.volumes()[&TrackId("c".into())], 1.0);
+    assert!((n.status().reduction_db - 1.96).abs() < 0.1);
+
+    // Remembered across runs, in the data folder.
+    let mut again = Normalizer::new(decoders(), Some(&dir));
+    again.set_enabled(true);
+    assert!(again.step(Some(&a), None));
+    assert_eq!(again.status().phase, NormalizationPhase::Ready);
+    assert_eq!(again.volumes().len(), 3);
+
+    // Off: every track at 1 again.
+    n.set_enabled(false);
+    assert!(n.step(Some(&b), Some(&c)));
+    assert!(n.volumes().is_empty());
+    assert_eq!(n.status().phase, NormalizationPhase::Off);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_from_outside_and_an_unreadable_one_play_at_their_own_level() {
+    let dir = scratch("outside");
+    let mut n = Normalizer::new(decoders(), None);
+    n.set_enabled(true);
+    let path = dir.join("opened.wav");
+    tone(&path, 2, 0.5, 2.0);
+    let opened = TrackDescriptor {
+        id: lj_playback::temporary::temporary_track_id("0123456789abcdef"),
+        ..track(&path, "opened", 2.0)
+    };
+    n.step(Some(&opened), None);
+    assert_eq!(n.status().phase, NormalizationPhase::Waiting);
+    assert!(n.volumes().is_empty());
+    // A file that will not decode: unavailable, and not tried again in this run.
+    let broken = dir.join("broken.wav");
+    std::fs::write(&broken, b"not a wav").unwrap();
+    let t = track(&broken, "broken", 2.0);
+    n.step(Some(&t), None);
+    assert!(n.settle(Duration::from_secs(5)));
+    n.step(Some(&t), None);
+    assert_eq!(n.status().phase, NormalizationPhase::Unavailable);
+    n.step(None, None);
+    assert_eq!(n.status().phase, NormalizationPhase::Waiting);
+    n.step(Some(&t), None);
+    assert_eq!(n.status().phase, NormalizationPhase::Unavailable);
+    assert!(n.in_flight.is_empty(), "not scanned again");
+    let _ = std::fs::remove_dir_all(&dir);
+}

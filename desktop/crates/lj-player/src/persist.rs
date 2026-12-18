@@ -147,6 +147,10 @@ pub struct SavedPlayback {
     pub smart_plan_positions: BTreeMap<String, i32>,
     pub volume: f32,
     pub crossfade_seconds: i32,
+    /// "Volume normalization" (`normalizeVolume`; off, as on the phone).
+    pub normalize_volume: bool,
+    /// "Smart crossfade" (`adaptiveCrossfade`; off, as on the phone).
+    pub adaptive_crossfade: bool,
     pub equalizer: SavedEqualizer,
 }
 
@@ -165,6 +169,8 @@ impl Default for SavedPlayback {
             smart_plan_positions: BTreeMap::new(),
             volume: 1.0,
             crossfade_seconds: 0,
+            normalize_volume: false,
+            adaptive_crossfade: false,
             equalizer: SavedEqualizer::default(),
         }
     }

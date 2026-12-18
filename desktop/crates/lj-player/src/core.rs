@@ -14,6 +14,7 @@ use lj_core::{
     TagReader, Track,
 };
 use lj_dsp::EqSettings;
+use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
 use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::model::{NowPlaying, PlaybackStart, RepeatMode, TrackDescriptor, TrackId};
 use lj_playback::queue_transitions::{
@@ -28,6 +29,7 @@ use lj_playback::temporary::{is_temporary_track_id, temporary_track_id};
 use lj_playback::ShuffleMode;
 
 use crate::history::{HistoryRecorder, HistoryView};
+use crate::loudness::Normalizer;
 use crate::opener::{probe_format, AppOpener};
 use crate::persist::{
     self, repeat_from_name, repeat_name, resume_position_ms, shuffle_mode_name, SavedPlayback,
@@ -124,6 +126,8 @@ struct SaveKey {
     mode: ShuffleMode,
     volume: f32,
     crossfade: i32,
+    normalize: bool,
+    adaptive: bool,
     equalizer: EqSettings,
 }
 
@@ -145,6 +149,12 @@ pub struct PlayerCore {
     planner: Option<Box<dyn SmartPlanner>>,
     volume: f32,
     crossfade_seconds: i32,
+    /// Smart crossfade (the session sizes seams by SMART's fit).
+    adaptive_crossfade: bool,
+    /// Volume normalization: what is measured, and the gains it gives.
+    normalizer: Normalizer,
+    /// The session holds the normalizer's gains as they are now.
+    volumes_sent: bool,
     equalizer: EqSettings,
     source_queue: Vec<TrackDescriptor>,
     random: KotlinRandom,
@@ -217,6 +227,7 @@ impl PlayerCore {
             .data_dir
             .as_ref()
             .map(|d| HistoryRecorder::in_directory(d));
+        let normalizer = Normalizer::new(factory.clone(), config.data_dir.as_deref());
         let mut core = PlayerCore {
             config,
             factory,
@@ -234,6 +245,9 @@ impl PlayerCore {
             planner: None,
             volume: 1.0,
             crossfade_seconds: 0,
+            adaptive_crossfade: false,
+            normalizer,
+            volumes_sent: false,
             equalizer: EqSettings::default(),
             source_queue: Vec::new(),
             random: KotlinRandom::from_long(seed),
@@ -332,6 +346,8 @@ impl PlayerCore {
         );
         self.volume = saved.volume;
         self.crossfade_seconds = saved.crossfade_seconds;
+        self.adaptive_crossfade = saved.adaptive_crossfade;
+        self.normalizer.set_enabled(saved.normalize_volume);
         self.equalizer = saved.equalizer.settings();
         self.source_queue = saved.source_tracks();
         if let Some((index, position_ms)) = saved.start() {
@@ -405,6 +421,9 @@ impl PlayerCore {
         }
         session.set_repeat_mode(self.repeat);
         session.set_crossfade_seconds(self.crossfade_seconds);
+        session.set_transition_fits(self.transition_fits());
+        session.set_adaptive_crossfade(self.adaptive_crossfade);
+        session.set_track_volumes(self.normalizer.volumes());
         session.set_volume(self.volume);
         if let Some(eq) = session.equalizer() {
             eq.set_settings(&self.equalizer);
@@ -677,6 +696,22 @@ impl PlayerCore {
                 self.crossfade_seconds = sanitize_crossfade_seconds(seconds);
                 if let Some(s) = self.session.as_mut() {
                     s.set_crossfade_seconds(self.crossfade_seconds);
+                }
+            }
+            Command::SetNormalizeVolume(on) => self.normalizer.set_enabled(on),
+            Command::SetAdaptiveCrossfade(on) => {
+                self.adaptive_crossfade = on;
+                if let Some(s) = self.session.as_mut() {
+                    s.set_adaptive_crossfade(on);
+                }
+            }
+            Command::TransitionFit {
+                outgoing,
+                incoming,
+                fit,
+            } => {
+                if let Some(s) = self.session.as_mut() {
+                    s.transition_fit_arrived(&outgoing, &incoming, fit);
                 }
             }
             Command::MoveQueueItem { from, to } => self.move_row(from, to),
@@ -1301,6 +1336,45 @@ impl PlayerCore {
 
     // ----- publishing -----
 
+    /// Volume normalization's turn (`LoudnessNormalizer`): the playing track and the row after it
+    /// are measured when they need to be, and the session gets the gains whenever they change.
+    fn normalize(&mut self) {
+        // The fields themselves, not `queue_view`: the rows are only looked at, not copied.
+        let (queue, index): (&[TrackDescriptor], i32) = match (&self.session, &self.pending) {
+            (Some(s), _) => (s.queue(), s.index()),
+            (None, Some(p)) => (p.queue.as_slice(), p.index as i32),
+            (None, None) => (&[], -1),
+        };
+        let row = |offset: usize| {
+            usize::try_from(index)
+                .ok()
+                .and_then(|i| queue.get(i + offset))
+        };
+        let changed = self.normalizer.step(row(0), row(1));
+        if changed || !self.volumes_sent {
+            if let Some(s) = self.session.as_mut() {
+                s.set_track_volumes(self.normalizer.volumes());
+                self.volumes_sent = true;
+            }
+        }
+    }
+
+    /// Where the session reads seams' fits: SMART's, when it has a planner.
+    fn transition_fits(&self) -> Box<dyn TransitionFitSource + Send> {
+        self.planner
+            .as_ref()
+            .and_then(|p| p.transition_fits())
+            .unwrap_or_else(|| Box::new(NoTransitionFits))
+    }
+
+    /// The gains the session applies now (tests).
+    pub fn track_volumes(&self) -> HashMap<TrackId, f32> {
+        self.session
+            .as_ref()
+            .map(|s| s.track_volumes().clone())
+            .unwrap_or_default()
+    }
+
     fn build_state(&mut self) -> PlayerState {
         let np: NowPlaying = match &self.session {
             Some(s) => s.now_playing_without_queue(),
@@ -1342,6 +1416,9 @@ impl PlayerCore {
             smart_continuations: self.smart.continuations(),
             volume: self.volume,
             crossfade_seconds: self.crossfade_seconds,
+            normalize_volume: self.normalizer.enabled(),
+            normalization: self.normalizer.status(),
+            adaptive_crossfade: self.adaptive_crossfade,
             equalizer: self.equalizer,
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
@@ -1350,6 +1427,7 @@ impl PlayerCore {
     }
 
     fn publish(&mut self, now: i64, force: bool) {
+        self.normalize();
         let state = self.build_state();
         let changed = !same_but_position(&state, &self.state);
         let moved = state.position_ms != self.state.position_ms;
@@ -1532,6 +1610,8 @@ impl PlayerCore {
             mode: self.mode,
             volume: self.volume,
             crossfade: self.crossfade_seconds,
+            normalize: self.normalizer.enabled(),
+            adaptive: self.adaptive_crossfade,
             equalizer: self.equalizer,
         }
     }
@@ -1586,6 +1666,8 @@ impl PlayerCore {
                 .collect(),
             volume: self.volume,
             crossfade_seconds: self.crossfade_seconds,
+            normalize_volume: self.normalizer.enabled(),
+            adaptive_crossfade: self.adaptive_crossfade,
             equalizer: (&self.equalizer).into(),
             ..SavedPlayback::default()
         };
@@ -1610,6 +1692,9 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && Arc::ptr_eq(&a.smart_continuations, &b.smart_continuations)
         && a.volume == b.volume
         && a.crossfade_seconds == b.crossfade_seconds
+        && a.normalize_volume == b.normalize_volume
+        && a.normalization == b.normalization
+        && a.adaptive_crossfade == b.adaptive_crossfade
         && a.equalizer == b.equalizer
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error

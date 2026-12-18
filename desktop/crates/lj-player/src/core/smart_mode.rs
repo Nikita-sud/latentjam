@@ -173,6 +173,10 @@ impl PlayerCore {
     /// Where SMART's requests go. Without a planner a SMART queue simply ends with its last row.
     pub fn set_smart_planner(&mut self, planner: Box<dyn SmartPlanner>) {
         self.planner = Some(planner);
+        let fits = self.transition_fits();
+        if let Some(s) = self.session.as_mut() {
+            s.set_transition_fits(fits);
+        }
         self.smart_top_up();
     }
 
