@@ -40,6 +40,13 @@ pub(crate) trait PacketCodec: Send {
     fn frames_of(&self, _pkt: &[u8]) -> Option<u64> {
         None
     }
+    /// The samples [`decode`](PacketCodec::decode) gives for `pkt`, told without decoding it
+    /// (the packet's own header, the codec's fixed frame), `None` when the codec cannot tell.
+    /// `state` carries what a length depends on from the packet before; it starts at 0, as
+    /// after a reset.
+    fn scan_len(&self, pkt: &[u8], _state: &mut u64) -> Option<u64> {
+        self.frames_of(pkt)
+    }
     /// The position (counted from the stream's first sample) of the packet just decoded, when
     /// the packet itself says it (FLAC frame headers).
     fn exact_position(&self) -> Option<u64> {
@@ -203,6 +210,11 @@ impl PacketCodec for Opus {
         let n = lj_codec_opus::packet::packet_samples(pkt, 48000);
         (n > 0).then_some(n as u64)
     }
+    /// The TOC's length; nothing for a packet without one, as [`decode`](PacketCodec::decode).
+    fn scan_len(&self, pkt: &[u8], _state: &mut u64) -> Option<u64> {
+        let n = lj_codec_opus::packet::packet_samples(pkt, 48000);
+        Some(n.clamp(0, OPUS_MAX as i32) as u64)
+    }
 }
 
 // --- Vorbis -------------------------------------------------------------------------------
@@ -273,6 +285,20 @@ impl PacketCodec for Vorbis {
     }
     fn max_packet(&self) -> u64 {
         self.dec.info().blocksize[1] as u64 / 2
+    }
+    /// A quarter of the previous block and a quarter of this one (Vorbis I, 4.3.8): `state` is
+    /// the previous block size, 0 when there is none. Packets decoding ignores give nothing.
+    fn scan_len(&self, pkt: &[u8], state: &mut u64) -> Option<u64> {
+        let Some(bs) = self.dec.packet_blocksize(pkt) else {
+            return Some(0);
+        };
+        let n = if *state == 0 {
+            0
+        } else {
+            *state / 4 + bs as u64 / 4
+        };
+        *state = bs as u64;
+        Some(n)
     }
 }
 
@@ -400,6 +426,10 @@ impl PacketCodec for Alac {
     fn max_packet(&self) -> u64 {
         self.dec.config().frame_length as u64
     }
+    /// The configured frame (only a stream's last frame is shorter).
+    fn scan_len(&self, _pkt: &[u8], _state: &mut u64) -> Option<u64> {
+        Some(self.dec.config().frame_length as u64)
+    }
 }
 
 // --- MPEG audio ---------------------------------------------------------------------------
@@ -472,6 +502,9 @@ impl PacketCodec for Mpeg {
     }
     fn max_packet(&self) -> u64 {
         1152
+    }
+    fn scan_len(&self, _pkt: &[u8], _state: &mut u64) -> Option<u64> {
+        Some(self.spf as u64)
     }
 }
 
@@ -655,6 +688,10 @@ impl PacketCodec for Aac {
     }
     fn max_packet(&self) -> u64 {
         self.frame as u64
+    }
+    /// Every packet gives one frame, as [`decode`](PacketCodec::decode).
+    fn scan_len(&self, _pkt: &[u8], _state: &mut u64) -> Option<u64> {
+        Some(self.frame as u64)
     }
 }
 
