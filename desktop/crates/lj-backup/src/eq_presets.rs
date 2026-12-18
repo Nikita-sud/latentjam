@@ -1,8 +1,8 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Kotlin: app/CustomEqualizerPresets.kt (cleanName, indexOfName, merged, encode, decode,
-// isEncoded) and app/TextInput.kt (hasVisibleText).
+// Kotlin: app/CustomEqualizerPresets.kt (cleanName, indexOfName, saved, renamed, removed,
+// playing, merged, encode, decode, isEncoded) and app/TextInput.kt (hasVisibleText).
 
 //! The equalizer curves the listener saved under names of their own, as a backup carries them.
 //! A list keeps the order they were saved in, names are unique ignoring case, and it never holds
@@ -91,6 +91,85 @@ pub fn index_of_name(presets: &[CustomEqualizerPreset], name: &str) -> Option<us
     presets
         .iter()
         .position(|p| kotlin::equals_ignore_case(&p.name, &wanted))
+}
+
+/// `saved`: the curve saved as `name`: a preset of that name takes the new curve in its place,
+/// any other name is added at the end. `None` when the name is empty, or the list is full and the
+/// name is new.
+pub fn saved(
+    presets: &[CustomEqualizerPreset],
+    name: &str,
+    levels: &[i32],
+    bass: i32,
+) -> Option<Vec<CustomEqualizerPreset>> {
+    let clean = clean_name(name);
+    if clean.is_empty() {
+        return None;
+    }
+    let preset = CustomEqualizerPreset {
+        name: clean.clone(),
+        levels: normal_levels(levels),
+        bass: bass.clamp(0, MAX_BASS),
+    };
+    let mut out = presets.to_vec();
+    match index_of_name(presets, &clean) {
+        Some(i) => out[i] = preset,
+        None if presets.len() >= MAX_PRESETS => return None,
+        None => out.push(preset),
+    }
+    Some(out)
+}
+
+/// `renamed`: the preset at `index` renamed; `None` when the name is empty or another preset
+/// already has it.
+pub fn renamed(
+    presets: &[CustomEqualizerPreset],
+    index: usize,
+    name: &str,
+) -> Option<Vec<CustomEqualizerPreset>> {
+    let clean = clean_name(name);
+    if clean.is_empty() || index >= presets.len() {
+        return None;
+    }
+    if index_of_name(presets, &clean).is_some_and(|other| other != index) {
+        return None;
+    }
+    let mut out = presets.to_vec();
+    out[index].name = clean;
+    Some(out)
+}
+
+/// `removed`.
+pub fn removed(presets: &[CustomEqualizerPreset], index: usize) -> Vec<CustomEqualizerPreset> {
+    let mut out = presets.to_vec();
+    if index < out.len() {
+        out.remove(index);
+    }
+    out
+}
+
+/// `playing`: the saved preset playing now: the equalizer is on, no built-in preset is selected,
+/// and the bands and the bass are the preset's. Of two with the same curve the one named
+/// `preferred` (chosen last), else the first.
+pub fn playing(
+    presets: &[CustomEqualizerPreset],
+    enabled: bool,
+    built_in_selected: bool,
+    levels: &[i32],
+    bass: i32,
+    preferred: Option<&str>,
+) -> Option<usize> {
+    if !enabled || built_in_selected || levels.len() != BANDS {
+        return None;
+    }
+    let matches: Vec<usize> = (0..presets.len())
+        .filter(|&i| presets[i].levels == levels && presets[i].bass == bass)
+        .collect();
+    matches
+        .iter()
+        .copied()
+        .find(|&i| preferred.is_some_and(|p| kotlin::equals_ignore_case(&presets[i].name, p)))
+        .or(matches.first().copied())
 }
 
 /// `merged`: the device keeps its own, and each name of the file it does not have is added at the
@@ -204,6 +283,45 @@ mod tests {
         let long = "a".repeat(31) + "\u{1F3A7}";
         assert_eq!(clean_name(&long), "a".repeat(31));
         assert_eq!(clean_name(&("a".repeat(31) + " b")), "a".repeat(31));
+    }
+
+    #[test]
+    fn saving_renaming_and_deleting_keep_the_lists_rules() {
+        let flat = vec![0; 10];
+        let up: Vec<i32> = (0..10).map(|i| i * 100).collect();
+        let list = saved(&[], " IEM ", &flat, 1_500).unwrap();
+        assert_eq!(
+            list,
+            vec![CustomEqualizerPreset::new("IEM", flat.clone(), 1000)]
+        );
+        // The same name, any case: the curve is replaced in place.
+        let list = saved(&list, "iem", &up, 0).unwrap();
+        assert_eq!(list, vec![CustomEqualizerPreset::new("iem", up.clone(), 0)]);
+        assert!(saved(&list, " \u{200B} ", &up, 0).is_none());
+        // Levels out of range snap in; a short curve is filled with zeros.
+        let list = saved(&list, "Buds", &[2_000, -2_000], 0).unwrap();
+        assert_eq!(list[1].levels, [1500, -1500, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Full: a new name is refused, a known one still replaced.
+        let mut full = Vec::new();
+        for i in 0..MAX_PRESETS {
+            full = saved(&full, &format!("P{i}"), &flat, 0).unwrap();
+        }
+        assert!(saved(&full, "One more", &flat, 0).is_none());
+        assert!(saved(&full, "p3", &up, 0).is_some());
+        // Rename: not to a name another has, nor to nothing.
+        assert!(renamed(&list, 0, "BUDS").is_none());
+        assert!(renamed(&list, 0, "").is_none());
+        assert_eq!(renamed(&list, 0, "IEM 2").unwrap()[0].name, "IEM 2");
+        assert_eq!(renamed(&list, 0, "IEM").unwrap()[0].name, "IEM");
+        assert_eq!(removed(&list, 0), vec![list[1].clone()]);
+        assert_eq!(removed(&list, 9), list);
+        // Playing: on, no built-in preset, the same bands and bass; the preferred of two alike.
+        let twins = saved(&saved(&[], "A", &up, 0).unwrap(), "B", &up, 0).unwrap();
+        assert_eq!(playing(&twins, true, false, &up, 0, None), Some(0));
+        assert_eq!(playing(&twins, true, false, &up, 0, Some("b")), Some(1));
+        assert_eq!(playing(&twins, false, false, &up, 0, None), None);
+        assert_eq!(playing(&twins, true, true, &up, 0, None), None);
+        assert_eq!(playing(&twins, true, false, &up, 50, None), None);
     }
 
     #[test]

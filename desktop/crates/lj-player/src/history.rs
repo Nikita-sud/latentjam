@@ -11,10 +11,12 @@
 //! one listen; nothing is split or restarted). A pause that holds for a second ends the sitting (`PAUSE_SETTLE_MS`), as on the
 //! phone when the app is not on screen, and so do Stop and quitting.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use lj_history::files::FileHistoryStore;
+use lj_history::smart_recorder::{SmartLogRecorder, StartSeen};
 use lj_history::types::{ListenEvent, ListenStart};
 use lj_history::{HistorySessionTracker, ListenStartSignal, ListeningHistory, Snapshot};
 use lj_playback::model::{PlaybackStart, StartCause, TrackId};
@@ -40,6 +42,9 @@ pub struct HistoryView {
     pub parent_id: Option<Arc<str>>,
 }
 
+/// The player's queue (shared: a new one only when it changed).
+pub type Queue = Arc<[lj_playback::model::TrackDescriptor]>;
+
 /// Turns player states into listens and writes them.
 pub struct HistoryRecorder {
     tracker: HistorySessionTracker,
@@ -55,7 +60,13 @@ pub struct HistoryRecorder {
     ignored: Option<(String, Option<i64>)>,
     /// While a backup restore rewrites the log ([`HistoryRecorder::hold`]): the listens that
     /// finished meanwhile, written once it is done.
-    held: Option<Vec<ListenEvent>>,
+    held: Option<Vec<(ListenEvent, bool, i64)>>,
+    /// SMART's impression log: told of each state and finished listen while the history
+    /// records (`onSnapshot` / `onListen` of PlaybackHistoryRecorder.kt).
+    smart_log: Arc<SmartLogRecorder>,
+    /// The queue the log last asked about, and its ids (made again only when it changes).
+    smart_queue: Option<Queue>,
+    smart_queue_ids: HashSet<lj_history::types::TrackId>,
 }
 
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
@@ -83,7 +94,15 @@ impl HistoryRecorder {
             enabled: true,
             ignored: None,
             held: None,
+            smart_log: Arc::new(SmartLogRecorder::in_directory(data_dir)),
+            smart_queue: None,
+            smart_queue_ids: HashSet::new(),
         }
+    }
+
+    /// SMART's impression log, shared with the SMART service, which logs its plans into it.
+    pub fn smart_log(&self) -> Arc<SmartLogRecorder> {
+        Arc::clone(&self.smart_log)
     }
 
     pub fn enabled(&self) -> bool {
@@ -97,6 +116,7 @@ impl HistoryRecorder {
             return;
         }
         self.enabled = on;
+        self.smart_log.set_enabled(on);
         self.tracker = HistorySessionTracker::default();
         self.paused_since = None;
         self.settled = false;
@@ -112,6 +132,10 @@ impl HistoryRecorder {
     pub fn forget(&mut self) -> lj_history::Result<()> {
         self.tracker = HistorySessionTracker::default();
         self.ignore_play_in_progress();
+        // The impression log goes with the history (App.kt's clear history).
+        if let Err(e) = self.smart_log.forget_all() {
+            eprintln!("[history] the SMART log could not be cleared: {e}");
+        }
         self.history.clear()
     }
 
@@ -126,8 +150,8 @@ impl HistoryRecorder {
     pub fn release(&mut self) {
         let held = self.held.take();
         self.history.reload();
-        for event in held.into_iter().flatten() {
-            self.write(event);
+        for (event, by_pause, at) in held.into_iter().flatten() {
+            self.write(event, by_pause, at);
         }
     }
 
@@ -154,8 +178,12 @@ impl HistoryRecorder {
         Arc::clone(&self.history)
     }
 
-    /// One player state, at `now_ms`. Equal states in a row are one.
-    pub fn on_state(&mut self, view: &HistoryView, now_ms: i64) {
+    /// One player state with the queue, at `now_ms`. Equal states in a row are one for the
+    /// history; SMART's impression log sees each (a queue edit while paused changes no view).
+    pub fn on_state(&mut self, view: &HistoryView, queue: &Queue, now_ms: i64) {
+        if self.enabled {
+            self.smart_snapshot(view, queue, now_ms);
+        }
         if self.last.as_ref() == Some(view) {
             return;
         }
@@ -211,8 +239,33 @@ impl HistoryRecorder {
             snapshot = snapshot.start(signal);
         }
         if let Some(event) = self.tracker.on_snapshot(&snapshot) {
-            self.write(event);
+            self.write(event, false, now_ms);
         }
+    }
+
+    /// The state as SMART's impression log takes it (`SmartLogRecorder.onNowPlaying`).
+    fn smart_snapshot(&mut self, view: &HistoryView, queue: &Queue, now_ms: i64) {
+        let current = view
+            .track_id
+            .as_ref()
+            .map(|id| lj_history::types::TrackId::new(&id.0));
+        let start = view.start.as_ref().map(|s| StartSeen {
+            sequence: s.sequence,
+            user_pick: s.cause == Some(StartCause::UserPick)
+                && view.track_id.as_ref() == Some(&s.track_id),
+        });
+        let (cached, ids) = (&mut self.smart_queue, &mut self.smart_queue_ids);
+        self.smart_log
+            .on_now_playing(current.as_ref(), start, now_ms, || {
+                if !cached.as_ref().is_some_and(|q| Arc::ptr_eq(q, queue)) {
+                    *cached = Some(Arc::clone(queue));
+                    *ids = queue
+                        .iter()
+                        .map(|t| lj_history::types::TrackId::new(&t.id.0))
+                        .collect();
+                }
+                ids
+            });
     }
 
     /// The clock moved: a pause that has held for [`PAUSE_SETTLE_MS`] ends the sitting.
@@ -231,7 +284,7 @@ impl HistoryRecorder {
             return;
         }
         if let Some(event) = self.tracker.flush(Some(now_ms)) {
-            self.write(event);
+            self.write(event, true, now_ms);
         }
     }
 
@@ -255,17 +308,20 @@ impl HistoryRecorder {
         }
     }
 
-    fn write(&mut self, event: ListenEvent) {
+    /// Writes a finished listen; `by_pause` when a flush (a settled pause, Stop, quitting)
+    /// closed it. A written listen goes on to SMART's impression log.
+    fn write(&mut self, event: ListenEvent, by_pause: bool, at_ms: i64) {
         if is_temporary_track_id(event.track_id.as_str()) {
             return;
         }
         if let Some(held) = self.held.as_mut() {
-            held.push(event);
+            held.push((event, by_pause, at_ms));
             return;
         }
         // As on the phone, a failed write costs this listen only; recording goes on.
-        if let Err(e) = self.history.record(event) {
-            eprintln!("[history] a listen could not be written: {e}");
+        match self.history.record(event.clone()) {
+            Ok(()) => self.smart_log.on_listen(&event, by_pause, at_ms),
+            Err(e) => eprintln!("[history] a listen could not be written: {e}"),
         }
     }
 }
@@ -295,6 +351,66 @@ mod tests {
             .collect()
     }
 
+    /// The player's states and finished listens reach SMART's impression log: a planned row that
+    /// is played to its end gets a PLAYED outcome; with the history off nothing is logged.
+    #[test]
+    fn a_planned_row_played_through_is_logged_as_played() {
+        use lj_history::smart_log::{parse, SmartLogLine, SmartOutcomeKind};
+        use lj_history::smart_recorder::SmartPlanRow;
+        let dir = std::env::temp_dir().join(format!("lj-player-smartlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        let log = recorder.smart_log();
+        let row = |id: &str| SmartPlanRow {
+            track_id: lj_history::types::TrackId::new(id),
+            track_key: format!("key-{id}"),
+            score: f64::NAN,
+            probability: 1.0,
+            tie: false,
+            source: "chain".into(),
+        };
+        log.planned("q", 0, 0, "chain", &[row("a"), row("b")], 0);
+        log.served(&lj_history::types::TrackId::new("a"));
+        let queue: Queue = Arc::from(vec![
+            lj_playback::model::TrackDescriptor::new(TrackId("a".into())),
+            lj_playback::model::TrackDescriptor::new(TrackId("b".into())),
+        ]);
+        let view = |id: &str, pos: i64, seq: i64| HistoryView {
+            track_id: Some(TrackId(id.into())),
+            position_ms: pos,
+            duration_ms: 100_000,
+            playing: true,
+            start: Some(PlaybackStart {
+                sequence: seq,
+                track_id: TrackId(id.into()),
+                cause: Some(StartCause::AutoAdvance),
+            }),
+            shuffle_mode: "SMART",
+            smart_plan_position: Some(1),
+            parent_id: None,
+        };
+        recorder.on_state(&view("a", 0, 1), &queue, 1_000);
+        recorder.on_state(&view("a", 99_000, 1), &queue, 100_000);
+        recorder.on_state(&view("b", 0, 2), &queue, 101_000);
+        let text = std::fs::read_to_string(dir.join("smart_impressions.log")).unwrap();
+        let played: Vec<_> = text
+            .lines()
+            .filter_map(parse)
+            .filter_map(|l| match l {
+                SmartLogLine::Outcome(o) => Some((o.track, o.kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(played, [("key-a".to_string(), SmartOutcomeKind::Played)]);
+        // Off: the switch stops the log too.
+        recorder.set_enabled(false);
+        log.planned("q2", 0, 0, "chain", &[row("c")], 2);
+        let after = std::fs::read_to_string(dir.join("smart_impressions.log")).unwrap();
+        assert_eq!(after, text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A restore replaces the log while listens finish: they wait, then go into the new log, and
     /// the copy in memory is the file's again.
     #[test]
@@ -303,11 +419,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut recorder = HistoryRecorder::in_directory(&dir);
-        recorder.write(listen("before", 1_000));
+        recorder.write(listen("before", 1_000), false, 1_000);
         assert_eq!(ids(&recorder), ["before"]);
 
         recorder.hold();
-        recorder.write(listen("during", 3_000));
+        recorder.write(listen("during", 3_000), false, 3_000);
         // Nothing reaches the log while it is held.
         let log = dir.join("listening_history.log");
         let lines = std::fs::read_to_string(&log).unwrap();
@@ -321,7 +437,7 @@ mod tests {
         let lines = std::fs::read_to_string(&log).unwrap();
         assert_eq!(lines.lines().count(), 2, "{lines}");
         // Released, listens are written at once again.
-        recorder.write(listen("after", 4_000));
+        recorder.write(listen("after", 4_000), false, 4_000);
         assert_eq!(ids(&recorder), ["restored", "during", "after"]);
         let _ = std::fs::remove_dir_all(&dir);
     }

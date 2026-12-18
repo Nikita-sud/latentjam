@@ -1652,7 +1652,7 @@ impl PlayerCore {
                     .and_then(|t| self.smart.plan_positions.get(&t.id).copied()),
                 parent_id: self.queue_parent.clone(),
             };
-            h.on_state(&view, now);
+            h.on_state(&view, &self.state.queue, now);
         }
         self.publish_media(changed);
         self.save(self.state.playing);

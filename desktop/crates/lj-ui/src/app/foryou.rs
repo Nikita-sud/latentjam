@@ -125,6 +125,8 @@ struct Inputs {
     /// The mixes' titles in the window's language (looked up here, on the window's thread).
     discovery_mix_label: String,
     semantic_mix_labels: HashMap<LibraryWorldSemanticTitle, String>,
+    /// "Include novelty mixes".
+    include_novelty_mixes: bool,
 }
 
 /// The library's track as the page reads it (the phone's scanned `TrackDescriptor`; its date
@@ -181,6 +183,7 @@ fn build(i: Inputs) -> Result<Shown, String> {
     o.playlists = i.playlists;
     o.discovery_mix_label = i.discovery_mix_label;
     o.semantic_mix_labels = i.semantic_mix_labels;
+    o.include_novelty_mixes = i.include_novelty_mixes;
     o.cooled_discoveries = cooled;
     o.revisit_shown_days = shown.revisit;
     o.daypart_shown_days = shown.daypart;
@@ -218,6 +221,8 @@ struct Key {
     worlds: Option<u64>,
     /// The window's language: the mixes carry their titles in it.
     lang: crate::i18n::Lang,
+    /// "Include novelty mixes" (the phone builds again when it changes, App.kt:1027).
+    novelty: bool,
 }
 
 /// What builds it again only when the page comes back into view.
@@ -418,7 +423,17 @@ impl App {
                 .foryou_worlds()
                 .map(|_| self.map.snapshot.worlds_revision),
             lang: crate::i18n::lang(),
+            novelty: self.settings.include_novelty_mixes,
         }
+    }
+
+    /// "Include novelty mixes" as the next build reads it: in its inputs and in its key.
+    #[cfg(test)]
+    pub fn foryou_reads_novelty(&self) -> (bool, bool) {
+        (
+            self.foryou_inputs().include_novelty_mixes,
+            self.foryou_key().novelty,
+        )
     }
 
     fn foryou_visit(&self) -> Visit {
@@ -584,6 +599,7 @@ impl App {
             now: self.clock.now_ms(),
             discovery_mix_label: s::for_you_discovery_mix().to_string(),
             semantic_mix_labels: semantic_mix_labels(),
+            include_novelty_mixes: self.settings.include_novelty_mixes,
         }
     }
 

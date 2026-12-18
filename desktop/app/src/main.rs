@@ -192,6 +192,12 @@ fn main() -> std::process::ExitCode {
         lj_smart_service::ServiceConfig {
             models_dir: lj_app_analysis::locate_models(),
             history: core.history().map(|h| h.shared_history()),
+            smart_log: core.history().map(|h| h.smart_log()),
+            // Settings → SMART reads the status when it changes, not on a timer.
+            on_status: Some({
+                let to_window = to_window.clone();
+                Box::new(move || to_window.send(lj_ui::Outside::SmartStatus))
+            }),
             ..lj_smart_service::ServiceConfig::new(dirs.data.clone())
         },
     ));

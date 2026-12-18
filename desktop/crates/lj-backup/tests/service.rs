@@ -352,10 +352,8 @@ fn saved_equalizer_presets_survive_backup_restore_without_a_new_format_version()
     );
     let buds = CustomEqualizerPreset::new("Наушники", (0..10).map(|i| 100 * i).collect(), 0);
     let presets_device = |presets: Vec<CustomEqualizerPreset>| {
-        let d = device(Vec::new());
-        let mut kept = d.phone_settings();
-        kept.custom_equalizer_presets = Some(presets);
-        d.set_phone_settings(&kept);
+        let mut d = device(Vec::new());
+        d.desktop.custom_equalizer_presets = presets;
         d
     };
     let mut source = presets_device(vec![iem.clone(), buds.clone()]);
@@ -583,10 +581,10 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     let mut kept = source.phone_settings();
     kept.start_page = StartPage::ForYou;
     kept.track_color_mode = TrackColorMode::Smart;
-    kept.include_novelty_mixes = true;
     kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
     source.set_phone_settings(&kept);
     source.desktop.smart_queue_length = 40;
+    source.desktop.include_novelty_mixes = true;
     source.desktop.crossfade_seconds = 9;
     source.desktop.normalize_volume = true;
     source.desktop.artist_variety = 0;
@@ -651,6 +649,7 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     assert_eq!(StartPage::ForYou, settings.start_page);
     assert_eq!(TrackColorMode::Smart, settings.track_color_mode);
     assert_eq!(40, destination.desktop.smart_queue_length);
+    assert!(destination.desktop.include_novelty_mixes);
     assert!(settings.include_novelty_mixes);
     assert!(settings.normalize_volume);
     assert_eq!(9, destination.desktop.crossfade_seconds);

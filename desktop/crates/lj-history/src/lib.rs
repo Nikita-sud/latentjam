@@ -30,6 +30,7 @@ pub mod smart_exclusions;
 pub mod smart_log;
 pub mod smart_outcome;
 pub mod smart_presses;
+pub mod smart_recorder;
 pub mod time;
 pub mod tracker;
 pub mod types;
