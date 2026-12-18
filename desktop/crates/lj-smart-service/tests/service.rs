@@ -445,3 +445,59 @@ fn a_planned_start_queues_the_library_after_its_seed_and_nothing_with_smart_off(
     assert!(service.plan_queue("t0", 20).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The fit smart crossfade asks for, and the seam it reaches the player as.
+fn fit_of(
+    service: &SmartService,
+    rx: &Receiver<Command>,
+    from: &str,
+    to: &str,
+) -> Option<lj_playback::adaptive_crossfade::TransitionFit> {
+    let mut source = service
+        .planner()
+        .transition_fits()
+        .expect("SMART reads fits");
+    // The read never waits: the answer comes back as a command.
+    assert_eq!(source.fit(&TrackId(from.into()), &TrackId(to.into())), None);
+    loop {
+        match next_command(rx, Duration::from_secs(60)) {
+            Some(Command::TransitionFit {
+                outgoing,
+                incoming,
+                fit,
+            }) => {
+                assert_eq!((outgoing.0.as_str(), incoming.0.as_str()), (from, to));
+                return fit;
+            }
+            Some(_) => {}
+            None => panic!("no fit"),
+        }
+    }
+}
+
+#[test]
+fn smart_crossfade_s_seams_are_read_by_the_engine_and_answered_to_the_player() {
+    let dir = temp_dir("fits");
+    let tracks = library(100);
+    write_rows(&dir, &tracks, |i| i != 99);
+    let (service, rx) = start(&dir, SmartSettings::default());
+    service.set_library(tracks, HashSet::new(), true);
+    eligible_of(&rx);
+    let fit = fit_of(&service, &rx, "t0", "t1").expect("two analysed tracks fit");
+    assert!((0.0..=1.0).contains(&fit.closeness), "{fit:?}");
+    // A track not analysed has no fit: the seam keeps the slider.
+    assert_eq!(fit_of(&service, &rx, "t0", "t99"), None);
+    drop(service);
+
+    // With SMART off, nothing is read for a seam either.
+    let (service, rx) = start(
+        &dir,
+        SmartSettings {
+            enabled: false,
+            ..SmartSettings::default()
+        },
+    );
+    assert_eq!(fit_of(&service, &rx, "t0", "t1"), None);
+    assert!(!service.status().loaded, "the stored analysis was not read");
+    let _ = std::fs::remove_dir_all(&dir);
+}
