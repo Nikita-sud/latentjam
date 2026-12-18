@@ -529,6 +529,24 @@ fn root_changes_are_signalled_once() {
     assert_eq!(signals[0].body[0], Value::str(ROOT_INTERFACE));
 }
 
+#[test]
+fn announce_tells_every_signalled_property_as_it_stands() {
+    let now = Instant::now();
+    let mut model = Model::new(root(), PlayerState::default(), now);
+    let _ = model.set_player(playing("t1", 0), now);
+    let m = model.announce();
+    assert_eq!(m.member.as_deref(), Some("PropertiesChanged"));
+    assert_eq!(m.body[0].as_str(), Some(PLAYER_INTERFACE));
+    assert_eq!(changed_names(&m), PLAYER_SIGNALLED.map(String::from));
+    assert_eq!(
+        m.body[1]
+            .dict_get("PlaybackStatus")
+            .unwrap()
+            .unwrap_variant(),
+        &Value::str("Playing")
+    );
+}
+
 #[cfg(unix)]
 mod over_a_socket {
     //! The service against a fake bus: the test is the bus and, through it, a client.
@@ -661,5 +679,187 @@ mod over_a_socket {
         let second = fake.answer_request_name(PRIMARY_OWNER);
         assert_eq!(second, format!("{BUS_NAME}.instance{}", std::process::id()));
         assert_eq!(starter.join().unwrap().bus_name(), second);
+    }
+
+    // ---- connecting again (Service::with_connector) ----
+
+    use std::collections::VecDeque;
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use crate::bus::Bus;
+
+    /// A session bus that is there or not, attempt by attempt: each attempt takes the next answer
+    /// (true: a fake bus accepts, takes the name request and goes to the test; false, or none
+    /// left: no bus).
+    struct Buses {
+        attempts: Arc<AtomicUsize>,
+        accepted: mpsc::Receiver<FakeBus>,
+    }
+
+    impl Buses {
+        fn attempts(&self) -> usize {
+            self.attempts.load(Ordering::SeqCst)
+        }
+
+        /// The fake bus of the next connection that was made.
+        fn next(&self) -> FakeBus {
+            self.accepted
+                .recv_timeout(Duration::from_secs(10))
+                .expect("no connection was made")
+        }
+    }
+
+    fn buses(answers: &[bool]) -> (Connector, Buses) {
+        let answers = Arc::new(Mutex::new(answers.iter().copied().collect::<VecDeque<_>>()));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let (tx, accepted) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let counted = attempts.clone();
+        let connect: Connector = Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            if !answers.lock().unwrap().pop_front().unwrap_or(false) {
+                return Err(crate::Error::NoBus);
+            }
+            let (ours, theirs) = UnixStream::pair()?;
+            let tx = tx.lock().unwrap().clone();
+            std::thread::spawn(move || {
+                let mut fake = FakeBus::accept(theirs, ":1.7");
+                fake.answer_request_name(PRIMARY_OWNER);
+                let _ = tx.send(fake);
+            });
+            Bus::open(ours, 1000)
+        });
+        (connect, Buses { attempts, accepted })
+    }
+
+    /// Waits (polling, in the test only) until `done`, for at most ten seconds.
+    fn wait_until(done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn paused(id: &str) -> PlayerState {
+        PlayerState {
+            status: PlaybackStatus::Paused,
+            ..playing(id, 0)
+        }
+    }
+
+    fn served(answers: &[bool], delays: Vec<Duration>) -> (Service, Buses, FakeBus) {
+        let (connect, buses) = buses(answers);
+        let service =
+            Service::with_connector(connect, root(), PlayerState::default(), None, delays).unwrap();
+        let first = buses.next();
+        (service, buses, first)
+    }
+
+    #[test]
+    fn a_lost_bus_is_found_again_and_told_the_kept_state() {
+        let (service, buses, mut first) = served(&[true, true], vec![Duration::from_millis(5); 3]);
+        assert_eq!(service.connections(), 1);
+        service.set_player(paused("t1"));
+        assert!(changed_names(&first.read().unwrap()).contains(&"Metadata".to_string()));
+        // The bus goes away: the service finds the end of the stream and connects again at once,
+        // paused or not.
+        first.stream.shutdown(Shutdown::Both).unwrap();
+        let mut second = buses.next();
+        let announce = second.read().unwrap();
+        assert_eq!(announce.member.as_deref(), Some("PropertiesChanged"));
+        assert_eq!(changed_names(&announce), PLAYER_SIGNALLED.map(String::from));
+        // Calls are answered on the new connection, from the state handed over before.
+        let all = client_call(
+            &mut second,
+            PROPERTIES,
+            "GetAll",
+            vec![Value::str(PLAYER_INTERFACE)],
+        );
+        assert_eq!(
+            all.body[0]
+                .dict_get("PlaybackStatus")
+                .unwrap()
+                .unwrap_variant(),
+            &Value::str("Paused")
+        );
+        assert!(service.is_connected());
+        assert_eq!(service.connections(), 2);
+        assert_eq!(service.bus_name(), BUS_NAME);
+        assert_eq!(buses.attempts(), 2);
+        // New states go to the new connection.
+        service.set_player(playing("t1", 0));
+        assert_eq!(changed_names(&second.read().unwrap()), ["PlaybackStatus"]);
+        drop(service);
+        assert!(second.read().is_none());
+    }
+
+    #[test]
+    fn while_paused_a_lost_bus_is_tried_once_and_then_at_the_next_change() {
+        let (service, buses, first) =
+            served(&[true, false, true], vec![Duration::from_millis(5); 3]);
+        first.stream.shutdown(Shutdown::Both).unwrap();
+        wait_until(|| buses.attempts() == 2);
+        // Not playing: no round of attempts, and nothing wakes.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(buses.attempts(), 2);
+        assert!(!service.is_connected());
+        // A state that changes nothing is no news.
+        service.set_player(PlayerState::default());
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(buses.attempts(), 2);
+        // A state that would be signalled asks for an attempt, which finds the bus back.
+        service.set_player(paused("t2"));
+        let mut second = buses.next();
+        let announce = second.read().unwrap();
+        let metadata = announce.body[1]
+            .dict_get("Metadata")
+            .unwrap()
+            .unwrap_variant();
+        assert_eq!(
+            metadata.dict_get("mpris:trackid").unwrap().unwrap_variant(),
+            &Value::ObjPath(track_object_path("t2"))
+        );
+        assert_eq!(buses.attempts(), 3);
+        assert_eq!(service.connections(), 2);
+    }
+
+    #[test]
+    fn while_playing_the_attempts_follow_the_delays_and_then_wait_for_news() {
+        let (service, buses, mut first) = served(&[true], vec![Duration::from_millis(5); 3]);
+        service.set_player(playing("t1", 0));
+        first.read().unwrap();
+        first.stream.shutdown(Shutdown::Both).unwrap();
+        // The first connection, the attempt at once, and one after each of the three delays.
+        wait_until(|| buses.attempts() == 5);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(buses.attempts(), 5);
+        // The position running on with the clock is no news either.
+        service.set_player(playing("t1", 0));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(buses.attempts(), 5);
+        // A pause is: one attempt, and no round after it, since nothing plays.
+        let mut pause = playing("t1", 0);
+        pause.status = PlaybackStatus::Paused;
+        service.set_player(pause);
+        wait_until(|| buses.attempts() == 6);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(buses.attempts(), 6);
+        assert!(!service.is_connected());
+    }
+
+    #[test]
+    fn dropping_the_service_ends_a_long_wait_at_once() {
+        let (service, buses, mut first) = served(&[true], vec![Duration::from_secs(600)]);
+        service.set_player(playing("t1", 0));
+        first.read().unwrap();
+        first.stream.shutdown(Shutdown::Both).unwrap();
+        wait_until(|| buses.attempts() == 2);
+        let started = Instant::now();
+        drop(service);
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

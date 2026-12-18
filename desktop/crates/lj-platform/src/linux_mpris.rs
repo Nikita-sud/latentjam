@@ -36,7 +36,9 @@ pub struct SystemMediaControls {
 
 impl SystemMediaControls {
     /// Connects to the session bus and takes the MPRIS name. Fails where there is no session bus
-    /// (a console, a container without one).
+    /// (a console, a container without one). When the bus goes away later (restarted, or a new
+    /// login while the program runs), the service connects again by itself and tells the new bus
+    /// the state it kept (`lj_dbus::mpris::Service`'s documentation says when it tries).
     pub fn connect() -> Result<Self, lj_dbus::Error> {
         let service = Service::on_session_bus(root_state(false), PlayerState::default())?;
         let buttons: Slot<MediaButton> = Arc::new(Mutex::new(None));
@@ -61,7 +63,7 @@ impl SystemMediaControls {
     }
 
     /// The name the service holds on the bus.
-    pub fn bus_name(&self) -> &str {
+    pub fn bus_name(&self) -> String {
         self.service.bus_name()
     }
 
