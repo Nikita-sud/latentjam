@@ -698,6 +698,8 @@ fn library<'a>(app: &'a App) -> El<'a> {
     };
     let hidden = app.x.stores.hidden_set.len();
     column![
+        // The phone lists them above its Library section, only while a file waits.
+        super::interrupted::card_view(app),
         card(
             app,
             s::folders_in_library(),

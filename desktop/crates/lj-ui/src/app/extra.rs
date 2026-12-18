@@ -141,6 +141,8 @@ pub enum Dialog {
     Duplicates(Box<super::duplicates::Ask>),
     /// "Delete from device": the files go to the Trash.
     Delete(Box<super::delete::Ask>),
+    /// "Forget this save?"
+    ForgetSave(Box<super::interrupted::InterruptedSave>),
 }
 
 impl Dialog {
@@ -601,7 +603,9 @@ impl App {
     /// The scanned files less the hidden ones, built into a new library off the window's thread.
     pub fn rebuild_library(&mut self) -> Task<Message> {
         let scanned = self.x.scanned.clone();
-        let hidden = self.x.stores.hidden_set.clone();
+        let mut hidden = self.x.stores.hidden_set.clone();
+        // A file caught mid-replace is not played until it is finished (`withoutFilesUnderRepair`).
+        hidden.extend(self.interrupted.repairing());
         // The analysis gets every scanned file (hidden ones keep their analysis but are not
         // analysed), once a scan of this session has finished. Rows of files no longer there are
         // dropped only when every library folder could be read: an unplugged drive is not a
@@ -1431,7 +1435,12 @@ impl App {
             X::Section(sec) => {
                 self.x.section = sec;
                 self.x.section_open = true;
-                if sec == Section::Privacy || sec == Section::Library {
+                if sec == Section::Library {
+                    let plays = self.load_plays();
+                    let saves = self.update_interrupted(super::interrupted::Is::Refresh);
+                    return Task::batch([plays, saves]);
+                }
+                if sec == Section::Privacy {
                     return self.load_plays();
                 }
                 if sec == Section::Sound {
@@ -1779,8 +1788,17 @@ impl App {
                 Task::none()
             }
             X::Saved(g, results) => {
+                // The save's files are closed: the journal is read again, and swept.
+                if g == self.x.dialog_for {
+                    if let Some(Dialog::Tags { saving, .. }) | Some(Dialog::Bulk { saving, .. }) =
+                        &mut self.x.dialog
+                    {
+                        *saving = false;
+                    }
+                }
+                let saves = self.update_interrupted(super::interrupted::Is::Refresh);
                 if g != self.x.dialog_for {
-                    return Task::none();
+                    return saves;
                 }
                 let done = results.iter().filter(|r| **r == Saved::Done).count();
                 let failed: Vec<&String> = results
@@ -1808,7 +1826,7 @@ impl App {
                     } else {
                         Task::none()
                     };
-                    return Task::batch([rescan, snack]);
+                    return Task::batch([rescan, snack, saves]);
                 }
                 let words = if results.len() > 1 {
                     format!("{} {}", s::bulk_result(done, results.len()), failed[0])
@@ -1823,7 +1841,7 @@ impl App {
                     }
                     _ => {}
                 }
-                rescan
+                Task::batch([rescan, saves])
             }
             X::SnackAction => {
                 let Some(snack) = self.x.snack.take() else {

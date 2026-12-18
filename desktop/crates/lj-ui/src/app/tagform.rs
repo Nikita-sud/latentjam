@@ -436,21 +436,27 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
     if std::fs::create_dir_all(recovery).is_err() {
         return Saved::Failed(s::tag_failed().to_string());
     }
+    // Saves, recoveries and the journal's sweep never overlap (`TagWriteStoreLock`).
+    let _lock = super::interrupted::store();
     let dir = FileRecoveryDirectory::new(recovery);
-    let file = match std::fs::OpenOptions::new()
+    let open = || match std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(path)
         .and_then(FileTargetFile::new)
     {
-        Ok(f) => f,
+        Ok(f) => Ok(f),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Saved::Failed(s::tag_missing().to_string())
+            Err(Saved::Failed(s::tag_missing().to_string()))
         }
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Saved::Failed(s::tag_read_only().to_string())
+            Err(Saved::Failed(s::tag_read_only().to_string()))
         }
-        Err(_) => return Saved::Failed(s::tag_unreadable().to_string()),
+        Err(_) => Err(Saved::Failed(s::tag_unreadable().to_string())),
+    };
+    let file = match open() {
+        Ok(f) => f,
+        Err(saved) => return saved,
     };
     let mut n = 0u64;
     let stamp = std::time::SystemTime::now()
@@ -465,7 +471,21 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
         None,
     );
     let path_text = path.to_string_lossy();
-    match writer.write(key, &file, edits, None, Some(&path_text)) {
+    let mut result = writer.write(key, &file, edits, None, Some(&path_text));
+    if matches!(result, WriteResult::RecoveryPending(_)) {
+        // An earlier save of this file was interrupted: it is finished or undone first, then
+        // this one is saved on a fresh handle (TagWriteCoordinator.kt `attempt`).
+        drop(file);
+        use super::interrupted::{recover_key, Finished};
+        if recover_key(recovery, key, path) != Finished::Waiting {
+            let file = match open() {
+                Ok(f) => f,
+                Err(saved) => return saved,
+            };
+            result = writer.write(key, &file, edits, None, Some(&path_text));
+        }
+    }
+    match result {
         WriteResult::Saved { .. } => Saved::Done,
         WriteResult::NoChange => Saved::Nothing,
         WriteResult::Refused(r) => Saved::Failed(refusal_words(r).to_string()),

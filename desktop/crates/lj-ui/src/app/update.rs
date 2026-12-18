@@ -540,6 +540,7 @@ impl App {
             Message::Backup(b) => self.update_backup(b),
             Message::Listens(l) => self.update_listens(l),
             Message::Duplicates(d) => self.update_duplicates(d),
+            Message::Interrupted(i) => self.update_interrupted(i),
             Message::Outside(o) => self.on_outside(o),
             Message::SearchSubmit => {
                 if self.settings.remember_searches && !self.search.trim().is_empty() {
