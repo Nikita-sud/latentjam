@@ -98,6 +98,33 @@ pub fn real_graphics_card() -> Option<bool> {
     }
 }
 
+mod card_memory;
+/// The file in the cache folder that keeps [`real_graphics_card`]'s answer between starts.
+pub use card_memory::GRAPHICS_CARD_MEMORY_FILE;
+
+/// [`real_graphics_card`] for the start of the program, without its wait where it can be saved:
+/// the answer of the last start, kept in a small file in `cache`; the system is asked only when
+/// there is none. `None` and no file on the systems where nothing is asked. After it, once the
+/// window is up, call `ask_graphics_card_again` (Windows), so a changed answer is known by the
+/// next start.
+pub fn real_graphics_card_remembered(cache: &std::path::Path) -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        os::real_graphics_card_remembered(cache)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cache;
+        None
+    }
+}
+
+/// Asks Windows for its graphics cards once more, on a thread of its own, when this start went by
+/// the remembered answer; a changed answer is kept for the next start. Call once the window is
+/// up. Once per run.
+#[cfg(target_os = "windows")]
+pub use os::ask_graphics_card_again;
+
 /// The system's media controls for this OS, created once at start (on macOS on the main thread,
 /// where the system later calls the button handler). `None` where there are none.
 ///
