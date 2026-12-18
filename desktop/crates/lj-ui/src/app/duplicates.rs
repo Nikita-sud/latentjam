@@ -277,6 +277,8 @@ struct MergeJob {
     dir: PathBuf,
     history: Arc<ListeningHistory<FileHistoryStore>>,
     merges: Vec<(DuplicateGroup, String)>,
+    /// The program's heart times: the hearted copies' go to the kept one.
+    hearts: Arc<super::hearts::HeartTimes>,
     /// "Move the other files to the Trash": where each copy's file is, the library's folders and
     /// the Trash.
     delete: Option<DeleteJob>,
@@ -307,12 +309,17 @@ fn merge_job(job: MergeJob) -> Merged {
         dir,
         history,
         merges,
+        hearts,
         delete,
     } = job;
     let to_delete = std::cell::RefCell::new(Vec::new());
     let keys = merges.iter().map(|(g, _)| g.key()).collect();
     let playlists = playlists_in(&dir);
     let favorites = favorites_in(&dir);
+    let favorites = lj_duplicates::merge::TimedFavorites {
+        favorites: &favorites,
+        times: &hearts,
+    };
     let hidden = HiddenTracks::in_dir(&dir);
     let exclusions = exclusions_in(&dir);
     let excluded = std::cell::RefCell::new(Vec::new());
@@ -444,6 +451,7 @@ impl App {
             dir: self.deps.dirs.data.clone(),
             history: self.history_for_duplicates(),
             merges,
+            hearts: Arc::clone(&self.hearts.times),
             delete,
         }
     }

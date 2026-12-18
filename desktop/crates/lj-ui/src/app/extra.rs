@@ -1534,6 +1534,8 @@ impl App {
             X::ClearHistory => {
                 self.x.dialog = None;
                 self.send(Command::ClearHistory);
+                // When each song was hearted is listening data: it goes too (App.kt:4810).
+                self.hearts.times.clear();
                 self.fy.forget();
                 self.x.plays = Arc::new(Plays::default());
                 self.x.stats = None;
