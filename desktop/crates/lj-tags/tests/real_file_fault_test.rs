@@ -422,3 +422,35 @@ fn every_step_of_a_copy_over_rewrite_on_real_files_leaves_the_original_or_the_ed
 fn every_step_of_an_atomic_rename_rewrite_on_real_files_leaves_the_original_or_the_edit() {
     every_step(write_fixtures::rewrites(), true);
 }
+
+// The editor's cover (Replace and Remove), in every format it writes covers into: the same
+// guarantee for a save that moves a picture as for one that moves text.
+
+/// Each cover case goes down the path its list names.
+fn on_path(cases: Vec<Case>, in_place: bool) -> Vec<Case> {
+    for case in &cases {
+        let plan = write_fixtures::plan(case);
+        assert_eq!(
+            matches!(plan, lj_tags::write_plan::WritePlan::InPlacePatch(_)),
+            in_place,
+            "{}: {plan:?}",
+            case.name
+        );
+    }
+    cases
+}
+
+#[test]
+fn every_step_of_an_in_place_cover_save_on_real_files_leaves_the_original_or_the_edit() {
+    every_step(on_path(write_fixtures::covers_in_place(), true), false);
+}
+
+#[test]
+fn every_step_of_a_copy_over_cover_rewrite_on_real_files_leaves_the_original_or_the_edit() {
+    every_step(on_path(write_fixtures::cover_rewrites(), false), false);
+}
+
+#[test]
+fn every_step_of_an_atomic_rename_cover_rewrite_on_real_files_leaves_the_original_or_the_edit() {
+    every_step(on_path(write_fixtures::cover_rewrites(), false), true);
+}
