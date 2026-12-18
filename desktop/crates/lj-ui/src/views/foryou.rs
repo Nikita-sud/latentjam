@@ -256,7 +256,7 @@ fn hero_card<'a>(
         .radius(radius)
         .background(selected.then_some(p.sel))
         .on_press(|_| fy(Fy::Hero));
-    container(ring(card.into(), selected, p.primary, radius))
+    container(ring(card.into(), selected, app.focus_ring(), radius))
         .padding(Padding {
             top: 0.0,
             right: 18.0,
@@ -402,7 +402,7 @@ fn card_view<'a>(
         .background(selected.then_some(p.sel))
         .on_press(move |_| fy(Fy::Card(i, j)))
         .on_context(move |at| fy(Fy::Context(i, j, at)));
-    ring(area.into(), selected, p.primary, radius)
+    ring(area.into(), selected, app.focus_ring(), radius)
 }
 
 /// The card under the keys: a ring in the accent around it, drawn over its edge so nothing moves
