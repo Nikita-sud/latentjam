@@ -43,6 +43,9 @@ pub mod docs;
 /// A read-only file's bytes, mapped where the system allows it, else read.
 pub mod mapped;
 
+/// One running copy per data folder: a second start hands its files to the first and ends.
+pub mod instance;
+
 /// How much memory the program may use (physical memory, or a container's limit).
 pub mod memory;
 
