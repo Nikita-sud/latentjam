@@ -320,6 +320,28 @@ ko: 주파수: Hz · 게인: dB
 en: Lowers everything that plays, before the equalizer: room for raised bands without clipping.
 ko: 이퀄라이저 앞에서 재생되는 모든 소리를 줄여, 대역을 올려도 클리핑이 생기지 않도록 여유를 둡니다.
 
+[output_system_default]
+## Settings → Sound, the list of sound devices: the entry that follows the system's own choice
+## of device (macOS and Windows sound settings).
+en: System default
+ko: 시스템 기본값
+
+[output_system_default_named]
+## The same entry, with the name of the device the system plays on now.
+en: System default (%1$s)
+ko: 시스템 기본값(%1$s)
+
+[output_not_connected]
+## Under the list of sound devices, when the device chosen there is unplugged or switched off.
+en: Not connected — playing on the system default
+ko: 연결되지 않음 — 시스템 기본값으로 재생 중
+
+[output_refresh]
+## Settings → Sound: reads the list of sound devices again (Linux, where the system does not say
+## when a device comes or goes).
+en: Refresh
+ko: 새로고침
+
 [gapless_note]
 ## Under the smooth transitions (crossfade) setting.
 en: With transitions off, albums made to play without gaps play without gaps.
