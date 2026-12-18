@@ -1741,6 +1741,7 @@ dependencies = [
  "lj-history",
  "lj-library",
  "lj-map",
+ "lj-mkv",
  "lj-platform",
  "lj-playback",
  "lj-player",

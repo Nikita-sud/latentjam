@@ -546,3 +546,60 @@ fn tooltips_stay_off_open_menus_and_the_page() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A Matroska file's tags in the tag sheet: shown, every field read only, Save off, and the
+/// phone's words for a kind of file LatentJam does not edit; Information names the container.
+#[test]
+fn the_tag_sheet_shows_matroska_tags_read_only() {
+    use crate::app::extra::Dialog;
+    use crate::app::tagform::{self, Field, TagForm};
+    use lj_mkv::mux::{mux, MuxPacket, MuxTag, MuxTrack, Options};
+    let root = scratch("mkv-tags");
+    let path = root.join("song.mka");
+    let packets: Vec<MuxPacket> = (0..50)
+        .map(|i| MuxPacket {
+            ts_ns: i * 20_000_000,
+            data: vec![0xFC, 1, 2],
+            discard_padding_ns: 0,
+        })
+        .collect();
+    let file = mux(
+        &MuxTrack::audio("A_OPUS", Vec::new(), 48000.0, 2),
+        &packets,
+        &Options {
+            tags: vec![MuxTag::new(
+                Some(50),
+                &[
+                    ("TITLE", "Morning Light"),
+                    ("ARTIST", "Ada Lumen"),
+                    ("ALBUM", "Album 1"),
+                    ("DATE", "2021"),
+                    ("PART_NUMBER", "4"),
+                ],
+            )],
+            ..Options::default()
+        },
+    );
+    std::fs::write(&path, file).expect("file written");
+    let snap = tagform::read(&path).expect("read");
+    let mut form = TagForm::new(path.clone(), "t00".into(), &snap);
+    assert_eq!(form.get(Field::Title), "Morning Light");
+    assert_eq!(form.get(Field::Track), "4");
+    assert_eq!(form.refused, Some(crate::strings::tag_unsupported()));
+    form.set(Field::Title, "Changed".into());
+    assert!(!form.can_save(), "Matroska is never saved");
+    form.set(Field::Title, "Morning Light".into());
+    let mut a = app(&root, true, 1280.0, 800.0);
+    let error = form.refused.map(str::to_string);
+    a.x.dialog = Some(Dialog::Tags {
+        song: 0,
+        form: Some(Box::new(form)),
+        error,
+        saving: false,
+        discard: false,
+    });
+    let mut r = renderer("tiny-skia").expect("the software renderer");
+    let (_, px) = render(&mut r, &a, "tags-matroska-read-only", None);
+    assert!(px.iter().any(|&b| b != 0));
+    let _ = std::fs::remove_dir_all(&root);
+}

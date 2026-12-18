@@ -65,6 +65,9 @@ pub use track_identity_tags::TrackRecordingIds;
 /// error); a file that was read always gets an answer, with `album_known` false when its album
 /// cannot be judged.
 pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
+    if let Ok(Some(comments)) = matroska::comments(source) {
+        return Some(tag_facts::from_comments(&comments));
+    }
     let reader = tag_io::Reader::new(source);
     let facts = tag_facts::embedded(&reader);
     reader.finish(facts).ok()
@@ -73,6 +76,15 @@ pub fn read_facts(source: &dyn RandomAccessSource) -> Option<EmbeddedTagFacts> {
 /// The file's tags as the editor shows them, or `None` when no codec recognises it.
 pub fn read_tags(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
     tag_codec::read(source)
+}
+
+/// The file's tags as the editor shows them: [`read_tags`], else a Matroska or WebM file's,
+/// which are read only ([`matroska::read_snapshot`]: refused, so nothing offers to save them).
+pub fn read_tags_to_show(source: &dyn RandomAccessSource) -> std::io::Result<Option<TagSnapshot>> {
+    match tag_codec::read(source)? {
+        Some(t) => Ok(Some(t)),
+        None => matroska::read_snapshot(source),
+    }
 }
 
 /// The file's cover, at most `max_bytes` long (Kotlin's default is [`MAX_COVER_BYTES`]). For
@@ -89,5 +101,8 @@ pub fn read_cover(
 
 /// The file's embedded lyrics.
 pub fn read_lyrics(source: &dyn RandomAccessSource) -> std::io::Result<Option<Lyrics>> {
+    if let Some(comments) = matroska::comments(source)? {
+        return Ok(embedded_lyrics::from_comments(Some(&comments)));
+    }
     embedded_lyrics::read(source)
 }
