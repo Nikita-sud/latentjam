@@ -410,6 +410,14 @@ fn trim_num(v: f32) -> String {
     let s = format!("{v:.1}");
     s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
 }
+/// "This track is reduced by 3.5 dB.": the reduction to a tenth, written as the phone's
+/// `formatReductionDb` writes it (always one decimal).
+pub fn normalization_reduced(db: f32) -> String {
+    f(
+        tmpl::normalization_reduced(),
+        &[&format!("{:.1}", (db * 10.0).round() / 10.0)],
+    )
+}
 pub fn seconds(n: i32) -> String {
     f(tmpl::seconds(), &[&n])
 }

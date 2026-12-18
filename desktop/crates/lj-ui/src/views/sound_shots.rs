@@ -1,0 +1,265 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Settings → Sound's two switches of the phone (EqualizerSettings.kt), clicked in the real
+//! window: "Volume normalization" and "Smart crossfade", the second waiting for the crossfade
+//! slider. The window plays into nothing (no sound device is opened), over an empty data folder,
+//! at the pinned clock.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::renderer::Headless;
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::{clipboard, Shell};
+use iced::{mouse, Pixels, Point, Rectangle, Size};
+use lj_core::{AppDirs, Track, TrackId};
+use lj_player::{Player, PlayerConfig, PlayerCore};
+
+use crate::app::extra::{Section, X};
+use crate::app::library::Lib;
+use crate::app::{App, Message, Page};
+use crate::Deps;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lj-sound-shots-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).expect("data folder");
+    std::fs::create_dir_all(dir.join("cache")).expect("cache folder");
+    dir
+}
+
+/// The program's parts as `main` joins them, over a silent output and no analysis models.
+fn deps(root: &Path) -> Deps {
+    let dirs = AppDirs {
+        data: root.join("data"),
+        cache: root.join("cache"),
+    };
+    let mut core = PlayerCore::new(
+        PlayerConfig {
+            data_dir: Some(dirs.data.clone()),
+            ..PlayerConfig::default()
+        },
+        Arc::new(lj_audio::AppDecoders),
+        Box::new(lj_audio::NullOutput::new(None)),
+    );
+    let smart = Arc::new(lj_smart_service::SmartService::start(
+        lj_smart_service::ServiceConfig::new(dirs.data.clone()),
+    ));
+    core.set_smart_planner(smart.planner());
+    let player = Arc::new(Player::start(core));
+    smart.connect(player.sender());
+    let mut config = lj_app_analysis::Config::for_app(dirs.data.clone());
+    config.models_dir = Some(root.join("models"));
+    let analysis = Arc::new(lj_app_analysis::Analysis::start(config));
+    Deps {
+        dirs,
+        tag_reader: Arc::new(lj_audio::OwnTagReader),
+        player,
+        analysis,
+        smart,
+        outside: Default::default(),
+    }
+}
+
+/// More tracks than For You leaves out as queued next, so no page runs short of them.
+fn tracks() -> Vec<Track> {
+    let count = lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION + 8;
+    (0..count)
+        .map(|i| Track {
+            id: TrackId(format!("s{i:02}")),
+            path: PathBuf::from(format!("/music/s{i:02}.flac")),
+            title: format!("Sound check {}", i + 1),
+            artists: vec![format!("Artist {}", i % 5)],
+            album: Some(format!("Album {}", i / 4 + 1)),
+            album_artist: None,
+            track_number: Some(i as u32 % 4 + 1),
+            disc_number: None,
+            year: Some(2021),
+            genre: None,
+            duration_ms: 200_000,
+            file_size: 1,
+            mtime_ms: 0,
+        })
+        .collect()
+}
+
+/// Every text the window shows, with where it lies.
+struct Texts(Vec<(String, Rectangle)>);
+
+impl Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+        self.0.push((text.to_string(), bounds));
+    }
+}
+
+fn renderer() -> iced::Renderer {
+    iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("font system")
+        .load_font(std::borrow::Cow::Borrowed(crate::ROBOTO));
+    iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::theme::REGULAR,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("the software renderer")
+}
+
+/// The window's texts as laid out now.
+fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let mut found = Texts(Vec::new());
+    root.as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), r, &mut found);
+    found.0
+}
+
+/// The messages a click at `at` gives (a press and a release of the left button).
+fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let viewport = Rectangle::with_size(app.size);
+    let mut messages = Vec::new();
+    for event in [
+        iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ] {
+        let mut shell = Shell::new(&mut messages);
+        root.as_widget_mut().update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(at),
+            r,
+            &mut clipboard::Null,
+            &mut shell,
+            &viewport,
+        );
+    }
+    messages
+}
+
+/// Where the setting titled `title` (its subtitle `sub` under it) lies: the row's middle, and the
+/// right end of the page's column.
+fn row_of(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> (f32, f32, f32) {
+    let shown = texts(r, app);
+    let find = |words: &str| {
+        shown
+            .iter()
+            .find(|(t, _)| t == words)
+            .map(|(_, b)| *b)
+            .unwrap_or_else(|| panic!("{words:?} is not on the page: {shown:?}"))
+    };
+    let (t, s) = (find(title), find(sub));
+    ((t.y + s.y + s.height) / 2.0, t.x, app.size.width)
+}
+
+/// Clicks along the setting's row from the right, where its switch is, and answers the first
+/// messages a click there gives (none when the switch takes no click).
+fn press_switch(r: &iced::Renderer, app: &App, title: &str, sub: &str) -> Vec<Message> {
+    let (y, left, right) = row_of(r, app, title, sub);
+    let mut x = right - 2.0;
+    while x > left {
+        let messages = click(r, app, Point::new(x, y));
+        if !messages.is_empty() {
+            return messages;
+        }
+        x -= 4.0;
+    }
+    Vec::new()
+}
+
+fn wait_for_player(app: &App, what: &str, done: impl Fn(&lj_player::PlayerState) -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !done(&app.deps.player.state()) {
+        assert!(Instant::now() < until, "the player did not take {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// (d) Both switches are in Settings → Sound and toggle; smart crossfade waits for the slider.
+#[test]
+fn the_sound_section_has_normalization_and_smart_crossfade_switches_that_toggle() {
+    let root = scratch("switches");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let lib = Lib::build(Arc::from(tracks()));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    // Tall enough that the whole section shows without scrolling.
+    a.size = Size::new(1280.0, 2400.0);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Sound)));
+    use crate::strings as s;
+
+    // Both off, as on the phone.
+    assert!(!a.ps.normalize_volume && !a.ps.adaptive_crossfade);
+
+    // Volume normalization: on, then off again.
+    for on in [true, false] {
+        let messages = press_switch(&r, &a, s::normalize_volume(), s::normalize_volume_note());
+        assert!(
+            matches!(messages.as_slice(), [Message::X(X::NormalizeVolume(v))] if *v == on),
+            "{messages:?}"
+        );
+        for m in messages {
+            let _ = a.update(m);
+        }
+        assert_eq!(a.ps.normalize_volume, on);
+        wait_for_player(&a, "normalization", |p| p.normalize_volume == on);
+        // On, the switch says what it does to the playing track: nothing plays yet.
+        let waiting = texts(&r, &a)
+            .iter()
+            .any(|(t, _)| t == s::normalization_waiting());
+        assert_eq!(waiting, on);
+    }
+
+    // Smart crossfade with the slider at 0: the switch takes no click.
+    assert_eq!(a.ps.crossfade_seconds, 0);
+    assert!(
+        press_switch(
+            &r,
+            &a,
+            s::adaptive_crossfade(),
+            s::adaptive_crossfade_note()
+        )
+        .is_empty(),
+        "smart crossfade waits for the slider"
+    );
+    // With a crossfade it toggles.
+    let _ = a.update(Message::X(X::Crossfade(6)));
+    for on in [true, false] {
+        let messages = press_switch(
+            &r,
+            &a,
+            s::adaptive_crossfade(),
+            s::adaptive_crossfade_note(),
+        );
+        assert!(
+            matches!(messages.as_slice(), [Message::X(X::AdaptiveCrossfade(v))] if *v == on),
+            "{messages:?}"
+        );
+        for m in messages {
+            let _ = a.update(m);
+        }
+        assert_eq!(a.ps.adaptive_crossfade, on);
+        wait_for_player(&a, "smart crossfade", |p| p.adaptive_crossfade == on);
+    }
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

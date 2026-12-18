@@ -24,6 +24,8 @@ mod settings;
 mod sidebar;
 #[cfg(test)]
 mod smart_shots;
+#[cfg(test)]
+mod sound_shots;
 mod stats;
 
 use iced::widget::{column, container, mouse_area, pin, row, stack, Space};
