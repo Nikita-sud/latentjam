@@ -248,15 +248,14 @@ fn the_smart_switch_and_learn_from_habits_survive_backup_restore() {
 
 #[test]
 fn the_smart_crossfade_switch_survives_backup_restore_without_a_new_format_version() {
-    // The desktop has no smart crossfade: it keeps the phone's switch for the next backup.
+    // The desktop's player has the switch: it travels as the phone's "K" record key.
     let mut source = device(Vec::new());
-    let mut kept = source.phone_settings();
-    kept.adaptive_crossfade = Some(true);
-    source.set_phone_settings(&kept);
+    source.desktop.adaptive_crossfade = true;
     let encoded = source.export();
 
     let mut destination = device(Vec::new());
     destination.import(&encoded, REPLACE);
+    assert!(destination.desktop.adaptive_crossfade);
     assert_eq!(Some(true), destination.settings().adaptive_crossfade);
 
     assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t12\n"));
@@ -264,17 +263,42 @@ fn the_smart_crossfade_switch_survives_backup_restore_without_a_new_format_versi
     assert!(look.contains(";adaptive_crossfade=true"));
     assert_eq!(source.settings().appearance, Appearance::decode(&look));
 
+    // A file that does not speak of it leaves the switch as it is, on or off.
     let older = older(&encoded);
     destination.import(&older, REPLACE);
-    assert_eq!(Some(true), destination.settings().adaptive_crossfade);
-    let mut off = destination.phone_settings();
-    off.adaptive_crossfade = Some(false);
-    destination.set_phone_settings(&off);
+    assert!(destination.desktop.adaptive_crossfade);
+    destination.desktop.adaptive_crossfade = false;
     destination.import(&older, REPLACE);
-    assert_eq!(Some(false), destination.settings().adaptive_crossfade);
+    assert!(!destination.desktop.adaptive_crossfade);
     // And a desktop backup gives it back to the phone.
     let again = destination.export();
     assert!(look_of(&again).contains(";adaptive_crossfade=false"));
+}
+
+#[test]
+fn volume_normalization_travels_with_the_players_settings() {
+    let mut source = device(Vec::new());
+    source.desktop.normalize_volume = true;
+    let encoded = source.export();
+    assert!(codec::decode(&encoded).unwrap().settings.normalize_volume);
+
+    let mut destination = device(Vec::new());
+    let report = destination.import(&encoded, REPLACE);
+    assert!(report.settings.unwrap().normalize_volume);
+    assert!(destination.desktop.normalize_volume);
+
+    // Without the settings section the switch stays as it was.
+    source.desktop.normalize_volume = false;
+    let off = source.export();
+    let sections = Sections {
+        settings: false,
+        ..Sections::default()
+    };
+    let report = destination
+        .import_sections(&off, REPLACE, sections)
+        .unwrap();
+    assert_eq!(None, report.settings);
+    assert!(destination.desktop.normalize_volume);
 }
 
 #[test]
@@ -560,11 +584,11 @@ fn service_restores_portable_matches_and_reports_unsafe_unresolved_tracks() {
     kept.start_page = StartPage::ForYou;
     kept.track_color_mode = TrackColorMode::Smart;
     kept.include_novelty_mixes = true;
-    kept.normalize_volume = true;
     kept.artist_album_sort = SortChoice::new(AlbumSort::Year, ASC);
     source.set_phone_settings(&kept);
     source.desktop.smart_queue_length = 40;
     source.desktop.crossfade_seconds = 9;
+    source.desktop.normalize_volume = true;
     source.desktop.artist_variety = 0;
     source.desktop.song_sort = SortChoice::new(SongSort::Recent, DESC);
     source.desktop.album_sort = SortChoice::new(AlbumSort::Artist, ASC);

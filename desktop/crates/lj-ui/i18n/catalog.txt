@@ -443,6 +443,34 @@ remember_searches = privacy_recent_searches
 remember_searches_body : Show what you searched for before you type.
 on_device = settings_section_privacy
 on_device_body = privacy_local_body
+## Settings → Local backup: the phone's backup page (export and restore) and its import of a
+## listening history from ListenBrainz or Last.fm.
+set_backup = settings_backup
+set_backup_sub = settings_backup_subtitle
+backup_body = settings_backup_body
+backup_destination = backup_destination_warning
+backup_export = backup_export
+backup_import = backup_import
+backup_import_title = backup_import_title
+backup_import_body = backup_import_body
+backup_duplicate_decisions = backup_section_duplicate_decisions
+backup_merge = backup_merge
+backup_replace = backup_replace
+backup_replace_warning = backup_replace_warning
+backup_exported = backup_export_success
+backup_restored = backup_import_success
+backup_partial = backup_import_partial
+backup_failed = backup_failed
+backup_invalid = backup_invalid
+history_import_section = listenbrainz_import_section
+history_import = history_import
+history_import_body = history_import_body
+history_import_truncated = listenbrainz_import_result_truncated
+history_import_habits_hint = listenbrainz_import_habits_hint
+history_import_habits_on = listenbrainz_import_habits_on
+history_import_invalid = history_import_invalid
+history_import_failed = history_import_failed
+history_import_empty_library = listenbrainz_import_empty_library
 ## About: what the app is.
 about_body : An on-device music player. Free software under the Apache License 2.0.
 ## About: the icons' and font's licences; "Third-party licenses" is the name of the button below (doc_third_party), keep the two the same.
@@ -484,6 +512,15 @@ sleep_remaining = sleep_timer_active_minutes
 search_hint = search_hint_count
 search_none = search_no_matches
 listens = privacy_history_listens
+backup_restored_unmatched = backup_import_success_unmatched
+backup_decisions_not_kept = backup_import_decisions_not_kept
+history_import_progress = listenbrainz_import_progress
+history_import_imported = listenbrainz_import_result_imported
+history_import_songs = listenbrainz_import_result_songs
+history_import_not_in_library = listenbrainz_import_result_not_in_library
+history_import_already_present = listenbrainz_import_result_already_present
+history_import_over_limit = listenbrainz_import_result_over_limit
+history_import_unreadable = listenbrainz_import_result_unreadable
 favorites_added = snack_favorites_added
 favorites_removed = snack_favorites_removed
 playlist_created = snack_playlist_created

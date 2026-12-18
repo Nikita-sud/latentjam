@@ -53,6 +53,9 @@ pub struct HistoryRecorder {
     /// the log: (track, its start's sequence). Another track, or this one started anew, is
     /// recorded (PlaybackHistoryGate in PlaybackHistoryRecorder.kt).
     ignored: Option<(String, Option<i64>)>,
+    /// While a backup restore rewrites the log ([`HistoryRecorder::hold`]): the listens that
+    /// finished meanwhile, written once it is done.
+    held: Option<Vec<ListenEvent>>,
 }
 
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
@@ -79,6 +82,7 @@ impl HistoryRecorder {
             last: None,
             enabled: true,
             ignored: None,
+            held: None,
         }
     }
 
@@ -109,6 +113,22 @@ impl HistoryRecorder {
         self.tracker = HistorySessionTracker::default();
         self.ignore_play_in_progress();
         self.history.clear()
+    }
+
+    /// A local backup restore is about to rewrite the log: listens that finish are kept back
+    /// instead of written, so none is written into a log being replaced.
+    pub fn hold(&mut self) {
+        self.held.get_or_insert_with(Vec::new);
+    }
+
+    /// The restore is over: the log is read again as it now is on disk, and the listens kept back
+    /// meanwhile are written to it.
+    pub fn release(&mut self) {
+        let held = self.held.take();
+        self.history.reload();
+        for event in held.into_iter().flatten() {
+            self.write(event);
+        }
     }
 
     fn ignore_play_in_progress(&mut self) {
@@ -239,9 +259,70 @@ impl HistoryRecorder {
         if is_temporary_track_id(event.track_id.as_str()) {
             return;
         }
+        if let Some(held) = self.held.as_mut() {
+            held.push(event);
+            return;
+        }
         // As on the phone, a failed write costs this listen only; recording goes on.
         if let Err(e) = self.history.record(event) {
             eprintln!("[history] a listen could not be written: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listen(id: &str, at: i64) -> ListenEvent {
+        ListenEvent::new(
+            lj_history::types::TrackId::new(id),
+            at,
+            60_000,
+            Some(120_000),
+            false,
+            false,
+        )
+    }
+
+    fn ids(recorder: &HistoryRecorder) -> Vec<String> {
+        recorder
+            .history()
+            .all_events()
+            .unwrap()
+            .iter()
+            .map(|e| e.track_id.as_str().to_owned())
+            .collect()
+    }
+
+    /// A restore replaces the log while listens finish: they wait, then go into the new log, and
+    /// the copy in memory is the file's again.
+    #[test]
+    fn listens_held_during_a_restore_are_written_into_the_restored_log() {
+        let dir = std::env::temp_dir().join(format!("lj-player-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("before", 1_000));
+        assert_eq!(ids(&recorder), ["before"]);
+
+        recorder.hold();
+        recorder.write(listen("during", 3_000));
+        // Nothing reaches the log while it is held.
+        let log = dir.join("listening_history.log");
+        let lines = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(lines.lines().count(), 1);
+        // The restore writes its own log.
+        let restored = ListeningHistory::new(FileHistoryStore::in_directory(&dir));
+        restored.replace(vec![listen("restored", 2_000)]).unwrap();
+
+        recorder.release();
+        assert_eq!(ids(&recorder), ["restored", "during"]);
+        let lines = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(lines.lines().count(), 2, "{lines}");
+        // Released, listens are written at once again.
+        recorder.write(listen("after", 4_000));
+        assert_eq!(ids(&recorder), ["restored", "during", "after"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

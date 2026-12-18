@@ -251,6 +251,15 @@ impl<S: HistoryStore> ListeningHistory<S> {
         Ok(held)
     }
 
+    /// Drops the copy in memory: the log is read from its store again at its next use. For a log
+    /// replaced from outside (a local backup restored over it).
+    pub fn reload(&self) {
+        let mut inner = self.lock();
+        inner.loaded = false;
+        inner.events = Vec::new();
+        inner.aggregates = ListenCounts::new();
+    }
+
     /// Removes the complete local listening history, on disk and in memory.
     pub fn clear(&self) -> Result<()> {
         let mut inner = self.loaded()?;
