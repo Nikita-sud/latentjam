@@ -736,6 +736,9 @@ impl App {
         // A backup restore the last stop cut off, which the start finished before the window:
         // which way it went, said once.
         let left_restore = app.tell_left_restore();
+        // A duplicate merge the last stop cut off part-way: its record finishes it now, off the
+        // window's thread. Nothing is read when no record is there.
+        let leftover_merge = app.finish_interrupted_merges();
         // The system says when a sound device comes or goes, on a thread of its own: the window
         // is only sent word.
         let devices = if cfg!(test) {
@@ -779,6 +782,7 @@ impl App {
                 lyrics,
                 interrupted,
                 left_restore,
+                leftover_merge,
                 tour::start(),
             ]),
         )

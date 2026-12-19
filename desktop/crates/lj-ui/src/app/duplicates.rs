@@ -953,7 +953,6 @@ impl App {
     /// its own ([`finish_interrupted_merge`]), the lists held meanwhile and read again after, and
     /// the listener told; nothing at all when no record is there.
     // Called from the start (`App::boot`), beside the read of interrupted tag saves.
-    #[allow(dead_code)]
     pub(super) fn finish_interrupted_merges(&mut self) -> Task<Message> {
         let dir = self.deps.dirs.data.clone();
         if self.dups.busy || !pending::exists(&dir) {
