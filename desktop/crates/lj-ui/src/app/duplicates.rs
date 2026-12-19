@@ -1302,7 +1302,8 @@ impl App {
                     Leftover::Damaged => s::manage_failed(),
                 };
                 let reload = self.reload_after_duplicates();
-                Task::batch([reload, self.show_snack(text.to_string())])
+                // Beside what the start said of a cut-off restore, if that still shows.
+                Task::batch([reload, self.tell(text.to_string())])
             }
             Dp::Undone(ok) => {
                 self.dups.busy = false;

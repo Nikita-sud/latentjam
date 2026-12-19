@@ -611,7 +611,7 @@ impl App {
     /// At the start: what the finishing of a restore the last stop cut off came to, said once.
     pub(super) fn tell_left_restore(&mut self) -> Task<Message> {
         match lj_backup::device::take_left_restore(&self.deps.dirs.data) {
-            Some(left) => self.show_snack(left_restore_words(&left)),
+            Some(left) => self.tell(left_restore_words(&left)),
             None => Task::none(),
         }
     }
@@ -1141,6 +1141,31 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(start(&root).as_deref(), Some(s::backup_partial()));
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_start_s_word_on_a_merge_left_part_way_does_not_hide_its_word_on_a_cut_off_restore() {
+        use super::super::duplicates::{Dp, Leftover};
+        let root = scratch("and-merge");
+        restore_killed(&root.join("data"), 1);
+        let _ = lj_backup::device::recover(&root.join("data"));
+        let (mut a, _) = App::boot(deps(&root));
+        // The merge's finishing ends on its thread while the restore's words still show.
+        let _ = a.update(Message::Duplicates(Dp::Leftover(Leftover::Stopped)));
+        let said = a.x.snack.as_ref().map(|s| s.text.clone());
+        assert_eq!(
+            said,
+            Some(format!(
+                "{}\n{}",
+                s::backup_cut_off_done(),
+                s::dup_stopped()
+            ))
+        );
+        // The same words again are not said twice.
+        let _ = a.update(Message::Duplicates(Dp::Leftover(Leftover::Stopped)));
+        assert_eq!(a.x.snack.as_ref().map(|s| s.text.clone()), said);
+        a.deps.player.shutdown();
         let _ = std::fs::remove_dir_all(&root);
     }
 }
