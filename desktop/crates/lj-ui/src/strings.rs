@@ -315,6 +315,9 @@ pub fn m3u_playlists_partial(made: usize, of: usize) -> String {
 pub fn new_playlist_count(n: usize) -> String {
     count(tmpl::new_playlist_count, n)
 }
+pub fn second_copy(folder: &str) -> String {
+    f(tmpl::second_copy(), &[&folder])
+}
 pub fn m3u_exported(file: &str) -> String {
     f(tmpl::m3u_exported(), &[&file])
 }
