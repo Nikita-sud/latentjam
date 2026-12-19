@@ -77,8 +77,9 @@ const STORED_BLOCK: usize = 0xFFFF;
 
 /// The picture as a PNG: 8-bit RGB when every pixel is opaque, else RGBA; rows unfiltered, the
 /// data in deflate's stored blocks (no compression). No compressor is in this crate, and the
-/// pictures written are the decoded covers, at most [`MAX_DECODED_BYTES`](super::MAX_DECODED_BYTES):
-/// the file is about as large as the pixels, which the media controls read once a track. `None`
+/// pictures written are the covers made for the media controls, no larger than
+/// [`MEDIA_EDGE`](super::MEDIA_EDGE) on their longer side ([`super::shrink`]): the file is about
+/// as large as the pixels, at most about 1 MiB, which the media controls read once a track. `None`
 /// for a picture whose pixels do not match its size, or one too large for a single chunk.
 pub fn encode(picture: &Picture) -> Option<Vec<u8>> {
     let (w, h) = (picture.width as usize, picture.height as usize);
