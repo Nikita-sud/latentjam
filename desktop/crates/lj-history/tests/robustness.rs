@@ -259,18 +259,46 @@ fn an_interrupted_rewrite_leaves_the_old_file_and_no_temporary() {
         store.append(&e.serialize()).unwrap();
     }
     let before = fs::read(&path).unwrap();
+    let names_in = |dir: &Path| -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
     for after in [0, 1, 37, 2_000] {
         assert!(failing_replace(&path, after).is_err());
         assert_eq!(fs::read(&path).unwrap(), before, "cut after {after} bytes");
-        assert!(!dir.join(".listening_history.log.tmp").exists());
+        assert_eq!(
+            names_in(&dir.0),
+            [files::names::LISTENING_HISTORY],
+            "no temporary is left"
+        );
     }
-    // A temporary left by a crash (the process died before its cleanup) is ignored on read and
-    // overwritten by the next rewrite.
-    fs::write(dir.join(".listening_history.log.tmp"), b"v3|half").unwrap();
+    // The temporary an earlier build left when it died mid-rewrite (every rewrite then used this
+    // one name) is ignored on read. While fresh it is left (that build may still be at it, on a
+    // folder whose lock the system cannot keep); once nothing wrote to it for an hour, the next
+    // rewrite removes it.
+    let earlier = dir.join(".listening_history.log.tmp");
+    fs::write(&earlier, b"v3|half").unwrap();
     let history = ListeningHistory::new(FileHistoryStore::new(&path));
     assert_eq!(history.all_events().unwrap().len(), 20);
+    history.replace(events[..10].to_vec()).unwrap();
+    assert!(earlier.exists(), "a fresh one stays");
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+    fs::File::options()
+        .write(true)
+        .open(&earlier)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
     history.replace(events[..5].to_vec()).unwrap();
-    assert!(!dir.join(".listening_history.log.tmp").exists());
+    assert_eq!(
+        names_in(&dir.0),
+        [files::names::LISTENING_HISTORY],
+        "an old one goes"
+    );
     let reloaded = ListeningHistory::new(FileHistoryStore::new(&path));
     assert_eq!(reloaded.all_events().unwrap().len(), 5);
 }
