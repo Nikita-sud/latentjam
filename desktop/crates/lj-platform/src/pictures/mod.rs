@@ -144,6 +144,31 @@ pub fn decode_scaled(bytes: &[u8], max_input: usize) -> Option<Picture> {
     fine.then_some(picture)
 }
 
+/// A cover as the system media controls take it (`lj_core::Artwork`: JPEG or PNG). A JPEG or
+/// PNG is handed on as it is, the system's panel decoding it itself. WebP, GIF, BMP and HEIC,
+/// which not every panel reads (MPRIS clients on Linux take a file of a kind they know), are
+/// decoded here, bounded as [`decode`] is (so never larger than [`MAX_DECODED_BYTES`]), and
+/// written as a PNG ([`png::encode`]). `None` for anything else, for a picture this system cannot
+/// decode (WebP and HEIC on Linux), and for more than `max_input` bytes.
+pub fn media_artwork(bytes: Vec<u8>, max_input: usize) -> Option<lj_core::Artwork> {
+    if bytes.len() > max_input {
+        return None;
+    }
+    let artwork = |bytes: Vec<u8>, mime: &str| lj_core::Artwork {
+        bytes: std::sync::Arc::from(bytes),
+        mime: mime.to_string(),
+    };
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some(artwork(bytes, "image/jpeg"));
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some(artwork(bytes, "image/png"));
+    }
+    let picture = decode(&bytes, max_input)?;
+    drop(bytes);
+    Some(artwork(png::encode(&picture)?, "image/png"))
+}
+
 #[cfg(target_os = "macos")]
 fn decode_system(bytes: &[u8]) -> Option<Picture> {
     macos::decode(bytes)
@@ -176,5 +201,53 @@ fn decode_kind(kind: Kind, bytes: &[u8]) -> Option<Picture> {
         Kind::Gif => gif::decode(bytes),
         // No decoder of ours for these, and nothing system-wide to ask.
         Kind::WebP | Kind::Heif => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 2 × 1 BMP, 24-bit, bottom-up: a red pixel and a blue one, the row padded to 8 bytes.
+    fn bmp() -> Vec<u8> {
+        let mut bmp = b"BM".to_vec();
+        bmp.extend_from_slice(&(14u32 + 40 + 8).to_le_bytes());
+        bmp.extend_from_slice(&[0; 4]);
+        bmp.extend_from_slice(&(14u32 + 40).to_le_bytes());
+        let mut info = [0u8; 40];
+        info[0] = 40;
+        info[4] = 2;
+        info[8] = 1;
+        info[12] = 1;
+        info[14] = 24;
+        bmp.extend_from_slice(&info);
+        bmp.extend_from_slice(&[0, 0, 255, 255, 0, 0, 0, 0]);
+        bmp
+    }
+
+    #[test]
+    fn a_cover_the_panels_may_not_read_is_handed_on_as_a_png() {
+        // BMP decodes on every system (our own decoder on Linux, the system's elsewhere).
+        let art = media_artwork(bmp(), 1 << 20).expect("a cover");
+        assert_eq!(art.mime, "image/png");
+        let picture = png::tests::read_written(&art.bytes);
+        assert_eq!((picture.width, picture.height), (2, 1));
+        assert_eq!(picture.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+        // Bounded as any decode: more than the caller reads is refused.
+        assert_eq!(media_artwork(bmp(), bmp().len() - 1), None);
+    }
+
+    #[test]
+    fn a_jpeg_or_png_cover_is_handed_on_as_it_is() {
+        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+        let art = media_artwork(jpeg.clone(), 1 << 20).unwrap();
+        assert_eq!((&*art.bytes, art.mime.as_str()), (&jpeg[..], "image/jpeg"));
+        let png = b"\x89PNG\r\n\x1a\n and the rest".to_vec();
+        let art = media_artwork(png.clone(), 1 << 20).unwrap();
+        assert_eq!((&*art.bytes, art.mime.as_str()), (&png[..], "image/png"));
+        assert_eq!(media_artwork(jpeg, 4), None);
+        // Not a picture, or one that does not decode.
+        assert_eq!(media_artwork(b"not a picture".to_vec(), 1 << 20), None);
+        assert_eq!(media_artwork(b"BM".to_vec(), 1 << 20), None);
     }
 }

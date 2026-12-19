@@ -4,7 +4,8 @@
 //! The playing track's cover as a file, for media controls that take a picture by its address
 //! (MPRIS's `mpris:artUrl`) rather than its bytes. Covers come from inside the audio files, so
 //! each one is written out to the cache, named by a hash of its bytes: a track whose cover was
-//! written before reuses its file, and an album's tracks share one.
+//! written before reuses its file, and an album's tracks share one. They arrive as JPEG or PNG
+//! only: a cover in another format was already made a PNG (`pictures::media_artwork`).
 //!
 //! The folder is kept small: the newest [`MAX_FILES`] files and at most [`MAX_BYTES`] in all,
 //! the oldest removed first. The file just handed out is never removed. A file is written beside
