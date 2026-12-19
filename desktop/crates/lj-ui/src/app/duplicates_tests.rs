@@ -458,12 +458,13 @@ fn the_card_is_there_only_with_smart_on() {
 
 /// The trash test's window: the two copies' files written in the library's folder (by `make`),
 /// the fake Trash a folder of the test's own that takes a file unless `refuse`, the group found
-/// and the question asked with the Trash chosen.
-fn trash_window(
+/// and the question asked with the Trash chosen, and the merge's thread run: what it answered,
+/// not yet given to the window.
+fn trash_asked(
     root: &Path,
     refuse: bool,
     make: &dyn Fn(&[Track]),
-) -> (iced::Renderer, App, Vec<Track>) {
+) -> (iced::Renderer, App, Vec<Track>, Vec<Message>) {
     let data = root.join("data");
     let tracks = tracks(root);
     make(&tracks);
@@ -505,10 +506,47 @@ fn trash_window(
     for m in messages {
         done.extend(finish(a.update(m)));
     }
+    (r, a, tracks, done)
+}
+
+/// [`trash_asked`], the merge's answer given to the window.
+fn trash_window(
+    root: &Path,
+    refuse: bool,
+    make: &dyn Fn(&[Track]),
+) -> (iced::Renderer, App, Vec<Track>) {
+    let (r, mut a, tracks, done) = trash_asked(root, refuse, make);
     for m in done {
         let _ = a.update(m);
     }
     (r, a, tracks)
+}
+
+/// The messages `task` gives until `enough` says so (a snackbar's timer is not waited for).
+fn until(task: iced::Task<Message>, enough: &dyn Fn(&[Message]) -> bool) -> Vec<Message> {
+    use iced::futures::StreamExt as _;
+    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    iced::futures::executor::block_on(async {
+        let mut out = Vec::new();
+        while !enough(&out) {
+            match stream.next().await {
+                Some(iced_runtime::Action::Output(m)) => out.push(m),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        out
+    })
+}
+
+/// Gives the window `m`, and runs what that starts to its end, giving it each answer in turn.
+fn settle(a: &mut App, m: Message) {
+    let task = a.update(m);
+    for m in finish(task) {
+        settle(a, m);
+    }
 }
 
 fn write_copies(tracks: &[Track]) {
@@ -557,6 +595,65 @@ fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo()
     assert_eq!(snack.text, note(1, 1, &[]));
     assert!(snack.undo.is_none(), "no Undo for a file in the Trash");
     assert!(a.scanning.is_some(), "the library is read again");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The library read again right after the merge is built from the scan from before it, which
+/// still lists the file that went to the Trash: the copy is shown for that moment, and where it
+/// went is not forgotten for it. Nor after the scan that takes it away. Put back from the Trash
+/// and found again by a scan, it is a track of its own again.
+#[cfg(unix)]
+#[test]
+fn where_a_trashed_copy_went_outlives_the_library_read_before_the_scan() {
+    let root = scratch("trash-record");
+    let data = root.join("data");
+    let (_r, mut a, tracks, done) = trash_asked(&root, false, &write_copies);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    // The library as the last scan found it, as at any start.
+    a.x.scanned = a.lib.core.clone();
+    let [merged]: [Message; 1] = done.try_into().expect("one answer");
+    let survivor = |copy: &str| records::merges(&data).survivor_of(copy, &|_| false);
+    assert_eq!(survivor(&mp3), flac);
+    // The window's answer: the library read again and the folders scanned again, at once.
+    let task = a.update(merged);
+    let has = |ms: &[Message], f: fn(&Message) -> bool| ms.iter().any(f);
+    let mut got = until(task, &|ms| {
+        has(ms, |m| matches!(m, Message::LibraryReady(..)))
+            && has(ms, |m| matches!(m, Message::ScanFinished(..)))
+    });
+    // The read of the old listing ends first, as it does: it is quick, a scan is not.
+    got.sort_by_key(|m| matches!(m, Message::ScanFinished(..)));
+    let mut got = got.into_iter();
+    for m in got.by_ref() {
+        let ready = matches!(m, Message::LibraryReady(..));
+        settle(&mut a, m);
+        if ready {
+            break;
+        }
+    }
+    assert!(
+        a.lib.core.iter().any(|t| t.id.0 == mp3),
+        "the old listing shows the copy"
+    );
+    assert_eq!(survivor(&mp3), flac, "where it went is remembered");
+    for m in got {
+        settle(&mut a, m);
+    }
+    assert!(a.scanning.is_none());
+    assert!(
+        !a.lib.core.iter().any(|t| t.id.0 == mp3),
+        "the scan took it away"
+    );
+    assert_eq!(survivor(&mp3), flac);
+
+    // Put back from the Trash: the next scan finds it, a track of its own.
+    std::fs::rename(root.join("bin/song.mp3"), &tracks[1].path).unwrap();
+    for m in finish(a.start_scan()) {
+        settle(&mut a, m);
+    }
+    assert!(a.lib.core.iter().any(|t| t.id.0 == mp3), "found again");
+    assert_eq!(survivor(&mp3), mp3);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
