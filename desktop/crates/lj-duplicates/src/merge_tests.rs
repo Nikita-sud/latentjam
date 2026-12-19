@@ -743,6 +743,100 @@ fn an_undone_merge_gives_every_copy_back_its_rows_heart_and_listens() {
 }
 
 #[test]
+fn an_undone_merge_puts_the_heart_times_file_back_as_it_was() {
+    use lj_history::favorite_times::FavoriteTimes;
+    let id = HistoryId::new;
+    // Two groups: a timed copy and a kept track hearted later; a copy hearted without a time
+    // (a legacy heart) and a kept track not hearted at all. Other hearts around and between.
+    let store = MemoryLinesStore::default();
+    let times = FavoriteTimes::new(store.clone());
+    times.update(&[id("a")], &[], 10);
+    times.update(&[id("c1")], &[], 20);
+    times.update(&[id("b")], &[], 30);
+    times.update(&[id("s1")], &[], 40);
+    let favorites = hearts(&["s1", "b", "c1", "c2", "a"]);
+    let file_before = store.snapshot();
+    let hearts_before = hearted(&favorites);
+    let timed = TimedFavorites {
+        favorites: &favorites,
+        times: &times,
+    };
+    let history = history_of(&[]);
+    let outcome = perform_duplicate_merge(
+        &[selection("s1", "c1"), selection("s2", "c2")],
+        &playlists(),
+        &timed,
+        &history,
+        MergeHooks::default(),
+    );
+    assert!(outcome.error.is_none());
+    assert_eq!(outcome.journal.heart_times.len(), 2);
+    let all = |t: &FavoriteTimes<MemoryLinesStore>| -> Vec<(String, i64)> {
+        t.all()
+            .iter()
+            .map(|(k, v)| (k.as_str().to_owned(), *v))
+            .collect()
+    };
+    // The kept tracks took the earliest times; the timeless copy's survivor stays timeless.
+    assert_eq!(
+        all(&times),
+        [("a".into(), 10), ("b".into(), 30), ("s1".into(), 20)]
+    );
+    // The window's observer sees the favourites change (`Hearts::observe`).
+    times.update(&[id("s2")], &[id("c1"), id("c2")], 999);
+    assert_eq!(all(&times).len(), 3, "a moved time is not stamped again");
+
+    let report =
+        undo_merge::<MemoryLinesStore>(&outcome.journal, &playlists(), &timed, &history, None);
+    assert!(report.error.is_none());
+    assert_eq!(report.kept_edits, 0);
+    assert_eq!(hearted(&favorites), hearts_before);
+    // ... and sees them change back: the copies hearted again, s2 no longer.
+    times.update(&[id("c1"), id("c2")], &[id("s2")], 1_000);
+    assert_eq!(
+        store.snapshot(),
+        file_before,
+        "the whole file, in its order"
+    );
+    assert_eq!(all(&FavoriteTimes::new(store.clone())), all(&times));
+}
+
+#[test]
+fn an_undo_leaves_a_heart_time_given_since_the_merge() {
+    use lj_history::favorite_times::FavoriteTimes;
+    let id = HistoryId::new;
+    let times = FavoriteTimes::new(MemoryLinesStore::default());
+    times.update(&[id("c")], &[], 20);
+    let favorites = hearts(&["c"]);
+    let timed = TimedFavorites {
+        favorites: &favorites,
+        times: &times,
+    };
+    let history = history_of(&[]);
+    let outcome = perform_duplicate_merge(
+        &[selection("s", "c")],
+        &playlists(),
+        &timed,
+        &history,
+        MergeHooks::default(),
+    );
+    assert!(outcome.error.is_none());
+    // Since the merge, the kept track's heart was taken off and given again, later.
+    times.update(&[], &[id("s")], 50);
+    times.update(&[id("s")], &[], 60);
+    let report =
+        undo_merge::<MemoryLinesStore>(&outcome.journal, &playlists(), &timed, &history, None);
+    assert_eq!(report.kept_edits, 1, "the new time stays");
+    let at: Vec<(String, i64)> = times
+        .all()
+        .iter()
+        .map(|(k, v)| (k.as_str().to_owned(), *v))
+        .collect();
+    // The copy's time is back in its old place, before the kept track's new one.
+    assert_eq!(at, [("c".into(), 20), ("s".into(), 60)]);
+}
+
+#[test]
 fn an_undo_keeps_what_the_listener_changed_since_the_merge() {
     let p = playlists();
     let created = p.create("Mix", &[TrackId::new("2")]).unwrap();

@@ -752,11 +752,30 @@ delete_track_bin : "%1$s" will be moved to the Recycle Bin.
 delete_tracks_bin : The selected tracks (%1$d) will be moved to the Recycle Bin.
 ## As delete_failed_trash, on Windows.
 delete_failed_bin : Could not move the file to the Recycle Bin. Nothing was deleted.
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+delete_kept_same : Files kept because another track in the library plays the same file: %1$d.
 ## Duplicates' merge question: the choice to move the other copies' files to the Trash
 ## (macOS, Linux) instead of hiding them; the phone's says "Delete … from the device".
 dup_trash_files : Move the other files to the Trash
 ## As dup_trash_files, on Windows.
 dup_bin_files : Move the other files to the Recycle Bin
+## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
+## merged into a kept copy, %2$d how many of their files went to the Trash.
+dup_result_trash : Copies merged: %1$d. Files moved to the Trash: %2$d.
+## As dup_result_trash, on Windows.
+dup_result_bin : Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
+## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
+## trashed (as without dup_trash_files). %1$d is how many.
+dup_kept_trash : Files the Trash did not take, hidden instead: %1$d.
+## As dup_kept_trash, on Windows.
+dup_kept_bin : Files the Recycle Bin did not take, hidden instead: %1$d.
+## After dup_result_trash: files kept because the kept copy or another track of the library
+## plays the same file (a link to it, or another name of it); their copies were hidden instead.
+dup_kept_same : Files another track in the library also plays, hidden instead: %1$d.
+## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
+## meanwhile, or could not be written).
+dup_stopped : The merge stopped part-way; what it did not reach is unchanged.
 
 ## Settings → Pages: the sidebar's order and the page the window opens on.
 pages = settings_pages
