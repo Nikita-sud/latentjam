@@ -155,11 +155,19 @@ fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+type Remove<'a> = dyn FnMut(&Path) -> io::Result<()> + 'a;
+
+/// `remove`, tried again while another program holds the file, as [`rename_busy`]; a file that is
+/// not there is no error.
+fn remove_busy(remove: &mut Remove, path: &Path) -> io::Result<()> {
+    lj_core::atomic_file::while_busy(|| match remove(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    })
+}
+
 fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    remove_busy(&mut |p| fs::remove_file(p), path)
 }
 
 fn sync_dir(dir: &Path) {
@@ -256,9 +264,14 @@ fn decode_manifest(text: &str) -> Option<Vec<Entry>> {
 }
 
 fn write_manifest(dir: &Path, entries: &[Entry]) -> io::Result<()> {
+    write_manifest_with(dir, entries, &mut |from, to| fs::rename(from, to))
+}
+
+/// [`write_manifest`], its rename by `rename` (tried again while the file is busy).
+fn write_manifest_with(dir: &Path, entries: &[Entry], rename: &mut Rename) -> io::Result<()> {
     let temp = dir.join(MANIFEST_TEMP);
     let written = write_synced(&temp, encode_manifest(entries).as_bytes())
-        .and_then(|()| fs::rename(&temp, dir.join(MANIFEST_FILE)));
+        .and_then(|()| rename_busy(rename, &temp, &dir.join(MANIFEST_FILE)));
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -1017,6 +1030,50 @@ mod tests {
         commit(&d, &read_before, &writes, &mut rename).unwrap();
         assert_eq!(refusals, 2);
         assert_new(&d);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The note's rename into place, and a removal (of the note, of a copy), are tried again too.
+    #[cfg(windows)]
+    #[test]
+    fn the_note_s_rename_and_a_removal_refused_while_busy_are_tried_again() {
+        let d = dir("busynote");
+        let entries = vec![Entry {
+            name: "favorites.txt",
+            new: Digest::of(b"b"),
+            previous: None,
+        }];
+        let mut refusals = 0;
+        let mut rename = |from: &Path, to: &Path| {
+            if to.ends_with(MANIFEST_FILE) && refusals < 2 {
+                refusals += 1;
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            fs::rename(from, to)
+        };
+        write_manifest_with(&d, &entries, &mut rename).unwrap();
+        assert_eq!(refusals, 2);
+        assert_eq!(names_in(&d), [MANIFEST_FILE]);
+
+        let mut refusals = 0;
+        let mut remove = |path: &Path| {
+            if refusals < 2 {
+                refusals += 1;
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            fs::remove_file(path)
+        };
+        remove_busy(&mut remove, &d.join(MANIFEST_FILE)).unwrap();
+        assert_eq!(refusals, 2);
+        assert!(names_in(&d).is_empty());
+        // Gone already: no error, and no try again.
+        let mut tries = 0;
+        let mut gone = |path: &Path| {
+            tries += 1;
+            fs::remove_file(path)
+        };
+        remove_busy(&mut gone, &d.join(MANIFEST_FILE)).unwrap();
+        assert_eq!(tries, 1);
         fs::remove_dir_all(&d).unwrap();
     }
 
