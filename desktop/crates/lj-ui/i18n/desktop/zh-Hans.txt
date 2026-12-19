@@ -617,6 +617,12 @@ zh-Hans: 所选曲目（%1$d）将被移到回收站。
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 zh-Hans: 无法将文件移到回收站。未删除任何内容。
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+zh-Hans: 因资料库中另一首曲目播放同一文件而保留的文件：%1$d 个。
+
 [dup_trash_files]
 en: Move the other files to the Trash
 zh-Hans: 将其他文件移到废纸篓

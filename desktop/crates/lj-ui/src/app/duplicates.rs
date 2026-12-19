@@ -287,6 +287,9 @@ struct MergeJob {
 struct DeleteJob {
     paths: HashMap<String, PathBuf>,
     folders: Vec<PathBuf>,
+    /// The files of every track that stays: the kept copies and the rest of the library. A copy
+    /// whose file one of them plays (through a link, or as another name of it) is not trashed.
+    staying: Vec<PathBuf>,
     trash: super::delete::Trash,
 }
 
@@ -369,7 +372,8 @@ fn merge_job(job: MergeJob) -> Merged {
                 })
             })
             .collect();
-        super::delete::delete_files(&targets, &d.folders, &d.trash)
+        let kept = super::delete::Kept::of(d.staying.iter().map(PathBuf::as_path));
+        super::delete::delete_files(&targets, &d.folders, &kept, &d.trash)
     });
     if let Some(e) = &outcome.error {
         eprintln!("[duplicates] merge stopped: {e}");
@@ -442,10 +446,17 @@ impl App {
     }
 
     fn merge_job_now(&self, merges: Vec<(DuplicateGroup, String)>, delete: bool) -> MergeJob {
-        let delete = delete.then(|| DeleteJob {
-            paths: self.copy_paths(&merges),
-            folders: self.library.folders().to_vec(),
-            trash: Arc::clone(&self.x.delete.trash),
+        let delete = delete.then(|| {
+            let going: Vec<String> = lj_duplicates::duplicate_copies_to_remove(&merges)
+                .into_iter()
+                .map(|t| t.id.0)
+                .collect();
+            DeleteJob {
+                paths: self.copy_paths(&merges),
+                folders: self.library.folders().to_vec(),
+                staying: self.paths_staying(&going.iter().map(String::as_str).collect()),
+                trash: Arc::clone(&self.x.delete.trash),
+            }
         });
         MergeJob {
             dir: self.deps.dirs.data.clone(),

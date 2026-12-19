@@ -617,6 +617,12 @@ ja: 選択したトラック（%1$d）はごみ箱に移動されます。
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ja: ファイルをごみ箱に移動できませんでした。何も削除されていません。
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+ja: ライブラリの別のトラックが同じファイルを再生するため残したファイル: %1$d
+
 [dup_trash_files]
 en: Move the other files to the Trash
 ja: ほかのファイルをゴミ箱に移動

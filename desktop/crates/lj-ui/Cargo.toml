@@ -56,6 +56,11 @@ unicode-script = "0.5"
 # Embedded covers: only the two formats covers come in, no other decoder.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
+[target.'cfg(windows)'.dependencies]
+# Which file a path plays, for the delete's check that no kept track plays it; already in the build
+# through lj-platform.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 # Runs a window's Task to its end in a test (the worker threads' results); already in the build:
 # iced's own runtime.
