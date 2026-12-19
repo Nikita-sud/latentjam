@@ -91,6 +91,67 @@ fn media_command(command: MediaCommand, to_window: &lj_ui::OutsideSender) -> Opt
     }
 }
 
+/// What a start does with its data folder.
+enum Folder {
+    /// Runs on it, holding its lock (`None`: the folder cannot be locked, and the program runs as
+    /// before the lock).
+    Use(Option<lj_platform::instance::DataLock>),
+    /// Another process has it and took this start's files: end.
+    HandedOver,
+    /// Another process has it and keeps it: end, having written nothing.
+    Refused,
+}
+
+/// The data folder's lock for this start. When another process holds it: `paths` go to it when
+/// it takes them (`hand_over`: this start did not already try), else this start waits a few
+/// seconds for it to end (a copy whose window closed is saving its last files), else it says so
+/// in a message box.
+fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool) -> Folder {
+    use lj_platform::instance::{lock, lock_data_folder, Locked};
+    let mut found = lock_data_folder(&dirs.data, |_| false);
+    if matches!(found, Locked::Busy) {
+        if hand_over && lj_platform::instance::hand_over_to_running(&dirs.data, &dirs.cache, paths)
+        {
+            eprintln!("[app] another copy uses the data folder: the files went to it");
+            return Folder::HandedOver;
+        }
+        found = lock_data_folder(&dirs.data, lock::wait_at_start);
+    }
+    match found {
+        Locked::Held(l) => {
+            // Temporary files of writes a stopped process never finished (none of a living one).
+            let (data, cache) = (dirs.data.clone(), dirs.cache.clone());
+            std::thread::spawn(move || {
+                for dir in [data, cache] {
+                    lj_core::atomic_file::remove_stale_temps(
+                        &dir,
+                        2,
+                        lj_core::atomic_file::STALE_TEMP_AGE,
+                    );
+                }
+            });
+            Folder::Use(Some(l))
+        }
+        Locked::Unguarded(e) => {
+            eprintln!(
+                "[app] the data folder {} cannot be locked ({e}): nothing keeps a second copy \
+                 of the program from using it",
+                dirs.data.display()
+            );
+            Folder::Use(None)
+        }
+        Locked::Busy => {
+            eprintln!(
+                "[app] another copy of the program uses the data folder {}: this one ends",
+                dirs.data.display()
+            );
+            let (title, text) = lj_ui::second_copy_message(&dirs.data);
+            lj_platform::tell(title, &text);
+            Folder::Refused
+        }
+    }
+}
+
 fn main() -> std::process::ExitCode {
     lj_platform::memory::keep_large_blocks_apart();
     // The library analysis runs in a process of its own: this program, started by itself with
@@ -115,6 +176,14 @@ fn main() -> std::process::ExitCode {
         lj_platform::instance::Start::HandedOver => return std::process::ExitCode::SUCCESS,
         lj_platform::instance::Start::First(listener) => Some(listener),
         lj_platform::instance::Start::Alone => None,
+    };
+    // One process per data folder, for as long as this one runs: every other guard of the
+    // folder's files holds inside one process only (lj_platform::instance::lock). Taken before a
+    // file of the folder is read and before any sweep or recovery of it runs.
+    let _data_lock = match take_data_folder(&dirs, &opened_at_start, instance.is_none()) {
+        Folder::Use(lock) => lock,
+        Folder::HandedOver => return std::process::ExitCode::SUCCESS,
+        Folder::Refused => return std::process::ExitCode::FAILURE,
     };
     // Which renderer and which graphics card: before the toolkit and before any thread.
     renderer::settle();

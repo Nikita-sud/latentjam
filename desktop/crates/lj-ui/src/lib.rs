@@ -94,6 +94,20 @@ pub fn is_playlist_file(path: &std::path::Path) -> bool {
     path.is_file() && path.to_str().is_some_and(lj_library::m3u::is_m3u_file_name)
 }
 
+/// The title and words of the message a start shows when another copy of the program uses its
+/// data folder `data`, in the system's language (the settings are that copy's file, so they are
+/// not read).
+pub fn second_copy_message(data: &std::path::Path) -> (&'static str, String) {
+    i18n::set(i18n::choose(
+        "system",
+        &lj_platform::languages::preferred_languages(),
+    ));
+    (
+        strings::APP,
+        strings::second_copy(&data.display().to_string()),
+    )
+}
+
 /// What the window needs from the rest of the program.
 #[derive(Clone)]
 pub struct Deps {

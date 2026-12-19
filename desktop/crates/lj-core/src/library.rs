@@ -52,9 +52,10 @@ struct FoldersFile {
 }
 
 impl Library {
-    /// Loads the folder list. A missing file means "no folders yet". A file that cannot be read
-    /// or parsed means that too, and is kept aside as `folders.json.bad` so the next save does not
-    /// write over it; when even that fails, the list is not saved this session.
+    /// Loads the folder list. A missing file means "no folders yet". A file that does not parse
+    /// means that too, and is kept aside as `folders.json.bad` so the next save does not write
+    /// over it; when even that fails, the list is not saved this session. A file that cannot be
+    /// read at all means it too, but stays, and is not written over while it cannot be read.
     pub fn open(dirs: &AppDirs) -> Library {
         let path = dirs.data.join(FOLDERS_FILE);
         let mut keep_off = false;
@@ -63,8 +64,11 @@ impl Library {
             *keep_off = atomic_file::keep_aside(&path, "library").is_err();
             Vec::new()
         };
-        let folders = match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<FoldersFile>(&bytes) {
+        // A file that cannot be read at all stays where it is and is not written over while it
+        // cannot be read (`atomic_file::read_stored`); only bytes that do not parse go aside.
+        let folders = match atomic_file::read_stored(&path) {
+            atomic_file::Stored::Read(bytes) => match serde_json::from_slice::<FoldersFile>(&bytes)
+            {
                 Ok(f) => f
                     .folders
                     .iter()
@@ -72,8 +76,11 @@ impl Library {
                     .collect(),
                 Err(e) => broken(e.to_string(), &mut keep_off),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => broken(e.to_string(), &mut keep_off),
+            atomic_file::Stored::Missing => Vec::new(),
+            atomic_file::Stored::Unreadable(e) => {
+                eprintln!("[library] cannot read {}: {e}; it is kept", path.display());
+                Vec::new()
+            }
         };
         Library {
             data_dir: dirs.data.clone(),

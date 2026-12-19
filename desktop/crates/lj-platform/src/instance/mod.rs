@@ -18,7 +18,10 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub mod lock;
 pub mod wire;
+
+pub use lock::{lock_data_folder, DataLock, Locked};
 
 #[cfg(unix)]
 mod unix;
@@ -130,6 +133,13 @@ pub fn start(data: &Path, cache: &Path, paths: &[PathBuf], part: Part) -> Start 
         }
         Decision::Alone => Start::Alone,
     }
+}
+
+/// Hands `paths` (none: only the window to the front) to a copy that runs on the data folder
+/// `data`, whatever this start's part: for a start that found the folder held by another
+/// process. Whether that copy took them.
+pub fn hand_over_to_running(data: &Path, cache: &Path, paths: &[PathBuf]) -> bool {
+    matches!(start(data, cache, paths, Part::Full), Start::HandedOver)
 }
 
 /// The first copy's way in for later starts.

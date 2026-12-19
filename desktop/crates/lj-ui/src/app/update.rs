@@ -76,9 +76,17 @@ impl App {
         let began = crate::frames::step();
         let name = began.map(|_| crate::frames::name(&message));
         let task = self.update_inner(message);
+        // A change of the lists refused while a duplicate merge writes them is said, not dropped
+        // without a word.
+        let refused = if std::mem::take(&mut self.x.stores.refused) {
+            self.show_snack(crate::strings::lists_busy().to_string())
+        } else {
+            Task::none()
+        };
         self.sync_smart();
         let task = Task::batch([
             task,
+            refused,
             self.follow_lyrics(),
             self.sync_foryou(),
             self.sync_map(),

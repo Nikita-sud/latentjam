@@ -711,3 +711,15 @@ it: Una copia completa del brano è stata messa accanto al file: %1$s
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
 it: Non è stato dimenticato nulla: non è stato possibile mettere una copia completa del brano accanto al file, quindi LatentJam conserva ciò che serve per ripararlo.
+
+[second_copy]
+## Shown in a message box, before any window, by a start of the program that finds another copy
+## of it using the same data folder; %1$s is the folder. This copy then ends.
+en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
+it: LatentJam è già in esecuzione con la cartella dati %1$s, quindi questa copia non si avvia: due copie sovrascriverebbero l’una le modifiche dell’altra. Chiudi prima l’altra copia, poi avvia di nuovo LatentJam.
+
+[lists_busy]
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+en: Duplicates are being merged. Nothing was changed; try again in a moment.
+it: Unione dei duplicati in corso. Non è stato modificato nulla; riprova tra un momento.

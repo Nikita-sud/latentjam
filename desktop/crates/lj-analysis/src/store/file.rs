@@ -610,9 +610,10 @@ impl IndexStore for FileStore {
                 self.maximum_snapshot_bytes
             )));
         }
-        // Temp file `<name>.tmp`, written row by row (never the whole file in memory), synced,
-        // renamed over the old one; then the directory synced, so a power loss cannot bring the
-        // old file (or none) back after this save reported success.
+        // A temp file of its own beside it (`lj_core::atomic_file`), written row by row (never
+        // the whole file in memory), synced, renamed over the old one; then the directory synced,
+        // so a power loss cannot bring the old file (or none) back after this save reported
+        // success.
         let half = self.half;
         let result = lj_core::atomic_file::write_with(&self.file, |f| {
             let mut out = Counted {

@@ -58,3 +58,41 @@ fn hearts_given_in_the_window_keep_their_time_while_the_history_is_kept() {
     assert_eq!(on_disk(&a), []);
     assert!(a.x.stores.is_favorite(&songs[2].id.0), "the hearts stay");
 }
+
+/// A favourites file that could not be read is not an empty list of hearts: nothing is diffed
+/// against it, so no heart's time is dropped, and once it reads the hearts and times are there.
+#[test]
+fn favourites_that_could_not_be_read_drop_no_heart_time() {
+    let root = scratch("hearts-unread");
+    let data = root.join("data");
+    let times = FavoriteTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
+    times.update(&[lj_history::types::TrackId::new("s01")], &[], 100);
+    times.update(&[lj_history::types::TrackId::new("s02")], &[], 200);
+    let times_before = std::fs::read(data.join(names::FAVORITE_TIMES)).unwrap();
+    // A folder where the file is: its read fails (not "missing") on every system.
+    let favorites = data.join(names::FAVORITES);
+    std::fs::create_dir_all(&favorites).unwrap();
+    let songs = tracks();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    a.x.scanned = Arc::from(songs.clone());
+    let _ = a.update(Message::LibraryReady(
+        a.scan_generation,
+        Arc::new(Lib::build(Arc::from(songs.clone()))),
+    ));
+    assert_eq!(
+        std::fs::read(data.join(names::FAVORITE_TIMES)).unwrap(),
+        times_before,
+        "a heart time was dropped"
+    );
+    // The file reads again (the disk came back): the next look at the lists finds the hearts.
+    std::fs::remove_dir(&favorites).unwrap();
+    std::fs::write(&favorites, "s01\ns02").unwrap();
+    a.x.stores.reload();
+    let _ = a.update(Message::Nothing);
+    assert!(a.x.stores.is_favorite("s01") && a.x.stores.is_favorite("s02"));
+    assert_eq!(
+        on_disk(&a),
+        [("s01".to_owned(), 100), ("s02".to_owned(), 200)]
+    );
+}
