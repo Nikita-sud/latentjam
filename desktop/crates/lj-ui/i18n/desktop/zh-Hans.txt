@@ -195,6 +195,12 @@ zh-Hans: M3U 播放列表
 en: Playlist saved as %1$s
 zh-Hans: 播放列表已另存为 %1$s
 
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+zh-Hans: 目前无法读取此列表，因此未导出。未写入任何内容。
+
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library

@@ -195,6 +195,12 @@ ko: M3U 재생목록
 en: Playlist saved as %1$s
 ko: 재생목록을 %1$s(으)로 저장했습니다
 
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+ko: 지금은 이 목록을 읽을 수 없어 내보내지 않았습니다. 아무것도 기록되지 않았습니다.
+
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library
