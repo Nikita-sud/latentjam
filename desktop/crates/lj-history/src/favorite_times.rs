@@ -6,13 +6,15 @@
 //! `\n` without a final line feed. A line with another tag, field count, id or number is no heart
 //! time here, but it is kept: every write puts such lines back as they were read, after the times
 //! (a later version's line, a damaged one; only empty lines are dropped). Clearing the times clears
-//! them too. Every change reads the file again first and is not made while it cannot be read;
-//! every write is best effort (a failed one is logged, and the file stays as it was).
+//! them too. Every change starts from the file as it is now (read again when another writer
+//! changed it since the last read or write, or when the store cannot tell) and is not made while
+//! it cannot be read; a write another writer came in before is made again on what it wrote. Every
+//! write is best effort (a failed one is logged, and the file stays as it was).
 
 use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
 
-use crate::files::LinesStore;
+use crate::files::{LinesStore, SinceRead, CHANGE_ATTEMPTS};
 use crate::kotlin;
 use crate::linked::LinkedMap;
 use crate::types::TrackId;
@@ -28,23 +30,60 @@ struct Inner<S> {
 }
 
 impl<S: LinesStore> Inner<S> {
-    /// The times as the file holds them now, read again at every use: a change starts from the
-    /// file, never from a copy read before someone else wrote it (a backup restore, a duplicate
-    /// merge, another copy of the program). `None` when the read failed: then nothing may be
-    /// written, and the times last read stay only for [`FavoriteTimes::all`].
+    /// The times as the file holds them now: a change starts from the file, never from a copy
+    /// read before someone else wrote it (a backup restore, a duplicate merge, another copy of the
+    /// program). Read again unless the store says nobody wrote it since (one `stat` of the file
+    /// then). `None` when the read failed: then nothing may be written, and the times last read
+    /// stay only for [`FavoriteTimes::all`].
     fn loaded(&mut self) -> Option<&mut LinkedMap<TrackId, i64>> {
-        let lines = self.store.read().ok()?;
-        let (map, unread) = read_lines(lines);
-        self.times = Some(map);
-        self.unread = unread;
+        let fresh =
+            self.times.is_some() && matches!(self.store.since_read(), Ok(SinceRead::Unchanged));
+        if !fresh {
+            let lines = self.store.read().ok()?;
+            let (map, unread) = read_lines(lines);
+            self.times = Some(map);
+            self.unread = unread;
+        }
         self.times.as_mut()
     }
 
-    fn write(&mut self) {
-        let Some(map) = &self.times else { return };
-        if let Err(e) = self.store.write(&write_lines(map, &self.unread)) {
-            eprintln!("[favorite times] not saved: {e}");
+    /// Makes [change] on the times as the file holds them now and writes them when it says so
+    /// (its second value). Made again on the file another writer wrote before the write landed.
+    /// A failed write is logged and changes no time here. `None` when the file cannot be read.
+    fn change<T>(
+        &mut self,
+        mut change: impl FnMut(&mut LinkedMap<TrackId, i64>, &mut HashSet<TrackId>) -> (T, bool),
+    ) -> Option<T> {
+        for _ in 0..CHANGE_ATTEMPTS {
+            let timeless = self.moved_timeless.clone();
+            let before = self.loaded()?.clone();
+            let Inner {
+                times,
+                moved_timeless,
+                ..
+            } = &mut *self;
+            let (out, write) = change(times.as_mut()?, moved_timeless);
+            if !write {
+                return Some(out);
+            }
+            let lines = write_lines(self.times.as_ref()?, &self.unread);
+            match self.store.write_if_unchanged(&lines) {
+                Ok(true) => return Some(out),
+                Ok(false) => {
+                    // Another writer came in between: made again on what it wrote.
+                    self.moved_timeless = timeless;
+                    self.times = None;
+                }
+                Err(e) => {
+                    eprintln!("[favorite times] not saved: {e}");
+                    self.times = Some(before);
+                    return Some(out);
+                }
+            }
         }
+        eprintln!("[favorite times] not saved: the file kept being changed by another writer");
+        self.times = None;
+        None
     }
 }
 
@@ -139,28 +178,21 @@ impl<S: LinesStore> FavoriteTimes<S> {
         }
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         // Unreadable now: skip this change rather than write a file holding only it.
-        if inner.loaded().is_none() {
-            return;
-        }
-        let Inner {
-            times,
-            moved_timeless,
-            ..
-        } = &mut *inner;
-        let Some(map) = times.as_mut() else { return };
-        for id in removed {
-            map.remove(id);
-            moved_timeless.remove(id);
-        }
-        for id in added {
-            if moved_timeless.remove(id) {
-                continue;
+        inner.change(|map, moved_timeless| {
+            for id in removed {
+                map.remove(id);
+                moved_timeless.remove(id);
             }
-            if !map.contains_key(id) {
-                map.insert(id.clone(), at_ms);
+            for id in added {
+                if moved_timeless.remove(id) {
+                    continue;
+                }
+                if !map.contains_key(id) {
+                    map.insert(id.clone(), at_ms);
+                }
             }
-        }
-        inner.write();
+            ((), true)
+        });
     }
 
     /// Transfers the heart time(s) of [hearted_sources] to [survivor] before a file move or a
@@ -176,49 +208,47 @@ impl<S: LinesStore> FavoriteTimes<S> {
             return None;
         }
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        inner.loaded()?;
-        let Inner {
-            times,
-            moved_timeless,
-            ..
-        } = &mut *inner;
-        let map = times.as_mut()?;
-        let before =
-            |map: &LinkedMap<TrackId, i64>, timeless: &HashSet<TrackId>, id: &TrackId| TimeBefore {
+        inner.change(|map, moved_timeless| {
+            let before = |map: &LinkedMap<TrackId, i64>,
+                          timeless: &HashSet<TrackId>,
+                          id: &TrackId| TimeBefore {
                 id: id.as_str().to_owned(),
                 place: map.keys().position(|k| k == id),
                 at: map.get(id).copied(),
                 moved_timeless: timeless.contains(id),
             };
-        let mut record = TimesMove {
-            survivor: before(map, moved_timeless, survivor),
-            survivor_after: None,
-            leaving: leaving
-                .iter()
-                .map(|id| before(map, moved_timeless, id))
-                .collect(),
-        };
-        let mut candidates: Vec<i64> = Vec::new();
-        if let Some(at) = map.get(survivor) {
-            candidates.push(*at);
-        }
-        for id in &leaving {
-            if let Some(at) = map.remove(*id) {
-                candidates.push(at);
+            let mut record = TimesMove {
+                survivor: before(map, moved_timeless, survivor),
+                survivor_after: None,
+                leaving: leaving
+                    .iter()
+                    .map(|id| before(map, moved_timeless, id))
+                    .collect(),
+            };
+            let mut candidates: Vec<i64> = Vec::new();
+            if let Some(at) = map.get(survivor) {
+                candidates.push(*at);
             }
-        }
-        for id in &leaving {
-            moved_timeless.remove(*id);
-        }
-        if let Some(earliest) = candidates.iter().copied().min() {
-            moved_timeless.remove(survivor);
-            map.insert(survivor.clone(), earliest);
-            record.survivor_after = Some(earliest);
-            inner.write();
-        } else if !map.contains_key(survivor) {
-            moved_timeless.insert(survivor.clone());
-        }
-        Some(record)
+            for id in &leaving {
+                if let Some(at) = map.remove(*id) {
+                    candidates.push(at);
+                }
+            }
+            for id in &leaving {
+                moved_timeless.remove(*id);
+            }
+            if let Some(earliest) = candidates.iter().copied().min() {
+                moved_timeless.remove(survivor);
+                map.insert(survivor.clone(), earliest);
+                record.survivor_after = Some(earliest);
+                (record, true)
+            } else {
+                if !map.contains_key(survivor) {
+                    moved_timeless.insert(survivor.clone());
+                }
+                (record, false)
+            }
+        })
     }
 
     /// Undoes a [`move_times`](Self::move_times): the hearts that left get their times back in
@@ -228,55 +258,47 @@ impl<S: LinesStore> FavoriteTimes<S> {
     /// Whether everything was put back.
     pub fn put_back(&self, record: &TimesMove) -> bool {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if inner.loaded().is_none() {
-            return false;
-        }
-        let Inner {
-            times,
-            moved_timeless,
-            ..
-        } = &mut *inner;
-        let Some(map) = times.as_mut() else {
-            return false;
-        };
-        let mut whole = true;
-        let survivor = TrackId::new(&record.survivor.id);
-        if map.get(&survivor).copied() == record.survivor_after.or(record.survivor.at) {
-            match record.survivor.at {
-                Some(at) => {
-                    map.insert(survivor.clone(), at);
+        inner
+            .change(|map, moved_timeless| {
+                let mut whole = true;
+                let survivor = TrackId::new(&record.survivor.id);
+                if map.get(&survivor).copied() == record.survivor_after.or(record.survivor.at) {
+                    match record.survivor.at {
+                        Some(at) => {
+                            map.insert(survivor.clone(), at);
+                        }
+                        None => {
+                            map.remove(&survivor);
+                        }
+                    }
+                    if record.survivor.moved_timeless {
+                        moved_timeless.insert(survivor);
+                    } else {
+                        moved_timeless.remove(&survivor);
+                    }
+                } else {
+                    whole = false;
                 }
-                None => {
-                    map.remove(&survivor);
+                let mut leaving: Vec<&TimeBefore> = record.leaving.iter().collect();
+                leaving.sort_by_key(|t| t.place);
+                for t in leaving {
+                    let id = TrackId::new(&t.id);
+                    if map.contains_key(&id) {
+                        whole = false;
+                        continue;
+                    }
+                    match (t.at, t.place) {
+                        (Some(at), Some(place)) => {
+                            map.insert_at(place, id, at);
+                        }
+                        _ => {
+                            moved_timeless.insert(id);
+                        }
+                    }
                 }
-            }
-            if record.survivor.moved_timeless {
-                moved_timeless.insert(survivor);
-            } else {
-                moved_timeless.remove(&survivor);
-            }
-        } else {
-            whole = false;
-        }
-        let mut leaving: Vec<&TimeBefore> = record.leaving.iter().collect();
-        leaving.sort_by_key(|t| t.place);
-        for t in leaving {
-            let id = TrackId::new(&t.id);
-            if map.contains_key(&id) {
-                whole = false;
-                continue;
-            }
-            match (t.at, t.place) {
-                (Some(at), Some(place)) => {
-                    map.insert_at(place, id, at);
-                }
-                _ => {
-                    moved_timeless.insert(id);
-                }
-            }
-        }
-        inner.write();
-        whole
+                (whole, true)
+            })
+            .unwrap_or(false)
     }
 
     /// Forgets the times read (every use reads the file again anyway; this only drops what

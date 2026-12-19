@@ -13,7 +13,7 @@
 use std::io;
 use std::sync::{Mutex, PoisonError};
 
-use crate::files::LinesStore;
+use crate::files::{changed_meanwhile, LinesStore, SinceRead, CHANGE_ATTEMPTS};
 use crate::kotlin;
 use crate::linked::LinkedSet;
 use crate::types::{TrackDescriptor, TrackId};
@@ -164,36 +164,57 @@ impl<S: LinesStore> SmartExclusions<S> {
             .clone()
     }
 
+    /// The exclusions as the store holds them: read again when another writer changed them since
+    /// the last read (one `stat` of the file when none did).
     pub fn load(&self) -> io::Result<SmartExclusionState> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.loaded && inner.store.since_read()? == SinceRead::Changed {
+            Self::reread(&mut inner)?;
+        }
         Self::ensure_loaded(&mut inner)?;
         Ok(inner.state.clone())
     }
 
     fn ensure_loaded(inner: &mut Inner<S>) -> io::Result<()> {
         if !inner.loaded {
-            let lines = inner.store.read()?;
-            (inner.state, inner.unread) = parse(&lines);
+            Self::reread(inner)?;
             inner.loaded = true;
         }
         Ok(())
     }
 
+    /// The exclusions and the unread lines as the store holds them now; a failed read keeps
+    /// those held.
+    fn reread(inner: &mut Inner<S>) -> io::Result<()> {
+        let lines = inner.store.read()?;
+        (inner.state, inner.unread) = parse(&lines);
+        Ok(())
+    }
+
+    /// Makes [transform] on the exclusions as the store holds them now: read again first when
+    /// another writer changed them since, and made again when one comes in before the write
+    /// lands. A failed write leaves the state as it was.
     fn update(
         &self,
-        transform: impl FnOnce(&SmartExclusionState) -> SmartExclusionState,
+        transform: impl Fn(&SmartExclusionState) -> SmartExclusionState,
     ) -> io::Result<()> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Self::ensure_loaded(&mut inner)?;
-        let next = transform(&inner.state);
-        if next == inner.state {
-            return Ok(());
+        for _ in 0..CHANGE_ATTEMPTS {
+            if inner.store.since_read()? == SinceRead::Changed {
+                Self::reread(&mut inner)?;
+            }
+            let next = transform(&inner.state);
+            if next == inner.state {
+                return Ok(());
+            }
+            let lines = serialize(&next, &inner.unread);
+            if inner.store.write_if_unchanged(&lines)? {
+                inner.state = next;
+                return Ok(());
+            }
         }
-        // A failed write leaves the state as it was.
-        let lines = serialize(&next, &inner.unread);
-        inner.store.write(&lines)?;
-        inner.state = next;
-        Ok(())
+        Err(changed_meanwhile())
     }
 
     pub fn exclude_track(&self, id: &TrackId) -> io::Result<()> {

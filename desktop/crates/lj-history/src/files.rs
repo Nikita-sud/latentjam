@@ -222,11 +222,21 @@ pub fn read_text(path: &Path) -> io::Result<Option<String>> {
 /// (`FileHistoryStore`).
 ///
 /// The store remembers what the file is as far as it knows it: as it was last read, plus its own
-/// appends, or as it last wrote it. [replace_all_if_unchanged](HistoryStore::replace_all_if_unchanged)
-/// renames its rewrite over the log only when the log still is that; when another writer added
-/// to it or replaced it meanwhile (a second copy of the program on a folder whose lock the system
-/// cannot keep, such as a network share), it writes nothing and says so, and the history reads
-/// the log again and computes the rewrite anew, so no line the other writer added is lost.
+/// appends, or as it last wrote it ([TrackedFile]).
+/// [replace_all_if_unchanged](HistoryStore::replace_all_if_unchanged) renames its rewrite over the
+/// log only when the log still is that; when another writer added to it or replaced it meanwhile
+/// (a second copy of the program on a folder whose lock the system cannot keep, such as a network
+/// share), it writes nothing and says so, and the history reads the log again and computes the
+/// rewrite anew, so no line the other writer added is lost.
+#[derive(Clone, Debug)]
+pub struct FileHistoryStore {
+    file: TrackedFile,
+}
+
+/// The last bytes of a file a [TrackedFile] remembers.
+pub const TAIL_BYTES: usize = 4096;
+
+/// A file as this handle last saw it: read whole, appended to or rewritten by it.
 ///
 /// What it compares, at about the cost of opening the file: the length, which every append
 /// changes; the file's identity (device and inode on Unix, the creation time elsewhere), which
@@ -236,15 +246,12 @@ pub fn read_text(path: &Path) -> io::Result<Option<String>> {
 /// freed (Windows), but no rewrite this program makes keeps the length, the identity, the time
 /// and the end of the file all as they were. A false alarm only costs a second read.
 #[derive(Clone, Debug)]
-pub struct FileHistoryStore {
+pub(crate) struct TrackedFile {
     path: PathBuf,
     known: Known,
 }
 
-/// The last bytes of the log the store remembers.
-pub const TAIL_BYTES: usize = 4096;
-
-/// What [FileHistoryStore] knows the log to be.
+/// What a [TrackedFile] knows the file to be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Known {
     /// Nothing: not read yet, or another writer was seen at it since.
@@ -351,38 +358,33 @@ impl Write for TalliedWriter<'_> {
     }
 }
 
-/// The marker a rewrite stops with when the log is no longer what the store knew.
+/// The marker a rewrite stops with when the file is no longer what the handle knew.
 #[derive(Debug)]
 struct ChangedMeanwhile;
 
 impl std::fmt::Display for ChangedMeanwhile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the listening history was changed by another writer")
+        f.write_str("the file was changed by another writer")
     }
 }
 
 impl std::error::Error for ChangedMeanwhile {}
 
-impl FileHistoryStore {
-    /// The log at [path] (normally `<data dir>/listening_history.log`).
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        FileHistoryStore {
+impl TrackedFile {
+    pub(crate) fn new(path: impl Into<PathBuf>) -> Self {
+        TrackedFile {
             path: path.into(),
             known: Known::Unsure,
         }
     }
 
-    /// The log inside [directory] under the phone's name.
-    pub fn in_directory(directory: &Path) -> Self {
-        Self::new(directory.join(names::LISTENING_HISTORY))
-    }
-
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Whether the log still is what the store knows it to be.
-    fn unchanged(&self) -> io::Result<bool> {
+    /// Whether the file still is what the handle knows it to be: one open and `stat`, and a read
+    /// of at most [TAIL_BYTES] at its end. False while nothing is known.
+    pub(crate) fn unchanged(&self) -> io::Result<bool> {
         let opened = File::open(&self.path);
         match (&self.known, opened) {
             (Known::Unsure, _) => Ok(false),
@@ -406,11 +408,62 @@ impl FileHistoryStore {
         }
     }
 
-    /// Writes [lines] as the whole log; with [checked], only while the log is unchanged.
-    fn rewrite(
+    /// Streams the file's lines to [consume], as [for_each_line] does, and knows the file as read.
+    pub(crate) fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+        self.known = Known::Unsure;
+        let file = match File::open(&self.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.known = Known::Missing;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut tallied = Tallied {
+            inner: file,
+            tail: Tail::default(),
+        };
+        each_line(BufReader::with_capacity(64 * 1024, &mut tallied), consume)?;
+        self.know_read(tallied)
+    }
+
+    /// The whole file, `None` when there is none, and knows the file as read.
+    pub(crate) fn read_all(&mut self) -> io::Result<Option<Vec<u8>>> {
+        self.known = Known::Unsure;
+        let file = match File::open(&self.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.known = Known::Missing;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut tallied = Tallied {
+            inner: file,
+            tail: Tail::default(),
+        };
+        let mut bytes = Vec::new();
+        tallied.read_to_end(&mut bytes)?;
+        self.know_read(tallied)?;
+        Ok(Some(bytes))
+    }
+
+    /// Known only when nothing was added after the read reached the end.
+    fn know_read(&mut self, tallied: Tallied<File>) -> io::Result<()> {
+        let metadata = tallied.inner.metadata()?;
+        if metadata.len() == tallied.tail.len {
+            self.known = Known::File(Fingerprint::of(&metadata, tallied.tail.into_bytes()));
+        }
+        Ok(())
+    }
+
+    /// Writes [write]'s output as the whole file (atomically, as [atomic_replace]); with
+    /// [checked], only while the file is unchanged, checked just before the rename. False when
+    /// it was not, and nothing was written.
+    pub(crate) fn rewrite(
         &mut self,
-        lines: &mut dyn Iterator<Item = String>,
         checked: bool,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<bool> {
         let mut tail = Tail::default();
         let mut written: Option<fs::Metadata> = None;
@@ -421,11 +474,7 @@ impl FileHistoryStore {
                     inner: writer,
                     tail: &mut tail,
                 };
-                for line in lines {
-                    writer.write_all(line.as_bytes())?;
-                    writer.write_all(b"\n")?;
-                }
-                Ok(())
+                write(&mut writer)
             },
             |file| {
                 if checked && !self.unchanged()? {
@@ -452,20 +501,18 @@ impl FileHistoryStore {
             {
                 Ok(false)
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                // The rename may or may not have happened.
+                self.known = Known::Unsure;
+                Err(error)
+            }
         }
     }
-}
 
-impl HistoryStore for FileHistoryStore {
-    fn append(&mut self, line: &str) -> io::Result<()> {
-        // A torn tail is ended first, so the new listen is not glued to the fragment.
-        let separator = if ends_inside_a_line(&self.path)? {
-            "\n"
-        } else {
-            ""
-        };
-        let record = format!("{separator}{line}\n");
+    /// Appends [record] and syncs it. The file stays known only when it held what was known and
+    /// now holds that and [record], nothing more: an append to a file another writer replaced
+    /// keeps what it wrote, and the next change reads the file again.
+    pub(crate) fn append(&mut self, record: &[u8]) -> io::Result<()> {
         create_parent(&self.path)?;
         let created = !self.path.exists();
         let known = std::mem::replace(&mut self.known, Known::Unsure);
@@ -473,10 +520,9 @@ impl HistoryStore for FileHistoryStore {
             .create(true)
             .append(true)
             .open(&self.path)?;
-        file.write_all(record.as_bytes())?;
+        file.write_all(record)?;
         file.flush()?;
         file.sync_all()?;
-        // The log is still known when it holds what was known and this record, nothing more.
         let added = record.len() as u64;
         self.known = match (known, file.metadata()) {
             (Known::File(mut known), Ok(metadata))
@@ -486,12 +532,12 @@ impl HistoryStore for FileHistoryStore {
                     bytes: std::mem::take(&mut known.tail),
                     len: known.len,
                 };
-                tail.push(record.as_bytes());
+                tail.push(record);
                 Known::File(Fingerprint::of(&metadata, tail.into_bytes()))
             }
             (Known::Missing, Ok(metadata)) if metadata.len() == added => {
                 let mut tail = Tail::default();
-                tail.push(record.as_bytes());
+                tail.push(record);
                 Known::File(Fingerprint::of(&metadata, tail.into_bytes()))
             }
             _ => Known::Unsure,
@@ -503,27 +549,61 @@ impl HistoryStore for FileHistoryStore {
         Ok(())
     }
 
-    fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+    /// Removes the file ([delete_durably]).
+    pub(crate) fn delete(&mut self) -> io::Result<()> {
         self.known = Known::Unsure;
-        let file = match File::open(&self.path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.known = Known::Missing;
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
-        let mut tallied = Tallied {
-            inner: file,
-            tail: Tail::default(),
-        };
-        each_line(BufReader::with_capacity(64 * 1024, &mut tallied), consume)?;
-        // Known only when nothing was added after the read reached the end.
-        let metadata = tallied.inner.metadata()?;
-        if metadata.len() == tallied.tail.len {
-            self.known = Known::File(Fingerprint::of(&metadata, tallied.tail.into_bytes()));
-        }
+        delete_durably(&self.path)?;
+        self.known = Known::Missing;
         Ok(())
+    }
+}
+
+impl FileHistoryStore {
+    /// The log at [path] (normally `<data dir>/listening_history.log`).
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        FileHistoryStore {
+            file: TrackedFile::new(path),
+        }
+    }
+
+    /// The log inside [directory] under the phone's name.
+    pub fn in_directory(directory: &Path) -> Self {
+        Self::new(directory.join(names::LISTENING_HISTORY))
+    }
+
+    pub fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    /// Writes [lines] as the whole log; with [checked], only while the log is unchanged.
+    fn rewrite(
+        &mut self,
+        lines: &mut dyn Iterator<Item = String>,
+        checked: bool,
+    ) -> io::Result<bool> {
+        self.file.rewrite(checked, |writer| {
+            for line in lines {
+                writer.write_all(line.as_bytes())?;
+                writer.write_all(b"\n")?;
+            }
+            Ok(())
+        })
+    }
+}
+
+impl HistoryStore for FileHistoryStore {
+    fn append(&mut self, line: &str) -> io::Result<()> {
+        // A torn tail is ended first, so the new listen is not glued to the fragment.
+        let separator = if ends_inside_a_line(self.file.path())? {
+            "\n"
+        } else {
+            ""
+        };
+        self.file.append(format!("{separator}{line}\n").as_bytes())
+    }
+
+    fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+        self.file.read_each(consume)
     }
 
     fn replace_all(&mut self, lines: &mut dyn Iterator<Item = String>) -> io::Result<()> {
@@ -538,16 +618,32 @@ impl HistoryStore for FileHistoryStore {
     }
 
     fn clear(&mut self) -> io::Result<()> {
-        self.known = Known::Unsure;
-        delete_durably(&self.path)?;
-        self.known = Known::Missing;
-        Ok(())
+        self.file.delete()
     }
+}
+
+/// What a [LinesStore] can tell of its lines since it last read or wrote them
+/// ([LinesStore::since_read]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SinceRead {
+    /// The store holds what this handle last read or wrote.
+    Unchanged,
+    /// Another writer was at it (or nothing was read yet): read it again before a change.
+    Changed,
+    /// The store cannot tell.
+    Unknown,
 }
 
 /// Whole-list storage, small enough that rewriting beats appending: the shape of the Kotlin
 /// `FavoritesStore`, `FavoriteTimeStore`, `RecentSearchStore`, `SmartExclusionStore`,
 /// `SmartPressStore` and `ForYouImpressionStore`. Called only under the owner's lock.
+///
+/// A list kept in memory between calls must not be written back over what someone else wrote
+/// since it was read (a backup restore, a sync tool, another copy of the program on a folder whose
+/// lock the system cannot keep). So every change asks [since_read](LinesStore::since_read) first
+/// and starts from the store read again when it changed, and writes with
+/// [write_if_unchanged](LinesStore::write_if_unchanged), which refuses when another writer came in
+/// between; the change is then made again on what the store holds.
 pub trait LinesStore: Send {
     fn read(&mut self) -> io::Result<Vec<String>>;
 
@@ -560,32 +656,72 @@ pub trait LinesStore: Send {
         all.extend_from_slice(lines);
         self.write(&all)
     }
+
+    /// Whether the lines are still what this handle last read or wrote. The default cannot tell.
+    fn since_read(&mut self) -> io::Result<SinceRead> {
+        Ok(SinceRead::Unknown)
+    }
+
+    /// [write](LinesStore::write), only while the lines are what this handle last read or wrote;
+    /// false, with nothing written, when another writer changed them meanwhile. The default writes.
+    fn write_if_unchanged(&mut self, lines: &[String]) -> io::Result<bool> {
+        self.write(lines).map(|()| true)
+    }
+}
+
+/// How many times a change is made again on lines another writer changed under it before it
+/// gives up (each time means another writer rewrote the file within the few milliseconds between
+/// a read and a rename).
+pub const CHANGE_ATTEMPTS: usize = 4;
+
+/// The error of a change given up after [CHANGE_ATTEMPTS] tries.
+pub fn changed_meanwhile() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Interrupted,
+        "the file kept being changed by another writer; this change was not saved",
+    )
 }
 
 /// A small whole-file list rewritten at once: favourites, favourite times, SMART exclusions and
 /// presses, For You impressions. Written as the lines joined by `\n` with no final line feed.
+///
+/// It knows the file as it last read, appended to or wrote it ([TrackedFile]):
+/// [since_read](LinesStore::since_read) costs one open and `stat` and a read of the file's last
+/// few kilobytes, and [write_if_unchanged](LinesStore::write_if_unchanged) checks again just
+/// before its rename.
 #[derive(Clone, Debug)]
 pub struct LinesFile {
-    path: PathBuf,
+    file: TrackedFile,
 }
 
 impl LinesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        LinesFile { path: path.into() }
+        LinesFile {
+            file: TrackedFile::new(path),
+        }
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        self.file.path()
+    }
+
+    fn rewrite(&mut self, lines: &[String], checked: bool) -> io::Result<bool> {
+        self.file.rewrite(checked, |writer| {
+            writer.write_all(lines.join("\n").as_bytes())
+        })
     }
 }
 
 impl LinesStore for LinesFile {
     fn read(&mut self) -> io::Result<Vec<String>> {
-        read_lines(&self.path)
+        let mut lines = Vec::new();
+        self.file
+            .read_each(&mut |line| lines.push(line.to_owned()))?;
+        Ok(lines)
     }
 
     fn write(&mut self, lines: &[String]) -> io::Result<()> {
-        atomic_replace_text(&self.path, &lines.join("\n"))
+        self.rewrite(lines, false).map(|_| ())
     }
 
     /// Appends [lines] each on a line of its own (`FileForYouImpressionStore.append`): the rewrite
@@ -594,12 +730,25 @@ impl LinesStore for LinesFile {
         if lines.is_empty() {
             return Ok(());
         }
-        let separator = if ends_inside_a_line(&self.path)? {
+        let separator = if ends_inside_a_line(self.file.path())? {
             "\n"
         } else {
             ""
         };
-        durable_append(&self.path, &format!("{separator}{}\n", lines.join("\n")))
+        self.file
+            .append(format!("{separator}{}\n", lines.join("\n")).as_bytes())
+    }
+
+    fn since_read(&mut self) -> io::Result<SinceRead> {
+        Ok(if self.file.unchanged()? {
+            SinceRead::Unchanged
+        } else {
+            SinceRead::Changed
+        })
+    }
+
+    fn write_if_unchanged(&mut self, lines: &[String]) -> io::Result<bool> {
+        self.rewrite(lines, true)
     }
 }
 
