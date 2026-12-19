@@ -335,6 +335,9 @@ pub struct State {
     /// Playlist files that came before the first library was read (opened with the program
     /// at its start): they are looked up once the library is here (`LibraryReady`).
     pub m3u_waiting: Vec<PathBuf>,
+    /// The library was last built while the hidden tracks could not be read (never read in this
+    /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
+    pub hidden_unread_said: bool,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
@@ -392,6 +395,7 @@ impl State {
             },
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
+            hidden_unread_said: false,
             smart: Default::default(),
             eq_presets: Default::default(),
             delete: Default::default(),
@@ -606,6 +610,23 @@ impl App {
 
     /// The scanned files less the hidden ones, built into a new library off the window's thread.
     pub fn rebuild_library(&mut self) -> Task<Message> {
+        // A list that could not be read at the start is tried again now (a rebuild is a natural
+        // moment; nothing is read for a list already known).
+        self.x.stores.retry_unknown();
+        // Hidden tracks never read in this run: an empty list would show them, have them
+        // analysed and let SMART queue them as if they had never been removed. The library shows
+        // them for now (nothing of the listener's is hidden without a word), the analysis and
+        // SMART are not given this library until the list reads, and the listener is told.
+        let hidden_known = self.x.stores.hidden_known;
+        let notice = if hidden_known {
+            self.x.hidden_unread_said = false;
+            Task::none()
+        } else if std::mem::replace(&mut self.x.hidden_unread_said, true) {
+            Task::none()
+        } else {
+            eprintln!("[ui] hidden tracks not read: the analysis and SMART wait for them");
+            self.show_snack(s::hidden_unreadable().to_string())
+        };
         let scanned = self.x.scanned.clone();
         let mut hidden = self.x.stores.hidden_set.clone();
         // A file caught mid-replace is not played until it is finished (`withoutFilesUnderRepair`).
@@ -615,7 +636,7 @@ impl App {
         // dropped only where the scan itself saw that they are gone (`ScanReach`): a drive
         // unplugged, unmounted or come back since is not a deletion, and neither is a folder
         // taken off the list.
-        if self.x.scanned_once {
+        if self.x.scanned_once && hidden_known {
             self.deps.analysis.set_library(
                 self.x.scanned.clone(),
                 self.x.stores.hidden_set.iter().cloned(),
@@ -624,7 +645,7 @@ impl App {
         }
         // SMART reads the same list (shared, not copied) as soon as there is one: before the
         // first scan of this session it is the one remembered from the last.
-        if !self.x.scanned.is_empty() || self.x.scanned_once {
+        if hidden_known && (!self.x.scanned.is_empty() || self.x.scanned_once) {
             // Before the first scan of this session the reach vouches for nothing.
             self.deps.smart.set_library(
                 self.x.scanned.clone(),
@@ -634,7 +655,7 @@ impl App {
         }
         let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
         let g = self.scan_generation;
-        blocking(
+        let build = blocking(
             move || {
                 // The player gets the same list when the library is ready (`LibraryReady`).
                 let tracks: Arc<[lj_core::Track]> = if hidden.is_empty() {
@@ -652,7 +673,8 @@ impl App {
                 lib
             },
             move |lib| Message::LibraryReady(g, lib),
-        )
+        );
+        Task::batch([build, notice])
     }
 
     /// A snackbar without Undo.

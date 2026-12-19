@@ -764,3 +764,11 @@ en.one: Backup exported. %1$d line of the listening history, the playlists or th
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
 pt-PT.one: Backup exportado. %1$d linha do histórico de audição, das listas ou das datas dos favoritos não coube e ficou de fora; continua neste computador.
 pt-PT.other: Backup exportado. %1$d linhas do histórico de audição, das listas ou das datas dos favoritos não couberam e ficaram de fora; continuam neste computador.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+pt-PT: As faixas removidas do LatentJam não podem ser lidas agora, por isso são mostradas por enquanto. O SMART e a análise aguardam até poderem ser lidas; nada é alterado.

@@ -828,3 +828,8 @@ second_copy : LatentJam is already running with the data folder %1$s, so this co
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
 ## the duplicates the listener merged are still being written; nothing was changed.
 lists_busy : Duplicates are being merged. Nothing was changed; try again in a moment.
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+hidden_unreadable : The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.

@@ -129,7 +129,14 @@ impl App {
                 if focused {
                     // The seek line and the clock catch up at once.
                     self.gate.reset();
-                    return Task::done(Message::Player(Box::new(self.deps.player.state())));
+                    let state = Task::done(Message::Player(Box::new(self.deps.player.state())));
+                    // A list that could not be read is tried again as the listener comes back
+                    // (perhaps from fixing it); a list known already costs nothing.
+                    if self.x.stores.retry_unknown() {
+                        self.rebuild();
+                        return Task::batch([state, self.rebuild_library()]);
+                    }
+                    return state;
                 }
                 Task::none()
             }

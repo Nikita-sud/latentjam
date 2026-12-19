@@ -770,3 +770,11 @@ en.other: Backup exported. %1$d lines of the listening history, the playlists or
 ro.one: Copia a fost exportată. %1$d rând din istoricul de ascultare, din playlisturi sau din momentele aprecierilor nu a încăput și a fost omis; rămâne pe acest computer.
 ro.few: Copia a fost exportată. %1$d rânduri din istoricul de ascultare, din playlisturi sau din momentele aprecierilor nu au încăput și au fost omise; rămân pe acest computer.
 ro.other: Copia a fost exportată. %1$d de rânduri din istoricul de ascultare, din playlisturi sau din momentele aprecierilor nu au încăput și au fost omise; rămân pe acest computer.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+ro: Piesele eliminate din LatentJam nu pot fi citite acum, așa că deocamdată sunt afișate. SMART și analiza așteaptă până pot fi citite; nu se schimbă nimic.

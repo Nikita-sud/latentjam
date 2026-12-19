@@ -758,3 +758,11 @@ id.other: Playlist disimpan sebagai %1$s. %2$d lagunya tidak ada di komputer ini
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
 id.other: Cadangan diekspor. %1$d baris riwayat dengar, playlist, atau waktu favorit tidak muat dan tidak disertakan; baris itu tetap ada di komputer ini.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+id: Lagu yang dihapus dari LatentJam tidak dapat dibaca saat ini, jadi untuk sementara ditampilkan. SMART dan analisis menunggu hingga lagu itu dapat dibaca; tidak ada yang diubah.

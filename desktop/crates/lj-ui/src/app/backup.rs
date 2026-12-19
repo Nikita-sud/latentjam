@@ -556,7 +556,8 @@ impl App {
                 }
                 // Read anew from the files (the stores keep what they read): the revisions move on,
                 // so SMART and For You take the restored lists.
-                let mut stores = super::data::Stores::open(&self.deps.dirs.data);
+                let mut stores =
+                    super::data::Stores::reopened(&self.deps.dirs.data, &self.x.stores);
                 stores.lists_revision += self.x.stores.lists_revision + 1;
                 stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
                 self.x.stores = stores;

@@ -788,3 +788,11 @@ ar.two: تم تصدير النسخة الاحتياطية. %1$d سطران من 
 ar.few: تم تصدير النسخة الاحتياطية. %1$d أسطر من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لها المكان فاستُبعدت؛ تبقى على هذا الكمبيوتر.
 ar.many: تم تصدير النسخة الاحتياطية. %1$d سطرًا من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لها المكان فاستُبعدت؛ تبقى على هذا الكمبيوتر.
 ar.other: تم تصدير النسخة الاحتياطية. %1$d سطر من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لها المكان فاستُبعدت؛ تبقى على هذا الكمبيوتر.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+ar: لا يمكن قراءة المقاطع التي أُزيلت من LatentJam الآن، لذلك تظهر مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءتها؛ لا يتغير شيء.
