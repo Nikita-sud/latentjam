@@ -172,7 +172,7 @@ fn appearance_sets_player_colors_pure_black_the_cloud_and_the_blurred_cover() {
 
     // Everything is in the settings file for the next start.
     drop(a);
-    std::thread::sleep(Duration::from_millis(200));
+    // Reading waits for a save still on its way.
     let saved = crate::settings::Settings::load(&root.join("data"));
     assert_eq!(saved.track_colors, "dynamic");
     assert_eq!(saved.custom_accent, 0xFF3E8EDE);

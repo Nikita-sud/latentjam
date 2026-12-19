@@ -11,7 +11,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use iced::advanced::layout::{Layout, Limits};
 use iced::advanced::renderer::Headless;
@@ -206,11 +205,7 @@ fn snack(app: &App) -> Option<&str> {
 }
 
 fn wait(what: &str, done: impl Fn() -> bool) {
-    let until = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < until, "{what} did not happen");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    crate::test_wait::wait_until(what, crate::test_wait::SLOW_MACHINE, done);
 }
 
 /// The data folder's files a backup reads or a restore may write, and their bytes.
