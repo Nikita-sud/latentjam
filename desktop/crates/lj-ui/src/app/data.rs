@@ -273,7 +273,23 @@ impl Stores {
 
     /// The phone's rule for several tracks: Favorite adds those that are not yet; when every one
     /// already is, Unfavorite removes them all. Returns (added, removed).
+    ///
+    /// Which of the two it is, is decided on the list the window shows (the copy in memory),
+    /// before a restore or a merge that committed meanwhile is read: a click on Favorite only
+    /// ever adds, even when the files read again already heart every one of the tracks, and a
+    /// click on Unfavorite only ever removes.
     pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
+        let add = !self.all_favorite(ids);
+        self.change_favorites(ids, add)
+    }
+
+    /// Hearts every one of `ids` that is not yet, and never takes a heart back ("Add to
+    /// Favorites" of an M3U import or of a playlist). Returns how many were added.
+    pub fn add_favorites(&mut self, ids: &[String]) -> io::Result<usize> {
+        self.change_favorites(ids, true).map(|(added, _)| added)
+    }
+
+    fn change_favorites(&mut self, ids: &[String], add: bool) -> io::Result<(usize, usize)> {
         let _data = self.fresh()?;
         // Not read yet (the file could not be): read before the change, so that the list as it
         // was is seen first (`first_favorites`) and the change is one to it.
@@ -281,13 +297,12 @@ impl Stores {
             self.reload_favorites();
         }
         let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
-        let all_in = !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i));
-        let r = if all_in {
+        let r = if add {
+            self.favorites.add_all(&hist).map(|c| (c.added_count(), 0))
+        } else {
             self.favorites
                 .remove_all(&hist)
                 .map(|c| (0, c.removed_count()))
-        } else {
-            self.favorites.add_all(&hist).map(|c| (c.added_count(), 0))
         };
         self.reload_favorites();
         r
@@ -618,6 +633,50 @@ mod tests {
             ["/m/new.flac", "/m/restored.flac"]
         );
         assert_eq!(s.favorite_list, ["/m/new.flac", "/m/restored.flac"]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A restore commits from its worker while the window holds the lists it read before.
+    fn restore(d: &Path, files: &[(&'static str, &[u8])]) {
+        let read = lj_backup::device::read_files(d).unwrap();
+        let writes: Vec<(&'static str, Vec<u8>)> =
+            files.iter().map(|(n, b)| (*n, b.to_vec())).collect();
+        lj_backup::device::commit(d, &read, &writes, &mut |a, b| fs::rename(a, b)).unwrap();
+    }
+
+    #[test]
+    fn an_add_never_takes_a_heart_back_when_a_restore_hearted_them_all_meanwhile() {
+        let d = scratch("add-only");
+        fs::write(d.join("favorites.txt"), "/m/old.flac\n").unwrap();
+        let mut s = Stores::open(&d);
+        // What the window shows: neither track is a heart, so the import offers both.
+        assert!(!s.is_favorite("/m/a.flac") && !s.is_favorite("/m/b.flac"));
+        restore(&d, &[("favorites.txt", b"/m/b.flac\n/m/a.flac\n")]);
+        // "Add to Favorites": both are hearts on disk now; nothing is taken back.
+        let added = s
+            .add_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
+            .unwrap();
+        assert_eq!(added, 0);
+        assert_eq!(s.favorite_list, ["/m/b.flac", "/m/a.flac"]);
+        // Favorite (the heart button, F) on what showed as not hearted adds as well, never
+        // removes: the click is read as the window showed it.
+        let mut s = Stores::open(&d);
+        restore(
+            &d,
+            &[("favorites.txt", b"/m/c.flac\n/m/b.flac\n/m/a.flac\n")],
+        );
+        let (added, removed) = s.toggle_favorites(&["/m/c.flac".into()]).unwrap();
+        assert_eq!((added, removed), (0, 0));
+        assert!(s.is_favorite("/m/c.flac"));
+        // And Unfavorite on what showed as hearted only removes, whatever the files say now.
+        let (added, removed) = s.toggle_favorites(&["/m/c.flac".into()]).unwrap();
+        assert_eq!((added, removed), (0, 1));
+        restore(&d, &[("favorites.txt", b"/m/b.flac\n/m/a.flac\n")]);
+        let (added, removed) = s
+            .toggle_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
+            .unwrap();
+        assert_eq!((added, removed), (0, 2));
+        assert!(s.favorite_list.is_empty());
         let _ = fs::remove_dir_all(d);
     }
 

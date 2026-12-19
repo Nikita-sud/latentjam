@@ -1326,8 +1326,8 @@ impl App {
                 if missing.is_empty() {
                     return Task::none();
                 }
-                match self.x.stores.toggle_favorites(&missing) {
-                    Ok((added, _)) => self.snack(s::favorites_added(added), None),
+                match self.x.stores.add_favorites(&missing) {
+                    Ok(added) => self.snack(s::favorites_added(added), None),
                     Err(e) => {
                         eprintln!("[ui] favorites not saved: {e}");
                         Task::none()

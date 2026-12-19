@@ -318,6 +318,11 @@ impl App {
                 };
                 self.show_snack(text)
             }
+            // Not held back while a restore or a duplicate merge runs (`transfer_busy`): the
+            // change goes through the stores' lock, so it lands on the files a restore committed
+            // (read again first) or makes a restore that has not committed yet compute again
+            // over it, and while a merge holds the lists it is refused and said so
+            // (`lists_busy`). Waiting for either would only drop the choice.
             M3::Favorites => {
                 let Some(Dialog::M3u(offer)) = self.x.dialog.take() else {
                     return Task::none();
@@ -330,8 +335,8 @@ impl App {
                 if missing.is_empty() {
                     return self.show_snack(s::favorites_added(0));
                 }
-                match self.x.stores.toggle_favorites(&missing) {
-                    Ok((added, _)) => {
+                match self.x.stores.add_favorites(&missing) {
+                    Ok(added) => {
                         self.rebuild();
                         self.show_snack(s::favorites_added(added))
                     }
