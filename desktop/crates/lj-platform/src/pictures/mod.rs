@@ -16,7 +16,8 @@
 //! [`MAX_DECODED_BYTES`]. The systems' decoders (macOS, Windows) decode a larger picture scaled
 //! down, its longer side to [`MAX_EDGE`], as the phone does: the full-size pixels are never made
 //! here. Our own decoders refuse it before its pixels are made. Damaged input is `None`, never a
-//! panic; a JPEG or PNG cut short is `None` too, never a picture with blank rows ([`whole`]).
+//! panic; a picture cut short (JPEG, PNG, GIF, BMP or WebP) is `None` too, never one with blank
+//! rows ([`whole`]), whichever decoder would have read it.
 //! Decoding takes a while: call it off the window's thread.
 
 pub mod bmp;
@@ -117,11 +118,26 @@ pub fn scaled_size(width: u64, height: u64) -> Option<(u32, u32)> {
 /// any other format, a damaged picture or more than `max_input` bytes. The systems' decoders give
 /// a large picture at [`scaled_size`]; our own refuse one past [`MAX_PIXELS`].
 pub fn decode(bytes: &[u8], max_input: usize) -> Option<Picture> {
+    decode_with(bytes, max_input, decode_kind)
+}
+
+/// [`decode`] through `decoder`: this system's ([`decode_kind`]), or in the tests our own
+/// decoders as Linux has them ([`decode_own`]), which then run on every system.
+fn decode_with(
+    bytes: &[u8],
+    max_input: usize,
+    decoder: fn(Kind, &[u8]) -> Option<Picture>,
+) -> Option<Picture> {
     if bytes.len() > max_input {
         return None;
     }
     let kind = sniff(bytes)?;
-    let picture = decode_kind(kind, bytes)?;
+    // A picture cut short: the system's decoders may give its missing rows blank, ours leaves a
+    // GIF's transparent (see [`whole`]).
+    if whole::cut_short(bytes) {
+        return None;
+    }
+    let picture = decoder(kind, bytes)?;
     // Whatever decoded it, the result is checked once more before anyone uses it.
     let fine = fits(picture.width.into(), picture.height.into())
         && picture.rgba.len() as u64 == u64::from(picture.width) * u64::from(picture.height) * 4;
@@ -199,6 +215,12 @@ fn decode_kind(_kind: Kind, bytes: &[u8]) -> Option<Picture> {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn decode_kind(kind: Kind, bytes: &[u8]) -> Option<Picture> {
+    decode_own(kind, bytes)
+}
+
+/// Our own decoders: Linux's (and any other system's) only ones.
+#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+fn decode_own(kind: Kind, bytes: &[u8]) -> Option<Picture> {
     match kind {
         Kind::Bmp => bmp::decode(bytes),
         Kind::Gif => gif::decode(bytes),
@@ -206,6 +228,11 @@ fn decode_kind(kind: Kind, bytes: &[u8]) -> Option<Picture> {
         Kind::WebP | Kind::Heif => None,
     }
 }
+
+/// The synthetic BMPs, GIFs and WebPs the integration tests build, shared with the tests here.
+#[cfg(test)]
+#[path = "../../tests/pictures_support/mod.rs"]
+mod test_pictures;
 
 #[cfg(test)]
 mod tests {
@@ -252,5 +279,155 @@ mod tests {
         // Not a picture, or one that does not decode.
         assert_eq!(media_artwork(b"not a picture".to_vec(), 1 << 20), None);
         assert_eq!(media_artwork(b"BM".to_vec(), 1 << 20), None);
+    }
+
+    use test_pictures as support;
+
+    /// A GIF, BMP or WebP of the tests, with the cuts it is tried at (each inside what a cover
+    /// needs: a GIF's first image, a BMP's rows before the last one's padding, a WebP's chunks).
+    struct Case {
+        name: &'static str,
+        file: Vec<u8>,
+        cuts: Vec<usize>,
+        kind: Kind,
+    }
+
+    fn cases() -> Vec<Case> {
+        let (w, h) = (13usize, 7usize);
+        let rgba = support::pattern(w, h, 3);
+        let table: Vec<[u8; 3]> = (0..16u8).map(|i| [i * 16, 255 - i * 9, i]).collect();
+        let indices: Vec<u8> = (0..w * h).map(|i| (i * 5 % 16) as u8).collect();
+        let noise: Vec<u8> = {
+            let mut r = support::Rng(7);
+            (0..90 * 60).map(|_| (r.next() % 16) as u8).collect()
+        };
+        let image = |indices, w, h| support::GifImage {
+            left: 0,
+            top: 0,
+            w,
+            h,
+            indices,
+            local: None,
+            interlaced: false,
+            transparent: None,
+        };
+        let files = [
+            (
+                "bmp 24-bit",
+                support::bmp(w, h, support::BmpPixels::Rgb24(&rgba), false),
+                Kind::Bmp,
+                // Rows of 39 bytes padded to 40: the last byte may go.
+                2,
+            ),
+            (
+                "bmp 8-bit",
+                support::bmp(
+                    w,
+                    h,
+                    support::BmpPixels::Indexed {
+                        bits: 8,
+                        palette: &table,
+                        indices: &indices,
+                    },
+                    true,
+                ),
+                Kind::Bmp,
+                // Rows of 13 bytes padded to 16.
+                4,
+            ),
+            (
+                "gif",
+                support::gif((13, 7), Some(&table), &[image(&indices, 13, 7)]),
+                Kind::Gif,
+                // The trailer is not needed; the empty sub-block before it is.
+                2,
+            ),
+            (
+                "gif of noise",
+                support::gif((90, 60), Some(&table), &[image(&noise, 90, 60)]),
+                Kind::Gif,
+                2,
+            ),
+            (
+                "webp",
+                support::webp_solid(5, 3, [200, 30, 90, 255]),
+                Kind::WebP,
+                2,
+            ),
+        ];
+        files
+            .into_iter()
+            .map(|(name, file, kind, last)| {
+                let len = file.len();
+                // Past the twelve bytes that tell the kind (a WebP's RIFF header).
+                let mut cuts: Vec<usize> = [20, len / 3, len / 2, len - last]
+                    .into_iter()
+                    .filter(|&c| c >= 12)
+                    .collect();
+                cuts.dedup();
+                Case {
+                    name,
+                    cuts,
+                    file,
+                    kind,
+                }
+            })
+            .collect()
+    }
+
+    /// Whether this system's decoder reads `kind`: BMP and GIF everywhere, WebP on macOS, and on
+    /// Windows where its codec is installed (`None`: maybe).
+    fn system_reads(kind: Kind) -> Option<bool> {
+        match kind {
+            Kind::Bmp | Kind::Gif => Some(true),
+            _ if cfg!(target_os = "macos") => Some(true),
+            _ if cfg!(target_os = "windows") => None,
+            _ => Some(false),
+        }
+    }
+
+    #[test]
+    fn a_whole_gif_bmp_or_webp_is_read_on_every_decoder() {
+        for case in cases() {
+            let Case {
+                name, file, kind, ..
+            } = case;
+            assert_eq!(sniff(&file), Some(kind), "{name}");
+            assert!(!whole::cut_short(&file), "{name}");
+            // Our own decoders, as on Linux: BMP and GIF; no WebP of ours.
+            let own = decode_with(&file, 1 << 20, decode_own);
+            assert_eq!(own.is_some(), kind != Kind::WebP, "{name}");
+            // This system's decoder, and the media controls' PNG made from it.
+            let system = decode(&file, 1 << 20);
+            let art = media_artwork(file.clone(), 1 << 20);
+            match system_reads(kind) {
+                Some(reads) => {
+                    assert_eq!(system.is_some(), reads, "{name}");
+                    assert_eq!(art.is_some(), reads, "{name}");
+                }
+                None => assert_eq!(system.is_some(), art.is_some(), "{name}"),
+            }
+            if let Some(art) = art {
+                assert_eq!(art.mime, "image/png", "{name}");
+                assert!(!whole::cut_short(&art.bytes), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_gif_bmp_or_webp_is_no_picture_on_every_decoder() {
+        for case in cases() {
+            for &cut in &case.cuts {
+                let (name, part) = (case.name, &case.file[..cut]);
+                assert!(whole::cut_short(part), "{name} cut at {cut}");
+                assert_eq!(decode_with(part, 1 << 20, decode_own), None, "{name} {cut}");
+                assert_eq!(decode(part, 1 << 20), None, "{name} cut at {cut}");
+                assert_eq!(decode_scaled(part, 1 << 20), None, "{name} cut at {cut}");
+                assert_eq!(media_artwork(part.to_vec(), 1 << 20), None, "{name} {cut}");
+            }
+        }
+        // Our GIF decoder alone would show the rows it has, the rest transparent.
+        let noise = cases().swap_remove(3);
+        assert!(gif::decode(&noise.file[..noise.file.len() / 2]).is_some());
     }
 }

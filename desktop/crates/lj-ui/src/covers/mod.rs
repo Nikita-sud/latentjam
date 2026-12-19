@@ -622,6 +622,11 @@ impl Memory {
     }
 }
 
+/// lj-platform's synthetic BMPs, GIFs and WebPs, built from the formats' descriptions.
+#[cfg(test)]
+#[path = "../../../lj-platform/tests/pictures_support/mod.rs"]
+mod test_pictures;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,6 +798,53 @@ mod tests {
             own(reader, MAX_EDGE).is_some(),
             "the decoder alone is lenient"
         );
+    }
+
+    #[test]
+    fn a_gif_bmp_or_webp_cut_short_shows_no_picture() {
+        // Past JPEG and PNG the system's decoder reads the cover (ours on Linux): a cut one is
+        // refused before it is asked, as a cut JPEG or PNG is (`lj_platform::pictures::whole`).
+        use super::test_pictures as support;
+        let rgba = support::pattern(40, 30, 5);
+        let table: Vec<[u8; 3]> = (0..16u8).map(|i| [i * 16, 90, 255 - i * 16]).collect();
+        let indices: Vec<u8> = (0..40 * 30).map(|i| (i * 7 % 16) as u8).collect();
+        let gif_image = support::GifImage {
+            left: 0,
+            top: 0,
+            w: 40,
+            h: 30,
+            indices: &indices,
+            local: None,
+            interlaced: false,
+            transparent: None,
+        };
+        let webp = support::webp_solid(6, 4, [10, 200, 30, 255]);
+        for (name, whole, decodes) in [
+            (
+                "bmp",
+                support::bmp(40, 30, support::BmpPixels::Rgb24(&rgba), false),
+                true,
+            ),
+            (
+                "gif",
+                support::gif((40, 30), Some(&table), &[gif_image]),
+                true,
+            ),
+            // WebP: the system's decoder on macOS, maybe on Windows, none on Linux.
+            ("webp", webp, cfg!(target_os = "macos")),
+        ] {
+            let got = decode_bytes(&whole);
+            if decodes {
+                assert!(got.is_some(), "{name}");
+            }
+            for cut in [whole.len() / 2, whole.len() - 2] {
+                assert!(
+                    decode_bytes(&whole[..cut]).is_none(),
+                    "{name} cut at {cut} of {}",
+                    whole.len()
+                );
+            }
+        }
     }
 
     #[test]
