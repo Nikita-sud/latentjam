@@ -66,3 +66,29 @@ fn a_merge_restore_keeps_unread_listens_newer_fields_and_both_playlists_of_one_i
         playlists[1].custom_artwork_ref.as_deref()
     );
 }
+
+#[test]
+fn a_playlist_a_merge_adds_takes_no_id_of_a_line_this_build_cannot_read() {
+    let a = titled("a", "A");
+    let mut source = device(vec![a.clone()]);
+    source.replace_playlists(&[playlist("mix", "Mix", &["a"], &["a"])]);
+
+    // A later build's playlist "mix" (its id the second field, in hex), which this build keeps
+    // as it is.
+    let later = "v9\u{1f}6d6978\u{1f}4c61746572\u{1f}more";
+    let mut destination = device(vec![a]);
+    fs::write(destination.path().join(PLAYLISTS_FILE_NAME), later).unwrap();
+
+    destination.import(&source.export(), RestoreMode::Merge);
+
+    let text = fs::read_to_string(destination.path().join(PLAYLISTS_FILE_NAME)).unwrap();
+    assert!(text.lines().any(|line| line == later), "{text}");
+    let playlists = destination.all_playlists();
+    assert_eq!(1, playlists.len(), "{playlists:?}");
+    assert_eq!("Mix", playlists[0].name);
+    assert_ne!(
+        "mix", playlists[0].id,
+        "two lines of the file would name one id"
+    );
+    assert_eq!(vec!["a".to_owned()], playlists[0].track_ids);
+}

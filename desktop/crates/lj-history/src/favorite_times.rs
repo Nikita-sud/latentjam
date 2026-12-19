@@ -6,7 +6,8 @@
 //! `\n` without a final line feed. A line with another tag, field count, id or number is no heart
 //! time here, but it is kept: every write puts such lines back as they were read, after the times
 //! (a later version's line, a damaged one; only empty lines are dropped). Clearing the times clears
-//! them too. Every write is best effort.
+//! them too. Every change reads the file again first and is not made while it cannot be read;
+//! every write is best effort (a failed one is logged, and the file stays as it was).
 
 use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
@@ -27,20 +28,23 @@ struct Inner<S> {
 }
 
 impl<S: LinesStore> Inner<S> {
-    /// The times, read once; `None` (and not remembered) when the read failed.
+    /// The times as the file holds them now, read again at every use: a change starts from the
+    /// file, never from a copy read before someone else wrote it (a backup restore, a duplicate
+    /// merge, another copy of the program). `None` when the read failed: then nothing may be
+    /// written, and the times last read stay only for [`FavoriteTimes::all`].
     fn loaded(&mut self) -> Option<&mut LinkedMap<TrackId, i64>> {
-        if self.times.is_none() {
-            let lines = self.store.read().ok()?;
-            let (map, unread) = read_lines(lines);
-            self.times = Some(map);
-            self.unread = unread;
-        }
+        let lines = self.store.read().ok()?;
+        let (map, unread) = read_lines(lines);
+        self.times = Some(map);
+        self.unread = unread;
         self.times.as_mut()
     }
 
     fn write(&mut self) {
         let Some(map) = &self.times else { return };
-        let _ = self.store.write(&write_lines(map, &self.unread));
+        if let Err(e) = self.store.write(&write_lines(map, &self.unread)) {
+            eprintln!("[favorite times] not saved: {e}");
+        }
     }
 }
 
@@ -120,10 +124,12 @@ impl<S: LinesStore> FavoriteTimes<S> {
         }
     }
 
-    /// The heart time of every favourite that has one (empty while the file cannot be read).
+    /// The heart time of every favourite that has one: as the file holds them, or as last read
+    /// while it cannot be read (empty when it never could).
     pub fn all(&self) -> LinkedMap<TrackId, i64> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        inner.loaded().cloned().unwrap_or_default()
+        inner.loaded();
+        inner.times.clone().unwrap_or_default()
     }
 
     /// [added] were hearted at [at_ms], [removed] lost their heart.
@@ -273,8 +279,8 @@ impl<S: LinesStore> FavoriteTimes<S> {
         whole
     }
 
-    /// Forgets the times read, so the next use reads the file again: after a backup restore wrote
-    /// it, the copy read before is not written back over the restored times. What a duplicate
+    /// Forgets the times read (every use reads the file again anyway; this only drops what
+    /// [`all`](Self::all) would show while the file cannot be read). What a duplicate
     /// merge's [`move_times`](Self::move_times) remembers of the timeless hearts it passed on is
     /// kept: it is about hearts the favourites list has not caught up with yet, not about the
     /// file, and a merge (which writes the file through this same store) moves the same number.
