@@ -772,3 +772,22 @@ ko.other: 백업을 내보냈습니다. 감상 기록, 재생목록 또는 좋�
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 ko: LatentJam에서 제거한 곡을 지금 읽을 수 없어 당분간 표시됩니다. 읽을 수 있을 때까지 SMART와 분석은 기다립니다. 아무것도 변경되지 않습니다.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+ko: 중단된 복원을 마쳤습니다.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+ko: 중단된 복원을 되돌렸습니다. 데이터는 이전과 같습니다.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+ko: %1$s은(는) 복원이 멈춘 뒤 변경되어 그대로 둡니다. 다른 버전은 그 옆에 보관되어 있습니다: %2$s

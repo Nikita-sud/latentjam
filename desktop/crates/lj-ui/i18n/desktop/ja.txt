@@ -772,3 +772,22 @@ ja.other: バックアップをエクスポートしました。再生履歴・�
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 ja: LatentJam から取り除いた曲を今は読み込めないため、当面は表示されています。読み込めるようになるまで SMART と分析は待機します。何も変更されません。
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+ja: 中断された復元を完了しました。
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+ja: 中断された復元を取り消しました。データは元のままです。
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+ja: %1$s は復元が止まった後に変更されたため、そのままにしています。ほかのバージョンはその横に保存されています: %2$s

@@ -611,6 +611,16 @@ search_none = search_no_matches
 listens = privacy_history_listens
 backup_restored_unmatched = backup_import_success_unmatched
 backup_decisions_not_kept = backup_import_decisions_not_kept
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+backup_cut_off_done : A restore that was cut off has been finished.
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+backup_cut_off_undone : A restore that was cut off has been undone. Your data is as it was before.
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+backup_cut_off_kept : %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
 history_import_progress = listenbrainz_import_progress
 history_import_imported = listenbrainz_import_result_imported
 history_import_songs = listenbrainz_import_result_songs

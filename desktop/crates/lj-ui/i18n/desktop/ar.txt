@@ -802,3 +802,22 @@ ar.other: تم تصدير النسخة الاحتياطية. %1$d سطر من س
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 ar: لا يمكن قراءة المقاطع التي أُزيلت من LatentJam الآن، لذلك تظهر مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءتها؛ لا يتغير شيء.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+ar: اكتملت عملية استعادة كانت قد توقفت.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+ar: أُلغيت عملية استعادة كانت قد توقفت. بياناتك كما كانت من قبل.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+ar: تغيّر %1$s بعد توقف الاستعادة، لذا يبقى كما هو. نسخه الأخرى محفوظة بجانبه: %2$s

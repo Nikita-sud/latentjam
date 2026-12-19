@@ -784,3 +784,22 @@ ro.other: Copia a fost exportată. %1$d de rânduri din istoricul de ascultare, 
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 ro: Piesele eliminate din LatentJam nu pot fi citite acum, așa că deocamdată sunt afișate. SMART și analiza așteaptă până pot fi citite; nu se schimbă nimic.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+ro: O restaurare întreruptă a fost finalizată.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+ro: O restaurare întreruptă a fost anulată. Datele tale sunt ca înainte.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+ro: %1$s s-a schimbat după ce restaurarea s-a oprit, așa că rămâne cum este. Celelalte versiuni ale lui sunt păstrate alături: %2$s

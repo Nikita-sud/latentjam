@@ -778,3 +778,22 @@ de.other: Backup exportiert. %1$d Zeilen des Hörverlaufs, der Playlists oder de
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 de: Die aus LatentJam entfernten Titel können gerade nicht gelesen werden, daher werden sie vorerst angezeigt. SMART und die Analyse warten, bis sie gelesen werden können; nichts wird geändert.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+de: Eine abgebrochene Wiederherstellung wurde abgeschlossen.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+de: Eine abgebrochene Wiederherstellung wurde rückgängig gemacht. Deine Daten sind wie zuvor.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+de: %1$s wurde nach dem Abbruch der Wiederherstellung geändert und bleibt daher, wie es ist. Seine anderen Versionen liegen daneben: %2$s

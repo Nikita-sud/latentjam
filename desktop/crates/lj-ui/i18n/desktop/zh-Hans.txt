@@ -772,3 +772,22 @@ zh-Hans.other: 备份已导出。收听记录、播放列表或收藏时间中�
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 zh-Hans: 目前无法读取已从 LatentJam 移除的曲目，因此暂时会显示它们。SMART 和分析会等到能读取时再进行；不会更改任何内容。
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+zh-Hans: 一次中断的恢复已完成。
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+zh-Hans: 一次中断的恢复已撤销。你的数据和之前一样。
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+zh-Hans: %1$s 在恢复停止后被更改，因此保持原样。它的其他版本保存在旁边：%2$s
