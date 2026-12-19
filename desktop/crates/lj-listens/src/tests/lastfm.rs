@@ -405,3 +405,18 @@ fn repeats_a_whole_play_apart_stay_two_listens_at_minute_precision() {
     assert_eq!(5, report.imported);
     assert_eq!(1, report.already_present);
 }
+
+#[test]
+fn only_the_first_row_without_a_date_is_the_playing_track() {
+    // Further down, a row without its date is a listen that cannot be read, and is counted.
+    let (rows, summary) = self::rows(
+        "Now,,Playing,\nA,B,C,03 Nov 2026 15:29\nA,B,Lost,\nA,B,D,03 Nov 2026 15:20\nA,B,Also lost,\n",
+    );
+    assert_eq!(vec!["C", "D"], titles(&rows));
+    assert_eq!(2, summary.unreadable);
+    // With a header naming the columns, the first row after it is the one that may be playing.
+    let (rows, summary) =
+        self::rows("artist,album,name,date\nNow,,Playing,\nA,B,C,03 Nov 2026 15:29\nA,B,Lost,\n");
+    assert_eq!(vec!["C"], titles(&rows));
+    assert_eq!(1, summary.unreadable);
+}

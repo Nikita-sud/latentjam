@@ -16,10 +16,11 @@
 //!   order: only an artist, a track and one of `uts` / `utc_time` / `date` are needed.
 //!
 //! Fields follow RFC 4180: quoted fields may hold commas, line breaks and doubled quotes. A UTF-8
-//! byte order mark and CRLF line ends are accepted. A row without a date (the track playing when
-//! the file was saved) is no listen and is skipped; a row whose date cannot be read or lies before
-//! scrobbling began (2002), or that is longer than the record limit or wider than [`MAX_FIELDS`],
-//! is counted as unreadable. Memory stays bounded by the reader's buffer and one record.
+//! byte order mark and CRLF line ends are accepted. The first row, when it has no date, is the
+//! track playing when the file was saved (the files are newest first): no listen, and skipped. Any
+//! other row without a date, a row whose date cannot be read or lies before scrobbling began
+//! (2002), and one that is longer than the record limit or wider than [`MAX_FIELDS`], is counted as
+//! unreadable. Memory stays bounded by the reader's buffer and one record.
 
 use std::io::Read;
 
@@ -106,8 +107,11 @@ pub(crate) fn read<R: Read>(
     let mut records = Records::new(max_record_bytes);
     let mut layout: Option<Layout> = None;
     let mut first = true;
+    // Whether a row (not the header) came before: only the first one may be the playing track.
+    let mut rows_before = false;
     while let Some(record) = records.next(bytes)? {
         let Record::Fields(fields) = record else {
+            rows_before = true;
             on_unreadable();
             continue;
         };
@@ -125,12 +129,18 @@ pub(crate) fn read<R: Read>(
             Some(layout) => row_of(&fields, layout),
             None => headerless(&fields),
         };
+        let first_row = !rows_before;
+        rows_before = true;
         let Some(row) = row else {
             on_unreadable();
             continue;
         };
         if row.date.is_empty() && row.seconds.is_none() {
-            // The track playing when the file was saved: no listen yet.
+            // The track playing when the file was saved comes first: no listen yet. Further down,
+            // a row without its date is a listen that cannot be read.
+            if !first_row {
+                on_unreadable();
+            }
             continue;
         }
         let seconds = row.seconds.or_else(|| date_seconds(&row.date));

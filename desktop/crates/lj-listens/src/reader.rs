@@ -12,7 +12,8 @@
 //!
 //! Memory stays bounded by one buffer (64 KiB), one inflater window and one record
 //! ([`Limits::max_record_bytes`]): exports run to hundreds of megabytes and millions of rows. The
-//! ZIP is read front to back from its local headers, so a stream that cannot seek is enough;
+//! ZIP is read front to back from its local headers, so a stream that cannot seek is enough (one
+//! that stops before the central directory was cut, and is refused as one cut mid-entry is);
 //! entries written with a trailing data descriptor are supported for DEFLATE, the only method a
 //! streaming writer uses with one. Against decompression bombs every entry's output counts toward
 //! [`Limits::max_uncompressed_bytes`].
@@ -365,7 +366,10 @@ fn read_zip<R: Read>(
             skip_descriptor(bytes, zip64)?;
         }
     }
-    Ok(())
+    // Every ZIP ends in its central directory and end record. A file that stops before them was
+    // cut (a download or a copy that broke off) right after an entry: what it lacks cannot be
+    // told, so it fails as one cut inside an entry does, rather than importing in part as if whole.
+    Err(invalid("The ZIP breaks off before its end"))
 }
 
 /// The data descriptor after an entry: optional signature, CRC, then 32- or 64-bit sizes.
