@@ -285,6 +285,14 @@ impl HistoryRecorder {
             });
     }
 
+    /// When [`tick`](Self::tick) has something to do: the moment a pause in progress settles.
+    /// `None` when no pause waits to settle.
+    pub fn next_wake_ms(&self) -> Option<i64> {
+        self.paused_since
+            .filter(|_| !self.settled)
+            .map(|since| since.saturating_add(PAUSE_SETTLE_MS))
+    }
+
     /// The clock moved: a pause that has held for [`PAUSE_SETTLE_MS`] ends the sitting.
     pub fn tick(&mut self, now_ms: i64) {
         if let Some(since) = self.paused_since {

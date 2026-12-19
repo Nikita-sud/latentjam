@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use lj_audio::{OutputChoice, OutputDevice, OutputSelection};
 use lj_core::{
     track_key, AudioOutput, DecoderFactory, MediaButton, MediaControls, OutputEvent, PcmFormat,
-    TagReader, Track,
+    TagReader, Track, Wake,
 };
 use lj_dsp::EqSettings;
 use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
@@ -263,6 +263,8 @@ pub struct PlayerCore {
     /// The output levels of every output, and the key of the one in use.
     levels: OutputLevels,
     route_key: String,
+    /// Wakes the thread that drives this player ([`Self::set_wake`]).
+    wake: Option<Wake>,
 }
 
 fn system_clock() -> i64 {
@@ -352,6 +354,7 @@ impl PlayerCore {
             output_fell_back: false,
             levels: OutputLevels::new(),
             route_key: EqualizerPreampRoutes::DEFAULT_KEY.to_string(),
+            wake: None,
         };
         core.restore();
         core.enter_route(None, EqualizerPreampRoutes::DEFAULT_KEY.to_string());
@@ -423,6 +426,33 @@ impl PlayerCore {
             None => self.pending.as_ref().is_none_or(|p| !p.play),
             Some(_) => self.output_paused,
         }
+    }
+
+    /// How the thread that drives the player learns of news from other threads, so that while
+    /// [`idle`](Self::idle) it can sleep with no timer: `wake` is called when the device reports
+    /// or the list of devices changes, when a loudness scan ends and when a cover read for the
+    /// media controls is ready. The thread answers with a [`tick`](Self::tick).
+    pub fn set_wake(&mut self, wake: Wake) {
+        self.output.set_wake(wake.clone());
+        self.normalizer.set_wake(wake.clone());
+        self.wake = Some(wake);
+    }
+
+    /// While [`idle`](Self::idle): the milliseconds until [`tick`](Self::tick) has something to
+    /// do on its own (a pause settling in the listening history, the sleep timer's countdown), 0
+    /// when it is due. `None`: nothing waits on the clock, and only a command or a wake moves the
+    /// player.
+    pub fn idle_wait_ms(&mut self) -> Option<i64> {
+        let due = [
+            self.history
+                .as_ref()
+                .and_then(HistoryRecorder::next_wake_ms),
+            self.sleep.next_wake_ms(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()?;
+        Some(due.saturating_sub((self.clock)()).max(0))
     }
 
     fn restore(&mut self) {
@@ -659,6 +689,11 @@ impl PlayerCore {
         }
         if matches!(command, Command::Shutdown) {
             self.shutdown();
+            return;
+        }
+        // Only a call for the next tick: nothing is asked of the player, and the output stays
+        // as it is.
+        if matches!(command, Command::Wake) {
             return;
         }
         if let Command::NextStartFrom(parent) = &command {
@@ -908,7 +943,7 @@ impl PlayerCore {
                 MediaButton::Stop => Command::Stop,
                 MediaButton::SeekTo(ms) => Command::SeekTo(ms.min(i64::MAX as u64) as i64),
             }),
-            Command::Shutdown | Command::NextStartFrom(_) => {}
+            Command::Shutdown | Command::NextStartFrom(_) | Command::Wake => {}
         }
         self.smart_top_up();
         self.wake_output();
@@ -1351,8 +1386,9 @@ impl PlayerCore {
     }
 
     /// Gives the media controls the playing track's cover once per track. The file is read on a
-    /// thread of its own (a cover can be megabytes); the answer is taken on a later tick, and an
-    /// answer for a track that is no longer playing is dropped.
+    /// thread of its own (a cover can be megabytes), which wakes the player when it is read; the
+    /// answer is taken on that tick, and an answer for a track that is no longer playing is
+    /// dropped.
     fn publish_artwork(&mut self) {
         let id = self.state.track.as_ref().map(|t| t.id.0.clone());
         if let Some(rx) = &self.media_art {
@@ -1388,10 +1424,15 @@ impl PlayerCore {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.media_art = Some(rx);
+        let wake = self.wake.clone();
         let _ = std::thread::Builder::new()
             .name("lj-media-art".into())
             .spawn(move || {
-                let _ = tx.send((id, read_artwork(&path)));
+                if tx.send((id, read_artwork(&path))).is_ok() {
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                }
             });
     }
 

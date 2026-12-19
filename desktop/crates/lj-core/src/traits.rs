@@ -50,6 +50,11 @@ pub trait DecoderFactory: Send {
 /// thread: it must not allocate, lock or block.
 pub type RenderCallback = Box<dyn FnMut(&mut [f32]) + Send + 'static>;
 
+/// Wakes the thread that drives an output (the player's): called from another thread when there
+/// is news for it to take in, so that thread can sleep with no timer until then. It must be quick
+/// and must not block.
+pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Something the device reported that the player must act on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutputEvent {
@@ -84,6 +89,12 @@ pub trait AudioOutput: Send {
     fn stop(&mut self);
     /// The next thing the device reported, if any.
     fn poll_event(&mut self) -> Option<OutputEvent>;
+    /// Called whenever [`poll_event`](Self::poll_event) may have something new (the device
+    /// reported, the list of devices changed), so the player need not ask on a timer. Never from
+    /// the render callback. An output that reports nothing on its own may ignore it.
+    fn set_wake(&mut self, wake: Wake) {
+        let _ = wake;
+    }
     /// The format [`open`](Self::open) would give now, without touching the running stream: after
     /// a [`OutputEvent::DeviceChanged`] the player opens again only when this differs from the
     /// format it plays at.
