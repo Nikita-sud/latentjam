@@ -19,10 +19,14 @@ const PICTURE: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 0xFF, 0xD9];
 
 /// A FLAC file with a PICTURE block holding [`PICTURE`].
 fn flac_with_cover(rate: u32, frames: &[[i16; 2]]) -> Vec<u8> {
+    flac_with_picture(rate, frames, PICTURE, b"image/jpeg")
+}
+
+/// A FLAC file with a PICTURE block holding `picture`, said to be `mime`.
+fn flac_with_picture(rate: u32, frames: &[[i16; 2]], picture: &[u8], mime: &[u8]) -> Vec<u8> {
     let mut b = flac_bytes(rate, frames);
     // STREAMINFO is no longer the last metadata block.
     b[4] &= 0x7F;
-    let mime = b"image/jpeg";
     let mut body = Vec::new();
     body.extend_from_slice(&3u32.to_be_bytes()); // front cover
     body.extend_from_slice(&(mime.len() as u32).to_be_bytes());
@@ -31,8 +35,8 @@ fn flac_with_cover(rate: u32, frames: &[[i16; 2]]) -> Vec<u8> {
     for v in [1u32, 1, 24, 0] {
         body.extend_from_slice(&v.to_be_bytes());
     }
-    body.extend_from_slice(&(PICTURE.len() as u32).to_be_bytes());
-    body.extend_from_slice(PICTURE);
+    body.extend_from_slice(&(picture.len() as u32).to_be_bytes());
+    body.extend_from_slice(picture);
     let mut block = vec![0x80 | 6];
     block.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
     block.extend_from_slice(&body);
@@ -62,6 +66,41 @@ impl MediaControls for Panel {
     fn set_artwork(&mut self, artwork: Option<Artwork>) {
         self.0.lock().unwrap().artwork.push(artwork);
     }
+}
+
+/// A 2 × 1 BMP, 24-bit, bottom-up: a red pixel and a blue one, the row padded to 8 bytes.
+fn bmp() -> Vec<u8> {
+    let mut bmp = b"BM".to_vec();
+    bmp.extend_from_slice(&(14u32 + 40 + 8).to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&(14u32 + 40).to_le_bytes());
+    let mut info = [0u8; 40];
+    info[0] = 40;
+    info[4] = 2;
+    info[8] = 1;
+    info[12] = 1;
+    info[14] = 24;
+    bmp.extend_from_slice(&info);
+    bmp.extend_from_slice(&[0, 0, 255, 255, 0, 0, 0, 0]);
+    bmp
+}
+
+#[test]
+fn a_cover_the_panels_may_not_read_reaches_them_as_a_png() {
+    // MPRIS clients take a file of a kind they know; a BMP cover goes out as a PNG of its pixels.
+    let dir = temp_dir("media-art-bmp");
+    let path = dir.join("bmp.flac");
+    std::fs::write(
+        &path,
+        flac_with_picture(RATE, &level(300, 1.0, RATE), &bmp(), b"image/bmp"),
+    )
+    .unwrap();
+    let art = lj_player::read_artwork(&path).expect("a cover");
+    assert_eq!(art.mime, "image/png");
+    assert!(art.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    // IHDR: two by one.
+    assert_eq!(&art.bytes[16..24], &[0, 0, 0, 2, 0, 0, 0, 1]);
+    assert!(!lj_platform::pictures::whole::cut_short(&art.bytes));
 }
 
 #[test]

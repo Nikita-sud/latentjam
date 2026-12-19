@@ -2097,22 +2097,13 @@ fn folder_entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (dirs, files)
 }
 
-/// The cover embedded in a file, as stored: JPEG or PNG only (what the system panels take).
+/// The cover embedded in a file, as the system panels take it: a JPEG or PNG as stored; a WebP,
+/// GIF, BMP or HEIC (where this system decodes it) as a PNG made from the decoded picture
+/// (`lj_platform::pictures::media_artwork`).
 pub fn read_artwork(path: &Path) -> Option<lj_core::Artwork> {
     let source = lj_tags::FileSource::open(path).ok()?;
     let picture = lj_tags::read_cover(&source, lj_tags::MAX_COVER_BYTES).ok()??;
-    let bytes = picture.bytes;
-    let mime = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else {
-        return None;
-    };
-    Some(lj_core::Artwork {
-        bytes: std::sync::Arc::from(bytes),
-        mime: mime.to_string(),
-    })
+    lj_platform::pictures::media_artwork(picture.bytes, lj_tags::MAX_COVER_BYTES as usize)
 }
 
 fn is_audio_file(path: &Path) -> bool {
