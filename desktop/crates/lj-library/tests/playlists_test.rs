@@ -207,7 +207,9 @@ fn duplicate_track_occurrences_from_storage_keep_their_order() {
 }
 
 #[test]
-fn duplicate_playlist_ids_from_storage_keep_first_valid_occurrence_in_storage_order() {
+// The phone's test keeps the first and drops the later one (Playlist.kt `ensureLoaded`); here the
+// later one is kept under a free id of its own.
+fn duplicate_playlist_ids_from_storage_keep_the_first_id_and_give_the_later_one_a_free_id() {
     let first = playlist(
         "duplicate",
         "  First  ",
@@ -225,7 +227,9 @@ fn duplicate_playlist_ids_from_storage_keep_first_valid_occurrence_in_storage_or
     let playlists = DefaultPlaylists::new(store.clone());
     let restored = playlists.all().unwrap();
     let ids: Vec<&str> = restored.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(vec!["duplicate", "middle"], ids);
+    assert_eq!(vec!["duplicate", "middle", "duplicate-2"], ids);
+    assert_eq!("Later duplicate", restored[2].name);
+    assert_eq!(strings(&["four"]), restored[2].track_ids);
     assert_eq!("First", restored[0].name);
     assert_eq!(
         strings(&["one", "one", "two", "one"]),
@@ -237,7 +241,8 @@ fn duplicate_playlist_ids_from_storage_keep_first_valid_occurrence_in_storage_or
         .add_tracks(&first.id, &track_ids(&["five"]))
         .unwrap();
     let after = DefaultPlaylists::new(store).all().unwrap();
-    assert_eq!(2, after.len());
+    assert_eq!(3, after.len());
+    assert_eq!("duplicate-2", after[2].id);
     assert_eq!("First", after[0].name);
     assert_eq!(
         strings(&["one", "one", "two", "one", "five"]),
