@@ -3,28 +3,120 @@
 
 //! The only place that replaces stored files. A crash or a full disk mid-write must leave the old
 //! file intact, so we write a temporary file next to it, force it to the disk, rename it over the
-//! old one and force the folder. A stored file that cannot be read is kept aside
-//! ([`keep_aside`]) rather than written over by the next save.
+//! old one and force the folder.
+//!
+//! A stored file is read with [`read_stored`]. One whose bytes do not parse is kept aside
+//! ([`keep_aside`]) rather than written over by the next save. One that cannot be read at all
+//! (an I/O error, a permission, another program holding it) is left where it is: its content is
+//! most likely fine, only this read failed. The program runs on its defaults, and no write
+//! replaces that file while it cannot be read: a write first reads it again, and is refused
+//! while that fails; once it reads, the file, which holds what this run never loaded, is kept
+//! aside before the write replaces it.
 //!
 //! Each write has a temporary file of its own (`.<name>.<process>.<number>.ljtmp`, made only if
 //! no file has that name): two writers of one file, in one process or two, never write into the
 //! same temporary file, and one's failure never removes the other's. What a writer that died
 //! left is removed by [`remove_stale_temps`].
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-/// Replaces `path` with `bytes`. On any failure the old file stays as it was.
+/// What [`read_stored`] found.
+#[derive(Debug)]
+pub enum Stored {
+    /// No such file: nothing was stored yet.
+    Missing,
+    /// Its bytes.
+    Read(Vec<u8>),
+    /// It is there (or may be) but could not be read: not written over until it can be.
+    Unreadable(io::Error),
+}
+
+/// The stored files whose last read in this process failed (not "missing"): no write replaces
+/// one of them before it reads again ([`clear_to_write`]).
+static UNREAD: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+fn unread() -> MutexGuard<'static, Option<HashSet<PathBuf>>> {
+    UNREAD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads the stored file `path`. A read that fails for another reason than a missing file marks
+/// it unread: until a later read of it succeeds, a [`write`] of it reads it again first and is
+/// refused while that fails, so a run on defaults never replaces a file it could not load.
+pub fn read_stored(path: &Path) -> Stored {
+    let read = fs::read(path);
+    let mut unread = unread();
+    match read {
+        Ok(bytes) => {
+            if let Some(set) = unread.as_mut() {
+                set.remove(path);
+            }
+            Stored::Read(bytes)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Some(set) = unread.as_mut() {
+                set.remove(path);
+            }
+            Stored::Missing
+        }
+        Err(e) => {
+            unread
+                .get_or_insert_with(HashSet::new)
+                .insert(path.to_path_buf());
+            Stored::Unreadable(e)
+        }
+    }
+}
+
+/// Before `path` is replaced: when its last read failed, it is read again. Still failing, the
+/// write is refused (the file stays, for a later start to read). Read now, its bytes are what
+/// this run never loaded, so the file is kept aside before the write replaces it. Held under
+/// the lock of the unread files, so two writes cannot both keep it aside.
+fn clear_to_write(path: &Path) -> io::Result<()> {
+    let mut unread = unread();
+    let Some(set) = unread.as_mut().filter(|set| set.contains(path)) else {
+        return Ok(());
+    };
+    match fs::read(path) {
+        Ok(_) => {
+            let bad = move_aside(path)?;
+            eprintln!(
+                "[files] {} could not be read when the program started and can be now; what it \
+                 held is kept as {} before it is written",
+                path.display(),
+                bad.display()
+            );
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                format!(
+                    "{} could not be read, so it is not written over: {e}",
+                    path.display()
+                ),
+            ))
+        }
+    }
+    set.remove(path);
+    Ok(())
+}
+
+/// Replaces `path` with `bytes`. On any failure the old file stays as it was. A file whose last
+/// [`read_stored`] failed is not replaced while it still cannot be read.
 pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_with(path, |f| f.write_all(bytes))
 }
 
 /// Replaces `path` with what `fill` writes into the new file (for content too large to build in
-/// memory first). On any failure, `fill`'s own included, the old file stays as it was.
+/// memory first). On any failure, `fill`'s own included, the old file stays as it was. A file
+/// whose last [`read_stored`] failed is not replaced while it still cannot be read.
 pub fn write_with(
     path: &Path,
     fill: impl FnOnce(&mut File) -> std::io::Result<()>,
@@ -32,6 +124,7 @@ pub fn write_with(
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    clear_to_write(path)?;
     let tmp = temp_path(path);
     // Made only when no file has its name: a file of that name is someone else's, and is
     // neither written into nor removed.
@@ -59,35 +152,105 @@ pub fn write_with(
     result
 }
 
-/// Moves the stored file `path`, which could not be read or parsed, to "<name>.bad" beside it
-/// (one generation: an older `.bad` is replaced), so that the next save does not write over it,
-/// and says so in the log under `who`. Returns where it went.
+/// How many files kept aside one stored file has at most (`<name>.bad`, `<name>.bad.2`, ...).
+/// Each is a whole stored file (settings, the folder list, the saved queue: kilobytes, at most a
+/// few megabytes), so room is not what bounds them: the bound only keeps a fault that comes back
+/// at every start from filling the folder. Ten is far more breakages of one file than anyone
+/// lets pass before looking, and holds every one of the files of a person who has not.
+pub const KEPT_ASIDE: usize = 10;
+
+/// Moves the stored file `path`, whose bytes did not parse, aside beside it, so that the next
+/// save does not write over it, and says so in the log under `who`. Returns where it went.
+///
+/// Each time it goes to a new name, after the ones kept before: `<name>.bad`, then
+/// `<name>.bad.2`, `<name>.bad.3` and so on. When more than [`KEPT_ASIDE`] are kept, the oldest
+/// but the first go: the first is the file as it was before the program ever ran on defaults
+/// over it.
 pub fn keep_aside(path: &Path, who: &str) -> std::io::Result<PathBuf> {
-    let mut name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".bad");
-    let bad = path.with_file_name(name);
-    // The rename replaces an older `.bad` on every system (on Windows too: std asks for it). The
-    // older one is not removed first: when `path` then turned out to be missing, the copy kept
-    // aside was gone for nothing, as the Windows machines of the automatic checks showed.
-    let moved = fs::rename(path, &bad);
+    let moved = move_aside(path);
     match &moved {
-        Ok(()) => {
-            sync_folder_of(path);
-            eprintln!(
-                "[{who}] {} could not be read; it is kept as {} and the defaults are used",
-                path.display(),
-                bad.display()
-            );
-        }
+        Ok(bad) => eprintln!(
+            "[{who}] {} could not be read; it is kept as {} and the defaults are used",
+            path.display(),
+            bad.display()
+        ),
         Err(e) => eprintln!(
             "[{who}] {} could not be read, nor kept aside ({e}); it is not written over",
             path.display()
         ),
     }
-    moved.map(|()| bad)
+    moved
+}
+
+/// The kept-aside names of `path` and their numbers (`.bad` is 1), oldest first.
+fn kept_aside(path: &Path) -> Vec<(u64, PathBuf)> {
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let mut base = path.file_name().unwrap_or_default().to_os_string();
+    base.push(".bad");
+    let base = base.to_string_lossy().into_owned();
+    let mut found: Vec<(u64, PathBuf)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let rest = name.strip_prefix(base.as_str())?;
+            let number = if rest.is_empty() {
+                1
+            } else {
+                let digits = rest.strip_prefix('.')?;
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                digits.parse().ok().filter(|n| *n >= 2)?
+            };
+            Some((number, entry.path()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The name of kept-aside file number `n` of `path`.
+fn aside_name(path: &Path, n: u64) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bad");
+    if n > 1 {
+        name.push(format!(".{n}"));
+    }
+    path.with_file_name(name)
+}
+
+/// Moves `path` to the next kept-aside name (never over a file there) and keeps at most
+/// [`KEPT_ASIDE`] of them.
+fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    let kept = kept_aside(path);
+    let mut n = kept.last().map_or(1, |(n, _)| n + 1);
+    let mut bad = aside_name(path, n);
+    while fs::symlink_metadata(&bad).is_ok() {
+        n += 1;
+        bad = aside_name(path, n);
+    }
+    // A rename, not a copy: whatever made the file unreadable, its bytes move as they are.
+    fs::rename(path, &bad)?;
+    sync_folder_of(path);
+    let kept = kept_aside(path);
+    if kept.len() > KEPT_ASIDE {
+        // The first is kept; the oldest after it go.
+        for (_, old) in kept.iter().skip(1).take(kept.len() - KEPT_ASIDE) {
+            let _ = fs::remove_file(old);
+        }
+        sync_folder_of(path);
+    }
+    Ok(bad)
 }
 
 #[cfg(unix)]
@@ -414,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_file_is_kept_aside_one_generation() {
+    fn a_file_that_does_not_parse_is_kept_aside_in_generations() {
         let dir = crate::library::tests::temp_dir("atomic-aside");
         let p = dir.join("f.json");
         fs::write(&p, b"torn 1").unwrap();
@@ -422,13 +585,124 @@ mod tests {
         assert_eq!(bad, dir.join("f.json.bad"));
         assert!(!p.exists());
         assert_eq!(fs::read(&bad).unwrap(), b"torn 1");
+        // A second breakage never takes the place of the first.
         fs::write(&p, b"torn 2").unwrap();
-        keep_aside(&p, "test").unwrap();
-        assert_eq!(fs::read(&bad).unwrap(), b"torn 2");
+        assert_eq!(keep_aside(&p, "test").unwrap(), dir.join("f.json.bad.2"));
+        assert_eq!(fs::read(&bad).unwrap(), b"torn 1");
+        assert_eq!(fs::read(dir.join("f.json.bad.2")).unwrap(), b"torn 2");
         assert!(!p.exists());
         // Nothing there: an error, nothing made.
         assert!(keep_aside(&p, "test").is_err());
-        assert_eq!(fs::read(&bad).unwrap(), b"torn 2");
+        assert_eq!(kept_aside(&p).len(), 2);
+        // Past the bound the first stays and the oldest after it go.
+        for i in 3..=KEPT_ASIDE as u64 + 3 {
+            fs::write(&p, format!("torn {i}")).unwrap();
+            assert_eq!(keep_aside(&p, "test").unwrap(), aside_name(&p, i));
+        }
+        let kept = kept_aside(&p);
+        assert_eq!(kept.len(), KEPT_ASIDE);
+        assert_eq!(fs::read(&kept[0].1).unwrap(), b"torn 1");
+        let last = KEPT_ASIDE as u64 + 3;
+        let numbers: Vec<u64> = kept.iter().map(|(n, _)| *n).collect();
+        let mut expected = vec![1];
+        expected.extend(last + 2 - KEPT_ASIDE as u64..=last);
+        assert_eq!(numbers, expected);
+        // Other names beside it are no generation of it.
+        fs::write(dir.join("f.json.bad.x"), b"").unwrap();
+        fs::write(dir.join("f.json.badge"), b"").unwrap();
+        assert_eq!(kept_aside(&p).len(), KEPT_ASIDE);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A file that cannot be read is not written over: the write reads it again and is refused
+    /// while that fails; once it reads, it is kept aside before the write replaces it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_could_not_be_read_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::library::tests::temp_dir("atomic-unread");
+        let p = dir.join("ui-settings.json");
+        fs::write(&p, b"the person's settings").unwrap();
+        // A file without read permission reads as an error that is not "missing", except for
+        // root.
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&p).is_ok() {
+            // Running as root: permissions do not stop a read; nothing to see here.
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+            let _ = fs::remove_dir_all(dir);
+            return;
+        }
+        assert!(matches!(read_stored(&p), Stored::Unreadable(_)));
+        let refused = write(&p, b"defaults").unwrap_err();
+        assert!(
+            refused.to_string().contains("not written over"),
+            "{refused}"
+        );
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"the person's settings");
+        // Readable again: kept aside, then written.
+        write(&p, b"defaults and a change").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"defaults and a change");
+        assert_eq!(
+            fs::read(dir.join("ui-settings.json.bad")).unwrap(),
+            b"the person's settings"
+        );
+        // From then on it is a file like any other.
+        write(&p, b"another change").unwrap();
+        assert_eq!(kept_aside(&p).len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The library's folder list that cannot be read is not taken for an empty one: adding a
+    /// folder is refused (the window says so) rather than writing a list of one over it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_list_that_cannot_be_read_is_not_written_over() {
+        use crate::library::Library;
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::library::tests::temp_dir("folders-unread");
+        let dirs = crate::traits::AppDirs {
+            data: root.join("data"),
+            cache: root.join("cache"),
+        };
+        fs::create_dir_all(&dirs.data).unwrap();
+        let mut lib = Library::open(&dirs);
+        lib.add_folder(PathBuf::from("/m/a")).unwrap();
+        lib.add_folder(PathBuf::from("/m/b")).unwrap();
+        let file = dirs.data.join("folders.json");
+        let before = fs::read(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&file).is_ok() {
+            let _ = fs::remove_dir_all(root);
+            return;
+        }
+        let mut lib = Library::open(&dirs);
+        assert!(lib.folders().is_empty());
+        assert!(lib.add_folder(PathBuf::from("/m/c")).is_err());
+        assert!(lib.folders().is_empty());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert!(!dirs.data.join("folders.json.bad").exists());
+        assert_eq!(
+            Library::open(&dirs).folders(),
+            [PathBuf::from("/m/a"), PathBuf::from("/m/b")]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A read that succeeds (or finds nothing) clears the mark, so later writes go ahead.
+    #[test]
+    fn a_later_read_clears_the_unread_mark() {
+        let dir = crate::library::tests::temp_dir("atomic-unread-clear");
+        let p = dir.join("folders.json");
+        // A folder in the file's place reads as an error that is not "missing".
+        fs::create_dir_all(&p).unwrap();
+        assert!(matches!(read_stored(&p), Stored::Unreadable(_)));
+        fs::remove_dir(&p).unwrap();
+        assert!(matches!(read_stored(&p), Stored::Missing));
+        write(&p, b"{}").unwrap();
+        assert!(matches!(read_stored(&p), Stored::Read(b) if b == b"{}"));
+        assert!(kept_aside(&p).is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 

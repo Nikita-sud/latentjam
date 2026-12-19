@@ -305,15 +305,18 @@ pub fn resume_position_ms(position_ms: i64, playing: bool) -> i64 {
 }
 
 /// Reads the saved state. A missing, unreadable, truncated or otherwise broken file is `None`:
-/// the player starts clean. A file that is there but broken is kept aside as `<name>.bad`, so
-/// the next save does not silently write the queue over it.
+/// the player starts clean. A file whose bytes do not parse is kept aside as `<name>.bad`, so
+/// the next save does not silently write the queue over it; one that cannot be read at all stays
+/// where it is and is not written over while it cannot be read (`lj_core::atomic_file`).
 pub fn load(path: &Path) -> Option<SavedPlayback> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => {
-            eprintln!("[player] {} cannot be read: {e}", path.display());
-            let _ = lj_core::atomic_file::keep_aside(path, "player");
+    let bytes = match lj_core::atomic_file::read_stored(path) {
+        lj_core::atomic_file::Stored::Read(b) => b,
+        lj_core::atomic_file::Stored::Missing => return None,
+        lj_core::atomic_file::Stored::Unreadable(e) => {
+            eprintln!(
+                "[player] {} cannot be read: {e}; starting clean, the file is kept",
+                path.display()
+            );
             return None;
         }
     };
@@ -408,6 +411,37 @@ mod tests {
             br#"{"queue":[{"id":"x""#
         );
         assert!(load(&path).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A saved queue that cannot be read (here: no permission) is not taken for a broken one: it
+    /// stays where it is, and the clean start's saves do not write an empty queue over it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_stays_and_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lj-persist-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("playback.json");
+        let mine = SavedPlayback {
+            queue: vec![track("mine", Some(1000))],
+            index: 0,
+            ..SavedPlayback::default()
+        };
+        save(&path, &mine).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&path).is_ok() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        assert!(load(&path).is_none());
+        assert!(save(&path, &SavedPlayback::default()).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!dir.join("playback.json.bad").exists());
+        assert_eq!(load(&path).unwrap().queue.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

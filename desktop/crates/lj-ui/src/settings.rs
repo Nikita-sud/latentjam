@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The window's own settings, kept in `ui-settings.json` in the data folder; the defaults are what
-//! the memo asks for (dark theme, round shapes). A file that cannot be read or parsed gives the
-//! defaults and is kept aside as `ui-settings.json.bad`, so a save does not silently reset every
-//! setting over it; one that cannot even be kept aside is not written over this session. Saves go
-//! through `lj_core::atomic_file` (temporary file, forced, renamed, folder forced).
+//! the memo asks for (dark theme, round shapes). A file that does not parse gives the defaults and
+//! is kept aside as `ui-settings.json.bad` (then `.bad.2`, ...), so a save does not silently reset
+//! every setting over it; one that cannot even be kept aside is not written over this session. A
+//! file that cannot be read at all gives the defaults and stays where it is, not written over
+//! while it cannot be read (`lj_core::atomic_file::read_stored`). Saves go through
+//! `lj_core::atomic_file` (temporary file, forced, renamed, folder forced).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 
+use lj_core::atomic_file::Stored;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -138,23 +141,31 @@ impl Settings {
         // the file before it.
         let file = path(data_dir);
         settled(&file);
-        let read = std::fs::read(&file).map_err(|e| (e.kind(), e.to_string()));
-        let mut s: Settings = match read.and_then(|b| {
-            serde_json::from_slice(&b).map_err(|e| (std::io::ErrorKind::InvalidData, e.to_string()))
-        }) {
-            Ok(s) => s,
-            Err((std::io::ErrorKind::NotFound, _)) => Settings::default(),
-            Err((_, e)) => {
-                eprintln!("[settings] cannot read {}: {e}", file.display());
-                if lj_core::atomic_file::keep_aside(&file, "settings").is_err() {
-                    SAVES
-                        .state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .entry(file.clone())
-                        .or_default()
-                        .keep_off = true;
+        // Bytes that do not parse are kept aside; a file that cannot be read at all stays, and
+        // is not written over while it cannot be (`lj_core::atomic_file`).
+        let mut s: Settings = match lj_core::atomic_file::read_stored(&file) {
+            Stored::Read(b) => match serde_json::from_slice(&b) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[settings] cannot read {}: {e}", file.display());
+                    if lj_core::atomic_file::keep_aside(&file, "settings").is_err() {
+                        SAVES
+                            .state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .entry(file.clone())
+                            .or_default()
+                            .keep_off = true;
+                    }
+                    Settings::default()
                 }
+            },
+            Stored::Missing => Settings::default(),
+            Stored::Unreadable(e) => {
+                eprintln!(
+                    "[settings] cannot read {}: {e}; the defaults are used and the file is kept",
+                    file.display()
+                );
                 Settings::default()
             }
         };
@@ -307,6 +318,39 @@ mod tests {
         assert!(newest_written(&file));
         assert!(Settings::load(&dir).time_remaining);
         assert_eq!(std::fs::read(&bad).unwrap(), torn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A settings file that cannot be read (here: no permission to read it) is not taken for a
+    /// broken one: it stays where it is, the window runs on the defaults, and no save writes
+    /// them over it; the next start that can read it has every setting back.
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_that_cannot_be_read_stays_and_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("unread");
+        let file = path(&dir);
+        let mine = Settings {
+            shape: "sharp".into(),
+            time_remaining: true,
+            ..Settings::default()
+        };
+        std::fs::write(&file, serde_json::to_vec(&mine).unwrap()).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&file).is_ok() {
+            // Root reads it anyway: nothing to see.
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let s = Settings::load(&dir);
+        assert_eq!(s, Settings::default());
+        assert!(file.exists() && !dir.join("ui-settings.json.bad").exists());
+        let mut s = s;
+        s.cloud = "calm".into();
+        s.save(&dir);
+        assert!(!newest_written(&file));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(Settings::load(&dir), mine);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
