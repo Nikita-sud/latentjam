@@ -97,6 +97,9 @@ const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 /// Jobs past this are dropped from the old end: they scrolled out of view long ago.
 const QUEUE_LIMIT: usize = 512;
 
+/// The covers' folder in the cache folder.
+pub const DIR: &str = "covers-v1";
+
 /// The service. Dropping it stops the workers once their current job is done.
 pub struct Covers {
     shared: Arc<Shared>,
@@ -105,7 +108,7 @@ pub struct Covers {
 impl Covers {
     /// Starts the workers; results arrive on the returned receiver.
     pub fn start(cache_dir: &Path) -> (Covers, UnboundedReceiver<Done>) {
-        let dir = cache_dir.join("covers-v1");
+        let dir = cache_dir.join(DIR);
         let _ = fs::create_dir_all(&dir);
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),

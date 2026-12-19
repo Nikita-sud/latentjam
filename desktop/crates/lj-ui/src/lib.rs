@@ -9,6 +9,7 @@ mod covers;
 mod fonts;
 mod frames;
 mod i18n;
+mod leftovers;
 mod patch;
 mod place;
 mod prio;
@@ -93,6 +94,8 @@ pub fn outside() -> (OutsideSender, OutsideInbox) {
 pub fn is_playlist_file(path: &std::path::Path) -> bool {
     path.is_file() && path.to_str().is_some_and(lj_library::m3u::is_m3u_file_name)
 }
+
+pub use leftovers::sweep_leftover_temps;
 
 /// The title and words of the message a start shows when another copy of the program uses its
 /// data folder `data`, in the system's language (the settings are that copy's file, so they are
