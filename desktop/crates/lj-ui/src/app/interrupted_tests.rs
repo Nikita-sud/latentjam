@@ -469,3 +469,69 @@ fn a_file_whose_bytes_prove_it_whole_is_said_to_stay_as_it_is() {
     assert_eq!(open_records(&root), 0);
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A save of "New" killed at its first write to the track, and the bytes of the same save run to
+/// its end: the edit.
+fn cut_and_edited(tag: &str) -> (PathBuf, Vec<u8>, Vec<u8>) {
+    quiet();
+    let original = mp3(256);
+    let clean = scratch(&format!("{tag}-clean"));
+    assert!(matches!(
+        save(&clean, &original, &edits("New"), 0, false),
+        Some(WriteResult::Saved { .. })
+    ));
+    let edited = fs::read(track(&clean)).unwrap();
+    fs::remove_dir_all(&clean).unwrap();
+    let root = scratch(tag);
+    assert!(save(&root, &original, &edits("New"), 1, false).is_none());
+    (root, original, edited)
+}
+
+#[test]
+fn finish_now_keeps_an_edit_whose_every_write_landed_before_its_done_mark() {
+    let (root, _, edited) = cut_and_edited("landed");
+    // The rest of the patch reached the file; only the record's `Done` is missing.
+    fs::write(track(&root), &edited).unwrap();
+    assert_eq!(open_records(&root), 1);
+    let done = interrupted::finish(&recovery(&root), &[(KEY.into(), track(&root))]);
+    assert_eq!(done[0].1, Finished::Recovered);
+    assert_eq!(fs::read(track(&root)).unwrap(), edited);
+    assert_eq!(open_records(&root), 0);
+    assert_eq!(
+        interrupted::finish_words(&done),
+        Some(crate::strings::tag_recovery_done(1))
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn finish_now_still_undoes_a_patch_cut_partway() {
+    let (root, original, edited) = cut_and_edited("partway");
+    assert_ne!(fs::read(track(&root)).unwrap(), edited);
+    let done = interrupted::finish(&recovery(&root), &[(KEY.into(), track(&root))]);
+    assert_eq!(done[0].1, Finished::Restored);
+    assert_eq!(fs::read(track(&root)).unwrap(), original);
+    assert_eq!(open_records(&root), 0);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn finish_now_does_not_take_a_file_another_program_changed_in_our_ranges_for_the_edit() {
+    let (root, original, edited) = cut_and_edited("theirs");
+    // The edit landed whole, then another program put a byte of its own in the new title.
+    let at = edited
+        .windows(3)
+        .position(|w| w == b"New")
+        .expect("the new title");
+    let mut theirs = edited.clone();
+    theirs[at + 1] = (0..=255u8)
+        .find(|b| *b != edited[at + 1] && *b != original[at + 1])
+        .unwrap();
+    fs::write(track(&root), &theirs).unwrap();
+    let done = interrupted::finish(&recovery(&root), &[(KEY.into(), track(&root))]);
+    // Left exactly as found, its record open for the user, as before.
+    assert_eq!(done[0].1, Finished::Waiting);
+    assert_eq!(fs::read(track(&root)).unwrap(), theirs);
+    assert_eq!(open_records(&root), 1);
+    fs::remove_dir_all(&root).unwrap();
+}
