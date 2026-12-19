@@ -261,6 +261,20 @@ impl HistoryRecorder {
         }
     }
 
+    /// Quitting: a restore that still holds the log keeps holding it. Its listens are on disk and
+    /// go into the log at the next start, after the restore was finished or undone; only those
+    /// that could not be put there are written now, as at the end of the restore.
+    pub fn quit(&mut self) {
+        let Some(held) = self.held.as_mut() else {
+            return;
+        };
+        let file = &mut self.held_file;
+        held.retain(|event| file.append(&event.serialize()).is_err());
+        if !held.is_empty() {
+            self.release();
+        }
+    }
+
     /// Adds the listens of [`HELD_LISTENS_FILE`] to the log, in their order, and removes the file;
     /// called holding the data folder's lock, with the log read as it is on disk. Safe to stop at
     /// any point: a listen of the file that the log already holds (an adding a stop cut short) is
@@ -794,6 +808,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Quitting while the restore still holds the log: the listen is not written into the log
+    /// being replaced; it is there after the next start.
+    #[test]
+    fn quitting_during_a_hold_leaves_the_listens_for_the_next_start() {
+        let dir = scratch("held-quit");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.hold();
+        recorder.write(listen("during", 3_000), false, 3_000);
+        recorder.quit();
+        assert!(!dir.join("listening_history.log").exists());
+        drop(recorder);
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["during"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Stopped after the adding wrote to the log but before the file went: no listen is added
     /// twice, and those it had not reached yet are added.
     #[test]
@@ -884,6 +914,7 @@ mod tests {
         recorder.write(listen("a", 1_000), false, 1_000);
         recorder.hold();
         recorder.release();
+        recorder.quit();
         recorder.write(listen("b", 2_000), false, 2_000);
         assert_eq!(names_in(&dir), ["listening_history.log"]);
         assert_eq!(ids(&recorder), ["a", "b"]);

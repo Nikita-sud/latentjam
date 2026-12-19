@@ -1502,8 +1502,8 @@ impl PlayerCore {
         self.publish(now, true);
         if let Some(h) = self.history.as_mut() {
             h.flush(now);
-            // Quitting during a restore: what was held is written all the same.
-            h.release();
+            // Quitting during a restore: what was held stays on disk for the next start.
+            h.quit();
         }
         // Quitting while playing comes back paused at the exact place.
         self.save(false);
