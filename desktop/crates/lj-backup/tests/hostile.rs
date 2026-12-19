@@ -63,8 +63,9 @@ fn refused(bytes: &[u8]) -> BackupError {
     last.unwrap()
 }
 
+/// Refused as no backup, or as one cut short (its record counts say so).
 fn is_format(error: &BackupError) -> bool {
-    matches!(error, BackupError::Format(_))
+    matches!(error, BackupError::Format(_) | BackupError::CutShort(_))
 }
 
 #[test]

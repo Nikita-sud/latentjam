@@ -144,6 +144,10 @@ pub struct RestoreReport {
     pub duplicate_decisions_not_kept: usize,
     /// With the settings section: the desktop's settings as the restore leaves them, to apply.
     pub settings: Option<DesktopSettings>,
+    /// The sections a replace left as they were, in the order they are applied: the file has
+    /// nothing for them while this device holds data in them, and does not count its records
+    /// ([`Snapshot::complete`]), so it cannot show it was not cut short there.
+    pub sections_kept: Vec<Section>,
 }
 
 /// The settings the desktop has a switch for, as the backup speaks of them. The UI hands its
@@ -621,6 +625,7 @@ pub fn capture<L: BackupLibrary + ?Sized>(
             .collect(),
         heart_times: Some(heart_times),
         kept_heart_time_lines,
+        complete: true,
     };
     codec::validate(&snapshot)?;
     Ok(snapshot)
@@ -828,6 +833,12 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
 ) -> Result<Plan, BackupError> {
     codec::validate(snapshot)?;
     let stores = Stores::load(files)?;
+    let sections_kept = if mode == RestoreMode::Replace && !snapshot.complete {
+        unproven_emptying(snapshot, sections, &stores, files)?
+    } else {
+        Vec::new()
+    };
+    let sections = &without(sections, &sections_kept);
     let current_tracks = distinct_tracks(library.all_known_tracks()?);
     let resolver = Resolver::new(&current_tracks, &snapshot.tracks);
     let confirmed: HashMap<&str, Option<String>> = snapshot
@@ -881,6 +892,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         duplicate_decisions_applied: 0,
         duplicate_decisions_not_kept: 0,
         settings: None,
+        sections_kept,
     };
     let mut writes: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
@@ -1143,6 +1155,90 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     report.resolved_track_references = resolved_count;
     report.unresolved_track_references = resolved.len() - resolved_count;
     Ok(Plan { report, writes })
+}
+
+/// The sections a replace from `snapshot`, a file that does not count its records, would empty
+/// while this device holds data in them, in the order they are applied. Such a file cut off at the
+/// end of a line reads as a whole, shorter backup: every record after the cut is gone and nothing
+/// tells it. So a section the file has nothing for (no record and no kept line) is not emptied on
+/// the file's word alone; the device's data in it stays.
+fn unproven_emptying(
+    snapshot: &Snapshot,
+    sections: &Sections,
+    stores: &Stores,
+    files: &Files,
+) -> Result<Vec<Section>, BackupError> {
+    let holds_lines = |name: &str| lines(files, name).iter().any(|l| !l.trim().is_empty());
+    let new_sections = snapshot.carries_favorites_and_duplicate_decisions();
+    let mut kept = Vec::new();
+    if sections.playlists
+        && snapshot.playlists.is_empty()
+        && snapshot.kept_playlist_lines.is_empty()
+        && holds_lines(PLAYLISTS_FILE_NAME)
+    {
+        kept.push(Section::Playlists);
+    }
+    if sections.favorites
+        && new_sections
+        && snapshot.favorite_track_reference_ids.is_empty()
+        && !stores.favorites.all()?.is_empty()
+    {
+        kept.push(Section::Favorites);
+    }
+    if sections.listening_history
+        && snapshot.listening_history.is_empty()
+        && snapshot.kept_history_lines.is_empty()
+        && holds_lines(names::LISTENING_HISTORY)
+    {
+        kept.push(Section::ListeningHistory);
+    }
+    if sections.recent_searches
+        && snapshot.recent_searches.is_empty()
+        && !stores.searches.recent(usize::MAX)?.is_empty()
+    {
+        kept.push(Section::RecentSearches);
+    }
+    if sections.hidden_tracks
+        && snapshot.hidden_track_reference_ids.is_empty()
+        && !stores.hidden.is_empty()
+    {
+        kept.push(Section::HiddenTracks);
+    }
+    if sections.smart_exclusions
+        && snapshot.smart_excluded_track_reference_ids.is_empty()
+        && snapshot.smart_excluded_artists.is_empty()
+    {
+        let own = stores.exclusions.load()?;
+        if !own.track_ids.is_empty() || !own.artists.is_empty() {
+            kept.push(Section::SmartExclusions);
+        }
+    }
+    if sections.duplicate_decisions
+        && new_sections
+        && snapshot.duplicate_verdicts.is_empty()
+        && !dismissals::verdicts(stores.dismissals.as_deref()).is_empty()
+    {
+        kept.push(Section::DuplicateDecisions);
+    }
+    Ok(kept)
+}
+
+/// `sections` with each of `kept` off.
+fn without(sections: &Sections, kept: &[Section]) -> Sections {
+    let mut out = *sections;
+    for section in kept {
+        match section {
+            Section::Playlists => out.playlists = false,
+            Section::ListeningHistory => out.listening_history = false,
+            Section::RecentSearches => out.recent_searches = false,
+            Section::HiddenTracks => out.hidden_tracks = false,
+            Section::SmartExclusions => out.smart_exclusions = false,
+            Section::Favorites => out.favorites = false,
+            Section::DuplicateDecisions => out.duplicate_decisions = false,
+            Section::Settings => out.settings = false,
+        }
+    }
+    out
 }
 
 /// `mergedCopySurvivors`: where a restored playlist row, heart or listen lands. On its own track,

@@ -784,3 +784,10 @@ pl.many: Kopia została wyeksportowana. %1$d wierszy historii słuchania, playli
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 pl: Utworów usuniętych z LatentJam nie da się teraz odczytać, więc na razie są widoczne. SMART i analiza czekają, aż będzie można je odczytać; nic nie jest zmieniane.
+
+[backup_sections_kept]
+## A line after "Backup restored" when a replace left sections as they were: the backup has
+## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
+## have been cut short there. %1$s is the sections' names, joined by commas.
+en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+pl: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.

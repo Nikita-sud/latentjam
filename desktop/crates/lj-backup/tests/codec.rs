@@ -47,8 +47,8 @@ pub fn with_look(encoded: &str, rewrite: impl Fn(&str, &str) -> String) -> Strin
                 line.to_owned()
             }
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|line| line + "\n")
+        .collect()
 }
 
 fn k_record(look: &str, style: &str) -> String {
@@ -493,6 +493,8 @@ fn a_version_six_snapshot_keeps_its_sort_orders_on_a_round_trip() {
     let encoded = codec::encode(&pinned).unwrap();
     assert!(encoded.starts_with("LATENTJAM-LOCAL-BACKUP\t6\n"));
     assert!(encoded.contains("O\trecent:ascending\ttitle:ascending\tyear:descending\n"));
+    // A file older than the look record counts no records: it reads as one that does not say.
+    pinned.complete = false;
     assert_eq!(pinned, codec::decode(&encoded).unwrap());
 }
 
@@ -705,14 +707,14 @@ fn page_layout_record_is_optional_but_duplicate_and_malformed_records_are_reject
     let without: String = encoded
         .lines()
         .filter(|l| !l.starts_with("L\t"))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .map(|l| format!("{l}\n"))
+        .collect();
     assert_eq!(
         PageLayout::default(),
         codec::decode(&without).unwrap().settings.page_layout
     );
     fails(&format!("{encoded}L\tLJPL1|tracks|map\n"));
-    fails(&format!("{without}\nL\tbroken\n"));
+    fails(&format!("{without}L\tbroken\n"));
 }
 
 #[test]
