@@ -251,7 +251,9 @@ pub fn read(recovery: &Path, sweep: bool, paths: &HashMap<String, PathBuf>) -> R
 }
 
 /// Finishes `key`'s interrupted saves on the file at `path`, and only those
-/// (TagWriteCoordinator.kt:977 `recoverKey`, opened as `withOpened`). The caller holds [`store`].
+/// (TagWriteCoordinator.kt:977 `recoverKey`, opened as `withOpened`). Unlike the phone, a patch
+/// whose every write landed before its `Done` was journaled keeps the edit
+/// (`TagRecovery::finish`). The caller holds [`store`].
 pub fn recover_key(recovery: &Path, key: &str, path: &Path) -> Finished {
     finish_key(recovery, key, path, false)
 }
@@ -289,7 +291,7 @@ fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished
             if settle {
                 tr.settle(r, &file)
             } else {
-                tr.recover(r, &file)
+                tr.finish(r, &file)
             }
         })
         .collect();
