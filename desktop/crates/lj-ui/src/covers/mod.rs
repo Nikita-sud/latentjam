@@ -761,14 +761,10 @@ mod tests {
         // Larger than twice the ceiling with no pixels behind it: the system's decoder finds
         // nothing to scale, and ours refuses the declared size against its limits before
         // making the 60 000² picture (14 GB) it would need.
-        // Windows' own decoder tolerates the missing pixels and gives a blank picture already
-        // scaled down, which is as safe for memory; there only the size is checked.
+        // Windows' own decoder would give the missing pixels as a blank picture; a PNG whose
+        // data cannot hold its declared size is refused before that decoder is asked.
         let large = png_header(60_000, 60_000);
-        let read = decode_bytes(&large);
-        #[cfg(not(windows))]
-        assert!(read.is_none());
-        #[cfg(windows)]
-        assert!(read.is_none_or(|img| img.width().max(img.height()) <= MAX_EDGE));
+        assert!(decode_bytes(&large).is_none());
         let mut limited =
             image::ImageReader::with_format(io::Cursor::new(&large[..]), image::ImageFormat::Png);
         let mut limits = image::Limits::default();

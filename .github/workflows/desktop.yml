@@ -43,6 +43,10 @@ jobs:
     # and the shipped binary built once on its own (71 s there), the jobs are expected to take
     # about 54 (Windows x64), 50 (Windows arm64), 41 (macOS) and 25 (Linux) minutes. Hosted
     # runners vary: one Windows x64 run went 1.7 times slower throughout.
+    # The tests have grown since: run 50439238566 took 61 minutes on Windows x64 and was stopped
+    # on Windows arm64 at 75 with every test passed (40 minutes of debug tests, 27.5 of release
+    # ones) and the shipped binary still building. Both Windows limits are again about one and a
+    # half times what that run needed.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -53,10 +57,10 @@ jobs:
             timeout: 40
           - name: Windows x64
             os: windows-2025
-            timeout: 80
+            timeout: 95
           - name: Windows arm64
             os: windows-11-arm
-            timeout: 75
+            timeout: 115
           - name: macOS arm64
             os: macos-15
             timeout: 60
