@@ -328,6 +328,11 @@ pub fn m3u_exported_left_out(file: &str, left_out: usize) -> String {
         &[&file, &left_out],
     )
 }
+/// "Backup exported. 3 lines of the listening history, the playlists or the heart times didn't
+/// fit in it and were left out; …"
+pub fn backup_exported_left_out(n: usize) -> String {
+    count(tmpl::backup_exported_left_out, n)
+}
 pub fn m3u_stream(scheme: &str) -> String {
     f(tmpl::m3u_stream(), &[&scheme])
 }

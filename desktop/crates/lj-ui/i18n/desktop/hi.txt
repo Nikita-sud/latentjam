@@ -754,3 +754,13 @@ en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and wa
 en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
 hi.one: प्लेलिस्ट %1$s नाम से सहेजी गई। इसका %2$d ट्रैक इस कंप्यूटर पर नहीं है और छोड़ दिया गया।
 hi.other: प्लेलिस्ट %1$s नाम से सहेजी गई। इसके %2$d ट्रैक इस कंप्यूटर पर नहीं हैं और छोड़ दिए गए।
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+hi.one: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंद के समय की %1$d पंक्ति इसमें नहीं समाई और छोड़ दी गई; वह इस कंप्यूटर पर बनी रहती है।
+hi.other: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंद के समय की %1$d पंक्तियाँ इसमें नहीं समाईं और छोड़ दी गईं; वे इस कंप्यूटर पर बनी रहती हैं।

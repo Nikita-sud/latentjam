@@ -759,3 +759,14 @@ en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and
 uk.one: Плейлист збережено як %1$s. %2$d трек із нього відсутній на цьому комп’ютері й не ввійшов у файл.
 uk.few: Плейлист збережено як %1$s. %2$d треки з нього відсутні на цьому комп’ютері й не ввійшли у файл.
 uk.many: Плейлист збережено як %1$s. %2$d треків з нього відсутні на цьому комп’ютері й не ввійшли у файл.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+uk.one: Резервну копію експортовано. %1$d рядок історії прослуховування, плейлистів або часу позначок «подобається» не вмістився й не ввійшов у копію; він лишається на цьому комп’ютері.
+uk.few: Резервну копію експортовано. %1$d рядки історії прослуховування, плейлистів або часу позначок «подобається» не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
+uk.many: Резервну копію експортовано. %1$d рядків історії прослуховування, плейлистів або часу позначок «подобається» не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.

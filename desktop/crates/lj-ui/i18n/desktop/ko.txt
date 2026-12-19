@@ -749,3 +749,12 @@ ko: 중복 항목을 병합하는 중입니다. 아무것도 변경되지 않았
 en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
 en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
 ko.other: 재생목록을 %1$s(으)로 저장했습니다. 그중 %2$d곡은 이 컴퓨터에 없어 제외되었습니다.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+ko.other: 백업을 내보냈습니다. 감상 기록, 재생목록 또는 좋아요 시각 중 %1$d개 줄은 들어가지 않아 제외되었습니다. 이 컴퓨터에는 그대로 남아 있습니다.

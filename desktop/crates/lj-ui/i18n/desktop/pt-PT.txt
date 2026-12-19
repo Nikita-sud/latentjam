@@ -754,3 +754,13 @@ en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and wa
 en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
 pt-PT.one: Lista guardada como %1$s. %2$d das faixas não está neste computador e ficou de fora.
 pt-PT.other: Lista guardada como %1$s. %2$d das faixas não estão neste computador e ficaram de fora.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+pt-PT.one: Backup exportado. %1$d linha do histórico de audição, das listas ou das datas dos favoritos não coube e ficou de fora; continua neste computador.
+pt-PT.other: Backup exportado. %1$d linhas do histórico de audição, das listas ou das datas dos favoritos não couberam e ficaram de fora; continuam neste computador.

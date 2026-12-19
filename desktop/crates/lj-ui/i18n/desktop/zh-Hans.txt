@@ -749,3 +749,12 @@ zh-Hans: 正在合并重复项。未做任何更改；请稍后再试。
 en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
 en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
 zh-Hans.other: 播放列表已另存为 %1$s。其中 %2$d 首曲目不在这台电脑上，未包含在内。
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+zh-Hans.other: 备份已导出。收听记录、播放列表或收藏时间中有 %1$d 行放不下，未包含在内；它们仍保留在这台电脑上。

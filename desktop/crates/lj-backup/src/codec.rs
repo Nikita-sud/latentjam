@@ -17,6 +17,10 @@
 //! backup and a phone's later settings come back to it. It holds the time each heart was given
 //! (`favorite_times.txt`) as well, by the heart's place among the "F" records, with the lines of
 //! that file this build does not read.
+//!
+//! The "K" field is bounded (as every field, `MAX_ENCODED_FIELD_CHARS`): an export that has more
+//! of those lines than fit carries what fits ([`fit_kept`]) and says how many it left out, rather
+//! than refusing the backup.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -526,12 +530,15 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
     }
     if version >= FIRST_VERSION_WITH_APPEARANCE {
         let look = encode_look(snapshot);
+        // An export makes them fit first (`fit_kept`); a snapshot given as it is may not.
         let kept = !snapshot.kept_history_lines.is_empty()
             || !snapshot.kept_playlist_lines.is_empty()
             || !snapshot.kept_heart_time_lines.is_empty()
             || snapshot.heart_times.as_ref().is_some_and(|t| !t.is_empty());
         if kept && encode_field(&look).is_err() {
-            return error("The kept lines and heart times are too large to fit in a backup");
+            return error(
+                "The kept lines and heart times are too large to fit in a backup (see fit_kept)",
+            );
         }
         w.record(&[
             "K".to_owned(),
@@ -1231,6 +1238,93 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
     };
     validate(&snapshot)?;
     Ok(snapshot)
+}
+
+/// The items `kept` marks; none when it is `None`.
+fn pick<T>(items: Vec<T>, kept: Option<Vec<bool>>) -> Vec<T> {
+    match kept {
+        None => Vec::new(),
+        Some(kept) => items
+            .into_iter()
+            .zip(kept)
+            .filter_map(|(item, keep)| keep.then_some(item))
+            .collect(),
+    }
+}
+
+/// The largest "K" text a field carries (`encode_field`'s bound; the look's added parts are
+/// ASCII, one byte and one UTF-16 unit a character).
+const MAX_LOOK_BYTES: usize = (MAX_ENCODED_FIELD_CHARS - 1) / 2;
+
+/// Makes the kept lines and the heart times fit in the "K" field, so the backup is made whatever
+/// their number: as many as fit, in a fixed order — the heart times first (data this build reads,
+/// a few bytes each), then the heart times' unread lines, the playlists', and the listening log's,
+/// each in its own order; one that does not fit is left out and the next ones are still tried.
+/// Returns how many were left out (0 when everything fits, as almost always).
+pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
+    if snapshot.format_version < FIRST_VERSION_WITH_APPEARANCE {
+        return 0;
+    }
+    if encode_field(&encode_look(snapshot)).is_ok() {
+        return 0;
+    }
+    let times = snapshot.heart_times.take();
+    let heart_lines = std::mem::take(&mut snapshot.kept_heart_time_lines);
+    let playlist_lines = std::mem::take(&mut snapshot.kept_playlist_lines);
+    let history_lines = std::mem::take(&mut snapshot.kept_history_lines);
+    let base = encode_look(snapshot).len();
+    let mut room = MAX_LOOK_BYTES.saturating_sub(base);
+    let mut left_out = 0;
+    // Which items of a key fit: `;key=` once, then each item, with a comma before every one but
+    // the first. `None` when not even the key fits. The key is written when an item is, or
+    // always (the heart times, whose empty value says "none").
+    let mut take = |key: &str, costs: Vec<usize>, always: bool| -> Option<Vec<bool>> {
+        let mut used = key.len() + 2;
+        if used > room {
+            left_out += costs.len();
+            return None;
+        }
+        let mut any = false;
+        let kept: Vec<bool> = costs
+            .iter()
+            .map(|cost| {
+                let cost = cost + usize::from(any);
+                let fits = used + cost <= room;
+                if fits {
+                    used += cost;
+                    any = true;
+                } else {
+                    left_out += 1;
+                }
+                fits
+            })
+            .collect();
+        if any || always {
+            room -= used;
+        }
+        Some(kept)
+    };
+    let hex_costs = |lines: &[String]| lines.iter().map(|l| 2 * l.len()).collect::<Vec<_>>();
+    if let Some(times) = times {
+        let places = favorite_places(snapshot);
+        let costs = times
+            .iter()
+            .map(|(id, at)| {
+                places
+                    .get(id.as_str())
+                    .map_or(0, |p| heart_time_text(*p, *at).len())
+            })
+            .collect();
+        let kept = take(HEART_TIMES_KEY, costs, true);
+        snapshot.heart_times = kept.is_some().then(|| pick(times, kept));
+    }
+    let kept = take(HEART_TIMES_KEPT_KEY, hex_costs(&heart_lines), false);
+    snapshot.kept_heart_time_lines = pick(heart_lines, kept);
+    let kept = take(PLAYLISTS_KEPT_KEY, hex_costs(&playlist_lines), false);
+    snapshot.kept_playlist_lines = pick(playlist_lines, kept);
+    let kept = take(HISTORY_KEPT_KEY, hex_costs(&history_lines), false);
+    snapshot.kept_history_lines = pick(history_lines, kept);
+    left_out
 }
 
 /// Scans record boundaries without splitting the whole text first (`RecordCursor`).
