@@ -12,6 +12,8 @@
 //!   hides the others, or hands their files to the caller to delete (the window moves them to
 //!   the Trash). It deletes no file itself and writes no music file. The desktop adds what the
 //!   phone has not: a [`merge::MergeJournal`] from which [`merge::undo_merge`] puts it all back.
+//! - [`pending`]: the record of a merge under way, from which a merge the program did not see to
+//!   its end is finished at the next start.
 //!
 //! The "not duplicates" verdicts and the record of merged copies live in `lj_backup`
 //! (`dismissals`, `merges`), because a backup restore reads both.
@@ -22,6 +24,7 @@
 
 pub mod groups;
 pub mod merge;
+pub mod pending;
 pub mod records;
 pub mod scan;
 
@@ -32,8 +35,8 @@ pub use groups::{
 };
 pub use merge::{
     can_delete_duplicate_files, carry_smart_exclusions, duplicate_copies_to_remove, has_file,
-    journal_without, merge_duplicate_group, merged_membership, perform_duplicate_merge, undo_merge,
-    MergeError, MergeHooks, MergeJournal, MergeOutcome,
+    journal_without, merge_duplicate_group, merged_membership, perform_duplicate_merge,
+    perform_merge_of, undo_merge, MergeError, MergeHooks, MergeJournal, MergeOutcome,
 };
 pub use scan::{
     audio_duplicate_groups, find_audio_duplicates, is_duplicate_pair, is_duplicate_verdict,
