@@ -273,6 +273,12 @@ fr: Enregistré dans le fichier lui-même, pour que toutes les apps voient la co
 en: will be removed
 fr: à supprimer
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+fr: Les tags de ce fichier ont changé après l'ouverture du formulaire. Fermez le formulaire et rouvrez-le pour les voir tels qu'ils sont maintenant.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

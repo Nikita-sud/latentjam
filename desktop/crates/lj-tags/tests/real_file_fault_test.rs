@@ -26,9 +26,11 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use lj_tags::tag_io::RandomAccessSource;
+use lj_tags::tag_model::{CoverInfo, TagEdits, TagSnapshot};
 use lj_tags::write::{
-    AtomicReplacer, DurableWriter, FileRecoveryDirectory, FileTargetFile, RecoveryDirectory,
-    RenameReplacer, ReplaceWay, TagRecovery, TargetFile, WriteResult,
+    AtomicReplacer, DurableWriter, FileRecoveryDirectory, FileTargetFile, Outcome,
+    RecoveryDirectory, RenameReplacer, ReplaceWay, TagRecovery, TargetFile, TrackCondition,
+    WriteResult,
 };
 use support::write_fixtures::{self, Case};
 
@@ -484,6 +486,200 @@ fn faulted(case: &Case, atomic: bool, link: Link, at: u32, fault: Fault) -> (Str
     still_linked(&place, case, "the save after recovery");
     fs::remove_dir_all(&place.root).unwrap();
     (result, edited)
+}
+
+/// What the editor's form shows of a file, and a save leaves as it is unless it is asked to: its
+/// eleven fields, the cover and how many other pictures it holds.
+type Shown = (Vec<Option<String>>, Option<CoverInfo>, i32);
+
+fn shown(t: &TagSnapshot) -> Shown {
+    let n = |v: Option<i32>| v.map(|n| n.to_string());
+    (
+        vec![
+            t.title.clone(),
+            t.artist.clone(),
+            t.album.clone(),
+            t.album_artist.clone(),
+            t.genre.clone(),
+            t.year.clone(),
+            n(t.track_number),
+            n(t.track_total),
+            n(t.disc_number),
+            n(t.disc_total),
+            t.lyrics.clone(),
+        ],
+        t.cover.clone(),
+        t.other_pictures,
+    )
+}
+
+fn tags_of(bytes: &[u8]) -> TagSnapshot {
+    lj_tags::read_tags_to_show(&lj_tags::tag_io::ByteArraySource::new(bytes))
+        .unwrap()
+        .expect("tags")
+}
+
+const SETTLED_GENRE: &str = "Settled genre";
+
+/// The editor's next save of the track after a fault at step `at`, as the desktop's form makes
+/// it (lj-ui `tagform::save`): the form is filled from the track when every open record finds it
+/// whole (the library shows only such a track), else it is a form still open from before the
+/// faulted save, filled from the original. Every open record is settled; the save of a new
+/// genre goes ahead only when the track still shows what the form was filled from, and then the
+/// track shows exactly that plus the genre. A save that does not go ahead leaves a whole track.
+/// Returns how it went.
+fn editor_save_after(case: &Case, atomic: bool, at: u32, fault: Fault) -> String {
+    let expected = write_fixtures::expected(case);
+    let place = place(case, &format!("editor-{at}-{fault:?}-{atomic}"), Link::None);
+    let renamer = resolver(&place);
+    let replacer = || atomic.then(|| renamer.as_ref().expect(ONE_VOLUME) as &dyn AtomicReplacer);
+    {
+        let steps = Steps::new(at, fault);
+        let store = FaultyStore {
+            inner: &place.store,
+            steps: steps.clone(),
+        };
+        let faulty = renamer.as_ref().map(|inner| FaultyReplacer {
+            inner,
+            steps: steps.clone(),
+        });
+        let writer = DurableWriter::new(
+            &store,
+            ids(),
+            atomic.then(|| faulty.as_ref().expect(ONE_VOLUME) as &dyn AtomicReplacer),
+        );
+        let target = Faulty {
+            inner: Box::new(FileTargetFile::open(&place.track).unwrap()),
+            steps,
+        };
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            writer.write(&key(&place), &target, &case.edits, None, None)
+        }));
+    }
+    let what = format!("{}: editor after {fault:?} at step {at}", case.name);
+    let recovery = TagRecovery::new(&place.store, replacer());
+    let records = recovery.pending().unwrap();
+    let before = fs::read(&place.track).unwrap();
+    let shown_whole = {
+        let track = FileTargetFile::open(&place.track).unwrap();
+        records.iter().all(|r| {
+            recovery.condition(r, Some(&track as &dyn RandomAccessSource)) == TrackCondition::Whole
+        })
+    };
+    let seen = if shown_whole {
+        tags_of(&before)
+    } else {
+        tags_of(&case.original)
+    };
+    for record in &records {
+        let target = FileTargetFile::open(&place.track).unwrap();
+        let outcome = recovery.settle(record, &target);
+        assert!(
+            matches!(outcome, Outcome::Completed | Outcome::RolledBack),
+            "{what}: settled {:?} as {outcome:?}",
+            record.state
+        );
+    }
+    recovery.sweep();
+    assert!(place.store.names().unwrap().is_empty(), "{what}: store");
+    let now = fs::read(&place.track).unwrap();
+    assert!(
+        now == case.original || now == expected,
+        "{what}: the track is not whole after settling"
+    );
+    if shown_whole {
+        assert_eq!(
+            before, now,
+            "{what}: a whole track was written while settled"
+        );
+    }
+    let mut wanted = shown(&seen);
+    if shown(&tags_of(&now)) != wanted {
+        // The editor refuses and asks for the form to be opened again; only a form filled
+        // before the track was finished or undone can be out of date.
+        assert!(
+            !shown_whole,
+            "{what}: a form filled from the whole track is out of date"
+        );
+        fs::remove_dir_all(&place.root).unwrap();
+        return "refused".to_string();
+    }
+    let genre = TagEdits {
+        genre: Some(SETTLED_GENRE.to_string()),
+        ..TagEdits::default()
+    };
+    let writer = DurableWriter::new(&place.store, ids(), replacer());
+    let target = FileTargetFile::open(&place.track).unwrap();
+    let saved = writer.write(&key(&place), &target, &genre, None, None);
+    drop(target);
+    assert!(
+        matches!(saved, WriteResult::Saved { .. } | WriteResult::NoChange),
+        "{what}: {saved:?}"
+    );
+    wanted.0[4] = Some(SETTLED_GENRE.to_string());
+    assert_eq!(
+        wanted,
+        shown(&tags_of(&fs::read(&place.track).unwrap())),
+        "{what}: the track is not what the form showed plus the new genre"
+    );
+    fs::remove_dir_all(&place.root).unwrap();
+    let states: Vec<String> = records.iter().map(|r| format!("{:?}", r.state)).collect();
+    format!(
+        "{} {} {states:?}",
+        if shown_whole { "shown" } else { "stale form" },
+        if now == expected {
+            "kept edit"
+        } else {
+            "original"
+        }
+    )
+}
+
+fn editor_every_step(cases: Vec<Case>, atomic: bool, must: &[&str]) {
+    quiet_hook();
+    let mut tally = std::collections::BTreeMap::<String, u32>::new();
+    for case in &cases {
+        let total = steps_of(case, atomic, Link::None);
+        for at in 1..=total {
+            for fault in [Fault::Error, Fault::Torn, Fault::Death] {
+                let how = editor_save_after(case, atomic, at, fault);
+                *tally.entry(format!("{fault:?} -> {how}")).or_default() += 1;
+            }
+        }
+    }
+    println!("editor saves after a fault (atomic: {atomic}): {tally:#?}");
+    for state in must {
+        assert!(
+            tally.keys().any(|k| k.contains(state)),
+            "{state}: {tally:#?}"
+        );
+    }
+}
+
+#[test]
+fn after_every_step_of_an_in_place_save_the_next_save_keeps_what_the_form_showed() {
+    // The narrow window: the patch verified, `Done` not yet journaled. The edit the library shows
+    // is kept, not rolled back under the form.
+    let kept = &["shown kept edit [\"PatchPrepared\"]"];
+    editor_every_step(write_fixtures::in_place(), false, kept);
+    editor_every_step(write_fixtures::covers_in_place(), false, kept);
+}
+
+#[test]
+fn after_every_step_of_a_copy_over_rewrite_the_next_save_keeps_what_the_form_showed() {
+    // A prepared rewrite under a form that shows the original is dropped, not finished forward.
+    let dropped = &["shown original [\"ReplacePrepared\"]"];
+    editor_every_step(write_fixtures::rewrites(), false, dropped);
+    editor_every_step(write_fixtures::cover_rewrites(), false, dropped);
+}
+
+#[test]
+fn after_every_step_of_an_atomic_rewrite_the_next_save_keeps_what_the_form_showed() {
+    editor_every_step(
+        write_fixtures::rewrites(),
+        true,
+        &["shown original [\"ReplacePrepared\"]"],
+    );
 }
 
 fn every_step(cases: Vec<Case>, atomic: bool) {

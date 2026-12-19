@@ -273,6 +273,12 @@ hi: फ़ाइल में ही सहेजा जाता है, इस
 en: will be removed
 hi: हटाया जाएगा
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+hi: फ़ॉर्म खुलने के बाद इस फ़ाइल के टैग बदल गए। उन्हें अभी जैसे हैं वैसे देखने के लिए फ़ॉर्म बंद करके फिर से खोलें।
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

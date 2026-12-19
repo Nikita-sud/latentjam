@@ -273,6 +273,12 @@ pl: Zapisywane w samym pliku, więc poprawkę zobaczą wszystkie aplikacje.
 en: will be removed
 pl: zostanie usunięte
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+pl: Tagi tego pliku zmieniły się po otwarciu formularza. Zamknij formularz i otwórz go ponownie, aby zobaczyć je w obecnej postaci.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

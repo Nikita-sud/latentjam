@@ -10,7 +10,10 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use lj_tags::tag_model::{TagEdits, TagRefusal};
-use lj_tags::write::{DurableWriter, Journal, JournalState, Outcome, TargetFile, WriteResult};
+use lj_tags::write::{
+    DurableWriter, Journal, JournalState, KeptCopy, Outcome, TagRecovery, TargetFile,
+    TrackCondition, WriteResult,
+};
 use lj_tags::write_plan::WritePlan;
 use support::crash_harness::{after_process_death, everywhere, recover_all};
 use support::wrappers::{FlippingFile, HookedDirectory};
@@ -316,5 +319,144 @@ fn a_process_killed_anywhere_in_the_writers_own_roll_back_and_then_a_power_loss_
 ) {
     for case in in_place() {
         after_process_death(&case, false, true);
+    }
+}
+
+/// The track after `interrupted`, with the patch's writes all landed: the save was cut after its
+/// patch verified and before `Done` was journaled.
+fn applied(case: &Case) -> FaultFiles {
+    let files = interrupted(case, None);
+    files.put(TRACK, &expected(case));
+    files
+}
+
+fn settle_all(files: &FaultFiles) -> Vec<Outcome> {
+    let recovery = TagRecovery::new(&files.directory, None);
+    let outcomes = recovery
+        .pending()
+        .unwrap()
+        .iter()
+        .map(|r| recovery.settle(r, &files.track(TRACK)))
+        .collect();
+    recovery.sweep();
+    outcomes
+}
+
+#[test]
+fn settling_a_complete_patch_keeps_the_edit_the_library_shows() {
+    for case in in_place() {
+        let files = applied(&case);
+        assert_eq!(
+            vec![Outcome::Completed],
+            settle_all(&files),
+            "{}",
+            case.name
+        );
+        assert_eq!(expected(&case), files.track_bytes(TRACK), "{}", case.name);
+        assert_eq!(BTreeSet::new(), files.store_names(), "{}", case.name);
+        // Finish, unlike a save, still undoes it, as the phone does.
+        let files = applied(&case);
+        assert_eq!(vec![Outcome::RolledBack], recover_all(&files, false));
+        assert_eq!(case.original, files.track_bytes(TRACK), "{}", case.name);
+    }
+}
+
+#[test]
+fn settling_an_untouched_track_closes_the_patch_as_rolled_back() {
+    let case = first();
+    let files = interrupted(&case, None);
+    files.put(TRACK, &case.original);
+    assert_eq!(vec![Outcome::RolledBack], settle_all(&files));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn settling_a_patch_the_writer_was_rolling_back_rolls_it_back_even_when_complete() {
+    // `RollingBack`: the writer found the edit wrong. Its bytes are not kept, whatever they are.
+    let case = first();
+    let files = applied(&case);
+    let journal = Journal::new(&files.directory);
+    let open = journal.open().unwrap();
+    journal
+        .append(&open[0].with_state(JournalState::RollingBack))
+        .unwrap();
+    assert_eq!(vec![Outcome::RolledBack], settle_all(&files));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn settling_a_track_cut_mid_patch_rolls_it_back() {
+    let case = first();
+    let files = interrupted(&case, None);
+    let WritePlan::InPlacePatch(p) = plan(&case) else {
+        panic!("{}", case.name)
+    };
+    let w = &p.writes()[0];
+    // Half of the first write landed.
+    files.put(TRACK, &case.original);
+    files
+        .track(TRACK)
+        .write_at(w.offset as u64, &w.bytes[..w.bytes.len() / 2])
+        .unwrap();
+    assert_eq!(vec![Outcome::RolledBack], settle_all(&files));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+}
+
+/// Another tagger rewrote the bytes of our first write, at the same size, after the crash.
+fn rewritten_by_another_tagger(case: &Case, landed: usize) -> FaultFiles {
+    let files = interrupted(case, None);
+    let WritePlan::InPlacePatch(p) = plan(case) else {
+        panic!("{}", case.name)
+    };
+    let w = &p.writes()[0];
+    files.put(TRACK, &case.original);
+    let t = files.track(TRACK);
+    t.write_at(w.offset as u64, &w.bytes[..landed.min(w.bytes.len())])
+        .unwrap();
+    let start = w.offset as usize;
+    let theirs: Vec<u8> = (0..w.bytes.len())
+        .map(|i| {
+            // Neither the original's byte nor ours.
+            let (old, new) = (case.original[start + i], w.bytes[i]);
+            (0..=255u8).find(|b| *b != old && *b != new).unwrap()
+        })
+        .collect();
+    t.write_at(w.offset as u64, &theirs).unwrap();
+    t.force().unwrap();
+    files
+}
+
+#[test]
+fn recovery_does_not_put_our_original_over_another_taggers_edit_in_our_ranges() {
+    let case = first();
+    for landed in [0, 1, usize::MAX] {
+        let files = rewritten_by_another_tagger(&case, landed);
+        let found = files.track_bytes(TRACK);
+        // Left exactly as found, and so is the store, for the user to decide on.
+        assert_eq!(vec![Outcome::Stuck], recover_all(&files, false), "{landed}");
+        assert_eq!(found, files.track_bytes(TRACK), "{landed}");
+        let recovery = TagRecovery::new(&files.directory, None);
+        let open = recovery.pending().unwrap();
+        assert_eq!(1, open.len(), "{landed}");
+        assert_eq!(
+            TrackCondition::MayBeTorn,
+            recovery.condition(&open[0], Some(&files.track(TRACK)))
+        );
+        // A save waits for it too.
+        assert_eq!(vec![Outcome::Stuck], settle_all(&files), "{landed}");
+        assert_eq!(found, files.track_bytes(TRACK), "{landed}");
+        // Forget keeps the original beside the track first; the track keeps their edit.
+        files.put("copy", &[]);
+        let kept = recovery
+            .keep_whole_copy(&open[0], Some(&files.track(TRACK)), &files.track("copy"))
+            .unwrap();
+        assert_eq!(Some(KeptCopy::Original), kept, "{landed}");
+        assert_eq!(case.original, files.track_bytes("copy"), "{landed}");
+        recovery.abandon(&open[0]);
+        recovery.sweep();
+        assert_eq!(found, files.track_bytes(TRACK), "{landed}");
+        assert_eq!(BTreeSet::new(), files.store_names(), "{landed}");
     }
 }
