@@ -7,8 +7,9 @@
 //! The phone's local backup on the desktop: the same `.ljbackup` document, written from and
 //! restored into the desktop's data folder (the files the phone keeps under the same names:
 //! `playlists.txt`, `favorites.txt`, `listening_history.log`, `recent_searches.txt`,
-//! `hidden_tracks.txt`, `smart_exclusions.txt`), with the phone's rule for matching a backup's
-//! tracks to this library.
+//! `hidden_tracks.txt`, `smart_exclusions.txt`; and the desktop's `favorite_times.txt`, carried
+//! where the phone's reader skips it), with the phone's rule for matching a backup's tracks to
+//! this library.
 //!
 //! Two files are the backup's own: `duplicate_dismissals.txt` keeps the duplicate finder's
 //! verdicts (`duplicate_merges.txt`, its merges, is read by a restore and never carried) and `backup_settings.txt` the phone settings the desktop has no switch for, so a

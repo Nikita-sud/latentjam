@@ -410,6 +410,8 @@ fn a_file_that_is_no_backup_changes_nothing() {
     let root = scratch("invalid");
     let mut a = window(&root);
     a.x.stores.toggle_favorites(&["d03".to_string()]).unwrap();
+    // The window records the heart's time as it takes the change (a file a backup carries too).
+    let _ = a.update(Message::Nothing);
     let before = files(&root.join("data"));
     let path = root.join("notes.ljbackup");
     std::fs::write(&path, "LATENTJAM-LOCAL-BACKUP\t99\nnonsense\n").unwrap();
