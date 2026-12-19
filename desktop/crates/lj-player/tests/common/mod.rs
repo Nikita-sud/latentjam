@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lj_core::{
@@ -181,6 +181,10 @@ pub struct Device {
     pub events: Arc<Mutex<VecDeque<OutputEvent>>>,
     pub opened: Arc<Mutex<Vec<PcmFormat>>>,
     pub fail_open: Arc<AtomicBool>,
+    /// A suspended stream resumed (`set_paused(false)` while paused).
+    pub resumes: Arc<AtomicU64>,
+    /// A running stream suspended (`set_paused(true)` while running).
+    pub suspends: Arc<AtomicU64>,
 }
 
 /// A device that runs at its own format (as a mixer that keeps its rate) and renders only when
@@ -203,7 +207,14 @@ impl AudioOutput for ManualOutput {
         Ok(())
     }
     fn set_paused(&mut self, paused: bool) {
-        self.0.paused.store(paused, Ordering::SeqCst);
+        if self.0.paused.swap(paused, Ordering::SeqCst) != paused {
+            let count = if paused {
+                &self.0.suspends
+            } else {
+                &self.0.resumes
+            };
+            count.fetch_add(1, Ordering::SeqCst);
+        }
     }
     fn stop(&mut self) {
         *self.0.callback.lock().unwrap() = None;
@@ -276,6 +287,8 @@ impl Rig {
             events: Arc::new(Mutex::new(VecDeque::new())),
             opened: Arc::new(Mutex::new(Vec::new())),
             fail_open: Arc::new(AtomicBool::new(false)),
+            resumes: Arc::new(AtomicU64::new(0)),
+            suspends: Arc::new(AtomicU64::new(0)),
         };
         let clock = Arc::new(AtomicI64::new(1_765_000_000_000));
         let c = clock.clone();

@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -100,11 +101,14 @@ impl DecoderFactory for GatedDecoders {
     }
 }
 
-/// The null output, with events the test makes up and the wake it was given.
+/// The null output, with events the test makes up and the wake it was given; it counts the
+/// stream's resumes and suspensions.
 #[derive(Clone, Default)]
 struct Events {
     queue: Arc<Mutex<VecDeque<OutputEvent>>>,
     wake: Arc<Mutex<Option<Wake>>>,
+    resumes: Arc<AtomicU64>,
+    suspends: Arc<AtomicU64>,
 }
 
 impl Events {
@@ -134,6 +138,12 @@ impl AudioOutput for EventOutput {
         self.inner.start(render)
     }
     fn set_paused(&mut self, paused: bool) {
+        let count = if paused {
+            &self.events.suspends
+        } else {
+            &self.events.resumes
+        };
+        count.fetch_add(1, Ordering::SeqCst);
         self.inner.set_paused(paused);
     }
     fn stop(&mut self) {
@@ -157,19 +167,31 @@ struct Rig {
 }
 
 fn rig(data_dir: Option<PathBuf>) -> Rig {
+    rig_with_clock(data_dir, None)
+}
+
+/// As [`rig`], on the test's clock when given (the player's own otherwise).
+fn rig_with_clock(data_dir: Option<PathBuf>, clock: Option<Arc<AtomicI64>>) -> Rig {
     let events = Events::default();
     let gate = Gate::default();
-    let core = PlayerCore::new(
-        PlayerConfig {
-            data_dir,
-            ..PlayerConfig::default()
-        },
-        Arc::new(GatedDecoders(gate.clone())),
-        Box::new(EventOutput {
-            inner: NullOutput::new(None),
-            events: events.clone(),
-        }),
-    );
+    let config = PlayerConfig {
+        data_dir,
+        ..PlayerConfig::default()
+    };
+    let factory = Arc::new(GatedDecoders(gate.clone()));
+    let output = Box::new(EventOutput {
+        inner: NullOutput::new(None),
+        events: events.clone(),
+    });
+    let core = match clock {
+        Some(clock) => PlayerCore::with_clock(
+            config,
+            factory,
+            output,
+            Box::new(move || clock.load(Ordering::SeqCst)),
+        ),
+        None => PlayerCore::new(config, factory, output),
+    };
     Rig {
         player: Player::start(core),
         events,
@@ -324,18 +346,148 @@ fn a_paused_player_sleeps_once_its_pause_has_settled() {
     assert_eq!(r.player.iterations() - before, 1, "a loudness result");
     assert_rests(&r.player, "after a loudness result");
 
-    // A command wakes the stream for its half second of quiet, then all rests again.
+    // A command: one wake, and the stream stays suspended.
+    let resumes = r.events.resumes.load(Ordering::SeqCst);
     let before = r.player.iterations();
     r.player.send(Command::SetVolume(0.5));
     let took = wait_for(&r.player, PROMPT, "the volume", |s| s.volume == 0.5);
     assert!(took < PROMPT, "{took:?}");
-    let after = settle(&r.player, Duration::from_millis(1_200));
-    assert!(
-        after - before <= 60,
-        "{} wakes for one command",
-        after - before
-    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.player.iterations() - before, 1, "a command");
+    assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes, "resumed");
     assert_rests(&r.player, "after a command");
+    drop(r);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every kind of command at rest, on the thread: one wake each and no resume of the stream,
+/// counted, not timed. The test's clock moves only when the test moves it, so no deadline falls
+/// due by itself; each command is sent once the one before it is seen handled.
+#[test]
+fn each_command_at_rest_wakes_the_thread_once_and_never_the_stream() {
+    let dir = scratch("commands");
+    let path = dir.join("tone.wav");
+    tone(&path, 5.0);
+    let other = dir.join("other.wav");
+    tone(&other, 5.0);
+    let clock = Arc::new(AtomicI64::new(1_765_000_000_000));
+    let r = rig_with_clock(Some(dir.join("data")), Some(clock.clone()));
+    r.player.send(Command::PlayTracks {
+        tracks: vec![track(&path, 5.0)],
+        index: 0,
+    });
+    // The position is published on the test's clock: it moves while the music plays.
+    let start = Instant::now();
+    while !(r.player.state().playing && r.player.state().position_ms > 200) {
+        clock.fetch_add(100, Ordering::SeqCst);
+        assert!(start.elapsed() < Duration::from_secs(20), "never played");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    r.player.send(Command::Pause);
+    wait_for(&r.player, Duration::from_secs(20), "paused", |s| !s.playing);
+    // The fade runs on the device's time; the quiet before the suspension and the pause's
+    // settling in the history on the test's clock, moved past both at once.
+    let start = Instant::now();
+    while r.events.suspends.load(Ordering::SeqCst) == 0 {
+        clock.fetch_add(5_000, Ordering::SeqCst);
+        assert!(start.elapsed() < Duration::from_secs(20), "never suspended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(r.events.suspends.load(Ordering::SeqCst), 1);
+    // The suspension's tick, then at most one for the settling, both before this command is
+    // read: from its wake on, the count is exact.
+    r.player.send(Command::SetVolume(0.9));
+    wait_for(&r.player, Duration::from_secs(20), "the marker", |s| {
+        s.volume == 0.9
+    });
+    let resumes = r.events.resumes.load(Ordering::SeqCst);
+    let base = r.player.iterations();
+
+    let other_track = TrackDescriptor {
+        title: Some("other".into()),
+        duration_ms: Some(5_000),
+        audio_uri: Some(other.to_string_lossy().into_owned()),
+        ..TrackDescriptor::new(TrackId("id:other".into()))
+    };
+    type Check = Box<dyn Fn(&PlayerState) -> bool>;
+    let commands: Vec<(Command, Check)> = vec![
+        (Command::SetVolume(0.4), Box::new(|s| s.volume == 0.4)),
+        (
+            Command::SetRepeat(lj_playback::model::RepeatMode::All),
+            Box::new(|s| s.repeat == lj_playback::model::RepeatMode::All),
+        ),
+        (
+            Command::SetShuffle(true),
+            Box::new(|s| s.shuffle_mode == lj_playback::model::ShuffleMode::On),
+        ),
+        (
+            Command::SetShuffle(false),
+            Box::new(|s| s.shuffle_mode == lj_playback::model::ShuffleMode::Off),
+        ),
+        (
+            Command::SetCrossfadeSeconds(4),
+            Box::new(|s| s.crossfade_seconds == 4),
+        ),
+        (
+            Command::AddToQueue(other_track.clone()),
+            Box::new(|s| s.queue.len() == 2),
+        ),
+        (
+            Command::MoveQueueItem { from: 1, to: 0 },
+            Box::new(|s| s.queue_index == 1),
+        ),
+        (
+            Command::RemoveQueueItem(0),
+            Box::new(|s| s.queue.len() == 1),
+        ),
+        (Command::SeekTo(3_000), Box::new(|s| s.position_ms == 3_000)),
+        // Within half a second of the last on the clock: still published at once.
+        (Command::SeekTo(2_000), Box::new(|s| s.position_ms == 2_000)),
+        (
+            Command::SetOutputLevel {
+                millibels: -600,
+                route: None,
+            },
+            Box::new(|s| s.equalizer.preamp == -600),
+        ),
+        (Command::SetVolume(0.6), Box::new(|s| s.volume == 0.6)),
+    ];
+    let count = commands.len() as u64;
+    for (command, seen) in commands {
+        let what = format!("{command:?}").chars().take(60).collect::<String>();
+        r.player.send(command);
+        wait_for(&r.player, Duration::from_secs(20), &what, |s| seen(s));
+        assert_eq!(
+            r.events.resumes.load(Ordering::SeqCst),
+            resumes,
+            "{what}: the stream was resumed"
+        );
+    }
+    // A last command catches any wake between or after the others.
+    r.player.send(Command::SetVolume(0.7));
+    wait_for(&r.player, Duration::from_secs(20), "the last", |s| {
+        s.volume == 0.7
+    });
+    assert_eq!(r.player.iterations() - base, count + 1, "wakes");
+    assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes);
+    assert_eq!(r.events.suspends.load(Ordering::SeqCst), 1);
+    assert!(!r.player.state().playing);
+
+    // Play resumes it, once, and the music goes on from the seek.
+    r.player.send(Command::Play);
+    wait_for(&r.player, Duration::from_secs(20), "playing again", |s| {
+        s.playing
+    });
+    assert_eq!(r.events.resumes.load(Ordering::SeqCst), resumes + 1);
+    let start = Instant::now();
+    while r.player.state().position_ms <= 2_100 {
+        clock.fetch_add(100, Ordering::SeqCst);
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "not past the seek"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     drop(r);
     let _ = std::fs::remove_dir_all(&dir);
 }
