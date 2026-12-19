@@ -95,6 +95,9 @@ pub struct HistoryRecorder {
     smart_queue_ids: HashSet<lj_history::types::TrackId>,
     /// The data folder, where the duplicate finder keeps its merges (`duplicate_merges.txt`).
     data_dir: PathBuf,
+    /// Tests: the held listens' files cannot be removed (a busy file on Windows).
+    #[cfg(test)]
+    held_delete_fails: bool,
 }
 
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
@@ -139,6 +142,8 @@ impl HistoryRecorder {
             smart_queue: None,
             smart_queue_ids: HashSet::new(),
             data_dir: data_dir.to_path_buf(),
+            #[cfg(test)]
+            held_delete_fails: false,
         };
         if recorder.held_on_disk {
             let _data = lj_backup::device::lock_data();
@@ -202,27 +207,51 @@ impl HistoryRecorder {
 
     /// The log was cleared elsewhere: the listen in progress began before that and is not
     /// written into the emptied log; the next play is recorded.
+    ///
+    /// The listens a restore holds began before the clearing too, and go first: a held file left
+    /// behind would put them back into the emptied log at the next write. One that cannot be
+    /// removed (busy) is emptied in place instead; one that can be neither fails the clearing
+    /// before anything is cleared, so no half of it is kept.
     pub fn forget(&mut self) -> lj_history::Result<()> {
+        let _data = lj_backup::device::lock_data();
+        self.read_again_after_a_restore();
+        if self.held_on_disk {
+            let path = self.held_file.path().to_path_buf();
+            self.held_on_disk = !self.clear_held(&path)?;
+        }
+        if let Some(held) = self.held.as_mut() {
+            held.clear();
+        }
         self.tracker = HistorySessionTracker::default();
         self.ignore_play_in_progress();
         // The impression log goes with the history (App.kt's clear history).
         if let Err(e) = self.smart_log.forget_all() {
             eprintln!("[history] the SMART log could not be cleared: {e}");
         }
-        let _data = lj_backup::device::lock_data();
-        self.read_again_after_a_restore();
-        // The listens a restore holds began before the clearing too.
-        if let Some(held) = self.held.as_mut() {
-            held.clear();
-        }
-        if self.held_on_disk {
-            let path = self.held_file.path().to_path_buf();
-            match lj_core::atomic_file::while_busy(|| lj_history::files::delete_durably(&path)) {
-                Ok(()) => self.held_on_disk = false,
-                Err(e) => eprintln!("[history] the held listens could not be cleared: {e}"),
+        self.history.clear()
+    }
+
+    /// Clears a held listens' file for [`forget`](Self::forget): `true` when it is gone, `false`
+    /// when it could only be emptied (it holds no listen; the next adding removes it).
+    fn clear_held(&self, path: &Path) -> std::io::Result<bool> {
+        let error = match self.delete_held(path) {
+            Ok(()) => return Ok(true),
+            Err(e) => e,
+        };
+        eprintln!("[history] the held listens could not be removed ({error}); emptied instead");
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(path)
+            .and_then(|file| file.sync_all())
+        {
+            Ok(()) => Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(e) => {
+                eprintln!("[history] nor emptied ({e}); the history is not cleared");
+                Err(error)
             }
         }
-        self.history.clear()
     }
 
     /// A local backup restore is about to rewrite the log: listens that finish are kept back
@@ -327,13 +356,22 @@ impl HistoryRecorder {
         let gone = if unreadable > 0 {
             lj_core::atomic_file::keep_aside(&path, "history").map(drop)
         } else {
-            lj_core::atomic_file::while_busy(|| lj_history::files::delete_durably(&path))
+            self.delete_held(&path)
         };
         match gone {
             Ok(()) => self.held_on_disk = false,
             // Every listen of it is in the log: the next adding finds them there.
             Err(e) => eprintln!("[history] the held listens' file stays: {e}"),
         }
+    }
+
+    /// Removes a held listens' file, again while it is busy; a missing one is already gone.
+    fn delete_held(&self, path: &Path) -> std::io::Result<()> {
+        #[cfg(test)]
+        if self.held_delete_fails {
+            return Err(std::io::Error::other("held by another program (test)"));
+        }
+        lj_core::atomic_file::while_busy(|| lj_history::files::delete_durably(path))
     }
 
     fn ignore_play_in_progress(&mut self) {
@@ -979,6 +1017,43 @@ mod tests {
             text
         );
         assert_eq!(ids(&recorder), ["a"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Clear history while a held listen's file cannot be removed (busy): the listens it holds
+    /// began before the clearing and do not come back into the emptied log.
+    #[test]
+    fn a_cleared_history_does_not_take_back_held_listens_it_could_not_remove() {
+        let dir = scratch("held-forget");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("before", 1_000), false, 1_000);
+        recorder.hold();
+        recorder.write(listen("during", 3_000), false, 3_000);
+        recorder.held_delete_fails = true;
+        recorder.forget().unwrap();
+        recorder.release();
+        recorder.write(listen("after", 4_000), false, 4_000);
+        assert_eq!(ids(&recorder), ["after"]);
+        drop(recorder);
+        // Nor at the next start.
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["after"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The held listens' file can be neither removed nor emptied: the clearing fails as a whole
+    /// (the log stays), rather than emptying the log for the held listens to come back into.
+    #[test]
+    fn a_clearing_that_cannot_clear_the_held_listens_clears_nothing() {
+        let dir = scratch("held-forget-fails");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("before", 1_000), false, 1_000);
+        recorder.hold();
+        // Where the file goes, a folder: no removing it as a file, no emptying it.
+        std::fs::create_dir(dir.join(HELD_LISTENS_FILE)).unwrap();
+        recorder.held_on_disk = true;
+        assert!(recorder.forget().is_err());
+        assert_eq!(ids(&recorder), ["before"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
