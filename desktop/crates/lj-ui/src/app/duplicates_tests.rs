@@ -853,9 +853,9 @@ fn plain_job(
         dir: data.to_path_buf(),
         history: Arc::clone(history),
         merges,
-        hearts: Arc::new(super::super::hearts::HeartTimes::new(LinesFile::new(
-            data.join(names::FAVORITE_TIMES),
-        ))),
+        hearts: Arc::new(super::super::hearts::HeartTimes::new(
+            super::super::hearts::Noted::new(LinesFile::new(data.join(names::FAVORITE_TIMES))),
+        )),
         delete: None,
         before: None,
     }
@@ -1223,8 +1223,9 @@ fn trash_stops(name: &str, nth: usize, after: bool) {
     // Undo puts back what stayed: the refused copies have their hearts, rows and listens again
     // and are shown; those in the Trash stay merged into their kept copy.
     assert!(!m.journal.is_empty());
-    let hearts_times =
-        super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
+    let hearts_times = super::super::hearts::HeartTimes::new(super::super::hearts::Noted::new(
+        LinesFile::new(data.join(names::FAVORITE_TIMES)),
+    ));
     assert!(undo_job(
         &data,
         &history,
@@ -1491,8 +1492,9 @@ fn a_merge_that_stops(name: &str, step: Step, nth: usize) {
 
     // Its Undo puts back what it changed; a list changed under it keeps the change.
     assert_eq!(m.journal.is_empty(), step != Step::Log && nth == 1);
-    let hearts_times =
-        super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
+    let hearts_times = super::super::hearts::HeartTimes::new(super::super::hearts::Noted::new(
+        LinesFile::new(data.join(names::FAVORITE_TIMES)),
+    ));
     assert!(undo_job(
         &data,
         &three.history,
@@ -1554,7 +1556,9 @@ fn plain_three(name: &str) -> Three {
 
 /// The heart times as a start of the program reads them from `data`.
 fn hearts_in(data: &Path) -> super::super::hearts::HeartTimes {
-    super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)))
+    super::super::hearts::HeartTimes::new(super::super::hearts::Noted::new(LinesFile::new(
+        data.join(names::FAVORITE_TIMES),
+    )))
 }
 
 /// Every store a merge writes, as it is on disk: the files byte for byte, the playlists by name

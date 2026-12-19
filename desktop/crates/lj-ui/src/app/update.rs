@@ -84,9 +84,21 @@ impl App {
             Task::none()
         };
         self.sync_smart();
+        // A cut-off restore the start could not finish, finished since by a write of the data
+        // folder (`lj_backup::device::lock_data`, on whichever thread): said at the first message
+        // after, with no watch of its own. A look in a short list when there is none.
+        let left_restore = self.tell_left_restore();
+        // A heart given just now whose time could not be saved (the heart itself is kept).
+        let heart_time = if std::mem::take(&mut self.hearts.untold) {
+            self.tell(crate::strings::heart_time_failed().to_string())
+        } else {
+            Task::none()
+        };
         let task = Task::batch([
             task,
             refused,
+            left_restore,
+            heart_time,
             self.follow_lyrics(),
             self.sync_foryou(),
             self.sync_map(),

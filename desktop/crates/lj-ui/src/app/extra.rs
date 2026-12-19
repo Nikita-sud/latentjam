@@ -682,6 +682,20 @@ impl App {
         self.snack(text, None)
     }
 
+    /// A snackbar the listener must not miss (what the start finished, a save that failed): put
+    /// below the one still showing, not over it, so neither goes unseen; that one keeps its Undo,
+    /// and the two stay their full time from now. Words already showing are not said twice.
+    pub(super) fn tell(&mut self, text: String) -> Task<Message> {
+        match self.x.snack.take() {
+            Some(showing) if format!("\n{}\n", showing.text).contains(&format!("\n{text}\n")) => {
+                self.x.snack = Some(showing);
+                Task::none()
+            }
+            Some(showing) => self.snack(format!("{}\n{text}", showing.text), showing.undo),
+            None => self.show_snack(text),
+        }
+    }
+
     pub(super) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });

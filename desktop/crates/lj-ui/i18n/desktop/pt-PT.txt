@@ -804,3 +804,9 @@ pt-PT: Um restauro interrompido foi anulado. Os seus dados estão como antes.
 ## names, beside it, where the restore's other versions of it were kept.
 en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
 pt-PT: %1$s mudou depois de o restauro parar, por isso fica como está. As outras versões estão guardadas ao lado: %2$s
+
+[heart_time_failed]
+## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
+## file of its own) could not be saved. Said once until such a time saves again.
+en: The heart is kept, but the time it was given could not be saved.
+pt-PT: The heart is kept, but the time it was given could not be saved.

@@ -15,7 +15,9 @@
 //! (`favoriteTimes?.move`, TrackDuplicates.kt:924-928), and Clear listening history empties it
 //! (`forgetFavoriteTimes`, App.kt:4810).
 
+use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use lj_history::favorite_times::FavoriteTimes;
@@ -23,11 +25,58 @@ use lj_history::files::{names, LinesFile, LinesStore};
 use lj_history::smart_recorder::favourite_changes;
 use lj_history::types::TrackId;
 
-pub type HeartTimes<S = LinesFile> = FavoriteTimes<S>;
+pub type HeartTimes<S = LinesFile> = FavoriteTimes<Noted<S>>;
+
+/// The heart times' store, which also notes that a read or a write of it failed: the times only
+/// log it, and the window tells the listener ([`Hearts::observe`]).
+pub struct Noted<S> {
+    store: S,
+    failed: Arc<AtomicBool>,
+}
+
+impl<S> Noted<S> {
+    pub fn new(store: S) -> Self {
+        Noted {
+            store,
+            failed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn noted<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        if result.is_err() {
+            self.failed.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+}
+
+impl<S: LinesStore> LinesStore for Noted<S> {
+    fn read(&mut self) -> io::Result<Vec<String>> {
+        let r = self.store.read();
+        self.noted(r)
+    }
+
+    fn write(&mut self, lines: &[String]) -> io::Result<()> {
+        let r = self.store.write(lines);
+        self.noted(r)
+    }
+
+    fn append(&mut self, lines: &[String]) -> io::Result<()> {
+        let r = self.store.append(lines);
+        self.noted(r)
+    }
+}
 
 /// The heart times and the last favourites seen.
 pub struct Hearts<S: LinesStore = LinesFile> {
     pub times: Arc<HeartTimes<S>>,
+    /// Set by the times' store when a read or write of it failed.
+    failed: Arc<AtomicBool>,
+    /// A heart's time was not saved, and the listener was told: not told again until a time is
+    /// saved again.
+    told: bool,
+    /// A heart's time was just not saved: for the window to tell, once.
+    pub untold: bool,
     seen: Option<Vec<String>>,
     /// [`lj_backup::device::restore_generation`] when the times were last read: a restore that
     /// committed since (it writes `favorite_times.txt`) makes them read again before a change is
@@ -38,16 +87,20 @@ pub struct Hearts<S: LinesStore = LinesFile> {
 impl Hearts<LinesFile> {
     /// The times in `favorite_times.txt` of the data folder (read at the first change).
     pub fn in_dir(data: &Path) -> Self {
-        Hearts::new(FavoriteTimes::new(LinesFile::new(
-            data.join(names::FAVORITE_TIMES),
-        )))
+        Hearts::new(LinesFile::new(data.join(names::FAVORITE_TIMES)))
     }
 }
 
 impl<S: LinesStore> Hearts<S> {
-    pub fn new(times: HeartTimes<S>) -> Self {
+    /// The times kept in `store`.
+    pub fn new(store: S) -> Self {
+        let store = Noted::new(store);
+        let failed = Arc::clone(&store.failed);
         Hearts {
-            times: Arc::new(times),
+            times: Arc::new(FavoriteTimes::new(store)),
+            failed,
+            told: false,
+            untold: false,
             seen: None,
             generation: lj_backup::device::restore_generation(),
         }
@@ -90,7 +143,21 @@ impl<S: LinesStore> Hearts<S> {
         let ids = |list: &[String]| list.iter().map(TrackId::new).collect::<Vec<_>>();
         // When a song was hearted is listening data: kept only while the history is.
         let added = if recording { ids(&added) } else { Vec::new() };
+        // Only this change's own failure counts: the lock keeps every other writer of the times
+        // out meanwhile.
+        self.failed.store(false, Ordering::SeqCst);
         self.times.update(&added, &ids(&removed), now_ms);
+        if self.failed.swap(false, Ordering::SeqCst) {
+            // The heart itself is in the favourites, a store of its own; only when it was given
+            // is lost. A heart taken back whose time stays loses nothing: the next start drops
+            // the time of a track no longer hearted.
+            if !added.is_empty() && !self.told {
+                self.told = true;
+                self.untold = true;
+            }
+        } else if !added.is_empty() {
+            self.told = false;
+        }
     }
 }
 
@@ -103,7 +170,7 @@ mod tests {
         ids.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn times(h: &Hearts<MemoryLinesStore>) -> Vec<(String, i64)> {
+    fn times<S: LinesStore>(h: &Hearts<S>) -> Vec<(String, i64)> {
         h.times
             .all()
             .iter()
@@ -114,7 +181,7 @@ mod tests {
     // SmartLogRecorderTest.heartTimesAreKeptOnlyWhileHistoryIsOnAndAHeartTakenBackAlwaysLosesIts
     #[test]
     fn heart_times_are_kept_only_while_history_is_on_and_a_heart_taken_back_always_loses_its() {
-        let mut h = Hearts::new(FavoriteTimes::new(MemoryLinesStore::default()));
+        let mut h = Hearts::new(MemoryLinesStore::default());
         h.observe(&[], true, 0);
 
         h.observe(&list(&["a"]), true, 100);
@@ -137,7 +204,7 @@ mod tests {
             &[],
             10,
         );
-        let mut h = Hearts::new(FavoriteTimes::new(store));
+        let mut h = Hearts::new(store);
         h.observe(&list(&["new", "kept"]), true, 500);
         assert_eq!(times(&h), [("kept".to_owned(), 10)]);
         // The next change is diffed against that baseline.
@@ -150,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_merge_moved_time_is_not_stamped_again_when_the_survivor_appears() {
-        let mut h = Hearts::new(FavoriteTimes::new(MemoryLinesStore::default()));
+        let mut h = Hearts::new(MemoryLinesStore::default());
         h.observe(&[], true, 0);
         h.observe(&list(&["copy"]), true, 10);
         h.observe(&list(&["other", "copy"]), true, 50);
@@ -162,5 +229,49 @@ mod tests {
             times(&h),
             [("other".to_owned(), 50), ("kept".to_owned(), 10)]
         );
+    }
+
+    /// A store whose writes fail while `broken` is set.
+    #[derive(Clone, Default)]
+    struct Breaks {
+        lines: MemoryLinesStore,
+        broken: Arc<AtomicBool>,
+    }
+
+    impl LinesStore for Breaks {
+        fn read(&mut self) -> io::Result<Vec<String>> {
+            self.lines.read()
+        }
+
+        fn write(&mut self, lines: &[String]) -> io::Result<()> {
+            if self.broken.load(Ordering::SeqCst) {
+                return Err(io::Error::other("disk full"));
+            }
+            self.lines.write(lines)
+        }
+    }
+
+    #[test]
+    fn a_heart_whose_time_could_not_be_saved_is_told_once_until_a_time_saves_again() {
+        let store = Breaks::default();
+        let broken = Arc::clone(&store.broken);
+        let mut h = Hearts::new(store);
+        h.observe(&[], true, 0);
+        broken.store(true, Ordering::SeqCst);
+        h.observe(&list(&["a"]), true, 100);
+        assert!(std::mem::take(&mut h.untold), "the first failure is told");
+        h.observe(&list(&["b", "a"]), true, 200);
+        assert!(!h.untold, "the same run of failures is told once");
+        // A heart taken back whose time stays loses nothing.
+        h.observe(&list(&["a"]), true, 250);
+        assert!(!h.untold);
+        broken.store(false, Ordering::SeqCst);
+        h.observe(&list(&["c", "a"]), true, 300);
+        assert!(!h.untold);
+        assert_eq!(times(&h), [("c".to_owned(), 300)]);
+        // Saved once again: the next failure is told again.
+        broken.store(true, Ordering::SeqCst);
+        h.observe(&list(&["d", "c", "a"]), true, 400);
+        assert!(h.untold);
     }
 }
