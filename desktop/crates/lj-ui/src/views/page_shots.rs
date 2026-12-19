@@ -6,7 +6,6 @@
 //! sidebar and Ctrl+1…9 following, a new window opening where it was told, and Reset.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use iced::advanced::widget::Tree;
 use iced::advanced::{clipboard, layout::Limits, Layout, Shell};
@@ -214,7 +213,7 @@ fn settings_pages_reorder_the_sidebar_and_choose_the_opening_page() {
     let stored = a.settings.page_layout.clone();
     assert!(stored.starts_with("LJPL1|statistics,"), "{stored}");
     drop(a);
-    std::thread::sleep(Duration::from_millis(200));
+    // The settings' save may still be on its way: the next window's reading waits for it.
     let mut a = open(&root);
     assert_eq!(a.page, Page::Statistics);
     assert_eq!(a.sidebar_pages(), pages);

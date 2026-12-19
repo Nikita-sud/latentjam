@@ -60,6 +60,10 @@ struct Seen {
     max_busy_throttled: AtomicUsize,
     throttle_seen: AtomicBool,
     cancels: AtomicUsize,
+    /// Pauses the passes took: from then on no track starts until a resume.
+    pauses: AtomicUsize,
+    /// Analysis "processes" whose thread has ended and said so.
+    exits: AtomicUsize,
 }
 
 struct FakeEngine {
@@ -165,8 +169,10 @@ impl Engine for FakeEngine {
                         opts.clone(),
                     );
                     std::thread::spawn(move || loop {
-                        // Held while paused, and beyond the first worker while music plays.
-                        {
+                        // Held while paused, and beyond the first worker while music plays. The
+                        // next track is taken and counted as started under the same lock a
+                        // pause or a cancel takes: once either has returned, nothing starts.
+                        let t = {
                             let mut c = s.ctl.lock().unwrap();
                             while !s.cancelled.load(Ordering::SeqCst)
                                 && (c.paused || (c.playback && w >= 1))
@@ -176,17 +182,18 @@ impl Engine for FakeEngine {
                                 }
                                 c = s.wake.wait_timeout(c, Duration::from_millis(20)).unwrap().0;
                             }
-                        }
-                        if s.cancelled.load(Ordering::SeqCst) {
-                            return;
-                        }
-                        let Some(t) = queue.lock().unwrap().pop_front() else {
-                            return;
+                            if s.cancelled.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            let Some(t) = queue.lock().unwrap().pop_front() else {
+                                return;
+                            };
+                            seen.started.lock().unwrap().push(t.id.clone());
+                            t
                         };
                         if let Some(o) = &opts.observer {
                             (o.0)(TrackEvent::Started(&t.id));
                         }
-                        seen.started.lock().unwrap().push(t.id.clone());
                         let busy = s.busy.fetch_add(1, Ordering::SeqCst) + 1;
                         if s.ctl.lock().unwrap().playback {
                             seen.throttle_seen.store(true, Ordering::SeqCst);
@@ -255,6 +262,7 @@ impl Pass for FakePass {
     fn pause(&self) {
         self.shared.ctl.lock().unwrap().paused = true;
         self.shared.progress.lock().unwrap().paused = true;
+        self.seen.pauses.fetch_add(1, Ordering::SeqCst);
     }
     fn resume(&self) {
         self.shared.ctl.lock().unwrap().paused = false;
@@ -266,8 +274,11 @@ impl Pass for FakePass {
         self.shared.wake.notify_all();
     }
     fn cancel(&self) {
+        {
+            let _c = self.shared.ctl.lock().unwrap();
+            self.shared.cancelled.store(true, Ordering::SeqCst);
+        }
         self.seen.cancels.fetch_add(1, Ordering::SeqCst);
-        self.shared.cancelled.store(true, Ordering::SeqCst);
         self.shared.wake.notify_all();
     }
     fn progress(&self) -> Progress {
@@ -351,12 +362,13 @@ impl Backend for InProcess {
             delay: self.delay,
             crash,
         };
-        let (d, s) = (Arc::clone(&dead), Arc::clone(&sink));
+        let (d, s, seen) = (Arc::clone(&dead), Arc::clone(&sink), Arc::clone(&self.seen));
         std::thread::spawn(move || {
             serve(&rx, &mut engine, &emit);
             if !d.swap(true, Ordering::SeqCst) {
                 (s.lock().unwrap())(WorkerEvent::Exited { clean: true });
             }
+            seen.exits.fetch_add(1, Ordering::SeqCst);
         });
         Ok(Box::new(ThreadHandle {
             tx: Some(tx),
@@ -449,8 +461,22 @@ fn rig(data: &Path, delay: Duration) -> Rig {
     )
 }
 
+/// How long a test waits for the scheduler or the pass before it fails: the time after which
+/// cargo's test runner reports a test as running too long. The waits seen on a laptop are well
+/// under a second; a slow or busy machine may take many times that and still pass.
+const SLOW_MACHINE: Duration = Duration::from_secs(60);
+
+/// Returns once `done` holds, at most [`SLOW_MACHINE`].
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + SLOW_MACHINE;
+    while !done() {
+        assert!(Instant::now() < until, "waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn wait_for(a: &Analysis, what: &str, ok: impl Fn(&Status) -> bool) -> Status {
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + SLOW_MACHINE;
     loop {
         let s = a.status();
         if ok(&s) {
@@ -627,8 +653,10 @@ fn pause_holds_resume_continues_and_the_pause_survives_a_restart() {
     r.analysis.set_paused(true);
     let paused = wait_for(&r.analysis, "paused", |s| s.state == State::Paused);
     assert_eq!(paused.eta_minutes, None);
-    // In-flight tracks finish their window; then nothing starts.
-    std::thread::sleep(Duration::from_millis(150));
+    // Once the pass has taken the pause, nothing starts (in-flight tracks finish).
+    wait_until("the pass pausing", || {
+        r.seen.pauses.load(Ordering::SeqCst) >= 1
+    });
     let started = r.seen.started.lock().unwrap().len();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(r.seen.started.lock().unwrap().len(), started);
@@ -877,13 +905,14 @@ fn a_nearly_empty_battery_waits_and_power_resumes() {
 fn at_rest_the_scheduler_reads_nothing_on_a_clock() {
     let music = Scratch::new("rest-music");
     let data = Scratch::new("rest-data");
+    let seen = Arc::new(Seen::default());
     let reads = Arc::new(AtomicUsize::new(0));
     let spawned = Arc::new(AtomicUsize::new(0));
     let config = Config {
         data_dir: data.0.clone(),
         models_dir: Some(data.0.join("models")),
         backend: Box::new(InProcess {
-            seen: Arc::new(Seen::default()),
+            seen: Arc::clone(&seen),
             delay: Duration::from_millis(1),
             spawned: Arc::clone(&spawned),
         }),
@@ -904,19 +933,23 @@ fn at_rest_the_scheduler_reads_nothing_on_a_clock() {
     let analysis = Analysis::start(config);
     analysis.set_library(library(&music.0, &["a.mp3", "b.mp3"]).into(), [], true);
     wait_for(&analysis, "done", |s| s.state == State::Done);
-    // The process lingers, then ends; from then on nothing is due.
-    std::thread::sleep(Duration::from_millis(600));
+    // The process lingers, then ends.
+    wait_until("the process ending", || {
+        seen.exits.load(Ordering::SeqCst) >= 1
+    });
+    // Its end reached the scheduler before an input sent now (one queue, in order); the status
+    // the input brings shows it was handled. From then on nothing is due.
+    analysis.set_enabled(false);
+    wait_for(&analysis, "off", |s| s.state == State::Off);
     let before = reads.load(Ordering::SeqCst);
     assert!(before > 0);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(reads.load(Ordering::SeqCst), before);
     // An input wakes it, and the power supply is read before it is handled.
     analysis.set_playing(true);
-    let until = Instant::now() + Duration::from_secs(5);
-    while reads.load(Ordering::SeqCst) == before {
-        assert!(Instant::now() < until, "no read after an input");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until("a read after an input", || {
+        reads.load(Ordering::SeqCst) > before
+    });
 }
 
 #[test]
@@ -1007,13 +1040,11 @@ fn smart_off_stops_the_pass_keeps_its_work_and_on_goes_on() {
     r.analysis.set_enabled(false);
     wait_for(&r.analysis, "off", |s| s.state == State::Off);
     assert!(r.seen.cancels.load(Ordering::SeqCst) >= 1);
-    // The process saved what it did and ended; nothing more is analysed while off.
-    let until = Instant::now() + Duration::from_secs(5);
-    while Library::open_dir(&r.data).counts()[0] == 0 {
-        assert!(Instant::now() < until, "nothing was saved");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(300));
+    // The process saved what it did and ended; nothing more is analysed while off (a cancel
+    // taken starts nothing more).
+    wait_until("the saving of what was done", || {
+        Library::open_dir(&r.data).counts()[0] > 0
+    });
     let stored = Library::open_dir(&r.data).counts()[0];
     let started = r.seen.started.lock().unwrap().len();
     std::thread::sleep(Duration::from_millis(300));

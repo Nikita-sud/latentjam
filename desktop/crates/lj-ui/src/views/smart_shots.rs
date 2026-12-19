@@ -433,14 +433,11 @@ fn the_window_offers_smart_in_the_bar_the_menus_the_queue_and_settings() {
     ));
     assert!(labels(&a).iter().any(|(l, on)| l == "SMART" && !*on));
     // …and, as on the phone, the library is not analysed: the pass is told to stop.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while a.deps.analysis.status().state != lj_app_analysis::State::Off {
-        assert!(
-            std::time::Instant::now() < until,
-            "the analysis was not switched off"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    crate::test_wait::wait_until(
+        "the analysis switched off",
+        crate::test_wait::SLOW_MACHINE,
+        || a.deps.analysis.status().state == lj_app_analysis::State::Off,
+    );
     a.menu = None;
     a.size = Size::new(700.0, 760.0);
     let _ = a.update(Message::SetTheme(ThemePref::Light));
@@ -901,15 +898,30 @@ fn the_for_you_page_draws_its_hero_its_rows_and_its_states() {
     }
 }
 
-/// The player's state once `ok` holds of it (two seconds at most).
+/// The player's state once `ok` holds of it (or, at the deadline, as it is: the caller's
+/// assertion then says what differs).
 fn player_until(app: &App, ok: impl Fn(&lj_player::PlayerState) -> bool) -> lj_player::PlayerState {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let until = std::time::Instant::now() + crate::test_wait::SLOW_MACHINE;
     loop {
         let s = app.deps.player.state();
         if ok(&s) || std::time::Instant::now() > until {
             return s;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Returns once the player has handled every command sent to it before this call. The player
+/// takes its commands one after another, so a volume change sent now and seen in its state
+/// comes after them; the volume is then put back as it was.
+fn player_caught_up(app: &App) {
+    let was = app.deps.player.state().volume;
+    let other = if was > 0.5 { was - 0.25 } else { was + 0.25 };
+    for v in [other, was] {
+        app.deps.player.send(lj_player::Command::SetVolume(v));
+        crate::test_wait::wait_until("the player's turn", crate::test_wait::SLOW_MACHINE, || {
+            (app.deps.player.state().volume - v).abs() < 1e-6
+        });
     }
 }
 
@@ -1030,8 +1042,9 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     let first = a.foryou_launch();
     let _ = a.update(Message::ForYou(Fy::Card(0, 1)));
     let second = a.foryou_launch();
-    let s = player_until(&a, |s| queue_ids(s) == row && s.queue_index == 1);
-    assert_eq!(queue_ids(&s), row);
+    // Both taps' starts are in (this rig plays nothing: the queue is what there is to see).
+    player_caught_up(&a);
+    assert_eq!(queue_ids(&a.deps.player.state()), row);
     let ids: Arc<[lj_core::TrackId]> = row.iter().map(|i| lj_core::TrackId(i.clone())).collect();
     let _ = a.update(Message::ForYou(Fy::Continuation(
         first,
@@ -1052,7 +1065,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
         ids.clone(),
         Some(plan_of(&a, &extra)),
     )));
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), want);
     assert_eq!(a.playing_from, crate::strings::tab_for_you());
 
@@ -1066,7 +1079,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
         ids,
         Some(plan_of(&a, &extra)),
     )));
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), row);
     let _ = a.update(Message::X(X::SmartEnabled(true)));
 
@@ -1078,7 +1091,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     let _ = a.update(Message::ForYou(stale));
     let old = a.foryou_test_planned(a.foryou_launch().wrapping_sub(1), seen, "f40", None);
     let _ = a.update(Message::ForYou(old));
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), row);
     let current = a.foryou_test_planned(a.foryou_launch(), seen, "f40", Some(plan_of(&a, &extra)));
     let _ = a.update(Message::ForYou(current));
@@ -1087,7 +1100,7 @@ fn a_for_you_start_keeps_only_its_newest_plan() {
     // A planned start the player sees after another start of the listener's is refused there.
     let late = a.foryou_test_planned(a.foryou_launch(), seen, "f41", None);
     let _ = a.update(Message::ForYou(late));
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    player_caught_up(&a);
     assert_eq!(queue_ids(&a.deps.player.state()), ["f40", "na0", "na1"]);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1292,7 +1305,6 @@ fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
     use crate::app::foryou::Fy;
     use iced::keyboard::key::Named;
     use lj_foryou::ForYouKicker;
-    use std::time::{Duration, Instant};
 
     let root = scratch("fy-listen");
     let music = root.join("music");
@@ -1349,15 +1361,18 @@ fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
 
     // Its Play button: the track plays.
     let _ = a.update(Message::ForYou(Fy::Hero));
-    let until = Instant::now() + Duration::from_secs(5);
-    let playing = loop {
-        let s = a.deps.player.state();
-        if s.playing && s.track.as_ref().is_some_and(|t| t.id.0 == first) {
-            break s;
-        }
-        assert!(Instant::now() < until, "the hero's track did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let mut playing = None;
+    crate::test_wait::wait_until(
+        "the hero's track playing",
+        crate::test_wait::SLOW_MACHINE,
+        || {
+            let s = a.deps.player.state();
+            let on = s.playing && s.track.as_ref().is_some_and(|t| t.id.0 == first);
+            playing = on.then_some(s);
+            on
+        },
+    );
+    let playing = playing.expect("the state that played it");
     let _ = a.update(Message::Player(Box::new(playing)));
     // The page does not regroup by itself while it is read (as on the phone)…
     assert_eq!(hero(&a).map(|h| h.0), Some(first.clone()));
@@ -1380,21 +1395,18 @@ fn f5_after_a_real_listen_takes_the_played_track_out_of_the_hero() {
         .find(|(t, _)| t.0.as_ref() == id)
         .map_or(0, |(_, s)| s.plays)
     };
-    let until = Instant::now() + Duration::from_secs(10);
-    while plays_of(&a, &first) == 0 {
-        assert!(Instant::now() < until, "no listen of {first} in the log");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    crate::test_wait::wait_until(
+        &format!("a listen of {first} in the log"),
+        crate::test_wait::SLOW_MACHINE,
+        || plays_of(&a, &first) > 0,
+    );
     a.deps.player.send(lj_player::Command::Stop);
-    let until = Instant::now() + Duration::from_secs(5);
-    let stopped = loop {
-        let s = a.deps.player.state();
-        if !s.playing {
-            break s;
-        }
-        assert!(Instant::now() < until, "the player did not stop");
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    crate::test_wait::wait_until(
+        "the player stopping",
+        crate::test_wait::SLOW_MACHINE,
+        || !a.deps.player.state().playing,
+    );
+    let stopped = a.deps.player.state();
     let _ = a.update(Message::Player(Box::new(stopped)));
     f5(&mut a);
     let played = |id: &str| plays_of(&a, id) > 0;

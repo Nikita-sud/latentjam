@@ -190,10 +190,10 @@ fn closed_windows_leave_no_thread_behind() {
     );
 }
 
-/// The count once the closed windows' threads had their time to end (at most ten seconds),
-/// or at once when it is already at most `enough`.
+/// The count once the closed windows' threads had their time to end (at most
+/// [`crate::test_wait::SLOW_MACHINE`]), or at once when it is already at most `enough`.
 fn settle(enough: usize) -> (usize, Vec<String>) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + crate::test_wait::SLOW_MACHINE;
     let mut last = threads();
     let mut steady = 0;
     while Instant::now() < deadline {

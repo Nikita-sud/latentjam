@@ -187,6 +187,12 @@ mod tests {
     use super::super::{decide, wire, Decision, Transport as _};
     use super::*;
     use std::sync::mpsc;
+    use std::time::Instant;
+
+    /// How long a test waits for the serving thread before it fails: the time after which cargo's
+    /// test runner reports a test as running too long (a hand-over takes milliseconds here; a
+    /// slow or busy machine may take many times that and still pass).
+    const WAIT: Duration = Duration::from_secs(60);
 
     fn scratch(name: &str) -> PathBuf {
         // Short: a socket path must fit in about 100 bytes.
@@ -245,13 +251,13 @@ mod tests {
             list.as_os_str().as_bytes().to_vec(),
         ];
         wire::hand_over(&mut c, &sent).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), sent);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), sent);
         // Only the window: no paths.
         let Decision::Second(mut c) = decide(&mut second, true, 3, |_| {}) else {
             panic!("again");
         };
         wire::hand_over(&mut c, &[]).unwrap();
-        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_empty());
+        assert!(rx.recv_timeout(WAIT).unwrap().is_empty());
         // Garbage is refused and the first copy goes on serving.
         {
             use std::io::{Read, Write};
@@ -267,17 +273,19 @@ mod tests {
             panic!("still serving");
         };
         wire::hand_over(&mut c, &sent[..1]).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), sent[..1]);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), sent[..1]);
 
         // The first copy ends: a later start is first, and the old socket is not in its way.
-        // A few tries: a process another test starts in this moment may hold a copy of the lock's
+        // Tries until it is: a process another test starts in this moment may hold a copy of the lock's
         // descriptor until it runs its program (the program itself has no part in this).
         drop(guard);
         let mut third = transport(&cache);
+        let until = Instant::now() + WAIT;
         assert!(matches!(
-            decide(&mut third, true, 50, |_| std::thread::sleep(
-                Duration::from_millis(20)
-            )),
+            decide(&mut third, true, u32::MAX, |_| {
+                assert!(Instant::now() < until, "the lock was never free again");
+                std::thread::sleep(Duration::from_millis(20));
+            }),
             Decision::First(_)
         ));
         let _ = std::fs::remove_dir_all(&cache);
@@ -305,10 +313,7 @@ mod tests {
             &[b"/x".to_vec()],
         )
         .unwrap();
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-            [b"/x".to_vec()]
-        );
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), [b"/x".to_vec()]);
         let _ = std::fs::remove_dir_all(&cache);
     }
 
