@@ -362,3 +362,29 @@ fn settings_of_a_later_phone_this_build_cannot_read_are_given_back_by_the_next_b
     let replaced = codec::decode(&home.export()).unwrap();
     assert_eq!(vec!["future=2"], replaced.settings.other_look_pairs);
 }
+
+#[test]
+fn a_merge_keeps_the_devices_own_later_line_of_a_listen_the_backup_carries_too() {
+    let mut source = source();
+    let backup = source.export();
+    // The same listen of "a" as `NEWER_A`, in a later format of the device's own.
+    let own = "v9|61|8000|60000|120000|0|1|534d415254|59000|USER_PICK||||0|mine";
+    let mut home = device(vec![titled("a", "A"), titled("b", "B")]);
+    fs::write(
+        home.path().join(names::LISTENING_HISTORY),
+        format!("{own}\n"),
+    )
+    .unwrap();
+    home.import(&backup, RestoreMode::Merge);
+    let log = log_of(&home);
+    assert_eq!(1, count(&log, own), "{log}");
+    assert_eq!(0, count(&log, NEWER_A), "{log}");
+    assert_eq!(2, home.events().len(), "{log}");
+
+    // A replace takes the backup's line for it.
+    home.import(&backup, RestoreMode::Replace);
+    let log = log_of(&home);
+    assert_eq!(0, count(&log, own), "{log}");
+    assert_eq!(1, count(&log, NEWER_A), "{log}");
+    assert_eq!(2, home.events().len(), "{log}");
+}
