@@ -163,7 +163,7 @@ impl App {
                 }
                 Task::none()
             }
-            Message::ScanFinished(g, tracks, stats) => {
+            Message::ScanFinished(g, tracks, stats, reach) => {
                 if g != self.scan_generation {
                     return Task::none();
                 }
@@ -173,8 +173,20 @@ impl App {
                     s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
                 );
                 let _ = g;
+                if !reach.away_folders().is_empty() {
+                    eprintln!(
+                        "[library] away this scan, their songs and analysis kept: {}",
+                        reach
+                            .away_folders()
+                            .iter()
+                            .map(|f| f.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
                 let old = std::mem::replace(&mut self.x.scanned, tracks);
                 crate::app::release::later(old);
+                self.x.scan_reach = reach;
                 self.x.scanned_once = true;
                 self.rebuild_library()
             }

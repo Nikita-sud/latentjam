@@ -193,6 +193,8 @@ pub enum Job {
         cache: Arc<Mutex<LyricsSearchCache>>,
         storage: PathBuf,
         cancel: Arc<AtomicBool>,
+        /// What the library's scan could see: which songs not listed are gone.
+        reach: Arc<lj_core::ScanReach>,
     },
 }
 
@@ -305,7 +307,16 @@ impl Job {
                 cache,
                 storage,
                 cancel,
-            } => load_lyrics(load, &songs, &paths, &cache, storage, &cancel, emit),
+                reach,
+            } => load_lyrics(
+                load,
+                &songs,
+                &paths,
+                &cache,
+                (storage, &reach),
+                &cancel,
+                emit,
+            ),
         }
     }
 }
@@ -382,7 +393,7 @@ fn load_lyrics(
     songs: &[LyricsTrack],
     paths: &HashMap<String, PathBuf>,
     cache: &Mutex<LyricsSearchCache>,
-    storage: PathBuf,
+    (storage, reach): (PathBuf, &lj_core::ScanReach),
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(Sx),
 ) {
@@ -431,6 +442,7 @@ fn load_lyrics(
                 reading: &mut reading,
                 publish: &mut publish,
                 cancelled: &cancelled,
+                gone: &|id| reach.vouches_gone(id),
             },
         );
     }
@@ -711,6 +723,7 @@ impl App {
             cache: self.searching.lyrics_cache.clone(),
             storage: self.deps.dirs.cache.join(LYRICS_INDEX_FILE),
             cancel,
+            reach: Arc::clone(&self.x.scan_reach),
         };
         self.schedule(job)
     }

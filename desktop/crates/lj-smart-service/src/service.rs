@@ -131,12 +131,12 @@ enum Input {
     Library {
         tracks: Arc<[lj_core::Track]>,
         hidden: HashSet<String>,
-        complete: bool,
+        reach: Arc<lj_core::ScanReach>,
     },
     Descriptors {
         tracks: Vec<TrackDescriptor>,
         hidden: HashSet<String>,
-        complete: bool,
+        reach: Arc<lj_core::ScanReach>,
     },
     ExclusionsChanged,
     Playlists(Vec<SmartPlaylist>),
@@ -299,18 +299,19 @@ impl SmartService {
         self.send(Input::Connect(player));
     }
 
-    /// The library after a scan; `hidden` are the tracks the library hides, `complete` that every
-    /// folder could be read.
+    /// The library after a scan; `hidden` are the tracks the library hides, `reach` what the
+    /// scan could see: a track not listed loses its rows only when it vouches the track is gone
+    /// (`true` for a list that is the whole library, `false` to drop nothing).
     pub fn set_library(
         &self,
         tracks: Arc<[lj_core::Track]>,
         hidden: HashSet<String>,
-        complete: bool,
+        reach: impl Into<lj_core::ScanReach>,
     ) {
         self.send(Input::Library {
             tracks,
             hidden,
-            complete,
+            reach: Arc::new(reach.into()),
         });
     }
 
@@ -325,7 +326,7 @@ impl SmartService {
         self.send(Input::Descriptors {
             tracks,
             hidden,
-            complete,
+            reach: Arc::new(complete.into()),
         });
     }
 
@@ -601,7 +602,8 @@ struct Worker {
     all: Arc<[TrackDescriptor]>,
     by_id: HashMap<String, usize>,
     hidden: HashSet<String>,
-    complete: bool,
+    /// What the scan of the library could see (`complete` on the phone, per track here).
+    reach: Arc<lj_core::ScanReach>,
     library_known: bool,
     eligible: Vec<bool>,
     /// The eligible tracks themselves, in the library's order, shared with every press (the
@@ -659,7 +661,7 @@ impl Worker {
             all: Arc::from(Vec::new()),
             by_id: HashMap::new(),
             hidden: HashSet::new(),
-            complete: false,
+            reach: Arc::new(lj_core::ScanReach::nowhere()),
             library_known: false,
             eligible: Vec::new(),
             eligible_tracks: Arc::from(Vec::new()),
@@ -745,16 +747,16 @@ impl Worker {
             Input::Library {
                 tracks,
                 hidden,
-                complete,
+                reach,
             } => {
                 let all = tracks.iter().map(smart_descriptor).collect();
-                self.set_library(tracks, all, hidden, complete);
+                self.set_library(tracks, all, hidden, reach);
             }
             Input::Descriptors {
                 tracks,
                 hidden,
-                complete,
-            } => self.set_library(Arc::from(Vec::new()), tracks, hidden, complete),
+                reach,
+            } => self.set_library(Arc::from(Vec::new()), tracks, hidden, reach),
             Input::ExclusionsChanged => {
                 self.exclusions = SmartExclusions::new(LinesFile::new(
                     self.data_dir
@@ -904,7 +906,7 @@ impl Worker {
         tracks: Arc<[lj_core::Track]>,
         all: Vec<TrackDescriptor>,
         hidden: HashSet<String>,
-        complete: bool,
+        reach: Arc<lj_core::ScanReach>,
     ) {
         self.all = all.into();
         self.by_id = self
@@ -915,7 +917,7 @@ impl Worker {
             .collect();
         self.tracks = tracks;
         self.hidden = hidden;
-        self.complete = complete;
+        self.reach = reach;
         self.library_known = true;
         self.unsynced = true;
         self.compute_eligible();
@@ -1078,7 +1080,8 @@ impl Worker {
             .filter(|t| !self.hidden.contains(&t.id))
             .cloned()
             .collect();
-        engine.synchronize_library(&visible, self.complete, &self.hidden);
+        let reach = &self.reach;
+        engine.synchronize_library_vouched(&visible, &|id| reach.vouches_gone(id), &self.hidden);
         self.unsynced = false;
         self.update_status();
     }
