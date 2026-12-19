@@ -22,6 +22,14 @@
 //! read-only file included); and the file gets its name back only by a move that fails rather
 //! than replace whatever took the name meanwhile. A second name a stopped program left behind is
 //! dealt with at the next move from its folder by the rule of [`super::keep`].
+//!
+//! The second name goes at the first moment the file is known to lie in the bin: inside the
+//! system's own report of the deletion ([`Watch`]), before the system's call has returned. A
+//! second name that outlived its file's arrival in the bin would, once the bin is emptied, be the
+//! file's only name, and the next tidying could not tell it from a file the system lost: it
+//! would give a deleted file back to its folder. What is left of that is a program stopped
+//! between the system's move and its report, and a second name that could not be removed (the
+//! file held open by another program); in both the file comes back rather than be lost.
 
 use std::ffi::OsString;
 use std::io;
@@ -71,6 +79,8 @@ struct Seen {
     result: Option<i32>,
     /// Where in the bin the system says the file went.
     went: Option<PathBuf>,
+    /// Whether the second name was removed inside the system's report, the file being in the bin.
+    unlinked: bool,
 }
 
 /// The file's place inside the bin, or why it is still where it was; and what the system said.
@@ -102,10 +112,10 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
     }
     // The system's file operation wants a thread set up its own way; ours is made for it and
     // ends with it, so the caller's thread is left as it was.
-    let asked = path.to_path_buf();
+    let (asked, second) = (path.to_path_buf(), keep.clone());
     let outcome = std::thread::Builder::new()
         .name("recycle".into())
-        .spawn(move || perform(&asked))
+        .spawn(move || perform(&asked, &second))
         .map_err(io::Error::other)
         .and_then(|t| {
             t.join()
@@ -122,8 +132,13 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
         .filter(|w| std::fs::symlink_metadata(w).is_ok());
     let result = match (performed, gone, went) {
         (Ok(()), true, Some(went)) => {
-            // The bin holds the file under its own name now; ours is one name too many.
-            if let Err(e) = remove_second_name(&keep, &went) {
+            // The bin holds the file under its own name now; ours is one name too many. It went
+            // inside the system's report already, unless that could not remove it.
+            let left = std::fs::symlink_metadata(&keep).is_ok();
+            if let Some(e) = left
+                .then(|| remove_second_name(&keep, &went).err())
+                .flatten()
+            {
                 eprintln!(
                     "[trash] {} is in the Recycle Bin; its second name {} stays: {e}",
                     path.display(),
@@ -556,9 +571,10 @@ fn from_wide(w: &[u16]) -> String {
 }
 
 /// The system's file operation on this thread: its result in words, and what it said meanwhile.
-fn perform(path: &Path) -> (Result<(), String>, Seen) {
+/// `keep` is the file's second name, which [`Watch`] removes once the file lies in the bin.
+fn perform(path: &Path, keep: &Path) -> (Result<(), String>, Seen) {
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let result = operate(path, &seen).map_err(|e| e.to_string());
+    let result = operate(path, keep, &seen).map_err(|e| e.to_string());
     let seen = seen.lock().map(|s| s.clone()).unwrap_or_default();
     (result, seen)
 }
@@ -573,11 +589,15 @@ impl Drop for Apartment {
     }
 }
 
-fn operate(path: &Path, seen: &Arc<Mutex<Seen>>) -> windows::core::Result<()> {
+fn operate(path: &Path, keep: &Path, seen: &Arc<Mutex<Seen>>) -> windows::core::Result<()> {
     // SAFETY: this thread was made for this call alone and has not used the system's objects.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
     let _apartment = Apartment;
-    let watch: IFileOperationProgressSink = Watch { seen: seen.clone() }.into();
+    let watch: IFileOperationProgressSink = Watch {
+        seen: seen.clone(),
+        keep: keep.to_path_buf(),
+    }
+    .into();
     // SAFETY: the system's own objects, made, used and released on this one thread; every
     // argument is alive for its call. No window is named as owner, and FOF_NO_UI forbids the
     // operation every window of its own.
@@ -599,6 +619,8 @@ fn operate(path: &Path, seen: &Arc<Mutex<Seen>>) -> windows::core::Result<()> {
 #[implement(IFileOperationProgressSink)]
 struct Watch {
     seen: Arc<Mutex<Seen>>,
+    /// The second name of the file being deleted.
+    keep: PathBuf,
 }
 
 impl IFileOperationProgressSink_Impl for Watch_Impl {
@@ -675,6 +697,9 @@ impl IFileOperationProgressSink_Impl for Watch_Impl {
             Err(CANCELLED.into())
         }
     }
+    /// The system has dealt with the file and says where in the bin it lies. If that place holds
+    /// this very file, its second name goes now, while the system's call is still under way: the
+    /// shortest time a second name can outlive the file's arrival in the bin.
     fn PostDeleteItem(
         &self,
         _: u32,
@@ -691,9 +716,15 @@ impl IFileOperationProgressSink_Impl for Watch_Impl {
                 Some(path)
             }
         });
+        // `remove_second_name` itself refuses unless `went` is another name of the same file.
+        let unlinked = result.is_ok()
+            && went
+                .as_deref()
+                .is_some_and(|went| remove_second_name(&self.keep, went).is_ok());
         if let Ok(mut seen) = self.seen.lock() {
             seen.result = Some(result.0);
             seen.went = went;
+            seen.unlinked = unlinked;
         }
         Ok(())
     }
@@ -748,6 +779,9 @@ mod tests {
     const CHILD_FILE: &str = "LATENTJAM_RECYCLE_FILE";
     const CHILD_LOOK: &str = "LATENTJAM_RECYCLE_LOOK";
     const CHILD_SAYS: &str = "LATENTJAM_RECYCLE_SAYS";
+    /// Set: the moving process ends as soon as the system's call has returned, doing nothing of
+    /// what the program does after it.
+    const CHILD_STOPS: &str = "LATENTJAM_RECYCLE_STOPS";
     const WORDS: &[u8] = b"latentjam recycle test";
 
     /// What one move in its own process came to.
@@ -771,12 +805,27 @@ mod tests {
         };
         let file = PathBuf::from(file);
         let look = std::env::var_os(CHILD_LOOK).is_some_and(|l| l == "1");
-        let (result, seen) = recycle_with(&file, look);
+        let (result, seen) = if std::env::var_os(CHILD_STOPS).is_some() {
+            // A program stopped right after the system's call: the second name is made, the
+            // system asked, and nothing more is done.
+            let keep = keep_name(&file);
+            std::fs::hard_link(&file, &keep).unwrap();
+            let (performed, seen) = perform(&file, &keep);
+            let went = seen.went.clone();
+            let result = performed
+                .map_err(io::Error::other)
+                .and_then(|()| went.ok_or_else(|| io::Error::other("no place in the bin told")));
+            (result, seen)
+        } else {
+            recycle_with(&file, look)
+        };
         let seen = format!(
-            "flags before {:?}, stopped by the watch {}, the system's result {:?}",
+            "flags before {:?}, stopped by the watch {}, the system's result {:?}, second name \
+             removed in the system's report {}",
             seen.before.map(|f| format!("{f:#x}")),
             seen.stopped,
             seen.result.map(|r| format!("{r:#x}")),
+            seen.unlinked,
         );
         let line = match &result {
             Ok(went) => format!("ok\n{}\n{seen}\n", went.display()),
@@ -812,10 +861,21 @@ mod tests {
 
     /// Moves `file` in a process of its own and reports. A move that takes a minute is ended.
     fn moved(file: &Path, look: bool, dir: &Path) -> Told {
+        moved_by(file, look, dir, false)
+    }
+
+    /// As [`moved`]; with `stops` the moving process ends as soon as the system's call returned.
+    fn moved_by(file: &Path, look: bool, dir: &Path, stops: bool) -> Told {
         let says = dir.join(format!("says-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&says);
         let started = Instant::now();
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        if stops {
+            command.env(CHILD_STOPS, "1");
+        } else {
+            command.env_remove(CHILD_STOPS);
+        }
+        let mut child = command
             .args([
                 "--exact",
                 "trash::windows::tests::the_move_in_a_process_of_its_own",
@@ -1196,6 +1256,39 @@ mod tests {
         assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
         read_only(&file, false);
         assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+
+        // 1c. The program stops right after the system's call; the bin is then emptied of the
+        //     file; the next move from the folder tidies up. The deleted file must not come
+        //     back: its second name went inside the system's report, before the stop.
+        let told = moved_by(&file, true, &dir, true);
+        note(&said(
+            "a plain file, the program stopped after the system's call",
+            &told,
+        ));
+        let went = told.result.as_ref().expect("the bin takes the file");
+        assert!(
+            told.seen.ends_with("report true"),
+            "the second name went inside the system's report: {}",
+            told.seen
+        );
+        assert!(!file.exists(), "the file left its folder");
+        assert_eq!(std::fs::read(went).unwrap(), WORDS);
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| super::super::keep::parse(&e.file_name()).is_some())
+            .map(|e| e.path())
+            .collect();
+        assert!(
+            left.is_empty(),
+            "no second name outlived the move: {left:?}"
+        );
+        // The bin emptied of this one item of ours.
+        taken_out(went, &dir.join("emptied.tmp"));
+        std::fs::remove_file(dir.join("emptied.tmp")).unwrap();
+        tidy_second_names(&dir);
+        assert!(!file.exists(), "a deleted file does not come back");
+        std::fs::write(&file, WORDS).unwrap();
 
         // The bin's settings for this drive.
         let root_w = {
