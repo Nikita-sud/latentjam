@@ -512,7 +512,7 @@ fn load<S: PlaylistStore>(s: &mut State<S>) -> io::Result<()> {
 
 /// The ids a line this version cannot read may hold, so that no new id takes one: the second
 /// field decoded from hex (every format from v2 on), and the first as it is (v1).
-fn ids_in_unread(line: &str) -> Vec<String> {
+pub fn ids_in_unread(line: &str) -> Vec<String> {
     let parts: Vec<&str> = line.split(FIELD).collect();
     let mut out = vec![parts[0].to_string()];
     if let Some(id) = parts.get(1).and_then(|field| kt::decode_hex(field)) {
