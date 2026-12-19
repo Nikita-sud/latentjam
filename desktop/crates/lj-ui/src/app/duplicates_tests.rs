@@ -68,6 +68,12 @@ fn deps(root: &Path) -> Deps {
     }
 }
 
+/// `name` in the folder `sub` of the library's folder under `root`, spelled as a scan of that
+/// folder spells it on this system (a track's id is its path).
+fn in_music(root: &Path, sub: &str, name: &str) -> PathBuf {
+    root.join("music").join(sub).join(name)
+}
+
 /// Two copies of one song (a FLAC and an MP3 in two folders), then more tracks than For You
 /// leaves out as queued next. The files are names only.
 fn tracks(root: &Path) -> Vec<Track> {
@@ -87,14 +93,14 @@ fn tracks(root: &Path) -> Vec<Track> {
         mtime_ms: 0,
     };
     let mut out = vec![
-        song(0, root.join("music/a/song.flac"), "Echo".into()),
-        song(0, root.join("music/b/song.mp3"), "Echo".into()),
+        song(0, in_music(root, "a", "song.flac"), "Echo".into()),
+        song(0, in_music(root, "b", "song.mp3"), "Echo".into()),
     ];
     out[1].file_size = 8_000_000;
     for i in 1..lj_foryou::inputs::FOR_YOU_QUEUED_EXCLUSION + 8 {
         out.push(song(
             i,
-            root.join(format!("music/c/t{i:02}.flac")),
+            in_music(root, "c", &format!("t{i:02}.flac")),
             format!("Song {i}"),
         ));
     }
@@ -267,7 +273,6 @@ fn extra_copies(n: usize) -> String {
     crate::i18n::fmt(crate::i18n::tmpl::dup_extra(), &[&n])
 }
 
-#[cfg(unix)]
 #[test]
 fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_back() {
     let root = scratch("merge");
@@ -379,7 +384,6 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn not_duplicates_is_remembered_and_undo_forgets_it() {
     let root = scratch("dismiss");
@@ -442,7 +446,6 @@ fn not_duplicates_is_remembered_and_undo_forgets_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn the_card_is_there_only_with_smart_on() {
     let root = scratch("smart-off");
@@ -575,7 +578,6 @@ fn undo(a: &mut App) -> bool {
     ok
 }
 
-#[cfg(unix)]
 #[test]
 fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo() {
     let root = scratch("trash");
@@ -583,7 +585,10 @@ fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo()
     let (_r, a, tracks) = trash_window(&root, false, &write_copies);
     let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
     assert!(!tracks[1].path.exists(), "the MP3 went");
-    assert_eq!(std::fs::read(root.join("bin/song.mp3")).unwrap(), b"a copy");
+    assert_eq!(
+        std::fs::read(root.join("bin").join("song.mp3")).unwrap(),
+        b"a copy"
+    );
     assert!(tracks[0].path.exists(), "the kept FLAC stays");
     // Not hidden: the scan takes it away. Its heart, row and the record went to the FLAC.
     assert!(!a.x.stores.hidden_set.contains(&mp3));
@@ -603,7 +608,6 @@ fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo()
 /// still lists the file that went to the Trash: the copy is shown for that moment, and where it
 /// went is not forgotten for it. Nor after the scan that takes it away. Put back from the Trash
 /// and found again by a scan, it is a track of its own again.
-#[cfg(unix)]
 #[test]
 fn where_a_trashed_copy_went_outlives_the_library_read_before_the_scan() {
     let root = scratch("trash-record");
@@ -648,7 +652,7 @@ fn where_a_trashed_copy_went_outlives_the_library_read_before_the_scan() {
     assert_eq!(survivor(&mp3), flac);
 
     // Put back from the Trash: the next scan finds it, a track of its own.
-    std::fs::rename(root.join("bin/song.mp3"), &tracks[1].path).unwrap();
+    std::fs::rename(root.join("bin").join("song.mp3"), &tracks[1].path).unwrap();
     for m in finish(a.start_scan()) {
         settle(&mut a, m);
     }
@@ -658,7 +662,6 @@ fn where_a_trashed_copy_went_outlives_the_library_read_before_the_scan() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_file_the_trash_refuses_is_hidden_as_without_the_trash_and_undo_puts_everything_back() {
     let root = scratch("trash-refused");
@@ -687,16 +690,19 @@ fn a_file_the_trash_refuses_is_hidden_as_without_the_trash_and_undo_puts_everyth
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(unix)]
 #[test]
 fn the_file_a_kept_link_points_at_is_not_trashed_but_hidden_with_an_undo() {
     // The kept FLAC is a link to the MP3's file: trashing the MP3 would leave it pointing at
     // nothing.
     let root = scratch("trash-link");
+    if !super::super::delete::links_can_be_made(&root) {
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
     let (_r, mut a, tracks) = trash_window(&root, false, &|tracks| {
         write_copies(tracks);
         std::fs::remove_file(&tracks[0].path).unwrap();
-        std::os::unix::fs::symlink(&tracks[1].path, &tracks[0].path).unwrap();
+        super::super::delete::link_to_file(&tracks[1].path, &tracks[0].path);
     });
     let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
     assert!(
@@ -833,8 +839,8 @@ fn a_restore_cannot_commit_in_the_middle_of_a_merge() {
     let root = scratch("merge-vs-restore");
     let data = root.join("data");
     let (flac, mp3) = (
-        root.join("music/a/song.flac"),
-        root.join("music/b/song.mp3"),
+        in_music(&root, "a", "song.flac"),
+        in_music(&root, "b", "song.mp3"),
     );
     favorites_in(&data)
         .add_all(&[lj_history::TrackId::new(id(&mp3))])
@@ -922,8 +928,8 @@ fn a_merge_after_a_restore_the_player_has_not_read_yet_merges_the_restored_log()
     let root = scratch("restore-then-merge");
     let data = root.join("data");
     let (flac, mp3) = (
-        root.join("music/a/song.flac"),
-        root.join("music/b/song.mp3"),
+        in_music(&root, "a", "song.flac"),
+        in_music(&root, "b", "song.mp3"),
     );
     let history = log_in(&data);
     history.record(played(&id(&mp3), 1_000)).unwrap();
@@ -978,8 +984,8 @@ impl Three {
         let pairs: Vec<(PathBuf, PathBuf)> = (0..3)
             .map(|i| {
                 (
-                    music.join(format!("a/song{i}.flac")),
-                    music.join(format!("b/song{i}.mp3")),
+                    music.join("a").join(format!("song{i}.flac")),
+                    music.join("b").join(format!("song{i}.mp3")),
                 )
             })
             .collect();
@@ -1274,7 +1280,6 @@ fn merge_asked(root: &Path) -> (App, iced::Task<Message>, String, String) {
 /// window heard of it, are refused while the merge holds the lists; given anyway, they are
 /// written over the merged lists, not from the window's copy of the lists before the merge
 /// (which would give the MP3 its heart and row back and take the FLAC's).
-#[cfg(unix)]
 #[test]
 fn a_heart_given_while_a_merge_ends_keeps_the_merge() {
     let root = scratch("heart-after-merge");
@@ -1332,7 +1337,6 @@ fn a_heart_given_while_a_merge_ends_keeps_the_merge() {
 
 /// Hidden tracks that could not be read do not make the merged copy "shown again": where it went
 /// is not forgotten.
-#[cfg(unix)]
 #[test]
 fn hidden_tracks_that_could_not_be_read_forget_no_merge() {
     let root = scratch("hidden-unread");

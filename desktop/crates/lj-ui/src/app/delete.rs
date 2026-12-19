@@ -410,6 +410,57 @@ impl App {
     }
 }
 
+/// A link at `at` to the file `to`, for the tests of this window (`to` may be relative to `at`'s
+/// folder).
+#[cfg(test)]
+pub(super) fn link_to_file(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).expect("a link to a file");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(to, at).expect("a link to a file");
+}
+
+/// A link at `at` to the folder `to`, for the tests of this window.
+#[cfg(test)]
+pub(super) fn link_to_folder(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).expect("a link to a folder");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(to, at).expect("a link to a folder");
+}
+
+/// Whether a test may make links in `dir` (which exists). Windows lets only an administrator or a
+/// computer in developer mode make them: a test that needs one is left out there, and said so.
+/// Never on GitHub's machines, where the tests of links must run: there this fails instead.
+#[cfg(test)]
+pub(super) fn links_can_be_made(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_PRIVILEGE_NOT_HELD.
+        const NOT_ALLOWED: i32 = 1314;
+        let probe = dir.join("latentjam-link-probe");
+        match std::os::windows::fs::symlink_file(dir.join("nothing"), &probe) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&probe);
+                true
+            }
+            Err(e)
+                if e.raw_os_error() == Some(NOT_ALLOWED)
+                    && std::env::var_os("GITHUB_ACTIONS").is_none() =>
+            {
+                eprintln!("[test] this account may not make links: the test of links is left out");
+                false
+            }
+            Err(e) => panic!("a link cannot be made in {}: {e}", dir.display()),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,32 +482,34 @@ mod tests {
         assert_eq!(r(0, 2).message(), Some(summary(0, 2)));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_a_kept_track_plays_through_a_link_or_another_name_stays_and_a_link_alone_goes() {
-        use std::os::unix::fs::symlink;
         let root = std::env::temp_dir().join(format!("lj-delete-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let music = root.join("music");
         for sub in ["a", "b", "c", "trash"] {
             std::fs::create_dir_all(music.join(sub)).unwrap();
         }
-        let real = music.join("b/x.mp3");
+        if !links_can_be_made(&root) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let real = music.join("b").join("x.mp3");
         std::fs::write(&real, "the sound").unwrap();
-        let link = music.join("a/x.mp3");
-        symlink(&real, &link).unwrap();
+        let link = music.join("a").join("x.mp3");
+        link_to_file(&real, &link);
         // A link to the link, relative.
-        let chain = music.join("c/x.mp3");
-        symlink("../a/x.mp3", &chain).unwrap();
-        let hard = music.join("c/hard.mp3");
+        let chain = music.join("c").join("x.mp3");
+        link_to_file(&Path::new("..").join("a").join("x.mp3"), &chain);
+        let hard = music.join("c").join("hard.mp3");
         std::fs::hard_link(&real, &hard).unwrap();
-        let other = music.join("c/other.mp3");
+        let other = music.join("c").join("other.mp3");
         std::fs::write(&other, "another sound").unwrap();
 
         // The link kept: the file it points at is needed, through either spelling.
         let kept = Kept::of([link.as_path()]);
         assert!(kept.needs(&real));
-        assert!(kept.needs(&music.join("a/../b/x.mp3")));
+        assert!(kept.needs(&music.join("a").join("..").join("b").join("x.mp3")));
         assert!(!kept.needs(&other));
         // The file kept: a link to it may go, as only the link goes.
         assert!(!Kept::of([real.as_path()]).needs(&link));
@@ -505,14 +558,13 @@ mod tests {
             b"the sound",
             "the file stayed"
         );
-        assert!(std::fs::symlink_metadata(music.join("trash/went"))
+        assert!(std::fs::symlink_metadata(music.join("trash").join("went"))
             .unwrap()
             .file_type()
             .is_symlink());
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_outside_the_folders_or_behind_a_link_out_of_them_is_refused() {
         let root = std::env::temp_dir().join(format!("lj-delete-inside-{}", std::process::id()));
@@ -521,13 +573,18 @@ mod tests {
         let elsewhere = root.join("elsewhere");
         std::fs::create_dir_all(music.join("a")).unwrap();
         std::fs::create_dir_all(&elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, music.join("link")).unwrap();
+        if !links_can_be_made(&root) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        link_to_folder(&elsewhere, &music.join("link"));
         let folders = [music.clone()];
-        assert!(inside_folders(&music.join("a/x.mp3"), &folders));
+        assert!(inside_folders(&music.join("a").join("x.mp3"), &folders));
         assert!(!inside_folders(&elsewhere.join("x.mp3"), &folders));
-        assert!(!inside_folders(&music.join("link/x.mp3"), &folders));
+        assert!(!inside_folders(&music.join("link").join("x.mp3"), &folders));
+        let around = music.join("a").join("..").join("..");
         assert!(!inside_folders(
-            &music.join("a/../../elsewhere/x.mp3"),
+            &around.join("elsewhere").join("x.mp3"),
             &folders
         ));
         assert!(!inside_folders(Path::new("/"), &folders));
