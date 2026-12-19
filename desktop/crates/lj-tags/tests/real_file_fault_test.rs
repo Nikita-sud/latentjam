@@ -10,7 +10,9 @@
 //     before the step runs, after which a fresh writer runs recovery from what is on disk.
 // After each, and after recovery, the track holds the original bytes or the finished edit, never
 // anything else, and the store ends empty. Each fixture of WriteFixtures (in place and rewrite,
-// every format) runs in its own fresh directory under the temp dir.
+// every format) runs in its own fresh directory under the temp dir. The same again with the track
+// a relative symbolic link to a file in another folder, as the library keeps it: the link must
+// stay a link through every fault and every recovery, and its file is what ends whole.
 
 #[path = "write_e_support/mod.rs"]
 mod support;
@@ -26,7 +28,7 @@ use std::sync::Once;
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::write::{
     AtomicReplacer, DurableWriter, FileRecoveryDirectory, FileTargetFile, RecoveryDirectory,
-    RenameReplacer, TagRecovery, TargetFile, WriteResult,
+    RenameReplacer, ReplaceWay, TagRecovery, TargetFile, WriteResult,
 };
 use support::write_fixtures::{self, Case};
 
@@ -179,6 +181,10 @@ impl AtomicReplacer for FaultyReplacer<'_> {
             steps: self.steps.clone(),
         }))
     }
+
+    fn way(&self, key: &str) -> io::Result<ReplaceWay> {
+        self.inner.way(key)
+    }
 }
 
 fn ids() -> impl FnMut() -> String {
@@ -191,23 +197,111 @@ fn ids() -> impl FnMut() -> String {
 
 struct Place {
     root: PathBuf,
+    /// The track as the library spells it: the file, or a link to it.
     track: PathBuf,
+    link: Link,
     store: FileRecoveryDirectory,
 }
 
-fn place(case: &Case, tag: &str) -> Place {
+/// What the track's path is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Link {
+    /// The file itself, its only name.
+    None,
+    /// A relative symbolic link to the file in another folder.
+    Symbolic,
+    /// One of two names of the file (a hard link): the atomic writer copies over it instead.
+    Hard,
+}
+
+fn place(case: &Case, tag: &str, link: Link) -> Place {
     // Unique per call: the tests of this file run in parallel threads of one process.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("lj-tags-fault-{}-{n}-{tag}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
-    let track = root.join("track.bin");
-    fs::write(&track, &case.original).unwrap();
+    let track = if link == Link::Symbolic {
+        fs::create_dir_all(root.join("archive")).unwrap();
+        fs::create_dir_all(root.join("music")).unwrap();
+        fs::write(root.join("archive").join("real.bin"), &case.original).unwrap();
+        let link = root.join("music").join("track.bin");
+        link_to(&relative_target(), &link);
+        link
+    } else {
+        let track = root.join("track.bin");
+        fs::write(&track, &case.original).unwrap();
+        if link == Link::Hard {
+            fs::hard_link(&track, root.join("other name.bin")).unwrap();
+        }
+        track
+    };
     // The replacer compares the store's volume with the track's, so the store must exist.
     fs::create_dir_all(root.join("store")).unwrap();
     let store = FileRecoveryDirectory::new(root.join("store"));
-    Place { root, track, store }
+    Place {
+        root,
+        track,
+        link,
+        store,
+    }
+}
+
+/// Where a linked track's link points: its file, by a path relative to the link's folder.
+fn relative_target() -> PathBuf {
+    Path::new("..").join("archive").join("real.bin")
+}
+
+#[cfg(unix)]
+fn link_to(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// Windows lets only some accounts make links: without the right, the linked runs are skipped.
+#[cfg(windows)]
+fn link_to(target: &Path, link: &Path) {
+    std::os::windows::fs::symlink_file(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn can_link() -> bool {
+    let dir = std::env::temp_dir().join(format!("lj-tags-can-link-{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let made = std::os::windows::fs::symlink_file("x", dir.join("l")).is_ok();
+    let _ = fs::remove_dir_all(&dir);
+    made
+}
+
+#[cfg(unix)]
+fn can_link() -> bool {
+    true
+}
+
+/// A linked track is still the same link after whatever happened; the other name of a hard-linked
+/// one still shows what the track shows.
+fn still_linked(place: &Place, case: &Case, what: &str) {
+    if place.link == Link::Hard {
+        assert_eq!(
+            fs::read(&place.track).unwrap(),
+            fs::read(place.root.join("other name.bin")).unwrap(),
+            "{}: {what}: the names were split",
+            case.name
+        );
+    }
+    if place.link == Link::Symbolic {
+        let found = fs::symlink_metadata(&place.track).unwrap();
+        assert!(
+            found.file_type().is_symlink(),
+            "{}: {what}: the link became a file",
+            case.name
+        );
+        assert_eq!(
+            relative_target(),
+            fs::read_link(&place.track).unwrap(),
+            "{}: {what}",
+            case.name
+        );
+    }
 }
 
 fn key(place: &Place) -> String {
@@ -226,8 +320,8 @@ fn resolver(place: &Place) -> Option<RenameReplacer> {
 const ONE_VOLUME: &str = "store and track on one volume";
 
 /// A clean save over a fresh copy: how many mutating steps it takes.
-fn steps_of(case: &Case, atomic: bool) -> u32 {
-    let place = place(case, "count");
+fn steps_of(case: &Case, atomic: bool, link: Link) -> u32 {
+    let place = place(case, "count", link);
     let steps = Steps::new(0, Fault::Error);
     let store = FaultyStore {
         inner: &place.store,
@@ -260,6 +354,7 @@ fn steps_of(case: &Case, atomic: bool) -> u32 {
         "{}",
         case.name
     );
+    still_linked(&place, case, "a clean save");
     fs::remove_dir_all(&place.root).unwrap();
     steps.count.get()
 }
@@ -279,9 +374,9 @@ fn whole(path: &Path, case: &Case, expected: &[u8], what: &str) -> bool {
 
 /// Runs a save that faults at step `at`, then recovery with fresh objects, and checks the track.
 /// Returns (the save's result, whether the track ended edited).
-fn faulted(case: &Case, atomic: bool, at: u32, fault: Fault) -> (String, bool) {
+fn faulted(case: &Case, atomic: bool, link: Link, at: u32, fault: Fault) -> (String, bool) {
     let expected = write_fixtures::expected(case);
-    let place = place(case, &format!("{at}-{fault:?}-{atomic}"));
+    let place = place(case, &format!("{at}-{fault:?}-{atomic}-{link:?}"), link);
     let renamer = resolver(&place);
     let result = {
         let steps = Steps::new(at, fault);
@@ -355,6 +450,11 @@ fn faulted(case: &Case, atomic: bool, at: u32, fault: Fault) -> (String, bool) {
         &expected,
         &format!("after recovery from {result} at step {at}"),
     );
+    still_linked(
+        &place,
+        case,
+        &format!("after recovery from {result} at step {at}"),
+    );
     assert!(
         place.store.names().unwrap().is_empty(),
         "{}: store not empty after recovery from {result} at step {at}: {:?}",
@@ -381,20 +481,29 @@ fn faulted(case: &Case, atomic: bool, at: u32, fault: Fault) -> (String, bool) {
         "{}: save after recovery",
         case.name
     );
+    still_linked(&place, case, "the save after recovery");
     fs::remove_dir_all(&place.root).unwrap();
     (result, edited)
 }
 
 fn every_step(cases: Vec<Case>, atomic: bool) {
+    every_step_of(cases, atomic, Link::None);
+}
+
+fn every_step_of(cases: Vec<Case>, atomic: bool, link: Link) {
+    if link == Link::Symbolic && !can_link() {
+        println!("skipped: this account cannot make symbolic links");
+        return;
+    }
     quiet_hook();
     let mut tally = std::collections::BTreeMap::<String, u32>::new();
     let mut runs = 0;
     for case in &cases {
-        let total = steps_of(case, atomic);
+        let total = steps_of(case, atomic, link);
         assert!(total > 3, "{}: only {total} steps", case.name);
         for at in 1..=total {
             for fault in [Fault::Error, Fault::Torn, Fault::Death] {
-                let (result, edited) = faulted(case, atomic, at, fault);
+                let (result, edited) = faulted(case, atomic, link, at, fault);
                 *tally
                     .entry(format!(
                         "{fault:?} -> {result} -> {}",
@@ -405,7 +514,7 @@ fn every_step(cases: Vec<Case>, atomic: bool) {
             }
         }
     }
-    println!("{runs} faulted saves (atomic: {atomic}): {tally:#?}");
+    println!("{runs} faulted saves (atomic: {atomic}, link: {link:?}): {tally:#?}");
 }
 
 #[test]
@@ -453,4 +562,29 @@ fn every_step_of_a_copy_over_cover_rewrite_on_real_files_leaves_the_original_or_
 #[test]
 fn every_step_of_an_atomic_rename_cover_rewrite_on_real_files_leaves_the_original_or_the_edit() {
     every_step(on_path(write_fixtures::cover_rewrites(), false), true);
+}
+
+// The track a symbolic link: every journal state a fault can stop at (PatchPrepared, RollingBack,
+// ReplacePrepared, Replacing) is recovered through the link, into its file.
+
+#[test]
+fn every_step_of_an_in_place_save_through_a_link_leaves_the_original_or_the_edit() {
+    every_step_of(write_fixtures::in_place(), false, Link::Symbolic);
+}
+
+#[test]
+fn every_step_of_a_copy_over_rewrite_through_a_link_leaves_the_original_or_the_edit() {
+    every_step_of(write_fixtures::rewrites(), false, Link::Symbolic);
+}
+
+#[test]
+fn every_step_of_an_atomic_rename_rewrite_through_a_link_leaves_the_original_or_the_edit() {
+    every_step_of(write_fixtures::rewrites(), true, Link::Symbolic);
+}
+
+/// The writer, given a replacer, copies over a file with two names rather than split them: every
+/// step of that copy, and its recovery with the replacer present, keeps the names together.
+#[test]
+fn every_step_of_a_rewrite_of_a_hard_linked_track_keeps_its_names_together() {
+    every_step_of(write_fixtures::rewrites(), true, Link::Hard);
 }
