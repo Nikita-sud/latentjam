@@ -756,7 +756,7 @@ fn the_file_a_kept_link_points_at_is_not_trashed_but_hidden_with_an_undo() {
 
 fn descriptor(path: &Path) -> lj_library::TrackDescriptor {
     lj_library::TrackDescriptor {
-        id: lj_library::TrackId(path.to_string_lossy().into_owned()),
+        id: lj_library::TrackId(id(path)),
         title: Some("Echo".into()),
         audio_uri: Some(path.to_string_lossy().into_owned()),
         ..Default::default()
@@ -774,13 +774,14 @@ fn groups_of(pairs: &[(PathBuf, PathBuf)]) -> Vec<(DuplicateGroup, String)> {
                 &HashSet::new(),
                 &HashMap::new(),
             );
-            (group, kept.to_string_lossy().into_owned())
+            (group, id(kept))
         })
         .collect()
 }
 
+/// The id of the track at `p`, as a scan gives it (on Windows the path without case).
 fn id(p: &Path) -> String {
-    p.to_string_lossy().into_owned()
+    lj_core::track_key(p).0
 }
 
 fn played(id: &str, at: i64) -> lj_history::ListenEvent {
