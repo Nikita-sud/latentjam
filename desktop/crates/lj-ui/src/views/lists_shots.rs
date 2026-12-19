@@ -138,7 +138,7 @@ fn an_export_that_leaves_something_out_says_how_much() {
         )
     );
     a.backup.busy = true;
-    let _ = a.update(Message::Backup(Bk::Exported(Ok(3))));
+    let _ = a.update(Message::Backup(Bk::Exported(Ok((3, None)))));
     assert!(!a.backup.busy);
     assert_eq!(
         a.x.snack.as_ref().map(|s| s.text.as_str()),

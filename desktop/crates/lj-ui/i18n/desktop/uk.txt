@@ -816,3 +816,16 @@ uk: %1$s змінився після зупинки відновлення, то
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
 uk: The heart is kept, but the time it was given could not be saved.
+
+[backup_sections_merged]
+## A line after "Backup restored" when a replace merged sections instead: the backup does not
+## count its records and ends inside them, so it may have been cut short there. %1$s is the
+## sections' names, joined by commas.
+en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+uk: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+
+[backup_settings_aside]
+## A line after "Backup exported" when the file of the phone's settings could not be read: it
+## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
+en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+uk: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.

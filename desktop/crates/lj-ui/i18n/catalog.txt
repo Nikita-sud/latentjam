@@ -615,6 +615,13 @@ backup_decisions_not_kept = backup_import_decisions_not_kept
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 backup_sections_kept : Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+## A line after "Backup restored" when a replace merged sections instead: the backup does not
+## count its records and ends inside them, so it may have been cut short there. %1$s is the
+## sections' names, joined by commas.
+backup_sections_merged : Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+## A line after "Backup exported" when the file of the phone's settings could not be read: it
+## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
+backup_settings_aside : The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
 ## start finished it (every restored file is in place). Also later in the same run, when the
 ## start could not finish it (backup_partial) and a later save of the data finished it.

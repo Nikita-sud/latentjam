@@ -38,7 +38,7 @@ pub enum Bk {
     /// The export ended: written, or why not.
     /// How many kept lines did not fit in the backup (`ExportReport::kept_lines_left_out`), or
     /// why it was not written.
-    Exported(Result<usize, String>),
+    Exported(Result<(usize, Option<String>), String>),
     /// "Import backup": the system's chooser.
     Import,
     Picked(Option<Vec<PathBuf>>),
@@ -137,6 +137,8 @@ pub struct Restored {
     pub settings: Option<DesktopSettings>,
     /// The sections a replace left as they were (`RestoreReport::sections_kept`).
     pub kept: Vec<Section>,
+    /// The sections a replace merged instead (`RestoreReport::sections_merged`).
+    pub merged: Vec<Section>,
 }
 
 /// An export or a restore runs.
@@ -171,10 +173,23 @@ fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
     }
 }
 
-/// Writes the backup to `path` (on a worker thread): how many kept lines it left out.
-pub fn export_job(mut job: Job, now_ms: i64, path: &Path) -> Result<usize, String> {
+/// Writes the backup to `path` (on a worker thread): how many kept lines it left out, and the
+/// name the phone's settings file was kept aside under when it could not be read
+/// (`ExportReport::settings_kept_aside`).
+pub fn export_job(
+    mut job: Job,
+    now_ms: i64,
+    path: &Path,
+) -> Result<(usize, Option<String>), String> {
     export_to_path(&job.data, &mut job.library, &job.desktop, now_ms, path)
-        .map(|r| r.kept_lines_left_out)
+        .map(|r| {
+            let aside = r.settings_kept_aside.as_deref().map(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string())
+            });
+            (r.kept_lines_left_out, aside)
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -206,17 +221,22 @@ pub fn restore_job(mut job: Job, path: &Path, mode: RestoreMode, sections: Secti
         .as_ref()
         .map(|r| r.sections_kept.clone())
         .unwrap_or_default();
+    let merged = result
+        .as_ref()
+        .map(|r| r.sections_merged.clone())
+        .unwrap_or_default();
     Restored {
         outcome: restore_outcome(&result),
         settings: result.ok().and_then(|r| r.settings),
         kept,
+        merged,
     }
 }
 
 /// The snackbar after a restore (`BackupSettings.restore`): the outcome, the duplicate finder's
-/// decisions that could not be kept, and the sections a replace left as they were (`kept`), each
-/// on a line of its own.
-pub fn outcome_text(o: &RestoreOutcome, kept: &[Section]) -> String {
+/// decisions that could not be kept, the sections a replace left as they were (`kept`) and the
+/// ones it merged instead (`merged`), each on a line of its own.
+pub fn outcome_text(o: &RestoreOutcome, kept: &[Section], merged: &[Section]) -> String {
     let mut message = message_text(o.message, o.unmatched_track_references);
     if o.duplicate_decisions_not_kept > 0 {
         message = format!(
@@ -230,6 +250,16 @@ pub fn outcome_text(o: &RestoreOutcome, kept: &[Section]) -> String {
             "{message}\n{}",
             crate::i18n::fmt(
                 crate::i18n::tmpl::backup_sections_kept(),
+                &[&names.join(", ")]
+            )
+        );
+    }
+    if !merged.is_empty() {
+        let names: Vec<&str> = merged.iter().map(|k| section_label(*k)).collect();
+        message = format!(
+            "{message}\n{}",
+            crate::i18n::fmt(
+                crate::i18n::tmpl::backup_sections_merged(),
                 &[&names.join(", ")]
             )
         );
@@ -483,10 +513,26 @@ impl App {
             Bk::Exported(r) => {
                 self.backup.busy = false;
                 match r {
-                    Ok(0) => self.show_snack(s::backup_exported().to_string()),
-                    Ok(left_out) => {
-                        eprintln!("[backup] {left_out} kept lines did not fit and stay here");
-                        self.show_snack(s::backup_exported_left_out(left_out))
+                    Ok((left_out, aside)) => {
+                        let mut text = if left_out == 0 {
+                            s::backup_exported().to_string()
+                        } else {
+                            eprintln!("[backup] {left_out} kept lines did not fit and stay here");
+                            s::backup_exported_left_out(left_out)
+                        };
+                        if let Some(name) = aside {
+                            eprintln!(
+                                "[backup] the phone's settings were unreadable: kept as {name}"
+                            );
+                            text = format!(
+                                "{text}\n{}",
+                                crate::i18n::fmt(
+                                    crate::i18n::tmpl::backup_settings_aside(),
+                                    &[&name]
+                                )
+                            );
+                        }
+                        self.show_snack(text)
                     }
                     Err(e) => {
                         eprintln!("[backup] not written: {e}");
@@ -586,7 +632,7 @@ impl App {
                 self.backup.busy = false;
                 // The player reads the log again and writes what finished meanwhile.
                 self.send(Command::HoldHistory(false));
-                let text = outcome_text(&r.outcome, &r.kept);
+                let text = outcome_text(&r.outcome, &r.kept, &r.merged);
                 if !r.outcome.reload_app {
                     return self.show_snack(text);
                 }

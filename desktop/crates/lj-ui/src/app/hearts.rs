@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use lj_history::favorite_times::FavoriteTimes;
-use lj_history::files::{names, LinesFile, LinesStore};
+use lj_history::files::{names, LinesFile, LinesStore, SinceRead};
 use lj_history::smart_recorder::favourite_changes;
 use lj_history::types::TrackId;
 
@@ -63,6 +63,16 @@ impl<S: LinesStore> LinesStore for Noted<S> {
 
     fn append(&mut self, lines: &[String]) -> io::Result<()> {
         let r = self.store.append(lines);
+        self.noted(r)
+    }
+
+    fn since_read(&mut self) -> io::Result<SinceRead> {
+        let r = self.store.since_read();
+        self.noted(r)
+    }
+
+    fn write_if_unchanged(&mut self, lines: &[String]) -> io::Result<bool> {
+        let r = self.store.write_if_unchanged(lines);
         self.noted(r)
     }
 }
