@@ -108,15 +108,19 @@ const UNTITLED: &str = "Untitled playlist";
 
 struct State<S> {
     store: S,
-    loaded: bool,
+    /// The playlists as the store held them at the last read (within the current call).
     playlists: Vec<Playlist>,
     /// Lines this version cannot read: written back after the readable ones at every save.
     unread: Vec<String>,
 }
 
-/// An in-memory list written through to a [`PlaylistStore`] on every change. Duplicate tracks
+/// The playlists of a [`PlaylistStore`], written through to it on every change. Duplicate tracks
 /// are ignored on add. Every method holds one lock for its whole read-change-write, as the
-/// Kotlin mutex does; a failed write leaves memory as it was.
+/// Kotlin mutex does, and reads the store again first: what it changes is what the store holds
+/// now, not a copy from an earlier call, so a write made since by anyone else (another
+/// instance, a backup restore, a duplicate merge, another copy of the program on a folder the
+/// system cannot lock) is kept, never written over. A store that cannot be read is not taken
+/// for an empty one: the call fails and nothing is written.
 pub struct DefaultPlaylists<S: PlaylistStore> {
     state: Mutex<State<S>>,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
@@ -136,7 +140,6 @@ impl<S: PlaylistStore> DefaultPlaylists<S> {
         DefaultPlaylists {
             state: Mutex::new(State {
                 store,
-                loaded: false,
                 playlists: Vec::new(),
                 unread: Vec::new(),
             }),
@@ -149,7 +152,7 @@ impl<S: PlaylistStore> DefaultPlaylists<S> {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ensure_loaded(&mut state)?;
+        load(&mut state)?;
         f(&mut state)
     }
 
@@ -351,7 +354,7 @@ impl<S: PlaylistStore> DefaultPlaylists<S> {
         if expected_added_order.is_none() != replacement_added_order.is_none() {
             return Err(invalid("both addition orders or neither"));
         }
-        ensure_loaded(&mut state)?;
+        load(&mut state)?;
         let s = &mut *state;
         let Some(index) = s.playlists.iter().position(|p| p.id == id) else {
             return Ok(false);
@@ -459,7 +462,7 @@ fn untitled_or(name: &str) -> String {
     }
 }
 
-/// Reads the store once. A line that is no playlist here (a later version's, a damaged one, one
+/// Reads the store, at the start of every call. A line that is no playlist here (a later version's, a damaged one, one
 /// whose id is blank) goes to `unread`, to be written back as it was.
 ///
 /// Two playlists with one id (a clock stepped back between two creations, a store edited by
@@ -467,13 +470,10 @@ fn untitled_or(name: &str) -> String {
 /// later one is read under `<id>-<n>`, the smallest `n` from 2 that no playlist of the store,
 /// readable or not, has. It keeps everything else, its cover reference included, so the cover
 /// stays named and is not swept. The new id is written at the next save; until then every read
-/// of the same store gives the same id. Kept unread instead, the playlist would vanish from the
+/// of the same lines gives the same id. Kept unread instead, the playlist would vanish from the
 /// list while it stayed in the file, and a cover only it named would be discarded as nobody's by
 /// a cover change of the visible one.
-fn ensure_loaded<S: PlaylistStore>(s: &mut State<S>) -> io::Result<()> {
-    if s.loaded {
-        return Ok(());
-    }
+fn load<S: PlaylistStore>(s: &mut State<S>) -> io::Result<()> {
     let lines = s.store.read()?;
     let mut parsed = Vec::new();
     let mut unread = Vec::new();
@@ -505,9 +505,8 @@ fn ensure_loaded<S: PlaylistStore>(s: &mut State<S>) -> io::Result<()> {
             playlist.id = free;
         }
     }
-    s.playlists.extend(parsed);
-    s.unread.extend(unread);
-    s.loaded = true;
+    s.playlists = parsed;
+    s.unread = unread;
     Ok(())
 }
 

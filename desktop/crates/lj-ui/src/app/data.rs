@@ -799,6 +799,32 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_change_keeps_what_another_writer_put_in_the_file_meanwhile() {
+        let d = scratch("pl-other-writer");
+        let mut s = Stores::open(&d);
+        let mine = s.create_playlist("Mine", &["/m/a".into()]).unwrap();
+        // Written by someone the window is not told of (another copy of the program on a folder
+        // the system cannot lock): no restore generation moves.
+        let theirs = lj_library::playlist::PlaylistSerializer::serialize(&Playlist::new(
+            "theirs",
+            "Theirs",
+            vec!["/m/x".into()],
+        ));
+        let path = d.join("playlists.txt");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{text}\n{theirs}")).unwrap();
+        s.add_to_playlist(&mine.id, &["/m/b".into()]).unwrap();
+        let again = Stores::open(&d);
+        assert_eq!(
+            again.playlist(&mine.id).unwrap().track_ids,
+            ["/m/a", "/m/b"]
+        );
+        assert_eq!(again.playlist("theirs").unwrap().track_ids, ["/m/x"]);
+        assert!(s.playlist("theirs").is_some(), "the window shows it too");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn hidden_and_recent_searches_round_trip() {
         let d = scratch("hidden");
         let mut s = Stores::open(&d);
