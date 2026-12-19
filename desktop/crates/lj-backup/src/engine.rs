@@ -669,6 +669,16 @@ fn merge_occurrences(existing: &[String], imported: &[String]) -> Vec<String> {
     out
 }
 
+/// The id a restored playlist, the `index`-th of the backup, takes instead of `id`, which is
+/// `used`: `<id>-imported-<index + 1>`, with `-1` added until it is free (`mergePlaylists`).
+fn unclashing_id(id: &str, index: usize, used: &dyn Fn(&str) -> bool) -> String {
+    let mut candidate = format!("{id}-imported-{}", index + 1);
+    while used(&candidate) {
+        candidate.push_str("-1");
+    }
+    candidate
+}
+
 /// `mergePlaylists`: by id first, then by a name (ignoring case) no other has taken, else new.
 /// A new one takes no id of `reserved` (those of the lines this build cannot read, which stay in
 /// the file beside the playlists).
@@ -715,11 +725,7 @@ fn merge_playlists(
             let unique = if !used.contains(playlist.id.as_str()) {
                 playlist.id.clone()
             } else {
-                let mut candidate = format!("{}-imported-{}", playlist.id, index + 1);
-                while used.contains(candidate.as_str()) {
-                    candidate.push_str("-1");
-                }
-                candidate
+                unclashing_id(&playlist.id, index, &|id| used.contains(id))
             };
             let mut added = playlist.clone();
             added.id = unique;
@@ -957,11 +963,24 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                     .into_iter()
                     .map(|p| (p.id, p.custom_artwork_ref))
                     .collect();
+                // The device's unread lines stay beside the backup's playlists: one whose id such
+                // a line may hold takes another, as a merge's new one does, so no two lines of
+                // the file name one id.
+                let mut used: HashSet<String> = imported
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .chain(unread_ids.iter().cloned())
+                    .collect();
                 imported
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(index, p)| {
                         let mut p = p.clone();
                         p.custom_artwork_ref = covers.get(&p.id).cloned().flatten();
+                        if unread_ids.contains(&p.id) {
+                            p.id = unclashing_id(&p.id, index, &|id| used.contains(id));
+                            used.insert(p.id.clone());
+                        }
                         p
                     })
                     .collect()
