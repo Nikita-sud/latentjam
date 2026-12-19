@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use lj_tags::write::{AtomicReplacer, DurableWriter, Outcome, TagRecovery, WriteResult};
+use lj_tags::write::{AtomicReplacer, DurableWriter, KeptCopy, Outcome, TagRecovery, WriteResult};
 
 use super::fault_files::FaultFiles;
 use super::power_loss::catch_power_loss;
@@ -180,6 +180,7 @@ pub fn everywhere(case: &Case, atomic: bool, flip: bool) {
                 for again in losses_during_recovery(seed) {
                     let files = probe.copy();
                     (survival.apply)(&files);
+                    let found = files.track_bytes(TRACK);
                     files.set_crash_at(recovery_crash);
                     let first = catch_power_loss(|| recover_all(&files, atomic));
                     crashed = first.is_none();
@@ -195,8 +196,13 @@ pub fn everywhere(case: &Case, atomic: bool, flip: bool) {
                             recover_all(&files, atomic)
                         }
                     };
-                    assert_recovered(&outcomes, &label);
-                    assert_whole(&files, &case.original, &edited, &label);
+                    if flip && outcomes == [Outcome::Stuck] {
+                        assert_eq!(found, files.track_bytes(TRACK), "{label}: written over");
+                        left_for_forget(&files, &case.original, &label);
+                    } else {
+                        assert_recovered(&outcomes, &label);
+                        assert_whole(&files, &case.original, &edited, &label);
+                    }
                     if !crashed {
                         break;
                     }
@@ -246,13 +252,16 @@ pub fn after_process_death(case: &Case, atomic: bool, flip: bool) {
                     },
                     survival.label
                 );
-                if let Some(o) = &first {
-                    assert_recovered(o, &place);
-                }
                 (survival.apply)(&files);
-                if first.is_none() {
-                    assert_recovered(&recover_all(&files, atomic), &place);
+                let outcomes = match first {
+                    Some(o) => o,
+                    None => recover_all(&files, atomic),
+                };
+                if flip && outcomes == [Outcome::Stuck] {
+                    left_for_forget(&files, &case.original, &place);
+                    continue;
                 }
+                assert_recovered(&outcomes, &place);
                 assert_whole(&files, &case.original, &edited, &place);
             }
             if !cut {
@@ -262,6 +271,27 @@ pub fn after_process_death(case: &Case, atomic: bool, flip: bool) {
         }
         crash_at += 1;
     }
+}
+
+/// A save through a [`FlippingFile`]: storage did not keep a byte of the patch as written, and
+/// the crash came before the writer read it back and kept what it found. That byte cannot be told
+/// from another program's edit (`PatchBackup::judge`), so recovery left the track as found and its
+/// record open. What Forget then keeps beside the track is the original, and Forget empties the
+/// store.
+pub fn left_for_forget(files: &FaultFiles, original: &[u8], place: &str) {
+    files.set_crash_at(0);
+    let recovery = TagRecovery::new(&files.directory, None);
+    let records = recovery.pending().expect("pending");
+    assert_eq!(1, records.len(), "{place}: {records:?}");
+    files.put("kept", &[]);
+    let kept = recovery
+        .keep_whole_copy(&records[0], Some(&files.track(TRACK)), &files.track("kept"))
+        .expect("copy");
+    assert_eq!(Some(KeptCopy::Original), kept, "{place}");
+    assert_eq!(original, files.track_bytes("kept"), "{place}");
+    recovery.abandon(&records[0]);
+    recovery.sweep();
+    assert_eq!(BTreeSet::new(), files.store_names(), "{place}");
 }
 
 /// Our own crash never leaves a file for another try, nor mistakes it for someone else's.

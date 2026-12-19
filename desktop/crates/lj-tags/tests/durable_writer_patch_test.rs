@@ -10,7 +10,10 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use lj_tags::tag_model::{TagEdits, TagRefusal};
-use lj_tags::write::{DurableWriter, Journal, JournalState, Outcome, TargetFile, WriteResult};
+use lj_tags::write::{
+    DurableWriter, Journal, JournalState, KeptCopy, Outcome, TagRecovery, TargetFile,
+    TrackCondition, WriteResult,
+};
 use lj_tags::write_plan::WritePlan;
 use support::crash_harness::{after_process_death, everywhere, recover_all};
 use support::wrappers::{FlippingFile, HookedDirectory};
@@ -316,5 +319,59 @@ fn a_process_killed_anywhere_in_the_writers_own_roll_back_and_then_a_power_loss_
 ) {
     for case in in_place() {
         after_process_death(&case, false, true);
+    }
+}
+
+/// Another tagger rewrote the bytes of our first write, at the same size, after the crash.
+fn rewritten_by_another_tagger(case: &Case, landed: usize) -> FaultFiles {
+    let files = interrupted(case, None);
+    let WritePlan::InPlacePatch(p) = plan(case) else {
+        panic!("{}", case.name)
+    };
+    let w = &p.writes()[0];
+    files.put(TRACK, &case.original);
+    let t = files.track(TRACK);
+    t.write_at(w.offset as u64, &w.bytes[..landed.min(w.bytes.len())])
+        .unwrap();
+    let start = w.offset as usize;
+    let theirs: Vec<u8> = (0..w.bytes.len())
+        .map(|i| {
+            // Neither the original's byte nor ours.
+            let (old, new) = (case.original[start + i], w.bytes[i]);
+            (0..=255u8).find(|b| *b != old && *b != new).unwrap()
+        })
+        .collect();
+    t.write_at(w.offset as u64, &theirs).unwrap();
+    t.force().unwrap();
+    files
+}
+
+#[test]
+fn recovery_does_not_put_our_original_over_another_taggers_edit_in_our_ranges() {
+    let case = first();
+    for landed in [0, 1, usize::MAX] {
+        let files = rewritten_by_another_tagger(&case, landed);
+        let found = files.track_bytes(TRACK);
+        // Left exactly as found, and so is the store, for the user to decide on.
+        assert_eq!(vec![Outcome::Stuck], recover_all(&files, false), "{landed}");
+        assert_eq!(found, files.track_bytes(TRACK), "{landed}");
+        let recovery = TagRecovery::new(&files.directory, None);
+        let open = recovery.pending().unwrap();
+        assert_eq!(1, open.len(), "{landed}");
+        assert_eq!(
+            TrackCondition::MayBeTorn,
+            recovery.condition(&open[0], Some(&files.track(TRACK)))
+        );
+        // Forget keeps the original beside the track first; the track keeps their edit.
+        files.put("copy", &[]);
+        let kept = recovery
+            .keep_whole_copy(&open[0], Some(&files.track(TRACK)), &files.track("copy"))
+            .unwrap();
+        assert_eq!(Some(KeptCopy::Original), kept, "{landed}");
+        assert_eq!(case.original, files.track_bytes("copy"), "{landed}");
+        recovery.abandon(&open[0]);
+        recovery.sweep();
+        assert_eq!(found, files.track_bytes(TRACK), "{landed}");
+        assert_eq!(BTreeSet::new(), files.store_names(), "{landed}");
     }
 }

@@ -10,7 +10,7 @@ use std::io;
 
 use lj_tags::checksums::Crc32;
 use lj_tags::tag_io::RandomAccessSource;
-use lj_tags::write::{PatchBackup, TargetFile};
+use lj_tags::write::{HeldBytes, PatchBackup, TargetFile, Whose};
 use lj_tags::write_plan::{ByteWrite, InPlacePatch};
 use support::FaultFiles;
 
@@ -99,15 +99,133 @@ fn a_torn_patch_is_explained_but_a_foreign_change_is_not() {
 }
 
 #[test]
-fn a_change_inside_a_written_range_is_explained_and_restored() {
+fn a_byte_inside_a_written_range_that_no_patch_leaves_is_not_taken_for_ours() {
     let plan = patch(vec![w(4, &[70, 71, 72])], 20);
     let files = files();
     let backup = capture(&files, &plan);
-    // Neither the old 5 nor our 71: a write of ours that storage mangled, and ours to undo.
+    // Neither the old 5 nor our 71: storage's fault or someone else's edit, not to be told apart.
     files.track("t").write_at(5, &[33]).unwrap();
-    assert!(backup.explains(&files.track("t")).unwrap());
+    assert!(!backup.explains(&files.track("t")).unwrap());
+    assert_eq!(
+        Whose::Unsure,
+        backup.judge(&files.track("t"), None).unwrap()
+    );
+    // Asked to, the saved bytes still rebuild the original.
     backup.restore(&files.track("t")).unwrap();
     assert_eq!(original(), files.track_bytes("t"));
+}
+
+#[test]
+fn another_taggers_edit_in_place_at_the_same_size_is_not_ours() {
+    // A tag of 12 bytes at 4, rewritten by the patch; after the crash another tagger writes its
+    // own 12 bytes there. Whether our patch had landed in part, in full or not at all, the
+    // roll-back must not put our original over their edit.
+    let new = [80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91];
+    let theirs = *b"Their title!";
+    for landed in [0, 5, 12] {
+        let plan = patch(vec![w(4, &new)], 20);
+        let files = files();
+        let backup = capture(&files, &plan);
+        files.track("t").write_at(4, &new[..landed]).unwrap();
+        files.track("t").write_at(4, &theirs).unwrap();
+        assert_eq!(
+            Whose::Unsure,
+            backup.judge(&files.track("t"), None).unwrap(),
+            "{landed} bytes landed"
+        );
+    }
+}
+
+#[test]
+fn any_mix_of_the_original_and_the_patch_bytes_is_ours() {
+    // A power loss keeps any subset of the unforced pages, so each byte of a range is the
+    // original's or ours in no order the writer guarantees; with two writes, the second may land
+    // and the first not.
+    let first = [90, 91, 92, 93];
+    let second = [94, 95, 96];
+    let plan = patch(vec![w(2, &first), w(12, &second)], 20);
+    for mask in 0u32..(1 << 7) {
+        let files = files();
+        let backup = capture(&files, &plan);
+        let t = files.track("t");
+        for (i, byte) in first.iter().chain(&second).enumerate() {
+            if mask & (1 << i) != 0 {
+                let at = if i < 4 { 2 + i } else { 12 + i - 4 };
+                t.write_at(at as u64, &[*byte]).unwrap();
+            }
+        }
+        assert_eq!(
+            Whose::Ours,
+            backup.judge(&files.track("t"), None).unwrap(),
+            "mask {mask:b}"
+        );
+    }
+}
+
+#[test]
+fn what_the_writer_held_before_its_roll_back_is_ours() {
+    let plan = patch(vec![w(4, &[70, 71, 72])], 20);
+    let files = files();
+    let backup = capture(&files, &plan);
+    // Storage kept 71 as 199; the writer read that back and kept it before rolling back.
+    files.track("t").write_at(4, &[70, 199, 72]).unwrap();
+    let held = HeldBytes::capture(&files.track("t"), &backup.writes)
+        .unwrap()
+        .expect("held");
+    let held = HeldBytes::decode(&held.encode()).expect("decoded");
+    // The roll-back cut after its first byte went back.
+    files.track("t").write_at(4, &[4]).unwrap();
+    assert_eq!(
+        Whose::Ours,
+        backup.judge(&files.track("t"), Some(&held)).unwrap()
+    );
+    assert_eq!(
+        Whose::Unsure,
+        backup.judge(&files.track("t"), None).unwrap()
+    );
+    // A byte the writer never saw there still is not.
+    files.track("t").write_at(6, &[33]).unwrap();
+    assert_eq!(
+        Whose::Unsure,
+        backup.judge(&files.track("t"), Some(&held)).unwrap()
+    );
+}
+
+#[test]
+fn a_held_copy_that_does_not_check_out_is_none() {
+    let held = HeldBytes(vec![w(3, &[1, 2, 3]), w(9, &[4])]);
+    let mut bytes = held.encode();
+    assert_eq!(Some(held), HeldBytes::decode(&bytes));
+    let last = bytes.len() - 9;
+    bytes[last] ^= 1;
+    assert_eq!(None, HeldBytes::decode(&bytes));
+    assert_eq!(None, HeldBytes::decode(&bytes[..4]));
+}
+
+#[test]
+fn a_change_outside_the_written_ranges_is_theirs() {
+    let plan = patch(vec![w(4, &[70, 71, 72])], 20);
+    let files = files();
+    let backup = capture(&files, &plan);
+    files.track("t").write_at(15, &[99]).unwrap();
+    assert_eq!(
+        Whose::Theirs,
+        backup.judge(&files.track("t"), None).unwrap()
+    );
+}
+
+#[test]
+fn what_a_growth_adds_outside_the_writes_must_be_zero() {
+    let plan = patch(vec![w(2, &[50]), w(24, &[60, 61])], 26);
+    let files = files();
+    let backup = capture(&files, &plan);
+    files.track("t").set_len(26).unwrap();
+    assert_eq!(Whose::Ours, backup.judge(&files.track("t"), None).unwrap());
+    files.track("t").write_at(21, &[5]).unwrap();
+    assert_eq!(
+        Whose::Unsure,
+        backup.judge(&files.track("t"), None).unwrap()
+    );
 }
 
 #[test]

@@ -262,6 +262,23 @@ fn check(
     let finish = root.with_extension("finish");
     copy_tree(root, &finish);
     let done = interrupted::finish(&recovery(&finish), &[(KEY.into(), track(&finish))]);
+    if done[0].1 == Finished::Waiting && original == edited {
+        // A byte of the patch storage did not keep as written, cut off before the writer read it
+        // back: not to be told from another program's edit (lj-tags `PatchBackup::judge`), so
+        // the file is left as found and its record open. Forget puts the original beside it.
+        let found = fs::read(track(root)).unwrap();
+        assert_eq!(fs::read(track(&finish)).unwrap(), found, "{place}: written");
+        assert_eq!(open_records(&finish), 1, "{place}");
+        let forgot = interrupted::forget(&recovery(&finish), KEY, Some(&track(&finish)));
+        let copy = finish.join("music").join("song (original).mp3");
+        assert_eq!(forgot, Forgot::Kept(copy.clone()), "{place}");
+        assert_eq!(fs::read(&copy).unwrap(), original, "{place}");
+        assert_eq!(fs::read(track(&finish)).unwrap(), found, "{place}");
+        assert_eq!(open_records(&finish), 0, "{place}");
+        *seen.entry("left for Forget".into()).or_default() += 1;
+        fs::remove_dir_all(&finish).unwrap();
+        return;
+    }
     assert!(
         matches!(done[0].1, Finished::Recovered | Finished::Restored),
         "{place}: Finish {done:?}"
