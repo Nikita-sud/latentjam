@@ -1874,6 +1874,7 @@ fn the_window_finishes_a_merge_left_from_the_last_run() {
         &PendingMerge {
             token: 1,
             groups: vec![(flac.clone(), vec![mp3.clone()])],
+            ..PendingMerge::default()
         },
     )
     .unwrap();
