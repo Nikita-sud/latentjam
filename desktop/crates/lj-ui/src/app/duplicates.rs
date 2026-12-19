@@ -8,9 +8,9 @@
 //! again") and, once asked, again whenever the library changes; never on a timer. A merge hides
 //! the copies that go after their playlist rows, hearts and listens moved to the kept one: no
 //! file is deleted or written. Its snackbar's Undo puts all of it back, which the phone's cannot.
-//! With "Move the other files to the Trash" the files go first, and only a copy whose file went
-//! is left unhidden for the scan to take away; a copy whose file stayed is merged and hidden as
-//! without the Trash, with the Undo (`merge_job`).
+//! With "Move the other files to the Trash" every copy is merged and hidden first, as without
+//! the Trash, and only then do the files go; a copy whose file went is shown again for the scan
+//! to take away, a copy whose file stayed keeps the Undo (`merge_job`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -323,16 +323,42 @@ struct MergeJob {
     /// "Move the other files to the Trash": where each copy's file is, the library's folders and
     /// the Trash.
     delete: Option<DeleteJob>,
-    /// A test's own step, run inside the merge before each rewrite of the log (after the lists).
+    /// A test's own step, run inside the merge before each write it names; `false` refuses the
+    /// write (a list changed under the merge, a log that cannot be written).
     #[cfg(test)]
-    before_log: Option<Arc<dyn Fn() + Send + Sync>>,
+    before: Option<Arc<dyn Fn(Step) -> bool + Send + Sync>>,
 }
 
-/// The log as a merge rewrites it (and, in a test, with the test's step before each rewrite).
+/// The writes of a merge a test can step in before.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// A playlist's rows, by compare-and-swap.
+    Playlist,
+    /// The hearts, by compare-and-swap.
+    Favorites,
+    /// A rewrite of the log (after the lists of its group).
+    Log,
+    /// With the Trash, after the files: the copies whose files went are shown again.
+    Unhide,
+}
+
+/// The log as a merge rewrites it (and, in a test, with the test's steps before its writes).
 struct Log<'a> {
     history: &'a ListeningHistory<FileHistoryStore>,
     #[cfg(test)]
-    before: Option<&'a (dyn Fn() + Send + Sync)>,
+    before: Option<&'a (dyn Fn(Step) -> bool + Send + Sync)>,
+}
+
+impl Log<'_> {
+    /// Whether the write goes on (always, but in a test that refuses it).
+    fn step(&self, _step: Step) -> bool {
+        #[cfg(test)]
+        if let Some(before) = self.before {
+            return before(_step);
+        }
+        true
+    }
 }
 
 impl lj_duplicates::merge::MergeHistory for Log<'_> {
@@ -340,11 +366,77 @@ impl lj_duplicates::merge::MergeHistory for Log<'_> {
         &self,
         rewrite: &mut lj_duplicates::merge::LogRewrite<'_>,
     ) -> lj_history::Result<()> {
-        #[cfg(test)]
-        if let Some(before) = self.before {
-            before();
+        if !self.step(Step::Log) {
+            return Err(lj_history::Error::Io(std::io::Error::other(
+                "the log cannot be written",
+            )));
         }
         lj_duplicates::merge::MergeHistory::rewrite(self.history, rewrite)
+    }
+}
+
+/// A list a merge writes, with the test's step (through `log`) before each write.
+struct Stepped<'a, T> {
+    inner: &'a T,
+    log: &'a Log<'a>,
+}
+
+impl<T: lj_duplicates::merge::MergePlaylists> lj_duplicates::merge::MergePlaylists
+    for Stepped<'_, T>
+{
+    fn all(&self) -> std::io::Result<Vec<lj_library::Playlist>> {
+        self.inner.all()
+    }
+
+    fn replace_tracks_if_unchanged(
+        &self,
+        id: &str,
+        expected: &[lj_library::TrackId],
+        replacement: &[lj_library::TrackId],
+        expected_added_order: Option<&[lj_library::TrackId]>,
+        replacement_added_order: Option<&[lj_library::TrackId]>,
+    ) -> std::io::Result<bool> {
+        if !self.log.step(Step::Playlist) {
+            return Ok(false);
+        }
+        self.inner.replace_tracks_if_unchanged(
+            id,
+            expected,
+            replacement,
+            expected_added_order,
+            replacement_added_order,
+        )
+    }
+}
+
+impl<T: lj_duplicates::merge::MergeFavorites> lj_duplicates::merge::MergeFavorites
+    for Stepped<'_, T>
+{
+    fn all(&self) -> std::io::Result<Vec<lj_history::TrackId>> {
+        self.inner.all()
+    }
+
+    fn replace_if_unchanged(
+        &self,
+        expected: &[lj_history::TrackId],
+        replacement: &[lj_history::TrackId],
+    ) -> std::io::Result<bool> {
+        if !self.log.step(Step::Favorites) {
+            return Ok(false);
+        }
+        self.inner.replace_if_unchanged(expected, replacement)
+    }
+
+    fn move_heart_times(
+        &self,
+        hearted: &[lj_history::TrackId],
+        survivor: &lj_history::TrackId,
+    ) -> Option<lj_history::favorite_times::TimesMove> {
+        self.inner.move_heart_times(hearted, survivor)
+    }
+
+    fn put_back_heart_times(&self, moved: &lj_history::favorite_times::TimesMove) -> bool {
+        self.inner.put_back_heart_times(moved)
     }
 }
 
@@ -358,7 +450,8 @@ impl lj_duplicates::merge::MergeHistory for Log<'_> {
 /// rewrite and read, as the player's recorder takes it under the data lock to write a listen),
 /// then the heart times' and the other stores' (each a leaf: none of them takes another lock). No
 /// one holding the log's lock or a store's takes the data lock, so none waits for the other. The
-/// Trash is asked before the lock is taken: a slow Trash holds up no listen and no list.
+/// Trash is asked between two holds of the lock, never under it: a slow Trash holds up no listen
+/// and no list.
 fn lock_for_merge(
     history: Option<&ListeningHistory<FileHistoryStore>>,
 ) -> std::sync::MutexGuard<'static, ()> {
@@ -410,20 +503,27 @@ fn exclusions_in(dir: &Path) -> SmartExclusions<LinesFile> {
 }
 
 /// `performDuplicateMerge` with the phone's `onCopiesMerged`: the copies' "not in SMART" marks
-/// follow the song, and where each copy went is remembered. `hide`: the copies are hidden once
-/// every group's references are safe.
+/// follow the song, and where each copy went is remembered. The copies are hidden once every
+/// group's references are safe.
 fn merge_stores(
     dir: &Path,
-    history: &dyn lj_duplicates::merge::MergeHistory,
+    log: &Log<'_>,
     merges: &[(DuplicateGroup, String)],
     hearts: &super::hearts::HeartTimes,
-    hide: bool,
 ) -> lj_duplicates::merge::MergeOutcome {
     let playlists = playlists_in(dir);
+    let playlists = Stepped {
+        inner: &playlists,
+        log,
+    };
     let favorites = favorites_in(dir);
     let favorites = lj_duplicates::merge::TimedFavorites {
         favorites: &favorites,
         times: hearts,
+    };
+    let favorites = Stepped {
+        inner: &favorites,
+        log,
     };
     let hidden = HiddenTracks::in_dir(dir);
     let exclusions = exclusions_in(dir);
@@ -432,12 +532,9 @@ fn merge_stores(
         merges,
         &playlists,
         &favorites,
-        history,
+        log,
         MergeHooks {
             hide: Box::new(|copies| {
-                if !hide {
-                    return Ok(());
-                }
                 let ids: Vec<String> = copies.iter().map(|t| t.id.0.clone()).collect();
                 hidden.hide(&ids).map(|_| ()).map_err(|e| e.to_string())
             }),
@@ -453,43 +550,26 @@ fn merge_stores(
         },
     );
     outcome.journal.excluded = excluded.into_inner();
-    if !hide {
-        outcome.journal.hidden.clear();
-    }
     if let Some(e) = &outcome.error {
         eprintln!("[duplicates] merge stopped: {e}");
     }
     outcome
 }
 
-/// Each group with only the copies `keep` says yes to (and its survivor); none left, no group.
-fn only_copies(
-    merges: &[(DuplicateGroup, String)],
-    keep: &dyn Fn(&str) -> bool,
-) -> Vec<(DuplicateGroup, String)> {
-    merges
-        .iter()
-        .filter_map(|(group, survivor)| {
-            let copies: Vec<_> = group
-                .copies
-                .iter()
-                .filter(|c| c.track.id.0 == *survivor || keep(&c.track.id.0))
-                .cloned()
-                .collect();
-            let kept = copies.iter().find(|c| c.track.id.0 == *survivor)?.clone();
-            (copies.len() > 1).then(|| (DuplicateGroup::new(copies, kept), survivor.clone()))
-        })
-        .collect()
-}
-
-/// A merge. With "Move the other files to the Trash" the files go first: then the copies whose
-/// files went are merged into their kept copy (no Undo for them: their files are in the Trash),
-/// and last the copies whose files stayed are merged and hidden, as without the Trash, with an
-/// Undo. Merging a group in two parts gives the lists, hearts and listens one merge gives
-/// (`merged_membership` keeps each first place), and the part with the Undo comes last, so that
-/// its undo finds every list as it left it. A merge that stops leaves what it did not reach as
-/// it was: a copy whose file went keeps its rows, hearts and listens, which a file put back
-/// from the Trash finds again.
+/// A merge. With "Move the other files to the Trash" no file goes before every reference has
+/// moved: first, under the data folder's lock, every copy is merged into its kept track and
+/// hidden, as without the Trash; then, without the lock (a slow Trash holds up no listen and no
+/// list), the files of the merged copies go to the Trash; last, under the lock again, the copies
+/// whose files went are shown again, for the scan to take away (a file put back from the Trash
+/// comes back as a track of its own), and the Undo keeps the copies whose files stayed: a file
+/// the Trash refused, or one a kept track plays, is merged and hidden with an Undo, as without
+/// the Trash. None for a copy whose file went: its file is in the Trash.
+///
+/// A merge that stops in its first part moves no file: what it merged has an Undo, as without
+/// the Trash. A program stopped after the first part leaves a merge without the Trash, the
+/// copies hidden; stopped among the files, some files in the Trash, each of a copy whose rows,
+/// hearts and listens are already the kept track's and which is hidden. No reference ever points
+/// at a file in the Trash, and no file is deleted for good.
 fn merge_job(job: MergeJob) -> Merged {
     let MergeJob {
         dir,
@@ -498,17 +578,17 @@ fn merge_job(job: MergeJob) -> Merged {
         hearts,
         delete,
         #[cfg(test)]
-        before_log,
+        before,
     } = job;
     let log = Log {
         history: &history,
         #[cfg(test)]
-        before: before_log.as_deref(),
+        before: before.as_deref(),
     };
     let keys = merges.iter().map(|(g, _)| g.key()).collect();
     let Some(d) = delete else {
         let _data = ListsLock::take(&history);
-        let outcome = merge_stores(&dir, &log, &merges, &hearts, true);
+        let outcome = merge_stores(&dir, &log, &merges, &hearts);
         return Merged {
             ok: outcome.error.is_none(),
             merged: outcome.journal.merged.len(),
@@ -528,8 +608,23 @@ fn merge_job(job: MergeJob) -> Merged {
             deleted: Some(super::delete::Report::default()),
         };
     }
+    let all = {
+        let _data = ListsLock::take(&history);
+        merge_stores(&dir, &log, &merges, &hearts)
+    };
+    if all.error.is_some() {
+        return Merged {
+            ok: false,
+            merged: all.journal.merged.len(),
+            journal: all.journal,
+            keys,
+            deleted: Some(super::delete::Report::default()),
+        };
+    }
+    let merged: HashSet<&str> = all.journal.merged.iter().map(|(c, _)| c.as_str()).collect();
     let targets: Vec<super::delete::Target> = lj_duplicates::duplicate_copies_to_remove(&merges)
         .iter()
+        .filter(|t| merged.contains(t.id.0.as_str()))
         .filter_map(|t| {
             d.paths.get(&t.id.0).map(|p| super::delete::Target {
                 id: t.id.0.clone(),
@@ -539,33 +634,28 @@ fn merge_job(job: MergeJob) -> Merged {
         .collect();
     let mut kept = super::delete::Kept::of(d.staying.iter().map(PathBuf::as_path));
     let report = super::delete::delete_files(&targets, &d.folders, &mut kept, &d.trash);
-    let went: HashSet<&str> = report.deleted.iter().map(String::as_str).collect();
-    // Both parts under one hold of the lock: no restore commits between them.
-    let _data = ListsLock::take(&history);
-    let gone = merge_stores(
-        &dir,
-        &log,
-        &only_copies(&merges, &|id| went.contains(id)),
-        &hearts,
-        false,
-    );
-    let mut merged = gone.journal.merged.len();
-    if gone.error.is_some() {
-        return Merged {
-            ok: false,
-            merged,
-            journal: MergeJournal::default(),
-            keys,
-            deleted: Some(report),
-        };
-    }
-    let stayed = only_copies(&merges, &|id| !went.contains(id));
-    let outcome = merge_stores(&dir, &log, &stayed, &hearts, true);
-    merged += outcome.journal.merged.len();
+    let went: HashSet<String> = report.deleted.iter().cloned().collect();
+    let journal = {
+        let _data = ListsLock::take(&history);
+        let _ = log.step(Step::Unhide);
+        if !went.is_empty() {
+            if let Err(e) = HiddenTracks::in_dir(&dir).unhide(&report.deleted) {
+                // They stay hidden, merged, their files in the Trash.
+                eprintln!("[duplicates] the copies whose files went not shown again: {e}");
+            }
+        }
+        // A mark that cannot be read is taken to be there: the kept track keeps the mark it took.
+        let marks = exclusions_in(&dir).load().map(|m| m.track_ids).ok();
+        lj_duplicates::journal_without(&all.journal, &merges, &went, &|copy| {
+            marks
+                .as_ref()
+                .is_none_or(|m| m.contains(&lj_history::TrackId::new(copy)))
+        })
+    };
     Merged {
-        ok: outcome.error.is_none(),
-        merged,
-        journal: outcome.journal,
+        ok: true,
+        merged: all.journal.merged.len(),
+        journal,
         keys,
         deleted: Some(report),
     }
@@ -656,7 +746,7 @@ impl App {
             hearts: Arc::clone(&self.hearts.times),
             delete,
             #[cfg(test)]
-            before_log: None,
+            before: None,
         }
     }
 
