@@ -639,3 +639,19 @@ tr: Sıra ve başlangıç sayfası
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 tr: Sıralamak için sürükleyin.
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+tr: Bu kaydetme yarıda kaldı ve tamamlanamadı. Dosya bozulmuş olabilir ve çalmayabilir. LatentJam denemeyi bırakmadan önce şarkının eksiksiz bir kopyasını “… (original)” adıyla dosyanın yanına koyar. Bu işlem geri alınamaz.
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+tr: Şarkının eksiksiz bir kopyası dosyanın yanına kondu: %1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+tr: Hiçbir şey unutulmadı: şarkının eksiksiz bir kopyası dosyanın yanına konamadı, bu yüzden LatentJam onu onarmak için gerekenleri saklıyor.

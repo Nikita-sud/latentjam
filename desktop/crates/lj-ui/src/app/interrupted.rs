@@ -16,7 +16,9 @@
 //! or mid-replace (`Replacing`) — unless its bytes prove it whole, its original or the edit
 //! (`TagRecovery::condition`). Such a file is left out of the library until it is finished
 //! (TagEditRefresh.kt `withoutFilesUnderRepair`) and can be forgotten only once a Finish could
-//! not finish it. Only a file proven whole is said to stay exactly as it is.
+//! not finish it. Its Forget tries Finish once more, and then never deletes the only whole copy
+//! of the song: what the save kept is put beside the file as "<name> (original).<ext>" first, and
+//! when that cannot be done nothing is forgotten.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -26,8 +28,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use iced::Task;
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::write::{
-    FileRecoveryDirectory, FileTargetFile, JournalRecord, JournalState, Outcome, TagRecovery,
-    TrackCondition,
+    sync_directory, FileRecoveryDirectory, FileTargetFile, JournalRecord, JournalState, Outcome,
+    TagRecovery, TargetFile, TrackCondition,
 };
 
 use super::extra::{run_blocking, Dialog};
@@ -298,14 +300,158 @@ pub fn finish(recovery: &Path, files: &[(String, PathBuf)]) -> Vec<(String, Fini
     out
 }
 
-/// "Forget": every open record of the file is given up, its saved bytes deleted
-/// (TagWriteCoordinator.kt:417 `forget`, `TagRecovery.abandon`).
-pub fn forget(recovery: &Path, records: &[JournalRecord]) {
+/// How a Forget ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Forgot {
+    /// Its records are closed: the file was whole, or nothing whole was left to keep.
+    Forgotten,
+    /// The Finish a Forget of a file that may be torn tries first finished it.
+    Finished(Finished),
+    /// A whole copy of the song was put beside the file at this path, then the records closed.
+    Kept(PathBuf),
+    /// Nothing was given up: the file may be torn and the whole copy its save kept could not be
+    /// put beside it, or the file is not there to tell.
+    NotForgotten,
+}
+
+/// "Forget" (TagWriteCoordinator.kt:417 `forget`, `TagRecovery.abandon`): every open record of
+/// the file `key`, at `path`, is given up and its saved bytes deleted, but only once nothing whole
+/// goes with them. A file whose bytes are not proven whole is finished first if it can be; if not,
+/// the whole copy its save kept (the original's backup, the original rebuilt from a patch's saved
+/// bytes, else the new file) is put beside it under a free name, forced and read back, before
+/// anything is deleted.
+pub fn forget(recovery: &Path, key: &str, path: Option<&Path>) -> Forgot {
     let _lock = store();
     let dir = FileRecoveryDirectory::new(recovery);
     let tr = TagRecovery::new(&dir, None);
-    for r in records {
+    let open = |tr: &TagRecovery| -> Option<Vec<JournalRecord>> {
+        Some(
+            tr.pending()
+                .ok()?
+                .into_iter()
+                .filter(|r| r.target == key)
+                .collect(),
+        )
+    };
+    let Some(mut records) = open(&tr) else {
+        return Forgot::NotForgotten;
+    };
+    if records.is_empty() {
+        return Forgot::Forgotten;
+    }
+    if !all_whole(&tr, &records.iter().collect::<Vec<_>>(), path) {
+        if let Some(path) = path {
+            let finished = recover_key(recovery, key, path);
+            if finished.finished() {
+                return Forgot::Finished(finished);
+            }
+        }
+        records = match open(&tr) {
+            Some(r) if !r.is_empty() => r,
+            Some(_) => return Forgot::Finished(Finished::Unchanged),
+            None => return Forgot::NotForgotten,
+        };
+    }
+    let track = path.and_then(open_to_read);
+    let track = track.as_ref().map(|t| t as &dyn RandomAccessSource);
+    let mut kept = None;
+    for r in &records {
+        if tr.condition(r, track) == TrackCondition::Whole {
+            continue;
+        }
+        match path.map(|p| keep_beside(&tr, r, track, p)) {
+            Some(Ok(Some(copy))) => kept = Some(copy),
+            // The store holds nothing whole: the file there is all there is.
+            Some(Ok(None)) if track.is_some() => {}
+            _ => return Forgot::NotForgotten,
+        }
+    }
+    for r in &records {
         tr.abandon(r);
+    }
+    match kept {
+        Some(copy) => Forgot::Kept(copy),
+        None if open(&tr).is_some_and(|r| r.is_empty()) => Forgot::Forgotten,
+        None => Forgot::NotForgotten,
+    }
+}
+
+/// "<name> (original).<ext>" beside `path`, else "<name> (original 2).<ext>" and on: the first
+/// name not taken, created here so that no file is ever overwritten.
+fn new_copy_beside(path: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for n in 1..=999 {
+        let mark = if n == 1 {
+            "original".to_string()
+        } else {
+            format!("original {n}")
+        };
+        let copy = folder.join(format!("{stem} ({mark}){ext}"));
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+        {
+            Ok(f) => return Ok((copy, f)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// Writes the whole copy `record`'s save kept beside the track at `path`, durably; `Ok(None)` when
+/// the store holds none that verifies. A copy that could not be finished is removed again: it is
+/// this function's own new file, never the user's.
+fn keep_beside(
+    tr: &TagRecovery,
+    record: &JournalRecord,
+    track: Option<&dyn RandomAccessSource>,
+    path: &Path,
+) -> io::Result<Option<PathBuf>> {
+    let (copy, file) = new_copy_beside(path)?;
+    let made = FileTargetFile::new(file).and_then(|out| {
+        let kept = tr.keep_whole_copy(record, track, &out)?;
+        if kept.is_some() {
+            out.force()?;
+            sync_directory(copy.parent().unwrap_or(Path::new(".")))?;
+        }
+        Ok(kept)
+    });
+    match made {
+        Ok(Some(_)) => Ok(Some(copy)),
+        Ok(None) => {
+            let _ = std::fs::remove_file(&copy);
+            Ok(None)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&copy);
+            Err(e)
+        }
+    }
+}
+
+/// The snackbar after a Forget, when there is something to say.
+pub fn forget_words(forgot: &Forgot) -> Option<String> {
+    match forgot {
+        Forgot::Forgotten | Forgot::Finished(Finished::Unchanged) => None,
+        Forgot::Finished(f) => finish_words(&[(String::new(), *f)]),
+        Forgot::Kept(copy) => Some(s::interrupted_forget_kept(
+            &copy
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )),
+        Forgot::NotForgotten => Some(s::interrupted_forget_refused().to_string()),
     }
 }
 
@@ -371,7 +517,7 @@ pub enum Is {
     AskForget(Box<InterruptedSave>),
     /// The question's Forget.
     Forget,
-    Forgotten(String),
+    Forgotten(String, Arc<Forgot>),
 }
 
 fn is(i: Is) -> Message {
@@ -546,27 +692,39 @@ impl App {
                 }
                 // A file can hold more than one open record; the row stands for all of them.
                 let target = save.record.target.clone();
-                let records: Vec<JournalRecord> = self
+                let paths = self.library_paths();
+                let path = self
                     .interrupted
                     .records
                     .iter()
                     .filter(|r| r.target == target)
-                    .cloned()
-                    .collect();
+                    .find_map(|r| path_of(r, &paths));
                 self.interrupted.busy = true;
                 run_blocking(
                     move || {
-                        forget(&recovery, &records);
-                        target
+                        let forgot = forget(&recovery, &target, path.as_deref());
+                        (target, Arc::new(forgot))
                     },
-                    |t| is(Is::Forgotten(t)),
+                    |(t, f)| is(Is::Forgotten(t, f)),
                 )
             }
-            Is::Forgotten(target) => {
+            Is::Forgotten(target, forgot) => {
                 self.interrupted.busy = false;
-                self.interrupted.could_not_finish.remove(&target);
-                self.interrupted.missing.remove(&target);
-                self.update_interrupted(Is::Refresh)
+                if *forgot != Forgot::NotForgotten {
+                    self.interrupted.could_not_finish.remove(&target);
+                    self.interrupted.missing.remove(&target);
+                }
+                let mut tasks = vec![self.update_interrupted(Is::Refresh)];
+                // A file finished, or a copy put beside it: the library reads its folders again.
+                if matches!(*forgot, Forgot::Finished(_) | Forgot::Kept(_))
+                    && !self.library.folders().is_empty()
+                {
+                    tasks.push(self.start_scan());
+                }
+                if let Some(words) = forget_words(&forgot) {
+                    tasks.push(self.show_snack(words));
+                }
+                Task::batch(tasks)
             }
         }
     }

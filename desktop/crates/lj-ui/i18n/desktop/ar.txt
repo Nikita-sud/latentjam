@@ -655,3 +655,19 @@ ar: الترتيب وصفحة البدء
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 ar: اسحب لإعادة الترتيب.
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+ar: توقّف هذا الحفظ في منتصفه ولم يمكن إكماله. قد يكون الملف تالفًا وقد لا يُشغَّل. قبل أن يتوقف LatentJam عن المحاولة، يضع نسخة كاملة من الأغنية بجانب الملف باسم “… (original)”. لا يمكن التراجع عن ذلك.
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+ar: وُضعت نسخة كاملة من الأغنية بجانب الملف: %1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+ar: لم يُنسَ شيء: تعذّر وضع نسخة كاملة من الأغنية بجانب الملف، لذا يحتفظ LatentJam بما يحتاجه لإصلاحه.

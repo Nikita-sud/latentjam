@@ -635,3 +635,19 @@ zh-Hans: 顺序和启动页面
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 zh-Hans: 拖动以调整顺序。
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+zh-Hans: 这次保存中途停止，未能完成。文件可能已损坏，可能无法播放。在停止尝试之前，LatentJam 会在文件旁边放一份完整的歌曲副本，名为“… (original)”。此操作无法撤消。
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+zh-Hans: 已在文件旁边放了一份完整的歌曲副本：%1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+zh-Hans: 未忘记任何内容：无法在文件旁边放一份完整的歌曲副本，因此 LatentJam 会保留修复它所需的内容。

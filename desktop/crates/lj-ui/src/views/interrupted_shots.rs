@@ -162,18 +162,22 @@ fn interrupted_saves_are_listed_finished_and_forgotten_as_on_the_phone() {
     assert!(matches!(a.x.dialog, Some(Dialog::ForgetSave(_))));
     let t = shown(&r, &a);
     assert!(t.iter().any(|x| x == s::interrupted_forget_title()));
-    assert!(t.iter().any(|x| x == s::interrupted_forget_damaged_body()));
+    assert!(t.iter().any(|x| x == s::interrupted_forget_keep_body()));
     let _ = a.update(Message::Interrupted(Is::Forget));
     assert!(a.x.dialog.is_none());
-    let records: Vec<JournalRecord> = a
-        .interrupted
-        .records
-        .iter()
-        .filter(|r| r.target == songs[0].id.0)
-        .cloned()
-        .collect();
-    interrupted::forget(&interrupted::recovery_dir(&root.join("data")), &records);
-    let _ = a.update(Message::Interrupted(Is::Forgotten(songs[0].id.0.clone())));
+    // Nothing whole was kept to put beside it: the file there is all there is, and it stays.
+    let forgot = interrupted::forget(
+        &interrupted::recovery_dir(&root.join("data")),
+        &songs[0].id.0,
+        Some(&here),
+    );
+    assert_eq!(forgot, interrupted::Forgot::Forgotten);
+    assert_eq!(std::fs::read(&here).unwrap(), b"half old, half new");
+    assert!(!music.join("s00 (original).flac").exists());
+    let _ = a.update(Message::Interrupted(Is::Forgotten(
+        songs[0].id.0.clone(),
+        Arc::new(forgot),
+    )));
     settle(&mut a);
 
     // Only the missing file waits; the song is back in the library. The missing file's patch may

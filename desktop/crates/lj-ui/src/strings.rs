@@ -259,6 +259,11 @@ pub fn interrupted_saves_body(n: usize) -> String {
     count(tmpl::interrupted_saves_body, n)
 }
 
+/// "A whole copy of the song was put beside the file: Song (original).flac"
+pub fn interrupted_forget_kept(file: &str) -> String {
+    f(tmpl::interrupted_forget_kept(), &[&file])
+}
+
 pub fn tag_recovery_done(n: usize) -> String {
     count(tmpl::tag_recovery_done, n)
 }

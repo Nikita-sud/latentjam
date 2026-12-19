@@ -21,6 +21,8 @@ pub mod foryou;
 pub mod gate;
 pub mod hearts;
 pub mod interrupted;
+#[cfg(all(test, unix))]
+mod interrupted_tests;
 pub mod keys;
 pub mod library;
 pub mod listens;

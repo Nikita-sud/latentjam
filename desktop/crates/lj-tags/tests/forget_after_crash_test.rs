@@ -1,11 +1,14 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-// Not a Kotlin port: what the desktop's Settings asks of an interrupted save before it says a file
-// stays as it is. Power is lost (or the process killed) at every operation of a save, in place and
-// rewrite, and of a save that rolls itself back. `condition` says Whole only of a track that is
-// byte for byte its original or the edit, and says MayBeTorn of every one that is not; Finish
-// leaves the track whole.
+// Not a Kotlin port: what the desktop's Settings asks of an interrupted save before it offers to
+// forget it. Power is lost (or the process killed) at every operation of a save, in place and
+// rewrite, and of a save that rolls itself back. Then, whichever button the user presses:
+//   - `condition` says Whole only of a track that is byte for byte its original or the edit;
+//   - Forget of a track that may be torn first writes a whole copy of the song from what the save
+//     kept (`keep_whole_copy`), so the user ends with a whole track or a whole copy, never only a
+//     torn file;
+//   - Finish leaves the track whole.
 
 #[path = "write_e_support/mod.rs"]
 mod support;
@@ -13,12 +16,14 @@ mod support;
 use std::collections::BTreeMap;
 
 use lj_tags::write::{
-    AtomicReplacer, DurableWriter, JournalState, TagRecovery, TrackCondition, WriteResult,
+    AtomicReplacer, DurableWriter, JournalState, KeptCopy, TagRecovery, TrackCondition, WriteResult,
 };
 use support::crash_harness::{ids, recover_all, TRACK};
 use support::wrappers::FlippingFile;
 use support::write_fixtures::{self, Case};
 use support::{catch_power_loss, FaultFiles};
+
+const COPY: &str = "copy";
 
 fn save(case: &Case, crash_at: i32, atomic: bool, flip: bool) -> (FaultFiles, Option<WriteResult>) {
     let files = FaultFiles::new();
@@ -55,25 +60,62 @@ fn check(
     files.set_crash_at(0);
     let whole = |bytes: &[u8]| bytes == original || bytes == edited;
 
-    let replacer = files.replacer();
-    let recovery = TagRecovery::new(
-        &files.directory,
-        atomic.then_some(&replacer as &dyn AtomicReplacer),
-    );
-    let torn = !whole(&files.track_bytes(TRACK));
-    for record in recovery.pending().expect("pending") {
-        let condition = recovery.condition(&record, Some(&files.track(TRACK)));
-        *seen
-            .entry(format!("{:?} {condition:?}", record.state))
-            .or_default() += 1;
-        if torn {
-            *seen.entry(format!("{:?} torn", record.state)).or_default() += 1;
+    // Forget, on a copy of the files.
+    let forget = files.copy();
+    forget.set_crash_at(0);
+    {
+        let replacer = forget.replacer();
+        let recovery = TagRecovery::new(
+            &forget.directory,
+            atomic.then_some(&replacer as &dyn AtomicReplacer),
+        );
+        let mut kept = None;
+        for record in recovery.pending().expect("pending") {
+            let track = forget.track(TRACK);
+            let condition = recovery.condition(&record, Some(&track));
+            *seen
+                .entry(format!("{:?} {condition:?}", record.state))
+                .or_default() += 1;
+            // Called whole exactly when it is.
+            assert_eq!(
+                condition == TrackCondition::Whole,
+                whole(&forget.track_bytes(TRACK)),
+                "{place}: {:?} called {condition:?}",
+                record.state
+            );
+            if condition != TrackCondition::Whole {
+                if !whole(&forget.track_bytes(TRACK)) {
+                    *seen.entry(format!("{:?} torn", record.state)).or_default() += 1;
+                }
+                forget.put(COPY, &[]);
+                let copy = forget.track(COPY);
+                let made = recovery
+                    .keep_whole_copy(&record, Some(&track), &copy)
+                    .expect("copy");
+                let bytes = forget.track_bytes(COPY);
+                match made {
+                    Some(KeptCopy::Original) => assert_eq!(bytes, original, "{place}"),
+                    Some(KeptCopy::Edited) => assert_eq!(bytes, edited, "{place}"),
+                    None => panic!(
+                        "{place}: {:?} may be torn and the store holds no whole copy",
+                        record.state
+                    ),
+                }
+                kept = Some(bytes);
+            }
+            recovery.abandon(&record);
         }
-        assert_eq!(
-            condition == TrackCondition::Whole,
-            !torn,
-            "{place}: {:?} called {condition:?}",
-            record.state
+        recovery.sweep();
+        assert!(recovery.pending().unwrap().is_empty(), "{place}");
+        assert!(
+            forget.store_names().is_empty(),
+            "{place}: {:?}",
+            forget.store_names()
+        );
+        let track = forget.track_bytes(TRACK);
+        assert!(
+            whole(&track) || kept.as_deref().is_some_and(whole),
+            "{place}: after Forget the user holds no whole copy of the song"
         );
     }
 
@@ -162,7 +204,7 @@ fn saw(seen: &BTreeMap<String, u32>, state: JournalState, condition: TrackCondit
 }
 
 #[test]
-fn a_crash_anywhere_in_an_in_place_save_is_whole_only_when_its_bytes_say_so() {
+fn a_crash_anywhere_in_an_in_place_save_leaves_a_whole_track_or_a_whole_copy_on_forget() {
     let seen = every_crash(write_fixtures::in_place(), false, false);
     println!("{seen:#?}");
     // The patch was caught half-written, and caught whole on both sides of it.
@@ -179,7 +221,7 @@ fn a_crash_anywhere_in_an_in_place_save_is_whole_only_when_its_bytes_say_so() {
 }
 
 #[test]
-fn a_crash_anywhere_in_a_save_that_rolls_itself_back_is_whole_only_when_its_bytes_say_so() {
+fn a_crash_anywhere_in_a_save_that_rolls_itself_back_leaves_a_whole_track_or_a_whole_copy() {
     let seen = every_crash(write_fixtures::in_place(), false, true);
     println!("{seen:#?}");
     assert!(saw(
@@ -190,7 +232,7 @@ fn a_crash_anywhere_in_a_save_that_rolls_itself_back_is_whole_only_when_its_byte
 }
 
 #[test]
-fn a_crash_anywhere_in_a_copy_over_rewrite_is_whole_only_when_its_bytes_say_so() {
+fn a_crash_anywhere_in_a_copy_over_rewrite_leaves_a_whole_track_or_a_whole_copy_on_forget() {
     let seen = every_crash(write_fixtures::rewrites(), false, false);
     println!("{seen:#?}");
     assert!(saw(
@@ -206,7 +248,7 @@ fn a_crash_anywhere_in_a_copy_over_rewrite_is_whole_only_when_its_bytes_say_so()
 }
 
 #[test]
-fn a_crash_anywhere_in_an_atomic_rewrite_is_whole_only_when_its_bytes_say_so() {
+fn a_crash_anywhere_in_an_atomic_rewrite_leaves_a_whole_track_or_a_whole_copy_on_forget() {
     let seen = every_crash(write_fixtures::rewrites(), true, false);
     println!("{seen:#?}");
     assert!(saw(
