@@ -84,9 +84,14 @@ impl App {
             Task::none()
         };
         self.sync_smart();
+        // A cut-off restore the start could not finish, finished since by a write of the data
+        // folder (`lj_backup::device::lock_data`, on whichever thread): said at the first message
+        // after, with no watch of its own. A look in a short list when there is none.
+        let left_restore = self.tell_left_restore();
         let task = Task::batch([
             task,
             refused,
+            left_restore,
             self.follow_lyrics(),
             self.sync_foryou(),
             self.sync_map(),

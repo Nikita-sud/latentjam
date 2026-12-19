@@ -9,7 +9,7 @@
 
 /// What this file was made from (FNV-1a 64 of the inputs; see `stamp` in the generator).
 #[cfg(test)]
-pub(super) const STAMP: u64 = 0x61cdeec1bfe92926;
+pub(super) const STAMP: u64 = 0x54ebf538d95927f8;
 
 /// The languages, in the order of [`super::Lang`].
 #[rustfmt::skip]

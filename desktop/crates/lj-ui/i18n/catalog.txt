@@ -616,7 +616,8 @@ backup_decisions_not_kept = backup_import_decisions_not_kept
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 backup_sections_kept : Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
-## start finished it (every restored file is in place).
+## start finished it (every restored file is in place). Also later in the same run, when the
+## start could not finish it (backup_partial) and a later save of the data finished it.
 backup_cut_off_done : A restore that was cut off has been finished.
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
 ## start undid it (every file is as it was before the restore).

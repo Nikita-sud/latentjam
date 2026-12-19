@@ -608,7 +608,8 @@ impl App {
         )
     }
 
-    /// At the start: what the finishing of a restore the last stop cut off came to, said once.
+    /// What the finishing of a restore the last stop cut off came to, said once: at the start,
+    /// and after each message for one a later write finished (`lj_backup::device::lock_data`).
     pub(super) fn tell_left_restore(&mut self) -> Task<Message> {
         match lj_backup::device::take_left_restore(&self.deps.dirs.data) {
             Some(left) => self.tell(left_restore_words(&left)),
@@ -1165,6 +1166,46 @@ mod tests {
         // The same words again are not said twice.
         let _ = a.update(Message::Duplicates(Dp::Leftover(Leftover::Stopped)));
         assert_eq!(a.x.snack.as_ref().map(|s| s.text.clone()), said);
+        a.deps.player.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cut_off_restore_the_start_could_not_finish_is_told_when_a_later_write_finishes_it() {
+        let root = scratch("later");
+        let data = root.join("data");
+        restore_killed(&data, 2);
+        // Neither way can be done at the start.
+        let staged = data.join("hidden_tracks.txt.ljbackup-new");
+        std::fs::remove_file(&staged).unwrap();
+        std::fs::remove_file(data.join("favorites.txt.ljbackup-old")).unwrap();
+        assert!(lj_backup::device::recover(&data).is_err());
+        let (mut a, _) = App::boot(deps(&root));
+        assert_eq!(
+            a.x.snack.as_ref().map(|s| s.text.as_str()),
+            Some(s::backup_partial())
+        );
+        a.x.snack = None;
+        // The restored file is back (a drive returned): the next write of the data folder
+        // finishes the restore (another test's commit under way leaves it for a later one).
+        std::fs::write(&staged, "h").unwrap();
+        let mut tries = 0;
+        while lj_backup::device::restore_unfinished(&data) {
+            drop(lj_backup::device::lock_data());
+            tries += 1;
+            assert!(tries < 2_000, "never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(read_data(&root, "hidden_tracks.txt"), "h");
+        // The window's next message, whatever it is, says so; once.
+        let _ = a.update(Message::Nothing);
+        assert_eq!(
+            a.x.snack.as_ref().map(|s| s.text.as_str()),
+            Some(s::backup_cut_off_done())
+        );
+        a.x.snack = None;
+        let _ = a.update(Message::Nothing);
+        assert!(a.x.snack.is_none());
         a.deps.player.shutdown();
         let _ = std::fs::remove_dir_all(&root);
     }
