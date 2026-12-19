@@ -398,7 +398,7 @@ pub fn commit(
 }
 
 /// [`commit`], stopping as a crash would after `stop_after` renames when it is given (tests).
-fn commit_until(
+pub(crate) fn commit_until(
     dir: &Path,
     read: &Files,
     writes: &[(&'static str, Vec<u8>)],

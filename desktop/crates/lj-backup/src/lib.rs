@@ -16,7 +16,9 @@
 //!
 //! [`export_to_path`] writes a backup; [`restore_from_path`] applies one, every section or none,
 //! and returns a [`RestoreReport`], whose [`RestoreReport::settings`] the caller applies to its
-//! own settings and player.
+//! own settings and player. The same settings wait on disk ([`PENDING_SETTINGS_FILE`], committed
+//! with the restore's other files) until the caller has them saved ([`settings_taken`]): a stop
+//! during the restore or right after it loses none of them ([`pending_settings`] at the start).
 
 #![forbid(unsafe_code)]
 
@@ -40,7 +42,7 @@ use lj_library::{TrackDescriptor, TrackId};
 pub use codec::{FormatError, Snapshot};
 pub use engine::{
     DesktopSettings, RestoreMode, RestoreReport, Section, Sections, BACKUP_SETTINGS_FILE,
-    DUPLICATE_DISMISSALS_FILE,
+    DUPLICATE_DISMISSALS_FILE, PENDING_SETTINGS_FILE,
 };
 
 /// The backup file's extension (`LOCAL_BACKUP_FILE_EXTENSION`).
@@ -248,6 +250,43 @@ pub fn restore_from_path<L: BackupLibrary + ?Sized>(
     restore_snapshot(&snapshot, data_dir, library, desktop, mode, sections)
 }
 
+/// The settings a restore left for the window and the player to take ([`PENDING_SETTINGS_FILE`]),
+/// until they took them: after a restore, and at the start after a stop (a restore finished by
+/// [`device::recover`], or one that ended before the window took its settings). An error for a
+/// file this build cannot read, which then stays as it is.
+pub fn pending_settings(data_dir: &Path) -> io::Result<Option<DesktopSettings>> {
+    match std::fs::read(data_dir.join(PENDING_SETTINGS_FILE)) {
+        Ok(bytes) => engine::pending_settings_of(&bytes)
+            .map(Some)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "{} cannot be read: the restored settings are not taken",
+                        data_dir.join(PENDING_SETTINGS_FILE).display()
+                    ),
+                )
+            }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The window and the player hold `taken` on disk: the note of them goes, unless a later restore
+/// left other settings in it meanwhile (then it stays, for them). Whether it went.
+pub fn settings_taken(data_dir: &Path, taken: &DesktopSettings) -> io::Result<bool> {
+    let _data = device::lock_data();
+    let file = data_dir.join(PENDING_SETTINGS_FILE);
+    match pending_settings(data_dir) {
+        Ok(Some(pending)) if pending == *taken => {}
+        Ok(_) => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    std::fs::remove_file(&file)?;
+    lj_history::files::sync_directory_of(&file);
+    Ok(true)
+}
+
 /// What the listener is told once a restore ends (`LocalBackupRestoreMessage`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RestoreMessage {
@@ -295,5 +334,207 @@ pub fn restore_outcome(result: &Result<RestoreReport, BackupError>) -> RestoreOu
             unmatched_track_references: 0,
             duplicate_decisions_not_kept: 0,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    use lj_library::{SongSort, SongSortDirection};
+
+    use super::*;
+    use crate::settings::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lj-backup-lib-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn desktop() -> DesktopSettings {
+        DesktopSettings {
+            theme: ThemeMode::Light,
+            shape: ShapeStyle::Round,
+            song_sort: DEFAULT_SONG_SORT,
+            album_sort: DEFAULT_ALBUM_SORT,
+            save_listening_history: true,
+            remember_searches: true,
+            album_folders: BTreeSet::from(["0:/old".to_owned()]),
+            smart_enabled: true,
+            smart_queue_length: DEFAULT_SMART_QUEUE_LENGTH,
+            artist_variety: 2,
+            learn_from_habits: true,
+            crossfade_seconds: 0,
+            normalize_volume: false,
+            adaptive_crossfade: false,
+            include_novelty_mixes: false,
+            custom_equalizer_presets: Vec::new(),
+            track_color_mode: TrackColorMode::Dynamic,
+            custom_accent: CUSTOM_ACCENT_PALETTE[0],
+            pure_black: false,
+            cloud: CloudStrength::Normal,
+            player_background: PlayerBackground::Cloud,
+            page_layout: PageLayout::default(),
+            start_page: StartPage::Tracks,
+        }
+    }
+
+    /// A backup whose settings differ from [`desktop`] in every switch the window and the player
+    /// take, with searches and an artist kept out of SMART (more files to commit).
+    fn backup() -> Snapshot {
+        let mut s = BackupSettings::phone_defaults();
+        s.theme_mode = ThemeMode::Dark;
+        s.song_sort = SortChoice::new(SongSort::Modified, SongSortDirection::Descending);
+        s.save_listening_history = false;
+        s.remember_searches = false;
+        s.album_folders = Some(BTreeSet::from(["0:/new".to_owned()]));
+        s.smart_enabled = Some(false);
+        s.smart_queue_length = 40;
+        s.artist_variety = 4;
+        s.learn_from_habits = Some(false);
+        s.crossfade_seconds = 6;
+        s.normalize_volume = true;
+        s.adaptive_crossfade = Some(true);
+        s.include_novelty_mixes = true;
+        s.track_color_mode = TrackColorMode::Custom;
+        s.appearance.custom_accent = CUSTOM_ACCENT_PALETTE[2];
+        s.appearance.pure_black = true;
+        let mut snapshot = Snapshot::empty(5_000, s);
+        snapshot.recent_searches = vec!["weeknd".to_owned(), "daft punk".to_owned()];
+        snapshot.smart_excluded_artists = ["Someone".to_owned()].into_iter().collect();
+        snapshot
+    }
+
+    /// A data folder with its own lists and settings, as before the restore.
+    fn before(d: &Path) {
+        std::fs::write(d.join(lj_history::files::names::RECENT_SEARCHES), "old\n").unwrap();
+        std::fs::write(d.join(lj_history::files::names::FAVORITES), "/m/a.flac\n").unwrap();
+    }
+
+    #[test]
+    fn a_restore_a_stop_cut_off_gives_the_settings_an_uninterrupted_one_gives() {
+        let backup = backup();
+        let sections = Sections::default();
+        // Not cut off: the files, and the settings the window takes.
+        let whole = dir("whole");
+        before(&whole);
+        let report = restore_snapshot(
+            &backup,
+            &whole,
+            &mut KnownTracks::default(),
+            &desktop(),
+            RestoreMode::Merge,
+            &sections,
+        )
+        .unwrap();
+        let applied = report.settings.clone().expect("the settings section");
+        assert_eq!(applied.theme, ThemeMode::Dark);
+        assert_eq!(applied.crossfade_seconds, 6);
+        assert!(applied.normalize_volume && applied.adaptive_crossfade);
+        assert_eq!(applied.song_sort.sort, SongSort::Modified);
+        assert_eq!(
+            applied.album_folders,
+            BTreeSet::from(["0:/new".to_owned(), "0:/old".to_owned()])
+        );
+        // Until the window took them they are on disk, as the window was given them.
+        assert_eq!(pending_settings(&whole).unwrap().as_ref(), Some(&applied));
+        let files = device::read_files(&whole).unwrap();
+
+        // Stopped after each rename of the commit: the next start's `recover` finishes it, and
+        // the window then finds the same settings to take, beside the same files.
+        let plan_of = |d: &Path| {
+            let read = device::read_files(d).unwrap();
+            let plan = engine::plan_restore(
+                &backup,
+                RestoreMode::Merge,
+                &sections,
+                &read,
+                &mut KnownTracks::default(),
+                &desktop(),
+            )
+            .unwrap();
+            (read, plan)
+        };
+        let probe = dir("probe");
+        before(&probe);
+        let (read, plan) = plan_of(&probe);
+        let renames = plan
+            .writes
+            .iter()
+            .filter(|(name, bytes)| read.get(name).and_then(Option::as_ref) != Some(bytes))
+            .count();
+        assert!(renames >= 4, "{renames} files change");
+        std::fs::remove_dir_all(&probe).unwrap();
+        for stopped in 0..renames {
+            let d = dir(&format!("stopped{stopped}"));
+            before(&d);
+            let (read, plan) = plan_of(&d);
+            device::commit_until(
+                &d,
+                &read,
+                &plan.writes,
+                &mut |a, b| std::fs::rename(a, b),
+                Some(stopped),
+            )
+            .unwrap();
+            assert_eq!(
+                device::recover(&d).unwrap(),
+                device::Recovered::RolledForward
+            );
+            assert_eq!(
+                device::read_files(&d).unwrap(),
+                files,
+                "stopped after {stopped}"
+            );
+            assert_eq!(pending_settings(&d).unwrap().as_ref(), Some(&applied));
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        // Stopped before the commit note: no restore happened, so none is taken.
+        let d = dir("unstarted");
+        before(&d);
+        let (_, plan) = plan_of(&d);
+        for (name, bytes) in &plan.writes {
+            std::fs::write(d.join(format!("{name}.ljbackup-new")), bytes).unwrap();
+        }
+        let untouched = device::read_files(&d).unwrap();
+        assert_eq!(device::recover(&d).unwrap(), device::Recovered::Nothing);
+        assert_eq!(device::read_files(&d).unwrap(), untouched);
+        assert_eq!(pending_settings(&d).unwrap(), None);
+        std::fs::remove_dir_all(&d).unwrap();
+
+        // Taken: the note goes, and only the note of what was taken.
+        let mut other = applied.clone();
+        other.crossfade_seconds = 2;
+        assert!(!settings_taken(&whole, &other).unwrap());
+        assert!(settings_taken(&whole, &applied).unwrap());
+        assert_eq!(pending_settings(&whole).unwrap(), None);
+        assert!(!settings_taken(&whole, &applied).unwrap());
+        std::fs::remove_dir_all(&whole).unwrap();
+    }
+
+    #[test]
+    fn a_restore_without_the_settings_leaves_no_settings_to_take() {
+        let d = dir("nosettings");
+        before(&d);
+        let sections = Sections {
+            settings: false,
+            ..Sections::default()
+        };
+        let report = restore_snapshot(
+            &backup(),
+            &d,
+            &mut KnownTracks::default(),
+            &desktop(),
+            RestoreMode::Merge,
+            &sections,
+        )
+        .unwrap();
+        assert_eq!(report.settings, None);
+        assert_eq!(pending_settings(&d).unwrap(), None);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

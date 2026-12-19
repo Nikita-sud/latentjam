@@ -358,6 +358,50 @@ impl App {
         self.on_player_change();
     }
 
+    /// Takes the settings a restore left ([`lj_backup::pending_settings`]), then, once the
+    /// window's settings file and the player's hold them on disk, removes the note of them: a
+    /// stop before that leaves the note, and the next start takes them again. The same after a
+    /// restore and at a start after one a stop cut off, so both end in the same settings.
+    pub(super) fn take_restored_settings(&mut self, d: DesktopSettings) -> Task<Message> {
+        self.apply_backup_settings(&d);
+        let data = self.deps.dirs.data.clone();
+        let player = Arc::clone(&self.deps.player);
+        run_blocking(
+            move || {
+                let window = crate::settings::Settings::wait_saved(&data);
+                if !(window && player_holds(&player, &d)) {
+                    eprintln!(
+                        "[backup] the restored settings are not all saved: they are taken again \
+                         at the next start"
+                    );
+                    return;
+                }
+                if let Err(e) = lj_backup::settings_taken(&data, &d) {
+                    eprintln!("[backup] the note of the restored settings stays: {e}");
+                }
+            },
+            |()| Message::Nothing,
+        )
+    }
+
+    /// At the start: the settings a restore left and the window did not take yet (the program
+    /// was stopped during the restore, which `recover` finished, or right after it).
+    pub(super) fn take_settings_left_by_a_restore(&mut self) -> Task<Message> {
+        match lj_backup::pending_settings(&self.deps.dirs.data) {
+            Ok(Some(d)) => {
+                eprintln!("[backup] the settings of a restore cut off are taken now");
+                let task = self.take_restored_settings(d);
+                self.page = super::page_order::opening_page(&self.settings);
+                task
+            }
+            Ok(None) => Task::none(),
+            Err(e) => {
+                eprintln!("[backup] {e}");
+                Task::none()
+            }
+        }
+    }
+
     /// A restore or an export runs, or a history import: one at a time, as each rewrites the
     /// history the other reads.
     pub fn transfer_busy(&self) -> bool {
@@ -509,12 +553,14 @@ impl App {
                 stores.lists_revision += self.x.stores.lists_revision + 1;
                 stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
                 self.x.stores = stores;
-                if let Some(d) = &r.settings {
-                    self.apply_backup_settings(d);
-                }
+                let settings = match r.settings.clone() {
+                    Some(d) => self.take_restored_settings(d),
+                    None => Task::none(),
+                };
                 self.x.stats = None;
                 self.rebuild();
                 Task::batch([
+                    settings,
                     self.rebuild_library(),
                     self.load_plays(),
                     self.show_snack(text),
@@ -523,3 +569,44 @@ impl App {
         }
     }
 }
+
+/// Whether the player holds `d`'s crossfade, normalization and Smart crossfade, waited for as it
+/// takes the commands: the player saves its state before it tells of it, so a state that shows
+/// them is one on disk. A player that never shows them in half a minute is taken as not holding
+/// them (the note then stays for the next start).
+fn player_holds(player: &lj_player::Player, d: &DesktopSettings) -> bool {
+    let want = (
+        lj_playback::crossfade::sanitize_crossfade_seconds(d.crossfade_seconds),
+        d.normalize_volume,
+        d.adaptive_crossfade,
+    );
+    let holds = move |s: &lj_player::PlayerState| {
+        (
+            s.crossfade_seconds,
+            s.normalize_volume,
+            s.adaptive_crossfade,
+        ) == want
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut tx = Some(tx);
+    player.subscribe(Box::new(move |s| {
+        // Told until the wait is over, then silent.
+        if tx.as_ref().is_some_and(|t| t.send(holds(s)).is_err()) {
+            tx = None;
+        }
+    }));
+    if holds(&player.state()) {
+        return true;
+    }
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "backup_tests.rs"]
+mod tests;

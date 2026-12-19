@@ -597,6 +597,9 @@ impl App {
             look_state: look::LookState::default(),
             page_state: page_order::PageState::default(),
         };
+        // The settings a restore left untaken (a stop during it, or just after): taken first, so
+        // all below starts from them.
+        let restored = app.take_settings_left_by_a_restore();
         app.sync_smart();
         app.list.height = app.size.height;
         let player_updates = Task::run(player_rx, |s| Message::Player(Box::new(s)));
@@ -748,6 +751,7 @@ impl App {
         (
             app,
             Task::batch([
+                restored,
                 outside,
                 history_news,
                 devices,
