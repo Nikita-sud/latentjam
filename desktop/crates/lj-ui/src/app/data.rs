@@ -9,8 +9,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, MutexGuard};
 
 use lj_history::favorites::Favorites;
 use lj_history::files::{names, LinesFile};
@@ -24,6 +24,9 @@ use lj_library::{DefaultPlaylists, FilePlaylistStore, Playlist, PlaylistTrackCha
 pub const RECENT_SHOWN: usize = 8;
 
 pub struct Stores {
+    dir: PathBuf,
+    /// [`lj_backup::device::restore_generation`] when the files were read.
+    generation: u64,
     favorites: Favorites<LinesFile>,
     playlists: DefaultPlaylists<FilePlaylistStore>,
     hidden: HiddenTracks,
@@ -45,7 +48,11 @@ pub struct Stores {
 
 impl Stores {
     pub fn open(dir: &Path) -> Stores {
+        // Read before the files: a restore committed in between makes the next write read again.
+        let generation = lj_backup::device::restore_generation();
         let mut s = Stores {
+            dir: dir.to_path_buf(),
+            generation,
             favorites: Favorites::new(LinesFile::new(dir.join(names::FAVORITES))),
             playlists: DefaultPlaylists::new(FilePlaylistStore::in_dir(dir)),
             hidden: HiddenTracks::in_dir(dir),
@@ -78,6 +85,21 @@ impl Stores {
         self.reload_exclusions();
     }
 
+    /// Taken by every write, for its length: a restore cannot commit in the middle of it, and one
+    /// that committed since these lists were read makes them read again first, so a copy from
+    /// before the restore is never written over the restored files (`lj_backup::device`).
+    fn fresh(&mut self) -> MutexGuard<'static, ()> {
+        let data = lj_backup::device::lock_data();
+        if lj_backup::device::restore_generation() != self.generation {
+            let (lists, exclusions) = (self.lists_revision, self.exclusions_revision);
+            let dir = std::mem::take(&mut self.dir);
+            *self = Stores::open(&dir);
+            self.lists_revision += lists + 1;
+            self.exclusions_revision += exclusions + 1;
+        }
+        data
+    }
+
     fn reload_exclusions(&mut self) {
         match self.exclusions_file.load() {
             Ok(e) => self.exclusions = e,
@@ -101,6 +123,7 @@ impl Stores {
     /// "Don't recommend this track" for every id, or, when all already are, "Recommend this
     /// track again". Returns whether they are excluded now.
     pub fn toggle_track_exclusion(&mut self, ids: &[String]) -> io::Result<bool> {
+        let _data = self.fresh();
         let exclude = !ids.iter().all(|i| self.track_excluded(i));
         let mut r = Ok(());
         for id in ids {
@@ -122,6 +145,7 @@ impl Stores {
     /// "Don't recommend this artist", or "Recommend this artist again" when it is excluded.
     /// Returns whether it is excluded now.
     pub fn toggle_artist_exclusion(&mut self, artist: &str) -> io::Result<bool> {
+        let _data = self.fresh();
         let exclude = !self.artist_excluded(artist);
         let r = if exclude {
             self.exclusions_file.exclude_artist(artist)
@@ -134,6 +158,7 @@ impl Stores {
 
     /// Lets one excluded track (by id) or artist back in.
     pub fn include(&mut self, track: Option<&str>, artist: Option<&str>) -> io::Result<()> {
+        let _data = self.fresh();
         let r = match (track, artist) {
             (Some(id), _) => self.exclusions_file.include_track(&HistoryId::new(id)),
             (None, Some(a)) => self.exclusions_file.include_artist(a),
@@ -145,6 +170,7 @@ impl Stores {
 
     /// "Clear all exclusions".
     pub fn clear_exclusions(&mut self) -> io::Result<()> {
+        let _data = self.fresh();
         let r = self.exclusions_file.clear();
         self.reload_exclusions();
         r
@@ -185,6 +211,7 @@ impl Stores {
     /// The phone's rule for several tracks: Favorite adds those that are not yet; when every one
     /// already is, Unfavorite removes them all. Returns (added, removed).
     pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
+        let _data = self.fresh();
         let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
         let all_in = !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i));
         let r = if all_in {
@@ -205,6 +232,7 @@ impl Stores {
     // ----- hidden -----
 
     pub fn hide(&mut self, ids: &[String]) -> io::Result<()> {
+        let _data = self.fresh();
         let r = self.hidden.hide(ids).map(|all| self.hidden_set = all);
         if r.is_err() {
             if let Ok(h) = self.hidden.load() {
@@ -215,6 +243,7 @@ impl Stores {
     }
 
     pub fn unhide(&mut self, ids: &[String]) -> io::Result<()> {
+        let _data = self.fresh();
         let r = self.hidden.unhide(ids).map(|all| self.hidden_set = all);
         if r.is_err() {
             if let Ok(h) = self.hidden.load() {
@@ -236,6 +265,7 @@ impl Stores {
     }
 
     pub fn create_playlist(&mut self, name: &str, ids: &[String]) -> io::Result<Playlist> {
+        let _data = self.fresh();
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.create(name, &ids);
         self.after(r)
@@ -248,6 +278,7 @@ impl Stores {
         reports: &[lj_library::m3u::ImportReport],
         fallback_name: &str,
     ) -> lj_library::m3u::PlaylistsCreated {
+        let _data = self.fresh();
         let made =
             lj_library::m3u::create_playlists_from_imports(&self.playlists, reports, fallback_name);
         self.reload_playlists();
@@ -255,12 +286,14 @@ impl Stores {
     }
 
     pub fn rename_playlist(&mut self, id: &str, name: &str) -> io::Result<()> {
+        let _data = self.fresh();
         let r = self.playlists.rename(id, name);
         self.after(r)
     }
 
     /// Deletes and returns the playlist with its place, for Undo.
     pub fn delete_playlist(&mut self, id: &str) -> io::Result<Option<(Playlist, usize)>> {
+        let _data = self.fresh();
         let Some(i) = self.playlist_list.iter().position(|p| p.id == id) else {
             return Ok(None);
         };
@@ -270,6 +303,7 @@ impl Stores {
     }
 
     pub fn restore_playlist(&mut self, pl: &Playlist, index: usize) -> io::Result<bool> {
+        let _data = self.fresh();
         let r = self.playlists.restore(pl, index as i64);
         self.after(r)
     }
@@ -277,6 +311,7 @@ impl Stores {
     /// Names a stored cover as the playlist's (`None`: its tracks' artwork again); false when
     /// the playlist is gone.
     pub fn set_playlist_artwork(&mut self, id: &str, reference: Option<&str>) -> io::Result<bool> {
+        let _data = self.fresh();
         let r = self.playlists.set_artwork(id, reference);
         self.after(r)
     }
@@ -296,6 +331,7 @@ impl Stores {
     }
 
     pub fn add_to_playlist(&mut self, id: &str, ids: &[String]) -> io::Result<()> {
+        let _data = self.fresh();
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.add_tracks(id, &ids);
         self.after(r)
@@ -306,12 +342,14 @@ impl Stores {
         id: &str,
         ids: &[String],
     ) -> io::Result<Option<PlaylistTrackChange>> {
+        let _data = self.fresh();
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.remove_tracks(id, &ids);
         self.after(r)
     }
 
     pub fn undo_remove(&mut self, id: &str, change: &PlaylistTrackChange) -> io::Result<bool> {
+        let _data = self.fresh();
         let r = self.playlists.restore_tracks_if_unchanged(id, change);
         self.after(r)
     }
@@ -319,6 +357,7 @@ impl Stores {
     /// Moves the track at `from` of the playlist's own order to `to`; only while the playlist
     /// still holds what the window shows.
     pub fn move_in_playlist(&mut self, id: &str, from: usize, to: usize) -> io::Result<bool> {
+        let _data = self.fresh();
         let Some(pl) = self.playlist(id) else {
             return Ok(false);
         };
@@ -333,6 +372,7 @@ impl Stores {
     }
 
     pub fn toggle_smart(&mut self, id: &str) -> io::Result<bool> {
+        let _data = self.fresh();
         let r = self.playlists.toggle_include_in_smart(id);
         self.after(r)
     }
@@ -340,6 +380,7 @@ impl Stores {
     // ----- recent searches -----
 
     pub fn record_search(&mut self, q: &str) {
+        let _data = self.fresh();
         if q.trim().is_empty() {
             return;
         }
@@ -350,6 +391,7 @@ impl Stores {
     }
 
     pub fn forget_search(&mut self, q: &str) {
+        let _data = self.fresh();
         if let Err(e) = self.recent.remove(q) {
             eprintln!("[stores] recent searches: {e}");
         }
@@ -357,6 +399,7 @@ impl Stores {
     }
 
     pub fn clear_searches(&mut self) {
+        let _data = self.fresh();
         if let Err(e) = self.recent.clear() {
             eprintln!("[stores] recent searches: {e}");
         }
@@ -449,6 +492,32 @@ mod tests {
         assert_eq!(text.lines().collect::<Vec<_>>(), ["/m/b.flac"]);
         // A second reader sees the same.
         assert_eq!(Stores::open(&d).favorite_list, ["/m/b.flac"]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_write_after_a_restore_starts_from_the_restored_files_not_the_copy_in_memory() {
+        let d = scratch("restored");
+        fs::write(d.join("favorites.txt"), "/m/old.flac\n").unwrap();
+        let mut s = Stores::open(&d);
+        assert_eq!(s.favorite_list, ["/m/old.flac"]);
+        // A restore commits from its worker while the window still holds what it read.
+        let read = lj_backup::device::read_files(&d).unwrap();
+        lj_backup::device::commit(
+            &d,
+            &read,
+            &[("favorites.txt", b"/m/restored.flac\n".to_vec())],
+            &mut |a, b| fs::rename(a, b),
+        )
+        .unwrap();
+        // A heart before the window has heard of it: added to the restored list.
+        s.toggle_favorites(&["/m/new.flac".into()]).unwrap();
+        let text = fs::read_to_string(d.join("favorites.txt")).unwrap();
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            ["/m/new.flac", "/m/restored.flac"]
+        );
+        assert_eq!(s.favorite_list, ["/m/new.flac", "/m/restored.flac"]);
         let _ = fs::remove_dir_all(d);
     }
 
