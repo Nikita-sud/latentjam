@@ -749,6 +749,28 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_written_for_the_media_controls_is_a_png_any_decoder_reads() {
+        // lj-platform writes BMP, GIF, WebP and HEIC covers as PNG for the media controls; the
+        // `image` crate's decoder (its check sums included) reads them back unchanged.
+        for alpha in [255u8, 7] {
+            let rgba: Vec<u8> = (0..70 * 300)
+                .flat_map(|i: u32| [(i % 251) as u8, (i / 70) as u8, 40, alpha])
+                .collect();
+            let picture = lj_platform::pictures::Picture {
+                width: 70,
+                height: 300,
+                rgba: rgba.clone(),
+            };
+            let png = lj_platform::pictures::png::encode(&picture).unwrap();
+            let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                .expect("a PNG")
+                .into_rgba8();
+            assert_eq!(back.dimensions(), (70, 300));
+            assert_eq!(back.into_raw(), rgba);
+        }
+    }
+
+    #[test]
     fn a_huge_declared_size_is_refused_before_any_pixel_is_made() {
         // Past what the phone reads at all: refused on the header alone, on every system.
         let huge = png_header(120_000, 120_000);
