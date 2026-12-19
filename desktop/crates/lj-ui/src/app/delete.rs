@@ -60,6 +60,9 @@ pub struct Report {
     pub deleted: Vec<String>,
     /// The Trash would not take them, or they were outside the library's folders.
     pub failed: usize,
+    /// The ids whose files stayed because another track of the library plays the same file
+    /// ([`Kept`]).
+    pub shared: Vec<String>,
 }
 
 impl Report {
@@ -68,8 +71,18 @@ impl Report {
     }
 
     /// The snackbar's words (App.kt's `deleteTrack`): a summary when part of it went, or when a
-    /// file of several did not; else "Track deleted" or the failure.
+    /// file of several did not; else "Track deleted" or the failure. The files kept because
+    /// another track plays them are said apart, after (the phone has no links to files).
     pub fn message(&self) -> Option<String> {
+        let shared =
+            (!self.shared.is_empty()).then(|| fmt(tmpl::delete_kept_same(), &[&self.shared.len()]));
+        match (self.trash_message(), shared) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn trash_message(&self) -> Option<String> {
         let deleted = self.deleted.len();
         if deleted == 0 && self.failed == 0 {
             return None;
@@ -141,17 +154,157 @@ pub fn inside_folders(path: &Path, folders: &[PathBuf]) -> bool {
     })
 }
 
+/// Which file a path plays, links followed: the device and inode on Unix, the volume serial
+/// number and file index on Windows. `None` when it cannot be told.
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        // No access asked: only the file's information is read, whoever holds it open.
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .ok()?;
+        // SAFETY: the handle is open for the call; the structure is plain data the call fills.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        (ok != 0).then(|| {
+            (
+                u64::from(info.dwVolumeSerialNumber),
+                (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            )
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// `path` as one spelling: its folder resolved, its own name as it is (a link stays the link).
+fn spelled(
+    path: &Path,
+    folders: &mut std::collections::HashMap<PathBuf, Option<PathBuf>>,
+) -> Option<PathBuf> {
+    let (parent, name) = (path.parent()?, path.file_name()?);
+    let parent = folders
+        .entry(parent.to_path_buf())
+        .or_insert_with(|| parent.canonicalize().ok())
+        .clone()?;
+    Some(parent.join(name))
+}
+
+/// What the tracks that stay rest on: the files they play, and every link on the way to them. A
+/// file one of them rests on is not moved to the Trash: a link to it would point at nothing (the
+/// scanner keeps links to files, `lj_core::library::walk`). A file several names share (a hard
+/// link) counts too: trashing one name frees nothing, and on a volume that ignores case another
+/// spelling of the same name cannot be told from a second name. A link itself may go: the
+/// Trash takes the link, not what it points at (`lj_platform::trash` names the path without
+/// resolving it), unless a kept track's own link chain passes through it.
+#[derive(Default)]
+pub struct Kept {
+    files: HashSet<(u64, u64)>,
+    names: HashSet<PathBuf>,
+    folders: std::collections::HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl Kept {
+    /// Over the files of every track that stays.
+    pub fn of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Kept {
+        let mut kept = Kept::default();
+        for path in paths {
+            kept.add(path);
+        }
+        kept
+    }
+
+    /// One more track that stays.
+    pub fn add(&mut self, path: &Path) {
+        if let Some(id) = file_identity(path) {
+            self.files.insert(id);
+        }
+        // The links on the way (a link to a link to the file): each one a name it needs.
+        let mut at = path.to_path_buf();
+        for _ in 0..40 {
+            let is_link = std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink());
+            if !is_link {
+                break;
+            }
+            if let Some(name) = spelled(&at, &mut self.folders) {
+                self.names.insert(name);
+            }
+            let Ok(to) = std::fs::read_link(&at) else {
+                break;
+            };
+            at = match at.parent() {
+                Some(parent) if to.is_relative() => parent.join(to),
+                _ => to,
+            };
+            if let Some(name) = spelled(&at, &mut self.folders) {
+                self.names.insert(name);
+            }
+        }
+    }
+
+    /// Whether moving `path` to the Trash would take away what a kept track plays.
+    pub fn needs(&self, path: &Path) -> bool {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        if spelled(path, &mut std::collections::HashMap::new())
+            .is_some_and(|name| self.names.contains(&name))
+        {
+            return true;
+        }
+        !meta.file_type().is_symlink()
+            && file_identity(path).is_some_and(|id| self.files.contains(&id))
+    }
+}
+
 /// Moves each target's file to the Trash (on a worker thread): those outside `folders` are
-/// refused, and a failure costs that file only.
-pub fn delete_files(targets: &[Target], folders: &[PathBuf], trash: &Trash) -> Report {
+/// refused, so is a file a track in `kept` plays, and a failure costs that file only. Links go
+/// first, and a target that stays joins `kept`: a file is not trashed from under a link to it
+/// that the Trash would not take.
+pub fn delete_files(
+    targets: &[Target],
+    folders: &[PathBuf],
+    kept: &mut Kept,
+    trash: &Trash,
+) -> Report {
     let mut report = Report::default();
-    for t in targets {
+    let is_link =
+        |t: &&Target| std::fs::symlink_metadata(&t.path).is_ok_and(|m| m.file_type().is_symlink());
+    let (links, files): (Vec<&Target>, Vec<&Target>) = targets.iter().partition(is_link);
+    for t in links.into_iter().chain(files) {
         if !inside_folders(&t.path, folders) {
             eprintln!(
                 "[delete] {} is outside the library's folders: refused",
                 t.path.display()
             );
             report.failed += 1;
+            kept.add(&t.path);
+            continue;
+        }
+        if kept.needs(&t.path) {
+            eprintln!(
+                "[delete] {} is the file another track plays: kept",
+                t.path.display()
+            );
+            report.shared.push(t.id.clone());
+            kept.add(&t.path);
             continue;
         }
         match trash(&t.path) {
@@ -159,6 +312,7 @@ pub fn delete_files(targets: &[Target], folders: &[PathBuf], trash: &Trash) -> R
             Err(e) => {
                 eprintln!("[delete] {} not moved to the Trash: {e}", t.path.display());
                 report.failed += 1;
+                kept.add(&t.path);
             }
         }
     }
@@ -203,15 +357,42 @@ impl App {
     pub(super) fn confirm_delete(&mut self, ask: Ask) -> Task<Message> {
         let folders = self.library.folders().to_vec();
         let trash = Arc::clone(&self.x.delete.trash);
+        let going: HashSet<&str> = ask.targets.iter().map(|t| t.id.as_str()).collect();
+        let staying = self.paths_staying(&going);
         run_blocking(
-            move || Arc::new(delete_files(&ask.targets, &folders, &trash)),
+            move || {
+                let mut kept = Kept::of(staying.iter().map(PathBuf::as_path));
+                Arc::new(delete_files(&ask.targets, &folders, &mut kept, &trash))
+            },
             |r| Message::X(X::Deleted(r)),
         )
+    }
+
+    /// The files of every track the library knows (hidden ones too), but those of `going`.
+    pub(super) fn paths_staying(&self, going: &HashSet<&str>) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        self.x
+            .scanned
+            .iter()
+            .chain(self.lib.core.iter())
+            .filter(|t| !going.contains(t.id.0.as_str()))
+            .filter(|t| seen.insert(t.id.0.as_str()))
+            .map(|t| t.path.clone())
+            .collect()
     }
 
     /// The files went (or some did): the queue lets them go, the library is read again, and the
     /// snackbar says how it went.
     pub(super) fn after_delete(&mut self, report: &Report) -> Task<Message> {
+        let mut tasks = vec![self.let_files_go(report)];
+        if let Some(text) = report.message() {
+            tasks.push(self.show_snack(text));
+        }
+        Task::batch(tasks)
+    }
+
+    /// The tracks whose files went leave the queue, and the library is read again.
+    pub(super) fn let_files_go(&mut self, report: &Report) -> Task<Message> {
         let mut tasks = Vec::new();
         if !report.deleted.is_empty() {
             let ids: HashSet<lj_core::TrackId> = report
@@ -224,9 +405,6 @@ impl App {
             if !self.library.folders().is_empty() {
                 tasks.push(self.start_scan());
             }
-        }
-        if let Some(text) = report.message() {
-            tasks.push(self.show_snack(text));
         }
         Task::batch(tasks)
     }
@@ -241,6 +419,7 @@ mod tests {
         let r = |deleted: usize, failed: usize| Report {
             deleted: (0..deleted).map(|i| i.to_string()).collect(),
             failed,
+            shared: Vec::new(),
         };
         assert_eq!(r(0, 0).message(), None);
         assert_eq!(r(1, 0).message().as_deref(), Some(s::track_deleted()));
@@ -250,6 +429,87 @@ mod tests {
             |d: usize, f: usize| fmt(tmpl::track_delete_summary(), &[&d, &0usize, &f, &0usize]);
         assert_eq!(r(2, 1).message(), Some(summary(2, 1)));
         assert_eq!(r(0, 2).message(), Some(summary(0, 2)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_a_kept_track_plays_through_a_link_or_another_name_stays_and_a_link_alone_goes() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("lj-delete-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let music = root.join("music");
+        for sub in ["a", "b", "c", "trash"] {
+            std::fs::create_dir_all(music.join(sub)).unwrap();
+        }
+        let real = music.join("b/x.mp3");
+        std::fs::write(&real, "the sound").unwrap();
+        let link = music.join("a/x.mp3");
+        symlink(&real, &link).unwrap();
+        // A link to the link, relative.
+        let chain = music.join("c/x.mp3");
+        symlink("../a/x.mp3", &chain).unwrap();
+        let hard = music.join("c/hard.mp3");
+        std::fs::hard_link(&real, &hard).unwrap();
+        let other = music.join("c/other.mp3");
+        std::fs::write(&other, "another sound").unwrap();
+
+        // The link kept: the file it points at is needed, through either spelling.
+        let kept = Kept::of([link.as_path()]);
+        assert!(kept.needs(&real));
+        assert!(kept.needs(&music.join("a/../b/x.mp3")));
+        assert!(!kept.needs(&other));
+        // The file kept: a link to it may go, as only the link goes.
+        assert!(!Kept::of([real.as_path()]).needs(&link));
+        // A link to the link kept: the link in the middle is needed, and the file.
+        let kept = Kept::of([chain.as_path()]);
+        assert!(kept.needs(&link) && kept.needs(&real));
+        // Another name of the same file (a hard link) counts as the same file.
+        assert!(Kept::of([hard.as_path()]).needs(&real));
+        assert!(!Kept::of([] as [&Path; 0]).needs(&real));
+
+        // The duplicates' case: the link kept, the real file asked to go; and the reverse.
+        let bin = music.join("trash");
+        let trash: Trash = Arc::new(move |p: &Path| std::fs::rename(p, bin.join("went")));
+        let target = |p: &Path| Target {
+            id: p.to_string_lossy().into_owned(),
+            path: p.to_path_buf(),
+        };
+        let folders = [music.clone()];
+        let report = delete_files(
+            &[target(&real)],
+            &folders,
+            &mut Kept::of([link.as_path()]),
+            &trash,
+        );
+        assert_eq!(report.shared, vec![real.to_string_lossy().into_owned()]);
+        assert!(report.deleted.is_empty() && report.failed == 0);
+        assert_eq!(
+            std::fs::read(&link).unwrap(),
+            b"the sound",
+            "the kept link still plays"
+        );
+        assert_eq!(
+            report.message(),
+            Some(fmt(tmpl::delete_kept_same(), &[&1usize]))
+        );
+        let report = delete_files(
+            &[target(&link)],
+            &folders,
+            &mut Kept::of([real.as_path()]),
+            &trash,
+        );
+        assert_eq!(report.deleted.len(), 1);
+        assert!(std::fs::symlink_metadata(&link).is_err(), "the link went");
+        assert_eq!(
+            std::fs::read(&real).unwrap(),
+            b"the sound",
+            "the file stayed"
+        );
+        assert!(std::fs::symlink_metadata(music.join("trash/went"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

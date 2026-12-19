@@ -56,6 +56,26 @@ impl<S: LinesStore> Inner<S> {
     }
 }
 
+/// One heart a [`FavoriteTimes::move_times`] changed, as it found it: its place among the times
+/// (`None`: it had no time), the time, and whether it was a timeless heart passed on by an earlier
+/// move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeBefore {
+    pub id: String,
+    pub place: Option<usize>,
+    pub at: Option<i64>,
+    pub moved_timeless: bool,
+}
+
+/// What a [`FavoriteTimes::move_times`] changed, for [`FavoriteTimes::put_back`]: the survivor and
+/// the hearts that left, each as it was, and the survivor's time after the move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimesMove {
+    pub survivor: TimeBefore,
+    pub survivor_after: Option<i64>,
+    pub leaving: Vec<TimeBefore>,
+}
+
 /// `FavoriteTimes`: the heart time of every favourite that has one.
 pub struct FavoriteTimes<S: LinesStore> {
     inner: Mutex<Inner<S>>,
@@ -111,24 +131,39 @@ impl<S: LinesStore> FavoriteTimes<S> {
 
     /// Transfers the heart time(s) of [hearted_sources] to [survivor] before a file move or a
     /// duplicate merge: the survivor keeps the earliest time, and a timeless one stays timeless.
-    pub fn move_times(&self, hearted_sources: &[TrackId], survivor: &TrackId) {
+    /// Gives what it changed (the desktop's own, for a merge's undo); `None` when nothing was
+    /// moved or the file cannot be read.
+    pub fn move_times(&self, hearted_sources: &[TrackId], survivor: &TrackId) -> Option<TimesMove> {
         let leaving: Vec<&TrackId> = hearted_sources
             .iter()
             .filter(|id| *id != survivor)
             .collect();
         if leaving.is_empty() {
-            return;
+            return None;
         }
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if inner.loaded().is_none() {
-            return;
-        }
+        inner.loaded()?;
         let Inner {
             times,
             moved_timeless,
             ..
         } = &mut *inner;
-        let Some(map) = times.as_mut() else { return };
+        let map = times.as_mut()?;
+        let before =
+            |map: &LinkedMap<TrackId, i64>, timeless: &HashSet<TrackId>, id: &TrackId| TimeBefore {
+                id: id.as_str().to_owned(),
+                place: map.keys().position(|k| k == id),
+                at: map.get(id).copied(),
+                moved_timeless: timeless.contains(id),
+            };
+        let mut record = TimesMove {
+            survivor: before(map, moved_timeless, survivor),
+            survivor_after: None,
+            leaving: leaving
+                .iter()
+                .map(|id| before(map, moved_timeless, id))
+                .collect(),
+        };
         let mut candidates: Vec<i64> = Vec::new();
         if let Some(at) = map.get(survivor) {
             candidates.push(*at);
@@ -144,10 +179,70 @@ impl<S: LinesStore> FavoriteTimes<S> {
         if let Some(earliest) = candidates.iter().copied().min() {
             moved_timeless.remove(survivor);
             map.insert(survivor.clone(), earliest);
+            record.survivor_after = Some(earliest);
             inner.write();
         } else if !map.contains_key(survivor) {
             moved_timeless.insert(survivor.clone());
         }
+        Some(record)
+    }
+
+    /// Undoes a [`move_times`](Self::move_times): the hearts that left get their times back in
+    /// their places, and the survivor its own time, each only where the move's result still
+    /// stands (a heart given or taken since keeps its time). A heart that left without a time is
+    /// remembered as timeless again, so that its coming back is not stamped as a new heart.
+    /// Whether everything was put back.
+    pub fn put_back(&self, record: &TimesMove) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.loaded().is_none() {
+            return false;
+        }
+        let Inner {
+            times,
+            moved_timeless,
+            ..
+        } = &mut *inner;
+        let Some(map) = times.as_mut() else {
+            return false;
+        };
+        let mut whole = true;
+        let survivor = TrackId::new(&record.survivor.id);
+        if map.get(&survivor).copied() == record.survivor_after.or(record.survivor.at) {
+            match record.survivor.at {
+                Some(at) => {
+                    map.insert(survivor.clone(), at);
+                }
+                None => {
+                    map.remove(&survivor);
+                }
+            }
+            if record.survivor.moved_timeless {
+                moved_timeless.insert(survivor);
+            } else {
+                moved_timeless.remove(&survivor);
+            }
+        } else {
+            whole = false;
+        }
+        let mut leaving: Vec<&TimeBefore> = record.leaving.iter().collect();
+        leaving.sort_by_key(|t| t.place);
+        for t in leaving {
+            let id = TrackId::new(&t.id);
+            if map.contains_key(&id) {
+                whole = false;
+                continue;
+            }
+            match (t.at, t.place) {
+                (Some(at), Some(place)) => {
+                    map.insert_at(place, id, at);
+                }
+                _ => {
+                    moved_timeless.insert(id);
+                }
+            }
+        }
+        inner.write();
+        whole
     }
 
     /// Forgets every heart time, here and in the file (part of clearing the listening history).
