@@ -319,6 +319,9 @@ pub struct State {
     pub folder: Option<Arc<FolderNode>>,
     /// A scan finished in this session: the library is known, the analysis may start.
     pub scanned_once: bool,
+    /// What the last scan could see (`lj_core::reach`): which tracks it did not find are gone,
+    /// and which folders were away. Nothing is vouched for before a scan of this session.
+    pub scan_reach: Arc<lj_core::ScanReach>,
     /// The analysis as last read.
     pub analysis: lj_app_analysis::Status,
     /// The window is on screen (macOS hides it on close): the analysis line is refreshed only
@@ -373,6 +376,7 @@ impl State {
             folder_tree: None,
             folder: None,
             scanned_once: false,
+            scan_reach: Arc::new(lj_core::ScanReach::nowhere()),
             analysis: lj_app_analysis::Status {
                 state: lj_app_analysis::State::WaitingForLibrary,
                 done: 0,
@@ -608,24 +612,24 @@ impl App {
         hidden.extend(self.interrupted.repairing());
         // The analysis gets every scanned file (hidden ones keep their analysis but are not
         // analysed), once a scan of this session has finished. Rows of files no longer there are
-        // dropped only when every library folder could be read: an unplugged drive is not a
-        // deletion.
+        // dropped only where the scan itself saw that they are gone (`ScanReach`): a drive
+        // unplugged, unmounted or come back since is not a deletion, and neither is a folder
+        // taken off the list.
         if self.x.scanned_once {
-            let complete = self.library.folders().iter().all(|f| f.is_dir());
             self.deps.analysis.set_library(
                 self.x.scanned.clone(),
                 self.x.stores.hidden_set.iter().cloned(),
-                complete,
+                (*self.x.scan_reach).clone(),
             );
         }
         // SMART reads the same list (shared, not copied) as soon as there is one: before the
         // first scan of this session it is the one remembered from the last.
         if !self.x.scanned.is_empty() || self.x.scanned_once {
-            let complete = self.x.scanned_once && self.library.folders().iter().all(|f| f.is_dir());
+            // Before the first scan of this session the reach vouches for nothing.
             self.deps.smart.set_library(
                 self.x.scanned.clone(),
                 self.x.stores.hidden_set.iter().cloned().collect(),
-                complete,
+                (*self.x.scan_reach).clone(),
             );
         }
         let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
@@ -1558,6 +1562,10 @@ impl App {
                 Ok(true) => {
                     if self.library.folders().is_empty() {
                         self.x.scanned = Arc::from(Vec::new());
+                        // No folder walked: nothing is vouched gone, and the analysis of the
+                        // removed folder stays for when it is added back (the phone keeps a
+                        // folder it no longer shows the same way).
+                        self.x.scan_reach = Arc::new(lj_core::ScanReach::nowhere());
                         return self.rebuild_library();
                     }
                     self.start_scan()

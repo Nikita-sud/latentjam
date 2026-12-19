@@ -436,15 +436,23 @@ impl Library {
         prune_missing: bool,
         knowledge: Option<&ArtistKnowledge>,
     ) -> Result<usize, SaveError> {
+        self.synchronize_vouched(library, &|_| prune_missing, knowledge)
+    }
+
+    /// [`synchronize`](Self::synchronize) where a track not listed loses its rows only when
+    /// `gone` says it is gone (a scan's `lj_core::ScanReach::vouches_gone`): one in a folder that
+    /// was away for the scan keeps them.
+    pub fn synchronize_vouched(
+        &mut self,
+        library: &[Track],
+        gone: &dyn Fn(&str) -> bool,
+        knowledge: Option<&ArtistKnowledge>,
+    ) -> Result<usize, SaveError> {
         let live: HashSet<&str> = library.iter().map(|t| t.id.as_str()).collect();
         let stale = |ids: Vec<String>| -> Vec<String> {
-            if prune_missing {
-                ids.into_iter()
-                    .filter(|id| !live.contains(id.as_str()))
-                    .collect()
-            } else {
-                Vec::new()
-            }
+            ids.into_iter()
+                .filter(|id| !live.contains(id.as_str()) && gone(id))
+                .collect()
         };
         let stale_audio = stale(self.audio.ids());
         let stale_text = stale(self.text.ids());
@@ -495,7 +503,7 @@ impl Library {
                 stale_failures,
                 changed_failures,
             },
-            prune_missing,
+            gone,
             &live,
         )
     }
@@ -503,7 +511,7 @@ impl Library {
     fn apply_sync(
         &mut self,
         c: Changes,
-        prune_missing: bool,
+        gone: &dyn Fn(&str) -> bool,
         live: &HashSet<&str>,
     ) -> Result<usize, SaveError> {
         let Changes {
@@ -534,9 +542,8 @@ impl Library {
             self.sem_text.remove(id);
             self.sem_text_identities.remove(id);
         }
-        if prune_missing {
-            self.known.retain(|id, _| live.contains(id.as_str()));
-        }
+        self.known
+            .retain(|id, _| live.contains(id.as_str()) || !gone(id));
         if !gone_audio.is_empty() || !stale_failures.is_empty() || !changed_failures.is_empty() {
             self.audio_dirty = true;
         }

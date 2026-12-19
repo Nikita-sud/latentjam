@@ -498,7 +498,7 @@ fn job(data: &Path, tracks: &[lj_core::Track], hidden: &[&str], prune: bool) -> 
                 JobTrack::from_track(t, hidden.contains(&name.as_str()))
             })
             .collect(),
-        prune,
+        prune: prune.into(),
         alone: Vec::new(),
         give_up: Vec::new(),
         workers: 2,

@@ -165,7 +165,11 @@ pub fn run_job(
             return JobEnd::Finished;
         }
         // Hidden tracks are in the list: they keep their rows.
-        let dropped = match lib.synchronize(&all, job.prune, knowledge.as_deref()) {
+        let dropped = match lib.synchronize_vouched(
+            &all,
+            &|id| job.prune.vouches_gone(id),
+            knowledge.as_deref(),
+        ) {
             Ok(n) => n,
             Err(e) => {
                 emit(&FromWorker::Note {

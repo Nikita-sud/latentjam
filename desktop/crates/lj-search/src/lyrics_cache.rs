@@ -136,6 +136,9 @@ pub struct LoadInputs<'a> {
     pub publish: &'a mut dyn FnMut(LyricsSnapshot),
     /// True once the load should stop.
     pub cancelled: &'a dyn Fn() -> bool,
+    /// Whether a song not in `songs` is gone, so that its cached lyrics go: a song only out of
+    /// sight (its folder away for the library's scan) keeps them for when it is back.
+    pub gone: &'a dyn Fn(&str) -> bool,
 }
 
 struct Entry {
@@ -180,6 +183,7 @@ impl LyricsSearchCache {
             reading,
             publish,
             cancelled,
+            gone,
         } = inputs;
         if songs.is_empty() {
             publish(HashMap::new());
@@ -197,7 +201,7 @@ impl LyricsSearchCache {
         let cache = self.entries.as_mut().expect("read above");
         let before = cache.len();
         let ids: std::collections::HashSet<&str> = songs.iter().map(|s| s.id.as_str()).collect();
-        cache.retain(|id, _| ids.contains(id.as_str()));
+        cache.retain(|id, _| ids.contains(id.as_str()) || !gone(id));
         if cache.len() != before {
             dirty = true;
         }
