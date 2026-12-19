@@ -121,6 +121,18 @@ pub fn write_with(
     path: &Path,
     fill: impl FnOnce(&mut File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    write_with_check(path, fill, |_| Ok(()))
+}
+
+/// [`write_with`], with `check` run on the finished new file, written and on the disk, just
+/// before it replaces `path`: an error from `check` stops the write, which leaves `path` as it
+/// is. For a writer that must first make sure `path` still holds what it read (another copy of
+/// the program may have added to it meanwhile).
+pub fn write_with_check(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> std::io::Result<()>,
+    check: impl FnOnce(&File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -133,6 +145,7 @@ pub fn write_with(
         fill(&mut f)?;
         // The data must be on disk before the rename makes it the real file.
         f.sync_all()?;
+        check(&f)?;
         drop(f);
         retry(
             || fs::rename(&tmp, path),
@@ -840,6 +853,35 @@ mod tests {
         })
         .is_err());
         assert_eq!(fs::read(&p).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_check_that_fails_keeps_the_old_file_and_one_that_passes_sees_the_new_bytes() {
+        let dir = crate::library::tests::temp_dir("atomic-check");
+        let p = dir.join("f.json");
+        write(&p, b"old").unwrap();
+        let refused = write_with_check(
+            &p,
+            |f| f.write_all(b"new"),
+            |_| Err(std::io::Error::other("changed meanwhile")),
+        );
+        assert!(refused.is_err());
+        assert_eq!(fs::read(&p).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let mut seen = 0;
+        write_with_check(
+            &p,
+            |f| f.write_all(b"newer"),
+            |f| {
+                seen = f.metadata()?.len();
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, 5, "the check runs on the finished new file");
+        assert_eq!(fs::read(&p).unwrap(), b"newer");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(dir);
     }
