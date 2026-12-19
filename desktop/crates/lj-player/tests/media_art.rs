@@ -100,6 +100,7 @@ fn a_cover_the_panels_may_not_read_reaches_them_as_a_png() {
     assert!(art.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     // IHDR: two by one.
     assert_eq!(&art.bytes[16..24], &[0, 0, 0, 2, 0, 0, 0, 1]);
+    assert!(!lj_platform::pictures::whole::cut_short(&art.bytes));
 }
 
 #[test]

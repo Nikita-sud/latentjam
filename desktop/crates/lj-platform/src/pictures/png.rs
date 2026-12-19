@@ -10,7 +10,7 @@
 //! data more than 1032 times smaller, so a file whose image data, times 1032, is still less than
 //! the declared rows cannot be whole, and is refused before any decoder is asked. A whole PNG is
 //! never refused by this: the bound is the format's own. A PNG cut short by less than that is
-//! not noticed here.
+//! not noticed here ([`super::whole`] is the check for that).
 //!
 //! And one writer, [`encode`]: a decoded picture as a PNG, for the media controls that take only
 //! JPEG and PNG (see [`super::media_artwork`]).
@@ -434,8 +434,9 @@ pub(crate) mod tests {
             assert_eq!(read_written(&png), picture);
             // The signature, IHDR's length and type, width, height, bit depth: the colour type.
             assert_eq!(png[8 + 8 + 9], colour);
-            // The structure check agrees that it is whole.
+            // The structure checks agree that it is whole.
             assert!(!too_little_data(&png));
+            assert!(!super::super::whole::cut_short(&png));
         }
     }
 
