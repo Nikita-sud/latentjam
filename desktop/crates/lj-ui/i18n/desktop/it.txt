@@ -621,6 +621,12 @@ it: I brani selezionati (%1$d) verranno spostati nel Cestino.
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 it: Impossibile spostare il file nel Cestino. Non è stato eliminato nulla.
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+it: File conservati perché un altro brano della libreria riproduce lo stesso file: %1$d.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 it: Sposta gli altri file nel Cestino

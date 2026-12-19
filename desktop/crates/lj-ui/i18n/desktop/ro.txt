@@ -625,6 +625,12 @@ ro: Piesele selectate (%1$d) vor fi mutate în Coșul de reciclare.
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ro: Fișierul nu a putut fi mutat în Coșul de reciclare. Nu s-a șters nimic.
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+ro: Fișiere păstrate deoarece altă piesă din bibliotecă redă același fișier: %1$d.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 ro: Mută celelalte fișiere în Coșul de gunoi

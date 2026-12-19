@@ -637,6 +637,12 @@ ar: سيتم نقل المقاطع المحددة (%1$d) إلى سلة المح�
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 ar: تعذّر نقل الملف إلى سلة المحذوفات. لم يُحذف أي شيء.
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+ar: ملفات أُبقيت لأن مقطعًا آخر في المكتبة يشغّل الملف نفسه: %1$d.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 ar: نقل الملفات الأخرى إلى سلة المهملات

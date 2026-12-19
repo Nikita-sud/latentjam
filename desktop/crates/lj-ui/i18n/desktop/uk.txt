@@ -625,6 +625,12 @@ uk: Вибрані треки (%1$d) буде переміщено в Кошик
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 uk: Не вдалося перемістити файл у Кошик. Нічого не видалено.
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+uk: Файли залишено, бо інший трек медіатеки відтворює той самий файл: %1$d.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 uk: Перемістити інші файли в кошик

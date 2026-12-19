@@ -625,6 +625,12 @@ pl: Wybrane utwory (%1$d) zostaną przeniesione do Kosza.
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 pl: Nie udało się przenieść pliku do Kosza. Nic nie zostało usunięte.
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+pl: Pliki pozostawione, bo inny utwór w bibliotece odtwarza ten sam plik: %1$d.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 pl: Przenieś pozostałe pliki do kosza

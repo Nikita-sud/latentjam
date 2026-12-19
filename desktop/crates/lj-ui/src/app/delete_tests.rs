@@ -417,3 +417,47 @@ fn a_file_outside_the_librarys_folders_is_refused_and_nothing_is_changed() {
     assert_eq!(a.x.snack.as_ref().map(|s| s.text.as_str()), Some(failed));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_file_another_track_plays_through_a_link_stays_and_the_snackbar_says_why() {
+    let root = scratch("linked");
+    let mut tracks = tracks(&root);
+    // One more track: a link in the library's folder to the first track's file.
+    let link = root.join("music/link.mp3");
+    std::os::unix::fs::symlink(&tracks[0].path, &link).expect("a link");
+    let mut linked = tracks[0].clone();
+    linked.id = TrackId(link.to_string_lossy().into_owned());
+    linked.path = link.clone();
+    linked.title = "Linked".into();
+    tracks.push(linked);
+    let r = renderer();
+    let (mut a, taken) = window(&root, &tracks, &[]);
+    let real = tracks[0].path.clone();
+    let _ = a.update(Message::X(X::Delete([song(&a, &real)].into())));
+    let after = confirm(&r, &mut a);
+    assert!(taken.lock().unwrap().is_empty(), "the Trash is not asked");
+    assert_eq!(
+        std::fs::read(&link).unwrap(),
+        b"file 0",
+        "the link still plays"
+    );
+    for m in after {
+        let _ = a.update(m);
+    }
+    let note = crate::i18n::fmt(crate::i18n::tmpl::delete_kept_same(), &[&1usize]);
+    assert_eq!(a.x.snack.as_ref().map(|s| s.text.clone()), Some(note));
+
+    // The link itself goes, and only the link.
+    let _ = a.update(Message::X(X::Delete([song(&a, &link)].into())));
+    let after = confirm(&r, &mut a);
+    assert_eq!(*taken.lock().unwrap(), vec![link.clone()]);
+    assert_eq!(std::fs::read(&real).unwrap(), b"file 0", "the file stays");
+    for m in after {
+        let _ = a.update(m);
+    }
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(s::track_deleted())
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

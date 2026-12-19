@@ -752,6 +752,9 @@ delete_track_bin : "%1$s" will be moved to the Recycle Bin.
 delete_tracks_bin : The selected tracks (%1$d) will be moved to the Recycle Bin.
 ## As delete_failed_trash, on Windows.
 delete_failed_bin : Could not move the file to the Recycle Bin. Nothing was deleted.
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+delete_kept_same : Files kept because another track in the library plays the same file: %1$d.
 ## Duplicates' merge question: the choice to move the other copies' files to the Trash
 ## (macOS, Linux) instead of hiding them; the phone's says "Delete … from the device".
 dup_trash_files : Move the other files to the Trash

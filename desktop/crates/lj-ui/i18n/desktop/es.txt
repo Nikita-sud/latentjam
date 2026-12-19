@@ -621,6 +621,12 @@ es: Las pistas seleccionadas (%1$d) se moverán a la Papelera de reciclaje.
 en: Could not move the file to the Recycle Bin. Nothing was deleted.
 es: No se pudo mover el archivo a la Papelera de reciclaje. No se ha eliminado nada.
 
+[delete_kept_same]
+## Delete from device: files left where they are because another track of the library plays the
+## same file (a link to it, or another name of it); %1$d is how many.
+en: Files kept because another track in the library plays the same file: %1$d.
+es: Archivos conservados porque otra pista de la biblioteca reproduce el mismo archivo: %1$d.
+
 [dup_trash_files]
 en: Move the other files to the Trash
 es: Mover los demás archivos a la papelera
