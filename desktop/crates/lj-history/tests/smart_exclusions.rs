@@ -151,3 +151,59 @@ fn a_track_line_with_no_id_excludes_no_track() {
         SmartExclusions::new(store).load().unwrap().track_ids
     );
 }
+
+#[test]
+fn lines_this_build_cannot_read_survive_every_write_but_a_clear() {
+    // "7431" is "t1", "51" is "Q"; "X:" is a later build's tag, "T:zz" is bad hex.
+    let later = ["X:6c61746572", "T:zz", "T:"].map(str::to_string);
+    let mut lines = vec!["T:7431".to_string(), String::new()];
+    lines.extend(later.iter().cloned());
+    let store = MemoryLinesStore::new(lines);
+    let exclusions = SmartExclusions::new(store.clone());
+    exclusions.exclude_artist("Q").unwrap();
+    assert_eq!(
+        ["T:7431", "A:51", "X:6c61746572", "T:zz", "T:"]
+            .map(str::to_string)
+            .to_vec(),
+        store.snapshot(),
+        "kept after the exclusions, in their order"
+    );
+    exclusions.include_track(&TrackId::new("t1")).unwrap();
+    exclusions
+        .replace(&SmartExclusionState {
+            track_ids: track_set(&["t2"]),
+            artists: LinkedSet::new(),
+        })
+        .unwrap();
+    exclusions
+        .merge(&SmartExclusionState {
+            track_ids: track_set(&["t3"]),
+            artists: LinkedSet::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        ["T:7432", "T:7433", "X:6c61746572", "T:zz", "T:"]
+            .map(str::to_string)
+            .to_vec(),
+        store.snapshot()
+    );
+    // A new reader keeps them too, and reads the same exclusions.
+    let again = SmartExclusions::new(store.clone());
+    assert_eq!(track_set(&["t2", "t3"]), again.load().unwrap().track_ids);
+    again.exclude_track(&TrackId::new("t1")).unwrap();
+    assert_eq!(&later[..], &store.snapshot()[3..]);
+    // Clearing empties the list on purpose: they go too.
+    again.clear().unwrap();
+    assert!(store.snapshot().is_empty());
+    assert_eq!(SmartExclusionState::default(), again.load().unwrap());
+}
+
+#[test]
+fn a_file_of_only_unreadable_lines_is_cleared_and_a_clear_of_nothing_writes_nothing() {
+    let store = MemoryLinesStore::new(vec!["X:00".to_string()]);
+    let exclusions = SmartExclusions::new(store.clone());
+    assert_eq!(SmartExclusionState::default(), exclusions.load().unwrap());
+    exclusions.clear().unwrap();
+    assert!(store.snapshot().is_empty());
+    assert!(SmartExclusions::new(FailingStore).clear().is_ok());
+}
