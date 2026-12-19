@@ -343,6 +343,11 @@ impl App {
             }
             M3::Export(id) => {
                 self.menu = None;
+                // A list that could not be read is not an empty one: no file is written from it.
+                if !self.x.stores.known_now(id.is_some()) {
+                    eprintln!("[m3u] not exported: the list could not be read");
+                    return self.show_snack(s::export_list_unreadable().to_string());
+                }
                 let (name, ids): (String, Vec<String>) = match &id {
                     Some(id) => match self.x.stores.playlist(id) {
                         Some(pl) => (pl.name.clone(), pl.track_ids.clone()),

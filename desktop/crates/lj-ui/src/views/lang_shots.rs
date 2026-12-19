@@ -745,3 +745,40 @@ fn m3u_files_are_reported_then_imported_and_exported() {
     assert!(crate::is_playlist_file(&mix));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// "Export as M3U" of the favourites while their file cannot be read writes no file (an empty
+/// playlist would pass for the listener's hearts): it says why instead. Once the file reads
+/// again the export goes ahead from what it holds.
+#[test]
+fn favourites_that_cannot_be_read_are_not_exported_as_an_empty_playlist() {
+    use crate::app::m3u::M3;
+    let root = scratch("m3u-unread");
+    let favorites = root.join("data").join(lj_history::files::names::FAVORITES);
+    let playlists = root.join("data").join("playlists.txt");
+    // A folder where the file is: its read fails (not "missing") on every system.
+    std::fs::create_dir_all(&favorites).unwrap();
+    std::fs::create_dir_all(&playlists).unwrap();
+    let mut a = app(&root, true, 1280.0, 800.0);
+    assert!(!a.x.stores.favorites_known && !a.x.stores.playlists_known);
+    let _ = a.update(Message::M3u(M3::Export(None)));
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(crate::strings::export_list_unreadable())
+    );
+    // The same for a playlist export while the playlists cannot be read.
+    a.x.snack = None;
+    let _ = a.update(Message::M3u(M3::Export(Some("p1".into()))));
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(crate::strings::export_list_unreadable())
+    );
+    // The favourites read again: the export goes on to the save dialog, without that message.
+    a.x.snack = None;
+    std::fs::remove_dir(&favorites).unwrap();
+    std::fs::write(&favorites, "t00\n").unwrap();
+    let _ = a.update(Message::M3u(M3::Export(None)));
+    assert!(a.x.stores.favorites_known);
+    assert_eq!(a.x.stores.favorite_list, ["t00"]);
+    assert!(a.x.snack.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

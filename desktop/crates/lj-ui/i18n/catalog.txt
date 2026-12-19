@@ -259,6 +259,9 @@ relative_paths_body = settings_playlist_relative_paths_body
 m3u_files : M3U playlists
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 m3u_exported : Playlist saved as %1$s
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+export_list_unreadable : This list can't be read right now, so it was not exported. Nothing was written.
 ## The import report: why a line of an M3U file found no track.
 m3u_not_in_library : Not in your library
 m3u_ambiguous : More than one track matches

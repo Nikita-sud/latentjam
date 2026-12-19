@@ -195,6 +195,12 @@ ru: Плейлисты M3U
 en: Playlist saved as %1$s
 ru: Плейлист сохранён как %1$s
 
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+ru: Этот список сейчас не удаётся прочитать, поэтому он не экспортирован. Ничего не записано.
+
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library

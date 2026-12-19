@@ -195,6 +195,12 @@ he: פלייליסטים מסוג M3U
 en: Playlist saved as %1$s
 he: הפלייליסט נשמר בשם %1$s
 
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+he: לא ניתן לקרוא את הרשימה הזו כרגע, ולכן היא לא יוצאה. שום דבר לא נכתב.
+
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library

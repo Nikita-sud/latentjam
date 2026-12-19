@@ -195,6 +195,12 @@ fr: Playlists M3U
 en: Playlist saved as %1$s
 fr: Playlist enregistrée sous %1$s
 
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+fr: Cette liste ne peut pas être lue pour le moment, elle n'a donc pas été exportée. Rien n'a été écrit.
+
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
 en: Not in your library

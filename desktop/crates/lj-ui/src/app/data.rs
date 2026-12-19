@@ -293,6 +293,22 @@ impl Stores {
         r
     }
 
+    /// Whether the favourites (`playlists`: the playlists) are known, read again first when they
+    /// are not: what is written from them (an export) is written only from a list that was read.
+    pub fn known_now(&mut self, playlists: bool) -> bool {
+        if playlists {
+            if !self.playlists_known {
+                self.reload_playlists();
+            }
+            self.playlists_known
+        } else {
+            if !self.favorites_known {
+                self.reload_favorites();
+            }
+            self.favorites_known
+        }
+    }
+
     /// The favourites as first read, once: what the heart times start from (`hearts`) before
     /// the list as it is now.
     pub fn take_first_favorites(&mut self) -> Option<Vec<String>> {
