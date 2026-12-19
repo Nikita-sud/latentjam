@@ -160,6 +160,10 @@ pub enum Command {
     Media(MediaButton),
     /// Saves, writes the listen in progress, stops the sound and ends the player thread.
     Shutdown,
+    /// News for the player from another thread (the device, a loudness scan, a cover read): the
+    /// player thread ticks to take it in. Asks nothing of the player itself.
+    #[doc(hidden)]
+    Wake,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
