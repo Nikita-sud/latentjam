@@ -749,3 +749,13 @@ ro: LatentJam rulează deja cu dosarul de date %1$s, așa că această copie nu 
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ro: Duplicatele sunt îmbinate. Nu s-a schimbat nimic; încearcă din nou peste câteva momente.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+ro.one: Playlist salvat ca %1$s. %2$d piesă din el nu e pe acest computer și a fost omisă.
+ro.few: Playlist salvat ca %1$s. %2$d piese din el nu sunt pe acest computer și au fost omise.
+ro.other: Playlist salvat ca %1$s. %2$d de piese din el nu sunt pe acest computer și au fost omise.

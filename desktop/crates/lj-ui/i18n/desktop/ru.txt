@@ -749,3 +749,13 @@ ru: LatentJam уже запущен с папкой данных %1$s, поэт�
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ru: Дубликаты объединяются. Ничего не изменено; попробуйте ещё раз через мгновение.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+ru.one: Плейлист сохранён как %1$s. %2$d трек из него отсутствует на этом компьютере и не вошёл в файл.
+ru.few: Плейлист сохранён как %1$s. %2$d трека из него отсутствуют на этом компьютере и не вошли в файл.
+ru.many: Плейлист сохранён как %1$s. %2$d треков из него отсутствуют на этом компьютере и не вошли в файл.

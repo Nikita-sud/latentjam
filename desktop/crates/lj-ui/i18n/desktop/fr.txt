@@ -745,3 +745,12 @@ fr: LatentJam est déjà ouvert avec le dossier de données %1$s, cette copie ne
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 fr: Les doublons sont en cours de fusion. Rien n’a été modifié ; réessayez dans un instant.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+fr.one: Playlist enregistrée sous %1$s. %2$d de ses morceaux n’est pas sur cet ordinateur et a été laissé de côté.
+fr.other: Playlist enregistrée sous %1$s. %2$d de ses morceaux ne sont pas sur cet ordinateur et ont été laissés de côté.

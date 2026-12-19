@@ -321,6 +321,13 @@ pub fn second_copy(folder: &str) -> String {
 pub fn m3u_exported(file: &str) -> String {
     f(tmpl::m3u_exported(), &[&file])
 }
+/// "Playlist saved as Mix.m3u8. 2 of its tracks aren't on this computer and were left out."
+pub fn m3u_exported_left_out(file: &str, left_out: usize) -> String {
+    f(
+        tmpl::m3u_exported_left_out(left_out as u64),
+        &[&file, &left_out],
+    )
+}
 pub fn m3u_stream(scheme: &str) -> String {
     f(tmpl::m3u_stream(), &[&scheme])
 }

@@ -749,3 +749,13 @@ pl: LatentJam już działa z folderem danych %1$s, więc ta kopia się nie uruch
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 pl: Trwa scalanie duplikatów. Nic nie zostało zmienione; spróbuj ponownie za chwilę.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+pl.one: Zapisano playlistę jako %1$s. %2$d utwór z niej nie jest na tym komputerze i został pominięty.
+pl.few: Zapisano playlistę jako %1$s. %2$d utwory z niej nie są na tym komputerze i zostały pominięte.
+pl.many: Zapisano playlistę jako %1$s. %2$d utworów z niej nie ma na tym komputerze i zostały pominięte.

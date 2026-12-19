@@ -745,3 +745,12 @@ hi: LatentJam पहले से डेटा फ़ोल्डर %1$s के
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 hi: डुप्लिकेट मिलाए जा रहे हैं। कुछ नहीं बदला गया; थोड़ी देर में फिर कोशिश करें।
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+hi.one: प्लेलिस्ट %1$s नाम से सहेजी गई। इसका %2$d ट्रैक इस कंप्यूटर पर नहीं है और छोड़ दिया गया।
+hi.other: प्लेलिस्ट %1$s नाम से सहेजी गई। इसके %2$d ट्रैक इस कंप्यूटर पर नहीं हैं और छोड़ दिए गए।
