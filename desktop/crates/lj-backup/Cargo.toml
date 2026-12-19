@@ -13,3 +13,5 @@ publish.workspace = true
 # The stores a backup reads and restores, with the phone's file formats and Kotlin string rules.
 lj-history = { path = "../lj-history" }
 lj-library = { path = "../lj-library" }
+# The stored-file helpers: the busy-retry of a rename and the kept-aside names.
+lj-core = { path = "../lj-core" }

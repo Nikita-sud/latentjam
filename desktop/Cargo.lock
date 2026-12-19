@@ -1537,6 +1537,7 @@ dependencies = [
 name = "lj-backup"
 version = "0.1.0"
 dependencies = [
+ "lj-core",
  "lj-history",
  "lj-library",
 ]

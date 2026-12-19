@@ -15,10 +15,19 @@
 //! 4. renames the new files over their targets and syncs the folder;
 //! 5. removes the note, then the copies.
 //!
-//! A note found later ([`recover`]: at the program's start, and before any export or restore)
-//! means a commit stopped between 3 and 5. It is rolled forward when every new file is in place
-//! or still beside its target, else back to the previous files when every one of them is in place
-//! or kept beside; never to a mix. When neither can be done nothing is touched and the note stays.
+//! A rename that fails (Windows refuses one while an antivirus holds the file) is tried again as
+//! every write of a stored file is; a swap that still fails puts the files back, or, failing that,
+//! forward, so the program does not run on with a mix.
+//!
+//! A note found later ([`recover`]: at the program's start, and before any export or restore;
+//! one this program left is tried again before each write, in [`lock_data`]) means a commit
+//! stopped between 3 and 5. It is rolled forward when every new file is in place or still beside
+//! its target, else back to the previous files when every one of them is in place or kept beside;
+//! never to a mix. When neither can be done nothing is touched and the note stays. A file that
+//! holds neither its new bytes nor its previous ones was written after the commit stopped (the
+//! program ran on and recorded a listen, a heart, a playlist edit): it is never replaced. It stays
+//! the live file, and the commit's copies of it go beside it under its kept-aside names
+//! (`<name>.bad`, `<name>.bad.2`, ...), so no version of it is lost either way.
 //! Staged files with no note beside them are what a commit stopped before 3, or after 5, left:
 //! they are removed (only those of the backup's own file names).
 //!
@@ -58,8 +67,14 @@ fn lock(m: &'static Mutex<()>) -> MutexGuard<'static, ()> {
 
 /// The data folder's lock: a writer of a backup's file holds it while it writes, after checking
 /// [`restore_generation`].
+///
+/// A restore this program left half-way (its note unfinished) is finished first, under the
+/// lock, when it can be now: the write then reads the files again ([`restore_generation`] moved)
+/// and goes to a folder that is all new or all previous.
 pub fn lock_data() -> MutexGuard<'static, ()> {
-    lock(&DATA)
+    let data = lock(&DATA);
+    settle_left();
+    data
 }
 
 /// Whether someone holds the data folder's lock now (for the checks of the program's writers:
@@ -96,8 +111,9 @@ pub fn read_files(dir: &Path) -> io::Result<Files> {
     Ok(files)
 }
 
-/// Why a commit did not happen; in every case the files are as they were (or, when putting them
-/// back failed, the commit note stays and [`recover`] finishes the commit, never to a mix).
+/// Why a commit did not happen; in every case the files are as they were, or, when they could
+/// be brought neither back nor forward, the commit note stays ([`restore_unfinished`]) and it is
+/// finished before the next write or at the next start, never to a mix.
 #[derive(Debug)]
 pub enum CommitError {
     /// A file changed since it was read (a listen recorded, a heart toggled): compute again.
@@ -263,58 +279,171 @@ pub enum Recovered {
 
 type Rename<'a> = dyn FnMut(&Path, &Path) -> io::Result<()> + 'a;
 
-/// Puts every new file in place, when each is in place or staged beside; `None` when one is
-/// neither (then nothing was touched).
-fn roll_forward(dir: &Path, entries: &[Entry], rename: &mut Rename) -> Option<io::Result<()>> {
-    let mut moves = Vec::new();
-    for e in entries {
-        let target = dir.join(e.name);
-        match Digest::of_file(&target) {
-            Ok(Some(d)) if d == e.new => continue,
-            Ok(_) => {}
-            Err(err) => return Some(Err(err)),
-        }
-        match Digest::of_file(&staged_path(&target)) {
-            Ok(Some(d)) if d == e.new => moves.push((staged_path(&target), target)),
-            Ok(_) => return None,
-            Err(err) => return Some(Err(err)),
-        }
-    }
-    Some(moves.iter().try_for_each(|(from, to)| rename(from, to)))
+/// `rename`, tried again while another program holds the file (Windows: an antivirus, the search
+/// indexer), as every write of a stored file is ([`lj_core::atomic_file::while_busy`]).
+fn rename_busy(rename: &mut Rename, from: &Path, to: &Path) -> io::Result<()> {
+    lj_core::atomic_file::while_busy(|| rename(from, to))
 }
 
-/// Puts every previous file back (and removes a file there was none of), when each is in place or
-/// kept beside; `None` when one is neither (then nothing was touched).
-fn roll_back(dir: &Path, entries: &[Entry], rename: &mut Rename) -> Option<io::Result<()>> {
-    enum Step {
-        Move(PathBuf, PathBuf),
-        Remove(PathBuf),
+/// Which way a commit's note is finished.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// Every new file in place.
+    Forward,
+    /// Every previous file back (and a file there was none of removed).
+    Back,
+}
+
+/// What one of a commit's files holds now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holds {
+    /// The commit's new bytes.
+    New,
+    /// The bytes it was computed from (or no file, when there was none).
+    Previous,
+    /// Neither: written after the commit stopped (the program ran on, wrote a listen or a heart
+    /// into it), or by someone else. Never replaced: it stays the live file, and the commit's
+    /// copies of it are kept beside it ([`keep_copies`]).
+    Other,
+}
+
+/// One of a commit's files as found now.
+struct Look {
+    target: PathBuf,
+    holds: Holds,
+    /// The new bytes are staged beside it.
+    staged: bool,
+    /// The previous bytes are kept beside it, or there was no previous file.
+    kept: bool,
+    /// There was no file before the commit.
+    none_before: bool,
+}
+
+fn look(dir: &Path, entries: &[Entry]) -> io::Result<Vec<Look>> {
+    entries
+        .iter()
+        .map(|e| {
+            let target = dir.join(e.name);
+            let now = Digest::of_file(&target)?;
+            let holds = if now == Some(e.new) {
+                Holds::New
+            } else if now == e.previous {
+                Holds::Previous
+            } else {
+                Holds::Other
+            };
+            let staged = Digest::of_file(&staged_path(&target))? == Some(e.new);
+            let kept = match e.previous {
+                Some(previous) => Digest::of_file(&previous_path(&target))? == Some(previous),
+                None => true,
+            };
+            Ok(Look {
+                target,
+                holds,
+                staged,
+                kept,
+                none_before: e.previous.is_none(),
+            })
+        })
+        .collect()
+}
+
+/// Whether every file that holds the commit's new or previous bytes can be brought `way`. A file
+/// that holds neither does not stop it: it is not touched.
+fn can(way: Way, looks: &[Look]) -> bool {
+    looks.iter().all(|l| match (way, l.holds) {
+        (_, Holds::Other) | (Way::Forward, Holds::New) | (Way::Back, Holds::Previous) => true,
+        (Way::Forward, Holds::Previous) => l.staged,
+        (Way::Back, Holds::New) => l.kept,
+    })
+}
+
+/// Keeps the commit's copies of `target` (its staged new bytes, its previous bytes), which holds
+/// neither of them, beside it under its kept-aside names (`<name>.bad`, `.bad.2`, ...), so that
+/// the finishing of the note, which removes the copies, removes no version of the file.
+fn keep_copies(target: &Path) -> io::Result<()> {
+    for (copy, what) in [
+        (staged_path(target), "the restored version"),
+        (previous_path(target), "the version from before the restore"),
+    ] {
+        if fs::symlink_metadata(&copy).is_err() {
+            continue;
+        }
+        let kept = lj_core::atomic_file::keep_beside(target, &copy)?;
+        eprintln!(
+            "[backup] {} changed after a restore stopped half-way: it stays as it is, and {what} \
+             is kept as {}",
+            target.display(),
+            kept.display()
+        );
     }
-    let mut steps = Vec::new();
-    for e in entries {
-        let target = dir.join(e.name);
-        let now = match Digest::of_file(&target) {
-            Ok(d) => d,
-            Err(err) => return Some(Err(err)),
-        };
-        match e.previous {
-            Some(previous) if now == Some(previous) => {}
-            Some(previous) => match Digest::of_file(&previous_path(&target)) {
-                Ok(Some(d)) if d == previous => {
-                    steps.push(Step::Move(previous_path(&target), target))
+    Ok(())
+}
+
+/// Brings every file of the commit `way`, when each that holds its new or previous bytes can be;
+/// `None` when one cannot (then nothing was touched). A file that holds neither stays as it is,
+/// the commit's copies of it kept beside it: no version of it is lost, whichever way it goes.
+fn roll(dir: &Path, entries: &[Entry], way: Way, rename: &mut Rename) -> Option<io::Result<()>> {
+    let looks = match look(dir, entries) {
+        Ok(looks) => looks,
+        Err(e) => return Some(Err(e)),
+    };
+    if !can(way, &looks) {
+        return None;
+    }
+    let mut steps = || -> io::Result<()> {
+        for l in looks.iter().filter(|l| l.holds == Holds::Other) {
+            keep_copies(&l.target)?;
+        }
+        for l in &looks {
+            match (way, l.holds) {
+                (Way::Forward, Holds::Previous) => {
+                    rename_busy(rename, &staged_path(&l.target), &l.target)?
                 }
-                Ok(_) => return None,
-                Err(err) => return Some(Err(err)),
-            },
-            None if now.is_none() => {}
-            // Only the commit's own new file is removed; anything else there is left alone.
-            None if now == Some(e.new) => steps.push(Step::Remove(target)),
-            None => return None,
+                // Only the commit's own new file is removed: it holds the new bytes.
+                (Way::Back, Holds::New) if l.none_before => {
+                    lj_core::atomic_file::while_busy(|| fs::remove_file(&l.target))?
+                }
+                (Way::Back, Holds::New) => {
+                    rename_busy(rename, &previous_path(&l.target), &l.target)?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    };
+    Some(steps())
+}
+
+/// Tries each of `ways` in turn (each looks at the files afresh) until one brings every file there;
+/// the first error when none did, or `InvalidData` when none could be tried.
+fn settle(
+    dir: &Path,
+    entries: &[Entry],
+    rename: &mut Rename,
+    ways: &[Way],
+) -> io::Result<Recovered> {
+    let mut failed = None;
+    for &way in ways {
+        match roll(dir, entries, way, rename) {
+            Some(Ok(())) => {
+                return Ok(match way {
+                    Way::Forward => Recovered::RolledForward,
+                    Way::Back => Recovered::RolledBack,
+                })
+            }
+            Some(Err(e)) => {
+                failed.get_or_insert(e);
+            }
+            None => {}
         }
     }
-    Some(steps.iter().try_for_each(|step| match step {
-        Step::Move(from, to) => rename(from, to),
-        Step::Remove(path) => fs::remove_file(path),
+    Err(failed.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "an interrupted restore has neither all its new files nor all its previous ones: \
+             left as it is",
+        )
     }))
 }
 
@@ -343,7 +472,33 @@ fn finish(dir: &Path) -> io::Result<()> {
     sweep(dir)
 }
 
-fn recover_locked(dir: &Path) -> io::Result<Recovered> {
+/// The data folders whose commit note is left unfinished in this program (a commit that could
+/// neither finish nor put its files back, a [`recover`] that failed): before each write of their
+/// files ([`lock_data`]) it is tried again.
+static UNSETTLED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn mark_unsettled(dir: &Path, left: bool) {
+    let mut unsettled = UNSETTLED.lock().unwrap_or_else(PoisonError::into_inner);
+    unsettled.retain(|d| d != dir);
+    if left {
+        unsettled.push(dir.to_path_buf());
+    }
+}
+
+/// Whether a commit note is in `dir`: a restore stopped with its files not all new nor all
+/// previous, finished (forward or back) before the next write, export, restore or start.
+pub fn restore_unfinished(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(MANIFEST_FILE)).is_ok()
+}
+
+/// Under both locks: finishes the note in `dir`, if there is one.
+fn recover_held(dir: &Path) -> io::Result<Recovered> {
+    let result = recover_note(dir);
+    mark_unsettled(dir, result.is_err() && restore_unfinished(dir));
+    result
+}
+
+fn recover_note(dir: &Path) -> io::Result<Recovered> {
     let text = match fs::read(dir.join(MANIFEST_FILE)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             sweep(dir)?;
@@ -365,31 +520,75 @@ fn recover_locked(dir: &Path) -> io::Result<Recovered> {
                 ),
             )
         })?;
-    let _data = lock_data();
     let mut rename = |from: &Path, to: &Path| fs::rename(from, to);
-    let outcome = match roll_forward(dir, &entries, &mut rename) {
-        Some(r) => r.map(|()| Recovered::RolledForward),
-        None => match roll_back(dir, &entries, &mut rename) {
-            Some(r) => r.map(|()| Recovered::RolledBack),
-            None => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "an interrupted restore has neither all its new files nor all its previous ones: \
-                 left as it is",
-            )),
-        },
-    };
+    let outcome = settle(dir, &entries, &mut rename, &[Way::Forward, Way::Back]);
     GENERATION.fetch_add(1, Ordering::SeqCst);
     let outcome = outcome?;
     finish(dir)?;
     Ok(outcome)
 }
 
+fn recover_locked(dir: &Path) -> io::Result<Recovered> {
+    let _data = lock(&DATA);
+    recover_held(dir)
+}
+
 /// Finishes a commit a stop interrupted (forward, or back when it cannot go forward) and removes
 /// staged files left with no commit note. At the program's start and before an export or a
-/// restore. An error means something was left as it is, the note included, for a later try.
+/// restore. An error means something was left as it is, the note included, for a later try:
+/// then every write of the backup's files ([`lock_data`]) tries again first. A file written
+/// meanwhile (it holds neither the commit's new bytes nor its previous ones) is never replaced:
+/// it stays, and the commit's copies of it are kept beside it.
 pub fn recover(dir: &Path) -> io::Result<Recovered> {
     let _commits = lock(&COMMITS);
     recover_locked(dir)
+}
+
+/// Before a write ([`lock_data`], whose lock is held): a note this program left unfinished is
+/// tried again, unless a commit or a recovery is under way (it finishes the note itself).
+fn settle_left() {
+    let dirs: Vec<PathBuf> = UNSETTLED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|d| settles_here(d))
+        .cloned()
+        .collect();
+    if dirs.is_empty() {
+        return;
+    }
+    let _commits = match COMMITS.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    for dir in dirs {
+        match recover_held(&dir) {
+            Ok(Recovered::Nothing) => {}
+            Ok(done) => eprintln!(
+                "[backup] the restore that stopped half-way in {} is finished: {done:?}",
+                dir.display()
+            ),
+            Err(e) => eprintln!("[backup] a restore that stopped half-way is still left: {e}"),
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn settles_here(_: &Path) -> bool {
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// In this crate's tests, which run side by side, only the folder a test names on its own
+    /// thread is finished before a write: no test finishes another's note under it.
+    static SETTLES_HERE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn settles_here(dir: &Path) -> bool {
+    SETTLES_HERE.with(|d| d.borrow().as_deref() == Some(dir))
 }
 
 /// Writes `writes` into `dir` as one change, given the bytes they were computed from.
@@ -402,6 +601,44 @@ pub fn commit(
     rename: &mut Rename,
 ) -> Result<(), CommitError> {
     commit_until(dir, read, writes, rename, None)
+}
+
+/// A swap of `commit` failed with `error`, some files new and some not, both locks held: back to
+/// how it was (each rename tried again while the file is busy); failing that, forward (the files
+/// that did not swap may now); failing that, back once more. Only when none of them brings every
+/// file one way does the note stay, the folder marked for [`lock_data`] to try again before the
+/// next write. `Ok` when the files ended all new: the restore is done after all.
+fn failed_swap(
+    dir: &Path,
+    entries: &[Entry],
+    rename: &mut Rename,
+    error: io::Error,
+) -> Result<(), CommitError> {
+    let settled = settle(dir, entries, rename, &[Way::Back, Way::Forward, Way::Back]);
+    let finished = settled.as_ref().ok().map(|_| finish(dir));
+    let left = restore_unfinished(dir);
+    mark_unsettled(dir, left);
+    match (settled, finished) {
+        (Ok(Recovered::RolledForward), Some(_)) if !left => {
+            eprintln!("[backup] a file of the restore was busy ({error}); it is in place now");
+            Ok(())
+        }
+        (Ok(_), Some(_)) if !left => Err(error.into()),
+        (settled, finished) => {
+            let why = match (settled, finished) {
+                (Err(e), _) => format!("putting the files back failed: {e}"),
+                (_, Some(Err(e))) => format!("the note could not be removed: {e}"),
+                _ => "the note could not be removed".to_owned(),
+            };
+            Err(CommitError::Io(io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}; {why}; the commit note stays, so the restore is finished (forward \
+                     or back) before the next write or at the next start"
+                ),
+            )))
+        }
+    }
 }
 
 /// [`commit`], stopping as a crash would after `stop_after` renames when it is given (tests).
@@ -445,7 +682,7 @@ pub(crate) fn commit_until(
         let _ = sweep(dir);
         return Err(e.into());
     }
-    let data = lock_data();
+    let data = lock(&DATA);
     for (name, _) in &changes {
         match current(&dir.join(name)) {
             Ok(now) if now.as_ref() == read.get(name).and_then(Option::as_ref) => {}
@@ -469,24 +706,9 @@ pub(crate) fn commit_until(
             return Ok(());
         }
         let target = dir.join(e.name);
-        if let Err(error) = rename(&staged_path(&target), &target) {
+        if let Err(error) = rename_busy(rename, &staged_path(&target), &target) {
             GENERATION.fetch_add(1, Ordering::SeqCst);
-            // Back to how it was: every file swapped before this one gets its old bytes.
-            let back = match roll_back(dir, &entries, rename) {
-                Some(Ok(())) => finish(dir).map_err(|e| format!("the leftovers stay: {e}")),
-                Some(Err(e)) => Err(format!("putting the files back failed: {e}")),
-                None => Err("the previous files are not all there to put back".to_owned()),
-            };
-            return Err(match back {
-                Ok(()) => error.into(),
-                Err(why) => CommitError::Io(io::Error::new(
-                    error.kind(),
-                    format!(
-                        "{error}; {why}; the commit note stays, so the next start finishes the \
-                         restore"
-                    ),
-                )),
-            });
+            return failed_swap(dir, &entries, rename, error);
         }
     }
     GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -599,6 +821,201 @@ mod tests {
         );
         assert!(d.join(MANIFEST_FILE).exists());
         assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_new(&d);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The versions kept beside `name` in `d` (its kept-aside names), sorted.
+    fn kept_beside(d: &Path, name: &str) -> Vec<String> {
+        let prefix = format!("{name}.bad");
+        let mut v: Vec<String> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|e| fs::read_to_string(e.path()).unwrap())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn read(d: &Path, name: &str) -> String {
+        fs::read_to_string(d.join(name)).unwrap()
+    }
+
+    #[test]
+    fn a_file_written_after_a_stop_stays_when_the_restore_goes_forward() {
+        let d = dir("thirdforward");
+        let (read_before, writes) = three(&d);
+        // Favourites is new; playlists and hidden are still staged.
+        commit_until(&d, &read_before, &writes, &mut real, Some(1)).unwrap();
+        // The program ran on: a heart on the restored favourites, a track hidden in the old list.
+        fs::write(d.join("favorites.txt"), "b\nheart").unwrap();
+        fs::write(d.join("hidden_tracks.txt"), "h0\nmore").unwrap();
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_eq!(read(&d, "favorites.txt"), "b\nheart");
+        assert_eq!(read(&d, "hidden_tracks.txt"), "h0\nmore");
+        assert_eq!(read(&d, "playlists.txt"), "p");
+        // Every other version of the two is beside them.
+        assert_eq!(kept_beside(&d, "favorites.txt"), ["a"]);
+        assert_eq!(kept_beside(&d, "hidden_tracks.txt"), ["h", "h0"]);
+        assert!(!restore_unfinished(&d));
+        assert_eq!(recover(&d).unwrap(), Recovered::Nothing);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_file_written_after_a_stop_stays_when_the_restore_goes_back() {
+        let d = dir("thirdback");
+        let (read_before, writes) = three(&d);
+        commit_until(&d, &read_before, &writes, &mut real, Some(2)).unwrap();
+        // Hidden's new file is lost, so the commit goes back; favourites was written meanwhile.
+        fs::remove_file(staged_path(&d.join("hidden_tracks.txt"))).unwrap();
+        fs::write(d.join("favorites.txt"), "b\nheart").unwrap();
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledBack);
+        assert_eq!(read(&d, "favorites.txt"), "b\nheart");
+        assert_eq!(read(&d, "hidden_tracks.txt"), "h0");
+        assert_eq!(kept_beside(&d, "favorites.txt"), ["a"]);
+        assert_eq!(
+            names_in(&d),
+            ["favorites.txt", "favorites.txt.bad", "hidden_tracks.txt"]
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_put_back_is_tried_again_before_the_commit_gives_up() {
+        let d = dir("putbackagain");
+        let (read_before, writes) = three(&d);
+        let playlists = d.join("playlists.txt");
+        let favourites_before = previous_path(&d.join("favorites.txt"));
+        let mut put_backs = 0;
+        // Another program holds the playlists for good; the first putting back of the favourites
+        // fails too.
+        let mut rename = |from: &Path, to: &Path| {
+            if to == playlists {
+                return Err(io::Error::other("held by another program"));
+            }
+            if from == favourites_before {
+                put_backs += 1;
+                if put_backs == 1 {
+                    return Err(io::Error::other("held for a moment"));
+                }
+            }
+            fs::rename(from, to)
+        };
+        assert!(matches!(
+            commit(&d, &read_before, &writes, &mut rename),
+            Err(CommitError::Io(_))
+        ));
+        assert_eq!(put_backs, 2);
+        assert_previous(&d);
+        assert!(!restore_unfinished(&d));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_swap_that_works_on_a_later_try_finishes_the_restore() {
+        let d = dir("swapagain");
+        let (read_before, writes) = three(&d);
+        let mut calls = 0;
+        // The second swap and the first putting back fail; then every rename works.
+        let mut rename = |from: &Path, to: &Path| {
+            calls += 1;
+            if calls == 2 || calls == 3 {
+                return Err(io::Error::other("held for a moment"));
+            }
+            fs::rename(from, to)
+        };
+        commit(&d, &read_before, &writes, &mut rename).unwrap();
+        assert_new(&d);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The disk refuses every rename from the second swap on: the note stays, the program runs on
+    /// over the mix and writes; the finishing keeps every one of those writes.
+    fn left_half_way(name: &str) -> PathBuf {
+        let d = dir(name);
+        let (read_before, writes) = three(&d);
+        let mut calls = 0;
+        let mut rename = |from: &Path, to: &Path| {
+            calls += 1;
+            if calls >= 2 {
+                return Err(io::Error::other("the disk went away"));
+            }
+            fs::rename(from, to)
+        };
+        assert!(matches!(
+            commit(&d, &read_before, &writes, &mut rename),
+            Err(CommitError::Io(_))
+        ));
+        assert!(restore_unfinished(&d));
+        d
+    }
+
+    #[test]
+    fn writes_after_a_restore_left_half_way_are_kept_by_its_finishing() {
+        let d = left_half_way("leftwrites");
+        {
+            // Favourites is new: a heart on it; hidden is as before: a track hidden in it.
+            let _data = lock_data();
+            fs::write(d.join("favorites.txt"), "b\nheart").unwrap();
+            fs::write(d.join("hidden_tracks.txt"), "h0\nmore").unwrap();
+        }
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_eq!(read(&d, "favorites.txt"), "b\nheart");
+        assert_eq!(read(&d, "hidden_tracks.txt"), "h0\nmore");
+        assert_eq!(read(&d, "playlists.txt"), "p");
+        assert_eq!(kept_beside(&d, "favorites.txt"), ["a"]);
+        assert_eq!(kept_beside(&d, "hidden_tracks.txt"), ["h", "h0"]);
+        assert!(!restore_unfinished(&d));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_restore_left_half_way_is_finished_before_the_next_write() {
+        let d = left_half_way("leftlock");
+        SETTLES_HERE.with(|h| *h.borrow_mut() = Some(d.clone()));
+        let before = restore_generation();
+        // A write while a commit or a recovery is under way (the other tests', side by side)
+        // leaves the note to it; the first write when none is finishes it.
+        let mut tries = 0;
+        loop {
+            let _data = lock_data();
+            if !restore_unfinished(&d) {
+                // The writer reads the files again (the generation moved) and finds them all new.
+                assert!(restore_generation() > before);
+                assert_new(&d);
+                break;
+            }
+            tries += 1;
+            assert!(tries < 2_000, "never finished");
+            drop(_data);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        SETTLES_HERE.with(|h| *h.borrow_mut() = None);
+        let unsettled = UNSETTLED.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!unsettled.contains(&d));
+        drop(unsettled);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Windows refuses a rename while another program holds the file (sharing violation, 32):
+    /// the swap is tried again, as every write of a stored file is.
+    #[cfg(windows)]
+    #[test]
+    fn a_swap_refused_while_the_file_is_busy_is_tried_again() {
+        let d = dir("busy");
+        let (read_before, writes) = three(&d);
+        let mut refusals = 0;
+        let mut rename = |from: &Path, to: &Path| {
+            if to.ends_with("playlists.txt") && refusals < 2 {
+                refusals += 1;
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            fs::rename(from, to)
+        };
+        commit(&d, &read_before, &writes, &mut rename).unwrap();
+        assert_eq!(refusals, 2);
         assert_new(&d);
         fs::remove_dir_all(&d).unwrap();
     }
