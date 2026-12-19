@@ -129,6 +129,9 @@ fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool)
                 // And those of earlier builds, by their exact names, in these two folders only.
                 remove_old_temps(&data, OLD_DATA_TEMPS, STALE_TEMP_AGE);
                 remove_old_temps(&cache, OLD_CACHE_TEMPS, STALE_TEMP_AGE);
+                // And those of the writers with temporary names of their own (covers, the
+                // lyrics index, the window's place...), each in its own folder.
+                lj_ui::sweep_leftover_temps(&data, &cache);
                 for dir in [data, cache] {
                     remove_stale_temps(&dir, 2, STALE_TEMP_AGE);
                 }
