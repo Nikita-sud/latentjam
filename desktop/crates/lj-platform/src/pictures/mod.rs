@@ -164,11 +164,13 @@ pub fn decode_scaled(bytes: &[u8], max_input: usize) -> Option<Picture> {
 }
 
 /// A cover as the system media controls take it (`lj_core::Artwork`: JPEG or PNG). A JPEG or
-/// PNG is handed on as it is, the system's panel decoding it itself. WebP, GIF, BMP and HEIC,
-/// which not every panel reads (MPRIS clients on Linux take a file of a kind they know), are
-/// decoded here, bounded as [`decode`] is (so never larger than [`MAX_DECODED_BYTES`]), and
-/// written as a PNG ([`png::encode`]). `None` for anything else, for a picture this system cannot
-/// decode (WebP and HEIC on Linux), and for more than `max_input` bytes.
+/// PNG is handed on as it is, the system's panel decoding it itself, once its structure shows it
+/// whole (a cut one, whose missing rows a panel's decoder may draw blank, is no cover: [`whole`],
+/// [`png::too_little_data`]). WebP, GIF, BMP and HEIC, which not every panel reads (MPRIS
+/// clients on Linux take a file of a kind they know), are decoded here, bounded as [`decode`] is
+/// (so never larger than [`MAX_DECODED_BYTES`]), and written as a PNG ([`png::encode`]). `None`
+/// for anything else, for a picture this system cannot decode (WebP and HEIC on Linux), and for
+/// more than `max_input` bytes.
 pub fn media_artwork(bytes: Vec<u8>, max_input: usize) -> Option<lj_core::Artwork> {
     if bytes.len() > max_input {
         return None;
@@ -177,11 +179,14 @@ pub fn media_artwork(bytes: Vec<u8>, max_input: usize) -> Option<lj_core::Artwor
         bytes: std::sync::Arc::from(bytes),
         mime: mime.to_string(),
     };
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some(artwork(bytes, "image/jpeg"));
-    }
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Some(artwork(bytes, "image/png"));
+    let jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    let png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+    if jpeg || png {
+        if png::too_little_data(&bytes) || whole::cut_short(&bytes) {
+            return None;
+        }
+        let mime = if jpeg { "image/jpeg" } else { "image/png" };
+        return Some(artwork(bytes, mime));
     }
     let picture = decode(&bytes, max_input)?;
     drop(bytes);
@@ -267,18 +272,55 @@ mod tests {
         assert_eq!(media_artwork(bmp(), bmp().len() - 1), None);
     }
 
+    /// A JPEG in structure only (SOI, APP0, a scan of two bytes, EOI): the panel gets its bytes,
+    /// nothing here decodes them.
+    const JPEG: &[u8] = &[
+        0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xDA, 0, 2, 0x12, 0x34, 0xFF, 0xD9,
+    ];
+
+    fn small_png() -> Vec<u8> {
+        png::encode(&Picture {
+            width: 3,
+            height: 2,
+            rgba: [10, 20, 30, 255].repeat(6),
+        })
+        .unwrap()
+    }
+
     #[test]
     fn a_jpeg_or_png_cover_is_handed_on_as_it_is() {
-        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
-        let art = media_artwork(jpeg.clone(), 1 << 20).unwrap();
-        assert_eq!((&*art.bytes, art.mime.as_str()), (&jpeg[..], "image/jpeg"));
-        let png = b"\x89PNG\r\n\x1a\n and the rest".to_vec();
+        let art = media_artwork(JPEG.to_vec(), 1 << 20).unwrap();
+        assert_eq!((&*art.bytes, art.mime.as_str()), (JPEG, "image/jpeg"));
+        let png = small_png();
         let art = media_artwork(png.clone(), 1 << 20).unwrap();
         assert_eq!((&*art.bytes, art.mime.as_str()), (&png[..], "image/png"));
-        assert_eq!(media_artwork(jpeg, 4), None);
+        assert_eq!(media_artwork(JPEG.to_vec(), 4), None);
+        // Bytes after the end are the file's own business.
+        let mut more = JPEG.to_vec();
+        more.extend_from_slice(b"leftovers");
+        assert!(media_artwork(more, 1 << 20).is_some());
         // Not a picture, or one that does not decode.
         assert_eq!(media_artwork(b"not a picture".to_vec(), 1 << 20), None);
         assert_eq!(media_artwork(b"BM".to_vec(), 1 << 20), None);
+    }
+
+    #[test]
+    fn a_cut_jpeg_or_png_cover_is_no_cover() {
+        // Cut anywhere past its first three bytes (what tells it is a JPEG at all).
+        for len in 3..JPEG.len() {
+            assert_eq!(media_artwork(JPEG[..len].to_vec(), 1 << 20), None, "{len}");
+        }
+        let png = small_png();
+        for len in [9, 20, png.len() / 2, png.len() - 12, png.len() - 1] {
+            assert_eq!(media_artwork(png[..len].to_vec(), 1 << 20), None, "{len}");
+        }
+        // Whole in its chunks, but its data cannot hold the rows its header declares.
+        let mut big = png.clone();
+        big[16..24].copy_from_slice(&[0, 0, 0x10, 0, 0, 0, 0x10, 0]);
+        let crc = png::crc32(&big[12..29]);
+        big[29..33].copy_from_slice(&crc.to_be_bytes());
+        assert!(png::too_little_data(&big) && !whole::cut_short(&big));
+        assert_eq!(media_artwork(big, 1 << 20), None);
     }
 
     use test_pictures as support;
