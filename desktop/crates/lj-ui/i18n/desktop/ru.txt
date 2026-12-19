@@ -80,6 +80,16 @@ ru: Добавить папку с музыкой
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 ru: Добавьте папку с музыкой. LatentJam читает её на месте и ничего в ней не меняет.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+ru: Папку с музыкой сейчас не удаётся прочитать
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+ru: Подключите диск или сетевую папку, где она находится, и обновите. Её треки и их анализ сохраняются.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ ru: Убрать папку
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 ru: Если убрать папку, LatentJam просто перестанет её читать; файлы останутся на месте.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+ru: Сейчас не читается. Её треки и их анализ сохраняются, пока она не вернётся.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

@@ -272,7 +272,11 @@ pub const GAVE_UP_REASON: &str =
 pub const EARLIER_REASON: &str = "Could not be analysed when it was last tried";
 
 enum Input {
-    Library(Arc<[lj_core::Track]>, HashSet<String>, bool),
+    Library(
+        Arc<[lj_core::Track]>,
+        HashSet<String>,
+        Arc<lj_core::ScanReach>,
+    ),
     Pause(bool),
     Playing(bool),
     Enabled(bool),
@@ -347,17 +351,19 @@ impl Analysis {
     }
 
     /// The library after a scan: every scanned track, `hidden` naming those the library hides
-    /// (they keep their analysis but are not analysed). `complete`: every library folder could
-    /// be read, so the analysis of tracks not in the list is dropped.
+    /// (they keep their analysis but are not analysed). `reach`: what the scan could see; the
+    /// analysis of a track not in the list is dropped only when it vouches the track is gone
+    /// (`true` for a list that is the whole library, `false` to drop nothing).
     pub fn set_library(
         &self,
         tracks: Arc<[lj_core::Track]>,
         hidden: impl IntoIterator<Item = String>,
-        complete: bool,
+        reach: impl Into<lj_core::ScanReach>,
     ) {
+        let reach = Arc::new(reach.into());
         // Turned into the job's list on the scheduler's thread, not the window's.
         let hidden: HashSet<String> = hidden.into_iter().collect();
-        self.send(Input::Library(tracks, hidden, complete));
+        self.send(Input::Library(tracks, hidden, reach));
     }
 
     /// Pauses (kept across restarts) or resumes.
@@ -457,12 +463,12 @@ impl Drop for Analysis {
 
 /// The library the scheduler was given: the scanned files as the window shares them (the job's
 /// list is made from them only when a job is sent, not kept beside them), the hidden ones, and
-/// whether every folder could be read.
+/// what the scan could see.
 #[derive(Clone)]
 struct Shelf {
     tracks: Arc<[lj_core::Track]>,
     hidden: Arc<HashSet<String>>,
-    complete: bool,
+    reach: Arc<lj_core::ScanReach>,
 }
 
 struct Scheduler {
@@ -623,15 +629,15 @@ impl Scheduler {
 
     fn handle(&mut self, input: Input) {
         match input {
-            Input::Library(tracks, hidden, complete) => {
+            Input::Library(tracks, hidden, reach) => {
                 // Shown paths are worked out for failed files only (`publish`): a map of every
                 // file's was two more copies of each path, tens of megabytes at 100,000 files.
                 self.paths.clear();
-                self.fingerprint = Some(self.fingerprint_of(&tracks, &hidden, complete));
+                self.fingerprint = Some(self.fingerprint_of(&tracks, &hidden, &reach));
                 self.library = Some(Shelf {
                     tracks,
                     hidden: Arc::new(hidden),
-                    complete,
+                    reach,
                 });
                 self.bare_crashes = 0;
                 self.start_job();
@@ -703,7 +709,7 @@ impl Scheduler {
         &self,
         tracks: &[lj_core::Track],
         hidden: &HashSet<String>,
-        complete: bool,
+        reach: &lj_core::ScanReach,
     ) -> String {
         let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
         let mut eat = |bytes: &[u8]| {
@@ -712,7 +718,8 @@ impl Scheduler {
             }
             hash = (hash ^ 0xFF).wrapping_mul(0x0000_0100_0000_01B3);
         };
-        eat(&[u8::from(complete)]);
+        // A folder away, or back, is a different pass: its rows are kept or vouched for.
+        eat(serde_json::to_string(reach).unwrap_or_default().as_bytes());
         if let Some(dir) = &self.cfg.models_dir {
             for name in [
                 lj_analysis::assets::EMBEDDING_VERSION,
@@ -757,7 +764,7 @@ impl Scheduler {
         let Some(Shelf {
             tracks,
             hidden,
-            complete,
+            reach,
         }) = self.library.clone()
         else {
             return;
@@ -827,7 +834,7 @@ impl Scheduler {
                 .iter()
                 .map(|t| JobTrack::from_track(t, hidden.contains(&t.id.0)))
                 .collect(),
-            prune: complete,
+            prune: (*reach).clone(),
             alone,
             give_up: give_up.clone(),
             workers,
@@ -931,7 +938,12 @@ impl Scheduler {
                             .insert(id, GAVE_UP_REASON.to_string());
                     }
                     let keep: HashSet<&String> = self.failed_ids.iter().collect();
-                    self.persisted.reasons.retain(|id, _| keep.contains(id));
+                    // A failed file in a folder away for the scan keeps its reason, as its
+                    // failure row is kept.
+                    let reach = self.library.as_ref().map(|l| Arc::clone(&l.reach));
+                    self.persisted.reasons.retain(|id, _| {
+                        keep.contains(id) || reach.as_ref().is_some_and(|r| !r.vouches_gone(id))
+                    });
                     self.persisted.save(&self.cfg.data_dir);
                     self.state = if to_do > 0 {
                         State::Running

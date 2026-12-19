@@ -80,6 +80,16 @@ hi: संगीत फ़ोल्डर जोड़ें
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 hi: अपने संगीत वाला फ़ोल्डर जोड़ें। LatentJam उसे उसी जगह से पढ़ता है और उसमें कुछ नहीं बदलता।
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+hi: अभी एक संगीत फ़ोल्डर पढ़ा नहीं जा सकता
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+hi: जिस ड्राइव या नेटवर्क शेयर पर यह है उसे जोड़ें, फिर रीफ़्रेश करें। इसके गाने और उनका विश्लेषण सुरक्षित रहते हैं।
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ hi: फ़ोल्डर हटाएँ
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 hi: फ़ोल्डर हटाने पर LatentJam बस उसे पढ़ना बंद करता है; उसकी फ़ाइलें अपनी जगह रहती हैं।
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+hi: अभी पढ़ा नहीं जा सकता। इसके वापस आने तक इसके गाने और उनका विश्लेषण सुरक्षित रहते हैं।
 
 [remember_searches_body]
 en: Show what you searched for before you type.

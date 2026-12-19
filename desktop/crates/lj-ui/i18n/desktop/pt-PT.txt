@@ -80,6 +80,16 @@ pt-PT: Adicionar pasta de música
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 pt-PT: Adicione uma pasta com as suas músicas. O LatentJam lê-a onde está e não altera nada nela.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+pt-PT: Não é possível ler uma pasta de música neste momento
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+pt-PT: Ligue a unidade ou a partilha de rede onde está e atualize. As músicas e a respetiva análise são mantidas.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ pt-PT: Remover pasta
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 pt-PT: Remover uma pasta só faz o LatentJam deixar de a ler; os ficheiros ficam onde estão.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+pt-PT: Não é possível ler neste momento. As músicas e a respetiva análise são mantidas até a pasta voltar.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

@@ -797,6 +797,18 @@ impl SmartEngine {
         prune_missing: bool,
         not_shown: &HashSet<String>,
     ) -> usize {
+        self.synchronize_library_vouched(library, &|_| prune_missing, not_shown)
+    }
+
+    /// [`synchronize_library`](Self::synchronize_library) where a track not in the library is
+    /// taken as gone from the device only when `gone` says so (a scan's
+    /// `lj_core::ScanReach::vouches_gone`): one in a folder away for the scan keeps its rows.
+    pub fn synchronize_library_vouched(
+        &mut self,
+        library: &[TrackDescriptor],
+        gone: &dyn Fn(&str) -> bool,
+        not_shown: &HashSet<String>,
+    ) -> usize {
         if !self.ready {
             return 0;
         }
@@ -811,16 +823,15 @@ impl SmartEngine {
         } else {
             not_shown.clone()
         };
-        let out_of_sight: HashSet<String> = if prune_missing {
-            named
-        } else {
-            self.not_shown
-                .iter()
-                .chain(named.iter())
-                .filter(|id| !live.contains(id.as_str()))
-                .cloned()
-                .collect()
-        };
+        // Named now, or named before and not vouched gone since.
+        let out_of_sight: HashSet<String> = self
+            .not_shown
+            .iter()
+            .filter(|id| !gone(id))
+            .chain(named.iter())
+            .filter(|id| !live.contains(id.as_str()))
+            .cloned()
+            .collect();
         if out_of_sight != self.not_shown {
             self.not_shown = out_of_sight;
             self.index_revision += 1;
@@ -829,13 +840,9 @@ impl SmartEngine {
         let on_device =
             |id: &str, not_shown: &HashSet<String>| live.contains(id) || not_shown.contains(id);
         let stale = |ids: Vec<String>, not_shown: &HashSet<String>| -> Vec<String> {
-            if prune_missing {
-                ids.into_iter()
-                    .filter(|id| !on_device(id, not_shown))
-                    .collect()
-            } else {
-                Vec::new()
-            }
+            ids.into_iter()
+                .filter(|id| !on_device(id, not_shown) && gone(id))
+                .collect()
         };
         let stale_audio = stale(self.index.ids(), &self.not_shown);
         let stale_text = stale(self.text_index.ids(), &self.not_shown);
@@ -911,12 +918,10 @@ impl SmartEngine {
         for id in stale_failures.iter().chain(&changed_failures) {
             self.audio_failures.remove(id);
         }
-        if prune_missing {
-            let before = self.known.tracks.len();
-            self.known.retain(|id| live.contains(id));
-            if self.known.tracks.len() != before {
-                self.sem_coverage = None;
-            }
+        let keep = |id: &str| live.contains(id) || !gone(id);
+        if !self.known.tracks.iter().all(|t| keep(&t.id)) {
+            self.known.retain(keep);
+            self.sem_coverage = None;
         }
         if !stale_audio.is_empty()
             || !stale_text.is_empty()
