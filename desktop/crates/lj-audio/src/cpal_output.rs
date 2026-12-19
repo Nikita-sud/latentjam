@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
-use lj_core::{AudioOutput, Error, OutputEvent, PcmFormat, RenderCallback, Result};
+use lj_core::{AudioOutput, Error, OutputEvent, PcmFormat, RenderCallback, Result, Wake};
 
 use crate::device_watch;
 use crate::output_device::{describe, find_device, OutputDeviceId, OutputSelection};
@@ -96,6 +96,19 @@ struct Events {
     lost: AtomicBool,
     /// Why it was lost. Written by the error callback (never by the data callback).
     why: Mutex<Option<String>>,
+    /// The player's wake, called by the error callback after a flag is set (never by the data
+    /// callback).
+    wake: Mutex<Option<Wake>>,
+}
+
+impl Events {
+    fn wake(&self) {
+        if let Ok(wake) = self.wake.lock() {
+            if let Some(wake) = wake.as_ref() {
+                wake();
+            }
+        }
+    }
 }
 
 enum Ctl {
@@ -239,6 +252,14 @@ where
             // cpal keeps the stream running after everything else (an underrun, or the
             // PulseAudio ALSA plugin failing a delay query).
             _ => {}
+        }
+        if matches!(
+            e.kind(),
+            cpal::ErrorKind::DeviceChanged
+                | cpal::ErrorKind::DeviceNotAvailable
+                | cpal::ErrorKind::StreamInvalidated
+        ) {
+            events.wake();
         }
         if reported < 5 {
             reported += 1;
@@ -435,6 +456,14 @@ impl AudioOutput for CpalOutput {
         None
     }
 
+    fn set_wake(&mut self, wake: Wake) {
+        // A change in the device list may be a chosen device coming back, or the default moving.
+        device_watch::wake_on_change(&wake);
+        if let Ok(mut slot) = self.events.wake.lock() {
+            *slot = Some(wake);
+        }
+    }
+
     fn device_format(&mut self, preferred: PcmFormat) -> Result<PcmFormat> {
         let open = self.opened.as_ref().and_then(|c| c.device.as_ref());
         let device = device_for(open).or_else(|_| default_device())?;
@@ -493,6 +522,25 @@ mod tests {
         out.open(MUSIC).unwrap();
         assert!(!selection.fell_back());
         out.stop();
+    }
+
+    /// No device is opened: the list's change alone wakes the player, which then asks.
+    #[test]
+    fn a_change_in_the_device_list_wakes_the_player() {
+        use std::sync::atomic::AtomicUsize;
+        let mut out =
+            CpalOutput::with_selection(RatePolicy::KeepDevice, OutputSelection::default());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        out.set_wake(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+        crate::device_watch::bump();
+        assert!(calls.load(Ordering::SeqCst) >= 1);
+        // A flag the device's error callback sets wakes it too.
+        let before = calls.load(Ordering::SeqCst);
+        out.events.wake();
+        assert!(calls.load(Ordering::SeqCst) > before);
     }
 
     #[test]

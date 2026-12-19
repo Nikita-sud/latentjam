@@ -60,6 +60,8 @@ impl NullOutput {
         if let Some(mut t) = self.thread.take() {
             t.stop.store(true, Ordering::Release);
             if let Some(j) = t.join.take() {
+                // A paused thread sleeps until it is woken.
+                j.thread().unpark();
                 let _ = j.join();
             }
         }
@@ -103,7 +105,9 @@ impl AudioOutput for NullOutput {
                 let mut blocks = 0u32;
                 while !thread_stop.load(Ordering::Acquire) {
                     if thread_paused.load(Ordering::Acquire) {
-                        std::thread::sleep(Duration::from_millis(5));
+                        // Paused costs nothing: asleep until resumed or stopped (both unpark;
+                        // a wake for no reason goes round and sleeps again).
+                        std::thread::park();
                         due = Instant::now();
                         continue;
                     }
@@ -143,6 +147,11 @@ impl AudioOutput for NullOutput {
     fn set_paused(&mut self, paused: bool) {
         if let Some(t) = &self.thread {
             t.paused.store(paused, Ordering::Release);
+            if !paused {
+                if let Some(j) = &t.join {
+                    j.thread().unpark();
+                }
+            }
         }
     }
 
@@ -284,6 +293,15 @@ mod tests {
         let held = frames.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(60));
         assert_eq!(frames.load(Ordering::Relaxed), held);
+        // Resumed, it renders again at once; stopped while paused, it ends.
+        o.set_paused(false);
+        let resumed = std::time::Instant::now();
+        while frames.load(Ordering::Relaxed) == held {
+            assert!(resumed.elapsed() < Duration::from_secs(2), "not resumed");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        o.set_paused(true);
+        std::thread::sleep(Duration::from_millis(30));
         o.stop();
     }
 
