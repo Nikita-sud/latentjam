@@ -611,6 +611,10 @@ search_none = search_no_matches
 listens = privacy_history_listens
 backup_restored_unmatched = backup_import_success_unmatched
 backup_decisions_not_kept = backup_import_decisions_not_kept
+## A line after "Backup restored" when a replace left sections as they were: the backup has
+## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
+## have been cut short there. %1$s is the sections' names, joined by commas.
+backup_sections_kept : Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
 history_import_progress = listenbrainz_import_progress
 history_import_imported = listenbrainz_import_result_imported
 history_import_songs = listenbrainz_import_result_songs

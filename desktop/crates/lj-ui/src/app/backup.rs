@@ -16,7 +16,7 @@ use lj_backup::settings::{ShapeStyle, SortChoice, ThemeMode};
 use lj_backup::{
     export_to_path, read_backup, restore_from_path, restore_outcome, suggested_file_name,
     DesktopSettings, KnownTracks, RestoreMessage, RestoreMode, RestoreOutcome, RestoreReport,
-    Sections,
+    Section, Sections,
 };
 use lj_library::{AlbumSort, SongSort, SongSortDirection};
 use lj_player::Command;
@@ -135,6 +135,8 @@ pub struct Restored {
     pub outcome: RestoreOutcome,
     /// The desktop's settings as the restore leaves them, with the settings section.
     pub settings: Option<DesktopSettings>,
+    /// The sections a replace left as they were (`RestoreReport::sections_kept`).
+    pub kept: Vec<Section>,
 }
 
 /// An export or a restore runs.
@@ -200,20 +202,54 @@ pub fn restore_job(mut job: Job, path: &Path, mode: RestoreMode, sections: Secti
     if let Err(e) = &result {
         eprintln!("[backup] not restored: {e}");
     }
+    let kept = result
+        .as_ref()
+        .map(|r| r.sections_kept.clone())
+        .unwrap_or_default();
     Restored {
         outcome: restore_outcome(&result),
         settings: result.ok().and_then(|r| r.settings),
+        kept,
     }
 }
 
-/// The snackbar after a restore (`BackupSettings.restore`): the outcome, and the duplicate
-/// finder's decisions that could not be kept on a line of their own.
-pub fn outcome_text(o: &RestoreOutcome) -> String {
-    let message = message_text(o.message, o.unmatched_track_references);
-    match o.duplicate_decisions_not_kept {
-        0 => message,
-        n => format!("{message}\n{}", s::backup_decisions_not_kept(n)),
+/// The snackbar after a restore (`BackupSettings.restore`): the outcome, the duplicate finder's
+/// decisions that could not be kept, and the sections a replace left as they were (`kept`), each
+/// on a line of its own.
+pub fn outcome_text(o: &RestoreOutcome, kept: &[Section]) -> String {
+    let mut message = message_text(o.message, o.unmatched_track_references);
+    if o.duplicate_decisions_not_kept > 0 {
+        message = format!(
+            "{message}\n{}",
+            s::backup_decisions_not_kept(o.duplicate_decisions_not_kept)
+        );
     }
+    if !kept.is_empty() {
+        let names: Vec<&str> = kept.iter().map(|k| section_label(*k)).collect();
+        message = format!(
+            "{message}\n{}",
+            crate::i18n::fmt(
+                crate::i18n::tmpl::backup_sections_kept(),
+                &[&names.join(", ")]
+            )
+        );
+    }
+    message
+}
+
+/// A section's name, as the restore's question shows it.
+fn section_label(section: Section) -> &'static str {
+    match section {
+        Section::Settings => Part::Settings,
+        Section::Playlists => Part::Playlists,
+        Section::Favorites => Part::Favorites,
+        Section::ListeningHistory => Part::ListeningHistory,
+        Section::RecentSearches => Part::RecentSearches,
+        Section::HiddenTracks => Part::HiddenTracks,
+        Section::SmartExclusions => Part::SmartExclusions,
+        Section::DuplicateDecisions => Part::DuplicateDecisions,
+    }
+    .label()
 }
 
 fn message_text(m: RestoreMessage, unmatched: usize) -> String {
@@ -550,7 +586,7 @@ impl App {
                 self.backup.busy = false;
                 // The player reads the log again and writes what finished meanwhile.
                 self.send(Command::HoldHistory(false));
-                let text = outcome_text(&r.outcome);
+                let text = outcome_text(&r.outcome, &r.kept);
                 if !r.outcome.reload_app {
                     return self.show_snack(text);
                 }

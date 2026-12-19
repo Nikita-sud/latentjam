@@ -784,3 +784,10 @@ he.other: הגיבוי יוצא. %1$d שורות מהיסטוריית ההאזנ
 ## of the library and when the window comes back to the front.
 en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
 he: לא ניתן לקרוא כרגע את השירים שהוסרו מ־LatentJam, ולכן הם מוצגים בינתיים. SMART והניתוח ימתינו עד שאפשר יהיה לקרוא אותם; שום דבר לא משתנה.
+
+[backup_sections_kept]
+## A line after "Backup restored" when a replace left sections as they were: the backup has
+## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
+## have been cut short there. %1$s is the sections' names, joined by commas.
+en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+he: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
