@@ -17,7 +17,7 @@ use iced::advanced::renderer::Headless;
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{clipboard, Shell};
 use iced::{mouse, Pixels, Point, Rectangle, Size};
-use lj_core::{AppDirs, Track, TrackId};
+use lj_core::{AppDirs, Track};
 use lj_player::{Player, PlayerConfig, PlayerCore};
 
 use super::*;
@@ -69,7 +69,7 @@ fn deps(root: &Path) -> Deps {
 }
 
 /// `name` in the folder `sub` of the library's folder under `root`, spelled as a scan of that
-/// folder spells it on this system (a track's id is its path).
+/// folder spells it on this system.
 fn in_music(root: &Path, sub: &str, name: &str) -> PathBuf {
     root.join("music").join(sub).join(name)
 }
@@ -78,7 +78,8 @@ fn in_music(root: &Path, sub: &str, name: &str) -> PathBuf {
 /// leaves out as queued next. The files are names only.
 fn tracks(root: &Path) -> Vec<Track> {
     let song = |n: usize, path: PathBuf, title: String| Track {
-        id: TrackId(path.to_string_lossy().into_owned()),
+        // As a scan names it: on Windows a track's id is its path without case.
+        id: lj_core::track_key(&path),
         path,
         title,
         artists: vec![format!("Artist {}", n % 5)],
