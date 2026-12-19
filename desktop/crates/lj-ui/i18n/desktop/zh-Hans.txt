@@ -758,3 +758,11 @@ zh-Hans.other: 播放列表已另存为 %1$s。其中 %2$d 首曲目不在这台
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
 zh-Hans.other: 备份已导出。收听记录、播放列表或收藏时间中有 %1$d 行放不下，未包含在内；它们仍保留在这台电脑上。
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+zh-Hans: 目前无法读取已从 LatentJam 移除的曲目，因此暂时会显示它们。SMART 和分析会等到能读取时再进行；不会更改任何内容。

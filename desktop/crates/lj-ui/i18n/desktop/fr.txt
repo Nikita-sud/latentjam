@@ -764,3 +764,11 @@ en.one: Backup exported. %1$d line of the listening history, the playlists or th
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
 fr.one: Sauvegarde exportée. %1$d ligne de l’historique d’écoute, des playlists ou des dates des favoris n’y tenait pas et a été laissée de côté ; elle reste sur cet ordinateur.
 fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des playlists ou des dates des favoris n’y tenaient pas et ont été laissées de côté ; elles restent sur cet ordinateur.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+fr: Les morceaux retirés de LatentJam ne peuvent pas être lus pour le moment ; ils sont donc affichés en attendant. SMART et l’analyse attendent qu’ils puissent être lus ; rien n’est modifié.

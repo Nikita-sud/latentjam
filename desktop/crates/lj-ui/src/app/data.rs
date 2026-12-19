@@ -99,6 +99,46 @@ impl Stores {
         s
     }
 
+    /// The files read anew (after a restore or a duplicate merge wrote them), keeping what this
+    /// run last read of the hidden tracks when they cannot be read now: a list that once read is
+    /// not taken for an empty one (which would show the removed tracks, have them analysed and
+    /// let SMART queue them).
+    pub fn reopened(dir: &Path, before: &Stores) -> Stores {
+        let mut s = Stores::open(dir);
+        if !s.hidden_known && before.hidden_known {
+            s.hidden_set = before.hidden_set.clone();
+            s.hidden_known = true;
+        }
+        s
+    }
+
+    /// Reads again the favourites, the playlists and the hidden tracks that were never read in
+    /// this run (their files could not be): at natural moments (a rebuild of the library, the
+    /// window come back to the front), never on a timer. Nothing is read for a list already
+    /// known, so this costs nothing at rest. Not while a duplicate merge holds the lists
+    /// ([`Stores::held`]): it reads them all again when it ends, and favourites known meanwhile
+    /// would have the window wait for the merge's lock to record their heart times. Whether one
+    /// of them is known now that was not.
+    pub fn retry_unknown(&mut self) -> bool {
+        if self.held {
+            return false;
+        }
+        let mut read = false;
+        if !self.favorites_known {
+            self.reload_favorites();
+            read |= self.favorites_known;
+        }
+        if !self.playlists_known {
+            self.reload_playlists();
+            read |= self.playlists_known;
+        }
+        if !self.hidden_known {
+            self.reload_hidden();
+            read |= self.hidden_known;
+        }
+        read
+    }
+
     /// Reads every file again; one that cannot be read keeps its list as it was (empty, and not
     /// known, when it was never read) and says so.
     pub fn reload(&mut self) {
@@ -127,8 +167,8 @@ impl Stores {
         if lj_backup::device::restore_generation() != self.generation {
             let (lists, exclusions) = (self.lists_revision, self.exclusions_revision);
             let refused = self.refused;
-            let dir = std::mem::take(&mut self.dir);
-            *self = Stores::open(&dir);
+            let dir = self.dir.clone();
+            *self = Stores::reopened(&dir, self);
             self.lists_revision += lists + 1;
             self.exclusions_revision += exclusions + 1;
             self.refused = refused;
@@ -677,6 +717,36 @@ mod tests {
             .unwrap();
         assert_eq!((added, removed), (0, 2));
         assert!(s.favorite_list.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn hidden_tracks_read_once_are_kept_through_a_reopen_that_cannot_read_them() {
+        let d = scratch("hidden-kept");
+        let hidden = d.join("hidden_tracks.txt");
+        fs::write(&hidden, "/m/gone").unwrap();
+        let s = Stores::open(&d);
+        assert!(s.hidden_known);
+        // The file cannot be read now (a folder where it is fails every system's read).
+        fs::remove_file(&hidden).unwrap();
+        fs::create_dir(&hidden).unwrap();
+        let again = Stores::reopened(&d, &s);
+        assert!(again.hidden_known, "what this run read stands");
+        assert!(again.hidden_set.contains("/m/gone"));
+        // Never read in this run: not known, and read again at the next natural moment.
+        let mut fresh = Stores::open(&d);
+        assert!(!fresh.hidden_known && fresh.hidden_set.is_empty());
+        assert!(!fresh.retry_unknown(), "still not readable");
+        fs::remove_dir(&hidden).unwrap();
+        fs::write(&hidden, "/m/back").unwrap();
+        // Held by a duplicate merge: not read now (the merge reads everything when it ends).
+        fresh.held = true;
+        assert!(!fresh.retry_unknown());
+        fresh.held = false;
+        assert!(fresh.retry_unknown());
+        assert!(fresh.hidden_known && fresh.hidden_set.contains("/m/back"));
+        // Known lists are not read again.
+        assert!(!fresh.retry_unknown());
         let _ = fs::remove_dir_all(d);
     }
 

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The listener's lists in the window when a file cannot be read or another writer changed it:
-//! a heart given before the window has heard of a restore keeps the restored heart times, and an
-//! export that leaves something out says how much.
+//! a heart given before the window has heard of a restore keeps the restored heart times, hidden
+//! tracks that cannot be read are said and read again at the next natural moment, and an export
+//! that leaves something out says how much.
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use crate::app::extra::X;
 use crate::app::library::Lib;
 use crate::app::m3u::M3;
 use crate::app::{App, Message};
+use crate::strings as s;
 
 fn on_disk(a: &App) -> Vec<(String, i64)> {
     FavoriteTimes::new(LinesFile::new(a.deps.dirs.data.join(names::FAVORITE_TIMES)))
@@ -84,6 +86,38 @@ fn a_heart_given_before_the_window_hears_of_a_restore_keeps_the_restored_heart_t
     );
     let text = std::fs::read_to_string(data.join(names::FAVORITE_TIMES)).unwrap();
     assert!(text.ends_with("ft9|later"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn hidden_tracks_that_cannot_be_read_are_said_once_and_read_again_when_the_window_comes_back() {
+    let root = scratch("lists-hidden-unread");
+    let hidden = root
+        .join("data")
+        .join(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME);
+    // A folder where the file is: its read fails (not "missing") on every system.
+    std::fs::create_dir_all(&hidden).unwrap();
+    let mut a = booted(&root);
+    assert!(!a.x.stores.hidden_known);
+    a.x.snack = None;
+    let _ = a.rebuild_library();
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(s::hidden_unreadable())
+    );
+    // Said once, not at every rebuild.
+    a.x.snack = None;
+    let _ = a.rebuild_library();
+    assert!(a.x.snack.is_none());
+    // Coming back to the window with the file readable again reads it and rebuilds.
+    std::fs::remove_dir(&hidden).unwrap();
+    let first = a.lib.core[0].id.0.clone();
+    std::fs::write(&hidden, &first).unwrap();
+    let _ = a.update(Message::Focus(false));
+    let _ = a.update(Message::Focus(true));
+    assert!(a.x.stores.hidden_known);
+    assert!(a.x.stores.hidden_set.contains(&first));
+    assert!(!a.x.hidden_unread_said);
     let _ = std::fs::remove_dir_all(&root);
 }
 

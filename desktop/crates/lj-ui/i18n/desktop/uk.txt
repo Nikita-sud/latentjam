@@ -770,3 +770,11 @@ en.other: Backup exported. %1$d lines of the listening history, the playlists or
 uk.one: Резервну копію експортовано. %1$d рядок історії прослуховування, плейлистів або часу позначок «подобається» не вмістився й не ввійшов у копію; він лишається на цьому комп’ютері.
 uk.few: Резервну копію експортовано. %1$d рядки історії прослуховування, плейлистів або часу позначок «подобається» не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
 uk.many: Резервну копію експортовано. %1$d рядків історії прослуховування, плейлистів або часу позначок «подобається» не вмістилися й не ввійшли в копію; вони лишаються на цьому комп’ютері.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+uk: Треки, прибрані з LatentJam, зараз не вдається прочитати, тож поки що їх показано. SMART і аналіз чекають, доки їх можна буде прочитати; нічого не змінюється.

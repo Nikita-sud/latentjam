@@ -758,3 +758,11 @@ ja.other: プレイリストを %1$s として保存しました。そのうち 
 en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
 en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
 ja.other: バックアップをエクスポートしました。再生履歴・プレイリスト・お気に入りの日時のうち %1$d 行は収まらなかったため含まれていません。これらはこのコンピュータに残っています。
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+ja: LatentJam から取り除いた曲を今は読み込めないため、当面は表示されています。読み込めるようになるまで SMART と分析は待機します。何も変更されません。
