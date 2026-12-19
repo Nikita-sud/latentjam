@@ -18,7 +18,9 @@ use lj_history::linked::LinkedSet;
 use lj_history::recent_searches::{self, RecentSearches};
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
 use lj_history::{kotlin, ListenEvent, ListeningHistory, MemoryHistoryStore};
-use lj_library::playlist::{reconcile_playlist_added_order, PLAYLISTS_FILE_NAME};
+use lj_library::playlist::{
+    reconcile_playlist_added_order, PlaylistSerializer, PLAYLISTS_FILE_NAME,
+};
 use lj_library::{AlbumSort, DefaultPlaylists, Playlist, PlaylistStore, SongSort, TrackDescriptor};
 
 use crate::codec::{self, BackupListen, BackupPlaylist, Snapshot, TrackReference};
@@ -367,6 +369,100 @@ impl Stores {
     }
 }
 
+/// Whether a log line is written in a format later than v5, told by its first field alone (the
+/// listening history's own test: such a line is read as its v5 fields and kept verbatim).
+fn is_later_history_format(line: &str) -> bool {
+    line.split('|')
+        .next()
+        .and_then(|version| version.strip_prefix('v'))
+        .is_some_and(|rest| kotlin::to_int(rest).unwrap_or(0) > 5)
+}
+
+/// The log's lines the listening history keeps as they are, in file order: the lines it cannot
+/// read (an empty one aside, which it drops) and a later format's lines, unknown fields and all.
+fn kept_history_lines(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| {
+            !line.trim().is_empty()
+                && ListenEvent::parse(line).is_none_or(|_| is_later_history_format(line))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether the playlist store reads `line` as no playlist and keeps it as it is.
+fn is_unread_playlist_line(line: &str) -> bool {
+    !crate::kt::is_blank(line)
+        && PlaylistSerializer::parse(line)
+            .filter(|p| !crate::kt::is_blank(&p.id))
+            .is_none()
+}
+
+/// `line`, a later format's log line, with its track field (the second, hex) now `track`'s.
+fn history_line_with_track(line: &str, track: &str) -> String {
+    let mut fields = line.splitn(3, '|');
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(version), Some(_), Some(rest)) => {
+            format!("{version}|{}|{rest}", kotlin::encode_hex(track))
+        }
+        _ => line.to_owned(),
+    }
+}
+
+/// The lines of the log a restore starts from: the device's own, with the backup's kept lines
+/// it does not hold yet. A later format's line goes first, under the track its listen lands on
+/// here (gone with its listen when no track here matched), so the listening history keeps it for
+/// that listen, the "H" record of which the restore brings as well; a line no build here reads
+/// goes after the device's, among the lines the history keeps unread.
+fn history_lines_with_kept(
+    current: Vec<String>,
+    kept: &[String],
+    track_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut present: HashSet<String> = current.iter().cloned().collect();
+    let mut newer = Vec::new();
+    let mut unread = Vec::new();
+    for line in kept {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let line = match ListenEvent::parse(line) {
+            None => line.clone(),
+            Some(event) if is_later_history_format(line) => {
+                match track_of(event.track_id.as_str()) {
+                    Some(track) if track == event.track_id.as_str() => line.clone(),
+                    Some(track) => history_line_with_track(line, &track),
+                    None => continue,
+                }
+            }
+            // A line this build reads in full is its "H" record already.
+            Some(_) => continue,
+        };
+        if present.insert(line.clone()) {
+            if is_later_history_format(&line) {
+                newer.push(line);
+            } else {
+                unread.push(line);
+            }
+        }
+    }
+    newer.into_iter().chain(current).chain(unread).collect()
+}
+
+/// The playlist store's lines a restore starts from: the device's own, then the backup's kept
+/// lines it does not hold yet (the store writes them back after its playlists).
+fn playlist_lines_with_kept(current: Vec<String>, kept: &[String]) -> Vec<String> {
+    let mut present: HashSet<String> = current.iter().cloned().collect();
+    let mut out = current;
+    for line in kept {
+        if is_unread_playlist_line(line) && present.insert(line.clone()) {
+            out.push(line.clone());
+        }
+    }
+    out
+}
+
 fn distinct_tracks(mut tracks: Vec<TrackDescriptor>) -> Vec<TrackDescriptor> {
     let mut seen = HashSet::new();
     tracks.retain(|t| seen.insert(t.id.clone()));
@@ -476,6 +572,11 @@ pub fn capture<L: BackupLibrary + ?Sized>(
         smart_excluded_artists: exclusions.artists.clone(),
         favorite_track_reference_ids: hearts.iter().map(|id| id.as_str().to_owned()).collect(),
         duplicate_verdicts: verdicts,
+        kept_history_lines: kept_history_lines(&lines(files, names::LISTENING_HISTORY)),
+        kept_playlist_lines: lj_library::playlist::read_lines(&text(files, PLAYLISTS_FILE_NAME))
+            .into_iter()
+            .filter(|line| is_unread_playlist_line(line))
+            .collect(),
     };
     codec::validate(&snapshot)?;
     Ok(snapshot)
@@ -698,7 +799,13 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 ),
             })
             .collect();
-        stores.playlists.update(|stored| match mode {
+        let playlists = DefaultPlaylists::new(MemoryPlaylists {
+            lines: playlist_lines_with_kept(
+                lj_library::playlist::read_lines(&text(files, PLAYLISTS_FILE_NAME)),
+                &snapshot.kept_playlist_lines,
+            ),
+        });
+        playlists.update(|stored| match mode {
             // A backup carries no cover: a playlist on this device keeps the one it has.
             RestoreMode::Replace => {
                 let covers: HashMap<String, Option<String>> = stored
@@ -716,7 +823,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             }
             RestoreMode::Merge => merge_playlists(stored, &imported),
         })?;
-        let lines = stores.playlists.with_store(|s| s.lines.clone());
+        let lines = playlists.with_store(|s| s.lines.clone());
         writes.push((PLAYLISTS_FILE_NAME, lines.join("\n").into_bytes()));
         report.playlists_applied = imported.len();
         report.completed_sections.push(Section::Playlists);
@@ -761,23 +868,30 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 lookup(&e.track_reference_id).map(|id| listen_event(e, &survivor_of(&id)))
             })
             .collect();
+        // The backup's kept lines join the device's before the history reads them, so it keeps
+        // them as it keeps its own (`stores.history`, read from the device's lines alone, is what
+        // `held_on_this_device` asked).
+        let track_of = |id: &str| lookup(id).map(|id| survivor_of(&id));
+        let history = ListeningHistory::new(MemoryHistoryStore::new(history_lines_with_kept(
+            lines(files, names::LISTENING_HISTORY),
+            &snapshot.kept_history_lines,
+            &track_of,
+        )));
         report.listening_events_applied = match mode {
             RestoreMode::Replace => {
                 let count = imported.len();
-                stores.history.replace(imported)?;
+                history.replace(imported)?;
                 count
             }
             RestoreMode::Merge => {
                 let imported: Vec<Arc<ListenEvent>> = imported.into_iter().map(Arc::new).collect();
-                stores
-                    .history
-                    .merge(&imported, MAX_CAPTURE_HISTORY, |existing, imported| {
-                        Some(merge_history(existing, imported))
-                    })?
+                history.merge(&imported, MAX_CAPTURE_HISTORY, |existing, imported| {
+                    Some(merge_history(existing, imported))
+                })?
             }
         };
         let mut log = String::new();
-        for line in stores.history.with_store(|s| s.snapshot()) {
+        for line in history.with_store(|s| s.snapshot()) {
             log.push_str(&line);
             log.push('\n');
         }
@@ -1027,6 +1141,21 @@ fn restored_settings(
     if snapshot.carries_appearance() {
         kept.appearance = file.appearance;
         kept.page_header_style = file.page_header_style;
+        // A later build's settings this build cannot read: the file's; a merge keeps the ones
+        // kept here under the keys the file does not name.
+        let key = |pair: &String| pair.split('=').next().unwrap_or("").to_owned();
+        let named: HashSet<String> = file.other_look_pairs.iter().map(key).collect();
+        let mut pairs = match mode {
+            RestoreMode::Merge => kept
+                .other_look_pairs
+                .iter()
+                .filter(|pair| !named.contains(&key(pair)))
+                .cloned()
+                .collect(),
+            RestoreMode::Replace => Vec::new(),
+        };
+        pairs.extend(file.other_look_pairs.iter().cloned());
+        kept.other_look_pairs = pairs;
         applied.shape = file.appearance.shape;
         applied.custom_accent = file.appearance.custom_accent;
         applied.pure_black = file.appearance.pure_black;

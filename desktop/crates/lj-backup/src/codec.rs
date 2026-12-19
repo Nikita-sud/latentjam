@@ -9,6 +9,12 @@
 //! record is `LATENTJAM-LOCAL-BACKUP<TAB><version>`; versions 1 to 12 are read and 12 is written.
 //! The strict header, the record bounds and the reference checks refuse an arbitrary document
 //! before anything is changed.
+//!
+//! The desktop carries one thing more, where the phone's reader skips it: the "K" record's key
+//! list (tolerant on the phone, `decodeAppearance` and `backupValue`) holds the lines of the
+//! listening log and of the playlists that the desktop's stores keep without reading them, and
+//! the pairs of a later build this one does not know, so nothing the stores keep is left out of a
+//! backup and a phone's later settings come back to it.
 
 use std::fmt;
 use std::sync::Arc;
@@ -61,6 +67,32 @@ const OUTPUT_LEVELS_KEY: &str = "output_levels";
 const EQUALIZER_PRESETS_KEY: &str = "eq_presets";
 const OUTPUT_LEVELS_CHARS: &str = "0123456789abcdef:,-";
 const MAX_OUTPUT_LEVELS_CHARS: usize = 64 * 1024;
+/// The desktop's own keys of the "K" list: the lines of the listening log and of the playlists
+/// that this build keeps without reading them, each the hex of its UTF-8 bytes, joined by `,`.
+/// The phone skips both keys (`backupValue` asks only for the keys it knows, `decodeAppearance`
+/// drops unknown ones), so a backup that carries them still restores on the phone.
+const HISTORY_KEPT_KEY: &str = "history_kept";
+const PLAYLISTS_KEPT_KEY: &str = "playlists_kept";
+/// Every key of the "K" list this build reads; any other pair is kept as it was read.
+const KNOWN_LOOK_KEYS: [&str; 17] = [
+    "accent",
+    "black",
+    "cloud",
+    "motion",
+    "player",
+    "shape",
+    "mini",
+    "left",
+    "albums",
+    SMART_SWITCH_KEY,
+    HABITS_SWITCH_KEY,
+    ADAPTIVE_CROSSFADE_SWITCH_KEY,
+    ALBUM_FOLDERS_KEY,
+    OUTPUT_LEVELS_KEY,
+    EQUALIZER_PRESETS_KEY,
+    HISTORY_KEPT_KEY,
+    PLAYLISTS_KEPT_KEY,
+];
 
 /// A document that is no backup this build can read, or a snapshot it may not write
 /// (`LocalBackupFormatException`). Nothing was changed.
@@ -168,6 +200,12 @@ pub struct Snapshot {
     pub favorite_track_reference_ids: Vec<String>,
     /// The duplicate finder's "Not duplicates", oldest first; v9 on.
     pub duplicate_verdicts: Vec<Vec<String>>,
+    /// The listening log's lines this build keeps without reading them as a listen of its own: a
+    /// line it cannot read at all, and a later format's line, unknown fields and all (its listen
+    /// is an "H" record too). In file order; the desktop's, in the "K" list, v11 on.
+    pub kept_history_lines: Vec<String>,
+    /// The playlist store's lines this build cannot read, in file order; as the log's.
+    pub kept_playlist_lines: Vec<String>,
 }
 
 impl Snapshot {
@@ -186,6 +224,8 @@ impl Snapshot {
             smart_excluded_artists: LinkedSet::new(),
             favorite_track_reference_ids: Vec::new(),
             duplicate_verdicts: Vec::new(),
+            kept_history_lines: Vec::new(),
+            kept_playlist_lines: Vec::new(),
         }
     }
 
@@ -272,9 +312,55 @@ fn is_output_levels(text: &str) -> bool {
         && text.chars().all(|c| OUTPUT_LEVELS_CHARS.contains(c))
 }
 
+/// `lines` as a "K" value: the hex of each line's UTF-8 bytes, joined by `,`.
+fn encode_kept_lines(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|line| kt::hex(line))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The lines of a "K" value; `None` for a value no build wrote.
+fn decode_kept_lines(value: &str) -> Option<Vec<String>> {
+    if value.is_empty() {
+        return Some(Vec::new());
+    }
+    value
+        .split(',')
+        .map(|hex| {
+            let lower = hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            (lower && !hex.is_empty())
+                .then(|| kt::payload_hex_decode(hex))
+                .flatten()
+        })
+        .collect()
+}
+
+/// A kept line as a store reads one: one line, not empty (which blank lines each store leaves
+/// out is its own rule, applied when the lines are read and when they are restored).
+fn is_kept_line(line: &str) -> bool {
+    !line.is_empty() && !line.contains(['\n', '\r'])
+}
+
+/// A pair of the "K" list another build wrote: `key=value`, a key this build does not read.
+fn is_other_look_pair(pair: &str) -> bool {
+    match pair.find('=') {
+        Some(at) if at > 0 => {
+            let key = &pair[..at];
+            !KNOWN_LOOK_KEYS.contains(&key) && !pair.contains(';')
+        }
+        _ => false,
+    }
+}
+
 /// The look's key list of a "K" record: the appearance, then the switches, the marked folders,
-/// the output levels and the saved presets as more `;key=value` pairs that 0.9.5 skips.
-fn encode_look(settings: &BackupSettings) -> String {
+/// the output levels and the saved presets as more `;key=value` pairs that 0.9.5 skips; then the
+/// lines the desktop keeps unread, and the pairs of a later build, as they were read.
+fn encode_look(snapshot: &Snapshot) -> String {
+    let settings = &snapshot.settings;
     let mut look = settings.appearance.encode();
     look.push_str(&encode_switches(settings));
     if let Some(folders) = &settings.album_folders {
@@ -295,6 +381,24 @@ fn encode_look(settings: &BackupSettings) -> String {
             ";{EQUALIZER_PRESETS_KEY}={}",
             eq_presets::encode(presets)
         ));
+    }
+    if !snapshot.kept_history_lines.is_empty() {
+        look.push_str(&format!(
+            ";{HISTORY_KEPT_KEY}={}",
+            encode_kept_lines(&snapshot.kept_history_lines)
+        ));
+    }
+    if !snapshot.kept_playlist_lines.is_empty() {
+        look.push_str(&format!(
+            ";{PLAYLISTS_KEPT_KEY}={}",
+            encode_kept_lines(&snapshot.kept_playlist_lines)
+        ));
+    }
+    for pair in &settings.other_look_pairs {
+        if is_other_look_pair(pair) {
+            look.push(';');
+            look.push_str(pair);
+        }
     }
     look
 }
@@ -339,9 +443,17 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
         ])?;
     }
     if version >= FIRST_VERSION_WITH_APPEARANCE {
+        let look = encode_look(snapshot);
+        let kept =
+            !snapshot.kept_history_lines.is_empty() || !snapshot.kept_playlist_lines.is_empty();
+        if kept && encode_field(&look).is_err() {
+            return error(
+                "The listening history and playlist lines this version cannot read are too large to fit in a backup",
+            );
+        }
         w.record(&[
             "K".to_owned(),
-            encode_field(&encode_look(s))?,
+            encode_field(&look)?,
             s.page_header_style.persisted().to_owned(),
         ])?;
     }
@@ -624,6 +736,9 @@ struct LookRecord {
     folders: Option<std::collections::BTreeSet<String>>,
     levels: Option<String>,
     presets: Option<Vec<CustomEqualizerPreset>>,
+    kept_history: Vec<String>,
+    kept_playlists: Vec<String>,
+    other: Vec<String>,
 }
 
 /// `LocalBackupCodec.decode`: the snapshot `text` holds, or why it is no backup.
@@ -769,7 +884,23 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
                         None
                     }
                 });
+                let kept = |key: &str| match look_value(&encoded, key) {
+                    None => Ok(Vec::new()),
+                    Some(value) => decode_kept_lines(value)
+                        .filter(|lines| lines.iter().all(|l| is_kept_line(l)))
+                        .map_or_else(|| error("Invalid kept lines"), Ok),
+                };
+                let kept_history = kept(HISTORY_KEPT_KEY)?;
+                let kept_playlists = kept(PLAYLISTS_KEPT_KEY)?;
+                let other = encoded[APPEARANCE_PREFIX.len()..]
+                    .split(';')
+                    .filter(|pair| is_other_look_pair(pair))
+                    .map(str::to_owned)
+                    .collect();
                 look = Some(LookRecord {
+                    kept_history,
+                    kept_playlists,
+                    other,
                     appearance: Appearance::decode(&encoded),
                     smart: look_switch(&encoded, SMART_SWITCH_KEY),
                     habits: look_switch(&encoded, HABITS_SWITCH_KEY),
@@ -997,7 +1128,10 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
     s.album_folders = look.folders;
     s.output_levels = look.levels;
     s.custom_equalizer_presets = look.presets;
+    s.other_look_pairs = look.other;
     snapshot.settings = s;
+    snapshot.kept_history_lines = look.kept_history;
+    snapshot.kept_playlist_lines = look.kept_playlists;
     validate(&snapshot)?;
     Ok(snapshot)
 }
@@ -1094,6 +1228,20 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
     }
     if !s.appearance.is_supported() {
         return error("Unsupported appearance");
+    }
+    let kept = || {
+        snapshot
+            .kept_history_lines
+            .iter()
+            .chain(&snapshot.kept_playlist_lines)
+    };
+    if version < FIRST_VERSION_WITH_APPEARANCE
+        && (kept().next().is_some() || !s.other_look_pairs.is_empty())
+    {
+        return error("Older backups cannot encode kept lines");
+    }
+    if kept().any(|line| !is_kept_line(line)) {
+        return error("Invalid kept line");
     }
     if s.page_layout != s.page_layout.normalized() {
         return error("Invalid page layout");
