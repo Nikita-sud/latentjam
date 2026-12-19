@@ -262,3 +262,108 @@ fn energies_come_from_the_stored_halves_and_follow_their_vector() {
     drop(lib);
     assert_eq!(Library::open_dir(dir.path()).counts()[3], 2);
 }
+
+struct NoTags;
+impl lj_core::TagReader for NoTags {
+    fn read(&self, _: &std::path::Path) -> lj_core::Result<lj_core::TagInfo> {
+        Ok(lj_core::TagInfo::default())
+    }
+}
+
+/// The analysis' view of a scan's tracks.
+fn of_scan(r: &lj_core::library::ScanResult) -> Vec<Track> {
+    r.tracks
+        .iter()
+        .map(|t| track(&t.id.0, &t.path.to_string_lossy(), 1000))
+        .collect()
+}
+
+/// An unmounted drive leaves an empty mount point; the folder list's own check (`is_dir`) passed
+/// it as readable and every vector of the drive went. The scan's reach keeps them, and a file
+/// really deleted beside files still there loses its rows.
+#[test]
+fn rows_of_an_away_folder_stay_and_rows_of_a_deleted_file_go() {
+    let dir = TempDir::new("reach");
+    let music = dir.path().join("music");
+    let mnt = music.join("mnt");
+    std::fs::create_dir_all(&mnt).unwrap();
+    std::fs::write(mnt.join("a.flac"), b"x").unwrap();
+    std::fs::write(music.join("b.flac"), b"x").unwrap();
+    std::fs::write(music.join("c.flac"), b"x").unwrap();
+    let cache = dir.path().join("cache");
+    let folders = std::slice::from_ref(&music);
+    let r1 = lj_core::library::scan(folders, &cache, &NoTags, &mut |_| {});
+    let all = of_scan(&r1);
+    assert_eq!(all.len(), 3);
+    let mut lib = Library::open_dir(&dir.path().join("analysis"));
+    lib.plan(&all);
+    for (i, t) in all.iter().enumerate() {
+        lib.install(t, Ok(unit(i + 1)));
+    }
+    lib.persist().unwrap();
+
+    // The drive goes (its mount point stays, empty) and c is deleted.
+    std::fs::remove_file(mnt.join("a.flac")).unwrap();
+    std::fs::remove_file(music.join("c.flac")).unwrap();
+    let r2 = lj_core::library::scan(folders, &cache, &NoTags, &mut |_| {});
+    let reach = &r2.reach;
+    let dropped = lib
+        .synchronize_vouched(&of_scan(&r2), &|id| reach.vouches_gone(id), None)
+        .unwrap();
+    assert_eq!(dropped, 1);
+    let id = |name: &str| lj_core::track_key(&music.join(name)).0;
+    let (a, b, c) = (&id("mnt/a.flac"), &id("b.flac"), &id("c.flac"));
+    assert!(
+        lib.audio_vector(a).is_some(),
+        "the away drive's analysis stays"
+    );
+    assert!(lib.audio_vector(b).is_some());
+    assert!(
+        lib.audio_vector(c).is_none(),
+        "a deleted file's analysis goes"
+    );
+    // And after a restart.
+    drop(lib);
+    let lib = Library::open_dir(&dir.path().join("analysis"));
+    assert!(lib.audio_vector(a).is_some());
+}
+
+/// A folder removed from the list on purpose (or a lost list and one folder added): its tracks
+/// are outside every folder walked and keep their analysis, as the phone keeps the analysis of a
+/// folder it no longer shows; added back, nothing is analysed again.
+#[test]
+fn rows_outside_the_walked_folders_stay() {
+    let dir = TempDir::new("reach-outside");
+    let one = dir.path().join("one");
+    let two = dir.path().join("two");
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    std::fs::write(one.join("a.flac"), b"x").unwrap();
+    std::fs::write(two.join("b.flac"), b"x").unwrap();
+    let cache = dir.path().join("cache");
+    let r1 = lj_core::library::scan(&[one.clone(), two.clone()], &cache, &NoTags, &mut |_| {});
+    let all = of_scan(&r1);
+    let mut lib = Library::open_dir(&dir.path().join("analysis"));
+    lib.plan(&all);
+    for (i, t) in all.iter().enumerate() {
+        lib.install(t, Ok(unit(i + 1)));
+    }
+    // `one` removed from the list.
+    let r2 = lj_core::library::scan(std::slice::from_ref(&two), &cache, &NoTags, &mut |_| {});
+    let reach = &r2.reach;
+    assert_eq!(
+        lib.synchronize_vouched(&of_scan(&r2), &|id| reach.vouches_gone(id), None)
+            .unwrap(),
+        0
+    );
+    // Every folder removed: an empty scan vouches for nothing.
+    let r3 = lj_core::library::scan(&[], &cache, &NoTags, &mut |_| {});
+    let reach = &r3.reach;
+    assert_eq!(
+        lib.synchronize_vouched(&[], &|id| reach.vouches_gone(id), None)
+            .unwrap(),
+        0
+    );
+    let plan = lib.plan(&all);
+    assert!(plan.to_embed.is_empty());
+}

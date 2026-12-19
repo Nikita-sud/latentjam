@@ -80,6 +80,16 @@ zh-Hans: 添加音乐文件夹
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 zh-Hans: 添加存放音乐的文件夹。LatentJam 会在原位置读取，不会更改其中的任何内容。
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+zh-Hans: 暂时无法读取某个音乐文件夹
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+zh-Hans: 请连接它所在的驱动器或网络共享，然后刷新。其中的歌曲及其分析都会保留。
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ zh-Hans: 移除文件夹
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 zh-Hans: 移除文件夹只会让 LatentJam 停止读取它，其中的文件仍保留在原处。
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+zh-Hans: 暂时无法读取。在它恢复之前，其中的歌曲及其分析都会保留。
 
 [remember_searches_body]
 en: Show what you searched for before you type.

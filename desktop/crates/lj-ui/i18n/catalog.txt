@@ -127,6 +127,10 @@ library_empty = library_empty
 ## Button: add a folder of music files to the library (title case in English).
 add_folder : Add Music Folder
 add_folder_hint : Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+library_away : A music folder can't be read right now
+library_away_hint : Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 ## Button: read the music folders again.
 refresh : Refresh
 refreshing = settings_library_refreshing
@@ -475,6 +479,9 @@ adaptive_crossfade_note = settings_adaptive_crossfade_subtitle
 folders_in_library : Music folders
 remove_folder : Remove folder
 folder_remove_note : Removing a folder only stops LatentJam reading it; its files stay where they are.
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+folder_away : Can't be read right now. Its songs and their analysis are kept until it is back.
 hidden_tracks = settings_hidden_tracks
 hidden_tracks_body = settings_hidden_tracks_body
 hidden_tracks_empty = settings_hidden_tracks_empty

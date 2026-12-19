@@ -215,7 +215,12 @@ pub enum Message {
     Player(Box<PlayerState>),
     ScanProgress(u64, ScanProgress),
     /// A scan's files (already shared: the window's thread copies nothing) and its counts.
-    ScanFinished(u64, Arc<[lj_core::Track]>, Arc<ScanStats>),
+    ScanFinished(
+        u64,
+        Arc<[lj_core::Track]>,
+        Arc<ScanStats>,
+        Arc<lj_core::ScanReach>,
+    ),
     LibraryReady(u64, Arc<Lib>),
     AddFolder,
     FolderPicked(Option<PathBuf>),
@@ -1008,7 +1013,12 @@ impl App {
                         let tracks: Arc<[lj_core::Track]> = Arc::from(r.tracks);
                         // The scan's cache file and tag buffers are freed by now.
                         crate::prio::give_back_freed_memory();
-                        Message::ScanFinished(generation, tracks, Arc::new(r.stats))
+                        Message::ScanFinished(
+                            generation,
+                            tracks,
+                            Arc::new(r.stats),
+                            Arc::new(r.reach),
+                        )
                     }
                 };
                 let _ = tx.unbounded_send(msg);

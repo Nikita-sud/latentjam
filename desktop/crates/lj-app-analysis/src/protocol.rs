@@ -86,8 +86,9 @@ pub struct Job {
     pub models_dir: String,
     /// Every scanned track, hidden ones too.
     pub tracks: Vec<JobTrack>,
-    /// The list is the whole library (every folder was readable): rows of tracks not in it go.
-    pub prune: bool,
+    /// Which tracks not in the list are gone (the scan's reach): their rows go; rows of tracks
+    /// in a folder that was away for the scan, or outside every folder, stay.
+    pub prune: lj_core::ScanReach,
     /// Tracks that were being analysed when an earlier analysis process ended unexpectedly: they
     /// are analysed first, one at a time, so the next such end names one file.
     pub alone: Vec<String>,
@@ -187,7 +188,7 @@ mod tests {
                 year: Some(1999),
                 hidden: false,
             }],
-            prune: true,
+            prune: true.into(),
             alone: vec!["k".into()],
             give_up: vec![("x".into(), "why".into())],
             workers: 2,

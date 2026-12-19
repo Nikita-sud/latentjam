@@ -169,6 +169,7 @@ fn load(
             reading: &mut |_| {},
             publish: &mut publish,
             cancelled: &|| false,
+            gone: &|_| true,
         },
     )
 }
@@ -291,6 +292,46 @@ fn revision_and_uri_changes_invalidate_lyrics_and_removed_tracks_are_pruned() {
     )
     .unwrap();
     assert_eq!(reads.get(), 4);
+}
+
+/// A song whose folder was away for the scan is out of the list but not gone: its lyrics stay
+/// cached and are not read again when it is back.
+#[test]
+fn a_song_not_vouched_gone_keeps_its_cached_lyrics() {
+    let mut cache = LyricsSearchCache::new();
+    let mut storage = MemoryStorage::default();
+    let reads = Cell::new(0);
+    let mut reader = |_: &LyricsTrack| {
+        reads.set(reads.get() + 1);
+        text("words")
+    };
+    let both = [lyrics_track("here"), lyrics_track("away")];
+    let mut run =
+        |cache: &mut LyricsSearchCache, songs: &[LyricsTrack], gone: &dyn Fn(&str) -> bool| {
+            cache
+                .load(
+                    songs,
+                    &mut storage,
+                    LoadInputs {
+                        read_lyrics: &mut reader,
+                        sources_revision: "",
+                        sidecar_fingerprints: &mut |_| Ok(HashMap::new()),
+                        reading: &mut |_| {},
+                        publish: &mut |_| {},
+                        cancelled: &|| false,
+                        gone,
+                    },
+                )
+                .unwrap()
+        };
+    run(&mut cache, &both, &|_| true);
+    run(&mut cache, &both[..1], &|_| false);
+    run(&mut cache, &both, &|_| true);
+    assert_eq!(reads.get(), 2);
+    // Vouched gone, it is read again when it comes back.
+    run(&mut cache, &both[..1], &|_| true);
+    run(&mut cache, &both, &|_| true);
+    assert_eq!(reads.get(), 3);
 }
 
 #[test]
