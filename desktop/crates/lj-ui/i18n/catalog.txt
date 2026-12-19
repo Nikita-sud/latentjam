@@ -851,3 +851,6 @@ lists_busy : Duplicates are being merged. Nothing was changed; try again in a mo
 ## not take the library until it reads. Nothing is changed; it is read again on the next change
 ## of the library and when the window comes back to the front.
 hidden_unreadable : The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
+## file of its own) could not be saved. Said once until such a time saves again.
+heart_time_failed : The heart is kept, but the time it was given could not be saved.

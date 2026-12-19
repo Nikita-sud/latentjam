@@ -804,3 +804,9 @@ es: Se ha deshecho una restauración que se interrumpió. Tus datos están como 
 ## names, beside it, where the restore's other versions of it were kept.
 en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
 es: %1$s cambió después de que se detuviera la restauración, así que se queda como está. Sus otras versiones se guardan a su lado: %2$s
+
+[heart_time_failed]
+## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
+## file of its own) could not be saved. Said once until such a time saves again.
+en: The heart is kept, but the time it was given could not be saved.
+es: The heart is kept, but the time it was given could not be saved.

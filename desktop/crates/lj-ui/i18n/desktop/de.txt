@@ -804,3 +804,9 @@ de: Eine abgebrochene Wiederherstellung wurde rückgängig gemacht. Deine Daten 
 ## names, beside it, where the restore's other versions of it were kept.
 en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
 de: %1$s wurde nach dem Abbruch der Wiederherstellung geändert und bleibt daher, wie es ist. Seine anderen Versionen liegen daneben: %2$s
+
+[heart_time_failed]
+## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
+## file of its own) could not be saved. Said once until such a time saves again.
+en: The heart is kept, but the time it was given could not be saved.
+de: The heart is kept, but the time it was given could not be saved.

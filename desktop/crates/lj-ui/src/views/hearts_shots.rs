@@ -148,3 +148,43 @@ fn the_first_heart_after_the_favourites_read_again_gets_its_time() {
 fn the_first_heart_after_the_favourites_start_over_gets_its_time() {
     first_heart_after_unreadable_favourites("hearts-fresh", false);
 }
+
+/// The time a heart was given cannot be saved (a folder where its file is): the heart is kept,
+/// and the listener is told once, not at every heart that follows.
+#[test]
+fn a_heart_whose_time_cannot_be_saved_is_kept_and_told_once() {
+    let root = scratch("hearts-time-unsaved");
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join(names::FAVORITE_TIMES)).unwrap();
+    let songs = tracks();
+    let (mut a, _) = App::boot(deps(&root));
+    a.x.scanned = Arc::from(songs.clone());
+    let _ = a.update(Message::LibraryReady(
+        a.scan_generation,
+        Arc::new(Lib::build(Arc::from(songs.clone()))),
+    ));
+    let core: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let at = |id: &str| core.iter().position(|c| c == id).unwrap();
+    a.x.snack = None;
+    let _ = a.update(Message::X(X::Favorite(Arc::from([at(&songs[0].id.0)]))));
+    assert!(a.x.stores.is_favorite(&songs[0].id.0), "the heart is kept");
+    let said =
+        a.x.snack
+            .as_ref()
+            .map(|s| s.text.clone())
+            .unwrap_or_default();
+    assert!(
+        said.ends_with(crate::strings::heart_time_failed()),
+        "told: {said:?}"
+    );
+    a.x.snack = None;
+    let _ = a.update(Message::X(X::Favorite(Arc::from([at(&songs[1].id.0)]))));
+    assert!(a.x.stores.is_favorite(&songs[1].id.0));
+    assert!(
+        !a.x.snack
+            .as_ref()
+            .is_some_and(|s| s.text.contains(crate::strings::heart_time_failed())),
+        "told again"
+    );
+    a.deps.player.shutdown();
+}

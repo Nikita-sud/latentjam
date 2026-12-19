@@ -810,3 +810,9 @@ ro: O restaurare întreruptă a fost anulată. Datele tale sunt ca înainte.
 ## names, beside it, where the restore's other versions of it were kept.
 en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
 ro: %1$s s-a schimbat după ce restaurarea s-a oprit, așa că rămâne cum este. Celelalte versiuni ale lui sunt păstrate alături: %2$s
+
+[heart_time_failed]
+## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
+## file of its own) could not be saved. Said once until such a time saves again.
+en: The heart is kept, but the time it was given could not be saved.
+ro: The heart is kept, but the time it was given could not be saved.

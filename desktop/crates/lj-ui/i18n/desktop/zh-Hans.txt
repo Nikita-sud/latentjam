@@ -798,3 +798,9 @@ zh-Hans: 一次中断的恢复已撤销。你的数据和之前一样。
 ## names, beside it, where the restore's other versions of it were kept.
 en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
 zh-Hans: %1$s 在恢复停止后被更改，因此保持原样。它的其他版本保存在旁边：%2$s
+
+[heart_time_failed]
+## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
+## file of its own) could not be saved. Said once until such a time saves again.
+en: The heart is kept, but the time it was given could not be saved.
+zh-Hans: The heart is kept, but the time it was given could not be saved.
