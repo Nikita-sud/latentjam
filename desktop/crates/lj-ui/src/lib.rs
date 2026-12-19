@@ -14,6 +14,8 @@ mod place;
 mod prio;
 mod settings;
 mod strings;
+#[cfg(test)]
+mod test_wait;
 mod theme;
 mod ui;
 mod views;

@@ -6,7 +6,6 @@
 //! pinned clock. Nothing plays.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use iced::{Point, Size};
 
@@ -54,12 +53,14 @@ fn the_smart_section_shows_the_engine_status_and_rebuild_asks_first() {
     assert!(shown(&r, &a, &s::tracks(n)));
     // Once the service has read the (empty) analysis: Ready, and none of the tracks has a
     // fingerprint. Read again on the service's word, not on a timer.
-    let until = Instant::now() + Duration::from_secs(20);
-    while !a.deps.smart.status().loaded {
-        assert!(Instant::now() < until, "SMART never read the library");
-        let _ = a.update(Message::X(X::Section(Section::Smart)));
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::test_wait::wait_until(
+        "SMART reading the library",
+        crate::test_wait::SLOW_MACHINE,
+        || {
+            let _ = a.update(Message::X(X::Section(Section::Smart)));
+            a.deps.smart.status().loaded
+        },
+    );
     let _ = a.update(Message::X(X::Smart(Sp::Status)));
     assert!(shown(&r, &a, s::smart_ready()));
     assert!(shown(&r, &a, &s::analysis_progress(0, n, None)));

@@ -8,7 +8,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use iced::advanced::layout::{Layout, Limits};
 use iced::advanced::renderer::Headless;
@@ -189,11 +188,11 @@ pub(super) fn wait_for_player(
     what: &str,
     done: impl Fn(&lj_player::PlayerState) -> bool,
 ) {
-    let until = Instant::now() + Duration::from_secs(5);
-    while !done(&app.deps.player.state()) {
-        assert!(Instant::now() < until, "the player did not take {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    crate::test_wait::wait_until(
+        &format!("the player taking {what}"),
+        crate::test_wait::SLOW_MACHINE,
+        || done(&app.deps.player.state()),
+    );
 }
 
 /// (d) Both switches are in Settings → Sound and toggle; smart crossfade waits for the slider.

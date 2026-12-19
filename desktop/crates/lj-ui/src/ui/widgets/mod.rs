@@ -3,6 +3,7 @@
 
 //! Widgets iced 0.14 does not have.
 
+pub mod bubble;
 pub mod clip;
 pub mod hand;
 pub mod hole;

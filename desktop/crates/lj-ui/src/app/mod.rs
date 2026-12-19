@@ -39,6 +39,8 @@ pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
 pub mod tagform;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod threads_tests;
 mod tour;
 mod update;
 
@@ -251,6 +253,8 @@ pub enum Message {
     Lyrics(String, Option<lj_tags::Lyrics>),
     /// A hand on the lyrics list (`true`: its scrollbar pressed) or leaving it.
     LyricsHand(bool),
+    /// The timer of a hand's hold on the lyrics list is due.
+    LyricsHoldOver,
     /// A timed lyric line clicked: play from its time.
     LyricsSeek(i64),
     /// A frame while the accent changes.
@@ -283,6 +287,8 @@ pub enum Message {
     SearchSubmit,
     /// The search's threads answer.
     Search(search::Sx),
+    /// The listening history changed (`ListeningHistory::watch`).
+    HistoryChanged,
     Key(keyboard::Key, keyboard::Modifiers),
     /// A command of the system menu bar (macOS), as the action its shortcut would give.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -382,6 +388,8 @@ pub struct App {
     pub patch: Arc<patch::Shared>,
     /// The analysis' own card (or its failures) is on screen: its status comes at once.
     pub analysis_watched: Arc<std::sync::atomic::AtomicBool>,
+    /// Rings the analysis' thread (`analysis_updates`); the thread ends with the window.
+    pub analysis_wake: pace::WakeGuard,
     /// The window has the keyboard.
     pub focused: bool,
     pub big: bool,
@@ -566,6 +574,7 @@ impl App {
             gate,
             patch: picture,
             analysis_watched: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            analysis_wake: pace::WakeGuard(Arc::new(pace::Wake::default())),
             focused: true,
             smart_sent: SmartSent::default(),
             fy,
@@ -640,6 +649,7 @@ impl App {
                 let player = app.deps.player.clone();
                 let player_tx = player_tx.clone();
                 let picture = app.patch.clone();
+                let analysis_wake = app.analysis_wake.0.clone();
                 move |raw| {
                     // The seek line's picture can be laid from the next frame on.
                     picture.set_window(raw);
@@ -660,9 +670,12 @@ impl App {
                     let gate = gate.clone();
                     let player = player.clone();
                     let player_tx = player_tx.clone();
+                    let analysis_wake = analysis_wake.clone();
                     lj_platform::on_window_visibility(raw, move |seen| {
                         gate.shown.store(seen, std::sync::atomic::Ordering::Relaxed);
                         if seen {
+                            // A status held while the window was away goes now.
+                            analysis_wake.ring();
                             let now = player.state();
                             gate.reset();
                             if gate.take(&now) {
@@ -701,6 +714,8 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         let plays = app.load_plays();
+        // The song left from last time: its lyrics are read now, so its Lyrics button shows.
+        let lyrics = app.load_lyrics();
         // The tag saves a closed program cut off, read once now (Settings lists them).
         let interrupted = app.update_interrupted(interrupted::Is::Refresh);
         // The system says when a sound device comes or goes, on a thread of its own: the window
@@ -714,6 +729,16 @@ impl App {
             });
             Task::run(rx, |m| m)
         };
+        // Told by the log itself, on the thread that changed it: a listen recorded, an import, a
+        // merge, the log cleared or restored. The watcher lets go once the window is gone.
+        let history_news = match app.deps.player.shared_history() {
+            Some(history) => {
+                let (tx, rx) = mpsc::unbounded();
+                history.watch(Box::new(move || tx.unbounded_send(()).is_ok()));
+                Task::run(rx.ready_chunks(16), |_| Message::HistoryChanged)
+            }
+            None => Task::none(),
+        };
         let outside = match app.deps.outside.take() {
             Some(rx) => Task::run(rx, Message::Outside),
             None => Task::none(),
@@ -722,6 +747,7 @@ impl App {
             app,
             Task::batch([
                 outside,
+                history_news,
                 devices,
                 player_updates,
                 analysis_updates,
@@ -731,6 +757,7 @@ impl App {
                 window,
                 theme,
                 plays,
+                lyrics,
                 interrupted,
                 tour::start(),
             ]),
@@ -908,6 +935,30 @@ impl App {
             lyrics::Timeline::new(&l.lines).changes(),
             self.ps.position_ms,
         )
+    }
+
+    /// The line sung at `position_ms` in the playing song's lyrics, for the bubble over the seek
+    /// line while it is dragged: only lyrics that know their times and are already read, and
+    /// never a blank line (PlayerSeekBar.kt:126-133).
+    pub fn lyric_at(&self, position_ms: i64) -> Option<&str> {
+        let playing = &self.ps.track.as_ref()?.id.0;
+        let Some((id, Some(l))) = &self.lyrics else {
+            return None;
+        };
+        if id != playing || !l.synced() {
+            return None;
+        }
+        let line = &l.lines[lyrics::Timeline::new(&l.lines).active_at(position_ms)?].text;
+        (!lj_tags::kt::is_blank(line)).then_some(line.as_str())
+    }
+
+    /// The Lyrics button is shown: the song playing has lyrics with a word in them, read (the
+    /// phone shows its button only then, NowPlayingScreen.kt:400-411 and 542-553), or the panel
+    /// is open, so the button that closes it stays.
+    pub fn lyrics_button(&self) -> bool {
+        let playing = self.ps.track.as_ref().map(|t| &t.id.0);
+        self.panel == Some(Panel::Lyrics)
+            || matches!(&self.lyrics, Some((id, Some(_))) if Some(id) == playing)
     }
 
     /// The analysis' card in Settings, or the list of its failures, is on screen.
@@ -1172,36 +1223,56 @@ fn analysis_updates(app: &App) -> Task<Message> {
     let (tx, rx) = mpsc::unbounded();
     let shown = app.x.window_shown.clone();
     let watched = app.analysis_watched.clone();
+    let wake = app.analysis_wake.0.clone();
     let first = app.deps.analysis.status();
+    let mut latest = first.state.clone();
     let mut pace = pace::Pace::new(first.state.clone(), Instant::now());
     let _ = tx.unbounded_send(Box::new(first));
     let mut seen = app.deps.analysis.revision();
-    // Held weakly, and the loop ends with the window's listener: this thread must not keep the
-    // analysis (and its scheduler's thread) alive after the window that asked is gone.
+    // Each new status rings the thread; the watcher lets go once the thread is gone.
+    let bell = Arc::downgrade(&wake);
+    app.deps
+        .analysis
+        .watch_while(Box::new(move |_| match bell.upgrade() {
+            Some(bell) => {
+                bell.ring();
+                true
+            }
+            None => false,
+        }));
+    // Held weakly, and the loop ends with the window (`WakeGuard`) or its listener: this thread
+    // must not keep the analysis (and its scheduler's thread) alive after the window that asked
+    // is gone. It sleeps until rung, or until a waiting status is due (`pace`).
     let analysis = Arc::downgrade(&app.deps.analysis);
     std::thread::Builder::new()
         .name("lj-ui-analysis".into())
         .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            if tx.is_closed() {
+            let due = if shown.load(Relaxed) {
+                pace.due(watched.load(Relaxed), &latest)
+            } else {
+                None
+            };
+            if wake.wait(due) == pace::Woke::Closed || tx.is_closed() {
                 break;
             }
             let Some(analysis) = analysis.upgrade() else {
                 break;
             };
-            if !shown.load(Relaxed) {
-                continue;
-            }
             let now = analysis.revision();
             if now != seen {
                 seen = now;
                 pace.changed();
             }
-            if !pace.pending() {
+            if !shown.load(Relaxed) || !pace.pending() {
                 continue;
             }
             let status = analysis.status();
-            if pace.send(watched.load(Relaxed), &status.state, Instant::now())
+            drop(analysis);
+            latest = status.state.clone();
+            let at = Instant::now();
+            let watched = watched.load(Relaxed);
+            if pace.due(watched, &latest).is_some_and(|d| d <= at)
+                && pace.send(watched, &status.state, at)
                 && tx.unbounded_send(Box::new(status)).is_err()
             {
                 break;

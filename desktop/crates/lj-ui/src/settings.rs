@@ -4,7 +4,9 @@
 //! The window's own settings, kept in `ui-settings.json` in the data folder. A file that does not
 //! parse gives the defaults; the defaults are what the memo asks for (dark theme, round shapes).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +131,9 @@ pub fn path(data_dir: &Path) -> PathBuf {
 
 impl Settings {
     pub fn load(data_dir: &Path) -> Settings {
+        // A save still on its way (a window just closed, a setting just changed) is read, not
+        // the file before it.
+        settled(&path(data_dir));
         let mut s: Settings = std::fs::read(path(data_dir))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -144,17 +149,68 @@ impl Settings {
         s
     }
 
-    /// Written in a thread: the window does not wait for the disk.
+    /// Written in a thread: the window does not wait for the disk. Saves of one file are
+    /// written one at a time, and one that comes to its turn after a newer one was written is
+    /// dropped: the file ends with the newest settings, never with an older save's that finished
+    /// later.
     pub fn save(&self, data_dir: &Path) {
         let p = path(data_dir);
         if let Ok(bytes) = serde_json::to_vec_pretty(self) {
+            let number = {
+                let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let n = w.entry(p.clone()).or_default();
+                n.asked += 1;
+                n.asked
+            };
             std::thread::spawn(move || {
-                let tmp = p.with_extension("tmp");
-                if std::fs::write(&tmp, bytes).is_ok() {
-                    let _ = std::fs::rename(tmp, p);
+                let _one_at_a_time = SAVES.io.lock().unwrap_or_else(PoisonError::into_inner);
+                let newer_written = SAVES
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&p)
+                    .is_some_and(|n| n.written >= number);
+                if !newer_written {
+                    let tmp = p.with_extension("tmp");
+                    if std::fs::write(&tmp, bytes).is_ok() {
+                        let _ = std::fs::rename(tmp, &p);
+                    }
                 }
+                let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let n = w.entry(p).or_default();
+                n.written = n.written.max(number);
+                SAVES.done.notify_all();
             });
         }
+    }
+}
+
+/// The saves of each settings file this process asked for and wrote.
+#[derive(Default)]
+struct Saves {
+    asked: u64,
+    written: u64,
+}
+
+struct Writes {
+    state: Mutex<HashMap<PathBuf, Saves>>,
+    /// Held while a save writes: one file write at a time (they share the `.tmp` name).
+    io: Mutex<()>,
+    done: Condvar,
+}
+
+static SAVES: std::sync::LazyLock<Writes> = std::sync::LazyLock::new(|| Writes {
+    state: Mutex::new(HashMap::new()),
+    io: Mutex::new(()),
+    done: Condvar::new(),
+});
+
+/// Returns once every save of `file` asked for so far is written (or dropped for a newer one).
+/// Every save's thread marks itself written whatever the disk said, so this always returns.
+fn settled(file: &Path) {
+    let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
+    while w.get(file).is_some_and(|n| n.written < n.asked) {
+        w = SAVES.done.wait(w).unwrap_or_else(PoisonError::into_inner);
     }
 }
 

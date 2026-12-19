@@ -1212,3 +1212,42 @@ fn a_listen_recorded_while_listens_move_is_kept() {
         ids(&ListeningHistory::new(backing).all_events().unwrap())
     );
 }
+
+#[test]
+fn every_change_of_the_log_is_told_to_its_watchers_until_they_let_go() {
+    let history = ListeningHistory::new(MemoryHistoryStore::default());
+    let told = Arc::new(AtomicUsize::new(0));
+    let kept = Arc::new(AtomicUsize::new(0));
+    {
+        let told = Arc::clone(&told);
+        history.watch(Box::new(move || {
+            told.fetch_add(1, Ordering::SeqCst);
+            true
+        }));
+        // A watcher that lets go after the first change.
+        let kept = Arc::clone(&kept);
+        history.watch(Box::new(move || {
+            kept.fetch_add(1, Ordering::SeqCst) == usize::MAX
+        }));
+    }
+    history.record(event("a", 1_000)).unwrap();
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+    // A merge that changes nothing writes nothing and tells nothing.
+    history.merge(&[], usize::MAX, |_, _| None).unwrap();
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+    let imported = [Arc::new(event("b", 2_000))];
+    history
+        .merge(&imported, usize::MAX, merge_chronologically)
+        .unwrap();
+    history.replace(vec![event("c", 3_000)]).unwrap();
+    history.reload();
+    history.clear().unwrap();
+    assert_eq!(told.load(Ordering::SeqCst), 5);
+    assert_eq!(kept.load(Ordering::SeqCst), 1);
+    // A failed write tells nothing.
+    assert!(matches!(
+        history.merge(&imported, 0, merge_chronologically),
+        Err(Error::TooManyEvents { .. })
+    ));
+    assert_eq!(told.load(Ordering::SeqCst), 5);
+}
