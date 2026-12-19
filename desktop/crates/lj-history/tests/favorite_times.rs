@@ -188,6 +188,39 @@ fn a_reload_reads_the_file_again_so_a_restored_file_is_not_written_over() {
     );
 }
 
+/// What a duplicate merge right after a restore did: the restore rewrote the times (it moved no
+/// heart, so the window had no reason to read them again), and the merge's move of a time was
+/// written from the copy read before the restore, over the restored times.
+#[test]
+fn a_change_without_a_reload_still_starts_from_the_file_as_it_is_now() {
+    let store = memory(&["ft1|61|10", "ft1|62|20"]);
+    let times = FavoriteTimes::new(store.clone());
+    assert_eq!(times_of(&[("a", 10), ("b", 20)]), times.all());
+    store
+        .clone()
+        .write(&[
+            "ft1|61|1".to_string(),
+            "ft1|62|2".to_string(),
+            "ft9|later".to_string(),
+        ])
+        .unwrap();
+    times.move_times(&[id("b")], &id("c")).unwrap();
+    assert_eq!(
+        vec!["ft1|61|1", "ft1|63|2", "ft9|later"],
+        store.clone().read().unwrap()
+    );
+    // Two stores over one file, changing it in turn: each change keeps the other's.
+    let other = FavoriteTimes::new(store.clone());
+    times.update(&[id("d")], &[], 40);
+    other.update(&[id("e")], &[id("a")], 50);
+    times.update(&[id("f")], &[], 60);
+    assert_eq!(
+        times_of(&[("c", 2), ("d", 40), ("e", 50), ("f", 60)]),
+        FavoriteTimes::new(store.clone()).all()
+    );
+    assert_eq!(times.all(), other.all());
+}
+
 #[test]
 fn the_lines_read_and_written_as_the_store_does() {
     let lines = ["ft1|61|10", "", "garbage", "ft1|62|20", "ft1|61|30"];
