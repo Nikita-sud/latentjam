@@ -1407,6 +1407,7 @@ version = "0.1.0"
 dependencies = [
  "lj-app-analysis",
  "lj-audio",
+ "lj-backup",
  "lj-core",
  "lj-platform",
  "lj-player",
@@ -1685,6 +1686,7 @@ version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
+ "libc",
  "lj-core",
  "lj-dbus",
  "objc2 0.6.5",
