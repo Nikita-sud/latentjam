@@ -10,7 +10,8 @@
 //!
 //! The scan decodes the file on a thread of its own, started at the first scan and then waiting
 //! on its channel (no timer, no polling); a scan no longer wanted (the track and the one after it
-//! changed) stops at its next chunk. A failed scan is not tried again in this run. Files opened
+//! changed) stops at its next chunk; each scan's end wakes the player ([`Normalizer::set_wake`]),
+//! which takes the result in at once. A failed scan is not tried again in this run. Files opened
 //! from outside the library play at their own level and are not measured.
 
 use std::collections::{HashMap, HashSet};
@@ -19,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use lj_core::DecoderFactory;
+use lj_core::{DecoderFactory, Wake};
 use lj_playback::loudness::{IntegratedLoudness, LoudnessScanLimits, NativeLoudnessMeter};
 use lj_playback::model::{TrackDescriptor, TrackId};
 use lj_playback::temporary::is_temporary_track_id;
@@ -268,7 +269,7 @@ struct Measurer {
 }
 
 impl Measurer {
-    fn start(factory: Arc<dyn DecoderFactory + Sync>) -> Option<Measurer> {
+    fn start(factory: Arc<dyn DecoderFactory + Sync>, wake: WakeSlot) -> Option<Measurer> {
         let (jobs, inbox) = mpsc::channel::<Job>();
         let (report, done) = mpsc::channel::<Done>();
         let wanted: Arc<Mutex<HashSet<String>>> = Arc::default();
@@ -300,6 +301,7 @@ impl Measurer {
                     if report.send(done).is_err() {
                         return;
                     }
+                    wake.wake();
                 }
             })
             .ok()?;
@@ -308,6 +310,23 @@ impl Measurer {
 
     fn want(&self, attempts: HashSet<String>) {
         *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = attempts;
+    }
+}
+
+/// The player's wake, given after the measuring thread may already have started.
+#[derive(Clone, Default)]
+struct WakeSlot(Arc<Mutex<Option<Wake>>>);
+
+impl WakeSlot {
+    fn wake(&self) {
+        if let Some(wake) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            wake();
+        }
     }
 }
 
@@ -348,6 +367,7 @@ pub struct Normalizer {
     status: NormalizationStatus,
     /// The gains changed since the last [`Normalizer::step`] said so.
     dirty: bool,
+    wake: WakeSlot,
 }
 
 impl Normalizer {
@@ -367,7 +387,14 @@ impl Normalizer {
             upcoming: None,
             status: NormalizationStatus::default(),
             dirty: false,
+            wake: WakeSlot::default(),
         }
+    }
+
+    /// Called on the measuring thread after every scan's end, so the result is taken in at the
+    /// next [`step`](Self::step) without anyone asking on a timer.
+    pub fn set_wake(&mut self, wake: Wake) {
+        *self.wake.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
     }
 
     pub fn enabled(&self) -> bool {
@@ -545,7 +572,7 @@ impl Normalizer {
             self.write();
         }
         if self.measurer.is_none() && !jobs.is_empty() {
-            self.measurer = Measurer::start(Arc::clone(&self.factory));
+            self.measurer = Measurer::start(Arc::clone(&self.factory), self.wake.clone());
         }
         if let Some(m) = &self.measurer {
             m.want(wanted);
