@@ -90,6 +90,16 @@ id: Folder musik tidak dapat dibaca saat ini
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 id: Sambungkan drive atau folder jaringan tempat folder itu berada, lalu muat ulang. Lagu-lagunya dan analisisnya tetap disimpan.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+id: Sebuah folder musik tidak berisi musik saat ini
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+id: Lagu-lagunya dan analisisnya disimpan sampai kembali. Jika ada di drive atau berbagi jaringan, sambungkan, lalu segarkan.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ id: Menghapus folder hanya membuat LatentJam berhenti membacanya; file-filenya t
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 id: Tidak dapat dibaca saat ini. Lagu-lagunya dan analisisnya tetap disimpan sampai folder ini kembali.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+id: Dapat dibaca, tetapi lagu-lagunya tidak ada di dalamnya sekarang. Lagu-lagu dan analisisnya disimpan sampai kembali.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

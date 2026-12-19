@@ -90,6 +90,16 @@ it: Una cartella di musica non è leggibile al momento
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 it: Collega l’unità o la condivisione di rete su cui si trova, poi aggiorna. I suoi brani e la loro analisi restano conservati.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+it: Una cartella musicale al momento non contiene musica
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+it: I suoi brani e la loro analisi vengono conservati finché non tornano. Se si trova su un'unità o una condivisione di rete, collegala, poi aggiorna.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ it: Rimuovendo una cartella, LatentJam smette solo di leggerla; i suoi file rest
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 it: Non leggibile al momento. I suoi brani e la loro analisi restano conservati finché non torna disponibile.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+it: Si può leggere, ma i suoi brani ora non ci sono. Loro e la loro analisi vengono conservati finché non tornano.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

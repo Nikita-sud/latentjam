@@ -90,6 +90,16 @@ fr: Un dossier de musique est illisible pour le moment
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 fr: Branchez le disque ou le partage réseau qui le contient, puis actualisez. Ses titres et leur analyse sont conservés.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+fr: Un dossier de musique ne contient aucune musique pour le moment
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+fr: Ses morceaux et leur analyse sont conservés jusqu'à leur retour. S'il se trouve sur un disque ou un partage réseau, connectez-le, puis actualisez.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ fr: Retirer un dossier empêche seulement LatentJam de le lire ; ses fichiers 
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 fr: Illisible pour le moment. Ses titres et leur analyse sont conservés jusqu’à son retour.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+fr: Peut être lu, mais ses morceaux n'y sont plus pour le moment. Eux et leur analyse sont conservés jusqu'à leur retour.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

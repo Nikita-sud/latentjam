@@ -90,6 +90,16 @@ tr: Bir müzik klasörü şu anda okunamıyor
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 tr: Bulunduğu sürücüyü veya ağ paylaşımını bağlayın, ardından yenileyin. Şarkıları ve analizleri saklanır.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+tr: Bir müzik klasöründe şu anda müzik yok
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+tr: Şarkıları ve analizleri geri gelene kadar saklanır. Bir sürücüde veya ağ paylaşımındaysa bağlayın, ardından yenileyin.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ tr: Bir klasörü kaldırmak yalnızca LatentJam’in onu okumasını durdurur; 
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 tr: Şu anda okunamıyor. Geri gelene kadar şarkıları ve analizleri saklanır.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+tr: Okunabiliyor, ancak şarkıları şu anda içinde değil. Şarkılar ve analizleri geri gelene kadar saklanır.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

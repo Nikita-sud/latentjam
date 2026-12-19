@@ -90,6 +90,16 @@ ru: Папку с музыкой сейчас не удаётся прочита
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 ru: Подключите диск или сетевую папку, где она находится, и обновите. Её треки и их анализ сохраняются.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+ru: В папке с музыкой сейчас нет музыки
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+ru: Её треки и их анализ сохраняются, пока они не вернутся. Если она на диске или в сетевой папке, подключите их и обновите.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ ru: Если убрать папку, LatentJam просто перестане�
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 ru: Сейчас не читается. Её треки и их анализ сохраняются, пока она не вернётся.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+ru: Читается, но её треков сейчас в ней нет. Они и их анализ сохраняются, пока не вернутся.
 
 [remember_searches_body]
 en: Show what you searched for before you type.
