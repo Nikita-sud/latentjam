@@ -16,8 +16,9 @@
 //! (`lj_duplicates::pending`) and takes the record away once every store is done: one the
 //! program did not see to its end, stopped or with a store that could not be written, is
 //! finished at the next start ([`finish_interrupted_merge`]), or before the next merge; but only
-//! over stores that still look like that merge's ([`its_stores`]): otherwise its record is set
-//! aside, the listener is told, and the copies can be merged again from the page.
+//! over stores that still look like that merge's ([`its_stores`]), and not after its finish failed
+//! [`FINISH_TRIES`] times: otherwise its record is set aside, the listener is told, and the copies
+//! can be merged again from the page.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -631,10 +632,19 @@ pub enum Leftover {
     Damaged,
     /// It is not finished, and its record is kept aside as a damaged one is: the stores no longer
     /// look like that merge's (a kept track is gone or hidden, or the listener changed the copies
-    /// since it stopped). What it did not reach is unchanged; the copies can be merged again
-    /// from the page.
+    /// since it stopped), or its finish failed [`FINISH_TRIES`] times. What it did not reach is
+    /// unchanged; the copies can be merged again from the page.
     SetAside,
 }
+
+/// How many finishes of a merge left part-way may fail before it is set aside. Each is a start
+/// of the program or a merge asked for while it is left, and the listener is told each time. A
+/// cause that passes (another program holding a file, a drive slow to come up, a disk that was
+/// full) has passed by the second or third; three in a row mean a store that stays unwritable,
+/// and every merge and every start after them would only say "stopped" again. Setting it aside
+/// loses nothing: every reference it moved points at the kept track, the same song, and the rest
+/// is as it was.
+const FINISH_TRIES: u32 = 3;
 
 /// What the stores hold now of each copy of `record`, in its order; `None` when one of them
 /// cannot be read.
@@ -744,6 +754,18 @@ fn set_aside(dir: &Path) -> Leftover {
     }
 }
 
+/// A finish of `record` that failed: counted, and the record set aside at the last try.
+fn finish_failed(dir: &Path, record: &PendingMerge) -> Leftover {
+    if record.tries >= FINISH_TRIES {
+        eprintln!(
+            "[duplicates] a merge left part-way failed to finish {} times: set aside",
+            record.tries
+        );
+        return set_aside(dir);
+    }
+    Leftover::Stopped
+}
+
 /// Under the data folder's lock: finishes the merge of `record`, left part-way, if the stores
 /// are still its own ([`its_stores`]); otherwise it is set aside.
 fn finish_record(
@@ -771,7 +793,7 @@ fn finish_record(
             if let Err(e) = pending::write(dir, &counted) {
                 eprintln!("[duplicates] the record of a merge left part-way not counted: {e}");
             }
-            return Leftover::Stopped;
+            return finish_failed(dir, &counted);
         }
     }
     eprintln!("[duplicates] finishing a merge left part-way ({copies} copies)");
@@ -790,7 +812,7 @@ fn finish_record(
         None => Leftover::Finished(copies),
         Some(_) => {
             note_stopped(dir, history, &going);
-            Leftover::Stopped
+            finish_failed(dir, &going)
         }
     }
 }
@@ -863,7 +885,8 @@ struct Recorded {
 /// Under the data folder's lock: the stores' part of a merge of `merges`, written down first. A
 /// merge left from before is finished first (or set aside, [`Leftover::SetAside`]); while its
 /// record stays because it could not be finished, this one changes nothing, as its record would
-/// go over that one. A merge that stopped before it changed anything takes its record away; one that stopped after
+/// go over that one. A record whose merge is whole but that could not be taken away is gone over.
+/// A merge that stopped before it changed anything takes its record away; one that stopped after
 /// writes down what the stores hold of its copies ([`note_stopped`]).
 fn merge_recorded(
     dir: &Path,
@@ -882,9 +905,9 @@ fn merge_recorded(
     let before = finish_left(dir, log, hearts);
     let aside = before == Leftover::SetAside;
     let blocked = match before {
-        Leftover::None => false,
+        Leftover::None | Leftover::Finished(_) => false,
         Leftover::Stopped => true,
-        Leftover::Finished(_) | Leftover::Damaged | Leftover::SetAside => pending::exists(dir),
+        Leftover::Damaged | Leftover::SetAside => pending::exists(dir),
     };
     if blocked {
         return refused(

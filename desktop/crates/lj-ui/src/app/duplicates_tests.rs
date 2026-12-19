@@ -2190,6 +2190,73 @@ fn a_stopped_merge_is_finished_over_what_other_songs_got_since() {
     let _ = std::fs::remove_dir_all(&three.root);
 }
 
+/// A finish that keeps failing (a store that stays unwritable) is set aside at its third try,
+/// and the next merge goes through instead of saying "stopped" forever.
+#[test]
+fn a_finish_that_keeps_failing_is_set_aside_and_merges_go_on() {
+    let three = stopped_three("keeps-failing", Step::Favorites, 1);
+    let data = three.data.clone();
+    let log = Log {
+        history: &three.history,
+        before: Some(&|at| at != Step::Log),
+    };
+    for tries in 1..FINISH_TRIES {
+        assert_eq!(
+            finish_logged(&data, &log, &hearts_in(&data)),
+            Leftover::Stopped
+        );
+        let Ok(Pending::Merge(record)) = pending::read(&data) else {
+            panic!("the record stays");
+        };
+        assert_eq!(record.tries, tries);
+    }
+    assert_eq!(
+        finish_logged(&data, &log, &hearts_in(&data)),
+        Leftover::SetAside
+    );
+    kept_aside(&data, 3);
+    // The copies can be merged again from the page, and that merge goes through.
+    let m = merge_job(plain_job(&data, &three.history, groups_of(&three.pairs)));
+    assert!(m.ok && !m.aside && m.pending.is_none());
+    assert_eq!(hidden_on_disk(&data).len(), 3);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// A merge whose every store is done but whose record cannot be taken away (its removal keeps
+/// failing) holds up no later merge: that one's record goes over it, and the next start finishes
+/// what is left of it, which is nothing.
+#[test]
+fn a_whole_merge_whose_record_stays_holds_up_no_merge() {
+    let three = plain_three("record-stays");
+    let data = three.data.clone();
+    let mut groups = groups_of(&three.pairs);
+    let last = groups.split_off(2);
+    let mut job = plain_job(&data, &three.history, groups);
+    job.before = Some(Arc::new(|at| at != Step::Settle));
+    let m = merge_job(job);
+    assert!(m.ok && pending::exists(&data));
+    let mut job = plain_job(&data, &three.history, last);
+    job.before = Some(Arc::new(|at| at != Step::Settle));
+    let m = merge_job(job);
+    assert!(m.ok && !m.aside, "merged");
+    assert_eq!(hidden_on_disk(&data).len(), 3);
+    let Ok(Pending::Merge(record)) = pending::read(&data) else {
+        panic!("the last merge's record stays");
+    };
+    assert_eq!(
+        record.pairs(),
+        vec![(three.copies[2].clone(), three.kepts[2].clone())]
+    );
+    let whole = stores_on_disk(&data);
+    assert_eq!(
+        finish_interrupted_merge(&data, &log_in(&data), &hearts_in(&data)),
+        Leftover::Finished(1)
+    );
+    assert!(!pending::exists(&data));
+    assert_eq!(stores_on_disk(&data), whole);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
 /// The window at its start: a merge left by the last run into a track whose file is gone is not
 /// finished; the listener is told once, and the stores stay as they are.
 #[test]
