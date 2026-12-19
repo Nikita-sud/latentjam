@@ -5,15 +5,19 @@
 //! `ForYouImpressions.kt`).
 //!
 //! File `foryou_impressions.txt`: lines `v1|<hex of the card key>|<section>|<epoch day>`. The first
-//! write after a load rewrites the file (lines joined by `\n`, no final line feed), dropping lines
-//! that do not parse; later writes append (`\n` first when the file ends inside a line, every line
-//! ended by `\n`). Past 14,000 lines the oldest are trimmed to 12,000 in one rewrite.
+//! write after a load rewrites the file (lines joined by `\n`, no final line feed); later writes
+//! append (`\n` first when the file ends inside a line, every line ended by `\n`). Past 14,000
+//! lines the oldest are trimmed to 12,000 in one rewrite. A line that does not parse (a later
+//! build's, a damaged one) is kept as it was read and written back after the offers by every
+//! rewrite (only empty lines are dropped, and [clear](ForYouImpressions::clear) removes them).
+//! Every record starts from the file as it is now: read again when another writer changed it
+//! since, and a rewrite another writer came in before is made again on what it wrote.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Mutex, PoisonError};
 
-use crate::files::LinesStore;
+use crate::files::{changed_meanwhile, LinesStore, SinceRead, CHANGE_ATTEMPTS};
 use crate::kotlin;
 use crate::types::TrackId;
 
@@ -61,6 +65,8 @@ struct Inner<S> {
     lines: Vec<String>,
     entries: Vec<ForYouImpression>,
     seen: HashSet<String>,
+    /// The file's lines that do not parse, written back after the offers by every rewrite.
+    unread: Vec<String>,
     rewritten: bool,
 }
 
@@ -78,6 +84,7 @@ impl<S: LinesStore> ForYouImpressions<S> {
                 lines: Vec::new(),
                 entries: Vec::new(),
                 seen: HashSet::new(),
+                unread: Vec::new(),
                 rewritten: false,
             }),
         }
@@ -86,22 +93,33 @@ impl<S: LinesStore> ForYouImpressions<S> {
     fn loaded(&self) -> io::Result<std::sync::MutexGuard<'_, Inner<S>>> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !inner.loaded {
-            let raw = inner.store.read()?;
-            let mut kept_lines = Vec::new();
-            let mut kept_entries = Vec::new();
-            for line in raw {
-                let Some(impression) = parse(&line) else {
-                    continue;
-                };
-                kept_lines.push(line);
-                kept_entries.push(impression);
-            }
-            inner.seen = kept_lines.iter().cloned().collect();
-            inner.lines = kept_lines;
-            inner.entries = kept_entries;
+            Self::reread(&mut inner)?;
             inner.loaded = true;
         }
         Ok(inner)
+    }
+
+    /// The offers as the store holds them now; a failed read keeps those held.
+    fn reread(inner: &mut Inner<S>) -> io::Result<()> {
+        let raw = inner.store.read()?;
+        let mut kept_lines = Vec::new();
+        let mut kept_entries = Vec::new();
+        let mut unread = Vec::new();
+        for line in raw {
+            match parse(&line) {
+                Some(impression) => {
+                    kept_lines.push(line);
+                    kept_entries.push(impression);
+                }
+                None if line.is_empty() => {}
+                None => unread.push(line),
+            }
+        }
+        inner.seen = kept_lines.iter().cloned().collect();
+        inner.lines = kept_lines;
+        inner.entries = kept_entries;
+        inner.unread = unread;
+        Ok(())
     }
 
     /// Forgets every offer (part of clearing the listening history).
@@ -110,6 +128,7 @@ impl<S: LinesStore> ForYouImpressions<S> {
         inner.lines.clear();
         inner.entries.clear();
         inner.seen.clear();
+        inner.unread.clear();
         inner.store.write(&[])?;
         inner.loaded = true;
         inner.rewritten = true;
@@ -119,33 +138,54 @@ impl<S: LinesStore> ForYouImpressions<S> {
     /// Records today's offers, skipping (card, section, day) lines already on file.
     pub fn record(&self, impressions: &[ForYouImpression]) -> io::Result<()> {
         let mut inner = self.loaded()?;
-        let mut added = Vec::new();
-        for impression in impressions {
-            let line = serialize(impression);
-            if !inner.seen.insert(line.clone()) {
-                continue;
+        for _ in 0..CHANGE_ATTEMPTS {
+            if inner.store.since_read()? == SinceRead::Changed {
+                Self::reread(&mut inner)?;
             }
-            inner.lines.push(line.clone());
-            inner.entries.push(impression.clone());
-            added.push(line);
-        }
-        if added.is_empty() {
+            let mut added = Vec::new();
+            let mut fresh = HashSet::new();
+            for impression in impressions {
+                let line = serialize(impression);
+                if inner.seen.contains(&line) || !fresh.insert(line.clone()) {
+                    continue;
+                }
+                added.push((line, impression.clone()));
+            }
+            if added.is_empty() {
+                return Ok(());
+            }
+            let total = inner.lines.len() + added.len();
+            if !inner.rewritten || total > MAX_LINES + TRIM_SLACK {
+                let excess = total.saturating_sub(MAX_LINES);
+                let mut lines = inner.lines.clone();
+                let mut entries = inner.entries.clone();
+                for (line, impression) in &added {
+                    lines.push(line.clone());
+                    entries.push(impression.clone());
+                }
+                lines.drain(..excess);
+                entries.drain(..excess);
+                let mut written = lines.clone();
+                written.extend(inner.unread.iter().cloned());
+                if !inner.store.write_if_unchanged(&written)? {
+                    continue;
+                }
+                inner.seen = lines.iter().cloned().collect();
+                inner.lines = lines;
+                inner.entries = entries;
+                inner.rewritten = true;
+            } else {
+                let new_lines: Vec<String> = added.iter().map(|(line, _)| line.clone()).collect();
+                inner.store.append(&new_lines)?;
+                for (line, impression) in added {
+                    inner.seen.insert(line.clone());
+                    inner.lines.push(line);
+                    inner.entries.push(impression);
+                }
+            }
             return Ok(());
         }
-        if !inner.rewritten || inner.lines.len() > MAX_LINES + TRIM_SLACK {
-            let excess = inner.lines.len().saturating_sub(MAX_LINES);
-            let dropped: Vec<String> = inner.lines.drain(..excess).collect();
-            for line in &dropped {
-                inner.seen.remove(line);
-            }
-            inner.entries.drain(..excess);
-            let lines = inner.lines.clone();
-            inner.store.write(&lines)?;
-            inner.rewritten = true;
-        } else {
-            inner.store.append(&added)?;
-        }
-        Ok(())
+        Err(changed_meanwhile())
     }
 
     /// The most recent prior-day offer of each card, before [before_epoch_day].
