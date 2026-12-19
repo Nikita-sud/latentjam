@@ -15,7 +15,10 @@ use lj_tags::write::{
     TrackCondition, WriteResult,
 };
 use lj_tags::write_plan::WritePlan;
-use support::crash_harness::{after_process_death, everywhere, recover_all};
+use support::crash_harness::{
+    after_process_death, after_process_death_finishing, everywhere, everywhere_finishing,
+    finish_all, recover_all,
+};
 use support::wrappers::{FlippingFile, HookedDirectory};
 use support::write_fixtures::{expected, in_place, plan, Case};
 use support::{catch_power_loss, FaultFiles, TRACK};
@@ -354,7 +357,8 @@ fn settling_a_complete_patch_keeps_the_edit_the_library_shows() {
         );
         assert_eq!(expected(&case), files.track_bytes(TRACK), "{}", case.name);
         assert_eq!(BTreeSet::new(), files.store_names(), "{}", case.name);
-        // Finish, unlike a save, still undoes it, as the phone does.
+        // `recover`, the phone's recovery, still undoes it (the desktop's Finish now keeps it:
+        // `finishing_a_complete_patch_keeps_the_edit`).
         let files = applied(&case);
         assert_eq!(vec![Outcome::RolledBack], recover_all(&files, false));
         assert_eq!(case.original, files.track_bytes(TRACK), "{}", case.name);
@@ -458,5 +462,150 @@ fn recovery_does_not_put_our_original_over_another_taggers_edit_in_our_ranges() 
         recovery.sweep();
         assert_eq!(found, files.track_bytes(TRACK), "{landed}");
         assert_eq!(BTreeSet::new(), files.store_names(), "{landed}");
+    }
+}
+
+#[test]
+fn finishing_a_complete_patch_keeps_the_edit() {
+    // Cut after every write landed and before `Done`: Finish now keeps the user's edit.
+    for case in in_place() {
+        let files = applied(&case);
+        assert_eq!(
+            vec![Outcome::Completed],
+            finish_all(&files, false),
+            "{}",
+            case.name
+        );
+        assert_eq!(expected(&case), files.track_bytes(TRACK), "{}", case.name);
+        assert_eq!(BTreeSet::new(), files.store_names(), "{}", case.name);
+        assert!(Journal::new(&files.directory).open().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn finishing_an_untouched_track_closes_the_patch_as_rolled_back() {
+    let case = first();
+    let files = interrupted(&case, None);
+    files.put(TRACK, &case.original);
+    assert_eq!(vec![Outcome::RolledBack], finish_all(&files, false));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn finishing_a_track_cut_mid_patch_rolls_it_back_as_recovery_does() {
+    let mut tried = 0;
+    for case in in_place() {
+        let WritePlan::InPlacePatch(p) = plan(&case) else {
+            panic!("{}", case.name)
+        };
+        let writes = p.writes();
+        // Every write but the last half landed, at the planned length: not the complete patch.
+        let last = writes.last().unwrap();
+        let mut torn = expected(&case);
+        let start = last.offset as usize + last.bytes.len() / 2;
+        let end = last.offset as usize + last.bytes.len();
+        // Below the original's end its bytes, past it (where the file grows) zero.
+        let kept = end.min(case.original.len());
+        if start < kept {
+            torn[start..kept].copy_from_slice(&case.original[start..kept]);
+        }
+        let grown = start.max(case.original.len());
+        let grown_end = end.min(torn.len());
+        if grown < grown_end {
+            torn[grown..grown_end].fill(0);
+        }
+        if torn == expected(&case) {
+            continue; // The second half writes what was there: nothing is torn.
+        }
+        let files = interrupted(&case, None);
+        files.put(TRACK, &torn);
+        let by_recovery = files.copy();
+        let finished = finish_all(&files, false);
+        assert_eq!(recover_all(&by_recovery, false), finished, "{}", case.name);
+        assert_eq!(vec![Outcome::RolledBack], finished, "{}", case.name);
+        assert_eq!(case.original, files.track_bytes(TRACK), "{}", case.name);
+        assert_eq!(BTreeSet::new(), files.store_names(), "{}", case.name);
+        tried += 1;
+    }
+    assert!(tried > 0, "no case was cut");
+}
+
+#[test]
+fn finishing_a_patch_the_writer_was_rolling_back_rolls_it_back_even_when_complete() {
+    let case = first();
+    let files = applied(&case);
+    let journal = Journal::new(&files.directory);
+    let open = journal.open().unwrap();
+    journal
+        .append(&open[0].with_state(JournalState::RollingBack))
+        .unwrap();
+    assert_eq!(vec![Outcome::RolledBack], finish_all(&files, false));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn finishing_a_complete_patch_another_tagger_changed_in_our_ranges_leaves_it_as_found() {
+    for case in in_place() {
+        let WritePlan::InPlacePatch(p) = plan(&case) else {
+            panic!("{}", case.name)
+        };
+        let w = &p.writes()[0];
+        let files = applied(&case);
+        // One byte of our first write, after it landed, is neither ours nor the original's.
+        let i = w.bytes.len() / 2;
+        let at = w.offset as usize + i;
+        let old = case.original.get(at).copied().unwrap_or(0);
+        let theirs = (0..=255u8).find(|b| *b != old && *b != w.bytes[i]).unwrap();
+        let t = files.track(TRACK);
+        t.write_at(at as u64, &[theirs]).unwrap();
+        t.force().unwrap();
+        let found = files.track_bytes(TRACK);
+        assert_ne!(expected(&case), found, "{}", case.name);
+        // Not taken for our edit: Finish goes as recovery does, which leaves it for the user.
+        assert_eq!(
+            vec![Outcome::Stuck],
+            finish_all(&files, false),
+            "{}",
+            case.name
+        );
+        assert_eq!(found, files.track_bytes(TRACK), "{}", case.name);
+        assert_eq!(
+            1,
+            Journal::new(&files.directory).open().unwrap().len(),
+            "{}",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn finishing_a_complete_patch_another_tagger_changed_outside_our_ranges_leaves_it_as_found() {
+    let case = first();
+    let files = applied(&case);
+    let head = expected(&case)[0].wrapping_add(1);
+    let t = files.track(TRACK);
+    t.write_at(0, &[head]).unwrap();
+    t.force().unwrap();
+    let found = files.track_bytes(TRACK);
+    assert_eq!(vec![Outcome::Foreign], finish_all(&files, false));
+    assert_eq!(found, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn power_loss_anywhere_and_finish_now_leave_the_original_or_the_edit() {
+    for case in in_place() {
+        everywhere_finishing(&case, false, false);
+        everywhere_finishing(&case, false, true);
+    }
+}
+
+#[test]
+fn a_process_killed_anywhere_and_finish_now_leave_the_original_or_the_edit() {
+    for case in in_place() {
+        after_process_death_finishing(&case, false, false);
+        after_process_death_finishing(&case, false, true);
     }
 }
