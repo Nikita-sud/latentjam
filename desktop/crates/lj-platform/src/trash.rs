@@ -22,6 +22,60 @@ pub(crate) mod freedesktop;
 #[cfg(windows)]
 mod windows;
 
+/// The second name the Windows move keeps beside a file while the system works (a hard link:
+/// the same file, its bytes and its attributes, under one more name). Here rather than in
+/// [`windows`] so that its rules are tested on every system.
+///
+/// One left behind by a program that stopped meanwhile is never deleted while it may be the
+/// file's only name: it loses its name only when the file still has its own name; when that name
+/// is free it gets it back (the file was in the bin as well, or nowhere else); when another file
+/// took that name, it is left alone. It is not hidden: an attribute set on it would be set on the
+/// file itself.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod keep {
+    use std::ffi::{OsStr, OsString};
+    use std::path::{Path, PathBuf};
+
+    const MARK: &str = ".latentjam-keep-";
+
+    /// `NAME.latentjam-keep-PID` beside `path`.
+    pub(crate) fn name(path: &Path, pid: u32) -> PathBuf {
+        let mut name = path.file_name().map(OsString::from).unwrap_or_default();
+        name.push(format!("{MARK}{pid}"));
+        path.with_file_name(name)
+    }
+
+    /// The file's own name and the process of a second name, or `None` for any other name.
+    pub(crate) fn parse(name: &OsStr) -> Option<(OsString, u32)> {
+        let (own, pid) = name.to_str()?.rsplit_once(MARK)?;
+        if own.is_empty() || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some((OsString::from(own), pid.parse().ok()?))
+    }
+
+    /// What becomes of a second name left behind.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Action {
+        /// The file has its own name still: the second name goes.
+        Remove,
+        /// The file's own name is free: the second name becomes it again.
+        PutBack,
+        /// Another file has the name: nothing is touched.
+        Leave,
+    }
+
+    /// `own`: what has the file's own name now: nothing (`None`), the same file (`Some(true)`)
+    /// or another (`Some(false)`).
+    pub(crate) fn action(own: Option<bool>) -> Action {
+        match own {
+            Some(true) => Action::Remove,
+            None => Action::PutBack,
+            Some(false) => Action::Leave,
+        }
+    }
+}
+
 /// Whether this build moves files to the Trash at all. On Windows since the automatic checks
 /// showed, on x64 and arm64 machines, that a file the Recycle Bin cannot take (a bin switched off
 /// for the drive, a file larger than the bin, a network path, a `subst` letter) stays where it is
@@ -132,6 +186,28 @@ mod tests {
             std::fs::remove_file(info).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_name_left_behind_is_known_by_its_name_and_never_the_only_name_removed() {
+        use std::ffi::OsStr;
+        let at = keep::name(Path::new("/m/a.b.flac"), 42);
+        assert_eq!(at, Path::new("/m/a.b.flac.latentjam-keep-42"));
+        assert_eq!(
+            keep::parse(at.file_name().unwrap()),
+            Some(("a.b.flac".into(), 42))
+        );
+        for other in [
+            "a.flac",
+            ".latentjam-keep-1",
+            "a.flac.latentjam-keep-",
+            "a.flac.latentjam-keep-1x",
+        ] {
+            assert_eq!(keep::parse(OsStr::new(other)), None, "{other}");
+        }
+        assert_eq!(keep::action(Some(true)), keep::Action::Remove);
+        assert_eq!(keep::action(None), keep::Action::PutBack);
+        assert_eq!(keep::action(Some(false)), keep::Action::Leave);
     }
 
     #[test]
