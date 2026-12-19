@@ -11,11 +11,13 @@ pub mod filename;
 pub mod library;
 pub mod model;
 pub mod pathcodec;
+pub mod reach;
 pub mod traits;
 
 pub use channel_layout::{ChannelLayout, MatrixMixdown};
 pub use error::{Error, Result};
 pub use model::{track_key, TagInfo, Track, TrackId};
+pub use reach::ScanReach;
 pub use traits::{
     AppDirs, Artwork, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaCommand,
     MediaControls, MediaDetails, MediaRepeat, NowPlaying, OutputEvent, PcmFormat, RenderCallback,

@@ -18,6 +18,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{track_key, TagInfo, Track};
+use crate::reach::{ReachBuilder, ScanReach};
 use crate::traits::{AppDirs, TagReader};
 use crate::{atomic_file, pathcodec, Error, Result};
 
@@ -170,6 +171,9 @@ pub struct ScanStats {
 pub struct ScanResult {
     pub tracks: Vec<Track>,
     pub stats: ScanStats,
+    /// What the walk could see: which tracks not found it vouches are gone. Made by the walk
+    /// itself, not looked up again later, so a drive that comes back meanwhile changes nothing.
+    pub reach: ScanReach,
 }
 
 #[derive(Clone, Debug)]
@@ -218,8 +222,10 @@ pub fn scan(
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     let mut last_report = Instant::now();
+    let mut reach = ReachBuilder::default();
     for folder in folders {
-        walk(folder, &mut |f: Found| {
+        reach.root(folder);
+        let listed = walk(folder, &mut reach, &mut |f: Found| {
             // Nested folders must not list a file twice.
             if seen.insert(track_key(&f.path)) {
                 found.push(f);
@@ -232,8 +238,12 @@ pub fn scan(
                 }
             }
         });
+        if !listed {
+            reach.unreadable_root(folder);
+        }
     }
     let walk_ms = start.elapsed().as_millis() as u64;
+    let mut reach = reach.finish();
 
     let cache_path = cache_dir.join(CACHE_FILE);
     let mut cache = load_cache(&cache_path);
@@ -256,8 +266,21 @@ pub fn scan(
             }
         }
     }
-    // What is left are files gone or changed.
-    drop(cache);
+    // What is left are files gone or away (a changed file was taken out above). Those the walk
+    // does not vouch are gone keep their entry: the tags need not be read again when the folder
+    // is back.
+    let mut away: Vec<CacheEntry> = Vec::new();
+    for (key, mut e) in cache {
+        let Some(path) = pathcodec::decode(&key) else {
+            continue;
+        };
+        let id = track_key(&path);
+        if !reach.vouches_gone(&id.0) {
+            reach.keep(&id.0);
+            e.key = key;
+            away.push(e);
+        }
+    }
     let from_cache = found.len() - misses.len();
     progress(ScanProgress {
         found: found.len(),
@@ -274,10 +297,12 @@ pub fn scan(
     // Rewrite the cache only when something changed: a pure cache start writes nothing. It is
     // written from the entries in place, before their tags move into the tracks.
     let kept = entries.iter().flatten().count();
-    if !misses.is_empty() || kept != cached {
+    if !misses.is_empty() || kept + away.len() != cached {
+        // Away entries last, in key order, so that two scans of the same state write the same.
+        away.sort_by(|a, b| a.key.cmp(&b.key));
         let file = CacheFileOut {
             version: 1,
-            entries: entries.iter().flatten().collect(),
+            entries: entries.iter().flatten().chain(&away).collect(),
         };
         match serde_json::to_vec(&file) {
             Ok(bytes) => {
@@ -304,7 +329,11 @@ pub fn scan(
         walk_ms,
         total_ms: start.elapsed().as_millis() as u64,
     };
-    ScanResult { tracks, stats }
+    ScanResult {
+        tracks,
+        stats,
+        reach,
+    }
 }
 
 fn load_cache(path: &Path) -> HashMap<String, CacheEntry> {
@@ -449,26 +478,60 @@ fn has_audio_extension(path: &Path) -> bool {
 }
 
 /// Depth-first walk. Symlinked folders are not entered (they can loop); symlinked files are kept.
-fn walk(dir: &Path, sink: &mut dyn FnMut(Found)) {
-    let Ok(rd) = fs::read_dir(dir) else {
-        eprintln!("[library] cannot read folder {}", dir.display());
-        return;
+/// What could not be seen goes into `reach` (see [`crate::reach`]): a folder whose listing failed,
+/// was cut short or showed nothing visible, and a file that could not be looked at or is not on
+/// this disk. Nothing is read for that beyond what the walk reads anyway. Returns whether `dir`
+/// itself could be listed.
+fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bool {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            eprintln!("[library] cannot read folder {}: {e}", dir.display());
+            reach.away_dir(dir);
+            return false;
+        }
     };
-    let mut entries: Vec<_> = rd.flatten().collect();
+    let mut entries = Vec::new();
+    let mut cut_short = false;
+    for entry in rd {
+        match entry {
+            Ok(e) => entries.push(e),
+            Err(_) => cut_short = true,
+        }
+    }
+    if cut_short {
+        eprintln!("[library] folder {} was not listed whole", dir.display());
+        reach.away_dir(dir);
+    }
+    entries.retain(|e| !is_hidden(e));
+    if entries.is_empty() {
+        // An unmounted mount point looks like this; so does a folder emptied on purpose, and the
+        // scan cannot tell them apart. What was known under it is kept.
+        reach.away_dir(dir);
+        return true;
+    }
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
-        if is_hidden(&entry) {
-            continue;
-        }
-        let Ok(ft) = entry.file_type() else { continue };
         let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            reach.away_dir(&path);
+            reach.away_file(&path);
+            continue;
+        };
         if ft.is_dir() {
-            walk(&path, sink);
+            walk(&path, reach, sink);
         } else if (ft.is_file() || ft.is_symlink()) && has_audio_extension(&path) {
             let Ok(md) = fs::metadata(&path) else {
+                // A link whose target is on a drive that is away, or a file the OS would not stat.
+                reach.away_file(&path);
                 continue;
             };
-            if !md.is_file() || !is_on_disk(&md) {
+            if !md.is_file() {
+                continue;
+            }
+            if !is_on_disk(&md) {
+                // Still there, only not downloaded: not a deletion.
+                reach.away_file(&path);
                 continue;
             }
             sink(Found {
@@ -478,6 +541,7 @@ fn walk(dir: &Path, sink: &mut dyn FnMut(Found)) {
             });
         }
     }
+    true
 }
 
 fn mtime_ms(t: Option<SystemTime>) -> i64 {
@@ -705,6 +769,201 @@ pub(crate) mod tests {
         // The other two marks: recall on open, and the older offline bit.
         assert!(is_cloud_only(ARCHIVE | 0x4_0000));
         assert!(is_cloud_only(ARCHIVE | 0x1000));
+    }
+
+    fn id(path: &Path) -> String {
+        track_key(path).0
+    }
+
+    fn scan_of(folders: &[PathBuf], cache: &Path, reader: &CountingReader) -> ScanResult {
+        scan(folders, cache, reader, &mut |_| {})
+    }
+
+    /// A drive that is not mounted leaves its mount point as an empty folder: nothing in it is
+    /// taken as deleted, its tags stay cached, and the folder is named as away.
+    #[test]
+    fn an_empty_mount_point_vouches_for_nothing_under_it() {
+        let root = temp_dir("reach-mount");
+        let mnt = root.join("mnt");
+        fs::create_dir_all(mnt.join("album")).unwrap();
+        let song = mnt.join("album/a.mp3");
+        fs::write(&song, b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        let r1 = scan_of(std::slice::from_ref(&mnt), &cache, &reader);
+        assert_eq!(r1.tracks.len(), 1);
+        assert!(r1.reach.away_folders().is_empty());
+        let written = fs::metadata(&song).unwrap().modified().unwrap();
+
+        // Unmounted: the mount point is there, empty.
+        fs::remove_dir_all(mnt.join("album")).unwrap();
+        let r2 = scan_of(std::slice::from_ref(&mnt), &cache, &reader);
+        assert!(r2.tracks.is_empty());
+        assert!(!r2.reach.vouches_gone(&id(&song)));
+        assert_eq!(r2.reach.away_folders(), std::slice::from_ref(&mnt));
+
+        // Mounted again: the tags come from the cache, not read again.
+        fs::create_dir_all(mnt.join("album")).unwrap();
+        fs::write(&song, b"x").unwrap();
+        let f = fs::File::options().write(true).open(&song).unwrap();
+        f.set_modified(written).unwrap();
+        drop(f);
+        let r3 = scan_of(std::slice::from_ref(&mnt), &cache, &reader);
+        assert_eq!(r3.tracks.len(), 1);
+        assert_eq!(r3.stats.tags_read, 0);
+        assert!(r3.reach.away_folders().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A share or a second drive mounted inside a readable folder: the subfolder empty.
+    #[test]
+    fn an_empty_subfolder_keeps_what_was_known_in_it() {
+        let root = temp_dir("reach-sub");
+        let music = root.join("music");
+        fs::create_dir_all(music.join("share/x")).unwrap();
+        fs::write(music.join("a.mp3"), b"x").unwrap();
+        let away = music.join("share/x/b.mp3");
+        fs::write(&away, b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        scan_of(std::slice::from_ref(&music), &cache, &reader);
+        fs::remove_dir_all(music.join("share/x")).unwrap();
+        let r = scan_of(std::slice::from_ref(&music), &cache, &reader);
+        assert_eq!(r.tracks.len(), 1);
+        assert!(!r.reach.vouches_gone(&id(&away)));
+        assert_eq!(r.reach.away_folders(), std::slice::from_ref(&music));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_subfolder_keeps_what_was_known_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("reach-locked");
+        let music = root.join("music");
+        let locked = music.join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(music.join("a.mp3"), b"x").unwrap();
+        let song = locked.join("b.mp3");
+        fs::write(&song, b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        assert_eq!(
+            scan_of(std::slice::from_ref(&music), &cache, &reader)
+                .tracks
+                .len(),
+            2
+        );
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let r = scan_of(std::slice::from_ref(&music), &cache, &reader);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        // Run as root the folder still reads: nothing to check then.
+        if r.tracks.len() == 1 {
+            assert!(!r.reach.vouches_gone(&id(&song)));
+            assert!(r.reach.vouches_gone(&id(&music.join("gone.mp3"))));
+            assert_eq!(r.reach.away_folders(), std::slice::from_ref(&music));
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The reach is what the walk saw: a drive back by the time anyone asks changes nothing.
+    #[test]
+    fn a_folder_back_after_the_scan_does_not_turn_away_into_gone() {
+        let root = temp_dir("reach-back");
+        let drive = root.join("drive");
+        fs::create_dir_all(&drive).unwrap();
+        let song = drive.join("a.mp3");
+        fs::write(&song, b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        scan_of(std::slice::from_ref(&drive), &cache, &reader);
+        fs::remove_dir_all(&drive).unwrap();
+        let r = scan_of(std::slice::from_ref(&drive), &cache, &reader);
+        assert_eq!(r.reach.away_folders(), std::slice::from_ref(&drive));
+        // Back again before the library is rebuilt from the scan.
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(&song, b"x").unwrap();
+        assert!(!r.reach.vouches_gone(&id(&song)));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The folder list lost (or every folder removed) and one folder added: tracks of the old
+    /// folders are outside every walked folder and are kept, tags and all.
+    #[test]
+    fn tracks_outside_the_folders_walked_are_not_gone() {
+        let root = temp_dir("reach-outside");
+        let old = root.join("old");
+        let new = root.join("new");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        let song = old.join("a.mp3");
+        fs::write(&song, b"x").unwrap();
+        fs::write(new.join("c.mp3"), b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        scan_of(std::slice::from_ref(&old), &cache, &reader);
+        let r = scan_of(std::slice::from_ref(&new), &cache, &reader);
+        assert_eq!(r.tracks.len(), 1);
+        assert!(!r.reach.vouches_gone(&id(&song)));
+        // Nothing is away in the folder walked: no notice for a folder no longer listed.
+        assert!(r.reach.away_folders().is_empty());
+        // Listed again: from the cache.
+        let before = reader.0.load(Ordering::Relaxed);
+        let r = scan_of(&[old.clone(), new.clone()], &cache, &reader);
+        assert_eq!(r.tracks.len(), 2);
+        assert_eq!(reader.0.load(Ordering::Relaxed), before);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A file deleted beside files still there, and a folder deleted beside folders still
+    /// there, are gone: their cache entries go too.
+    #[test]
+    fn a_deleted_file_among_present_siblings_is_gone() {
+        let root = temp_dir("reach-deleted");
+        let music = root.join("music");
+        fs::create_dir_all(music.join("album")).unwrap();
+        fs::create_dir_all(music.join("other")).unwrap();
+        let deleted = music.join("album/a.mp3");
+        fs::write(&deleted, b"x").unwrap();
+        fs::write(music.join("album/b.mp3"), b"x").unwrap();
+        let in_folder = music.join("other/c.mp3");
+        fs::write(&in_folder, b"x").unwrap();
+        fs::write(music.join("d.mp3"), b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        scan_of(std::slice::from_ref(&music), &cache, &reader);
+        fs::remove_file(&deleted).unwrap();
+        fs::remove_dir_all(music.join("other")).unwrap();
+        let r = scan_of(std::slice::from_ref(&music), &cache, &reader);
+        assert_eq!(r.tracks.len(), 2);
+        assert!(r.reach.vouches_gone(&id(&deleted)));
+        assert!(r.reach.vouches_gone(&id(&in_folder)));
+        assert!(r.reach.away_folders().is_empty());
+        // Their cache entries went: back, they are read again.
+        fs::write(&deleted, b"x").unwrap();
+        let before = reader.0.load(Ordering::Relaxed);
+        scan_of(std::slice::from_ref(&music), &cache, &reader);
+        assert_eq!(reader.0.load(Ordering::Relaxed), before + 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_reach_travels_as_json_and_the_extremes_hold() {
+        let root = temp_dir("reach-json");
+        let music = root.join("music");
+        fs::create_dir_all(music.join("empty")).unwrap();
+        fs::write(music.join("a.mp3"), b"x").unwrap();
+        let reader = CountingReader(AtomicUsize::new(0));
+        let r = scan_of(std::slice::from_ref(&music), &root.join("cache"), &reader);
+        let back: ScanReach =
+            serde_json::from_str(&serde_json::to_string(&r.reach).unwrap()).unwrap();
+        let under_empty = id(&music.join("empty/x.mp3"));
+        let beside = id(&music.join("gone.mp3"));
+        assert!(!back.vouches_gone(&under_empty));
+        assert!(back.vouches_gone(&beside));
+        assert!(ScanReach::everywhere().vouches_gone(&under_empty));
+        assert!(!ScanReach::nowhere().vouches_gone(&beside));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
