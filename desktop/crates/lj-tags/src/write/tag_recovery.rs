@@ -40,6 +40,15 @@ pub enum Outcome {
     Stuck,
 }
 
+/// Whether a track with an open record is whole ([`TagRecovery::condition`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackCondition {
+    /// Its original or the finished edit, proven by its bytes or by the journal.
+    Whole,
+    /// It may hold part old bytes and part new, or could not be checked.
+    MayBeTorn,
+}
+
 pub struct TagRecovery<'a> {
     directory: &'a dyn RecoveryDirectory,
     replacer: Option<&'a dyn AtomicReplacer>,
@@ -97,6 +106,56 @@ impl<'a> TagRecovery<'a> {
     /// explicit user action. A failure leaves the record open for another try.
     pub fn abandon(&self, record: &JournalRecord) {
         let _ = self.close(record, JournalState::Abandoned, Outcome::Foreign);
+    }
+
+    /// Whether the track `record` names is whole, looked at without writing (`target`: the track
+    /// opened read-only, `None` when it could not be opened). Not a Kotlin port.
+    ///
+    /// `Whole` only when the bytes, or the journal, prove it: a patch's file is its original or
+    /// the complete patch ([`PatchBackup::matches`], [`PatchBackup::applied`]); a rewrite caught
+    /// copying over the track is its original or its new file by length and checksum; a rewrite
+    /// that only got as far as `ReplacePrepared` never wrote a byte of the track (the writer
+    /// journals `Replacing` first), and an atomic one replaces it in one rename. Anything that
+    /// cannot be read or checked may be torn.
+    pub fn condition(
+        &self,
+        record: &JournalRecord,
+        target: Option<&dyn RandomAccessSource>,
+    ) -> TrackCondition {
+        let whole = || -> io::Result<bool> {
+            match record.state {
+                JournalState::ReplacePrepared => Ok(true),
+                JournalState::PatchPrepared | JournalState::RollingBack => {
+                    let Some(target) = target else {
+                        return Ok(false);
+                    };
+                    let Some(backup) = self.patch_backup(record)? else {
+                        return Ok(false);
+                    };
+                    Ok(backup.matches(target)? || backup.applied(target)?)
+                }
+                JournalState::Replacing => {
+                    let Some(target) = target else {
+                        return Ok(false);
+                    };
+                    Ok(matches(target, record.final_length, record.staged_crc)?
+                        || matches(target, record.original_length, record.original_crc)?)
+                }
+                _ => Ok(true),
+            }
+        };
+        if whole().unwrap_or(false) {
+            TrackCondition::Whole
+        } else {
+            TrackCondition::MayBeTorn
+        }
+    }
+
+    fn patch_backup(&self, record: &JournalRecord) -> io::Result<Option<PatchBackup>> {
+        Ok(match self.directory.open(&record.patch_name())? {
+            Some(file) => FileOps::read_all(&*file)?.and_then(|b| PatchBackup::decode(&b)),
+            None => None,
+        })
     }
 
     /// Deletes every store file that no open save needs, from one listing. A listing that fails

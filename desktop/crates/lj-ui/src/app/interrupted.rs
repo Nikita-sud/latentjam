@@ -7,12 +7,16 @@
 //! per file, "Forget" after its question.
 //!
 //! As on the phone: the journal is read off the window's thread, when the program starts, when
-//! the section opens and after every save, Finish or Forget, never on a timer. A file caught
-//! mid-replace holds neither its old bytes nor its new ones and is left out of the library until
-//! it is finished (TagEditRefresh.kt `withoutFilesUnderRepair`); it can be forgotten only once a
-//! Finish could not finish it. A save of a file with an interrupted save finishes that one first
-//! (`tagform::save`). One lock ([`store`]) keeps saves, recovery and the sweep of the journal's
-//! folder apart (`TagWriteStoreLock`).
+//! the section opens and after every save, Finish or Forget, never on a timer. A save of a file
+//! with an interrupted save finishes that one first (`tagform::save`). One lock ([`store`]) keeps
+//! saves, recovery and the sweep of the journal's folder apart (`TagWriteStoreLock`).
+//!
+//! Unlike the phone, which marks only a file caught mid-replace: a file is under repair whenever
+//! the save may have left it torn — mid-patch (`PatchPrepared`), mid-roll-back (`RollingBack`)
+//! or mid-replace (`Replacing`) — unless its bytes prove it whole, its original or the edit
+//! (`TagRecovery::condition`). Such a file is left out of the library until it is finished
+//! (TagEditRefresh.kt `withoutFilesUnderRepair`) and can be forgotten only once a Finish could
+//! not finish it. Only a file proven whole is said to stay exactly as it is.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -20,8 +24,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use iced::Task;
+use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::write::{
     FileRecoveryDirectory, FileTargetFile, JournalRecord, JournalState, Outcome, TagRecovery,
+    TrackCondition,
 };
 
 use super::extra::{run_blocking, Dialog};
@@ -40,8 +46,19 @@ pub fn recovery_dir(data: &Path) -> PathBuf {
     data.join("tag-recovery")
 }
 
+/// Whether a save caught in `state` may have left its track torn: the writer had begun writing
+/// the track itself. `ReplacePrepared` never wrote a byte of it (the writer journals `Replacing`
+/// first; an atomic replace is one rename).
+pub fn may_be_torn(state: JournalState) -> bool {
+    matches!(
+        state,
+        JournalState::PatchPrepared | JournalState::RollingBack | JournalState::Replacing
+    )
+}
+
 /// A file whose save was interrupted, as Settings lists it (InterruptedSaves.kt:19).
-/// `under_repair`: mid-replace, left out of the library. `forgettable`: Settings offers Forget.
+/// `under_repair`: it may be torn and is not proven whole, so it is left out of the library.
+/// `forgettable`: Settings offers Forget.
 /// `missing`: the file is not there. `label` is `None` when nothing names the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InterruptedSave {
@@ -61,6 +78,7 @@ pub fn interrupted_saves_of(
     label_of: impl Fn(&str) -> Option<String>,
     could_not_finish: &HashSet<String>,
     missing: &HashSet<String>,
+    whole: &HashSet<String>,
 ) -> Vec<InterruptedSave> {
     let mut order: Vec<&str> = Vec::new();
     let mut by_target: HashMap<&str, Vec<&JournalRecord>> = HashMap::new();
@@ -75,7 +93,7 @@ pub fn interrupted_saves_of(
         .into_iter()
         .map(|target| {
             let same = &by_target[target];
-            let under_repair = same.iter().any(|r| r.state == JournalState::Replacing);
+            let under_repair = same.iter().any(|r| may_be_torn(r.state)) && !whole.contains(target);
             let label = label_of(target)
                 .filter(|l| !l.is_empty())
                 .or_else(|| {
@@ -142,12 +160,38 @@ impl Finished {
     }
 }
 
-/// What the journal says now, and whether each waiting file is there (`None`: could not tell).
+/// What the journal says now, whether each waiting file is there (`None`: could not tell), and
+/// which are proven whole.
 #[derive(Clone, Debug, Default)]
 pub struct Read {
     /// `None` when the journal could not be read.
     pub records: Option<Vec<JournalRecord>>,
     pub there: HashMap<String, bool>,
+    /// The files every open record of which finds its track whole (`TagRecovery::condition`).
+    pub whole: HashSet<String>,
+}
+
+/// The file at `path`, opened only for reading.
+fn open_to_read(path: &Path) -> Option<FileTargetFile> {
+    std::fs::File::open(path).and_then(FileTargetFile::new).ok()
+}
+
+/// Whether every one of `records` finds the track at `path` whole.
+fn all_whole(tr: &TagRecovery, records: &[&JournalRecord], path: Option<&Path>) -> bool {
+    let track = path.and_then(open_to_read);
+    records.iter().all(|r| {
+        tr.condition(r, track.as_ref().map(|t| t as &dyn RandomAccessSource))
+            == TrackCondition::Whole
+    })
+}
+
+/// Where `record`'s file is: the path its record kept, else the library's.
+fn path_of(record: &JournalRecord, paths: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+    record
+        .path
+        .as_ref()
+        .map(PathBuf::from)
+        .or_else(|| paths.get(&record.target).cloned())
 }
 
 /// Reads the open records (TagWriteCoordinator.kt:334 `refreshRecovery`): first the sweep of
@@ -157,28 +201,34 @@ pub fn read(recovery: &Path, sweep: bool, paths: &HashMap<String, PathBuf>) -> R
     if !recovery.is_dir() {
         return Read {
             records: Some(Vec::new()),
-            there: HashMap::new(),
+            ..Read::default()
         };
     }
-    let records = {
-        let _lock = store();
-        let dir = FileRecoveryDirectory::new(recovery);
-        let tr = TagRecovery::new(&dir, None);
-        if sweep {
-            tr.sweep();
-        }
-        tr.pending().ok()
-    };
+    // Held through the looks too: a save between the journal's read and a look at the bytes
+    // would make the look a guess.
+    let _lock = store();
+    let dir = FileRecoveryDirectory::new(recovery);
+    let tr = TagRecovery::new(&dir, None);
+    if sweep {
+        tr.sweep();
+    }
+    let records = tr.pending().ok();
     let mut there = HashMap::new();
+    let mut whole = HashSet::new();
+    let mut looked = HashSet::new();
     for r in records.iter().flatten() {
-        if there.contains_key(&r.target) {
+        if !looked.insert(r.target.clone()) {
             continue;
         }
-        let path = r
-            .path
-            .as_ref()
-            .map(PathBuf::from)
-            .or_else(|| paths.get(&r.target).cloned());
+        let path = path_of(r, paths);
+        let same: Vec<&JournalRecord> = records
+            .iter()
+            .flatten()
+            .filter(|x| x.target == r.target)
+            .collect();
+        if all_whole(&tr, &same, path.as_deref()) {
+            whole.insert(r.target.clone());
+        }
         if let Some(path) = path {
             match std::fs::metadata(&path) {
                 Ok(_) => {
@@ -191,7 +241,11 @@ pub fn read(recovery: &Path, sweep: bool, paths: &HashMap<String, PathBuf>) -> R
             }
         }
     }
-    Read { records, there }
+    Read {
+        records,
+        there,
+        whole,
+    }
 }
 
 /// Finishes `key`'s interrupted saves on the file at `path`, and only those
@@ -285,6 +339,8 @@ pub struct Interrupted {
     pub could_not_finish: HashSet<String>,
     /// Files found not there (`missingAtFinish`).
     pub missing: HashSet<String>,
+    /// Files the last read proved whole.
+    pub whole: HashSet<String>,
     /// A read, Finish or Forget is under way.
     pub busy: bool,
     /// Another read was asked for while one ran.
@@ -292,11 +348,12 @@ pub struct Interrupted {
 }
 
 impl Interrupted {
-    /// The keys of the files under repair, which the library leaves out.
+    /// The keys of the files under repair, which the library leaves out: those that may be torn
+    /// and were not proven whole.
     pub fn repairing(&self) -> HashSet<String> {
         self.records
             .iter()
-            .filter(|r| r.state == JournalState::Replacing)
+            .filter(|r| may_be_torn(r.state) && !self.whole.contains(&r.target))
             .map(|r| r.target.clone())
             .collect()
     }
@@ -342,7 +399,13 @@ impl App {
             })
         };
         let i = &self.interrupted;
-        interrupted_saves_of(&i.records, label_of, &i.could_not_finish, &i.missing)
+        interrupted_saves_of(
+            &i.records,
+            label_of,
+            &i.could_not_finish,
+            &i.missing,
+            &i.whole,
+        )
     }
 
     /// A tag save is on its way: its file has an open record that is no interruption.
@@ -391,6 +454,7 @@ impl App {
                     let i = &mut self.interrupted;
                     let open: HashSet<String> = records.iter().map(|r| r.target.clone()).collect();
                     i.records = records.clone();
+                    i.whole = r.whole.clone();
                     i.could_not_finish.retain(|k| open.contains(k));
                     // Only what a look positively saw changes a note.
                     for (key, there) in &r.there {
@@ -524,48 +588,60 @@ mod tests {
         keys.iter().map(|k| k.to_string()).collect()
     }
 
-    // InterruptedSavesTest.kt: eachWaitingFileIsNamedOnceAndMarkedWhenItIsBeingRepaired
+    // InterruptedSavesTest.kt: eachWaitingFileIsNamedOnceAndMarkedWhenItIsBeingRepaired. Unlike
+    // the phone's, a file caught mid-patch is under repair too, unless its bytes prove it whole.
     #[test]
     fn each_waiting_file_is_named_once_and_marked_when_it_is_being_repaired() {
-        let titles: HashMap<&str, &str> = [("1", "Zebra"), ("2", "Apple")].into();
+        let titles: HashMap<&str, &str> = [("1", "Zebra"), ("2", "Apple"), ("3", "Mango")].into();
         let saves = interrupted_saves_of(
             &[
                 record("w1", "1", JournalState::PatchPrepared),
                 record("w2", "2", JournalState::Replacing),
                 record("w3", "2", JournalState::Replacing),
                 record("w4", "Music/gone.flac", JournalState::ReplacePrepared),
+                record("w5", "3", JournalState::PatchPrepared),
             ],
             |k| titles.get(k).map(|t| t.to_string()),
             &none(),
             &none(),
+            &set(&["3"]),
         );
         let labels: Vec<_> = saves.iter().map(|s| s.label.clone().unwrap()).collect();
-        assert_eq!(labels, ["Apple", "gone.flac", "Zebra"]);
+        assert_eq!(labels, ["Apple", "gone.flac", "Mango", "Zebra"]);
         let repair: Vec<_> = saves.iter().map(|s| s.under_repair).collect();
-        assert_eq!(repair, [true, false, false]);
+        assert_eq!(repair, [true, false, false, true]);
     }
 
-    // aFileUnderRepairCanBeForgottenOnlyAfterAFinishCouldNotFinishIt
+    // aFileUnderRepairCanBeForgottenOnlyAfterAFinishCouldNotFinishIt, with every state in which
+    // the track may be torn.
     #[test]
     fn a_file_under_repair_can_be_forgotten_only_after_a_finish_could_not_finish_it() {
         let records = [
-            record("w1", "patched", JournalState::RollingBack),
-            record("w2", "replacing", JournalState::Replacing),
+            record("w1", "patching", JournalState::PatchPrepared),
+            record("w2", "rolling back", JournalState::RollingBack),
+            record("w3", "replacing", JournalState::Replacing),
+            record("w4", "prepared", JournalState::ReplacePrepared),
+            record("w5", "patched whole", JournalState::PatchPrepared),
         ];
+        let whole = set(&["patched whole"]);
         let before: HashMap<String, bool> =
-            interrupted_saves_of(&records, |_| None, &none(), &none())
+            interrupted_saves_of(&records, |_| None, &none(), &none(), &whole)
                 .into_iter()
                 .map(|s| (s.label.unwrap(), s.forgettable))
                 .collect();
         assert_eq!(
             before,
             [
-                ("patched".to_string(), true),
-                ("replacing".to_string(), false)
+                ("patching".to_string(), false),
+                ("rolling back".to_string(), false),
+                ("replacing".to_string(), false),
+                ("prepared".to_string(), true),
+                ("patched whole".to_string(), true),
             ]
             .into()
         );
-        let after = interrupted_saves_of(&records, |_| None, &set(&["replacing"]), &none());
+        let tried = set(&["patching", "rolling back", "replacing"]);
+        let after = interrupted_saves_of(&records, |_| None, &tried, &none(), &whole);
         assert!(after.iter().all(|s| s.forgettable));
     }
 
@@ -576,8 +652,13 @@ mod tests {
             record("w1", "gone", JournalState::PatchPrepared),
             record("w2", "here", JournalState::PatchPrepared),
         ];
-        let saves =
-            interrupted_saves_of(&records, |_| None, &set(&["gone", "here"]), &set(&["gone"]));
+        let saves = interrupted_saves_of(
+            &records,
+            |_| None,
+            &set(&["gone", "here"]),
+            &set(&["gone"]),
+            &none(),
+        );
         let missing: HashMap<String, bool> = saves
             .into_iter()
             .map(|s| (s.label.unwrap(), s.missing))
@@ -605,7 +686,7 @@ mod tests {
                 JournalState::PatchPrepared,
             ),
         ];
-        let saves = interrupted_saves_of(&records, |_| None, &none(), &none());
+        let saves = interrupted_saves_of(&records, |_| None, &none(), &none(), &none());
         let labels: Vec<_> = saves.into_iter().map(|s| s.label).collect();
         assert_eq!(labels, [Some("rec2.flac".to_string()), None]);
     }
@@ -618,6 +699,7 @@ mod tests {
         let saves = interrupted_saves_of(
             &[r],
             |k| (k == "1").then(|| "Daddy Cool".to_string()),
+            &none(),
             &none(),
             &none(),
         );

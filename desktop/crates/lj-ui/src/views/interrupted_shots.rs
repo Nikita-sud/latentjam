@@ -176,10 +176,14 @@ fn interrupted_saves_are_listed_finished_and_forgotten_as_on_the_phone() {
     let _ = a.update(Message::Interrupted(Is::Forgotten(songs[0].id.0.clone())));
     settle(&mut a);
 
-    // Only the missing file waits; the song is back in the library.
+    // Only the missing file waits; the song is back in the library. The missing file's patch may
+    // have been cut off, and nothing can prove it whole while it is not there: still under repair.
     let t = shown(&r, &a);
     assert!(t.contains(&s::interrupted_saves_body(1)), "{t:?}");
-    assert!(a.interrupted.repairing().is_empty());
+    assert_eq!(
+        a.interrupted.repairing(),
+        ["gone-key".to_string()].into_iter().collect()
+    );
     assert_eq!(a.interrupted.records.len(), 1);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
