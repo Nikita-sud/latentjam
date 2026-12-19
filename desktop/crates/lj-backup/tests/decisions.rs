@@ -563,6 +563,7 @@ fn report(unresolved: usize) -> RestoreReport {
         duplicate_decisions_applied: 0,
         duplicate_decisions_not_kept: 0,
         settings: None,
+        sections_kept: Vec::new(),
     }
 }
 
