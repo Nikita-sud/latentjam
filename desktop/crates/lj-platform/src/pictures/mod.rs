@@ -22,6 +22,7 @@ pub mod bmp;
 pub mod gif;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod png;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -130,6 +131,11 @@ pub fn decode(bytes: &[u8], max_input: usize) -> Option<Picture> {
 /// (Linux and the rest), for more than `max_input` bytes, or a picture that does not decode.
 pub fn decode_scaled(bytes: &[u8], max_input: usize) -> Option<Picture> {
     if bytes.len() > max_input {
+        return None;
+    }
+    // A PNG whose data cannot hold what its header declares: a system decoder may give the
+    // missing rows as empty ones instead of refusing (see [`png`]).
+    if png::too_little_data(bytes) {
         return None;
     }
     let picture = decode_system(bytes)?;
