@@ -122,12 +122,15 @@ fn take_data_folder(dirs: &lj_core::AppDirs, paths: &[PathBuf], hand_over: bool)
             // Temporary files of writes a stopped process never finished (none of a living one).
             let (data, cache) = (dirs.data.clone(), dirs.cache.clone());
             std::thread::spawn(move || {
+                use lj_core::atomic_file::{
+                    remove_old_temps, remove_stale_temps, OLD_CACHE_TEMPS, OLD_DATA_TEMPS,
+                    STALE_TEMP_AGE,
+                };
+                // And those of earlier builds, by their exact names, in these two folders only.
+                remove_old_temps(&data, OLD_DATA_TEMPS, STALE_TEMP_AGE);
+                remove_old_temps(&cache, OLD_CACHE_TEMPS, STALE_TEMP_AGE);
                 for dir in [data, cache] {
-                    lj_core::atomic_file::remove_stale_temps(
-                        &dir,
-                        2,
-                        lj_core::atomic_file::STALE_TEMP_AGE,
-                    );
+                    remove_stale_temps(&dir, 2, STALE_TEMP_AGE);
                 }
             });
             Folder::Use(Some(l))

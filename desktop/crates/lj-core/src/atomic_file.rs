@@ -385,6 +385,54 @@ pub fn remove_stale_temps(dir: &Path, depth: usize, older_than: Duration) -> usi
     removed
 }
 
+/// The temporary files earlier builds left in the data folder when they stopped mid-write, by
+/// their exact names: before each write had a temporary file of its own, [`write`] wrote every
+/// stored file through `<name>.tmp` beside it (folders, settings, the saved queue, the analysis
+/// state, the map's rebuild request), and the settings before that through `ui-settings.tmp`.
+/// No build writes these names any more, so nothing else ever removes one. (The analysis
+/// tables' own `<table>.tmp` is not here: their store still uses that name and removes it.)
+pub const OLD_DATA_TEMPS: &[&str] = &[
+    "folders.json.tmp",
+    "ui-settings.json.tmp",
+    "ui-settings.tmp",
+    "playback.json.tmp",
+    "analysis_desktop.json.tmp",
+    "map_rebuild_requested_at.txt.tmp",
+];
+
+/// The same for the cache folder: the scan's cache and the graphics card remembered.
+pub const OLD_CACHE_TEMPS: &[&str] = &["scan-cache-v1.json.tmp", "graphics-card-v1.txt.tmp"];
+
+/// Removes from `dir` (that folder only, not its folders) each of `names` that is a plain file
+/// not written to within `older_than`: what an earlier build left of a write it never finished
+/// ([`OLD_DATA_TEMPS`], [`OLD_CACHE_TEMPS`]). Any other name, a folder or a link of one of these
+/// names, and a fresh one (an earlier build may still run on the folder: it took no lock) stay.
+/// Returns how many went.
+pub fn remove_old_temps(dir: &Path, names: &[&str], older_than: Duration) -> usize {
+    let now = SystemTime::now();
+    let mut removed = 0;
+    for name in names {
+        let path = dir.join(name);
+        // Not followed: a link is not one of the files a write made.
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let old = md
+            .modified()
+            .ok()
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|age| age >= older_than);
+        if md.is_file() && old && fs::remove_file(&path).is_ok() {
+            eprintln!(
+                "[files] removed {}, left by an earlier build's write that never finished",
+                path.display()
+            );
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,6 +621,80 @@ mod tests {
         assert_eq!(remove_stale_temps(&dir, 1, STALE_TEMP_AGE), 1);
         assert!(!dead_deeper.exists());
         assert!(fresh.exists() && mine.exists() && user.exists() && real.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Only the exact names earlier builds wrote, only when untouched for long, only in the
+    /// folder given: the stored files beside them, other `.tmp` names, a folder or a fresh file
+    /// of such a name and the folders below all stay.
+    #[test]
+    fn old_temporary_names_of_earlier_builds_are_removed_when_stale() {
+        let dir = crate::library::tests::temp_dir("atomic-old-temps");
+        let sub = dir.join("analysis");
+        fs::create_dir_all(&sub).unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        let make = |p: &Path, old: bool| {
+            fs::write(p, b"x").unwrap();
+            if old {
+                File::options()
+                    .write(true)
+                    .open(p)
+                    .unwrap()
+                    .set_modified(long_ago)
+                    .unwrap();
+            }
+        };
+        let folders = dir.join("folders.json.tmp");
+        let settings = dir.join("ui-settings.tmp");
+        let fresh = dir.join("playback.json.tmp");
+        let real = dir.join("folders.json");
+        let other = dir.join("notes.json.tmp");
+        let table = dir.join("smart_text_index.bin.tmp");
+        let deeper = sub.join("folders.json.tmp");
+        for (p, old) in [
+            (&folders, true),
+            (&settings, true),
+            (&fresh, false),
+            (&real, true),
+            (&other, true),
+            (&table, true),
+            (&deeper, true),
+        ] {
+            make(p, old);
+        }
+        // A folder of one of the names is not a file a write made.
+        fs::create_dir_all(dir.join("analysis_desktop.json.tmp")).unwrap();
+        assert_eq!(remove_old_temps(&dir, OLD_DATA_TEMPS, STALE_TEMP_AGE), 2);
+        assert!(!folders.exists() && !settings.exists());
+        for p in [&fresh, &real, &other, &table, &deeper] {
+            assert!(p.exists(), "{}", p.display());
+        }
+        assert!(dir.join("analysis_desktop.json.tmp").is_dir());
+        // Nothing left to do: a second run removes nothing; a missing folder is no error.
+        assert_eq!(remove_old_temps(&dir, OLD_DATA_TEMPS, STALE_TEMP_AGE), 0);
+        assert_eq!(
+            remove_old_temps(&dir.join("none"), OLD_CACHE_TEMPS, STALE_TEMP_AGE),
+            0
+        );
+        let cache = dir.join("scan-cache-v1.json.tmp");
+        make(&cache, true);
+        assert_eq!(remove_old_temps(&dir, OLD_CACHE_TEMPS, STALE_TEMP_AGE), 1);
+        assert!(!cache.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A link of one of the names is left, and so is what it points to.
+    #[cfg(unix)]
+    #[test]
+    fn an_old_temporary_name_that_is_a_link_is_left() {
+        let dir = crate::library::tests::temp_dir("atomic-old-link");
+        let target = dir.join("music.flac");
+        fs::write(&target, b"song").unwrap();
+        let link = dir.join("folders.json.tmp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(remove_old_temps(&dir, OLD_DATA_TEMPS, Duration::ZERO), 0);
+        assert!(fs::symlink_metadata(&link).is_ok());
+        assert_eq!(fs::read(&target).unwrap(), b"song");
         let _ = fs::remove_dir_all(dir);
     }
 
