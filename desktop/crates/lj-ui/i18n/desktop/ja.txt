@@ -257,6 +257,12 @@ ja: ファイル自体に保存されるため、すべてのアプリに修正�
 en: will be removed
 ja: 削除されます
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+ja: フォームを開いた後にこのファイルのタグが変わりました。フォームを閉じてもう一度開くと、今のタグが表示されます。
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

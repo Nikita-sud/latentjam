@@ -257,6 +257,12 @@ de: Wird in der Datei selbst gespeichert, damit jede App die Korrektur sieht.
 en: will be removed
 de: wird entfernt
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+de: Die Tags dieser Datei haben sich geändert, nachdem das Formular geöffnet wurde. Schließe das Formular und öffne es erneut, um sie so zu sehen, wie sie jetzt sind.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

@@ -253,6 +253,16 @@ pub fn read(recovery: &Path, sweep: bool, paths: &HashMap<String, PathBuf>) -> R
 /// Finishes `key`'s interrupted saves on the file at `path`, and only those
 /// (TagWriteCoordinator.kt:977 `recoverKey`, opened as `withOpened`). The caller holds [`store`].
 pub fn recover_key(recovery: &Path, key: &str, path: &Path) -> Finished {
+    finish_key(recovery, key, path, false)
+}
+
+/// [`recover_key`] for a new save of the file: a whole file is closed the way it already is, so
+/// what the editor was filled from stays (`TagRecovery::settle`). The caller holds [`store`].
+pub fn settle_key(recovery: &Path, key: &str, path: &Path) -> Finished {
+    finish_key(recovery, key, path, true)
+}
+
+fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished {
     let dir = FileRecoveryDirectory::new(recovery);
     let tr = TagRecovery::new(&dir, None);
     let records: Vec<JournalRecord> = match tr.pending() {
@@ -273,7 +283,16 @@ pub fn recover_key(recovery: &Path, key: &str, path: &Path) -> Finished {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Finished::ReadOnly,
         Err(_) => return Finished::Failed,
     };
-    let outcomes: Vec<Outcome> = records.iter().map(|r| tr.recover(r, &file)).collect();
+    let outcomes: Vec<Outcome> = records
+        .iter()
+        .map(|r| {
+            if settle {
+                tr.settle(r, &file)
+            } else {
+                tr.recover(r, &file)
+            }
+        })
+        .collect();
     if outcomes.contains(&Outcome::Stuck) {
         Finished::Waiting
     } else if outcomes.contains(&Outcome::Foreign) {

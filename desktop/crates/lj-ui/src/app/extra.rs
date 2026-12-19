@@ -2045,7 +2045,7 @@ impl App {
                     return Task::none();
                 }
                 let edits = form.edits();
-                let (path, id) = (form.path.clone(), form.id.clone());
+                let (path, id, seen) = (form.path.clone(), form.id.clone(), form.seen.clone());
                 self.x.dialog = Some(Dialog::Tags {
                     song,
                     form: Some(form),
@@ -2056,7 +2056,7 @@ impl App {
                 let g = self.x.dialog_for;
                 let recovery = self.deps.dirs.data.join("tag-recovery");
                 blocking(
-                    move || vec![tagform::save(&recovery, &path, &id, &edits)],
+                    move || vec![tagform::save(&recovery, &path, &id, &edits, &seen)],
                     move |r| xm(X::Saved(g, r)),
                 )
             }
@@ -2080,7 +2080,7 @@ impl App {
                     return Task::none();
                 }
                 let edits = form.edits();
-                let files = form.files.clone();
+                let (files, seen) = (form.files.clone(), form.seen.clone());
                 self.x.dialog = Some(Dialog::Bulk {
                     count,
                     album,
@@ -2095,7 +2095,8 @@ impl App {
                     move || {
                         files
                             .iter()
-                            .map(|(p, id)| tagform::save(&recovery, p, id, &edits))
+                            .zip(&seen)
+                            .map(|((p, id), seen)| tagform::save(&recovery, p, id, &edits, seen))
                             .collect()
                     },
                     move |r| xm(X::Saved(g, r)),

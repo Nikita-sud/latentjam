@@ -8,8 +8,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
-use lj_tags::write::{DurableWriter, FileRecoveryDirectory, FileTargetFile, WriteResult};
+use lj_tags::write::{
+    DurableWriter, FileRecoveryDirectory, FileTargetFile, TagRecovery, WriteResult,
+};
 use lj_tags::{TagRefusal, TagSnapshot};
 
 use crate::strings as s;
@@ -97,6 +100,23 @@ impl Field {
             Field::Disc => n(t.disc_number),
             Field::DiscTotal => n(t.disc_total),
             Field::Lyrics => t.lyrics.clone().unwrap_or_default(),
+        }
+    }
+
+    /// What `e` asks of this field; none when it leaves it as it is.
+    fn edited(self, e: &TagEdits) -> Option<&String> {
+        match self {
+            Field::Title => e.title.as_ref(),
+            Field::Artist => e.artist.as_ref(),
+            Field::Album => e.album.as_ref(),
+            Field::AlbumArtist => e.album_artist.as_ref(),
+            Field::Genre => e.genre.as_ref(),
+            Field::Year => e.year.as_ref(),
+            Field::Track => e.track_number.as_ref(),
+            Field::TrackTotal => e.track_total.as_ref(),
+            Field::Disc => e.disc_number.as_ref(),
+            Field::DiscTotal => e.disc_total.as_ref(),
+            Field::Lyrics => e.lyrics.as_ref(),
         }
     }
 
@@ -204,6 +224,8 @@ pub struct TagForm {
     /// Why the file cannot be edited, when it cannot.
     pub refused: Option<&'static str>,
     pub cover: CoverField,
+    /// The tags the form was filled from: a save checks the file still shows them (`save`).
+    pub seen: TagSnapshot,
 }
 
 impl TagForm {
@@ -220,6 +242,7 @@ impl TagForm {
                 others: snap.other_pictures.max(0),
                 ..CoverField::default()
             },
+            seen: snap.clone(),
         }
     }
 
@@ -298,6 +321,8 @@ pub struct BulkForm {
     /// Files whose tags cannot be edited; left out of the save.
     pub refused: usize,
     pub cover: CoverField,
+    /// The tags each of `files` was filled from, in the same order (`save`).
+    pub seen: Vec<TagSnapshot>,
 }
 
 impl BulkForm {
@@ -324,6 +349,7 @@ impl BulkForm {
             .collect();
         BulkForm {
             files: ok.iter().map(|x| (x.0.clone(), x.1.clone())).collect(),
+            seen: ok.iter().map(|x| x.2.clone()).collect(),
             fields,
             refused,
             cover: CoverField {
@@ -423,10 +449,38 @@ pub fn read(path: &Path) -> Result<TagSnapshot, String> {
     }
 }
 
+/// Whether the file still shows what the form was filled from (`seen`) in everything `edits`
+/// leaves as it is: every field it does not set and, when it keeps the cover, the pictures. A
+/// file that cannot be read is left to the writer to answer for.
+fn still_shows(file: &dyn RandomAccessSource, edits: &TagEdits, seen: &TagSnapshot) -> bool {
+    let Ok(Some(now)) = lj_tags::read_tags_to_show(file) else {
+        return true;
+    };
+    Field::ALL
+        .iter()
+        .all(|f| f.edited(edits).is_some() || f.of(&now) == f.of(seen))
+        && (edits.cover != CoverEdit::Keep
+            || (now.cover == seen.cover && now.other_pictures == seen.other_pictures))
+}
+
 /// Saves `edits` into the file at `path` through lj-tags' durable writer: the write is
 /// journalled in `recovery` (the app's own folder), verified (tags read back, audio CRC), and
-/// a failed one leaves the file as it was.
-pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved {
+/// a failed one leaves the file as it was. `seen`: the tags the form was filled from.
+///
+/// What ends in the file is what the form showed plus what was changed in it, or nothing is
+/// saved. An earlier save of the file that was interrupted is first closed the way the file
+/// already is (`interrupted::settle_key`): a whole file keeps what it holds, the edit or the
+/// original, and only a file that is neither is finished or undone. Then, and on every save, the
+/// file must still show `seen` in each field the save leaves alone; one that does not (an
+/// interrupted save was finished into it, or another program changed it) is not saved into, and
+/// the form is to be opened again.
+pub fn save(
+    recovery: &Path,
+    path: &Path,
+    key: &str,
+    edits: &TagEdits,
+    seen: &TagSnapshot,
+) -> Saved {
     if !edits.numbers_are_valid() {
         return Saved::Failed(s::tag_bad_number().to_string());
     }
@@ -454,10 +508,28 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
         }
         Err(_) => Err(Saved::Failed(s::tag_unreadable().to_string())),
     };
+    // An earlier save of this file was interrupted: it is closed first, then this one is saved on
+    // a fresh handle (TagWriteCoordinator.kt `attempt`). A store that cannot be listed is left to
+    // the writer, which fails the save.
+    let waiting = TagRecovery::new(&dir, None)
+        .pending()
+        .is_ok_and(|all| all.iter().any(|r| r.target == key));
+    let mut finished_forward = false;
+    if waiting {
+        use super::interrupted::{settle_key, Finished};
+        match settle_key(recovery, key, path) {
+            Finished::Waiting => return Saved::Failed(s::tag_recovery_pending().to_string()),
+            Finished::Recovered => finished_forward = true,
+            _ => {}
+        }
+    }
     let file = match open() {
         Ok(f) => f,
         Err(saved) => return saved,
     };
+    if !still_shows(&file, edits, seen) {
+        return Saved::Failed(s::tag_changed_since().to_string());
+    }
     let mut n = 0u64;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -471,22 +543,10 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
         None,
     );
     let path_text = path.to_string_lossy();
-    let mut result = writer.write(key, &file, edits, None, Some(&path_text));
-    if matches!(result, WriteResult::RecoveryPending(_)) {
-        // An earlier save of this file was interrupted: it is finished or undone first, then
-        // this one is saved on a fresh handle (TagWriteCoordinator.kt `attempt`).
-        drop(file);
-        use super::interrupted::{recover_key, Finished};
-        if recover_key(recovery, key, path) != Finished::Waiting {
-            let file = match open() {
-                Ok(f) => f,
-                Err(saved) => return saved,
-            };
-            result = writer.write(key, &file, edits, None, Some(&path_text));
-        }
-    }
-    match result {
+    match writer.write(key, &file, edits, None, Some(&path_text)) {
         WriteResult::Saved { .. } => Saved::Done,
+        // The earlier save, closed as done, already holds this edit.
+        WriteResult::NoChange if finished_forward => Saved::Done,
         WriteResult::NoChange => Saved::Nothing,
         WriteResult::Refused(r) => Saved::Failed(refusal_words(r).to_string()),
         WriteResult::NotEnoughSpace => Saved::Failed(s::tag_no_space().to_string()),
@@ -494,6 +554,10 @@ pub fn save(recovery: &Path, path: &Path, key: &str, edits: &TagEdits) -> Saved 
         WriteResult::RecoveryPending(_) => Saved::Failed(s::tag_recovery_pending().to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "tagform_tests.rs"]
+mod fault_tests;
 
 #[cfg(test)]
 mod tests {

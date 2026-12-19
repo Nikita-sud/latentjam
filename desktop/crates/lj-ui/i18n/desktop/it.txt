@@ -257,6 +257,12 @@ it: Salvato nel file stesso, così ogni app vede la correzione.
 en: will be removed
 it: da rimuovere
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+it: I tag di questo file sono cambiati dopo l'apertura del modulo. Chiudi il modulo e riaprilo per vederli come sono ora.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved
