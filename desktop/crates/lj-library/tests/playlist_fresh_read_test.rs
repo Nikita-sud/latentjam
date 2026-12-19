@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::*;
-use lj_library::playlist::{FilePlaylistStore, PlaylistSerializer, PLAYLISTS_FILE_NAME};
+use lj_library::playlist::{FilePlaylistStore, PlaylistSerializer};
 use lj_library::DefaultPlaylists;
 
 fn scratch(name: &str) -> PathBuf {
@@ -136,7 +136,7 @@ fn a_store_that_cannot_be_read_now_is_not_written_from_what_was_read_before() {
 fn a_file_that_cannot_be_read_is_left_untouched() {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch("unreadable");
-    let path = dir.join(PLAYLISTS_FILE_NAME);
+    let path = dir.join(lj_library::playlist::PLAYLISTS_FILE_NAME);
     let playlists = DefaultPlaylists::new(FilePlaylistStore::in_dir(&dir));
     let kept = playlists.create("Kept", &track_ids(&["a"])).unwrap();
     let bytes = fs::read(&path).unwrap();
