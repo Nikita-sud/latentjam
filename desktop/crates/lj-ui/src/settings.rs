@@ -232,7 +232,7 @@ struct Saves {
 
 struct Writes {
     state: Mutex<HashMap<PathBuf, Saves>>,
-    /// Held while a save writes: one file write at a time (they share the temporary name).
+    /// Held while a save writes: one file write at a time, so they finish in the order taken.
     io: Mutex<()>,
     done: Condvar,
 }
