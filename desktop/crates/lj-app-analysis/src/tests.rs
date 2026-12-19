@@ -809,6 +809,32 @@ fn a_watcher_hears_the_status_now_and_each_change_until_done() {
 }
 
 #[test]
+fn a_watcher_that_answers_false_hears_nothing_more_and_is_dropped() {
+    let music = Scratch::new("watch-while-music");
+    let data = Scratch::new("watch-while-data");
+    let r = rig(&data.0, Duration::from_millis(1));
+    let heard = Arc::new(Mutex::new(0usize));
+    let kept = Arc::new(());
+    {
+        let heard = Arc::clone(&heard);
+        let kept = Arc::clone(&kept);
+        // Heard twice (the status now, then the first change), then it lets go.
+        r.analysis.watch_while(Box::new(move |_| {
+            let _kept = &kept;
+            let mut n = heard.lock().unwrap();
+            *n += 1;
+            *n < 2
+        }));
+    }
+    r.analysis
+        .set_library(library(&music.0, &["a.mp3", "b.mp3"]).into(), [], true);
+    wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!(*heard.lock().unwrap(), 2);
+    // Dropped: nothing holds what it captured.
+    assert_eq!(Arc::strong_count(&kept), 1);
+}
+
+#[test]
 fn a_nearly_empty_battery_waits_and_power_resumes() {
     let music = Scratch::new("battery-music");
     let data = Scratch::new("battery-data");
@@ -845,6 +871,52 @@ fn a_nearly_empty_battery_waits_and_power_resumes() {
     });
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert_eq!(s.done, 20);
+}
+
+#[test]
+fn at_rest_the_scheduler_reads_nothing_on_a_clock() {
+    let music = Scratch::new("rest-music");
+    let data = Scratch::new("rest-data");
+    let reads = Arc::new(AtomicUsize::new(0));
+    let spawned = Arc::new(AtomicUsize::new(0));
+    let config = Config {
+        data_dir: data.0.clone(),
+        models_dir: Some(data.0.join("models")),
+        backend: Box::new(InProcess {
+            seen: Arc::new(Seen::default()),
+            delay: Duration::from_millis(1),
+            spawned: Arc::clone(&spawned),
+        }),
+        workers: 3,
+        memory: None,
+        power: Box::new({
+            let reads = Arc::clone(&reads);
+            move || {
+                reads.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        }),
+        power_every: Duration::from_millis(30),
+        linger: Duration::from_millis(100),
+        restart_delay: Duration::from_millis(20),
+        save_every_ms: None,
+    };
+    let analysis = Analysis::start(config);
+    analysis.set_library(library(&music.0, &["a.mp3", "b.mp3"]).into(), [], true);
+    wait_for(&analysis, "done", |s| s.state == State::Done);
+    // The process lingers, then ends; from then on nothing is due.
+    std::thread::sleep(Duration::from_millis(600));
+    let before = reads.load(Ordering::SeqCst);
+    assert!(before > 0);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(reads.load(Ordering::SeqCst), before);
+    // An input wakes it, and the power supply is read before it is handled.
+    analysis.set_playing(true);
+    let until = Instant::now() + Duration::from_secs(5);
+    while reads.load(Ordering::SeqCst) == before {
+        assert!(Instant::now() < until, "no read after an input");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
