@@ -519,17 +519,67 @@ fn real_file(path: &Path) -> io::Result<RealFile> {
     })
 }
 
-/// Whether the file has a name besides the one being saved. Windows: not known to std, so no.
-fn has_other_names(found: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        found.nlink() > 1
+/// Whether the file has a name besides the one being saved.
+#[cfg(unix)]
+fn has_other_names(real: &RealFile) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(real.found.nlink() > 1)
+}
+
+/// As above. std does not tell the number of a file's names on Windows, so the system is asked.
+/// A count that cannot be had fails the save rather than be guessed: a rename over a file with
+/// another name would split the two.
+#[cfg(windows)]
+fn has_other_names(real: &RealFile) -> io::Result<bool> {
+    Ok(names::count(&real.path)? > 1)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_other_names(_real: &RealFile) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// Windows: how many names (hard links) a file has, from the system's own record of the file.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod names {
+    use std::fs::OpenOptions;
+    use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+
+    /// `BY_HANDLE_FILE_INFORMATION`, field for field.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Facts {
+        attributes: u32,
+        created: [u32; 2],
+        read: [u32; 2],
+        written: [u32; 2],
+        volume: u32,
+        size_high: u32,
+        size_low: u32,
+        names: u32,
+        index_high: u32,
+        index_low: u32,
     }
-    #[cfg(not(unix))]
-    {
-        let _ = found;
-        false
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut core::ffi::c_void, facts: *mut Facts) -> i32;
+    }
+
+    pub fn count(path: &Path) -> io::Result<u32> {
+        // No access to the content is asked, and nobody else's is refused: only the record is read.
+        let file = OpenOptions::new().access_mode(0).share_mode(7).open(path)?;
+        let mut facts = Facts::default();
+        // SAFETY: a handle open for the length of the call, and a struct of the system's own
+        // layout for it to fill.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut facts) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(facts.names)
     }
 }
 
@@ -619,7 +669,7 @@ impl RenameReplacer {
     fn inspect(&self, key: &str) -> io::Result<(RealFile, ReplaceWay)> {
         let path = (self.resolve)(key).ok_or_else(|| io::Error::other("not a writable track"))?;
         let real = real_file(&path)?;
-        let way = if has_other_names(&real.found) || !self.reaches(&real)? {
+        let way = if has_other_names(&real)? || !self.reaches(&real)? {
             ReplaceWay::CopyOver
         } else {
             ReplaceWay::Rename

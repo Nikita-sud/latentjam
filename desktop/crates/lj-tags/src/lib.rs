@@ -9,8 +9,9 @@
 
 // Index loops are kept where they follow the formulas of the specification or of the reference code.
 #![allow(clippy::needless_range_loop)]
-// Denied, not forbidden: only write/std_files.rs's `extended` modules may call the system, for the
-// extended attributes and access lists std has no call for. Each call there says why it is sound.
+// Denied, not forbidden: only write/std_files.rs's `extended` and `names` modules may call the
+// system, for the extended attributes, access lists and number of names std has no call for.
+// Each call there says why it is sound.
 #![deny(unsafe_code)]
 // The code keeps the Kotlin shape (when-branches, if-chains) so it can be compared line by line.
 #![allow(
