@@ -275,6 +275,12 @@ pub struct Snapshot {
     /// of a line reads as a shorter backup, so a replace does not let it empty a section this
     /// device holds data in.
     pub complete: bool,
+    /// The kind of the last record ("P", "H", ... "N": one of a section's list) of a file that does
+    /// not count its records, as read; `None` for any other (one made in memory, one that is
+    /// whole, one whose last record is a track's or the settings'). A file that does not count its records and was cut off at the end of a
+    /// line lost records of that kind, perhaps, but of no kind before it: every writer writes
+    /// each kind's records together, in [`COUNTED_RECORDS`] order.
+    pub last_record: Option<String>,
 }
 
 impl Snapshot {
@@ -299,6 +305,7 @@ impl Snapshot {
             heart_times: None,
             kept_heart_time_lines: Vec::new(),
             complete: true,
+            last_record: None,
         }
     }
 
@@ -1035,8 +1042,11 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     let mut excluded_track_records = 0usize;
     let mut excluded_artist_records = 0usize;
 
+    let mut last_record: Option<&str> = None;
     while let Some(mut record) = lines.next()? {
-        match record.next()? {
+        let tag = record.next()?;
+        last_record = Some(tag);
+        match tag {
             "C" => {
                 record.require(2)?;
                 if created_at_ms.is_some() {
@@ -1419,6 +1429,13 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     snapshot.kept_history_lines = look.kept_history;
     snapshot.kept_playlist_lines = look.kept_playlists;
     snapshot.kept_exclusion_lines = look.kept_exclusions;
+    // Only a file that does not count its records needs it (one that does is whole), and only a
+    // record of a section's list (one of the tracks or the settings shortens no section).
+    if !snapshot.complete {
+        snapshot.last_record = last_record
+            .filter(|tag| COUNTED_RECORDS[1..].contains(tag))
+            .map(str::to_owned);
+    }
     snapshot.kept_heart_time_lines = look.kept_heart_times;
     snapshot.heart_times = match look.heart_times {
         None => None,

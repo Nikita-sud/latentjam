@@ -190,6 +190,9 @@ fn an_older_backup_without_counts_still_restores() {
     assert!(!snapshot.complete);
     let mut whole = codec::decode(&text).unwrap();
     whole.complete = false;
+    // A file that does not count its records says which kind came last: the verdicts.
+    assert_eq!(Some("N"), snapshot.last_record.as_deref());
+    whole.last_record = Some("N".to_owned());
     assert_eq!(whole, snapshot);
     for mode in [RestoreMode::Merge, RestoreMode::Replace] {
         let mut fresh = device(d.library.tracks.clone());
@@ -348,4 +351,129 @@ fn a_merge_from_a_countless_file_is_as_before() {
     assert_eq!(before_searches, d.searches().recent(usize::MAX).unwrap());
     assert_eq!(vec!["b", "a"], d.hearts());
     assert_eq!(1, d.all_playlists().len());
+}
+
+/// `text` up to the end of its first line that starts with `tag`, as a copy cut there: inside
+/// that kind's records when more of them follow.
+fn cut_after_first(text: &str, tag: &str) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        out.push_str(line);
+        if line.starts_with(&format!("{tag}\t")) {
+            return out;
+        }
+    }
+    panic!("no {tag} record");
+}
+
+fn abc() -> Vec<lj_library::TrackDescriptor> {
+    vec![
+        track("a", "Song A", "Artist", "Album", 200_000),
+        track("b", "Song B", "Artist", "Album", 240_000),
+        track("c", "Song C", "Artist", "Album", 180_000),
+    ]
+}
+
+/// A backup with two playlists, three listens and two hearts, and the text of it.
+fn source_text() -> String {
+    let mut source = device(abc());
+    source.replace_playlists(&[
+        playlist("p1", "One", &["a"], &["a"]),
+        playlist("p2", "Two", &["b"], &["b"]),
+    ]);
+    source.record(event("a", 100));
+    source.record(event("b", 200));
+    source.record(event("a", 300));
+    source.set_hearts(&["b", "a"]);
+    source.export()
+}
+
+/// A device with its own playlist, listen and heart, none of them the backup's.
+fn own_device() -> Device {
+    let d = device(abc());
+    d.replace_playlists(&[playlist("q", "Own", &["c"], &["c"])]);
+    d.record(event("c", 999));
+    d.set_hearts(&["c"]);
+    d
+}
+
+fn playlist_ids(d: &Device) -> Vec<String> {
+    let mut ids: Vec<String> = d.all_playlists().into_iter().map(|p| p.id).collect();
+    ids.sort();
+    ids
+}
+
+fn starts(d: &Device) -> Vec<i64> {
+    d.events().iter().map(|e| e.started_at_ms).collect()
+}
+
+#[test]
+fn a_replace_from_a_countless_file_cut_inside_the_listens_merges_them() {
+    let cut = cut_after_first(&countless(&source_text()), "H");
+    let snapshot = codec::decode(&cut).unwrap();
+    assert_eq!(
+        1,
+        snapshot.listening_history.len(),
+        "a shorter backup, as it reads"
+    );
+    let mut d = own_device();
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    assert_eq!(vec![Section::ListeningHistory], report.sections_merged);
+    assert!(report
+        .completed_sections
+        .contains(&Section::ListeningHistory));
+    // The device's listen beyond what the file holds is kept, beside the file's.
+    assert_eq!(vec![100, 999], starts(&d));
+    // The playlists before the cut are whole: replaced as asked.
+    assert_eq!(vec!["p1", "p2"], playlist_ids(&d));
+    // The hearts after it are not in the file: kept, as before.
+    assert!(report.sections_kept.contains(&Section::Favorites));
+    assert_eq!(vec!["c"], d.hearts());
+}
+
+#[test]
+fn a_replace_from_a_countless_file_cut_inside_the_hearts_merges_them() {
+    let cut = cut_after_first(&countless(&source_text()), "F");
+    let mut d = own_device();
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    assert_eq!(vec![Section::Favorites], report.sections_merged);
+    assert_eq!(vec!["c", "b"], d.hearts());
+    // The listens and the playlists come before the hearts: whole, and replaced.
+    assert_eq!(vec![100, 200, 300], starts(&d));
+    assert_eq!(vec!["p1", "p2"], playlist_ids(&d));
+}
+
+#[test]
+fn a_replace_from_a_countless_file_cut_inside_the_playlists_merges_them() {
+    let cut = cut_after_first(&countless(&source_text()), "P");
+    let mut d = own_device();
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    assert_eq!(vec![Section::Playlists], report.sections_merged);
+    assert_eq!(vec!["p1", "q"], playlist_ids(&d));
+    assert!(report.sections_kept.contains(&Section::ListeningHistory));
+    assert_eq!(vec![999], starts(&d));
+    assert_eq!(vec!["c"], d.hearts());
+}
+
+#[test]
+fn a_replace_from_a_counted_file_replaces_every_section_exactly() {
+    let text = source_text();
+    let mut d = own_device();
+    let report = restore_file(&mut d, text.as_bytes(), RestoreMode::Replace).unwrap();
+    assert!(report.sections_merged.is_empty());
+    assert!(report.sections_kept.is_empty());
+    assert_eq!(vec!["p1", "p2"], playlist_ids(&d));
+    assert_eq!(vec![100, 200, 300], starts(&d));
+    assert_eq!(vec!["b", "a"], d.hearts());
+    // A whole countless file merges only the section it ends in; one the device holds nothing
+    // in is the replace, and is not told of.
+    let mut empty = device(abc());
+    let report = restore_file(
+        &mut empty,
+        countless(&text).as_bytes(),
+        RestoreMode::Replace,
+    )
+    .unwrap();
+    assert!(report.sections_merged.is_empty());
+    assert_eq!(vec!["b", "a"], empty.hearts());
 }
