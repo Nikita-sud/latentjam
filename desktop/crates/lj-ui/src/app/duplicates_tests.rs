@@ -458,12 +458,13 @@ fn the_card_is_there_only_with_smart_on() {
 
 /// The trash test's window: the two copies' files written in the library's folder (by `make`),
 /// the fake Trash a folder of the test's own that takes a file unless `refuse`, the group found
-/// and the question asked with the Trash chosen.
-fn trash_window(
+/// and the question asked with the Trash chosen, and the merge's thread run: what it answered,
+/// not yet given to the window.
+fn trash_asked(
     root: &Path,
     refuse: bool,
     make: &dyn Fn(&[Track]),
-) -> (iced::Renderer, App, Vec<Track>) {
+) -> (iced::Renderer, App, Vec<Track>, Vec<Message>) {
     let data = root.join("data");
     let tracks = tracks(root);
     make(&tracks);
@@ -505,10 +506,47 @@ fn trash_window(
     for m in messages {
         done.extend(finish(a.update(m)));
     }
+    (r, a, tracks, done)
+}
+
+/// [`trash_asked`], the merge's answer given to the window.
+fn trash_window(
+    root: &Path,
+    refuse: bool,
+    make: &dyn Fn(&[Track]),
+) -> (iced::Renderer, App, Vec<Track>) {
+    let (r, mut a, tracks, done) = trash_asked(root, refuse, make);
     for m in done {
         let _ = a.update(m);
     }
     (r, a, tracks)
+}
+
+/// The messages `task` gives until `enough` says so (a snackbar's timer is not waited for).
+fn until(task: iced::Task<Message>, enough: &dyn Fn(&[Message]) -> bool) -> Vec<Message> {
+    use iced::futures::StreamExt as _;
+    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    iced::futures::executor::block_on(async {
+        let mut out = Vec::new();
+        while !enough(&out) {
+            match stream.next().await {
+                Some(iced_runtime::Action::Output(m)) => out.push(m),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        out
+    })
+}
+
+/// Gives the window `m`, and runs what that starts to its end, giving it each answer in turn.
+fn settle(a: &mut App, m: Message) {
+    let task = a.update(m);
+    for m in finish(task) {
+        settle(a, m);
+    }
 }
 
 fn write_copies(tracks: &[Track]) {
@@ -557,6 +595,65 @@ fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo()
     assert_eq!(snack.text, note(1, 1, &[]));
     assert!(snack.undo.is_none(), "no Undo for a file in the Trash");
     assert!(a.scanning.is_some(), "the library is read again");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The library read again right after the merge is built from the scan from before it, which
+/// still lists the file that went to the Trash: the copy is shown for that moment, and where it
+/// went is not forgotten for it. Nor after the scan that takes it away. Put back from the Trash
+/// and found again by a scan, it is a track of its own again.
+#[cfg(unix)]
+#[test]
+fn where_a_trashed_copy_went_outlives_the_library_read_before_the_scan() {
+    let root = scratch("trash-record");
+    let data = root.join("data");
+    let (_r, mut a, tracks, done) = trash_asked(&root, false, &write_copies);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    // The library as the last scan found it, as at any start.
+    a.x.scanned = a.lib.core.clone();
+    let [merged]: [Message; 1] = done.try_into().expect("one answer");
+    let survivor = |copy: &str| records::merges(&data).survivor_of(copy, &|_| false);
+    assert_eq!(survivor(&mp3), flac);
+    // The window's answer: the library read again and the folders scanned again, at once.
+    let task = a.update(merged);
+    let has = |ms: &[Message], f: fn(&Message) -> bool| ms.iter().any(f);
+    let mut got = until(task, &|ms| {
+        has(ms, |m| matches!(m, Message::LibraryReady(..)))
+            && has(ms, |m| matches!(m, Message::ScanFinished(..)))
+    });
+    // The read of the old listing ends first, as it does: it is quick, a scan is not.
+    got.sort_by_key(|m| matches!(m, Message::ScanFinished(..)));
+    let mut got = got.into_iter();
+    for m in got.by_ref() {
+        let ready = matches!(m, Message::LibraryReady(..));
+        settle(&mut a, m);
+        if ready {
+            break;
+        }
+    }
+    assert!(
+        a.lib.core.iter().any(|t| t.id.0 == mp3),
+        "the old listing shows the copy"
+    );
+    assert_eq!(survivor(&mp3), flac, "where it went is remembered");
+    for m in got {
+        settle(&mut a, m);
+    }
+    assert!(a.scanning.is_none());
+    assert!(
+        !a.lib.core.iter().any(|t| t.id.0 == mp3),
+        "the scan took it away"
+    );
+    assert_eq!(survivor(&mp3), flac);
+
+    // Put back from the Trash: the next scan finds it, a track of its own.
+    std::fs::rename(root.join("bin/song.mp3"), &tracks[1].path).unwrap();
+    for m in finish(a.start_scan()) {
+        settle(&mut a, m);
+    }
+    assert!(a.lib.core.iter().any(|t| t.id.0 == mp3), "found again");
+    assert_eq!(survivor(&mp3), mp3);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -727,7 +824,7 @@ fn plain_job(
             data.join(names::FAVORITE_TIMES),
         ))),
         delete: None,
-        before_log: None,
+        before: None,
     }
 }
 
@@ -754,14 +851,17 @@ fn a_restore_cannot_commit_in_the_middle_of_a_merge() {
     // to commit a log of its own, on a thread of its own as the window runs one.
     let restore: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<_>>>> = Default::default();
     let mut job = plain_job(&data, &history, groups_of(&[(flac.clone(), mp3.clone())]));
-    job.before_log = Some(Arc::new({
+    job.before = Some(Arc::new({
         let (data, restore, restored) = (data.clone(), restore.clone(), restored.clone());
-        move || {
+        move |step| {
+            if step != Step::Log {
+                return true;
+            }
             // The merge holds the data folder's lock here, as a restore's renames need it.
             assert!(lj_backup::device::data_lock_held());
             let mut slot = restore.lock().unwrap();
             if slot.is_some() {
-                return;
+                return true;
             }
             let read = lj_backup::device::read_files(&data).unwrap();
             let into = data.clone();
@@ -777,6 +877,7 @@ fn a_restore_cannot_commit_in_the_middle_of_a_merge() {
             // Whenever it gets to its renames, it is after the merge: the merge holds the lock
             // they need until its last write.
             *slot = Some(thread);
+            true
         }
     }));
     let merged = merge_job(job);
@@ -852,61 +953,155 @@ fn a_merge_after_a_restore_the_player_has_not_read_yet_merges_the_restored_log()
 }
 
 /// Three groups, each a kept FLAC and an MP3 copy whose file is in the library's folder, the
-/// copies hearted, in one playlist and played; the Trash refuses the `nth` file it is asked
-/// for (from 1), and with `after` every one after it too.
-fn trash_stops(name: &str, nth: usize, after: bool) {
-    let root = scratch(name);
-    let data = root.join("data");
-    let music = root.join("music");
-    let bin = root.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let pairs: Vec<(PathBuf, PathBuf)> = (0..3)
-        .map(|i| {
-            (
-                music.join(format!("a/song{i}.flac")),
-                music.join(format!("b/song{i}.mp3")),
+/// copies hearted, in one playlist and played.
+struct Three {
+    root: PathBuf,
+    data: PathBuf,
+    music: PathBuf,
+    bin: PathBuf,
+    pairs: Vec<(PathBuf, PathBuf)>,
+    copies: Vec<String>,
+    kepts: Vec<String>,
+    history: Arc<ListeningHistory<FileHistoryStore>>,
+    hearts_before: Vec<String>,
+    mix_before: Vec<String>,
+    listens_before: Vec<(String, i64)>,
+}
+
+impl Three {
+    fn new(name: &str) -> Three {
+        let root = scratch(name);
+        let data = root.join("data");
+        let music = root.join("music");
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let pairs: Vec<(PathBuf, PathBuf)> = (0..3)
+            .map(|i| {
+                (
+                    music.join(format!("a/song{i}.flac")),
+                    music.join(format!("b/song{i}.mp3")),
+                )
+            })
+            .collect();
+        for (kept, copy) in &pairs {
+            for p in [kept, copy] {
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, format!("the sound of {}", id(p))).unwrap();
+            }
+        }
+        let copies: Vec<String> = pairs.iter().map(|(_, c)| id(c)).collect();
+        let kepts: Vec<String> = pairs.iter().map(|(k, _)| id(k)).collect();
+        favorites_in(&data)
+            .add_all(
+                &copies
+                    .iter()
+                    .map(lj_history::TrackId::new)
+                    .collect::<Vec<_>>(),
             )
-        })
-        .collect();
-    for (kept, copy) in &pairs {
-        for p in [kept, copy] {
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, format!("the sound of {}", id(p))).unwrap();
+            .unwrap();
+        playlists_in(&data)
+            .create(
+                "Mix",
+                &copies
+                    .iter()
+                    .map(lj_library::TrackId::new)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let history = log_in(&data);
+        for (i, c) in copies.iter().enumerate() {
+            history.record(played(c, 1_000 * (i as i64 + 1))).unwrap();
+            history
+                .record(played(&kepts[i], 10_000 * (i as i64 + 1)))
+                .unwrap();
+        }
+        Three {
+            hearts_before: hearts_on_disk(&data),
+            mix_before: mix_on_disk(&data),
+            listens_before: listens_on_disk(&data),
+            root,
+            data,
+            music,
+            bin,
+            pairs,
+            copies,
+            kepts,
+            history,
         }
     }
-    let copies: Vec<String> = pairs.iter().map(|(_, c)| id(c)).collect();
-    let kepts: Vec<String> = pairs.iter().map(|(k, _)| id(k)).collect();
-    favorites_in(&data)
-        .add_all(
-            &copies
-                .iter()
-                .map(lj_history::TrackId::new)
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
-    let hearts_before = hearts_on_disk(&data);
-    playlists_in(&data)
-        .create(
-            "Mix",
-            &copies
-                .iter()
-                .map(lj_library::TrackId::new)
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
-    let history = log_in(&data);
-    for (i, c) in copies.iter().enumerate() {
-        history.record(played(c, 1_000 * (i as i64 + 1))).unwrap();
-        history
-            .record(played(&kepts[i], 10_000 * (i as i64 + 1)))
-            .unwrap();
-    }
-    let listens_before = listens_on_disk(&data);
 
+    /// The merge of the three with the Trash `trash` and the test's `before`.
+    fn job(&self, trash: super::super::delete::Trash) -> MergeJob {
+        let mut job = plain_job(&self.data, &self.history, groups_of(&self.pairs));
+        job.delete = Some(DeleteJob {
+            paths: self.pairs.iter().map(|(_, c)| (id(c), c.clone())).collect(),
+            folders: vec![self.music.clone()],
+            staying: self.pairs.iter().map(|(k, _)| k.clone()).collect(),
+            trash,
+        });
+        job
+    }
+
+    /// What a stop of the program now would leave: every heart, row and listen of the copies
+    /// already the kept tracks', each copy hidden and remembered with its kept track, and each
+    /// file whole, where it was or in the Trash.
+    fn safe_to_stop_here(data: &Path, pairs: &[(PathBuf, PathBuf)], bin: &Path) {
+        let copies: Vec<String> = pairs.iter().map(|(_, c)| id(c)).collect();
+        let kepts: Vec<String> = pairs.iter().map(|(k, _)| id(k)).collect();
+        let mut hearts = hearts_on_disk(data);
+        hearts.sort();
+        let mut sorted = kepts.clone();
+        sorted.sort();
+        assert_eq!(hearts, sorted);
+        assert_eq!(mix_on_disk(data), kepts);
+        assert!(listens_on_disk(data)
+            .iter()
+            .all(|(track, _)| !copies.contains(track)));
+        let hidden = hidden_on_disk(data);
+        for (i, copy) in copies.iter().enumerate() {
+            assert!(hidden.contains(copy), "{copy} hidden");
+            assert_eq!(
+                records::merges(data).survivor_of(copy, &|_| false),
+                kepts[i]
+            );
+        }
+        for (_, copy) in pairs {
+            let at = if copy.exists() {
+                copy.clone()
+            } else {
+                bin.join(copy.file_name().unwrap())
+            };
+            assert_eq!(
+                std::fs::read_to_string(&at).unwrap(),
+                format!("the sound of {}", id(copy))
+            );
+        }
+    }
+}
+
+/// [`Three`]; the Trash refuses the `nth` file it is asked for (from 1), and with `after` every
+/// one after it too. At each file the Trash is asked for, and after the last, a stop of the
+/// program would lose nothing (`safe_to_stop_here`).
+fn trash_stops(name: &str, nth: usize, after: bool) {
+    let three = Three::new(name);
+    let (root, data, bin, pairs) = (
+        three.root.clone(),
+        three.data.clone(),
+        three.bin.clone(),
+        three.pairs.clone(),
+    );
+    let (copies, kepts, history) = (
+        three.copies.clone(),
+        three.kepts.clone(),
+        Arc::clone(&three.history),
+    );
+    let (hearts_before, listens_before) =
+        (three.hearts_before.clone(), three.listens_before.clone());
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let trash: super::super::delete::Trash = Arc::new({
-        let (asked, bin) = (asked.clone(), bin.clone());
+        let (asked, bin, data, pairs) = (asked.clone(), bin.clone(), data.clone(), pairs.clone());
         move |p: &Path| {
+            Three::safe_to_stop_here(&data, &pairs, &bin);
             let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             if n == nth || (after && n > nth) {
                 return Err(std::io::Error::other("the Trash stopped taking files"));
@@ -914,14 +1109,22 @@ fn trash_stops(name: &str, nth: usize, after: bool) {
             std::fs::rename(p, bin.join(p.file_name().unwrap()))
         }
     });
-    let mut job = plain_job(&data, &history, groups_of(&pairs));
-    job.delete = Some(DeleteJob {
-        paths: pairs.iter().map(|(_, c)| (id(c), c.clone())).collect(),
-        folders: vec![music.clone()],
-        staying: pairs.iter().map(|(k, _)| k.clone()).collect(),
-        trash,
-    });
+    let mut job = three.job(trash);
+    let last_part = Arc::new(AtomicBool::new(false));
+    job.before = Some(Arc::new({
+        let (bin, data, pairs, last_part) =
+            (bin.clone(), data.clone(), pairs.clone(), last_part.clone());
+        move |step| {
+            if step == Step::Unhide {
+                Three::safe_to_stop_here(&data, &pairs, &bin);
+                last_part.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            true
+        }
+    }));
     let m = merge_job(job);
+    assert!(last_part.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
     let report = m.deleted.clone().expect("the Trash was asked");
     let refused: Vec<usize> = (0..3)
         .filter(|i| *i + 1 == nth || (after && *i + 1 > nth))
@@ -1154,4 +1357,135 @@ fn hidden_tracks_that_could_not_be_read_forget_no_merge() {
     assert_eq!(std::fs::read(&record).unwrap(), before);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// [`Three`] with the Trash chosen; the merge's `nth` write of `step` (from 1, one a group) is
+/// refused: a playlist or the hearts changed under it ("Playlist changed…", "Favorites
+/// changed…"), or the log cannot be written. No file is asked for, every file stays where it
+/// is, what was merged is said and has its Undo, and the Undo puts it all back.
+fn a_merge_that_stops(name: &str, step: Step, nth: usize) {
+    let three = Three::new(name);
+    let data = three.data.clone();
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let trash: super::super::delete::Trash = Arc::new({
+        let asked = asked.clone();
+        move |_: &Path| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(std::io::Error::other("not asked"))
+        }
+    });
+    let log_file = data.join(names::LISTENING_HISTORY);
+    let log_away = data.join("history moved away by the test");
+    let mut job = three.job(trash);
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    job.before = Some(Arc::new({
+        let (seen, log_file, log_away) = (seen.clone(), log_file.clone(), log_away.clone());
+        move |at| {
+            if at != step || seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 != nth {
+                return true;
+            }
+            if at == Step::Log {
+                // A folder full in the log's place: the rewrite cannot be put there.
+                std::fs::rename(&log_file, &log_away).unwrap();
+                std::fs::create_dir_all(&log_file).unwrap();
+                std::fs::write(log_file.join("in the way"), "x").unwrap();
+                return true;
+            }
+            // The list as the merge read it is no longer the list (an edit made meanwhile): its
+            // compare-and-swap refuses.
+            false
+        }
+    }));
+    let m = merge_job(job);
+    if step == Step::Log {
+        std::fs::remove_dir_all(&log_file).unwrap();
+        std::fs::rename(&log_away, &log_file).unwrap();
+    }
+    let groups_merged = nth - 1;
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no file asked for"
+    );
+    assert!(!m.ok);
+    assert_eq!(m.merged, groups_merged);
+    let report = m.deleted.clone().expect("the Trash was chosen");
+    assert_eq!(report, super::super::delete::Report::default());
+    assert_eq!(
+        trash_merge_note(&m, &report),
+        format!(
+            "{} {}",
+            s::dup_stopped(),
+            crate::i18n::fmt(
+                crate::i18n::tmpl::dup_result_trash(),
+                &[&groups_merged, &0usize]
+            )
+        )
+    );
+    for (kept, copy) in three.pairs.iter() {
+        for p in [kept, copy] {
+            assert_eq!(
+                std::fs::read_to_string(p).unwrap(),
+                format!("the sound of {}", id(p))
+            );
+        }
+    }
+    assert!(
+        !three.bin.read_dir().unwrap().any(|_| true),
+        "nothing in the Trash"
+    );
+    // The groups before the stop are merged and remembered; from it on, the copies keep their
+    // listens. No copy is hidden: a merge that stops hides nothing.
+    let listens = listens_on_disk(&data);
+    for (i, copy) in three.copies.iter().enumerate() {
+        let on = if i < groups_merged {
+            &three.kepts[i]
+        } else {
+            copy
+        };
+        assert!(
+            listens.contains(&(on.clone(), 1_000 * (i as i64 + 1))),
+            "{copy}"
+        );
+        assert_eq!(&records::merges(&data).survivor_of(copy, &|_| false), on);
+    }
+    assert!(hidden_on_disk(&data).is_empty());
+
+    // Its Undo puts back what it changed; a list changed under it keeps the change.
+    assert_eq!(m.journal.is_empty(), step != Step::Log && nth == 1);
+    let hearts_times =
+        super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
+    assert!(undo_job(&data, &three.history, &hearts_times, &m.journal));
+    assert_eq!(listens_on_disk(&data), three.listens_before);
+    assert_eq!(hearts_on_disk(&data), three.hearts_before);
+    assert_eq!(mix_on_disk(&data), three.mix_before);
+    for copy in &three.copies {
+        assert_eq!(&records::merges(&data).survivor_of(copy, &|_| false), copy);
+    }
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+#[test]
+fn a_playlist_changed_under_the_second_group_moves_no_file() {
+    a_merge_that_stops("stop-playlist", Step::Playlist, 2);
+}
+
+#[test]
+fn a_playlist_changed_under_the_first_group_moves_no_file_and_changes_nothing() {
+    a_merge_that_stops("stop-playlist-first", Step::Playlist, 1);
+}
+
+#[test]
+fn hearts_changed_under_the_second_group_move_no_file() {
+    a_merge_that_stops("stop-hearts", Step::Favorites, 2);
+}
+
+#[test]
+fn a_log_that_cannot_be_written_for_the_second_group_moves_no_file() {
+    a_merge_that_stops("stop-log", Step::Log, 2);
+}
+
+#[test]
+fn a_log_that_cannot_be_written_for_the_first_group_moves_no_file() {
+    a_merge_that_stops("stop-log-first", Step::Log, 1);
 }
