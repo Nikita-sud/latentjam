@@ -308,6 +308,9 @@ pub struct PlaybackSession<O: SourceOpener> {
     /// Tracks that would not open while choosing the track after the current one: not tried again
     /// for that until the queue is replaced, so a settings change does not report them anew.
     failed_ahead: HashSet<TrackId>,
+    /// The renderer is not being called (the stream is suspended at rest): commands wait in
+    /// `backlog`, superseded ones are dropped there ([`park`](Self::park)).
+    parked: bool,
 }
 
 /// A decoder being kept fed, and the track it plays (for reporting an error).
@@ -395,8 +398,35 @@ impl<O: SourceOpener> PlaybackSession<O> {
             ledger: PlaybackStartLedger::new(),
             failures: Vec::new(),
             failed_ahead: HashSet::new(),
+            parked: false,
         };
         (session, renderer)
+    }
+
+    /// The renderer will not be called for a while: the output's stream is suspended while
+    /// nothing sounds. Commands are kept on this side until [`unpark`](Self::unpark), and one
+    /// that a later command makes moot is dropped here at once (with its open file), so that
+    /// seeks and settings changes made at rest hold at most the decks the renderer will need,
+    /// not one per change. Commands already handed over stay where they are, ahead of these.
+    pub fn park(&mut self) {
+        self.parked = true;
+    }
+
+    /// The renderer is called again (call before the stream resumes): what was kept goes to it, in
+    /// order, ahead of its first block.
+    pub fn unpark(&mut self) {
+        self.parked = false;
+        self.flush_backlog();
+    }
+
+    /// Whether [`park`](Self::park)ed.
+    pub fn parked(&self) -> bool {
+        self.parked
+    }
+
+    /// Commands not yet handed to the renderer.
+    pub fn held_commands(&self) -> usize {
+        self.backlog.len()
     }
 
     /// The equalizer's settings handle (the EQ page writes through it), when the equalizer runs.
@@ -1027,11 +1057,64 @@ impl<O: SourceOpener> PlaybackSession<O> {
     }
 
     fn send(&mut self, command: Command) {
+        if self.parked {
+            self.hold(command);
+            return;
+        }
         self.backlog.push_back(command);
         self.flush_backlog();
     }
 
+    /// Keeps `command` for the renderer while parked, first dropping the kept commands it makes
+    /// moot. What the renderer ends up doing is the same as with all of them, in any state it is
+    /// in, except that decks it would only have handed back never reach it:
+    ///
+    /// * a `Start` or a `Stop` drops every track and resets the run state and the fades, so
+    ///   nothing kept before it matters (a `Started` event it would have caused names a deck this
+    ///   side has already replaced, and is ignored here anyway);
+    /// * the queued track (`Queue`, `Unqueue`) is replaced, released or dropped by every later
+    ///   `Queue`, `Unqueue`, `Change`, `Start` and `Stop`, and read by nothing else (a `SetGain`
+    ///   for a dropped deck finds no deck, as it would once the deck was replaced);
+    /// * a `Change` is replaced by a later one: paused, each swaps its deck in at once; playing,
+    ///   the later one takes the earlier one's place behind the same fade. Never across a `Pause`
+    ///   or a `Resume`, whose fades a change interacts with.
+    fn hold(&mut self, command: Command) {
+        let supersedes: fn(&Command) -> bool = match &command {
+            Command::Start(..) | Command::Stop => {
+                self.backlog.clear();
+                |_| false
+            }
+            Command::Change(..) => |c| {
+                matches!(
+                    c,
+                    Command::Change(..) | Command::Queue(_) | Command::Unqueue
+                )
+            },
+            Command::Queue(_) | Command::Unqueue => {
+                |c| matches!(c, Command::Queue(_) | Command::Unqueue)
+            }
+            _ => |_| false,
+        };
+        let mut row = self.backlog.len();
+        while row > 0 {
+            row -= 1;
+            match &self.backlog[row] {
+                Command::Start(..) | Command::Stop | Command::Pause | Command::Resume => break,
+                kept if supersedes(kept) => {
+                    // Dropped here: its file closes on this thread, and its decoder's pump stops
+                    // at the next poll (nobody reads its ring).
+                    self.backlog.remove(row);
+                }
+                _ => {}
+            }
+        }
+        self.backlog.push_back(command);
+    }
+
     fn flush_backlog(&mut self) {
+        if self.parked {
+            return;
+        }
         while let Some(command) = self.backlog.pop_front() {
             match self.commands.try_send(command) {
                 Ok(()) => {}
@@ -1061,9 +1144,16 @@ impl SessionRenderer {
 
     /// Fills `out` (interleaved, whole frames) with the next output. Never allocates or locks.
     pub fn render(&mut self, out: &mut [f32]) {
+        // Paused, the output was silence: a volume set meanwhile is taken whole, as a resume
+        // comes in from silence anyway (with the stream suspended at rest, this call may be the
+        // first since the change, which then lands under the fade-in, not in a ramp of its own).
+        let was_paused = self.state == RunState::Paused;
         self.take_commands();
         let channels = self.channels;
         let target_volume = f32::from_bits(self.status.volume_bits.load(Ordering::Relaxed));
+        if was_paused {
+            self.volume = target_volume;
+        }
         let block_samples = self.block_frames * channels;
         let total_frames = (out.len() / channels).max(1) as f32;
         let mut done_frames = 0f32;

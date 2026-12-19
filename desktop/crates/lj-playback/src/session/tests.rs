@@ -37,6 +37,29 @@ struct Spec {
 struct TestOpener {
     specs: HashMap<String, Spec>,
     opened: Vec<(String, i64)>,
+    /// Sources opened and not yet dropped, wherever they are (a kept command, the renderer).
+    live: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// A source that counts itself in [`TestOpener::live`] while it exists.
+struct Counted {
+    inner: Box<dyn PcmSource>,
+    live: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl PcmSource for Counted {
+    fn read(&mut self, out: &mut [f32]) -> usize {
+        self.inner.read(out)
+    }
+    fn ended(&self) -> bool {
+        self.inner.ended()
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl TestOpener {
@@ -93,6 +116,11 @@ impl SourceOpener for TestOpener {
         let source = FnSource::new(2, spec.frames - start, move |frame, channel| {
             sample_of(signal, start + frame, channel)
         });
+        self.live.fetch_add(1, Ordering::SeqCst);
+        let source = Counted {
+            inner: Box::new(source),
+            live: self.live.clone(),
+        };
         Ok(OpenedSource {
             source: Box::new(source),
             pump: None,
@@ -729,4 +757,153 @@ fn the_renderer_runs_on_its_own_thread() {
     assert!(worst <= 1e-6, "worst {worst}");
     session.poll();
     assert!(!session.is_playing());
+}
+
+/// What a listener does at rest: seeks, settings that choose the next track again, more seeks.
+fn changes_at_rest(session: &mut PlaybackSession<TestOpener>, crossfade: i32) {
+    for k in 0..40 {
+        session.seek_to(1_000 + k * 100);
+    }
+    session.set_repeat_mode(RepeatMode::All);
+    session.set_crossfade_seconds(2);
+    session.set_adaptive_crossfade(true);
+    session.set_repeat_mode(RepeatMode::Off);
+    session.set_adaptive_crossfade(false);
+    session.set_crossfade_seconds(crossfade);
+    session.set_volume(0.5);
+    session.edit_queue(vec![track("a"), track("b")], 0);
+    for k in 0..40 {
+        session.seek_to(8_000 + k * 10);
+    }
+}
+
+#[test]
+fn parked_changes_wait_on_this_side_and_drop_the_decks_they_replace() {
+    let opener = TestOpener::default()
+        .with("a", ramp(480_000, 0))
+        .with("b", ramp(480_000, 1_000_000));
+    let live = opener.live.clone();
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 4_800, 480);
+    session.pause();
+    run(&mut session, &mut renderer, 48_000, 480);
+    assert!(!session.status().sounding());
+    // The renderer holds a and the queued b.
+    assert_eq!(live.load(Ordering::SeqCst), 2);
+    session.park();
+    assert!(session.parked());
+    changes_at_rest(&mut session, 0);
+    for _ in 0..10 {
+        session.poll();
+    }
+    // 80 seeks opened a and the b behind it each, seven changes a b each: 167 decks. Kept: the
+    // last place of a and the b behind it, as two commands, beside the two the renderer holds.
+    assert_eq!(session.opener_mut().opened.len(), 2 + 80 * 2 + 7);
+    assert_eq!(session.held_commands(), 2);
+    assert_eq!(live.load(Ordering::SeqCst), 4);
+    // Nothing reached the renderer: rendering now (it is not called while parked) changes nothing.
+    assert_eq!(session.position_ms(), 8_390);
+
+    session.unpark();
+    assert_eq!(session.held_commands(), 0);
+    session.resume();
+    let out = left(&run(&mut session, &mut renderer, 24_000, 480));
+    // From the last place asked, in from silence over the resume's fade, then exactly the track.
+    let from = 8_390 * 48;
+    let expected = expected_ramp(0, from, 24_000);
+    let in_frames = (TRANSPORT_FADE_IN_MS as usize) * 48;
+    assert!(out[0] < expected[0] * 0.05, "{} of {}", out[0], expected[0]);
+    for (k, (&got, &plain)) in out.iter().zip(&expected).enumerate() {
+        if k < in_frames {
+            assert!(got <= plain + 1e-9, "fade-in frame {k}");
+        } else {
+            assert!(
+                (got - plain * 0.5).abs() <= 1e-6,
+                "frame {k}: {got} vs {plain}"
+            );
+        }
+    }
+    // The renderer handed back what it held: the playing deck and the queued one are left.
+    assert_eq!(live.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn what_is_kept_while_parked_plays_as_if_the_renderer_had_heard_each_change() {
+    // Gapless (no crossfade at the end) and an overlap (1 s): the queued track survives.
+    for crossfade in [0, 1] {
+        let outputs: Vec<Vec<f32>> = [false, true]
+            .into_iter()
+            .map(|parked| {
+                let opener = TestOpener::default()
+                    .with("a", level(480_000, 0.5))
+                    .with("b", level(480_000, 0.25));
+                let (mut session, mut renderer) = PlaybackSession::new(opener, config(true));
+                session.play(vec![track("a"), track("b")], 0);
+                run(&mut session, &mut renderer, 4_800, 480);
+                session.pause();
+                run(&mut session, &mut renderer, 48_000, 480);
+                if parked {
+                    session.park();
+                    changes_at_rest(&mut session, crossfade);
+                    session.unpark();
+                } else {
+                    // The stream running at rest, as before: the renderer hears each change.
+                    changes_at_rest(&mut session, crossfade);
+                    run(&mut session, &mut renderer, 24_000, 480);
+                }
+                session.resume();
+                // a from 8.39 s to its end at 10 s, then b.
+                let out = left(&run(&mut session, &mut renderer, 192_000, 480));
+                assert_eq!(session.now_playing().queue_index, 1);
+                out
+            })
+            .collect();
+        let first = outputs[0].iter().zip(&outputs[1]).position(|(a, b)| a != b);
+        assert_eq!(first, None, "crossfade {crossfade}: the outputs part");
+        let out = &outputs[1];
+        let a_end = (10_000 - 8_390) * 48;
+        let fade = (TRANSPORT_FADE_IN_MS as usize) * 48 + 240;
+        // Never a gap: sound from the end of the fade-in to past the seam.
+        assert!(out[fade..a_end + 48_000].iter().all(|&s| s > 0.1));
+        // At half volume: a is 0.25, b 0.125; a blend is neither.
+        let between = out[fade..]
+            .iter()
+            .filter(|&&s| (s - 0.25).abs() > 0.005 && (s - 0.125).abs() > 0.005)
+            .count();
+        if crossfade == 0 {
+            assert_eq!(between, 0, "a gapless seam has no blend");
+        } else {
+            assert!(between > 40_000, "{between} frames of overlap");
+        }
+    }
+}
+
+#[test]
+fn a_start_or_a_stop_while_parked_makes_everything_kept_before_it_moot() {
+    let opener = TestOpener::default()
+        .with("a", ramp(480_000, 0))
+        .with("b", ramp(480_000, 1_000_000));
+    let live = opener.live.clone();
+    let (mut session, mut renderer) = PlaybackSession::new(opener, config(false));
+    session.play(vec![track("a"), track("b")], 0);
+    run(&mut session, &mut renderer, 4_800, 480);
+    session.pause();
+    run(&mut session, &mut renderer, 48_000, 480);
+    session.park();
+    session.seek_to(3_000);
+    session.set_repeat_mode(RepeatMode::All);
+    assert_eq!(session.held_commands(), 2);
+    session.stop();
+    assert_eq!(session.held_commands(), 1);
+    // The renderer's a and b; the kept Stop holds nothing.
+    assert_eq!(live.load(Ordering::SeqCst), 2);
+    session.play_at(1);
+    // A start: its deck and the one queued behind it (repeat all: a).
+    assert_eq!(session.held_commands(), 2);
+    assert_eq!(live.load(Ordering::SeqCst), 4);
+    session.unpark();
+    let out = left(&run(&mut session, &mut renderer, 4_800, 480));
+    assert_eq!(out, expected_ramp(1_000_000, 0, 4_800));
+    assert_eq!(live.load(Ordering::SeqCst), 2);
 }
