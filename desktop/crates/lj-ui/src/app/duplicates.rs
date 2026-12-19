@@ -1096,6 +1096,6 @@ impl App {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "duplicates_tests.rs"]
 mod tests;
