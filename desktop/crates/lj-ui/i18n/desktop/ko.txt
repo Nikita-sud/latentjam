@@ -675,3 +675,19 @@ ko: 순서 및 시작 페이지
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 ko: 드래그하여 순서를 변경하세요.
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+ko: 이 저장은 도중에 멈춰 완료할 수 없었습니다. 파일이 손상되어 재생되지 않을 수 있습니다. LatentJam은 시도를 멈추기 전에 곡의 온전한 사본을 “… (original)”이라는 이름으로 파일 옆에 둡니다. 이 작업은 되돌릴 수 없습니다.
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+ko: 곡의 온전한 사본을 파일 옆에 두었습니다: %1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+ko: 아무것도 잊지 않았습니다. 곡의 온전한 사본을 파일 옆에 둘 수 없어 LatentJam이 복구에 필요한 것을 보관합니다.

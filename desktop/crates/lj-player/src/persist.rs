@@ -305,9 +305,18 @@ pub fn resume_position_ms(position_ms: i64, playing: bool) -> i64 {
 }
 
 /// Reads the saved state. A missing, unreadable, truncated or otherwise broken file is `None`:
-/// the player starts clean.
+/// the player starts clean. A file that is there but broken is kept aside as `<name>.bad`, so
+/// the next save does not silently write the queue over it.
 pub fn load(path: &Path) -> Option<SavedPlayback> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("[player] {} cannot be read: {e}", path.display());
+            let _ = lj_core::atomic_file::keep_aside(path, "player");
+            return None;
+        }
+    };
     match serde_json::from_slice::<SavedPlayback>(&bytes) {
         Ok(saved) => Some(saved.sanitized()),
         Err(e) => {
@@ -315,6 +324,7 @@ pub fn load(path: &Path) -> Option<SavedPlayback> {
                 "[player] {} is unreadable, starting clean: {e}",
                 path.display()
             );
+            let _ = lj_core::atomic_file::keep_aside(path, "player");
             None
         }
     }
@@ -382,5 +392,22 @@ mod tests {
         assert_eq!(eq.levels[2], 0);
         assert_eq!(eq.bass, BASS_RANGE.0);
         assert_eq!(eq.preamp, PREAMP_RANGE.1);
+    }
+
+    #[test]
+    fn a_torn_file_is_kept_aside_for_the_next_save_not_to_write_over() {
+        let dir = std::env::temp_dir().join(format!("lj-persist-torn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("playback.json");
+        std::fs::write(&path, br#"{"queue":[{"id":"x""#).unwrap();
+        assert!(load(&path).is_none());
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read(dir.join("playback.json.bad")).unwrap(),
+            br#"{"queue":[{"id":"x""#
+        );
+        assert!(load(&path).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

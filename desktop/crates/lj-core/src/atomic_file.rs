@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The only place that replaces stored files. A crash or a full disk mid-write must leave the old
-//! file intact, so we write a temporary file next to it and rename it over the old one.
+//! file intact, so we write a temporary file next to it, force it to the disk, rename it over the
+//! old one and force the folder. A stored file that cannot be read is kept aside
+//! ([`keep_aside`]) rather than written over by the next save.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -35,13 +37,61 @@ pub fn write_with(
             is_busy,
             &BUSY_WAITS_MS,
             std::thread::sleep,
-        )
+        )?;
+        // The rename itself must survive a power cut too. Best effort: the new file is already
+        // the real one, and a folder that cannot be opened (Windows has no handle for it) does
+        // not make the write a failure.
+        sync_folder_of(path);
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
 }
+
+/// Moves the stored file `path`, which could not be read or parsed, to "<name>.bad" beside it
+/// (one generation: an older `.bad` is replaced), so that the next save does not write over it,
+/// and says so in the log under `who`. Returns where it went.
+pub fn keep_aside(path: &Path, who: &str) -> std::io::Result<PathBuf> {
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".bad");
+    let bad = path.with_file_name(name);
+    // Windows renames onto no existing file.
+    if cfg!(windows) && bad.exists() {
+        fs::remove_file(&bad)?;
+    }
+    let moved = fs::rename(path, &bad);
+    match &moved {
+        Ok(()) => {
+            sync_folder_of(path);
+            eprintln!(
+                "[{who}] {} could not be read; it is kept as {} and the defaults are used",
+                path.display(),
+                bad.display()
+            );
+        }
+        Err(e) => eprintln!(
+            "[{who}] {} could not be read, nor kept aside ({e}); it is not written over",
+            path.display()
+        ),
+    }
+    moved.map(|()| bad)
+}
+
+#[cfg(unix)]
+fn sync_folder_of(path: &Path) {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = File::open(dir).and_then(|d| d.sync_all());
+    }
+}
+
+/// Windows has no folder handle std can open; NTFS logs the rename in order with the file.
+#[cfg(not(unix))]
+fn sync_folder_of(_path: &Path) {}
 
 /// Waits between tries while another program holds the old file open: about half a second in all,
 /// short enough for the caller to block on.
@@ -174,6 +224,25 @@ mod tests {
         write(&p, b"two").unwrap();
         assert_eq!(fs::read(&p).unwrap(), b"two");
         assert!(!temp_path(&p).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_aside_one_generation() {
+        let dir = crate::library::tests::temp_dir("atomic-aside");
+        let p = dir.join("f.json");
+        fs::write(&p, b"torn 1").unwrap();
+        let bad = keep_aside(&p, "test").unwrap();
+        assert_eq!(bad, dir.join("f.json.bad"));
+        assert!(!p.exists());
+        assert_eq!(fs::read(&bad).unwrap(), b"torn 1");
+        fs::write(&p, b"torn 2").unwrap();
+        keep_aside(&p, "test").unwrap();
+        assert_eq!(fs::read(&bad).unwrap(), b"torn 2");
+        assert!(!p.exists());
+        // Nothing there: an error, nothing made.
+        assert!(keep_aside(&p, "test").is_err());
+        assert_eq!(fs::read(&bad).unwrap(), b"torn 2");
         let _ = fs::remove_dir_all(dir);
     }
 
