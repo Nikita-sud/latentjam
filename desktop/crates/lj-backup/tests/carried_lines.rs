@@ -12,7 +12,7 @@ use std::fs;
 use common::*;
 use lj_backup::codec::{self, Snapshot};
 use lj_backup::settings::{Appearance, BackupSettings};
-use lj_backup::{BackupError, RestoreMode};
+use lj_backup::RestoreMode;
 use lj_history::files::names;
 use lj_library::playlist::{PlaylistSerializer, PLAYLISTS_FILE_NAME};
 
@@ -307,24 +307,67 @@ fn damaged_kept_lines_and_kept_lines_in_an_older_version_are_refused() {
 }
 
 #[test]
-fn kept_lines_too_large_for_a_backup_fail_the_export_plainly_and_write_nothing() {
+fn kept_lines_too_many_for_a_backup_still_make_one_with_what_fits_and_say_how_many_stayed() {
     let mut source = device(vec![titled("a", "A")]);
-    let big = format!("x{}", "y".repeat(600 * 1024));
+    // Three lines of about 300 KiB: as hex in the "K" field, about 600 KiB each, so one fits
+    // and the next two do not; the small lines after them still do.
+    let big = |c: char| format!("x{}", c.to_string().repeat(300 * 1024));
+    let (one, two, three) = (big('p'), big('q'), big('r'));
     fs::write(
         source.path().join(names::LISTENING_HISTORY),
-        format!("{big}\n"),
+        format!("{one}\n{two}\n{GARBAGE}\n{three}\n"),
+    )
+    .unwrap();
+    fs::write(source.path().join(PLAYLISTS_FILE_NAME), NEWER_PLAYLIST).unwrap();
+    source.set_hearts(&["a"]);
+    fs::write(
+        source.path().join(names::FAVORITE_TIMES),
+        format!("ft1|{}|42\nft9|later", hex("a")),
     )
     .unwrap();
     let target = source.path().join("out.ljbackup");
     let desktop = source.desktop.clone();
-    let result =
-        lj_backup::export_to_path(source.dir.path(), &mut source.library, &desktop, 5, &target);
-    match result {
-        Err(BackupError::Format(e)) => assert!(e.0.contains("too large"), "{e}"),
-        other => panic!("{other:?}"),
+    let report =
+        lj_backup::export_to_path(source.dir.path(), &mut source.library, &desktop, 5, &target)
+            .expect("the backup is made");
+    assert_eq!(2, report.kept_lines_left_out);
+    let snapshot = lj_backup::read_backup(&target).unwrap();
+    // The heart times first, then the heart times', the playlists' and the log's kept lines, each
+    // in file order, skipping what does not fit.
+    assert_eq!(Some(vec![("a".to_owned(), 42)]), snapshot.heart_times);
+    assert_eq!(vec!["ft9|later"], snapshot.kept_heart_time_lines);
+    assert_eq!(vec![NEWER_PLAYLIST], snapshot.kept_playlist_lines);
+    assert_eq!(vec![one.as_str(), GARBAGE], snapshot.kept_history_lines);
+    // The device keeps every line.
+    assert_eq!(
+        format!("{one}\n{two}\n{GARBAGE}\n{three}\n"),
+        log_of(&source)
+    );
+    // The same data gives the same choice: a second backup carries the same lines.
+    let again = codec::decode(&source.export()).unwrap();
+    assert_eq!(snapshot.kept_history_lines, again.kept_history_lines);
+    // A home the backup is restored into gets what it carries.
+    let mut home = device(vec![titled("a", "A")]);
+    let text = fs::read_to_string(&target).unwrap();
+    home.import(&text, RestoreMode::Merge);
+    assert_eq!(1, count(&log_of(&home), &one));
+    assert_eq!(0, count(&log_of(&home), &two));
+
+    // A snapshot handed to the codec as it is, without `fit_kept`, is still refused plainly.
+    let mut raw = empty_snapshot();
+    raw.kept_history_lines = vec![one.clone(), two.clone()];
+    match codec::encode(&raw) {
+        Err(e) => assert!(e.0.contains("too large"), "{e}"),
+        Ok(_) => panic!("encoded"),
     }
-    assert!(!target.exists());
-    assert_eq!(format!("{big}\n"), log_of(&source));
+    assert_eq!(1, codec::fit_kept(&mut raw));
+    assert_eq!(vec![one.clone()], raw.kept_history_lines);
+    assert!(codec::encode(&raw).is_ok());
+    // Nothing to fit: nothing changes.
+    let mut small = empty_snapshot();
+    small.kept_history_lines = vec![GARBAGE.to_owned()];
+    assert_eq!(0, codec::fit_kept(&mut small));
+    assert_eq!(vec![GARBAGE], small.kept_history_lines);
 }
 
 #[test]

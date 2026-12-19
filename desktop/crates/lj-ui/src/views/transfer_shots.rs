@@ -310,7 +310,7 @@ fn an_export_writes_a_backup_that_reads_back() {
     assert!(click_text(&r, &a, s::backup_export()).is_empty());
     let done = finish(task);
     assert!(
-        matches!(done.as_slice(), [Message::Backup(Bk::Exported(Ok(())))]),
+        matches!(done.as_slice(), [Message::Backup(Bk::Exported(Ok(0)))]),
         "{done:?}"
     );
     let _ = a.update(done.into_iter().next().unwrap());

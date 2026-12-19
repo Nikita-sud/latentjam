@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The listener's lists in the window when a file cannot be read or another writer changed it:
-//! a heart given before the window has heard of a restore keeps the restored heart times.
+//! a heart given before the window has heard of a restore keeps the restored heart times, and an
+//! export that leaves something out says how much.
 
 use std::sync::Arc;
 
@@ -10,8 +11,10 @@ use lj_history::favorite_times::FavoriteTimes;
 use lj_history::files::{names, LinesFile};
 
 use super::sound_shots::{deps, scratch, tracks};
+use crate::app::backup::Bk;
 use crate::app::extra::X;
 use crate::app::library::Lib;
+use crate::app::m3u::M3;
 use crate::app::{App, Message};
 
 fn on_disk(a: &App) -> Vec<(String, i64)> {
@@ -81,5 +84,34 @@ fn a_heart_given_before_the_window_hears_of_a_restore_keeps_the_restored_heart_t
     );
     let text = std::fs::read_to_string(data.join(names::FAVORITE_TIMES)).unwrap();
     assert!(text.ends_with("ft9|later"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_export_that_leaves_something_out_says_how_much() {
+    let root = scratch("lists-left-out");
+    let mut a = booted(&root);
+    let _ = a.update(Message::M3u(M3::Exported(Ok(("Mix.m3u8".into(), 0)))));
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some("Playlist saved as Mix.m3u8")
+    );
+    let _ = a.update(Message::M3u(M3::Exported(Ok(("Mix.m3u8".into(), 1)))));
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(
+            "Playlist saved as Mix.m3u8. 1 of its tracks isn't on this computer and was left out."
+        )
+    );
+    a.backup.busy = true;
+    let _ = a.update(Message::Backup(Bk::Exported(Ok(3))));
+    assert!(!a.backup.busy);
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(
+            "Backup exported. 3 lines of the listening history, the playlists or the heart times \
+             didn't fit in it and were left out; they stay on this computer."
+        )
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
