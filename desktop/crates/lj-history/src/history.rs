@@ -9,9 +9,10 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::error::{Error, Result};
+use crate::kotlin;
 use crate::linked::LinkedMap;
 use crate::normalization::{self, join, listen_end, marks_log_start, resumed_end, resumes};
-use crate::types::{saturating_duration_add, ListenEvent, TrackId, TrackStats};
+use crate::types::{is_later_format, saturating_duration_add, ListenEvent, TrackId, TrackStats};
 
 /// Append-only line store behind [ListeningHistory]; called only under the history's own lock.
 pub trait HistoryStore: Send {
@@ -111,16 +112,48 @@ fn aggregate(stats: &mut LinkedMap<TrackId, TrackStats>, event: &ListenEvent) {
     stats.insert(event.track_id.clone(), next);
 }
 
+/// A listen read from a line of a format later than v5, and that line, unknown fields and all.
+struct NewerLine {
+    event: Arc<ListenEvent>,
+    line: Box<str>,
+}
+
 struct Inner<S> {
     store: S,
     loaded: bool,
     events: Vec<Arc<ListenEvent>>,
     aggregates: ListenCounts,
+    /// The lines that are no listen to this build, in log order (see [ListeningHistory]).
+    unread: Vec<Box<str>>,
+    /// The listens read from a later format's line, with their lines (see [ListeningHistory]).
+    newer: Vec<NewerLine>,
 }
 
 /// The listening history (`DefaultListeningHistory`): loads the log once, keeps events in memory,
-/// appends write-through. Corrupt lines are skipped on load, never fatal. Every method takes the
-/// one lock, so a listen recorded while a merge writes waits for it instead of being overwritten.
+/// appends write-through. Every method takes the one lock, so a listen recorded while a merge
+/// writes waits for it instead of being overwritten.
+///
+/// Nothing the log holds is lost by a rewrite ([replace](Self::replace), [merge](Self::merge),
+/// [move_listens](Self::move_listens)), though this build may not understand it:
+///
+/// * A line this build cannot read (damaged, edited by hand, a later format that is not an
+///   extension of v5) is no listen here and is never fatal. It is kept as it was read and written
+///   back by every rewrite, all such lines first, in the order they had, before every listen. First
+///   because the log is read oldest first: there such a line counts as an old listen to a later
+///   build that can read it, not as the latest one, and its place does not hang on listens the
+///   rewrite may move or drop. New listens are still appended at the end. A torn last line (a crash
+///   in the middle of an append) is such a line too: the next append starts on a line of its own,
+///   and a rewrite moves the fragment to the front as a whole line.
+/// * A line of a format later than v5 is read as its v5 fields (later formats only append). While
+///   the listen stands (the same listen, or one equal to it built again) its line is written back
+///   verbatim, unknown fields included. Given to another track (a duplicates merge, or its undo)
+///   it keeps the line with only the track field changed: that field is the track in every format
+///   from v2 on, and the unknown fields belong to the listen, which is the same listen. A listen
+///   the rewrite drops goes with its line; one whose other fields the rewrite changes (no rewrite
+///   here does) is written anew in this build's format.
+/// * Only [clear](Self::clear), which removes the history on purpose, removes such lines.
+///
+/// A log with no such line (the usual case) holds nothing more than its listens.
 pub struct ListeningHistory<S: HistoryStore> {
     inner: Mutex<Inner<S>>,
     watchers: Mutex<Vec<ChangeWatch>>,
@@ -151,6 +184,8 @@ impl<S: HistoryStore> ListeningHistory<S> {
                 loaded: false,
                 events: Vec::new(),
                 aggregates: ListenCounts::new(),
+                unread: Vec::new(),
+                newer: Vec::new(),
             }),
             watchers: Mutex::new(Vec::new()),
         }
@@ -189,18 +224,31 @@ impl<S: HistoryStore> ListeningHistory<S> {
             let mut folded = ListenCounts::new();
             let mut ids: HashSet<Arc<str>> = HashSet::new();
             let mut texts: HashSet<Arc<str>> = HashSet::new();
+            let mut unread: Vec<Box<str>> = Vec::new();
+            let mut newer: Vec<NewerLine> = Vec::new();
             inner.store.read_each(&mut |line| {
                 let mut intern_id = |id: &str| TrackId(intern(&mut ids, id));
                 let mut intern_text = |text: &str| intern(&mut texts, text);
-                if let Some(event) =
-                    ListenEvent::parse_interned(line, &mut intern_id, &mut intern_text)
-                {
-                    folded.add(&event);
-                    parsed.push(Arc::new(event));
+                match ListenEvent::parse_interned(line, &mut intern_id, &mut intern_text) {
+                    Some(event) => {
+                        folded.add(&event);
+                        let event = Arc::new(event);
+                        if is_later_format(line) {
+                            newer.push(NewerLine {
+                                event: Arc::clone(&event),
+                                line: Box::from(line),
+                            });
+                        }
+                        parsed.push(event);
+                    }
+                    None if line.trim().is_empty() => {}
+                    None => unread.push(Box::from(line)),
                 }
             })?;
             inner.events = parsed;
             inner.aggregates = folded;
+            inner.unread = unread;
+            inner.newer = newer;
             inner.loaded = true;
         }
         Ok(inner)
@@ -244,7 +292,8 @@ impl<S: HistoryStore> ListeningHistory<S> {
         Ok(first_plausible_start_ms(&self.loaded()?.events))
     }
 
-    /// Replaces the complete log with [events], oldest first (local backup restore).
+    /// Replaces the complete log with [events], oldest first (local backup restore). The lines this
+    /// build cannot read stay (see [ListeningHistory]).
     pub fn replace(&self, events: Vec<ListenEvent>) -> Result<()> {
         let written = {
             let mut inner = self.loaded()?;
@@ -296,17 +345,22 @@ impl<S: HistoryStore> ListeningHistory<S> {
             inner.loaded = false;
             inner.events = Vec::new();
             inner.aggregates = ListenCounts::new();
+            inner.unread = Vec::new();
+            inner.newer = Vec::new();
         }
         self.changed();
     }
 
-    /// Removes the complete local listening history, on disk and in memory.
+    /// Removes the complete local listening history, on disk and in memory, the lines this build
+    /// cannot read included.
     pub fn clear(&self) -> Result<()> {
         {
             let mut inner = self.loaded()?;
             inner.store.clear()?;
             inner.events.clear();
             inner.aggregates = ListenCounts::new();
+            inner.unread = Vec::new();
+            inner.newer = Vec::new();
         }
         self.changed();
         Ok(())
@@ -369,6 +423,8 @@ fn intern(pool: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
 }
 
 /// Publishes [replacement] to the store and then to memory; a failed write leaves memory as it was.
+/// The lines this build cannot read go first, and a later format's line stands for its listen
+/// (see [ListeningHistory]).
 fn write_all<S: HistoryStore>(
     inner: &mut Inner<S>,
     replacement: Vec<Arc<ListenEvent>>,
@@ -377,13 +433,133 @@ fn write_all<S: HistoryStore>(
     for event in &replacement {
         aggregates.add(event);
     }
+    let Inner {
+        store,
+        unread,
+        newer,
+        ..
+    } = inner;
     // Lines are serialized as the store asks for them.
-    inner
-        .store
-        .replace_all(&mut replacement.iter().map(|e| e.serialize()))?;
+    let newer = if unread.is_empty() && newer.is_empty() {
+        store.replace_all(&mut replacement.iter().map(|e| e.serialize()))?;
+        Vec::new()
+    } else {
+        let mut kept = kept_newer_lines(newer, &replacement);
+        store.replace_all(&mut unread.iter().map(|line| line.to_string()).chain(
+            replacement.iter().enumerate().map(|(i, e)| {
+                kept.get(&i)
+                    .map_or_else(|| e.serialize(), |line| line.to_string())
+            }),
+        ))?;
+        let mut indices: Vec<usize> = kept.keys().copied().collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .filter_map(|i| {
+                kept.remove(&i).map(|line| NewerLine {
+                    event: Arc::clone(&replacement[i]),
+                    line,
+                })
+            })
+            .collect()
+    };
+    inner.newer = newer;
     inner.events = replacement;
     inner.aggregates = aggregates;
     Ok(())
+}
+
+/// Which listens of [replacement] (by index) are written as the later format's line they were read
+/// from: the same shared listen first; then a listen built again with every field equal but
+/// perhaps the track, whose line then gets the new track ([with_track]). Each line stands for one
+/// listen at most.
+fn kept_newer_lines(
+    newer: &[NewerLine],
+    replacement: &[Arc<ListenEvent>],
+) -> HashMap<usize, Box<str>> {
+    let mut kept: HashMap<usize, Box<str>> = HashMap::new();
+    if newer.is_empty() {
+        return kept;
+    }
+    let by_identity: HashMap<*const ListenEvent, usize> = newer
+        .iter()
+        .enumerate()
+        .map(|(n, kept)| (Arc::as_ptr(&kept.event), n))
+        .collect();
+    let mut used = vec![false; newer.len()];
+    for (i, event) in replacement.iter().enumerate() {
+        if let Some(&n) = by_identity.get(&Arc::as_ptr(event)) {
+            if !used[n] {
+                used[n] = true;
+                kept.insert(i, newer[n].line.clone());
+            }
+        }
+    }
+    let mut by_time: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (n, line) in newer.iter().enumerate().filter(|(n, _)| !used[*n]) {
+        by_time
+            .entry((line.event.started_at_ms, line.event.played_ms))
+            .or_default()
+            .push(n);
+    }
+    if by_time.is_empty() {
+        return kept;
+    }
+    for (i, event) in replacement.iter().enumerate() {
+        if kept.contains_key(&i) {
+            continue;
+        }
+        let Some(candidates) = by_time.get_mut(&(event.started_at_ms, event.played_ms)) else {
+            continue;
+        };
+        let Some(at) = candidates
+            .iter()
+            .position(|&n| equal_but_the_track(&newer[n].event, event))
+        else {
+            continue;
+        };
+        let n = candidates.remove(at);
+        let read = &newer[n];
+        let line = if read.event.track_id == event.track_id {
+            read.line.clone()
+        } else {
+            with_track(&read.line, &event.track_id)
+        };
+        kept.insert(i, line);
+    }
+    kept
+}
+
+fn equal_but_the_track(read: &ListenEvent, written: &ListenEvent) -> bool {
+    let ListenEvent {
+        track_id: _,
+        started_at_ms,
+        played_ms,
+        track_duration_ms,
+        completed,
+        skipped,
+        shuffle_mode,
+        listened_ms,
+        origin,
+    } = written;
+    read.started_at_ms == *started_at_ms
+        && read.played_ms == *played_ms
+        && read.track_duration_ms == *track_duration_ms
+        && read.completed == *completed
+        && read.skipped == *skipped
+        && read.shuffle_mode == *shuffle_mode
+        && read.listened_ms == *listened_ms
+        && read.origin == *origin
+}
+
+/// [line] with its second field, the hex-escaped track id, now [track]'s. A later format's line
+/// that was read holds at least fourteen fields.
+fn with_track(line: &str, track: &TrackId) -> Box<str> {
+    let mut fields = line.splitn(3, '|');
+    let (Some(version), Some(_), Some(rest)) = (fields.next(), fields.next(), fields.next()) else {
+        return Box::from(line);
+    };
+    format!("{version}|{}|{rest}", kotlin::encode_hex(track.as_str())).into_boxed_str()
 }
 
 /// A [HistoryStore] in memory (tests, and a history kept off while recording is disabled).

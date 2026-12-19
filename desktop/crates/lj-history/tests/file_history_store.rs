@@ -212,9 +212,11 @@ fn replace_rewrites_a_log_it_cannot_decode() {
         ])
         .unwrap();
 
-    // The replacement carries no listenedMs, so its line ends with an empty last field.
+    // The replacement carries no listenedMs, so its line ends with an empty last field. The
+    // damaged line is no listen but is kept, first and as it was read (each byte that is not UTF-8
+    // read as U+FFFD); the phone drops it here.
     assert_eq!(
-        format!("{FIRST_LINE_WITHOUT_LISTENED_MS}\n").into_bytes(),
+        format!("v3|\u{FFFD}\u{FFFD}\n{FIRST_LINE_WITHOUT_LISTENED_MS}\n").into_bytes(),
         dir.bytes_at(LOG)
     );
 }
