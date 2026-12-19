@@ -159,6 +159,9 @@ pub enum MergeError {
     Undeletable,
     /// The copies' files could not be deleted; their references had moved.
     Delete(String),
+    /// Where the copies went, or their "not in SMART" marks, could not be written; their
+    /// references had moved.
+    Record(String),
 }
 
 impl fmt::Display for MergeError {
@@ -172,6 +175,7 @@ impl fmt::Display for MergeError {
                 f.write_str("Some duplicate copies cannot be deleted from this source")
             }
             MergeError::Delete(e) => write!(f, "the copies' files could not be deleted: {e}"),
+            MergeError::Record(e) => write!(f, "the merge could not be recorded: {e}"),
         }
     }
 }
@@ -472,6 +476,25 @@ pub fn perform_duplicate_merge(
     history: &dyn MergeHistory,
     hooks: MergeHooks<'_>,
 ) -> MergeOutcome {
+    let groups: Vec<(Vec<TrackDescriptor>, String)> = merges
+        .iter()
+        .map(|(group, survivor)| {
+            let tracks = group.copies.iter().map(|c| c.track.clone()).collect();
+            (tracks, survivor.clone())
+        })
+        .collect();
+    perform_merge_of(&groups, playlists, favorites, history, hooks)
+}
+
+/// [`perform_duplicate_merge`] over groups given as their tracks, each with the id of the one
+/// that stays (as a record of a merge under way gives them, `crate::pending`).
+pub fn perform_merge_of(
+    groups: &[(Vec<TrackDescriptor>, String)],
+    playlists: &dyn MergePlaylists,
+    favorites: &dyn MergeFavorites,
+    history: &dyn MergeHistory,
+    hooks: MergeHooks<'_>,
+) -> MergeOutcome {
     let MergeHooks {
         mut hide,
         mut delete,
@@ -481,17 +504,24 @@ pub fn perform_duplicate_merge(
         mut data_changed,
     } = hooks;
     let mut outcome = MergeOutcome::default();
-    if delete.is_some() && !can_delete_duplicate_files(merges, &*can_delete) {
-        outcome.error = Some(MergeError::Undeletable);
-        return outcome;
+    if delete.is_some() {
+        let mut seen = HashSet::new();
+        let copies: Vec<&TrackDescriptor> = groups
+            .iter()
+            .flat_map(|(tracks, survivor)| tracks.iter().filter(move |t| t.id.0 != *survivor))
+            .filter(|t| seen.insert(t.id.0.clone()))
+            .collect();
+        if copies.is_empty() || !copies.iter().all(|t| can_delete(t)) {
+            outcome.error = Some(MergeError::Undeletable);
+            return outcome;
+        }
     }
     let mut losers: Vec<TrackDescriptor> = Vec::new();
     let mut failure: Option<MergeError> = None;
-    for (group, survivor) in merges {
-        let tracks: Vec<TrackDescriptor> = group.copies.iter().map(|c| c.track.clone()).collect();
+    for (tracks, survivor) in groups {
         let mut gone: Vec<TrackDescriptor> = Vec::new();
         let result = merge_duplicate_group(
-            &tracks,
+            tracks,
             survivor,
             playlists,
             favorites,
