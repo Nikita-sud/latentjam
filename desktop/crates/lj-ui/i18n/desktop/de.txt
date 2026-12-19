@@ -90,6 +90,16 @@ de: Ein Musikordner kann gerade nicht gelesen werden
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 de: Schließe das Laufwerk oder die Netzwerkfreigabe an, auf der er liegt, und aktualisiere dann. Seine Titel und ihre Analyse bleiben erhalten.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+de: Ein Musikordner enthält gerade keine Musik
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+de: Seine Titel und ihre Analyse bleiben erhalten, bis sie wieder da sind. Liegt er auf einem Laufwerk oder einer Netzwerkfreigabe, verbinde sie und aktualisiere dann.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -194,6 +204,12 @@ de: M3U-Playlists
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
 de: Playlist gespeichert als %1$s
+
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+de: Diese Liste kann gerade nicht gelesen werden, daher wurde sie nicht exportiert. Es wurde nichts geschrieben.
 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
@@ -379,6 +395,12 @@ de: Entfernst du einen Ordner, liest LatentJam ihn nur nicht mehr; seine Dateien
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 de: Kann gerade nicht gelesen werden. Seine Titel und ihre Analyse bleiben erhalten, bis er wieder da ist.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+de: Kann gelesen werden, aber seine Titel sind gerade nicht darin. Sie und ihre Analyse bleiben erhalten, bis sie wieder da sind.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

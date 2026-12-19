@@ -131,6 +131,10 @@ add_folder_hint : Add a folder with your music. LatentJam reads it where it is a
 ## now (unplugged, not mounted, unreachable).
 library_away : A music folder can't be read right now
 library_away_hint : Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+library_emptied : A music folder has no music in it right now
+library_emptied_hint : Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
 ## Button: read the music folders again.
 refresh : Refresh
 refreshing = settings_library_refreshing
@@ -259,6 +263,9 @@ relative_paths_body = settings_playlist_relative_paths_body
 m3u_files : M3U playlists
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 m3u_exported : Playlist saved as %1$s
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+export_list_unreadable : This list can't be read right now, so it was not exported. Nothing was written.
 ## The import report: why a line of an M3U file found no track.
 m3u_not_in_library : Not in your library
 m3u_ambiguous : More than one track matches
@@ -482,6 +489,9 @@ folder_remove_note : Removing a folder only stops LatentJam reading it; its file
 ## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
 ## share not mounted).
 folder_away : Can't be read right now. Its songs and their analysis are kept until it is back.
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+folder_emptied : Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
 hidden_tracks = settings_hidden_tracks
 hidden_tracks_body = settings_hidden_tracks_body
 hidden_tracks_empty = settings_hidden_tracks_empty

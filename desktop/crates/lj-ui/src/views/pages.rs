@@ -1006,6 +1006,21 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
                 Some(Message::Refresh),
             )),
         ),
+        // Folders read but showing none of their songs: not "can't be read", and not "no music"
+        // either, since their songs are kept.
+        None if !app.x.scan_reach.emptied_folders().is_empty() => empty_state(
+            p,
+            s::library_emptied(),
+            s::library_emptied_hint(),
+            Some(kind_button(
+                app.look,
+                Kind::Filled,
+                s::refresh(),
+                None,
+                40.0,
+                Some(Message::Refresh),
+            )),
+        ),
         None => {
             let action = row![
                 kind_button(

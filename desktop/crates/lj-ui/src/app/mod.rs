@@ -867,6 +867,7 @@ impl App {
     /// Called after every message; a comparison of a few numbers when nothing changed.
     pub fn sync_smart(&mut self) {
         let smart = self.deps.smart.clone();
+        let first_favorites = self.x.stores.take_first_favorites();
         let stores = &self.x.stores;
         if self.smart_sent.lists != Some(stores.lists_revision) {
             self.smart_sent.lists = Some(stores.lists_revision);
@@ -875,7 +876,12 @@ impl App {
             // revision on again.
             if stores.favorites_known {
                 // The heart times follow the same changes (`launchFavoriteRecorder`,
-                // AppGraph.kt:359).
+                // AppGraph.kt:359). The list as first read goes first: a heart given with that
+                // read is a change to it, and gets its time.
+                if let Some(first) = &first_favorites {
+                    self.hearts
+                        .observe(first, self.settings.save_history, self.clock.now_ms());
+                }
                 self.hearts.observe(
                     &stores.favorite_list,
                     self.settings.save_history,

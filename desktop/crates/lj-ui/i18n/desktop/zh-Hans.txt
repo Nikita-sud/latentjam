@@ -90,6 +90,16 @@ zh-Hans: 暂时无法读取某个音乐文件夹
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 zh-Hans: 请连接它所在的驱动器或网络共享，然后刷新。其中的歌曲及其分析都会保留。
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+zh-Hans: 某个音乐文件夹中目前没有音乐
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+zh-Hans: 其中的歌曲及其分析会一直保留，直到它们回来。如果它位于驱动器或网络共享上，请连接后刷新。
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -194,6 +204,12 @@ zh-Hans: M3U 播放列表
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
 zh-Hans: 播放列表已另存为 %1$s
+
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+zh-Hans: 目前无法读取此列表，因此未导出。未写入任何内容。
 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
@@ -379,6 +395,12 @@ zh-Hans: 移除文件夹只会让 LatentJam 停止读取它，其中的文件仍
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 zh-Hans: 暂时无法读取。在它恢复之前，其中的歌曲及其分析都会保留。
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+zh-Hans: 可以读取，但其中的歌曲目前不在。歌曲及其分析会一直保留，直到它们回来。
 
 [remember_searches_body]
 en: Show what you searched for before you type.

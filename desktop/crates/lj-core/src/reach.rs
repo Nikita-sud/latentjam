@@ -15,6 +15,11 @@
 //! still there goes, and a folder deleted inside one that still lists something goes; a track
 //! outside every walked folder (its folder was removed from the list, or the list was lost) is
 //! not vouched for and is kept, as the phone keeps the analysis of a folder it no longer shows.
+//!
+//! What the window says of a listed folder follows why its tracks were kept: one that could not
+//! be read (all of it, or a folder or file in it) is *away*; one that was read whole but showed
+//! nothing where known tracks were (emptied, or a mount point left empty) is *emptied*: it can
+//! be read, and saying otherwise would be wrong. Both keep their tracks the same way.
 
 use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
@@ -40,10 +45,18 @@ pub struct ScanReach {
     /// Keys of files that are away, sorted.
     #[serde(default)]
     away_files: Vec<String>,
+    /// Key prefixes of the away folders whose listing failed or was cut short (or that could not
+    /// be looked at), sorted: `away_dirs` less the ones that only listed nothing.
+    #[serde(skip)]
+    unseen_dirs: Vec<String>,
     /// The listed folders with known tracks away under them (or that could not be read at all),
     /// as the list has them: what the window tells the listener about.
     #[serde(skip)]
     away_folders: Vec<PathBuf>,
+    /// The listed folders, none of them away, with known tracks kept only because a folder in
+    /// them (or the folder itself) was read and showed nothing.
+    #[serde(skip)]
+    emptied_folders: Vec<PathBuf>,
 }
 
 /// The key prefix every path under `dir` starts with: its key and a separator.
@@ -99,6 +112,13 @@ impl ScanReach {
     pub fn away_folders(&self) -> &[PathBuf] {
         &self.away_folders
     }
+
+    /// The listed folders that could be read but showed nothing where known tracks were (an
+    /// emptied folder, a mount point left empty): their tracks are kept as an away folder's are,
+    /// but nothing of them is unreadable. Never one of [`ScanReach::away_folders`].
+    pub fn emptied_folders(&self) -> &[PathBuf] {
+        &self.emptied_folders
+    }
 }
 
 /// `true`: the list given is the whole library ([`ScanReach::everywhere`]); `false`: it vouches
@@ -119,6 +139,8 @@ impl From<bool> for ScanReach {
 pub(crate) struct ReachBuilder {
     roots: Vec<(PathBuf, String)>,
     away_dirs: Vec<String>,
+    /// Folders read whole that showed nothing (away too, for what is kept).
+    empty_dirs: Vec<String>,
     away_files: Vec<String>,
     /// Roots whose own listing failed.
     unreadable_roots: Vec<PathBuf>,
@@ -131,6 +153,11 @@ impl ReachBuilder {
 
     pub(crate) fn away_dir(&mut self, dir: &Path) {
         self.away_dirs.push(dir_prefix(dir));
+    }
+
+    /// A folder read whole that showed nothing: away for what is kept, but readable.
+    pub(crate) fn empty_dir(&mut self, dir: &Path) {
+        self.empty_dirs.push(dir_prefix(dir));
     }
 
     pub(crate) fn away_file(&mut self, file: &Path) {
@@ -148,6 +175,10 @@ impl ReachBuilder {
     pub(crate) fn finish(mut self) -> ScanReach {
         self.away_dirs.sort_unstable();
         self.away_dirs.dedup();
+        let unseen_dirs = self.away_dirs.clone();
+        self.away_dirs.append(&mut self.empty_dirs);
+        self.away_dirs.sort_unstable();
+        self.away_dirs.dedup();
         self.away_files.sort_unstable();
         self.away_files.dedup();
         let (root_dirs, roots) = self.roots.into_iter().unzip();
@@ -157,14 +188,17 @@ impl ReachBuilder {
             root_dirs,
             away_dirs: self.away_dirs,
             away_files: self.away_files,
+            unseen_dirs,
             away_folders: self.unreadable_roots,
+            emptied_folders: Vec::new(),
         }
     }
 }
 
 impl ScanReach {
     /// Notes a track known from an earlier scan, not found by this one and kept: the listed
-    /// folders it is under are away. Not for a file that was listed but only not looked at (a
+    /// folders it is under are away, or emptied when every folder on the way down to it could be
+    /// read and only showed nothing. Not for a file that was listed but only not looked at (a
     /// cloud placeholder): its folder could be read, and saying otherwise would be wrong.
     pub(crate) fn keep(&mut self, id: &str) {
         if self
@@ -174,9 +208,24 @@ impl ScanReach {
         {
             return;
         }
+        let unseen = id
+            .char_indices()
+            .filter(|&(_, c)| c == MAIN_SEPARATOR)
+            .any(|(i, _)| {
+                self.unseen_dirs
+                    .binary_search_by(|k| k.as_str().cmp(&id[..=i]))
+                    .is_ok()
+            });
         for (dir, prefix) in self.root_dirs.iter().zip(&self.roots) {
-            if id.starts_with(prefix.as_str()) && !self.away_folders.contains(dir) {
+            if !id.starts_with(prefix.as_str()) || self.away_folders.contains(dir) {
+                continue;
+            }
+            if unseen {
+                // Away wins: something in it could not be read.
+                self.emptied_folders.retain(|d| d != dir);
                 self.away_folders.push(dir.clone());
+            } else if !self.emptied_folders.contains(dir) {
+                self.emptied_folders.push(dir.clone());
             }
         }
     }
