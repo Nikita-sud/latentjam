@@ -673,12 +673,37 @@ impl PlayerCore {
         }
     }
 
+    /// The session is to sound: the stream runs (resumed if it was suspended), and the renderer
+    /// takes what was kept for it before its first block.
     fn wake_output(&mut self) {
         self.quiet_since = None;
         if self.output_paused {
+            if let Some(s) = self.session.as_mut() {
+                s.unpark();
+            }
             self.output.set_paused(false);
             self.output_paused = false;
         }
+    }
+
+    /// Nothing sounds: the stream is suspended, and the session keeps what it would tell the
+    /// renderer until [`wake_output`](Self::wake_output).
+    fn suspend_output(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.park();
+        }
+        self.output.set_paused(true);
+        self.output_paused = true;
+    }
+
+    /// Whether the session wants the renderer to run now: it plays (or was just told to). A
+    /// command that leaves it paused (volume, repeat, shuffle, a queue edit, a seek, Next or
+    /// Previous at rest, a setting) needs no sound: the session applies it on this side, keeps
+    /// what the renderer must hear until the stream runs again, and a suspended stream stays
+    /// suspended. A stream still running (a pause fading out, its half second of quiet) is left to
+    /// [`tick`](Self::tick), which suspends it once quiet.
+    fn wants_sound(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.is_playing())
     }
 
     // ----- commands -----
@@ -946,11 +971,16 @@ impl PlayerCore {
             Command::Shutdown | Command::NextStartFrom(_) | Command::Wake => {}
         }
         self.smart_top_up();
-        self.wake_output();
         self.apply_sleep_requests();
+        let sounding = self.wants_sound();
+        if sounding {
+            self.wake_output();
+        }
         self.follow_output();
         let now = (self.clock)();
-        self.publish(now, false);
+        // At rest no tick follows to publish a moved position later (a seek within half a second
+        // of the last state would otherwise stay unseen): the command's result goes out whole.
+        self.publish(now, !sounding);
     }
 
     /// The curve of `settings`; the output level stays the output's own.
@@ -1566,8 +1596,7 @@ impl PlayerCore {
             } else {
                 let since = *self.quiet_since.get_or_insert(now);
                 if !self.output_paused && now - since >= QUIET_MS {
-                    self.output.set_paused(true);
-                    self.output_paused = true;
+                    self.suspend_output();
                 }
             }
         }
