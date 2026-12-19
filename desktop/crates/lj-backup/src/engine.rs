@@ -148,6 +148,11 @@ pub struct RestoreReport {
     /// nothing for them while this device holds data in them, and does not count its records
     /// ([`Snapshot::complete`]), so it cannot show it was not cut short there.
     pub sections_kept: Vec<Section>,
+    /// The section a replace merged instead, the device keeping what the file lacks there: the
+    /// file does not count its records, so a cut at the end of a line could have shortened the
+    /// section its last record is in ([`Snapshot::last_record`]), and the file cannot show it was
+    /// not cut short there. At most one; only one this device holds data in.
+    pub sections_merged: Vec<Section>,
 }
 
 /// The settings the desktop has a switch for, as the backup speaks of them. The UI hands its
@@ -336,8 +341,6 @@ struct Stores {
     searches: RecentSearches<MemoryLinesStore>,
     hidden: BTreeSet<String>,
     exclusions: SmartExclusions<MemoryLinesStore>,
-    /// The exclusions' store, shared: it holds what they wrote.
-    exclusions_lines: MemoryLinesStore,
     dismissals: Option<String>,
     merges: Option<String>,
 }
@@ -361,7 +364,6 @@ impl Stores {
             ),
             None => BTreeSet::new(),
         };
-        let exclusions_lines = MemoryLinesStore::new(lines(files, names::SMART_EXCLUSIONS));
         Ok(Stores {
             playlists,
             favorites: lj_history::favorites::Favorites::new(MemoryLinesStore::new(lines(
@@ -374,8 +376,10 @@ impl Stores {
             ))),
             searches: RecentSearches::new(MemoryLinesStore::new(searches)),
             hidden,
-            exclusions: SmartExclusions::new(exclusions_lines.clone()),
-            exclusions_lines,
+            exclusions: SmartExclusions::new(MemoryLinesStore::new(lines(
+                files,
+                names::SMART_EXCLUSIONS,
+            ))),
             dismissals: files
                 .get(DUPLICATE_DISMISSALS_FILE)
                 .and_then(Option::as_ref)
@@ -493,6 +497,19 @@ fn playlist_lines_with_kept(current: Vec<String>, kept: &[String]) -> Vec<String
     for line in kept {
         if is_unread_playlist_line(line) && present.insert(line.clone()) {
             out.push(line.clone());
+        }
+    }
+    out
+}
+
+/// The lines of `smart_exclusions.txt` a restore starts from: the device's own, then the backup's
+/// kept lines it does not hold yet (the store writes them back after its exclusions).
+fn exclusion_lines_with_kept(current: Vec<String>, kept: &[String]) -> Vec<String> {
+    let mut present: HashSet<String> = current.iter().cloned().collect();
+    let mut out = current;
+    for line in lj_history::smart_exclusions::unread_lines(kept) {
+        if present.insert(line.clone()) {
+            out.push(line);
         }
     }
     out
@@ -623,9 +640,14 @@ pub fn capture<L: BackupLibrary + ?Sized>(
             .into_iter()
             .filter(|line| is_unread_playlist_line(line))
             .collect(),
+        kept_exclusion_lines: lj_history::smart_exclusions::unread_lines(&lines(
+            files,
+            names::SMART_EXCLUSIONS,
+        )),
         heart_times: Some(heart_times),
         kept_heart_time_lines,
         complete: true,
+        last_record: None,
     };
     codec::validate(&snapshot)?;
     Ok(snapshot)
@@ -651,6 +673,16 @@ fn merge_occurrences(existing: &[String], imported: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// The id a restored playlist, the `index`-th of the backup, takes instead of `id`, which is
+/// `used`: `<id>-imported-<index + 1>`, with `-1` added until it is free (`mergePlaylists`).
+fn unclashing_id(id: &str, index: usize, used: &dyn Fn(&str) -> bool) -> String {
+    let mut candidate = format!("{id}-imported-{}", index + 1);
+    while used(&candidate) {
+        candidate.push_str("-1");
+    }
+    candidate
 }
 
 /// `mergePlaylists`: by id first, then by a name (ignoring case) no other has taken, else new.
@@ -699,11 +731,7 @@ fn merge_playlists(
             let unique = if !used.contains(playlist.id.as_str()) {
                 playlist.id.clone()
             } else {
-                let mut candidate = format!("{}-imported-{}", playlist.id, index + 1);
-                while used.contains(candidate.as_str()) {
-                    candidate.push_str("-1");
-                }
-                candidate
+                unclashing_id(&playlist.id, index, &|id| used.contains(id))
             };
             let mut added = playlist.clone();
             added.id = unique;
@@ -833,12 +861,24 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
 ) -> Result<Plan, BackupError> {
     codec::validate(snapshot)?;
     let stores = Stores::load(files)?;
-    let sections_kept = if mode == RestoreMode::Replace && !snapshot.complete {
-        unproven_emptying(snapshot, sections, &stores, files)?
+    let (sections_kept, sections_merged) = if mode == RestoreMode::Replace && !snapshot.complete {
+        (
+            unproven_emptying(snapshot, sections, &stores, files)?,
+            cut_section(snapshot, sections, &stores, files)?,
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let sections = &without(sections, &sections_kept);
+    // A section a replace merges instead (`sections_merged`): the device keeps what the file
+    // lacks there.
+    let mode_of = |section: Section| {
+        if sections_merged.contains(&section) {
+            RestoreMode::Merge
+        } else {
+            mode
+        }
+    };
     let current_tracks = distinct_tracks(library.all_known_tracks()?);
     let resolver = Resolver::new(&current_tracks, &snapshot.tracks);
     let confirmed: HashMap<&str, Option<String>> = snapshot
@@ -875,8 +915,14 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         }
     }
     let lookup = |id: &str| -> Option<String> { resolved.get(id).cloned().flatten() };
-    let survivor_of =
-        merged_copy_survivors(snapshot, mode, sections, &stores, &current_tracks, &lookup);
+    let survivor_of = merged_copy_survivors(
+        snapshot,
+        mode_of(Section::HiddenTracks),
+        sections,
+        &stores,
+        &current_tracks,
+        &lookup,
+    );
 
     let mut report = RestoreReport {
         completed_sections: Vec::new(),
@@ -893,6 +939,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         duplicate_decisions_not_kept: 0,
         settings: None,
         sections_kept,
+        sections_merged: sections_merged.clone(),
     };
     let mut writes: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
@@ -934,18 +981,31 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             .flat_map(|line| lj_library::playlist::ids_in_unread(line))
             .collect();
         let playlists = DefaultPlaylists::new(MemoryPlaylists { lines });
-        playlists.update(|stored| match mode {
+        playlists.update(|stored| match mode_of(Section::Playlists) {
             // A backup carries no cover: a playlist on this device keeps the one it has.
             RestoreMode::Replace => {
                 let covers: HashMap<String, Option<String>> = stored
                     .into_iter()
                     .map(|p| (p.id, p.custom_artwork_ref))
                     .collect();
+                // The device's unread lines stay beside the backup's playlists: one whose id such
+                // a line may hold takes another, as a merge's new one does, so no two lines of
+                // the file name one id.
+                let mut used: HashSet<String> = imported
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .chain(unread_ids.iter().cloned())
+                    .collect();
                 imported
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(index, p)| {
                         let mut p = p.clone();
                         p.custom_artwork_ref = covers.get(&p.id).cloned().flatten();
+                        if unread_ids.contains(&p.id) {
+                            p.id = unclashing_id(&p.id, index, &|id| used.contains(id));
+                            used.insert(p.id.clone());
+                        }
                         p
                     })
                     .collect()
@@ -968,7 +1028,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             .filter(|id| seen.insert(id.clone()))
             .map(lj_history::TrackId::new)
             .collect();
-        match mode {
+        match mode_of(Section::Favorites) {
             RestoreMode::Replace => stores.favorites.replace(&imported)?,
             RestoreMode::Merge => {
                 let current = stores.favorites.all()?;
@@ -988,7 +1048,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
         let device_times = lines(files, names::FAVORITE_TIMES);
         let times = restored_heart_times(
             snapshot,
-            mode,
+            mode_of(Section::Favorites),
             device_times.clone(),
             &hearts,
             &|id: &str| lookup(id).map(|id| survivor_of(&id)),
@@ -1016,9 +1076,9 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             lines(files, names::LISTENING_HISTORY),
             &snapshot.kept_history_lines,
             &track_of,
-            mode,
+            mode_of(Section::ListeningHistory),
         )));
-        report.listening_events_applied = match mode {
+        report.listening_events_applied = match mode_of(Section::ListeningHistory) {
             RestoreMode::Replace => {
                 let count = imported.len();
                 history.replace(imported)?;
@@ -1041,7 +1101,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     }
 
     if sections.recent_searches {
-        match mode {
+        match mode_of(Section::RecentSearches) {
             RestoreMode::Replace => stores.searches.replace(&snapshot.recent_searches)?,
             RestoreMode::Merge => stores.searches.merge(&snapshot.recent_searches)?,
         }
@@ -1060,7 +1120,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             .iter()
             .filter_map(|id| lookup(id))
             .collect();
-        let hidden: BTreeSet<String> = match mode {
+        let hidden: BTreeSet<String> = match mode_of(Section::HiddenTracks) {
             RestoreMode::Replace => imported.iter().cloned().collect(),
             RestoreMode::Merge => stores
                 .hidden
@@ -1097,11 +1157,18 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             track_ids: tracks,
             artists,
         };
-        match mode {
-            RestoreMode::Replace => stores.exclusions.replace(&imported)?,
-            RestoreMode::Merge => stores.exclusions.merge(&imported)?,
+        // The backup's unread lines join the device's before the store reads them, so it keeps
+        // them as it keeps its own (in both modes, as the playlists' and the log's).
+        let store = MemoryLinesStore::new(exclusion_lines_with_kept(
+            lines(files, names::SMART_EXCLUSIONS),
+            &snapshot.kept_exclusion_lines,
+        ));
+        let exclusions = SmartExclusions::new(store.clone());
+        match mode_of(Section::SmartExclusions) {
+            RestoreMode::Replace => exclusions.replace(&imported)?,
+            RestoreMode::Merge => exclusions.merge(&imported)?,
         }
-        let lines = stores.exclusions_lines.snapshot();
+        let lines = store.snapshot();
         writes.push((names::SMART_EXCLUSIONS, lines.join("\n").into_bytes()));
         report.completed_sections.push(Section::SmartExclusions);
     }
@@ -1122,7 +1189,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 (ids.len() >= 2).then_some(ids)
             })
             .collect();
-        let stored = if replace {
+        let stored = if mode_of(Section::DuplicateDecisions) == RestoreMode::Replace {
             Vec::new()
         } else {
             dismissals::verdicts(stores.dismissals.as_deref())
@@ -1157,6 +1224,74 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     Ok(Plan { report, writes })
 }
 
+/// The record sections in the order a backup's file holds them and a restore applies them.
+const RECORD_SECTIONS: [Section; 7] = [
+    Section::Playlists,
+    Section::Favorites,
+    Section::ListeningHistory,
+    Section::RecentSearches,
+    Section::HiddenTracks,
+    Section::SmartExclusions,
+    Section::DuplicateDecisions,
+];
+
+/// Whether `sections` chooses `section` and `snapshot` speaks for it at all (the favourites and
+/// the verdicts from v9).
+fn chosen(snapshot: &Snapshot, sections: &Sections, section: Section) -> bool {
+    let new_sections = snapshot.carries_favorites_and_duplicate_decisions();
+    match section {
+        Section::Playlists => sections.playlists,
+        Section::Favorites => sections.favorites && new_sections,
+        Section::ListeningHistory => sections.listening_history,
+        Section::RecentSearches => sections.recent_searches,
+        Section::HiddenTracks => sections.hidden_tracks,
+        Section::SmartExclusions => sections.smart_exclusions,
+        Section::DuplicateDecisions => sections.duplicate_decisions && new_sections,
+        Section::Settings => sections.settings,
+    }
+}
+
+/// Whether `snapshot` has anything for `section`: a record, or a kept line.
+fn file_has(snapshot: &Snapshot, section: Section) -> bool {
+    match section {
+        Section::Playlists => {
+            !snapshot.playlists.is_empty() || !snapshot.kept_playlist_lines.is_empty()
+        }
+        Section::Favorites => !snapshot.favorite_track_reference_ids.is_empty(),
+        Section::ListeningHistory => {
+            !snapshot.listening_history.is_empty() || !snapshot.kept_history_lines.is_empty()
+        }
+        Section::RecentSearches => !snapshot.recent_searches.is_empty(),
+        Section::HiddenTracks => !snapshot.hidden_track_reference_ids.is_empty(),
+        Section::SmartExclusions => {
+            !snapshot.smart_excluded_track_reference_ids.is_empty()
+                || !snapshot.smart_excluded_artists.is_empty()
+        }
+        Section::DuplicateDecisions => !snapshot.duplicate_verdicts.is_empty(),
+        Section::Settings => true,
+    }
+}
+
+/// Whether this device holds data in `section` (what a replace there would take away).
+fn device_holds(stores: &Stores, files: &Files, section: Section) -> Result<bool, BackupError> {
+    let holds_lines = |name: &str| lines(files, name).iter().any(|l| !l.trim().is_empty());
+    Ok(match section {
+        Section::Playlists => holds_lines(PLAYLISTS_FILE_NAME),
+        Section::Favorites => !stores.favorites.all()?.is_empty(),
+        Section::ListeningHistory => holds_lines(names::LISTENING_HISTORY),
+        Section::RecentSearches => !stores.searches.recent(usize::MAX)?.is_empty(),
+        Section::HiddenTracks => !stores.hidden.is_empty(),
+        Section::SmartExclusions => {
+            let own = stores.exclusions.load()?;
+            !own.track_ids.is_empty() || !own.artists.is_empty()
+        }
+        Section::DuplicateDecisions => {
+            !dismissals::verdicts(stores.dismissals.as_deref()).is_empty()
+        }
+        Section::Settings => false,
+    })
+}
+
 /// The sections a replace from `snapshot`, a file that does not count its records, would empty
 /// while this device holds data in them, in the order they are applied. Such a file cut off at the
 /// end of a line reads as a whole, shorter backup: every record after the cut is gone and nothing
@@ -1168,59 +1303,58 @@ fn unproven_emptying(
     stores: &Stores,
     files: &Files,
 ) -> Result<Vec<Section>, BackupError> {
-    let holds_lines = |name: &str| lines(files, name).iter().any(|l| !l.trim().is_empty());
-    let new_sections = snapshot.carries_favorites_and_duplicate_decisions();
     let mut kept = Vec::new();
-    if sections.playlists
-        && snapshot.playlists.is_empty()
-        && snapshot.kept_playlist_lines.is_empty()
-        && holds_lines(PLAYLISTS_FILE_NAME)
-    {
-        kept.push(Section::Playlists);
-    }
-    if sections.favorites
-        && new_sections
-        && snapshot.favorite_track_reference_ids.is_empty()
-        && !stores.favorites.all()?.is_empty()
-    {
-        kept.push(Section::Favorites);
-    }
-    if sections.listening_history
-        && snapshot.listening_history.is_empty()
-        && snapshot.kept_history_lines.is_empty()
-        && holds_lines(names::LISTENING_HISTORY)
-    {
-        kept.push(Section::ListeningHistory);
-    }
-    if sections.recent_searches
-        && snapshot.recent_searches.is_empty()
-        && !stores.searches.recent(usize::MAX)?.is_empty()
-    {
-        kept.push(Section::RecentSearches);
-    }
-    if sections.hidden_tracks
-        && snapshot.hidden_track_reference_ids.is_empty()
-        && !stores.hidden.is_empty()
-    {
-        kept.push(Section::HiddenTracks);
-    }
-    if sections.smart_exclusions
-        && snapshot.smart_excluded_track_reference_ids.is_empty()
-        && snapshot.smart_excluded_artists.is_empty()
-    {
-        let own = stores.exclusions.load()?;
-        if !own.track_ids.is_empty() || !own.artists.is_empty() {
-            kept.push(Section::SmartExclusions);
+    for section in RECORD_SECTIONS {
+        if chosen(snapshot, sections, section)
+            && !file_has(snapshot, section)
+            && device_holds(stores, files, section)?
+        {
+            kept.push(section);
         }
     }
-    if sections.duplicate_decisions
-        && new_sections
-        && snapshot.duplicate_verdicts.is_empty()
-        && !dismissals::verdicts(stores.dismissals.as_deref()).is_empty()
-    {
-        kept.push(Section::DuplicateDecisions);
-    }
     Ok(kept)
+}
+
+/// The section of a file's records of kind `tag`; `None` for a record of no section (the
+/// tracks, which every section names, and the settings' records before them).
+fn section_of_record(tag: &str) -> Option<Section> {
+    Some(match tag {
+        "P" => Section::Playlists,
+        "H" => Section::ListeningHistory,
+        "Q" => Section::RecentSearches,
+        "D" => Section::HiddenTracks,
+        "X" | "A" => Section::SmartExclusions,
+        "F" => Section::Favorites,
+        "N" => Section::DuplicateDecisions,
+        _ => return None,
+    })
+}
+
+/// The section a replace from `snapshot`, a file that does not count its records, merges instead:
+/// the one its last record is in. Cut off at the end of a line inside that section, the file
+/// reads as one with fewer of its records, which a replace would make the device's; a cut falls
+/// on a section's end hardly ever, so the section is not replaced on the file's word alone, and
+/// the device keeps what the file lacks there. Every section before it is whole (records of a
+/// later kind follow it), every one after it has nothing in the file ([`unproven_emptying`]).
+/// Only when the section is chosen, the file has something for it and this device holds data in
+/// it (a merge into nothing is the replace).
+fn cut_section(
+    snapshot: &Snapshot,
+    sections: &Sections,
+    stores: &Stores,
+    files: &Files,
+) -> Result<Vec<Section>, BackupError> {
+    let Some(section) = snapshot.last_record.as_deref().and_then(section_of_record) else {
+        return Ok(Vec::new());
+    };
+    if chosen(snapshot, sections, section)
+        && file_has(snapshot, section)
+        && device_holds(stores, files, section)?
+    {
+        Ok(vec![section])
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 /// `sections` with each of `kept` off.

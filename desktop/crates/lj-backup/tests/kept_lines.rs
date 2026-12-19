@@ -92,3 +92,36 @@ fn a_playlist_a_merge_adds_takes_no_id_of_a_line_this_build_cannot_read() {
     );
     assert_eq!(vec!["a".to_owned()], playlists[0].track_ids);
 }
+
+#[test]
+fn a_replace_gives_a_playlist_no_id_of_a_line_this_build_cannot_read() {
+    let a = titled("a", "A");
+    let mut source = device(vec![a.clone()]);
+    source.replace_playlists(&[playlist("mix", "Mix", &["a"], &["a"])]);
+    let backup = source.export();
+
+    // A later build's playlist "mix" (its id the second field, in hex), kept as it is.
+    let later = "v9\u{1f}6d6978\u{1f}4c61746572\u{1f}more";
+    let mut d = device(vec![a]);
+    fs::write(d.path().join(PLAYLISTS_FILE_NAME), later).unwrap();
+    d.import(&backup, RestoreMode::Replace);
+
+    let text = fs::read_to_string(d.path().join(PLAYLISTS_FILE_NAME)).unwrap();
+    assert_eq!(1, text.lines().filter(|l| *l == later).count(), "{text}");
+    let playlists = d.all_playlists();
+    assert_eq!(1, playlists.len(), "{playlists:?}");
+    assert_eq!("Mix", playlists[0].name);
+    assert_ne!(
+        "mix", playlists[0].id,
+        "two lines of the file would name one id"
+    );
+    assert_eq!(vec!["a".to_owned()], playlists[0].track_ids);
+
+    // The same replace again changes nothing.
+    let before = d.files();
+    d.import(&backup, RestoreMode::Replace);
+    assert_eq!(
+        before.get(PLAYLISTS_FILE_NAME),
+        d.files().get(PLAYLISTS_FILE_NAME)
+    );
+}
