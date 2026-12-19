@@ -12,20 +12,35 @@
 //! phone when the app is not on screen, and so do Stop and quitting. A listen of a copy a
 //! duplicate merge put into another track is written under that track (`writtenAs`,
 //! PlaybackHistoryRecorder.kt:76); SMART's log still hears of the row that played.
+//!
+//! While a local backup restore rewrites the log ([`HistoryRecorder::hold`]) a finished listen is
+//! not written into it: it goes to a file of its own beside the log ([`HELD_LISTENS_FILE`]), one
+//! log line per listen, appended and synced as the log is. Once the restore is over
+//! ([`HistoryRecorder::release`]), and at the next start when the program was stopped before
+//! that, the listens there are added to the log and the file goes. The file is in no backup and
+//! no restore touches it; it exists only while it holds listens not yet in the log.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lj_history::files::FileHistoryStore;
 use lj_history::smart_recorder::{SmartLogRecorder, StartSeen};
 use lj_history::types::{ListenEvent, ListenStart};
+use lj_history::HistoryStore;
 use lj_history::{HistorySessionTracker, ListenStartSignal, ListeningHistory, Snapshot};
 use lj_playback::model::{PlaybackStart, StartCause, TrackId};
 use lj_playback::temporary::is_temporary_track_id;
 
 /// A pause taken back within this is not the end of a sitting (PlaybackHistoryRecorder.kt:334).
 pub const PAUSE_SETTLE_MS: i64 = 1_000;
+
+/// The listens that finished while a restore held the log, until they are in it: lines of the
+/// log's own format, in the order they finished. Not one of the backup's files
+/// (`lj_backup::engine::FILES`), so a restore neither replaces nor removes it, and a backup does
+/// not carry it: its listens are carried once they are in the log, which they are before the
+/// next listen is written and at the next start.
+pub const HELD_LISTENS_FILE: &str = "listening_history.held.log";
 
 /// What the history needs of one player state.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,9 +75,15 @@ pub struct HistoryRecorder {
     /// the log: (track, its start's sequence). Another track, or this one started anew, is
     /// recorded (PlaybackHistoryGate in PlaybackHistoryRecorder.kt).
     ignored: Option<(String, Option<i64>)>,
-    /// While a backup restore rewrites the log ([`HistoryRecorder::hold`]): the listens that
-    /// finished meanwhile, written once it is done.
-    held: Option<Vec<(ListenEvent, bool, i64)>>,
+    /// While a backup restore rewrites the log ([`HistoryRecorder::hold`]): `Some`, with the
+    /// listens that finished meanwhile and could not be put in [`HELD_LISTENS_FILE`] (a full
+    /// disk), written from memory once it is done.
+    held: Option<Vec<ListenEvent>>,
+    /// [`HELD_LISTENS_FILE`], appended to while the log is held.
+    held_file: FileHistoryStore,
+    /// The held listens' file may hold listens not yet in the log: written to in this run, or
+    /// found at the start, and not yet emptied into the log.
+    held_on_disk: bool,
     /// [`lj_backup::device::restore_generation`] when the log in memory was read: a restore
     /// committed since makes it read again before the next listen is written.
     generation: u64,
@@ -89,8 +110,18 @@ fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
 
 impl HistoryRecorder {
     /// Writes to the history file in `data_dir` (the phone's own format and name).
+    ///
+    /// Listens a restore held when the program was stopped (they are in [`HELD_LISTENS_FILE`])
+    /// are added to the log first. The program's start finishes a restore a stop cut off before
+    /// the player is made (`lj_backup::device::recover`), and the data folder's lock, taken for
+    /// the adding, finishes one this run left; a restore that finished later still never
+    /// replaces the log those listens went into (it holds neither the restore's bytes nor the
+    /// ones before it), so they land in the log that stays.
     pub fn in_directory(data_dir: &Path) -> HistoryRecorder {
-        HistoryRecorder {
+        let held_file = FileHistoryStore::new(data_dir.join(HELD_LISTENS_FILE));
+        // One look at the folder; nothing more unless a stop left held listens.
+        let held_on_disk = std::fs::symlink_metadata(held_file.path()).is_ok();
+        let mut recorder = HistoryRecorder {
             tracker: HistorySessionTracker::default(),
             history: Arc::new(ListeningHistory::new(FileHistoryStore::in_directory(
                 data_dir,
@@ -101,12 +132,20 @@ impl HistoryRecorder {
             enabled: true,
             ignored: None,
             held: None,
+            held_file,
+            held_on_disk,
             generation: lj_backup::device::restore_generation(),
             smart_log: Arc::new(SmartLogRecorder::in_directory(data_dir)),
             smart_queue: None,
             smart_queue_ids: HashSet::new(),
             data_dir: data_dir.to_path_buf(),
+        };
+        if recorder.held_on_disk {
+            let _data = lj_backup::device::lock_data();
+            recorder.read_again_after_a_restore();
+            recorder.add_held_listens();
         }
+        recorder
     }
 
     /// The track a listen of `id` is written under: itself, or the track a duplicate merge put it
@@ -118,6 +157,19 @@ impl HistoryRecorder {
         {
             Ok(text) if !text.is_empty() => lj_backup::merges::decode(Some(&text)).survivor(id),
             _ => id.to_owned(),
+        }
+    }
+
+    /// `event` as the log takes it: under the track a duplicate merge put its own into.
+    fn as_written(&self, event: ListenEvent) -> ListenEvent {
+        let written = self.written_as(event.track_id.as_str());
+        if written == event.track_id.as_str() {
+            event
+        } else {
+            ListenEvent {
+                track_id: lj_history::types::TrackId::new(&written),
+                ..event
+            }
         }
     }
 
@@ -159,11 +211,24 @@ impl HistoryRecorder {
         }
         let _data = lj_backup::device::lock_data();
         self.read_again_after_a_restore();
+        // The listens a restore holds began before the clearing too.
+        if let Some(held) = self.held.as_mut() {
+            held.clear();
+        }
+        if self.held_on_disk {
+            let path = self.held_file.path().to_path_buf();
+            match lj_core::atomic_file::while_busy(|| lj_history::files::delete_durably(&path)) {
+                Ok(()) => self.held_on_disk = false,
+                Err(e) => eprintln!("[history] the held listens could not be cleared: {e}"),
+            }
+        }
         self.history.clear()
     }
 
     /// A local backup restore is about to rewrite the log: listens that finish are kept back
-    /// instead of written, so none is written into a log being replaced.
+    /// instead of written, so none is written into a log being replaced. Each is kept on disk as
+    /// it finishes ([`HELD_LISTENS_FILE`]), so a stop before [`release`](Self::release) loses
+    /// none: the next start adds them. Nothing is written until a listen finishes.
     pub fn hold(&mut self) {
         self.held.get_or_insert_with(Vec::new);
     }
@@ -181,9 +246,79 @@ impl HistoryRecorder {
     /// meanwhile are written to it.
     pub fn release(&mut self) {
         let held = self.held.take();
+        // As every write: no restore commits between the reading of the log and the appends.
+        let _data = lj_backup::device::lock_data();
+        self.generation = lj_backup::device::restore_generation();
         self.history.reload();
-        for (event, by_pause, at) in held.into_iter().flatten() {
-            self.write(event, by_pause, at);
+        if self.held_on_disk {
+            self.add_held_listens();
+        }
+        for event in held.into_iter().flatten() {
+            let recorded = self.as_written(event);
+            if let Err(e) = self.history.record(recorded) {
+                eprintln!("[history] a listen could not be written: {e}");
+            }
+        }
+    }
+
+    /// Adds the listens of [`HELD_LISTENS_FILE`] to the log, in their order, and removes the file;
+    /// called holding the data folder's lock, with the log read as it is on disk. Safe to stop at
+    /// any point: a listen of the file that the log already holds (an adding a stop cut short) is
+    /// not added again, and the file goes only once every listen of it is in the log.
+    ///
+    /// A listen is told apart by all its fields: two listens of one track that started in the
+    /// same millisecond and played as long are one. A line of the file that is no listen (a
+    /// damaged one, the end of a write a stop cut off) is not lost: the file is kept aside, under
+    /// `<name>.bad`, instead of removed.
+    fn add_held_listens(&mut self) {
+        let mut events = Vec::new();
+        let mut unreadable = 0usize;
+        let read = self
+            .held_file
+            .read_each(&mut |line| match ListenEvent::parse(line) {
+                Some(event) => events.push(event),
+                None if line.trim().is_empty() => {}
+                None => unreadable += 1,
+            });
+        if let Err(e) = read {
+            eprintln!("[history] the held listens could not be read; they stay for later: {e}");
+            return;
+        }
+        let events: Vec<ListenEvent> = events.into_iter().map(|e| self.as_written(e)).collect();
+        // The listens of the log that one of the file could be: those of its start times.
+        let starts: HashSet<i64> = events.iter().map(|e| e.started_at_ms).collect();
+        let mut in_log: HashMap<ListenEvent, usize> = HashMap::new();
+        match self.history.all_events() {
+            Ok(all) => {
+                for event in all.iter().filter(|e| starts.contains(&e.started_at_ms)) {
+                    *in_log.entry((**event).clone()).or_default() += 1;
+                }
+            }
+            Err(e) => {
+                eprintln!("[history] the log could not be read; the held listens stay: {e}");
+                return;
+            }
+        }
+        for event in events {
+            if let Some(count) = in_log.get_mut(&event).filter(|n| **n > 0) {
+                *count -= 1;
+                continue;
+            }
+            if let Err(e) = self.history.record(event) {
+                eprintln!("[history] a held listen could not be written; they stay for later: {e}");
+                return;
+            }
+        }
+        let path = self.held_file.path().to_path_buf();
+        let gone = if unreadable > 0 {
+            lj_core::atomic_file::keep_aside(&path, "history").map(drop)
+        } else {
+            lj_core::atomic_file::while_busy(|| lj_history::files::delete_durably(&path))
+        };
+        match gone {
+            Ok(()) => self.held_on_disk = false,
+            // Every listen of it is in the log: the next adding finds them there.
+            Err(e) => eprintln!("[history] the held listens' file stays: {e}"),
         }
     }
 
@@ -355,22 +490,27 @@ impl HistoryRecorder {
             return;
         }
         if let Some(held) = self.held.as_mut() {
-            held.push((event, by_pause, at_ms));
+            // Kept on disk at once, beside the log (no restore touches that file); in memory
+            // only when that fails. SMART's log hears of it now, in its order among the states.
+            match self.held_file.append(&event.serialize()) {
+                Ok(()) => self.held_on_disk = true,
+                Err(e) => {
+                    eprintln!("[history] a held listen is kept in memory only: {e}");
+                    held.push(event.clone());
+                }
+            }
+            self.smart_log.on_listen(&event, by_pause, at_ms);
             return;
         }
-        let written = self.written_as(event.track_id.as_str());
-        let recorded = if written == event.track_id.as_str() {
-            event.clone()
-        } else {
-            ListenEvent {
-                track_id: lj_history::types::TrackId::new(&written),
-                ..event.clone()
-            }
-        };
+        let recorded = self.as_written(event.clone());
         // A restore never commits between its check of the log and its renames with a listen
         // landing in between (that listen would go to the file being replaced).
         let _data = lj_backup::device::lock_data();
         self.read_again_after_a_restore();
+        // Held listens not yet in the log (their file could not be emptied before) come first.
+        if self.held_on_disk {
+            self.add_held_listens();
+        }
         // As on the phone, a failed write costs this listen only; recording goes on. SMART's log
         // follows the queue's own ids and hears of the row that played.
         match self.history.record(recorded) {
@@ -601,6 +741,213 @@ mod tests {
         .unwrap();
         recorder.write(listen("after", 3_000), false, 3_000);
         assert_eq!(ids(&recorder), ["restored", "after"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lj-player-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The restore's own commit of `bytes` as the log.
+    fn restore_log(dir: &Path, bytes: &str) {
+        let read = lj_backup::device::read_files(dir).unwrap();
+        lj_backup::device::commit(
+            dir,
+            &read,
+            &[("listening_history.log", bytes.as_bytes().to_vec())],
+            &mut |a, b| std::fs::rename(a, b),
+        )
+        .unwrap();
+    }
+
+    /// The program dies while a restore holds the log, after a listen finished: the restore had
+    /// written its log, the player never heard it was over. The next start adds the listen after
+    /// the restored ones, and its file goes.
+    #[test]
+    fn a_held_listen_survives_a_stop_before_the_release() {
+        let dir = scratch("held-stop");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("before", 1_000), false, 1_000);
+        recorder.hold();
+        recorder.write(listen("during", 3_000), false, 3_000);
+        restore_log(&dir, &(listen("restored", 2_000).serialize() + "\n"));
+        drop(recorder);
+
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["restored", "during"]);
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        // And from the file, not from a copy in memory.
+        let again = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&again), ["restored", "during"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Stopped after the adding wrote to the log but before the file went: no listen is added
+    /// twice, and those it had not reached yet are added.
+    #[test]
+    fn an_adding_cut_short_adds_no_listen_twice() {
+        let dir = scratch("held-twice");
+        let (a, b) = (listen("a", 3_000), listen("b", 4_000));
+        let held = format!("{}\n{}\n", a.serialize(), b.serialize());
+        // Every listen of the file already in the log.
+        let log = format!(
+            "{}\n{}\n{}\n",
+            listen("old", 1_000).serialize(),
+            a.serialize(),
+            b.serialize()
+        );
+        std::fs::write(dir.join("listening_history.log"), &log).unwrap();
+        std::fs::write(dir.join(HELD_LISTENS_FILE), &held).unwrap();
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["old", "a", "b"]);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("listening_history.log")).unwrap(),
+            log
+        );
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        drop(recorder);
+
+        // Only the first one in.
+        let log = format!("{}\n{}\n", listen("old", 1_000).serialize(), a.serialize());
+        std::fs::write(dir.join("listening_history.log"), &log).unwrap();
+        std::fs::write(dir.join(HELD_LISTENS_FILE), &held).unwrap();
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["old", "a", "b"]);
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line of the held file that is no listen (damaged, or the end of an append a stop cut
+    /// off) is kept aside with the file; the good ones land in the log.
+    #[test]
+    fn a_damaged_held_line_is_kept_aside_and_the_good_ones_land() {
+        let dir = scratch("held-damaged");
+        let held = format!(
+            "{}\nnot a listen\n{}\n2|6",
+            listen("a", 3_000).serialize(),
+            listen("b", 4_000).serialize()
+        );
+        std::fs::write(dir.join(HELD_LISTENS_FILE), &held).unwrap();
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["a", "b"]);
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        let kept = dir.join(format!("{HELD_LISTENS_FILE}.bad"));
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The restored log is kept as the restore wrote it, a line this build cannot read included:
+    /// the held listens come after it.
+    #[test]
+    fn the_restored_log_stays_as_restored_under_the_held_listens() {
+        let dir = scratch("held-restored");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.hold();
+        recorder.write(listen("during", 3_000), false, 3_000);
+        let restored = format!(
+            "{}\n9|a line of a later build\n{}\n",
+            listen("r1", 1_000).serialize(),
+            listen("r2", 2_000).serialize()
+        );
+        restore_log(&dir, &restored);
+        recorder.release();
+        let text = std::fs::read_to_string(dir.join("listening_history.log")).unwrap();
+        assert_eq!(
+            text,
+            format!("{restored}{}\n", listen("during", 3_000).serialize())
+        );
+        assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// No restore, no held file: listens go straight to the log, a hold with no listen writes
+    /// nothing, and a start with no held file writes nothing either.
+    #[test]
+    fn nothing_is_held_on_disk_without_a_restore() {
+        let dir = scratch("held-none");
+        let recorder = HistoryRecorder::in_directory(&dir);
+        drop(recorder);
+        assert!(names_in(&dir).is_empty());
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("a", 1_000), false, 1_000);
+        recorder.hold();
+        recorder.release();
+        recorder.write(listen("b", 2_000), false, 2_000);
+        assert_eq!(names_in(&dir), ["listening_history.log"]);
+        assert_eq!(ids(&recorder), ["a", "b"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SMART's log hears of a listen that finishes during a hold when it finishes, not at the
+    /// release, which a stop may never reach.
+    #[test]
+    fn smart_hears_of_a_held_listen_at_once() {
+        use lj_history::smart_log::{parse, SmartLogLine, SmartOutcomeKind};
+        use lj_history::smart_recorder::SmartPlanRow;
+        let dir = scratch("held-smart");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        let log = recorder.smart_log();
+        let row = |id: &str| SmartPlanRow {
+            track_id: lj_history::types::TrackId::new(id),
+            track_key: format!("key-{id}"),
+            score: f64::NAN,
+            probability: 1.0,
+            tie: false,
+            source: "chain".into(),
+        };
+        log.planned("q", 0, 0, "chain", &[row("a"), row("b")], 0);
+        log.served(&lj_history::types::TrackId::new("a"));
+        let queue: Queue = Arc::from(vec![
+            lj_playback::model::TrackDescriptor::new(TrackId("a".into())),
+            lj_playback::model::TrackDescriptor::new(TrackId("b".into())),
+        ]);
+        let view = |id: &str, pos: i64, seq: i64| HistoryView {
+            track_id: Some(TrackId(id.into())),
+            position_ms: pos,
+            duration_ms: 100_000,
+            playing: true,
+            start: Some(PlaybackStart {
+                sequence: seq,
+                track_id: TrackId(id.into()),
+                cause: Some(StartCause::AutoAdvance),
+            }),
+            shuffle_mode: "SMART",
+            smart_plan_position: Some(1),
+            parent_id: None,
+        };
+        recorder.on_state(&view("a", 0, 1), &queue, 1_000);
+        recorder.hold();
+        recorder.on_state(&view("a", 99_000, 1), &queue, 100_000);
+        recorder.on_state(&view("b", 0, 2), &queue, 101_000);
+        let text = std::fs::read_to_string(dir.join("smart_impressions.log")).unwrap();
+        let played: Vec<_> = text
+            .lines()
+            .filter_map(parse)
+            .filter_map(|l| match l {
+                SmartLogLine::Outcome(o) => Some((o.track, o.kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(played, [("key-a".to_string(), SmartOutcomeKind::Played)]);
+        // Told once: the release does not tell it again.
+        recorder.release();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("smart_impressions.log")).unwrap(),
+            text
+        );
+        assert_eq!(ids(&recorder), ["a"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
