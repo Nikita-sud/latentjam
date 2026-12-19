@@ -38,6 +38,13 @@ pub struct Stores {
     pub lists_revision: u64,
     /// Changes whenever the exclusions do.
     pub exclusions_revision: u64,
+    /// Whether the favourites, the playlists and the hidden tracks were read (once is enough:
+    /// a later failed read keeps the lists as last read). Until then their lists are empty only
+    /// because nothing could be read, and nothing may be diffed against them or written from
+    /// them as if they were the listener's (no heart time dropped, no merge record forgotten).
+    pub favorites_known: bool,
+    pub playlists_known: bool,
+    pub hidden_known: bool,
     /// Newest first, as the file.
     pub favorite_list: Vec<String>,
     pub favorite_set: HashSet<String>,
@@ -63,6 +70,9 @@ impl Stores {
             exclusions: SmartExclusionState::default(),
             lists_revision: 0,
             exclusions_revision: 0,
+            favorites_known: false,
+            playlists_known: false,
+            hidden_known: false,
             favorite_list: Vec::new(),
             favorite_set: HashSet::new(),
             playlist_list: Vec::new(),
@@ -73,14 +83,12 @@ impl Stores {
         s
     }
 
-    /// Reads every file again; one that cannot be read leaves its list empty and says so.
+    /// Reads every file again; one that cannot be read keeps its list as it was (empty, and not
+    /// known, when it was never read) and says so.
     pub fn reload(&mut self) {
         self.reload_favorites();
         self.reload_playlists();
-        match self.hidden.load() {
-            Ok(h) => self.hidden_set = h,
-            Err(e) => eprintln!("[stores] hidden tracks: {e}"),
-        }
+        self.reload_hidden();
         self.reload_recent();
         self.reload_exclusions();
     }
@@ -176,11 +184,22 @@ impl Stores {
         r
     }
 
+    fn reload_hidden(&mut self) {
+        match self.hidden.load() {
+            Ok(h) => {
+                self.hidden_set = h;
+                self.hidden_known = true;
+            }
+            Err(e) => eprintln!("[stores] hidden tracks: {e}"),
+        }
+    }
+
     fn reload_favorites(&mut self) {
         match self.favorites.all() {
             Ok(all) => {
                 self.favorite_list = all.iter().map(|t| t.as_str().to_string()).collect();
                 self.favorite_set = self.favorite_list.iter().cloned().collect();
+                self.favorites_known = true;
             }
             Err(e) => eprintln!("[stores] favorites: {e}"),
         }
@@ -189,7 +208,10 @@ impl Stores {
 
     fn reload_playlists(&mut self) {
         match self.playlists.all() {
-            Ok(all) => self.playlist_list = all,
+            Ok(all) => {
+                self.playlist_list = all;
+                self.playlists_known = true;
+            }
             Err(e) => eprintln!("[stores] playlists: {e}"),
         }
         self.lists_revision += 1;
@@ -233,22 +255,24 @@ impl Stores {
 
     pub fn hide(&mut self, ids: &[String]) -> io::Result<()> {
         let _data = self.fresh();
-        let r = self.hidden.hide(ids).map(|all| self.hidden_set = all);
+        let r = self.hidden.hide(ids).map(|all| {
+            self.hidden_set = all;
+            self.hidden_known = true;
+        });
         if r.is_err() {
-            if let Ok(h) = self.hidden.load() {
-                self.hidden_set = h;
-            }
+            self.reload_hidden();
         }
         r
     }
 
     pub fn unhide(&mut self, ids: &[String]) -> io::Result<()> {
         let _data = self.fresh();
-        let r = self.hidden.unhide(ids).map(|all| self.hidden_set = all);
+        let r = self.hidden.unhide(ids).map(|all| {
+            self.hidden_set = all;
+            self.hidden_known = true;
+        });
         if r.is_err() {
-            if let Ok(h) = self.hidden.load() {
-                self.hidden_set = h;
-            }
+            self.reload_hidden();
         }
         r
     }
