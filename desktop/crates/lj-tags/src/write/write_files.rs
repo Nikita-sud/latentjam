@@ -53,8 +53,28 @@ pub trait RecoveryDirectory {
 /// Replaces a track file with a staged one in one atomic step, where the track and the store share
 /// a volume and a rename cannot leave a half-written file behind.
 pub trait AtomicReplacer {
-    /// Moves store file `staged_name` over the track `key`, durably, and opens the result.
+    /// Moves store file `staged_name` over the track `key`, durably, and opens the result. An
+    /// error, with the track and the staged file as they were, when [`AtomicReplacer::way`] would
+    /// not now answer [`ReplaceWay::Rename`].
     fn replace(&self, key: &str, staged_name: &str) -> io::Result<Box<dyn TargetFile>>;
+
+    /// How a rewrite of `key` can be put in its place without changing what the track's path is,
+    /// asked before the rewrite is staged. An error refuses the save before anything is written.
+    /// Not a Kotlin port (the phones' tracks are never links); the default is the rename.
+    fn way(&self, _key: &str) -> io::Result<ReplaceWay> {
+        Ok(ReplaceWay::Rename)
+    }
+}
+
+/// The answer of [`AtomicReplacer::way`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplaceWay {
+    /// [`AtomicReplacer::replace`] can rename the staged file over the track.
+    Rename,
+    /// A rename would split the track from another of its names, or cannot reach its file's
+    /// volume: the writer copies over the file itself, from a verified backup, as without a
+    /// replacer.
+    CopyOver,
 }
 
 /// Kotlin's `StorageFullException`: a write ran out of space.
