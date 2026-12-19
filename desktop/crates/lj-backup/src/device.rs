@@ -13,7 +13,8 @@
 //! 3. writes the commit note ([`MANIFEST_FILE`]: every file with the length and hash of its new
 //!    and of its previous bytes) beside, syncs it, renames it into place and syncs the folder;
 //! 4. renames the new files over their targets and syncs the folder;
-//! 5. removes the note, then the copies.
+//! 5. marks beside the note that its files are settled ([`DONE_FILE`]), removes the note, then the
+//!    copies and the mark.
 //!
 //! A rename that fails (Windows refuses one while an antivirus holds the file) is tried again as
 //! every write of a stored file is; a swap that still fails puts the files back, or, failing that,
@@ -28,6 +29,9 @@
 //! program ran on and recorded a listen, a heart, a playlist edit): it is never replaced. It stays
 //! the live file, and the commit's copies of it go beside it under its kept-aside names
 //! (`<name>.bad`, `<name>.bad.2`, ...), so no version of it is lost either way.
+//! A note marked settled outlived its commit (its removal was refused, or the program stopped just
+//! then; the program may have run on and written to the files): it is only removed, and no file
+//! is looked at, put back or forward.
 //! Staged files with no note beside them are what a commit stopped before 3, or after 5, left:
 //! they are removed (only those of the backup's own file names).
 //!
@@ -51,6 +55,11 @@ pub const MANIFEST_FILE: &str = "restore.ljbackup-commit";
 const MANIFEST_TEMP: &str = "restore.ljbackup-commit.tmp";
 const MANIFEST_HEADER: &str = "ljbackup-commit 1";
 const MANIFEST_END: &str = "end";
+/// Written beside the note once a commit's files are settled, just before the note goes: should
+/// the note outlive it (its removal refused, the program stopped), a later finishing knows the
+/// files are settled and only removes the note, whatever was written to them since.
+const DONE_FILE: &str = "restore.ljbackup-done";
+const DONE_HEADER: &str = "ljbackup-done 1";
 
 /// Held by whoever writes the backup's files in this program: a commit's check and renames, and
 /// every writer that keeps a copy in memory.
@@ -307,6 +316,48 @@ enum Way {
     Back,
 }
 
+impl Way {
+    fn recovered(self) -> Recovered {
+        match self {
+            Way::Forward => Recovered::RolledForward,
+            Way::Back => Recovered::RolledBack,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Way::Forward => "forward",
+            Way::Back => "back",
+        }
+    }
+}
+
+/// The settled mark of the note whose bytes are `note`: the way its files went, and the note's
+/// digest, so a mark is never taken for a later note's.
+fn encode_done(way: Way, note: &[u8]) -> String {
+    format!(
+        "{DONE_HEADER}\n{}\t{}\n",
+        way.word(),
+        Digest::of(note).encode()
+    )
+}
+
+/// The way a settled mark says the note `note` went; `None` for no mark, a torn one, or another
+/// note's.
+fn decode_done(mark: &[u8], note: &[u8]) -> Option<Way> {
+    let mut lines = std::str::from_utf8(mark).ok()?.lines();
+    if lines.next()? != DONE_HEADER {
+        return None;
+    }
+    let (word, digest) = lines.next()?.split_once('\t')?;
+    if lines.next().is_some() || Digest::decode(digest)? != Digest::of(note) {
+        return None;
+    }
+    [Way::Forward, Way::Back]
+        .into_iter()
+        .find(|w| w.word() == word)
+}
+
 /// What one of a commit's files holds now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Holds {
@@ -430,21 +481,11 @@ fn roll(dir: &Path, entries: &[Entry], way: Way, rename: &mut Rename) -> Option<
 
 /// Tries each of `ways` in turn (each looks at the files afresh) until one brings every file there;
 /// the first error when none did, or `InvalidData` when none could be tried.
-fn settle(
-    dir: &Path,
-    entries: &[Entry],
-    rename: &mut Rename,
-    ways: &[Way],
-) -> io::Result<Recovered> {
+fn settle(dir: &Path, entries: &[Entry], rename: &mut Rename, ways: &[Way]) -> io::Result<Way> {
     let mut failed = None;
     for &way in ways {
         match roll(dir, entries, way, rename) {
-            Some(Ok(())) => {
-                return Ok(match way {
-                    Way::Forward => Recovered::RolledForward,
-                    Way::Back => Recovered::RolledBack,
-                })
-            }
+            Some(Ok(())) => return Ok(way),
             Some(Err(e)) => {
                 failed.get_or_insert(e);
             }
@@ -474,13 +515,27 @@ fn sweep(dir: &Path) -> io::Result<()> {
         remove(previous_path(&target));
     }
     remove(dir.join(MANIFEST_TEMP));
+    remove(dir.join(DONE_FILE));
     first_error.map_or(Ok(()), Err)
 }
 
-/// The commit is decided (its files are all new or all previous): the note goes, then the copies.
-fn finish(dir: &Path) -> io::Result<()> {
+/// The commit whose note's bytes are `note` is decided (its files are all new or all previous,
+/// as `way` brought them): that is marked beside the note, then the note goes (by `remove`), then
+/// the copies and the mark.
+fn finish(dir: &Path, way: Way, note: &[u8], remove: &mut Remove) -> io::Result<()> {
     sync_dir(dir);
-    remove_if_present(&dir.join(MANIFEST_FILE))?;
+    if let Err(e) = write_synced(&dir.join(DONE_FILE), encode_done(way, note).as_bytes()) {
+        // Unmarked, a note that outlives this is finished as one cut off (no file written since
+        // is replaced either way).
+        eprintln!("[backup] the restore's files are settled, but that could not be marked: {e}");
+    }
+    finish_settled(dir, remove)
+}
+
+/// The note of a commit whose files are settled goes (by `remove`), then the copies and the mark.
+fn finish_settled(dir: &Path, remove: &mut Remove) -> io::Result<()> {
+    sync_dir(dir);
+    remove_busy(remove, &dir.join(MANIFEST_FILE))?;
     sync_dir(dir);
     sweep(dir)
 }
@@ -520,9 +575,8 @@ fn recover_note(dir: &Path) -> io::Result<Recovered> {
         Err(e) => return Err(e),
         Ok(bytes) => bytes,
     };
-    let entries = String::from_utf8(text)
+    let entries = std::str::from_utf8(&text)
         .ok()
-        .as_deref()
         .and_then(decode_manifest)
         .ok_or_else(|| {
             io::Error::new(
@@ -533,12 +587,18 @@ fn recover_note(dir: &Path) -> io::Result<Recovered> {
                 ),
             )
         })?;
+    // Its files were settled before (the note outlived that): they are not looked at again, so
+    // none written since is put back or forward.
+    if let Some(way) = current(&dir.join(DONE_FILE))?.and_then(|mark| decode_done(&mark, &text)) {
+        finish_settled(dir, &mut real_remove)?;
+        return Ok(way.recovered());
+    }
     let mut rename = |from: &Path, to: &Path| fs::rename(from, to);
     let outcome = settle(dir, &entries, &mut rename, &[Way::Forward, Way::Back]);
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    let outcome = outcome?;
-    finish(dir)?;
-    Ok(outcome)
+    let way = outcome?;
+    finish(dir, way, &text, &mut real_remove)?;
+    Ok(way.recovered())
 }
 
 fn recover_locked(dir: &Path) -> io::Result<Recovered> {
@@ -616,6 +676,10 @@ pub fn commit(
     commit_until(dir, read, writes, rename, None)
 }
 
+fn real_remove(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
 /// A swap of `commit` failed with `error`, some files new and some not, both locks held: back to
 /// how it was (each rename tried again while the file is busy); failing that, forward (the files
 /// that did not swap may now); failing that, back once more. Only when none of them brings every
@@ -625,14 +689,19 @@ fn failed_swap(
     dir: &Path,
     entries: &[Entry],
     rename: &mut Rename,
+    remove: &mut Remove,
     error: io::Error,
 ) -> Result<(), CommitError> {
     let settled = settle(dir, entries, rename, &[Way::Back, Way::Forward, Way::Back]);
-    let finished = settled.as_ref().ok().map(|_| finish(dir));
+    let note = encode_manifest(entries);
+    let finished = settled
+        .as_ref()
+        .ok()
+        .map(|&way| finish(dir, way, note.as_bytes(), remove));
     let left = restore_unfinished(dir);
     mark_unsettled(dir, left);
     match (settled, finished) {
-        (Ok(Recovered::RolledForward), Some(_)) if !left => {
+        (Ok(Way::Forward), Some(_)) if !left => {
             eprintln!("[backup] a file of the restore was busy ({error}); it is in place now");
             Ok(())
         }
@@ -660,6 +729,18 @@ pub(crate) fn commit_until(
     read: &Files,
     writes: &[(&'static str, Vec<u8>)],
     rename: &mut Rename,
+    stop_after: Option<usize>,
+) -> Result<(), CommitError> {
+    commit_with(dir, read, writes, rename, &mut real_remove, stop_after)
+}
+
+/// [`commit_until`], the note removed by `remove` (a parameter so a test can make it fail).
+fn commit_with(
+    dir: &Path,
+    read: &Files,
+    writes: &[(&'static str, Vec<u8>)],
+    rename: &mut Rename,
+    remove: &mut Remove,
     stop_after: Option<usize>,
 ) -> Result<(), CommitError> {
     let changes: Vec<&(&'static str, Vec<u8>)> = writes
@@ -721,11 +802,12 @@ pub(crate) fn commit_until(
         let target = dir.join(e.name);
         if let Err(error) = rename_busy(rename, &staged_path(&target), &target) {
             GENERATION.fetch_add(1, Ordering::SeqCst);
-            return failed_swap(dir, &entries, rename, error);
+            return failed_swap(dir, &entries, rename, remove, error);
         }
     }
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    if let Err(e) = finish(dir) {
+    let note = encode_manifest(&entries);
+    if let Err(e) = finish(dir, Way::Forward, note.as_bytes(), remove) {
         // Every file is in place; the note is finished forward at the next start.
         eprintln!("[backup] the restore's leftovers stay until the next start: {e}");
     }
@@ -1091,6 +1173,46 @@ mod tests {
             assert_eq!(recover(&d).unwrap(), Recovered::Nothing);
             fs::remove_dir_all(&d).unwrap();
         }
+    }
+
+    /// Every file was swapped in, but the note could not be removed (held by another program) and
+    /// the program ran on: hearts undone back to the old list, a playlist edited. The finishing
+    /// at the next start only removes the note: it neither puts a file back nor keeps copies.
+    #[test]
+    fn a_restore_whose_note_outlived_it_is_not_done_again_over_later_changes() {
+        let d = dir("settledleft");
+        let (read_before, writes) = three(&d);
+        let mut remove = |path: &Path| {
+            if path.ends_with(MANIFEST_FILE) {
+                return Err(io::Error::other("held by another program"));
+            }
+            fs::remove_file(path)
+        };
+        commit_with(&d, &read_before, &writes, &mut real, &mut remove, None).unwrap();
+        assert!(restore_unfinished(&d));
+        fs::write(d.join("favorites.txt"), "a").unwrap();
+        fs::write(d.join("playlists.txt"), "p\nmore").unwrap();
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_eq!(read(&d, "favorites.txt"), "a");
+        assert_eq!(read(&d, "playlists.txt"), "p\nmore");
+        assert_eq!(read(&d, "hidden_tracks.txt"), "h");
+        assert_eq!(
+            names_in(&d),
+            ["favorites.txt", "hidden_tracks.txt", "playlists.txt"]
+        );
+        assert_eq!(recover(&d).unwrap(), Recovered::Nothing);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_mark_of_another_note_is_not_taken_for_this_one() {
+        let d = dir("othermark");
+        let (read, writes) = three(&d);
+        commit_until(&d, &read, &writes, &mut real, Some(1)).unwrap();
+        fs::write(d.join(DONE_FILE), encode_done(Way::Back, b"another note")).unwrap();
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_new(&d);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
