@@ -38,6 +38,9 @@ pub struct Library {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     folders: Vec<PathBuf>,
+    /// The folder list's file could not be read and could not be kept aside either: it is not
+    /// written over this session.
+    keep_off: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,10 +51,17 @@ struct FoldersFile {
 }
 
 impl Library {
-    /// Loads the folder list. A missing or broken file means "no folders yet"; the broken file is
-    /// left on disk untouched until the next successful save replaces it.
+    /// Loads the folder list. A missing file means "no folders yet". A file that cannot be read
+    /// or parsed means that too, and is kept aside as `folders.json.bad` so the next save does not
+    /// write over it; when even that fails, the list is not saved this session.
     pub fn open(dirs: &AppDirs) -> Library {
         let path = dirs.data.join(FOLDERS_FILE);
+        let mut keep_off = false;
+        let broken = |e: String, keep_off: &mut bool| {
+            eprintln!("[library] cannot read {}: {e}", path.display());
+            *keep_off = atomic_file::keep_aside(&path, "library").is_err();
+            Vec::new()
+        };
         let folders = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<FoldersFile>(&bytes) {
                 Ok(f) => f
@@ -59,17 +69,16 @@ impl Library {
                     .iter()
                     .filter_map(|s| pathcodec::decode(s))
                     .collect(),
-                Err(e) => {
-                    eprintln!("[library] cannot parse {}: {e}", path.display());
-                    Vec::new()
-                }
+                Err(e) => broken(e.to_string(), &mut keep_off),
             },
-            Err(_) => Vec::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => broken(e.to_string(), &mut keep_off),
         };
         Library {
             data_dir: dirs.data.clone(),
             cache_dir: dirs.cache.clone(),
             folders,
+            keep_off,
         }
     }
 
@@ -105,6 +114,11 @@ impl Library {
     }
 
     fn save_folders(&self) -> Result<()> {
+        if self.keep_off {
+            return Err(Error::Format(
+                "the folder list's file could not be read and is not written over".to_string(),
+            ));
+        }
         let file = FoldersFile {
             version: 1,
             folders: self.folders.iter().map(|p| pathcodec::encode(p)).collect(),
@@ -539,6 +553,49 @@ pub(crate) mod tests {
         assert!(lib.remove_folder(Path::new("/m/a")).unwrap());
         assert!(!lib.remove_folder(Path::new("/m/a")).unwrap());
         assert_eq!(Library::open(&dirs).folders(), [PathBuf::from("/m/b")]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_torn_folder_list_is_kept_aside_not_written_over() {
+        let root = temp_dir("folders-torn");
+        let dirs = AppDirs {
+            data: root.join("data"),
+            cache: root.join("cache"),
+        };
+        fs::create_dir_all(&dirs.data).unwrap();
+        let file = dirs.data.join(FOLDERS_FILE);
+        fs::write(&file, b"{\"version\":1,\"folders\":[\"/m/a\"").unwrap();
+        let mut lib = Library::open(&dirs);
+        assert!(lib.folders().is_empty());
+        assert!(lib.add_folder(PathBuf::from("/m/b")).unwrap());
+        assert_eq!(
+            fs::read(dirs.data.join("folders.json.bad")).unwrap(),
+            b"{\"version\":1,\"folders\":[\"/m/a\""
+        );
+        assert_eq!(Library::open(&dirs).folders(), [PathBuf::from("/m/b")]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_list_that_cannot_be_kept_aside_is_not_saved_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("folders-stuck");
+        let dirs = AppDirs {
+            data: root.join("data"),
+            cache: root.join("cache"),
+        };
+        fs::create_dir_all(&dirs.data).unwrap();
+        let file = dirs.data.join(FOLDERS_FILE);
+        fs::write(&file, b"torn").unwrap();
+        // A folder that takes no rename: the file cannot be moved aside.
+        fs::set_permissions(&dirs.data, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut lib = Library::open(&dirs);
+        assert!(lib.add_folder(PathBuf::from("/m/b")).is_err());
+        assert!(lib.folders().is_empty());
+        fs::set_permissions(&dirs.data, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"torn");
         let _ = fs::remove_dir_all(root);
     }
 

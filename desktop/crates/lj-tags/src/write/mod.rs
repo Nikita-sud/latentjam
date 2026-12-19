@@ -22,8 +22,8 @@ mod write_files;
 pub use durable_writer::{DurableWriter, WriteResult};
 pub use journal::{Journal, JournalRecord, JournalState};
 pub use patch_backup::PatchBackup;
-pub use std_files::{FileRecoveryDirectory, FileTargetFile, RenameReplacer};
-pub use tag_recovery::{Outcome, TagRecovery};
+pub use std_files::{sync_directory, FileRecoveryDirectory, FileTargetFile, RenameReplacer};
+pub use tag_recovery::{KeptCopy, Outcome, TagRecovery, TrackCondition};
 pub use write_files::{
     is_storage_full, read, storage_full, AppendingSink, AtomicReplacer, FileOps, RecoveryDirectory,
     TargetFile,

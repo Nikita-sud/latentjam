@@ -40,6 +40,24 @@ pub enum Outcome {
     Stuck,
 }
 
+/// Whether a track with an open record is whole ([`TagRecovery::condition`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackCondition {
+    /// Its original or the finished edit, proven by its bytes or by the journal.
+    Whole,
+    /// It may hold part old bytes and part new, or could not be checked.
+    MayBeTorn,
+}
+
+/// What [`TagRecovery::keep_whole_copy`] wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeptCopy {
+    /// The song as it was before the save.
+    Original,
+    /// The song with the save's new tags (only when no copy of the original verified).
+    Edited,
+}
+
 pub struct TagRecovery<'a> {
     directory: &'a dyn RecoveryDirectory,
     replacer: Option<&'a dyn AtomicReplacer>,
@@ -97,6 +115,115 @@ impl<'a> TagRecovery<'a> {
     /// explicit user action. A failure leaves the record open for another try.
     pub fn abandon(&self, record: &JournalRecord) {
         let _ = self.close(record, JournalState::Abandoned, Outcome::Foreign);
+    }
+
+    /// Whether the track `record` names is whole, looked at without writing (`target`: the track
+    /// opened read-only, `None` when it could not be opened). Not a Kotlin port.
+    ///
+    /// `Whole` only when the bytes, or the journal, prove it: a patch's file is its original or
+    /// the complete patch ([`PatchBackup::matches`], [`PatchBackup::applied`]); a rewrite caught
+    /// copying over the track is its original or its new file by length and checksum; a rewrite
+    /// that only got as far as `ReplacePrepared` never wrote a byte of the track (the writer
+    /// journals `Replacing` first), and an atomic one replaces it in one rename. Anything that
+    /// cannot be read or checked may be torn.
+    pub fn condition(
+        &self,
+        record: &JournalRecord,
+        target: Option<&dyn RandomAccessSource>,
+    ) -> TrackCondition {
+        let whole = || -> io::Result<bool> {
+            match record.state {
+                JournalState::ReplacePrepared => Ok(true),
+                JournalState::PatchPrepared | JournalState::RollingBack => {
+                    let Some(target) = target else {
+                        return Ok(false);
+                    };
+                    let Some(backup) = self.patch_backup(record)? else {
+                        return Ok(false);
+                    };
+                    Ok(backup.matches(target)? || backup.applied(target)?)
+                }
+                JournalState::Replacing => {
+                    let Some(target) = target else {
+                        return Ok(false);
+                    };
+                    Ok(matches(target, record.final_length, record.staged_crc)?
+                        || matches(target, record.original_length, record.original_crc)?)
+                }
+                _ => Ok(true),
+            }
+        };
+        if whole().unwrap_or(false) {
+            TrackCondition::Whole
+        } else {
+            TrackCondition::MayBeTorn
+        }
+    }
+
+    /// Writes a whole copy of the song from what `record`'s save kept into `out`, forced and read
+    /// back, for a Forget of a track that may be torn: the verified backup of the original, else
+    /// the original rebuilt from the track and the saved bytes of a patch, else the verified
+    /// staged new file. `Ok(None)` when the store holds no copy that verifies (`out` may then hold
+    /// part of one). Nothing in the store or the track is changed. Not a Kotlin port.
+    pub fn keep_whole_copy(
+        &self,
+        record: &JournalRecord,
+        target: Option<&dyn RandomAccessSource>,
+        out: &dyn TargetFile,
+    ) -> io::Result<Option<KeptCopy>> {
+        if self.copy_store_file(
+            &record.backup_name(),
+            record.original_length,
+            record.original_crc,
+            out,
+        )? {
+            return Ok(Some(KeptCopy::Original));
+        }
+        if let (Some(target), Some(backup)) = (target, self.patch_backup(record)?) {
+            if backup.explains(target)? {
+                FileOps::copy_over(target, out)?;
+                backup.restore(out)?;
+                if backup.matches(out)? {
+                    return Ok(Some(KeptCopy::Original));
+                }
+            }
+        }
+        if self.copy_store_file(
+            &record.staged_name(),
+            record.final_length,
+            record.staged_crc,
+            out,
+        )? {
+            return Ok(Some(KeptCopy::Edited));
+        }
+        Ok(None)
+    }
+
+    fn patch_backup(&self, record: &JournalRecord) -> io::Result<Option<PatchBackup>> {
+        Ok(match self.directory.open(&record.patch_name())? {
+            Some(file) => FileOps::read_all(&*file)?.and_then(|b| PatchBackup::decode(&b)),
+            None => None,
+        })
+    }
+
+    /// Copies store file `name` into `out` if it is what the record says; `true` once `out`
+    /// reads back as it.
+    fn copy_store_file(
+        &self,
+        name: &str,
+        length: i64,
+        crc: i64,
+        out: &dyn TargetFile,
+    ) -> io::Result<bool> {
+        let Some(source) = self.directory.open(name)? else {
+            return Ok(false);
+        };
+        if !matches(&*source, length, crc)? {
+            return Ok(false);
+        }
+        FileOps::copy_over(&*source, out)?;
+        out.force()?;
+        matches(out, length, crc)
     }
 
     /// Deletes every store file that no open save needs, from one listing. A listing that fails

@@ -1,8 +1,11 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! The window's own settings, kept in `ui-settings.json` in the data folder. A file that does not
-//! parse gives the defaults; the defaults are what the memo asks for (dark theme, round shapes).
+//! The window's own settings, kept in `ui-settings.json` in the data folder; the defaults are what
+//! the memo asks for (dark theme, round shapes). A file that cannot be read or parsed gives the
+//! defaults and is kept aside as `ui-settings.json.bad`, so a save does not silently reset every
+//! setting over it; one that cannot even be kept aside is not written over this session. Saves go
+//! through `lj_core::atomic_file` (temporary file, forced, renamed, folder forced).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -133,11 +136,28 @@ impl Settings {
     pub fn load(data_dir: &Path) -> Settings {
         // A save still on its way (a window just closed, a setting just changed) is read, not
         // the file before it.
-        settled(&path(data_dir));
-        let mut s: Settings = std::fs::read(path(data_dir))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let file = path(data_dir);
+        settled(&file);
+        let read = std::fs::read(&file).map_err(|e| (e.kind(), e.to_string()));
+        let mut s: Settings = match read.and_then(|b| {
+            serde_json::from_slice(&b).map_err(|e| (std::io::ErrorKind::InvalidData, e.to_string()))
+        }) {
+            Ok(s) => s,
+            Err((std::io::ErrorKind::NotFound, _)) => Settings::default(),
+            Err((_, e)) => {
+                eprintln!("[settings] cannot read {}: {e}", file.display());
+                if lj_core::atomic_file::keep_aside(&file, "settings").is_err() {
+                    SAVES
+                        .state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .entry(file.clone())
+                        .or_default()
+                        .keep_off = true;
+                }
+                Settings::default()
+            }
+        };
         // For checks and screenshots: LATENTJAM_THEME=light|dark|system wins over the file.
         if let Ok(t) = std::env::var("LATENTJAM_THEME") {
             s.theme = match t.as_str() {
@@ -150,9 +170,10 @@ impl Settings {
     }
 
     /// Written in a thread: the window does not wait for the disk. Saves of one file are
-    /// written one at a time, and one that comes to its turn after a newer one was written is
+    /// written one at a time, and one that comes to its turn after a newer one was tried is
     /// dropped: the file ends with the newest settings, never with an older save's that finished
-    /// later.
+    /// later. A save that fails is not taken as written: it is logged, and the next save, which
+    /// holds every setting, writes them again.
     pub fn save(&self, data_dir: &Path) {
         let p = path(data_dir);
         if let Ok(bytes) = serde_json::to_vec_pretty(self) {
@@ -164,37 +185,54 @@ impl Settings {
             };
             std::thread::spawn(move || {
                 let _one_at_a_time = SAVES.io.lock().unwrap_or_else(PoisonError::into_inner);
-                let newer_written = SAVES
+                let (newer_tried, keep_off) = SAVES
                     .state
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .get(&p)
-                    .is_some_and(|n| n.written >= number);
-                if !newer_written {
-                    let tmp = p.with_extension("tmp");
-                    if std::fs::write(&tmp, bytes).is_ok() {
-                        let _ = std::fs::rename(tmp, &p);
+                    .map_or((false, false), |n| (n.tried >= number, n.keep_off));
+                let written = if newer_tried {
+                    None
+                } else if keep_off {
+                    eprintln!(
+                        "[settings] {} could not be read or kept aside; not written over",
+                        p.display()
+                    );
+                    Some(false)
+                } else {
+                    let result = lj_core::atomic_file::write(&p, &bytes);
+                    if let Err(e) = &result {
+                        eprintln!("[settings] {} could not be saved: {e}", p.display());
                     }
-                }
+                    Some(result.is_ok())
+                };
                 let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
                 let n = w.entry(p).or_default();
-                n.written = n.written.max(number);
+                n.tried = n.tried.max(number);
+                if written == Some(true) {
+                    n.written = n.written.max(number);
+                }
                 SAVES.done.notify_all();
             });
         }
     }
 }
 
-/// The saves of each settings file this process asked for and wrote.
+/// The saves of each settings file this process asked for, tried and wrote.
 #[derive(Default)]
 struct Saves {
     asked: u64,
+    /// The newest save that ran, written or not.
+    tried: u64,
+    /// The newest save that reached the disk.
     written: u64,
+    /// The file could not be read nor kept aside: it is not written over.
+    keep_off: bool,
 }
 
 struct Writes {
     state: Mutex<HashMap<PathBuf, Saves>>,
-    /// Held while a save writes: one file write at a time (they share the `.tmp` name).
+    /// Held while a save writes: one file write at a time (they share the temporary name).
     io: Mutex<()>,
     done: Condvar,
 }
@@ -205,18 +243,98 @@ static SAVES: std::sync::LazyLock<Writes> = std::sync::LazyLock::new(|| Writes {
     done: Condvar::new(),
 });
 
-/// Returns once every save of `file` asked for so far is written (or dropped for a newer one).
-/// Every save's thread marks itself written whatever the disk said, so this always returns.
+/// Returns once every save of `file` asked for so far has run (or was dropped for a newer one).
+/// Every save's thread marks itself tried whatever the disk said, so this always returns.
 fn settled(file: &Path) {
     let mut w = SAVES.state.lock().unwrap_or_else(PoisonError::into_inner);
-    while w.get(file).is_some_and(|n| n.written < n.asked) {
+    while w.get(file).is_some_and(|n| n.tried < n.asked) {
         w = SAVES.done.wait(w).unwrap_or_else(PoisonError::into_inner);
     }
+}
+
+/// Whether the newest save of `file` asked for so far reached the disk (after [`settled`]).
+#[cfg(test)]
+fn newest_written(file: &Path) -> bool {
+    settled(file);
+    SAVES
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(file)
+        .is_some_and(|n| n.written == n.asked)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lj-settings-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_torn_settings_file_is_kept_aside_and_not_written_over() {
+        let dir = scratch("torn");
+        let file = path(&dir);
+        let torn = br#"{"theme":"light","time_remaining":tr"#;
+        std::fs::write(&file, torn).unwrap();
+        let s = Settings::load(&dir);
+        assert_eq!(s, Settings::default());
+        let bad = dir.join("ui-settings.json.bad");
+        assert_eq!(std::fs::read(&bad).unwrap(), torn);
+        // The next save writes a new file and leaves the kept one alone.
+        let mut s = s;
+        s.time_remaining = true;
+        s.save(&dir);
+        assert!(newest_written(&file));
+        assert!(Settings::load(&dir).time_remaining);
+        assert_eq!(std::fs::read(&bad).unwrap(), torn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_save_is_not_taken_as_written_and_the_next_one_writes() {
+        let dir = scratch("failed");
+        // The data folder is a file: nothing can be written into it.
+        let data = dir.join("data");
+        std::fs::write(&data, b"in the way").unwrap();
+        let mut s = Settings {
+            shape: "sharp".into(),
+            ..Settings::default()
+        };
+        s.save(&data);
+        assert!(!newest_written(&path(&data)));
+        // The folder is back: the next save writes every setting, the earlier change too.
+        std::fs::remove_file(&data).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        s.time_remaining = true;
+        s.save(&data);
+        assert!(newest_written(&path(&data)));
+        let back = Settings::load(&data);
+        assert_eq!((back.shape.as_str(), back.time_remaining), ("sharp", true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_that_cannot_be_kept_aside_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("stuck");
+        let file = path(&dir);
+        std::fs::write(&file, b"torn").unwrap();
+        // A folder that takes no rename: the file cannot be moved aside, nor replaced.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let s = Settings::load(&dir);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Writable again, still not written over this session.
+        s.save(&dir);
+        assert!(!newest_written(&file));
+        assert_eq!(std::fs::read(&file).unwrap(), b"torn");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn defaults_are_dark_and_round() {

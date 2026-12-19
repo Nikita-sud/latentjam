@@ -683,3 +683,19 @@ ru: Порядок и стартовая страница
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 ru: Перетащите, чтобы изменить порядок.
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+ru: Это сохранение прервалось на середине, и его не удалось завершить. Файл может быть повреждён и может не воспроизводиться. Прежде чем перестать пытаться, LatentJam кладёт рядом с файлом целую копию трека с именем «… (original)». Это действие нельзя отменить.
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+ru: Целая копия трека положена рядом с файлом: %1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+ru: Ничего не забыто: целую копию трека не удалось положить рядом с файлом, поэтому LatentJam хранит то, что нужно для его восстановления.

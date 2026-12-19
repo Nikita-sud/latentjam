@@ -66,6 +66,42 @@ impl PatchBackup {
         )? == Some(self.rest_crc))
     }
 
+    /// Whether `target` is the file this patch leaves when every write landed: the planned length,
+    /// every write read back, what a growth adds and no write covers still zero, and the bytes
+    /// outside the writes as [`PatchBackup::matches`] checks them. Not a Kotlin port: the desktop's
+    /// Settings asks it before saying a file stays as it is.
+    pub fn applied(&self, target: &dyn RandomAccessSource) -> io::Result<bool> {
+        if length(target) != self.new_length {
+            return Ok(false);
+        }
+        for write in &self.writes {
+            if !same(target, write)? {
+                return Ok(false);
+            }
+        }
+        if self.new_length > self.original_length {
+            let count = self.new_length - self.original_length;
+            let Some(grown) = read(target, self.original_length, count)? else {
+                return Ok(false);
+            };
+            for (i, byte) in grown.iter().enumerate() {
+                let at = self.original_length + i as i64;
+                let written = self
+                    .writes
+                    .iter()
+                    .any(|w| at >= w.offset && at < w.offset + w.bytes.len() as i64);
+                if !written && *byte != 0 {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(rest_crc(
+            target,
+            &self.writes,
+            self.original_length.min(self.new_length),
+        )? == Some(self.rest_crc))
+    }
+
     /// Whether `target` can be the file this patch left behind after a crash, so that restoring it
     /// undoes only our own writes. Every byte inside a written range counts as ours; someone else's
     /// change shows as a length outside the two lengths, a byte of the cut tail that is neither the
