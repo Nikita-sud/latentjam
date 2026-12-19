@@ -3,8 +3,10 @@
 
 //! When each current favourite was hearted (port of `FavoriteTimes.kt`). File: `favorite_times.txt`,
 //! lines `ft1|<hex of the id>|<epoch ms>` in the order the hearts were first recorded, joined by
-//! `\n` without a final line feed. A line with another tag, field count, id or number is skipped.
-//! Every write is best effort.
+//! `\n` without a final line feed. A line with another tag, field count, id or number is no heart
+//! time here, but it is kept: every write puts such lines back as they were read, after the times
+//! (a later version's line, a damaged one; only empty lines are dropped). Clearing the times clears
+//! them too. Every write is best effort.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
@@ -19,6 +21,8 @@ const FORMAT: &str = "ft1";
 struct Inner<S> {
     store: S,
     times: Option<LinkedMap<TrackId, i64>>,
+    /// The lines that are no heart time here, in file order, written back after the times.
+    unread: Vec<String>,
     moved_timeless: HashSet<TrackId>,
 }
 
@@ -28,20 +32,18 @@ impl<S: LinesStore> Inner<S> {
         if self.times.is_none() {
             let lines = self.store.read().ok()?;
             let mut map = LinkedMap::new();
+            let mut unread = Vec::new();
             for line in lines {
-                let parts: Vec<&str> = line.split('|').collect();
-                if parts.len() != 3 || parts[0] != FORMAT {
-                    continue;
+                match read_time(&line) {
+                    Some((id, at)) => {
+                        map.insert(id, at);
+                    }
+                    None if line.is_empty() => {}
+                    None => unread.push(line),
                 }
-                let Some(id) = kotlin::decode_hex(parts[1]) else {
-                    continue;
-                };
-                let Some(at) = kotlin::to_long(parts[2]) else {
-                    continue;
-                };
-                map.insert(TrackId::new(id), at);
             }
             self.times = Some(map);
+            self.unread = unread;
         }
         self.times.as_mut()
     }
@@ -51,9 +53,21 @@ impl<S: LinesStore> Inner<S> {
         let lines: Vec<String> = map
             .iter()
             .map(|(id, at)| format!("{FORMAT}|{}|{at}", kotlin::encode_hex(id.as_str())))
+            .chain(self.unread.iter().cloned())
             .collect();
         let _ = self.store.write(&lines);
     }
+}
+
+/// One `ft1` line's heart; `None` for any other line.
+fn read_time(line: &str) -> Option<(TrackId, i64)> {
+    let parts: Vec<&str> = line.split('|').collect();
+    if parts.len() != 3 || parts[0] != FORMAT {
+        return None;
+    }
+    let id = kotlin::decode_hex(parts[1])?;
+    let at = kotlin::to_long(parts[2])?;
+    Some((TrackId::new(id), at))
 }
 
 /// One heart a [`FavoriteTimes::move_times`] changed, as it found it: its place among the times
@@ -87,6 +101,7 @@ impl<S: LinesStore> FavoriteTimes<S> {
             inner: Mutex::new(Inner {
                 store,
                 times: None,
+                unread: Vec::new(),
                 moved_timeless: HashSet::new(),
             }),
         }
@@ -249,6 +264,7 @@ impl<S: LinesStore> FavoriteTimes<S> {
     pub fn clear(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         inner.times = Some(LinkedMap::new());
+        inner.unread.clear();
         inner.moved_timeless.clear();
         let _ = inner.store.write(&[]);
     }
