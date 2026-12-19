@@ -261,6 +261,9 @@ impl<'a> Importer<'a> {
         };
         if !candidates.is_empty() {
             let max = self.max_history_events;
+            // The history may call this again on a log another writer changed meanwhile: each
+            // call counts from the read's own figures, so only the last call's counts stand.
+            let (read_present, read_over_limit) = (report.already_present, report.over_limit);
             history.merge(&[], max, |existing, _| {
                 let fold = fold(
                     existing,
@@ -273,8 +276,8 @@ impl<'a> Importer<'a> {
                 );
                 report.imported = fold.added.len();
                 report.songs = fold.songs;
-                report.already_present += fold.already_present;
-                report.over_limit += fold.over_limit;
+                report.already_present = read_present + fold.already_present;
+                report.over_limit = read_over_limit + fold.over_limit;
                 if fold.added.is_empty() {
                     return None;
                 }
