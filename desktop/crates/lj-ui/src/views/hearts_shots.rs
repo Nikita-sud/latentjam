@@ -96,3 +96,55 @@ fn favourites_that_could_not_be_read_drop_no_heart_time() {
         [("s01".to_owned(), 100), ("s02".to_owned(), 200)]
     );
 }
+
+/// The favourites could not be read when the window opened, then could (`recovered`: the file
+/// reads again with its hearts; otherwise it is gone, kept aside, and the list starts empty).
+/// The first heart given after that gets its time, as every later one does: the list it is
+/// diffed against is the one read before it was given, not the one it is already in.
+fn first_heart_after_unreadable_favourites(name: &str, recovered: bool) {
+    let root = scratch(name);
+    let data = root.join("data");
+    let favorites = data.join(names::FAVORITES);
+    std::fs::create_dir_all(&favorites).unwrap();
+    let songs = tracks();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let now = a.clock.now_ms();
+    a.x.scanned = Arc::from(songs.clone());
+    let _ = a.update(Message::LibraryReady(
+        a.scan_generation,
+        Arc::new(Lib::build(Arc::from(songs.clone()))),
+    ));
+    assert!(!a.x.stores.favorites_known);
+    let core: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let at = |id: &str| core.iter().position(|c| c == id).unwrap();
+
+    std::fs::remove_dir(&favorites).unwrap();
+    if recovered {
+        std::fs::write(&favorites, "s01\n").unwrap();
+    }
+    let _ = a.update(Message::X(X::Favorite(Arc::from([at(&songs[2].id.0)]))));
+    assert!(a.x.stores.favorites_known);
+    assert!(a.x.stores.is_favorite(&songs[2].id.0));
+    assert_eq!(on_disk(&a), [(songs[2].id.0.clone(), now)]);
+    if recovered {
+        assert!(a.x.stores.is_favorite("s01"));
+    }
+    // And the next one too.
+    let _ = a.update(Message::X(X::Favorite(Arc::from([at(&songs[3].id.0)]))));
+    assert_eq!(
+        on_disk(&a),
+        [(songs[2].id.0.clone(), now), (songs[3].id.0.clone(), now)]
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_first_heart_after_the_favourites_read_again_gets_its_time() {
+    first_heart_after_unreadable_favourites("hearts-recovered", true);
+}
+
+#[test]
+fn the_first_heart_after_the_favourites_start_over_gets_its_time() {
+    first_heart_after_unreadable_favourites("hearts-fresh", false);
+}

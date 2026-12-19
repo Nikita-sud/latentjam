@@ -45,6 +45,11 @@ pub struct Stores {
     pub favorites_known: bool,
     pub playlists_known: bool,
     pub hidden_known: bool,
+    /// The favourites as they were first read, until the window takes them
+    /// ([`Stores::take_first_favorites`]): when that read came with a change (a heart given while
+    /// they were not yet known), the change is diffed against this list, not taken for part of
+    /// it, so the new heart gets its time.
+    first_favorites: Option<Vec<String>>,
     /// A duplicate merge or its undo is writing these files on its own thread: the window's
     /// changes of them are refused (and [`Stores::refused`] says one was) rather than waiting on
     /// the window's thread for the data folder's lock, which the merge holds for as long as it
@@ -81,6 +86,7 @@ impl Stores {
             favorites_known: false,
             playlists_known: false,
             hidden_known: false,
+            first_favorites: None,
             held: false,
             refused: false,
             favorite_list: Vec::new(),
@@ -231,6 +237,9 @@ impl Stores {
             Ok(all) => {
                 self.favorite_list = all.iter().map(|t| t.as_str().to_string()).collect();
                 self.favorite_set = self.favorite_list.iter().cloned().collect();
+                if !self.favorites_known {
+                    self.first_favorites = Some(self.favorite_list.clone());
+                }
                 self.favorites_known = true;
             }
             Err(e) => eprintln!("[stores] favorites: {e}"),
@@ -266,6 +275,11 @@ impl Stores {
     /// already is, Unfavorite removes them all. Returns (added, removed).
     pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
         let _data = self.fresh()?;
+        // Not read yet (the file could not be): read before the change, so that the list as it
+        // was is seen first (`first_favorites`) and the change is one to it.
+        if !self.favorites_known {
+            self.reload_favorites();
+        }
         let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
         let all_in = !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i));
         let r = if all_in {
@@ -277,6 +291,12 @@ impl Stores {
         };
         self.reload_favorites();
         r
+    }
+
+    /// The favourites as first read, once: what the heart times start from (`hearts`) before
+    /// the list as it is now.
+    pub fn take_first_favorites(&mut self) -> Option<Vec<String>> {
+        self.first_favorites.take()
     }
 
     pub fn all_favorite(&self, ids: &[String]) -> bool {
