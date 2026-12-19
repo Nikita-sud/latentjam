@@ -16,13 +16,15 @@
 //! [`MAX_DECODED_BYTES`]. The systems' decoders (macOS, Windows) decode a larger picture scaled
 //! down, its longer side to [`MAX_EDGE`], as the phone does: the full-size pixels are never made
 //! here. Our own decoders refuse it before its pixels are made. Damaged input is `None`, never a
-//! panic. Decoding takes a while: call it off the window's thread.
+//! panic; a JPEG or PNG cut short is `None` too, never a picture with blank rows ([`whole`]).
+//! Decoding takes a while: call it off the window's thread.
 
 pub mod bmp;
 pub mod gif;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod png;
+pub mod whole;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -133,9 +135,10 @@ pub fn decode_scaled(bytes: &[u8], max_input: usize) -> Option<Picture> {
     if bytes.len() > max_input {
         return None;
     }
-    // A PNG whose data cannot hold what its header declares: a system decoder may give the
-    // missing rows as empty ones instead of refusing (see [`png`]).
-    if png::too_little_data(bytes) {
+    // A PNG whose data cannot hold what its header declares, or a PNG or JPEG cut short: a
+    // system decoder may give the missing rows as blank ones instead of refusing (see [`png`],
+    // [`whole`]).
+    if png::too_little_data(bytes) || whole::cut_short(bytes) {
         return None;
     }
     let picture = decode_system(bytes)?;
