@@ -67,17 +67,19 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         head = head.push(volume(app, ink, 96.0));
     }
     head = head.push(Space::new().width(Length::Fill));
-    head = head.push(icon_button_under(
-        Icon::Lyrics,
-        44.0,
-        22.0,
-        p.on,
-        lyrics_on.then_some(p.sel),
-        true,
-        Some(Message::TogglePanel(Panel::Lyrics)),
-        s::lyrics(),
-        p,
-    ));
+    if app.lyrics_button() {
+        head = head.push(icon_button_under(
+            Icon::Lyrics,
+            44.0,
+            22.0,
+            p.on,
+            lyrics_on.then_some(p.sel),
+            true,
+            Some(Message::TogglePanel(Panel::Lyrics)),
+            s::lyrics(),
+            p,
+        ));
+    }
     head = head.push(app.heart(44.0, 22.0, p.on));
     head = head.push(more);
     let head = container(head)

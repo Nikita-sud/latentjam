@@ -12,9 +12,9 @@
 //!
 //! The list follows without a clock of its own: it moves when the line being sung changes (a
 //! report of the player, which the window gets anyway for that change), when lyrics arrive, the
-//! panel opens or the window changes size. A scroll by hand holds it for four seconds; the phone
-//! comes back at the end of the hold even with no new line, the desktop at the first new line
-//! after it, as it draws nothing in between.
+//! panel opens or the window changes size. A scroll by hand holds it for four seconds, and at the
+//! end of the hold it comes back to the line being sung, new or not, as the phone does: one timer
+//! for the hold's end, armed only while a hand holds the list.
 
 use std::io::Read;
 use std::ops::Range;
@@ -190,6 +190,21 @@ pub struct Follow {
     holding: bool,
     /// When a hand last left the list (ms on the window's clock).
     touched_ms: Option<i64>,
+    /// A timer for the hold's end is on its way.
+    armed: bool,
+    /// The hold ended: the line being sung is followed again even if it is the same.
+    resume: bool,
+}
+
+/// What the end of a hold's timer leads to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HoldOver {
+    /// The scrollbar is held, or the timer is not current: nothing (a release arms another).
+    Nothing,
+    /// A hand came back meanwhile: another timer, this many ms.
+    Again(i64),
+    /// Over: the list follows again.
+    Follow,
 }
 
 /// What the list is to do now.
@@ -206,20 +221,46 @@ impl Follow {
     /// Aim again at the next look: new lyrics, the panel opened, another size.
     pub fn again(&mut self) {
         self.line = None;
+        self.resume = false;
     }
 
     /// New lyrics: aimed again, any hold of the old ones forgotten.
     pub fn reset(&mut self) {
+        // A timer on its way still comes, and finds no hold.
+        let armed = self.armed;
         *self = Follow::default();
+        self.armed = armed;
     }
 
     /// A hand on the list (`true`: the scrollbar is pressed) or leaving it (a wheel step, the
-    /// scrollbar let go), at `now_ms`.
-    pub fn hand(&mut self, on: bool, now_ms: i64) {
+    /// scrollbar let go), at `now_ms`. Gives the ms after which the hold's end is to be looked
+    /// at ([`hold_over`](Self::hold_over)), when no timer is on its way yet.
+    pub fn hand(&mut self, on: bool, now_ms: i64) -> Option<i64> {
         self.holding = on;
-        if !on {
-            self.touched_ms = Some(now_ms);
+        self.resume = false;
+        if on {
+            return None;
         }
+        self.touched_ms = Some(now_ms);
+        (!std::mem::replace(&mut self.armed, true)).then_some(HOLD_MS)
+    }
+
+    /// The timer [`hand`](Self::hand) asked for is due, at `now_ms`.
+    pub fn hold_over(&mut self, now_ms: i64) -> HoldOver {
+        self.armed = false;
+        if self.holding {
+            return HoldOver::Nothing;
+        }
+        let Some(touched) = self.touched_ms else {
+            return HoldOver::Nothing;
+        };
+        let left = touched + HOLD_MS - now_ms;
+        if left > 0 {
+            self.armed = true;
+            return HoldOver::Again(left);
+        }
+        self.resume = true;
+        HoldOver::Follow
     }
 
     /// Whether a hand holds the following at `now_ms`.
@@ -231,6 +272,12 @@ impl Follow {
     /// followed later: the next one is.
     pub fn aim(&mut self, line: Option<usize>, now_ms: i64) -> Aim {
         let fresh = self.line.is_none();
+        if std::mem::take(&mut self.resume) && !fresh && !self.held(now_ms) {
+            // The hold is over: back to the line being sung (`followLyrics` scrolls to the
+            // active line once the hold's time is up, LyricsFollowing.kt:66-72).
+            self.line = Some(line);
+            return if line.is_some() { Aim::Line } else { Aim::Stay };
+        }
         if self.line == Some(line) {
             return Aim::Stay;
         }
@@ -421,25 +468,57 @@ mod tests {
         assert_eq!(f.aim(Some(0), 20), Aim::Line);
         assert_eq!(f.aim(Some(0), 30), Aim::Stay);
         // A wheel step at 1 s: lines until 5 s are passed over.
-        f.hand(false, 1_000);
+        assert_eq!(f.hand(false, 1_000), Some(HOLD_MS));
         assert_eq!(f.aim(Some(1), 4_999), Aim::Stay);
         assert_eq!(f.aim(Some(1), 5_000), Aim::Stay);
         assert_eq!(f.aim(Some(2), 5_000), Aim::Line);
         // The scrollbar held: no following however long, then four seconds from its release.
-        f.hand(true, 6_000);
+        assert_eq!(f.hand(true, 6_000), None);
         assert_eq!(f.aim(Some(3), 60_000), Aim::Stay);
-        f.hand(false, 61_000);
+        // Armed once: the first timer is still on its way.
+        assert_eq!(f.hand(false, 61_000), None);
         assert_eq!(f.aim(Some(4), 64_999), Aim::Stay);
         assert_eq!(f.aim(Some(5), 65_000), Aim::Line);
         // Another size: aimed again at once, unless held.
         f.again();
         assert_eq!(f.aim(Some(5), 65_001), Aim::Line);
-        f.hand(false, 70_000);
+        let _ = f.hand(false, 70_000);
         f.again();
         assert_eq!(f.aim(Some(5), 70_001), Aim::Stay);
         // New lyrics forget the hold.
         f.reset();
         assert_eq!(f.aim(Some(0), 70_002), Aim::Line);
+    }
+
+    // LyricsFollowingTest.kt: pausedOrLongLyricResumesAfterHoldWithoutAnotherCueEvent
+    #[test]
+    fn at_the_hold_s_end_the_list_comes_back_to_the_line_being_sung() {
+        let mut f = Follow::default();
+        assert_eq!(f.aim(Some(3), 0), Aim::Line);
+        // A wheel step at 1 s, more steps at 2 s and 3 s: one timer, for 4 s.
+        assert_eq!(f.hand(false, 1_000), Some(HOLD_MS));
+        assert_eq!(f.hand(false, 2_000), None);
+        assert_eq!(f.hand(false, 3_000), None);
+        assert_eq!(f.aim(Some(3), 4_000), Aim::Stay);
+        // Due at 5 s, the hold runs to 7 s: another timer for what is left.
+        assert_eq!(f.hold_over(5_000), HoldOver::Again(2_000));
+        assert_eq!(f.aim(Some(3), 6_000), Aim::Stay);
+        // Over with the same line still sung: followed again, once.
+        assert_eq!(f.hold_over(7_000), HoldOver::Follow);
+        assert_eq!(f.aim(Some(3), 7_000), Aim::Line);
+        assert_eq!(f.aim(Some(3), 7_100), Aim::Stay);
+        // The scrollbar held when the timer comes: nothing until it is let go.
+        assert_eq!(f.hand(false, 8_000), Some(HOLD_MS));
+        assert_eq!(f.hand(true, 9_000), None);
+        assert_eq!(f.hold_over(12_000), HoldOver::Nothing);
+        assert_eq!(f.aim(Some(4), 30_000), Aim::Stay);
+        assert_eq!(f.hand(false, 31_000), Some(HOLD_MS));
+        assert_eq!(f.hold_over(35_000), HoldOver::Follow);
+        assert_eq!(f.aim(Some(4), 35_000), Aim::Line);
+        // Before the first cue there is nothing to come back to.
+        assert_eq!(f.hand(false, 40_000), Some(HOLD_MS));
+        assert_eq!(f.hold_over(44_000), HoldOver::Follow);
+        assert_eq!(f.aim(None, 44_000), Aim::Stay);
     }
 }
 

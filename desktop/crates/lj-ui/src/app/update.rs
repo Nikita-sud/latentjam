@@ -39,6 +39,15 @@ fn blocking<T: Send + 'static>(
     })
 }
 
+/// The end of a hand's hold on the lyrics, `ms` from now: one timer, armed only while held.
+fn hold_timer(ms: i64) -> Task<Message> {
+    let ms = u64::try_from(ms).unwrap_or(0);
+    blocking(
+        move || std::thread::sleep(std::time::Duration::from_millis(ms)),
+        |()| Message::LyricsHoldOver,
+    )
+}
+
 /// A number that changes from call to call, for picking where a shuffle starts.
 fn random_below(n: usize) -> usize {
     if n == 0 {
@@ -389,10 +398,15 @@ impl App {
                 }
                 Task::none()
             }
-            Message::LyricsHand(on) => {
-                self.lyrics_follow.hand(on, self.clock.now_ms());
-                Task::none()
-            }
+            Message::LyricsHand(on) => match self.lyrics_follow.hand(on, self.clock.now_ms()) {
+                Some(ms) => hold_timer(ms),
+                None => Task::none(),
+            },
+            Message::LyricsHoldOver => match self.lyrics_follow.hold_over(self.clock.now_ms()) {
+                super::lyrics::HoldOver::Again(ms) => hold_timer(ms),
+                // `follow_lyrics`, after every message, aims at the line being sung.
+                super::lyrics::HoldOver::Follow | super::lyrics::HoldOver::Nothing => Task::none(),
+            },
             Message::LyricsSeek(ms) => {
                 if self.ps.track.is_some() {
                     let to = ms.max(0);
@@ -617,7 +631,7 @@ impl App {
         }
     }
 
-    fn load_lyrics(&mut self) -> Task<Message> {
+    pub(super) fn load_lyrics(&mut self) -> Task<Message> {
         self.lyrics = None;
         let Some(t) = &self.ps.track else {
             return Task::none();
