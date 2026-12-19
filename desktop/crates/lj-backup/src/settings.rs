@@ -785,6 +785,10 @@ pub struct BackupSettings {
     pub output_levels: Option<String>,
     /// The equalizer curves saved under the listener's names; `None` when the file does not say.
     pub custom_equalizer_presets: Option<Vec<CustomEqualizerPreset>>,
+    /// The "K" record's `key=value` pairs this build does not know (a later phone's settings), as
+    /// they were read: written back after the known ones, so a backup restored here and exported
+    /// again gives them back. The phone skips a key it does not know.
+    pub other_look_pairs: Vec<String>,
 }
 
 impl BackupSettings {
@@ -815,6 +819,7 @@ impl BackupSettings {
             album_folders: None,
             output_levels: None,
             custom_equalizer_presets: None,
+            other_look_pairs: Vec::new(),
         }
     }
 }
