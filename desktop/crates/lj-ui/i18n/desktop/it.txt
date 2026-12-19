@@ -639,3 +639,19 @@ it: Ordine e pagina iniziale
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 it: Trascina per riordinare.
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+it: Questo salvataggio si è interrotto a metà e non è stato possibile completarlo. Il file potrebbe essere danneggiato e non essere riprodotto. Prima di smettere di provarci, LatentJam mette una copia completa del brano accanto al file, con il nome “… (original)”. L’operazione non può essere annullata.
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+it: Una copia completa del brano è stata messa accanto al file: %1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+it: Non è stato dimenticato nulla: non è stato possibile mettere una copia completa del brano accanto al file, quindi LatentJam conserva ciò che serve per ripararlo.

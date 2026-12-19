@@ -87,13 +87,13 @@ pub fn card_view(app: &App) -> El<'_> {
 }
 
 /// "Forget this save?": the file stays as it is only when its bytes prove it whole; one that may
-/// be torn is asked about only after Finish could not finish it.
+/// be torn is asked about only after Finish could not finish it, and its Forget keeps a whole copy.
 pub fn forget_dialog<'a>(app: &'a App, f: &Frame, save: &InterruptedSave) -> El<'a> {
     let p = app.look.p;
     let look = app.look;
     // Mid-patch or mid-replace the file may hold part old bytes, part new: it may not play.
     let body = if save.under_repair {
-        s::interrupted_forget_damaged_body()
+        s::interrupted_forget_keep_body()
     } else {
         s::interrupted_forget_body()
     };

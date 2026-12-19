@@ -643,3 +643,19 @@ he: סדר ועמוד פתיחה
 ## Settings → Pages: the first sentence of the phone's text (the desktop does not switch pages off).
 en: Drag to reorder.
 he: גוררים כדי לשנות את הסדר.
+
+[interrupted_forget_keep_body]
+## "Forget this save?" for a file that may be damaged, asked only after Finish could not repair
+## it. The words in “… (original)” are part of a file name and stay in English.
+en: This save stopped partway through and could not be finished. The file may be damaged and may not play. Before LatentJam stops trying, it puts a whole copy of the song beside the file, named “… (original)”. This can't be undone.
+he: השמירה הזו נעצרה באמצע ולא ניתן היה להשלים אותה. ייתכן שהקובץ פגום ושלא יתנגן. לפני ש־LatentJam מפסיק לנסות, הוא שם עותק שלם של השיר ליד הקובץ, בשם “… (original)”. אי אפשר לבטל את הפעולה.
+
+[interrupted_forget_kept]
+## After Forget put that copy beside the file; %1$s is the copy's file name.
+en: A whole copy of the song was put beside the file: %1$s
+he: עותק שלם של השיר הונח ליד הקובץ: %1$s
+
+[interrupted_forget_refused]
+## When Forget could not put that copy beside the file (or the file is not there).
+en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
+he: שום דבר לא נשכח: לא ניתן היה לשים עותק שלם של השיר ליד הקובץ, ולכן LatentJam שומר את מה שדרוש לו כדי לתקן אותו.
