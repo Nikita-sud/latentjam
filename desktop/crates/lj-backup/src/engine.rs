@@ -413,14 +413,23 @@ fn history_line_with_track(line: &str, track: &str) -> String {
 /// The lines of the log a restore starts from: the device's own, with the backup's kept lines
 /// it does not hold yet. A later format's line goes first, under the track its listen lands on
 /// here (gone with its listen when no track here matched), so the listening history keeps it for
-/// that listen, the "H" record of which the restore brings as well; a line no build here reads
-/// goes after the device's, among the lines the history keeps unread.
+/// that listen, the "H" record of which the restore brings as well; unless a merge finds a later
+/// format's line of that listen on the device, which then stays as it is (the merge keeps the
+/// device's copy of a listen both hold). A line no build here reads goes after the device's,
+/// among the lines the history keeps unread.
 fn history_lines_with_kept(
     current: Vec<String>,
     kept: &[String],
     track_of: &dyn Fn(&str) -> Option<String>,
+    mode: RestoreMode,
 ) -> Vec<String> {
     let mut present: HashSet<String> = current.iter().cloned().collect();
+    let own_later: HashSet<ListenEvent> = current
+        .iter()
+        .filter(|line| mode == RestoreMode::Merge && is_later_history_format(line))
+        .filter_map(|line| ListenEvent::parse(line))
+        .map(|event| merge_key(&event))
+        .collect();
     let mut newer = Vec::new();
     let mut unread = Vec::new();
     for line in kept {
@@ -429,12 +438,19 @@ fn history_lines_with_kept(
         }
         let line = match ListenEvent::parse(line) {
             None => line.clone(),
-            Some(event) if is_later_history_format(line) => {
-                match track_of(event.track_id.as_str()) {
+            Some(mut event) if is_later_history_format(line) => {
+                let line = match track_of(event.track_id.as_str()) {
                     Some(track) if track == event.track_id.as_str() => line.clone(),
-                    Some(track) => history_line_with_track(line, &track),
+                    Some(track) => {
+                        event.track_id = lj_history::TrackId::new(&track);
+                        history_line_with_track(line, &track)
+                    }
                     None => continue,
+                };
+                if own_later.contains(&merge_key(&event)) {
+                    continue;
                 }
+                line
             }
             // A line this build reads in full is its "H" record already.
             Some(_) => continue,
@@ -670,6 +686,16 @@ pub fn merged_favorites(
     out
 }
 
+/// What tells two listens apart in a merge: the record without the pick surface and personal flag.
+fn merge_key(event: &ListenEvent) -> ListenEvent {
+    let mut key = event.clone();
+    if let Some(origin) = key.origin.as_mut() {
+        origin.pick_surface = None;
+        origin.personal_changed = None;
+    }
+    key
+}
+
 /// `mergeHistoryLog`: the union, a listen identified by its record without the pick surface and
 /// personal flag, ordered by start (stable: the device's before the file's).
 fn merge_history(
@@ -679,12 +705,7 @@ fn merge_history(
     let mut seen: HashSet<ListenEvent> = HashSet::new();
     let mut out: Vec<Arc<ListenEvent>> = Vec::new();
     for event in existing.iter().chain(imported) {
-        let mut key = (**event).clone();
-        if let Some(origin) = key.origin.as_mut() {
-            origin.pick_surface = None;
-            origin.personal_changed = None;
-        }
-        if seen.insert(key) {
+        if seen.insert(merge_key(event)) {
             out.push(event.clone());
         }
     }
@@ -876,6 +897,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             lines(files, names::LISTENING_HISTORY),
             &snapshot.kept_history_lines,
             &track_of,
+            mode,
         )));
         report.listening_events_applied = match mode {
             RestoreMode::Replace => {
