@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 
+use lj_history::favorite_times;
 use lj_history::files::{names, MemoryLinesStore};
-use lj_history::linked::LinkedSet;
+use lj_history::linked::{LinkedMap, LinkedSet};
 use lj_history::recent_searches::{self, RecentSearches};
 use lj_history::smart_exclusions::{SmartExclusionState, SmartExclusions};
 use lj_history::{kotlin, ListenEvent, ListeningHistory, MemoryHistoryStore};
@@ -50,9 +51,11 @@ pub const PENDING_SETTINGS_FILE: &str = "backup_settings.pending";
 pub const MAX_CAPTURE_HISTORY: usize = 500_000;
 
 /// Every file of the data folder a backup reads or a restore may write.
-pub const FILES: [&str; 10] = [
+pub const FILES: [&str; 11] = [
     PLAYLISTS_FILE_NAME,
     names::FAVORITES,
+    // When each heart was given: carried and restored with the favourites.
+    names::FAVORITE_TIMES,
     names::LISTENING_HISTORY,
     names::RECENT_SEARCHES,
     lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME,
@@ -505,6 +508,17 @@ pub fn capture<L: BackupLibrary + ?Sized>(
     let searches = stores.searches.recent(usize::MAX)?;
     let exclusions = stores.exclusions.load()?;
     let hearts = stores.favorites.all()?;
+    // The heart times of the current hearts, in the order they were first recorded (a time of a
+    // track no longer hearted is one the program drops at its first look, and is not carried),
+    // and the file's lines this build does not read, as they are.
+    let (times, kept_heart_time_lines) =
+        favorite_times::read_lines(lines(files, names::FAVORITE_TIMES));
+    let hearted: HashSet<&str> = hearts.iter().map(|id| id.as_str()).collect();
+    let heart_times: Vec<(String, i64)> = times
+        .iter()
+        .filter(|(id, _)| hearted.contains(id.as_str()))
+        .map(|(id, at)| (id.as_str().to_owned(), *at))
+        .collect();
     let verdicts = dismissals::verdicts(stores.dismissals.as_deref());
     // associateByIdValue: the last track of an id wins.
     let descriptors: HashMap<String, TrackDescriptor> = library
@@ -593,6 +607,8 @@ pub fn capture<L: BackupLibrary + ?Sized>(
             .into_iter()
             .filter(|line| is_unread_playlist_line(line))
             .collect(),
+        heart_times: Some(heart_times),
+        kept_heart_time_lines,
     };
     codec::validate(&snapshot)?;
     Ok(snapshot)
@@ -669,6 +685,58 @@ fn merge_playlists(existing: Vec<Playlist>, imported: &[Playlist]) -> Vec<Playli
         }
     }
     result
+}
+
+/// The lines of `favorite_times.txt` a restore of the favourites leaves, over the device's
+/// `current` lines, `hearts` being the favourites it leaves. The backup's times land on the track
+/// its heart lands on (`track_of`: as the hearts, a merged copy's on the kept track). Two times of
+/// one heart (the device's and the backup's, or two of the backup's references that land on one
+/// track) keep the earlier: a heart time says when the track was first hearted, which the earlier
+/// one is; it is how a duplicate merge joins them too (`FavoriteTimes::move_times`), and merging
+/// the same backup again changes nothing. A replace takes the backup's times alone, for the hearts
+/// it leaves; one that does not say (a phone's: it carries none) keeps the device's times of the
+/// hearts that stay. The device's lines this build does not read stay, and the backup's join them
+/// after, each once, in both modes, as the listening log's.
+fn restored_heart_times(
+    snapshot: &Snapshot,
+    mode: RestoreMode,
+    current: Vec<String>,
+    hearts: &[String],
+    track_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let hearted: HashSet<&str> = hearts.iter().map(String::as_str).collect();
+    let (device, mut unread) = favorite_times::read_lines(current);
+    let mut imported: LinkedMap<lj_history::TrackId, i64> = LinkedMap::new();
+    for (id, at) in snapshot.heart_times.iter().flatten() {
+        let Some(track) = track_of(id).filter(|t| hearted.contains(t.as_str())) else {
+            continue;
+        };
+        let earliest = imported.get_or_insert_with(lj_history::TrackId::new(&track), || *at);
+        *earliest = (*earliest).min(*at);
+    }
+    let times: LinkedMap<lj_history::TrackId, i64> = match (mode, &snapshot.heart_times) {
+        (RestoreMode::Replace, Some(_)) => imported,
+        (RestoreMode::Replace, None) => device
+            .iter()
+            .filter(|(id, _)| hearted.contains(id.as_str()))
+            .map(|(id, at)| (id.clone(), *at))
+            .collect(),
+        (RestoreMode::Merge, _) => {
+            let mut out = device;
+            for (id, at) in imported.iter() {
+                let earliest = out.get(id).map_or(*at, |own| (*own).min(*at));
+                out.insert(id.clone(), earliest);
+            }
+            out
+        }
+    };
+    let mut present: HashSet<String> = unread.iter().cloned().collect();
+    for line in &snapshot.kept_heart_time_lines {
+        if present.insert(line.clone()) {
+            unread.push(line.clone());
+        }
+    }
+    favorite_times::write_lines(&times, &unread)
 }
 
 /// `mergedFavorites`: every current heart in place, the restored ones it lacked after them.
@@ -877,6 +945,17 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             .map(|id| id.as_str().to_owned())
             .collect();
         writes.push((names::FAVORITES, hearts.join("\n").into_bytes()));
+        let device_times = lines(files, names::FAVORITE_TIMES);
+        let times = restored_heart_times(
+            snapshot,
+            mode,
+            device_times.clone(),
+            &hearts,
+            &|id: &str| lookup(id).map(|id| survivor_of(&id)),
+        );
+        if times != device_times {
+            writes.push((names::FAVORITE_TIMES, times.join("\n").into_bytes()));
+        }
         report.favorites_applied = imported.len();
         report.completed_sections.push(Section::Favorites);
     }
