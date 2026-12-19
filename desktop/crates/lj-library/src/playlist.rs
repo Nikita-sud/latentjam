@@ -176,7 +176,7 @@ impl<S: PlaylistStore> DefaultPlaylists<S> {
                 .filter(|t| !kt::is_blank(t))
                 .filter(|t| seen.insert(t.clone()))
                 .collect();
-            let id = format!("pl-{}-{}", (self.clock)(), s.playlists.len());
+            let id = free_new_id(s, (self.clock)());
             let mut created = Playlist::new(id, untitled_or(name), tracks);
             created.created_at_ms = (self.clock)();
             let mut replacement = vec![created.clone()];
@@ -459,35 +459,87 @@ fn untitled_or(name: &str) -> String {
     }
 }
 
+/// Reads the store once. A line that is no playlist here (a later version's, a damaged one, one
+/// whose id is blank) goes to `unread`, to be written back as it was.
+///
+/// Two playlists with one id (a clock stepped back between two creations, a store edited by
+/// hand, two lines put together from two devices) are both kept: the first keeps the id, every
+/// later one is read under `<id>-<n>`, the smallest `n` from 2 that no playlist of the store,
+/// readable or not, has. It keeps everything else, its cover reference included, so the cover
+/// stays named and is not swept. The new id is written at the next save; until then every read
+/// of the same store gives the same id. Kept unread instead, the playlist would vanish from the
+/// list while it stayed in the file, and a cover only it named would be discarded as nobody's by
+/// a cover change of the visible one.
 fn ensure_loaded<S: PlaylistStore>(s: &mut State<S>) -> io::Result<()> {
     if s.loaded {
         return Ok(());
     }
     let lines = s.store.read()?;
-    let mut seen_ids = HashSet::new();
-    let mut restored = Vec::new();
-    for line in &lines {
-        match PlaylistSerializer::parse(line) {
+    let mut parsed = Vec::new();
+    let mut unread = Vec::new();
+    for line in lines {
+        match PlaylistSerializer::parse(&line).filter(|p| !kt::is_blank(&p.id)) {
+            Some(playlist) => parsed.push(normalized_for_restore(&playlist)?),
             None => {
-                if !kt::is_blank(line) {
-                    s.unread.push(line.clone());
-                }
-            }
-            Some(playlist) => {
-                if kt::is_blank(&playlist.id) {
-                    continue;
-                }
-                let playlist = normalized_for_restore(&playlist)?;
-                // A legacy or damaged store can hold one playlist twice: the first is kept.
-                if seen_ids.insert(playlist.id.clone()) {
-                    restored.push(playlist);
+                if !kt::is_blank(&line) {
+                    unread.push(line);
                 }
             }
         }
     }
-    s.playlists.extend(restored);
+    let mut taken: HashSet<String> = parsed.iter().map(|p| p.id.clone()).collect();
+    taken.extend(unread.iter().flat_map(|line| ids_in_unread(line)));
+    let mut seen_ids = HashSet::new();
+    for playlist in &mut parsed {
+        if !seen_ids.insert(playlist.id.clone()) {
+            let mut n: u64 = 2;
+            let free = loop {
+                let candidate = format!("{}-{n}", playlist.id);
+                if !taken.contains(&candidate) {
+                    break candidate;
+                }
+                n += 1;
+            };
+            taken.insert(free.clone());
+            seen_ids.insert(free.clone());
+            playlist.id = free;
+        }
+    }
+    s.playlists.extend(parsed);
+    s.unread.extend(unread);
     s.loaded = true;
     Ok(())
+}
+
+/// The ids a line this version cannot read may hold, so that no new id takes one: the second
+/// field decoded from hex (every format from v2 on), and the first as it is (v1).
+fn ids_in_unread(line: &str) -> Vec<String> {
+    let parts: Vec<&str> = line.split(FIELD).collect();
+    let mut out = vec![parts[0].to_string()];
+    if let Some(id) = parts.get(1).and_then(|field| kt::decode_hex(field)) {
+        out.push(id);
+    }
+    out
+}
+
+/// `pl-<clock>-<count>` as the phones make it, or, when a playlist of the store has that id
+/// already (the clock stepped back, a restored playlist), `pl-<clock>-<k>` for the first larger
+/// `k` that is free.
+fn free_new_id<S>(s: &State<S>, clock: i64) -> String {
+    let taken: HashSet<String> = s
+        .playlists
+        .iter()
+        .map(|p| p.id.clone())
+        .chain(s.unread.iter().flat_map(|line| ids_in_unread(line)))
+        .collect();
+    let mut k = s.playlists.len();
+    loop {
+        let candidate = format!("pl-{clock}-{k}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        k += 1;
+    }
 }
 
 /// Commits durable state and its cache together; a failed write leaves the cache untouched.

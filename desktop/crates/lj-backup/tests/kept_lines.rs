@@ -1,0 +1,68 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+// A restore that merges keeps what the device's files hold beyond what this build reads: the
+// listening log's unreadable lines and a later format's fields, and both of two playlists that
+// share an id.
+
+mod common;
+
+use std::fs;
+
+use common::*;
+use lj_backup::RestoreMode;
+use lj_history::files::names;
+use lj_library::playlist::{PlaylistSerializer, PLAYLISTS_FILE_NAME};
+
+const GARBAGE: &str = "garbage|line";
+const NEWER: &str = "v7|62|5000|60000|120000|1|0|534d415254|60000|USER_PICK||||1|tail";
+
+#[test]
+fn a_merge_restore_keeps_unread_listens_newer_fields_and_both_playlists_of_one_id() {
+    let a = titled("a", "A");
+    let b = titled("b", "B");
+    let mut source = device(vec![a.clone(), b.clone()]);
+    source.record(event("a", 9_000));
+    source.replace_playlists(&[playlist("mix", "Mix", &["a"], &["a"])]);
+
+    let mut destination = device(vec![a, b]);
+    let recorded = event("b", 7_000).serialize();
+    fs::write(
+        destination.path().join(names::LISTENING_HISTORY),
+        format!("{GARBAGE}\n{NEWER}\n{recorded}\n"),
+    )
+    .unwrap();
+    let first = playlist("dup", "Road", &["a"], &["a"]);
+    let mut second = playlist("dup", "Night", &["b"], &["b"]);
+    second.custom_artwork_ref = Some("night.jpg".to_owned());
+    fs::write(
+        destination.path().join(PLAYLISTS_FILE_NAME),
+        [&first, &second]
+            .map(PlaylistSerializer::serialize)
+            .join("\n"),
+    )
+    .unwrap();
+
+    destination.import(&source.export(), RestoreMode::Merge);
+
+    let log = fs::read_to_string(destination.path().join(names::LISTENING_HISTORY)).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(GARBAGE, lines[0], "{log}");
+    assert!(lines.contains(&NEWER), "{log}");
+    assert!(lines.contains(&recorded.as_str()), "{log}");
+    assert_eq!(4, lines.len(), "{log}");
+
+    let playlists = destination.all_playlists();
+    let names: Vec<(&str, &str)> = playlists
+        .iter()
+        .map(|p| (p.id.as_str(), p.name.as_str()))
+        .collect();
+    assert_eq!(
+        vec![("dup", "Road"), ("dup-2", "Night"), ("mix", "Mix")],
+        names
+    );
+    assert_eq!(
+        Some("night.jpg"),
+        playlists[1].custom_artwork_ref.as_deref()
+    );
+}
