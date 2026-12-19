@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use crate::files::{self, LinesStore};
+use crate::files::{changed_meanwhile, LinesStore, SinceRead, TrackedFile, CHANGE_ATTEMPTS};
 use crate::kotlin;
 
 const HEADER: &str = "LATENTJAM-RECENT-SEARCHES\t1";
@@ -163,32 +163,53 @@ fn decode_legacy(units: &[u16]) -> io::Result<Vec<String>> {
     Ok(result)
 }
 
-/// `recent_searches.txt` (`FileRecentSearchStore`): read whole, rewritten whole.
+/// `recent_searches.txt` (`FileRecentSearchStore`): read whole, rewritten whole. It knows the
+/// file as it last read or wrote it, as [LinesFile](crate::files::LinesFile) does.
 #[derive(Clone, Debug)]
 pub struct RecentSearchFile {
-    path: PathBuf,
+    file: TrackedFile,
 }
 
 impl RecentSearchFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        RecentSearchFile { path: path.into() }
+        RecentSearchFile {
+            file: TrackedFile::new(path),
+        }
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        self.file.path()
+    }
+
+    fn rewrite(&mut self, queries: &[String], checked: bool) -> io::Result<bool> {
+        let text = encode(queries)?;
+        self.file
+            .rewrite(checked, |writer| writer.write_all(text.as_bytes()))
     }
 }
 
 impl LinesStore for RecentSearchFile {
     fn read(&mut self) -> io::Result<Vec<String>> {
-        match files::read_text(&self.path)? {
-            Some(text) => decode(&text),
+        match self.file.read_all()? {
+            Some(bytes) => decode(&String::from_utf8_lossy(&bytes)),
             None => Ok(Vec::new()),
         }
     }
 
     fn write(&mut self, queries: &[String]) -> io::Result<()> {
-        files::atomic_replace_text(&self.path, &encode(queries)?)
+        self.rewrite(queries, false).map(|_| ())
+    }
+
+    fn since_read(&mut self) -> io::Result<SinceRead> {
+        Ok(if self.file.unchanged()? {
+            SinceRead::Unchanged
+        } else {
+            SinceRead::Changed
+        })
+    }
+
+    fn write_if_unchanged(&mut self, queries: &[String]) -> io::Result<bool> {
+        self.rewrite(queries, true)
     }
 }
 
@@ -223,20 +244,40 @@ impl<S: LinesStore> RecentSearches<S> {
     fn loaded(&self) -> io::Result<std::sync::MutexGuard<'_, Inner<S>>> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !inner.loaded {
-            let stored = inner.store.read()?;
-            inner
-                .queries
-                .extend(stored.into_iter().filter(|q| !kotlin::is_blank(q)));
+            Self::reread(&mut inner)?;
             inner.loaded = true;
         }
         Ok(inner)
     }
 
-    /// Writes [replacement] and then holds it; a failed write changes nothing here.
-    fn commit(inner: &mut Inner<S>, replacement: Vec<String>) -> io::Result<()> {
-        inner.store.write(&replacement)?;
-        inner.queries = replacement;
+    /// The queries as the store holds them now; a failed read keeps those held.
+    fn reread(inner: &mut Inner<S>) -> io::Result<()> {
+        let stored = inner.store.read()?;
+        inner.queries = stored
+            .into_iter()
+            .filter(|q| !kotlin::is_blank(q))
+            .collect();
         Ok(())
+    }
+
+    /// Makes [change] on the queries as the store holds them now (read again when another writer
+    /// changed them since), writes its result, and then holds it; `None` from [change] writes
+    /// nothing. A failed write or read changes nothing here.
+    fn change(&self, change: impl Fn(&[String]) -> Option<Vec<String>>) -> io::Result<()> {
+        let mut inner = self.loaded()?;
+        for _ in 0..CHANGE_ATTEMPTS {
+            if inner.store.since_read()? == SinceRead::Changed {
+                Self::reread(&mut inner)?;
+            }
+            let Some(replacement) = change(&inner.queries) else {
+                return Ok(());
+            };
+            if inner.store.write_if_unchanged(&replacement)? {
+                inner.queries = replacement;
+                return Ok(());
+            }
+        }
+        Err(changed_meanwhile())
     }
 
     fn normalize(&self, values: &[String]) -> Vec<String> {
@@ -267,52 +308,47 @@ impl<S: LinesStore> RecentSearches<S> {
         if trimmed.is_empty() {
             return Ok(());
         }
-        let mut inner = self.loaded()?;
-        let mut replacement = vec![trimmed.to_owned()];
-        replacement.extend(
-            inner
-                .queries
-                .iter()
-                .filter(|it| !kotlin::equals_ignore_case(it, trimmed))
-                .cloned(),
-        );
-        replacement.truncate(self.cap);
-        Self::commit(&mut inner, replacement)
+        self.change(|queries| {
+            let mut replacement = vec![trimmed.to_owned()];
+            replacement.extend(
+                queries
+                    .iter()
+                    .filter(|it| !kotlin::equals_ignore_case(it, trimmed))
+                    .cloned(),
+            );
+            replacement.truncate(self.cap);
+            Some(replacement)
+        })
     }
 
     /// Forgets one query (in any case).
     pub fn remove(&self, query: &str) -> io::Result<()> {
-        let mut inner = self.loaded()?;
-        let replacement: Vec<String> = inner
-            .queries
-            .iter()
-            .filter(|it| !kotlin::equals_ignore_case(it, query))
-            .cloned()
-            .collect();
-        if replacement.len() == inner.queries.len() {
-            return Ok(());
-        }
-        Self::commit(&mut inner, replacement)
+        self.change(|queries| {
+            let replacement: Vec<String> = queries
+                .iter()
+                .filter(|it| !kotlin::equals_ignore_case(it, query))
+                .cloned()
+                .collect();
+            (replacement.len() != queries.len()).then_some(replacement)
+        })
     }
 
     pub fn clear(&self) -> io::Result<()> {
-        let mut inner = self.loaded()?;
-        Self::commit(&mut inner, Vec::new())
+        self.change(|_| Some(Vec::new()))
     }
 
     /// Replaces the local list with [queries], newest first.
     pub fn replace(&self, queries: &[String]) -> io::Result<()> {
-        let mut inner = self.loaded()?;
         let replacement = self.normalize(queries);
-        Self::commit(&mut inner, replacement)
+        self.change(|_| Some(replacement.clone()))
     }
 
     /// Adds [imported] (newest first) after the local list, in one locked step.
     pub fn merge(&self, imported: &[String]) -> io::Result<()> {
-        let mut inner = self.loaded()?;
-        let mut all = inner.queries.clone();
-        all.extend_from_slice(imported);
-        let replacement = self.normalize(&all);
-        Self::commit(&mut inner, replacement)
+        self.change(|queries| {
+            let mut all = queries.to_vec();
+            all.extend_from_slice(imported);
+            Some(self.normalize(&all))
+        })
     }
 }
