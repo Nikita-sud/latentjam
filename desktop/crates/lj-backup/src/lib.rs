@@ -96,7 +96,8 @@ impl BackupLibrary for KnownTracks {
     }
 }
 
-/// Why an export or a restore did not happen. A restore that fails changed nothing.
+/// Why an export or a restore did not happen. A restore that fails changed nothing, but for
+/// [`BackupError::Unfinished`].
 #[derive(Debug)]
 pub enum BackupError {
     /// The document is no backup this build reads (`LocalBackupFormatException`): wrong header
@@ -107,6 +108,10 @@ pub enum BackupError {
     LibraryUnavailable,
     /// The data kept changing while the restore was computed.
     KeptChanging,
+    /// A restore stopped with some of its files written and could be brought neither back nor
+    /// forward: its note stays ([`device::restore_unfinished`]) and it is finished, forward or
+    /// back, before the next write of these files or at the next start.
+    Unfinished(io::Error),
     Io(io::Error),
 }
 
@@ -120,7 +125,7 @@ impl fmt::Display for BackupError {
             BackupError::KeptChanging => {
                 f.write_str("The data kept changing while a backup was restored")
             }
-            BackupError::Io(e) => write!(f, "{e}"),
+            BackupError::Unfinished(e) | BackupError::Io(e) => write!(f, "{e}"),
         }
     }
 }
@@ -243,6 +248,9 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
         }) {
             Ok(()) => return Ok(plan.report),
             Err(device::CommitError::Changed) => continue,
+            Err(device::CommitError::Io(e)) if device::restore_unfinished(data_dir) => {
+                return Err(BackupError::Unfinished(e))
+            }
             Err(device::CommitError::Io(e)) => return Err(e.into()),
         }
     }
@@ -342,7 +350,8 @@ pub enum RestoreMessage {
     Restored,
     /// Restored, but some of the backup's tracks are not in this library.
     RestoredUnmatched,
-    /// The phone's "stopped part-way": a desktop restore never ends so, kept for the mapping.
+    /// The phone's "stopped part-way": a desktop restore ends so only when it stopped with some
+    /// files written and could put them neither back nor forward ([`BackupError::Unfinished`]).
     Partial,
     Failed,
     /// The document is no backup.
@@ -371,6 +380,14 @@ pub fn restore_outcome(result: &Result<RestoreReport, BackupError>) -> RestoreOu
             unmatched_track_references: report.unresolved_track_references,
             duplicate_decisions_not_kept: report.duplicate_decisions_not_kept,
         },
+        // Some files may be the restored ones until the note is finished: the app reads them
+        // again, and is not told that nothing changed.
+        Err(BackupError::Unfinished(_)) => RestoreOutcome {
+            reload_app: true,
+            message: RestoreMessage::Partial,
+            unmatched_track_references: 0,
+            duplicate_decisions_not_kept: 0,
+        },
         Err(BackupError::Format(_)) => RestoreOutcome {
             reload_app: false,
             message: RestoreMessage::Invalid,
@@ -395,6 +412,15 @@ mod tests {
 
     use super::*;
     use crate::settings::*;
+
+    /// A restore left half-way is not told as one that changed nothing: the app reads its files
+    /// again and says some data was restored.
+    #[test]
+    fn a_restore_left_half_way_is_told_as_partial() {
+        let o = restore_outcome(&Err(BackupError::Unfinished(io::Error::other("held"))));
+        assert!(o.reload_app);
+        assert_eq!(o.message, RestoreMessage::Partial);
+    }
 
     fn dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lj-backup-lib-{name}-{}", std::process::id()));
