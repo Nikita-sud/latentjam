@@ -52,6 +52,10 @@ pub mod memory;
 /// Moving a file to the system's Trash or Recycle Bin, never deleting it.
 pub mod trash;
 
+/// Cover pictures in WebP, GIF, BMP and HEIC, through the system's decoders (our own BMP and GIF
+/// decoders on Linux).
+pub mod pictures;
+
 /// The models and data packs that came with the program: inside the app bundle on macOS, beside
 /// the program on Windows, beside the program or under its install prefix on Linux
 /// (`<exe dir>/ml`, then `<exe dir>/../share/latentjam/ml`).
