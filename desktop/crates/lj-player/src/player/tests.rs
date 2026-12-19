@@ -286,7 +286,9 @@ fn a_paused_player_sleeps_once_its_pause_has_settled() {
     let before = r.player.iterations();
     std::thread::sleep(Duration::from_millis(400));
     let playing = r.player.iterations() - before;
-    assert!(playing >= 8, "{playing} wakes in 400 ms of playing");
+    // At least a few: the count itself depends on how loaded the machine is (a check machine
+    // gave 6 where this Mac gives about 20); what matters is that it is far from the zero below.
+    assert!(playing >= 2, "{playing} wakes in 400 ms of playing");
     r.player.send(Command::Pause);
     wait_for(&r.player, PROMPT, "paused", |s| !s.playing);
     // The fade, the quiet before the stream pauses, the pause settling in the history.
