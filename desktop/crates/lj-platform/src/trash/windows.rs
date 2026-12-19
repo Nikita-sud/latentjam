@@ -177,8 +177,9 @@ fn keep_name(path: &Path) -> PathBuf {
 
 /// Second names that programs of ours which stopped meanwhile left in `folder` (see
 /// [`super::keep`]): each loses its name while the file has its own, gets its own name back when
-/// that is free, and is left alone when another file has it. A second name of a process still
-/// running (this one included) is not touched.
+/// that is free, and is left alone when another file has it. One whose own name is free while the
+/// file has a further name (it is in the bin) just loses the second name. A second name of a
+/// process still running (this one included), or of one that cannot be looked at, is not touched.
 fn tidy_second_names(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
@@ -198,6 +199,14 @@ fn tidy_second_names(folder: &Path) {
         let own = folder.join(own);
         let done = match same_file(&own, &second) {
             Err(e) => Err(e),
+            // Its own name is free, yet the file has another name somewhere: it arrived in the
+            // bin and only the removal of the second name was missed. Giving the name back would
+            // bring a deleted file back into its folder, so the second name alone goes.
+            Ok(None)
+                if file_facts(&second).is_ok_and(|f| f.is_some_and(|(_, names)| names > 1)) =>
+            {
+                remove_one_name_of_several(&second)
+            }
             Ok(state) => match super::keep::action(state) {
                 super::keep::Action::Remove => remove_second_name(&second, &own),
                 super::keep::Action::PutBack => move_no_replace(&second, &own),
@@ -212,15 +221,20 @@ fn tidy_second_names(folder: &Path) {
 
 /// Whether a process with this number runs now.
 fn process_running(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
+    };
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     // SAFETY: plain numbers in; a handle out, closed below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
-        // No such process, or one we may not look at (then not one of ours).
-        return false;
+        // Only "no process has this number" means it is gone. One we may not look at (another
+        // user's, or one started with more rights) may be a copy of this program in the middle
+        // of a move, and its second name is its safety: it counts as running.
+        // SAFETY: no arguments; reads this thread's last error.
+        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
     }
     let mut code = 0u32;
     // SAFETY: the handle just opened, and a u32 to write to.
@@ -283,8 +297,16 @@ impl Drop for Handle {
     }
 }
 
+/// A file's volume and its number on it.
+type FileId = (u32, u32, u32);
+
 /// The volume and the number of the file at `path`, or `None` when nothing has that name.
-fn file_id(path: &Path) -> io::Result<Option<(u32, u32, u32)>> {
+fn file_id(path: &Path) -> io::Result<Option<FileId>> {
+    Ok(file_facts(path)?.map(|(id, _)| id))
+}
+
+/// The same, and how many names the file has.
+fn file_facts(path: &Path) -> io::Result<Option<(FileId, u32)>> {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
@@ -298,9 +320,12 @@ fn file_id(path: &Path) -> io::Result<Option<(u32, u32, u32)>> {
         return Err(io::Error::last_os_error());
     }
     Ok(Some((
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
+        (
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ),
+        info.nNumberOfLinks,
     )))
 }
 
@@ -309,6 +334,56 @@ fn file_id(path: &Path) -> io::Result<Option<(u32, u32, u32)>> {
 fn same_file(own: &Path, second: &Path) -> io::Result<Option<bool>> {
     let second = file_id(second)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     Ok(file_id(own)?.map(|id| id == second))
+}
+
+/// Takes the name `second` away from a file that has more names than this one, wherever the
+/// others are; the file's attributes stay as they are. Only by the deletion that ignores the
+/// read-only attribute: where that is not had, the name is left.
+fn remove_one_name_of_several(second: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfoEx, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        FILE_DISPOSITION_INFO_EX,
+    };
+    let Some(handle) = open(second, DELETE)? else {
+        return Ok(());
+    };
+    // Counted again on the handle that deletes: never the file's only name.
+    {
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value of that plain struct.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a live handle and a struct of the right type to fill.
+        if unsafe { GetFileInformationByHandle(handle.0, &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.nNumberOfLinks < 2 {
+            return Err(io::Error::other(format!(
+                "{} is its file's only name",
+                second.display()
+            )));
+        }
+    }
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    // SAFETY: a live handle opened for deletion, and the struct of the class named.
+    if unsafe {
+        SetFileInformationByHandle(
+            handle.0,
+            FileDispositionInfoEx,
+            (&raw const info).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Takes the name `second` away from a file that keeps the name `other`, its attributes as they
@@ -1044,6 +1119,13 @@ mod tests {
         let lost = dir.join("lost.txt");
         let lost_second = super::super::keep::name(&lost, GONE);
         std::fs::write(&lost_second, b"l").unwrap();
+        // Its own name is free, but the file has another name elsewhere (as in the bin): the
+        // second name goes and the file is not brought back.
+        let binned = dir.join("binned.txt");
+        let binned_second = super::super::keep::name(&binned, GONE);
+        std::fs::write(&binned_second, b"b").unwrap();
+        let elsewhere = dir.join("as-if-in-the-bin");
+        std::fs::hard_link(&binned_second, &elsewhere).unwrap();
         // Another file has the name: both are left.
         let taken = dir.join("taken.txt");
         std::fs::write(&taken, b"new").unwrap();
@@ -1060,6 +1142,8 @@ mod tests {
         assert!(std::fs::metadata(&kept).unwrap().permissions().readonly());
         assert!(!lost_second.exists());
         assert_eq!(std::fs::read(&lost).unwrap(), b"l");
+        assert!(!binned_second.exists() && !binned.exists());
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"b");
         assert_eq!(std::fs::read(&taken).unwrap(), b"new");
         assert_eq!(std::fs::read(&taken_second).unwrap(), b"old");
         assert_eq!(std::fs::read(&mine_second).unwrap(), b"m");
