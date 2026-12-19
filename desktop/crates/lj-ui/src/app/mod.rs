@@ -937,6 +937,21 @@ impl App {
         )
     }
 
+    /// The line sung at `position_ms` in the playing song's lyrics, for the bubble over the seek
+    /// line while it is dragged: only lyrics that know their times and are already read, and
+    /// never a blank line (PlayerSeekBar.kt:126-133).
+    pub fn lyric_at(&self, position_ms: i64) -> Option<&str> {
+        let playing = &self.ps.track.as_ref()?.id.0;
+        let Some((id, Some(l))) = &self.lyrics else {
+            return None;
+        };
+        if id != playing || !l.synced() {
+            return None;
+        }
+        let line = &l.lines[lyrics::Timeline::new(&l.lines).active_at(position_ms)?].text;
+        (!lj_tags::kt::is_blank(line)).then_some(line.as_str())
+    }
+
     /// The Lyrics button is shown: the song playing has lyrics with a word in them, read (the
     /// phone shows its button only then, NowPlayingScreen.kt:400-411 and 542-553), or the panel
     /// is open, so the button that closes it stays.
