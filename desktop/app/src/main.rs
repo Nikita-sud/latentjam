@@ -227,11 +227,18 @@ fn main() -> std::process::ExitCode {
     );
     let _ = std::fs::create_dir_all(&dirs.data);
     // A backup restore a stop interrupted is finished (all new files, or all previous ones)
-    // before the player or the window reads a file of it.
+    // before the player or the window reads a file of it. One that cannot be finished now (a file
+    // held by another program, a full disk) is tried again before every write of these files,
+    // and an export or a restore is refused until it is. The program runs on meanwhile: refusing
+    // its writes would lose this run's listens and hearts, and a file written meanwhile is never
+    // replaced by the finishing (it stays; the restore's copies of it are kept beside it).
     match lj_backup::device::recover(&dirs.data) {
         Ok(lj_backup::device::Recovered::Nothing) => {}
         Ok(done) => eprintln!("[backup] an interrupted restore was finished: {done:?}"),
-        Err(e) => eprintln!("[backup] an interrupted restore is left as it is: {e}"),
+        Err(e) => eprintln!(
+            "[backup] an interrupted restore is left as it is for now; it is tried again before \
+             the next write: {e}"
+        ),
     }
     let config = PlayerConfig {
         data_dir: Some(dirs.data.clone()),
