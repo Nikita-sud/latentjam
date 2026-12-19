@@ -229,6 +229,13 @@ struct Entry {
     previous: Option<Digest>,
 }
 
+/// Moves on for every note this program writes ([`encode_manifest`]).
+static NOTES: AtomicU64 = AtomicU64::new(0);
+
+/// A commit's note. After its `end` line, one that makes it unlike every other note (when, which
+/// process, which of its notes), so a settled mark ([`encode_done`]) left beside one is never
+/// taken for a later note of the same files: every reader of a note, this build's and the
+/// earlier ones', stops at `end`.
 fn encode_manifest(entries: &[Entry]) -> String {
     let mut text = format!("{MANIFEST_HEADER}\n");
     for e in entries {
@@ -237,6 +244,14 @@ fn encode_manifest(entries: &[Entry]) -> String {
     }
     text.push_str(MANIFEST_END);
     text.push('\n');
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    text.push_str(&format!(
+        "made {at} {} {}\n",
+        std::process::id(),
+        NOTES.fetch_add(1, Ordering::Relaxed)
+    ));
     text
 }
 
@@ -272,14 +287,14 @@ fn decode_manifest(text: &str) -> Option<Vec<Entry>> {
     None
 }
 
-fn write_manifest(dir: &Path, entries: &[Entry]) -> io::Result<()> {
-    write_manifest_with(dir, entries, &mut |from, to| fs::rename(from, to))
+fn write_manifest(dir: &Path, note: &str) -> io::Result<()> {
+    write_manifest_with(dir, note, &mut |from, to| fs::rename(from, to))
 }
 
 /// [`write_manifest`], its rename by `rename` (tried again while the file is busy).
-fn write_manifest_with(dir: &Path, entries: &[Entry], rename: &mut Rename) -> io::Result<()> {
+fn write_manifest_with(dir: &Path, note: &str, rename: &mut Rename) -> io::Result<()> {
     let temp = dir.join(MANIFEST_TEMP);
-    let written = write_synced(&temp, encode_manifest(entries).as_bytes())
+    let written = write_synced(&temp, note.as_bytes())
         .and_then(|()| rename_busy(rename, &temp, &dir.join(MANIFEST_FILE)));
     if written.is_err() {
         let _ = fs::remove_file(&temp);
@@ -766,6 +781,7 @@ fn real_remove(path: &Path) -> io::Result<()> {
 fn failed_swap(
     dir: &Path,
     entries: &[Entry],
+    note: &str,
     rename: &mut Rename,
     remove: &mut Remove,
     error: io::Error,
@@ -777,7 +793,6 @@ fn failed_swap(
         &[Way::Back, Way::Forward, Way::Back],
         &mut Vec::new(),
     );
-    let note = encode_manifest(entries);
     let finished = settled
         .as_ref()
         .ok()
@@ -874,7 +889,8 @@ fn commit_with(
             }
         }
     }
-    if let Err(e) = write_manifest(dir, &entries) {
+    let note = encode_manifest(&entries);
+    if let Err(e) = write_manifest(dir, &note) {
         drop(data);
         let _ = sweep(dir);
         return Err(e.into());
@@ -886,11 +902,10 @@ fn commit_with(
         let target = dir.join(e.name);
         if let Err(error) = rename_busy(rename, &staged_path(&target), &target) {
             GENERATION.fetch_add(1, Ordering::SeqCst);
-            return failed_swap(dir, &entries, rename, remove, error);
+            return failed_swap(dir, &entries, &note, rename, remove, error);
         }
     }
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    let note = encode_manifest(&entries);
     if let Err(e) = finish(dir, Way::Forward, note.as_bytes(), remove) {
         // Every file is in place; the note is finished forward at the next start.
         eprintln!("[backup] the restore's leftovers stay until the next start: {e}");
@@ -1226,7 +1241,7 @@ mod tests {
             }
             fs::rename(from, to)
         };
-        write_manifest_with(&d, &entries, &mut rename).unwrap();
+        write_manifest_with(&d, &encode_manifest(&entries), &mut rename).unwrap();
         assert_eq!(refusals, 2);
         assert_eq!(names_in(&d), [MANIFEST_FILE]);
 
@@ -1472,9 +1487,24 @@ mod tests {
             },
         ];
         let text = encode_manifest(&entries);
-        assert_eq!(decode_manifest(&text), Some(entries));
+        assert_eq!(decode_manifest(&text), Some(entries.clone()));
         // Cut short, it is not read.
-        assert_eq!(decode_manifest(text.trim_end_matches("end\n")), None);
+        let end = text.find("\nend\n").unwrap() + 1;
+        assert_eq!(decode_manifest(&text[..end]), None);
+        // No two notes are the same, even of the same files: a settled mark left beside one is
+        // never taken for the next one's.
+        let again = encode_manifest(&entries);
+        assert_ne!(again, text);
+        assert_eq!(decode_manifest(&again), Some(entries.clone()));
+        assert_eq!(
+            decode_done(
+                encode_done(Way::Forward, text.as_bytes()).as_bytes(),
+                again.as_bytes()
+            ),
+            None
+        );
+        // A reader stops at `end`, as the earlier builds' do.
+        assert_eq!(decode_manifest(&text[..end + 4]), Some(entries));
     }
 
     #[test]
