@@ -287,6 +287,8 @@ pub enum Message {
     SearchSubmit,
     /// The search's threads answer.
     Search(search::Sx),
+    /// The listening history changed (`ListeningHistory::watch`).
+    HistoryChanged,
     Key(keyboard::Key, keyboard::Modifiers),
     /// A command of the system menu bar (macOS), as the action its shortcut would give.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -727,6 +729,16 @@ impl App {
             });
             Task::run(rx, |m| m)
         };
+        // Told by the log itself, on the thread that changed it: a listen recorded, an import, a
+        // merge, the log cleared or restored. The watcher lets go once the window is gone.
+        let history_news = match app.deps.player.shared_history() {
+            Some(history) => {
+                let (tx, rx) = mpsc::unbounded();
+                history.watch(Box::new(move || tx.unbounded_send(()).is_ok()));
+                Task::run(rx.ready_chunks(16), |_| Message::HistoryChanged)
+            }
+            None => Task::none(),
+        };
         let outside = match app.deps.outside.take() {
             Some(rx) => Task::run(rx, Message::Outside),
             None => Task::none(),
@@ -735,6 +747,7 @@ impl App {
             app,
             Task::batch([
                 outside,
+                history_news,
                 devices,
                 player_updates,
                 analysis_updates,

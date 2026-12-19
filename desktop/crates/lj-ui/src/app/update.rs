@@ -551,6 +551,7 @@ impl App {
                 self.scroll_top()
             }
             Message::Search(sx) => self.update_search(sx),
+            Message::HistoryChanged => self.search_history_changed(),
             Message::ForYou(m) => self.update_foryou(m),
             Message::Map(m) => self.update_map(m),
             Message::X(x) => self.update_x(x),

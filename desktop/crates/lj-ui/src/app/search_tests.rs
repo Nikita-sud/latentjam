@@ -309,6 +309,51 @@ fn a_year_or_a_decade_filters_as_on_the_phone() {
 }
 
 #[test]
+fn a_listen_recorded_while_the_page_is_open_reorders_by_listening_at_once() {
+    let root = scratch("listens");
+    let mut a = window(&root);
+    typed(&mut a, "1985");
+    a.search_run_all();
+    let before = shown(&a);
+    // The last of the three, listened to now and again: it leads the years' songs after.
+    let last = before.last().expect("three songs").clone();
+    let song = (0..a.lib.core.len())
+        .find(|&i| a.lib.title(i) == last)
+        .expect("the song");
+    let id = a.lib.core[song].id.0.clone();
+    let history = a.deps.player.shared_history().expect("the player's log");
+    let now = a.clock.now_ms();
+    for n in 0..3 {
+        history
+            .record(lj_history::ListenEvent::new(
+                id.as_str(),
+                now - 60_000 * (n + 1),
+                180_000,
+                Some(200_000),
+                true,
+                false,
+            ))
+            .expect("recorded");
+    }
+    // The log's own word (`ListeningHistory::watch`), as boot wires it.
+    let _ = a.update(Message::HistoryChanged);
+    assert_eq!(
+        a.search_run_all().first().map(String::as_str),
+        Some("Stats")
+    );
+    assert_eq!(shown(&a)[0], last);
+    // Away from the page nothing is read; back on it, the statistics are read again.
+    let _ = a.update(Message::Go(Page::Tracks));
+    a.search_run_all();
+    let _ = a.update(Message::HistoryChanged);
+    assert!(a.searching.jobs.is_empty(), "{:?}", jobs(&a));
+    let _ = a.update(Message::Go(Page::Search));
+    assert!(jobs(&a).iter().any(|j| j == "Stats"), "{:?}", jobs(&a));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_marks_are_where_the_query_matched_in_each_row() {
     let root = scratch("marks");
     let mut a = window(&root);

@@ -123,7 +123,14 @@ struct Inner<S> {
 /// one lock, so a listen recorded while a merge writes waits for it instead of being overwritten.
 pub struct ListeningHistory<S: HistoryStore> {
     inner: Mutex<Inner<S>>,
+    watchers: Mutex<Vec<ChangeWatch>>,
 }
+
+/// Told after each change of the log (a listen recorded, a merge or a replacement written, the
+/// log cleared or read again), on the thread that changed it and outside the history's lock,
+/// until it answers false: then it is dropped. The phone's `historyRevision` (AppGraph.kt:193),
+/// which advances with each listen recorded and each import.
+pub type ChangeWatch = Box<dyn FnMut() -> bool + Send>;
 
 fn first_plausible_start_ms(events: &[Arc<ListenEvent>]) -> Option<i64> {
     let mut first = i64::MAX;
@@ -145,7 +152,23 @@ impl<S: HistoryStore> ListeningHistory<S> {
                 events: Vec::new(),
                 aggregates: ListenCounts::new(),
             }),
+            watchers: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Calls `watch` after every change of the log from now on (see [`ChangeWatch`]).
+    pub fn watch(&self, watch: ChangeWatch) {
+        self.watchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(watch);
+    }
+
+    fn changed(&self) {
+        self.watchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain_mut(|watch| watch());
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner<S>> {
@@ -185,10 +208,13 @@ impl<S: HistoryStore> ListeningHistory<S> {
 
     /// Appends one finished listening session. Published only after the append succeeded.
     pub fn record(&self, event: ListenEvent) -> Result<()> {
-        let mut inner = self.loaded()?;
-        inner.store.append(&event.serialize())?;
-        inner.aggregates.add(&event);
-        inner.events.push(Arc::new(event));
+        {
+            let mut inner = self.loaded()?;
+            inner.store.append(&event.serialize())?;
+            inner.aggregates.add(&event);
+            inner.events.push(Arc::new(event));
+        }
+        self.changed();
         Ok(())
     }
 
@@ -220,8 +246,14 @@ impl<S: HistoryStore> ListeningHistory<S> {
 
     /// Replaces the complete log with [events], oldest first (local backup restore).
     pub fn replace(&self, events: Vec<ListenEvent>) -> Result<()> {
-        let mut inner = self.loaded()?;
-        write_all(&mut inner, events.into_iter().map(Arc::new).collect())
+        let written = {
+            let mut inner = self.loaded()?;
+            write_all(&mut inner, events.into_iter().map(Arc::new).collect())
+        };
+        if written.is_ok() {
+            self.changed();
+        }
+        written
     }
 
     /// Folds [imported] into the log and persists the result as one indivisible update.
@@ -236,36 +268,47 @@ impl<S: HistoryStore> ListeningHistory<S> {
         max_events: usize,
         combine: impl FnOnce(&[Arc<ListenEvent>], &[Arc<ListenEvent>]) -> Option<Vec<Arc<ListenEvent>>>,
     ) -> Result<usize> {
-        let mut inner = self.loaded()?;
-        let Some(merged) = combine(&inner.events, imported) else {
-            return Ok(inner.events.len());
+        let written = {
+            let mut inner = self.loaded()?;
+            let Some(merged) = combine(&inner.events, imported) else {
+                return Ok(inner.events.len());
+            };
+            if merged.len() > max_events {
+                return Err(Error::TooManyEvents {
+                    held: merged.len(),
+                    max: max_events,
+                });
+            }
+            let held = merged.len();
+            write_all(&mut inner, merged).map(|()| held)
         };
-        if merged.len() > max_events {
-            return Err(Error::TooManyEvents {
-                held: merged.len(),
-                max: max_events,
-            });
+        if written.is_ok() {
+            self.changed();
         }
-        let held = merged.len();
-        write_all(&mut inner, merged)?;
-        Ok(held)
+        written
     }
 
     /// Drops the copy in memory: the log is read from its store again at its next use. For a log
     /// replaced from outside (a local backup restored over it).
     pub fn reload(&self) {
-        let mut inner = self.lock();
-        inner.loaded = false;
-        inner.events = Vec::new();
-        inner.aggregates = ListenCounts::new();
+        {
+            let mut inner = self.lock();
+            inner.loaded = false;
+            inner.events = Vec::new();
+            inner.aggregates = ListenCounts::new();
+        }
+        self.changed();
     }
 
     /// Removes the complete local listening history, on disk and in memory.
     pub fn clear(&self) -> Result<()> {
-        let mut inner = self.loaded()?;
-        inner.store.clear()?;
-        inner.events.clear();
-        inner.aggregates = ListenCounts::new();
+        {
+            let mut inner = self.loaded()?;
+            inner.store.clear()?;
+            inner.events.clear();
+            inner.aggregates = ListenCounts::new();
+        }
+        self.changed();
         Ok(())
     }
 
