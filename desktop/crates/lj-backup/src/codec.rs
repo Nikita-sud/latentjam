@@ -18,6 +18,11 @@
 //! (`favorite_times.txt`) as well, by the heart's place among the "F" records, with the lines of
 //! that file this build does not read.
 //!
+//! The desktop's "K" list also counts the records that follow it (`record_counts`), which makes
+//! them the file's end marker: a file cut short at the end of a line, which reads as a whole and
+//! shorter backup, is refused ([`CutShort`]). A file without the counts (a phone's, an older
+//! desktop's) reads as before, as one that does not say it is whole ([`Snapshot::complete`]).
+//!
 //! The "K" field is bounded (as every field, `MAX_ENCODED_FIELD_CHARS`): an export that has more
 //! of those lines than fit carries what fits ([`fit_kept`]) and says how many it left out, rather
 //! than refusing the backup.
@@ -87,8 +92,18 @@ const PLAYLISTS_KEPT_KEY: &str = "playlists_kept";
 const HEART_TIMES_KEY: &str = "heart_times";
 /// The lines of `favorite_times.txt` that this build keeps without reading them, as the log's.
 const HEART_TIMES_KEPT_KEY: &str = "heart_times_kept";
+/// How many records of each kind after the "K" record the file holds, the desktop's as well:
+/// `<creation time>:T<n>,P<n>,H<n>,Q<n>,D<n>,X<n>,A<n>,F<n>,N<n>`. Every record a cut at a line's
+/// end can take away comes after the "K" record, so the counts are the file's end marker too: a
+/// file they do not match was cut short or damaged, and is refused. The phone skips the key as
+/// the others; an older desktop keeps it as a later build's pair and may write it into a backup of
+/// its own, which the creation time tells apart (that backup has a time of its own): such a pair
+/// speaks for another file and is set aside.
+const RECORD_COUNTS_KEY: &str = "record_counts";
+/// The records [`RECORD_COUNTS_KEY`] counts, in the order it lists them.
+const COUNTED_RECORDS: [&str; 9] = ["T", "P", "H", "Q", "D", "X", "A", "F", "N"];
 /// Every key of the "K" list this build reads; any other pair is kept as it was read.
-const KNOWN_LOOK_KEYS: [&str; 19] = [
+const KNOWN_LOOK_KEYS: [&str; 20] = [
     "accent",
     "black",
     "cloud",
@@ -108,6 +123,7 @@ const KNOWN_LOOK_KEYS: [&str; 19] = [
     PLAYLISTS_KEPT_KEY,
     HEART_TIMES_KEY,
     HEART_TIMES_KEPT_KEY,
+    RECORD_COUNTS_KEY,
 ];
 
 /// A document that is no backup this build can read, or a snapshot it may not write
@@ -122,6 +138,23 @@ impl fmt::Display for FormatError {
 }
 
 impl std::error::Error for FormatError {}
+
+/// A backup that says, by its own record counts, that it holds more than it does: the file was
+/// cut short (a copy or a download that stopped part-way) or damaged. Nothing was changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutShort(pub String);
+
+impl fmt::Display for CutShort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The backup file is cut short or damaged ({}), so it was refused",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for CutShort {}
 
 fn error<T>(message: impl Into<String>) -> Result<T, FormatError> {
     Err(FormatError(message.into()))
@@ -230,6 +263,12 @@ pub struct Snapshot {
     pub heart_times: Option<Vec<(String, i64)>>,
     /// The lines of `favorite_times.txt` this build cannot read, in file order; as the log's.
     pub kept_heart_time_lines: Vec<String>,
+    /// Whether the snapshot is known to hold every record of every section: one made in memory
+    /// (a capture, [`Snapshot::empty`]), or a file whose record counts it matches. `false` for a
+    /// file that does not count its records (a phone's, an older desktop's): one cut off at the end
+    /// of a line reads as a shorter backup, so a replace does not let it empty a section this
+    /// device holds data in.
+    pub complete: bool,
 }
 
 impl Snapshot {
@@ -252,6 +291,7 @@ impl Snapshot {
             kept_playlist_lines: Vec::new(),
             heart_times: None,
             kept_heart_time_lines: Vec::new(),
+            complete: true,
         }
     }
 
@@ -413,6 +453,55 @@ fn decode_heart_times(value: &str, favorites: &[String]) -> Option<Vec<(String, 
         .collect()
 }
 
+/// How many records of each of [`COUNTED_RECORDS`] [`encode`] writes for `snapshot`, in that
+/// order: one a track, playlist, listen, search, hidden track, kept-out track, kept-out artist,
+/// heart and verdict.
+fn written_counts(snapshot: &Snapshot) -> [usize; 9] {
+    [
+        snapshot.tracks.len(),
+        snapshot.playlists.len(),
+        snapshot.listening_history.len(),
+        snapshot.recent_searches.len(),
+        snapshot.hidden_track_reference_ids.len(),
+        snapshot.smart_excluded_track_reference_ids.len(),
+        snapshot.smart_excluded_artists.len(),
+        snapshot.favorite_track_reference_ids.len(),
+        snapshot.duplicate_verdicts.len(),
+    ]
+}
+
+/// The [`RECORD_COUNTS_KEY`] value of a file made at `created_at_ms` with `counts`.
+fn encode_record_counts(created_at_ms: i64, counts: &[usize; 9]) -> String {
+    let counts: Vec<String> = COUNTED_RECORDS
+        .iter()
+        .zip(counts)
+        .map(|(tag, n)| format!("{tag}{n}"))
+        .collect();
+    format!("{created_at_ms}:{}", counts.join(","))
+}
+
+/// A [`RECORD_COUNTS_KEY`] value as read: the creation time it was written for and the counts in
+/// [`COUNTED_RECORDS`] order; `None` for a value no build wrote.
+fn decode_record_counts(value: &str) -> Option<(i64, [usize; 9])> {
+    let (created, list) = value.split_once(':')?;
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    let created_digits = created.strip_prefix('-').unwrap_or(created);
+    if !digits(created_digits) {
+        return None;
+    }
+    let created: i64 = created.parse().ok()?;
+    let mut counts = [0usize; 9];
+    let mut pairs = list.split(',');
+    for (tag, count) in COUNTED_RECORDS.iter().zip(counts.iter_mut()) {
+        let n = pairs.next()?.strip_prefix(tag)?;
+        if !digits(n) {
+            return None;
+        }
+        *count = n.parse().ok()?;
+    }
+    pairs.next().is_none().then_some((created, counts))
+}
+
 /// A kept line as a store reads one: one line, not empty (which blank lines each store leaves
 /// out is its own rule, applied when the lines are read and when they are restored).
 fn is_kept_line(line: &str) -> bool {
@@ -432,7 +521,8 @@ fn is_other_look_pair(pair: &str) -> bool {
 
 /// The look's key list of a "K" record: the appearance, then the switches, the marked folders,
 /// the output levels and the saved presets as more `;key=value` pairs that 0.9.5 skips; then the
-/// lines the desktop keeps unread, and the pairs of a later build, as they were read.
+/// record counts, the lines the desktop keeps unread, and the pairs of a later build, as they
+/// were read.
 fn encode_look(snapshot: &Snapshot) -> String {
     let settings = &snapshot.settings;
     let mut look = settings.appearance.encode();
@@ -456,6 +546,11 @@ fn encode_look(snapshot: &Snapshot) -> String {
             eq_presets::encode(presets)
         ));
     }
+    // The desktop's keys after every key the phone reads: the counts first, then the kept lines.
+    look.push_str(&format!(
+        ";{RECORD_COUNTS_KEY}={}",
+        encode_record_counts(snapshot.created_at_ms, &written_counts(snapshot))
+    ));
     if !snapshot.kept_history_lines.is_empty() {
         look.push_str(&format!(
             ";{HISTORY_KEPT_KEY}={}",
@@ -830,11 +925,66 @@ struct LookRecord {
     kept_heart_times: Vec<String>,
     /// The heart times' value as written: read once the "F" records are.
     heart_times: Option<String>,
+    /// The record counts' value as written: checked once every record is read.
+    record_counts: Option<String>,
     other: Vec<String>,
 }
 
-/// `LocalBackupCodec.decode`: the snapshot `text` holds, or why it is no backup.
+/// `LocalBackupCodec.decode`: the snapshot `text` holds, or why it is no backup (a file cut short
+/// as well, told in the words of [`CutShort`]).
 pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
+    match decode_text(text)? {
+        Ok(snapshot) => Ok(snapshot),
+        Err(cut) => Err(FormatError(cut.to_string())),
+    }
+}
+
+/// [`decode`], with a file its own record counts show cut short told apart.
+pub fn decode_backup(text: &str) -> Result<Snapshot, crate::BackupError> {
+    match decode_text(text)? {
+        Ok(snapshot) => Ok(snapshot),
+        Err(cut) => Err(crate::BackupError::CutShort(cut)),
+    }
+}
+
+/// Whether the record counts a file gives (`value`, its [`RECORD_COUNTS_KEY`]) are its own and
+/// match `read`, the records read of each of [`COUNTED_RECORDS`]: `Ok(true)` when they are and
+/// do, `Ok(false)` for a file that gives none or gives another file's (an older desktop's backup
+/// carrying a pair it read), a [`CutShort`] when they do not match, and an error for a value no
+/// build wrote.
+fn check_record_counts(
+    text: &str,
+    value: Option<&str>,
+    created_at_ms: i64,
+    read: [usize; 9],
+) -> Result<Result<bool, CutShort>, FormatError> {
+    let Some(value) = value else {
+        return Ok(Ok(false));
+    };
+    let Some((created, counts)) = decode_record_counts(value) else {
+        return error("Invalid record counts");
+    };
+    if created != created_at_ms {
+        return Ok(Ok(false));
+    }
+    // The writer ends every record with a line break: a file that does not end with one lost the
+    // end of its last line.
+    if !text.ends_with('\n') {
+        return Ok(Err(CutShort("its last record is not whole".to_owned())));
+    }
+    for ((tag, written), found) in COUNTED_RECORDS.iter().zip(counts).zip(read) {
+        if written != found {
+            return Ok(Err(CutShort(format!(
+                "it says it holds {written} \"{tag}\" records and holds {found}"
+            ))));
+        }
+    }
+    Ok(Ok(true))
+}
+
+/// [`decode`]'s work: the snapshot, or a [`CutShort`] for a file that is whole in its form but not
+/// in its counts, or the error of a document that is no backup.
+fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     if kt::longer16(text, MAX_TEXT_CHARS) {
         return error("Backup exceeds the supported size");
     }
@@ -986,6 +1136,7 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
                 let kept_playlists = kept(PLAYLISTS_KEPT_KEY)?;
                 let kept_heart_times = kept(HEART_TIMES_KEPT_KEY)?;
                 let heart_times = look_value(&encoded, HEART_TIMES_KEY).map(str::to_owned);
+                let record_counts = look_value(&encoded, RECORD_COUNTS_KEY).map(str::to_owned);
                 let other = encoded[APPEARANCE_PREFIX.len()..]
                     .split(';')
                     .filter(|pair| is_other_look_pair(pair))
@@ -996,6 +1147,7 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
                     kept_playlists,
                     kept_heart_times,
                     heart_times,
+                    record_counts,
                     other,
                     appearance: Appearance::decode(&encoded),
                     smart: look_switch(&encoded, SMART_SWITCH_KEY),
@@ -1204,6 +1356,27 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
 
     snapshot.created_at_ms = created_at_ms.map_or_else(|| error("Missing creation record"), Ok)?;
     let mut s = settings.map_or_else(|| error("Missing settings record"), Ok)?;
+    // Every writer of these versions writes the look before the lists: a file without it lost
+    // every line from there on.
+    if version >= FIRST_VERSION_WITH_APPEARANCE && look.is_none() {
+        return Ok(Err(CutShort("it has no look record".to_owned())));
+    }
+    let read = [
+        snapshot.tracks.len(),
+        snapshot.playlists.len(),
+        snapshot.listening_history.len(),
+        snapshot.recent_searches.len(),
+        hidden_records,
+        excluded_track_records,
+        excluded_artist_records,
+        snapshot.favorite_track_reference_ids.len(),
+        snapshot.duplicate_verdicts.len(),
+    ];
+    let counts = look.as_ref().and_then(|l| l.record_counts.as_deref());
+    snapshot.complete = match check_record_counts(text, counts, snapshot.created_at_ms, read)? {
+        Ok(complete) => complete,
+        Err(cut) => return Ok(Err(cut)),
+    };
     s.page_layout = page_layout.unwrap_or_default();
     s.artist_variety = artist_variety.unwrap_or(DEFAULT_ARTIST_VARIETY);
     let (song, album, artist_album) = sorts.unwrap_or((
@@ -1237,7 +1410,7 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
         ),
     };
     validate(&snapshot)?;
-    Ok(snapshot)
+    Ok(Ok(snapshot))
 }
 
 /// The items `kept` marks; none when it is `None`.

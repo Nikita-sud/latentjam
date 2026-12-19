@@ -40,7 +40,7 @@ use std::path::Path;
 
 use lj_library::{TrackDescriptor, TrackId};
 
-pub use codec::{FormatError, Snapshot};
+pub use codec::{CutShort, FormatError, Snapshot};
 pub use engine::{
     DesktopSettings, RestoreMode, RestoreReport, Section, Sections, BACKUP_SETTINGS_FILE,
     DUPLICATE_DISMISSALS_FILE, PENDING_SETTINGS_FILE,
@@ -103,6 +103,9 @@ pub enum BackupError {
     /// The document is no backup this build reads (`LocalBackupFormatException`): wrong header
     /// or version, damaged, truncated, too large.
     Format(FormatError),
+    /// The document is a backup in its form, but its own record counts say records are missing
+    /// from it: cut short (a copy or a download that stopped) or damaged.
+    CutShort(CutShort),
     /// A replace would have dropped every track reference: the library matched none of them
     /// (`LocalBackupLibraryUnavailableException`).
     LibraryUnavailable,
@@ -119,6 +122,7 @@ impl fmt::Display for BackupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BackupError::Format(e) => write!(f, "{e}"),
+            BackupError::CutShort(e) => write!(f, "{e}"),
             BackupError::LibraryUnavailable => f.write_str(
                 "The device library matched none of the snapshot track references, so a replace restore was refused",
             ),
@@ -223,7 +227,7 @@ pub fn read_document(path: &Path) -> Result<String, BackupError> {
 
 /// Reads and checks a backup without applying it (to show what it holds before a restore).
 pub fn read_backup(path: &Path) -> Result<Snapshot, BackupError> {
-    Ok(codec::decode(&read_document(path)?)?)
+    codec::decode_backup(&read_document(path)?)
 }
 
 /// Applies `snapshot` to `data_dir`: every chosen section, or none.
@@ -388,7 +392,8 @@ pub fn restore_outcome(result: &Result<RestoreReport, BackupError>) -> RestoreOu
             unmatched_track_references: 0,
             duplicate_decisions_not_kept: 0,
         },
-        Err(BackupError::Format(_)) => RestoreOutcome {
+        // A file cut short is no backup to restore either: what it would restore is not all of it.
+        Err(BackupError::Format(_) | BackupError::CutShort(_)) => RestoreOutcome {
             reload_app: false,
             message: RestoreMessage::Invalid,
             unmatched_track_references: 0,

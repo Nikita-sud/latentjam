@@ -621,6 +621,7 @@ pub fn capture<L: BackupLibrary + ?Sized>(
             .collect(),
         heart_times: Some(heart_times),
         kept_heart_time_lines,
+        complete: true,
     };
     codec::validate(&snapshot)?;
     Ok(snapshot)
