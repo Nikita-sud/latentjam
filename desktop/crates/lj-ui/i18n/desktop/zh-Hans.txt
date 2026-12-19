@@ -631,6 +631,40 @@ zh-Hans: 将其他文件移到废纸篓
 en: Move the other files to the Recycle Bin
 zh-Hans: 将其他文件移到回收站
 
+[dup_result_trash]
+## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
+## merged into a kept copy, %2$d how many of their files went to the Trash.
+en: Copies merged: %1$d. Files moved to the Trash: %2$d.
+zh-Hans: 已合并副本：%1$d 个。已移到废纸篓的文件：%2$d 个。
+
+[dup_result_bin]
+## As dup_result_trash, on Windows.
+en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
+zh-Hans: 已合并副本：%1$d 个。已移到回收站的文件：%2$d 个。
+
+[dup_kept_trash]
+## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
+## trashed (as without dup_trash_files). %1$d is how many.
+en: Files the Trash did not take, hidden instead: %1$d.
+zh-Hans: 废纸篓未接受、改为隐藏的文件：%1$d 个。
+
+[dup_kept_bin]
+## As dup_kept_trash, on Windows.
+en: Files the Recycle Bin did not take, hidden instead: %1$d.
+zh-Hans: 回收站未接受、改为隐藏的文件：%1$d 个。
+
+[dup_kept_same]
+## After dup_result_trash: files kept because the kept copy or another track of the library
+## plays the same file (a link to it, or another name of it); their copies were hidden instead.
+en: Files another track in the library also plays, hidden instead: %1$d.
+zh-Hans: 资料库中另一首曲目也在播放、改为隐藏的文件：%1$d 个。
+
+[dup_stopped]
+## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
+## meanwhile, or could not be written).
+en: The merge stopped part-way; what it did not reach is unchanged.
+zh-Hans: 合并中途停止；尚未处理的内容保持不变。
+
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
 ## page is shown on the desktop; only the order and the opening page are chosen).

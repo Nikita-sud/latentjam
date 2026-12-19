@@ -8,6 +8,9 @@
 //! again") and, once asked, again whenever the library changes; never on a timer. A merge hides
 //! the copies that go after their playlist rows, hearts and listens moved to the kept one: no
 //! file is deleted or written. Its snackbar's Undo puts all of it back, which the phone's cannot.
+//! With "Move the other files to the Trash" the files go first, and only a copy whose file went
+//! is left unhidden for the scan to take away; a copy whose file stayed is merged and hidden as
+//! without the Trash, with the Undo (`merge_job`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -108,11 +111,49 @@ pub struct Ask {
 /// What a merge did: its journal, for Undo, and whether it went through.
 #[derive(Debug)]
 pub struct Merged {
+    /// What Undo puts back: with the Trash, only the copies whose files stayed.
     pub journal: MergeJournal,
     pub keys: Vec<String>,
     pub ok: bool,
+    /// How many copies were merged into a kept one.
+    pub merged: usize,
     /// With "Move the other files to the Trash": what became of the files.
     pub deleted: Option<super::delete::Report>,
+}
+
+/// The note after a merge with "Move the other files to the Trash": how many copies were merged,
+/// how many files went, and how many stayed and why (hidden instead, as without the Trash).
+pub fn trash_merge_note(m: &Merged, report: &super::delete::Report) -> String {
+    use crate::i18n::{fmt, tmpl};
+    let bin = cfg!(windows);
+    let went = report.deleted.len();
+    let result = fmt(
+        if bin {
+            tmpl::dup_result_bin()
+        } else {
+            tmpl::dup_result_trash()
+        },
+        &[&m.merged, &went],
+    );
+    let mut words = Vec::new();
+    if !m.ok {
+        words.push(s::dup_stopped().to_string());
+    }
+    words.push(result);
+    if m.ok {
+        if report.failed > 0 {
+            let refused = if bin {
+                tmpl::dup_kept_bin()
+            } else {
+                tmpl::dup_kept_trash()
+            };
+            words.push(fmt(refused, &[&report.failed]));
+        }
+        if !report.shared.is_empty() {
+            words.push(fmt(tmpl::dup_kept_same(), &[&report.shared.len()]));
+        }
+    }
+    words.join(" ")
 }
 
 /// What a snackbar's Undo puts back.
@@ -306,33 +347,34 @@ fn exclusions_in(dir: &Path) -> SmartExclusions<LinesFile> {
 }
 
 /// `performDuplicateMerge` with the phone's `onCopiesMerged`: the copies' "not in SMART" marks
-/// follow the song, and where each copy went is remembered.
-fn merge_job(job: MergeJob) -> Merged {
-    let MergeJob {
-        dir,
-        history,
-        merges,
-        hearts,
-        delete,
-    } = job;
-    let to_delete = std::cell::RefCell::new(Vec::new());
-    let keys = merges.iter().map(|(g, _)| g.key()).collect();
-    let playlists = playlists_in(&dir);
-    let favorites = favorites_in(&dir);
+/// follow the song, and where each copy went is remembered. `hide`: the copies are hidden once
+/// every group's references are safe.
+fn merge_stores(
+    dir: &Path,
+    history: &ListeningHistory<FileHistoryStore>,
+    merges: &[(DuplicateGroup, String)],
+    hearts: &super::hearts::HeartTimes,
+    hide: bool,
+) -> lj_duplicates::merge::MergeOutcome {
+    let playlists = playlists_in(dir);
+    let favorites = favorites_in(dir);
     let favorites = lj_duplicates::merge::TimedFavorites {
         favorites: &favorites,
-        times: &hearts,
+        times: hearts,
     };
-    let hidden = HiddenTracks::in_dir(&dir);
-    let exclusions = exclusions_in(&dir);
+    let hidden = HiddenTracks::in_dir(dir);
+    let exclusions = exclusions_in(dir);
     let excluded = std::cell::RefCell::new(Vec::new());
     let mut outcome = perform_duplicate_merge(
-        &merges,
+        merges,
         &playlists,
         &favorites,
-        &*history,
+        history,
         MergeHooks {
             hide: Box::new(|copies| {
+                if !hide {
+                    return Ok(());
+                }
                 let ids: Vec<String> = copies.iter().map(|t| t.id.0.clone()).collect();
                 hidden.hide(&ids).map(|_| ()).map_err(|e| e.to_string())
             }),
@@ -342,47 +384,117 @@ fn merge_job(job: MergeJob) -> Merged {
                     Ok(taken) => *excluded.borrow_mut() = taken,
                     Err(e) => eprintln!("[duplicates] SMART exclusions not carried: {e}"),
                 }
-                records::remember_merges(&dir, merged).map_err(|e| e.to_string())
-            }),
-            delete: delete.as_ref().map(|_| {
-                Box::new(|copies: &[lj_library::TrackDescriptor]| {
-                    *to_delete.borrow_mut() = copies.to_vec();
-                    Ok(())
-                })
-                    as Box<dyn FnMut(&[lj_library::TrackDescriptor]) -> Result<(), String>>
-            }),
-            can_delete: Box::new(|t| {
-                delete
-                    .as_ref()
-                    .is_some_and(|d| d.paths.contains_key(&t.id.0))
+                records::remember_merges(dir, merged).map_err(|e| e.to_string())
             }),
             ..MergeHooks::default()
         },
     );
     outcome.journal.excluded = excluded.into_inner();
-    // The files last, once everything kept for them is the kept copy's (`onDeleteTracks`).
-    let deleted = delete.map(|d| {
-        let targets: Vec<super::delete::Target> = to_delete
-            .into_inner()
-            .iter()
-            .filter_map(|t| {
-                d.paths.get(&t.id.0).map(|p| super::delete::Target {
-                    id: t.id.0.clone(),
-                    path: p.clone(),
-                })
-            })
-            .collect();
-        let kept = super::delete::Kept::of(d.staying.iter().map(PathBuf::as_path));
-        super::delete::delete_files(&targets, &d.folders, &kept, &d.trash)
-    });
+    if !hide {
+        outcome.journal.hidden.clear();
+    }
     if let Some(e) = &outcome.error {
         eprintln!("[duplicates] merge stopped: {e}");
     }
+    outcome
+}
+
+/// Each group with only the copies `keep` says yes to (and its survivor); none left, no group.
+fn only_copies(
+    merges: &[(DuplicateGroup, String)],
+    keep: &dyn Fn(&str) -> bool,
+) -> Vec<(DuplicateGroup, String)> {
+    merges
+        .iter()
+        .filter_map(|(group, survivor)| {
+            let copies: Vec<_> = group
+                .copies
+                .iter()
+                .filter(|c| c.track.id.0 == *survivor || keep(&c.track.id.0))
+                .cloned()
+                .collect();
+            let kept = copies.iter().find(|c| c.track.id.0 == *survivor)?.clone();
+            (copies.len() > 1).then(|| (DuplicateGroup::new(copies, kept), survivor.clone()))
+        })
+        .collect()
+}
+
+/// A merge. With "Move the other files to the Trash" the files go first: then the copies whose
+/// files went are merged into their kept copy (no Undo for them: their files are in the Trash),
+/// and last the copies whose files stayed are merged and hidden, as without the Trash, with an
+/// Undo. Merging a group in two parts gives the lists, hearts and listens one merge gives
+/// (`merged_membership` keeps each first place), and the part with the Undo comes last, so that
+/// its undo finds every list as it left it. A merge that stops leaves what it did not reach as
+/// it was: a copy whose file went keeps its rows, hearts and listens, which a file put back
+/// from the Trash finds again.
+fn merge_job(job: MergeJob) -> Merged {
+    let MergeJob {
+        dir,
+        history,
+        merges,
+        hearts,
+        delete,
+    } = job;
+    let keys = merges.iter().map(|(g, _)| g.key()).collect();
+    let Some(d) = delete else {
+        let outcome = merge_stores(&dir, &history, &merges, &hearts, true);
+        return Merged {
+            ok: outcome.error.is_none(),
+            merged: outcome.journal.merged.len(),
+            journal: outcome.journal,
+            keys,
+            deleted: None,
+        };
+    };
+    // Every copy that goes must have a file inside the library's folders (`canDeleteDuplicateFiles`).
+    if !lj_duplicates::can_delete_duplicate_files(&merges, &|t| d.paths.contains_key(&t.id.0)) {
+        eprintln!("[duplicates] a copy that goes has no file of the library's: nothing done");
+        return Merged {
+            ok: false,
+            merged: 0,
+            journal: MergeJournal::default(),
+            keys,
+            deleted: Some(super::delete::Report::default()),
+        };
+    }
+    let targets: Vec<super::delete::Target> = lj_duplicates::duplicate_copies_to_remove(&merges)
+        .iter()
+        .filter_map(|t| {
+            d.paths.get(&t.id.0).map(|p| super::delete::Target {
+                id: t.id.0.clone(),
+                path: p.clone(),
+            })
+        })
+        .collect();
+    let mut kept = super::delete::Kept::of(d.staying.iter().map(PathBuf::as_path));
+    let report = super::delete::delete_files(&targets, &d.folders, &mut kept, &d.trash);
+    let went: HashSet<&str> = report.deleted.iter().map(String::as_str).collect();
+    let gone = merge_stores(
+        &dir,
+        &history,
+        &only_copies(&merges, &|id| went.contains(id)),
+        &hearts,
+        false,
+    );
+    let mut merged = gone.journal.merged.len();
+    if gone.error.is_some() {
+        return Merged {
+            ok: false,
+            merged,
+            journal: MergeJournal::default(),
+            keys,
+            deleted: Some(report),
+        };
+    }
+    let stayed = only_copies(&merges, &|id| !went.contains(id));
+    let outcome = merge_stores(&dir, &history, &stayed, &hearts, true);
+    merged += outcome.journal.merged.len();
     Merged {
         ok: outcome.error.is_none(),
+        merged,
         journal: outcome.journal,
         keys,
-        deleted,
+        deleted: Some(report),
     }
 }
 
@@ -680,15 +792,19 @@ impl App {
                 run_blocking(move || Arc::new(merge_job(job)), |m| dp(Dp::Merged(m)))
             }
             Dp::Merged(m) if m.deleted.is_some() => {
-                // As the phone after its delete request: no "merged" words and no Undo (the
-                // files are in the Trash); the delete's own snackbar, the queue and a scan.
+                // The files that went leave the queue and the library is read again (as after
+                // Delete from device); the copies whose files stayed were hidden, with an Undo.
                 self.dups.busy = false;
-                let reload = self.reload_after_duplicates();
-                let report = m.deleted.clone().unwrap_or_default();
-                if !m.ok && report.deleted.is_empty() && report.failed == 0 {
-                    return Task::batch([reload, self.show_snack(s::manage_failed().to_string())]);
+                if m.ok {
+                    self.dups.groups.retain(|g| !m.keys.contains(&g.key()));
                 }
-                Task::batch([reload, self.after_delete(&report)])
+                let report = m.deleted.clone().unwrap_or_default();
+                let text = trash_merge_note(&m, &report);
+                let undo = (!m.journal.is_empty())
+                    .then(|| Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()))));
+                let reload = self.reload_after_duplicates();
+                let gone = self.let_files_go(&report);
+                Task::batch([reload, gone, self.snack(text, undo)])
             }
             Dp::Merged(m) => {
                 self.dups.busy = false;

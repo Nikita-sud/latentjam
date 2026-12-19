@@ -437,33 +437,38 @@ fn the_card_is_there_only_with_smart_on() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(unix)]
-#[test]
-fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo() {
-    // The copies' files exist this time, in the library's folder; the Trash is a folder of the
-    // test's own.
-    let root = scratch("trash");
+/// The trash test's window: the two copies' files written in the library's folder (by `make`),
+/// the fake Trash a folder of the test's own that takes a file unless `refuse`, the group found
+/// and the question asked with the Trash chosen.
+fn trash_window(
+    root: &Path,
+    refuse: bool,
+    make: &dyn Fn(&[Track]),
+) -> (iced::Renderer, App, Vec<Track>) {
     let data = root.join("data");
-    let tracks = tracks(&root);
-    for t in &tracks[..2] {
-        std::fs::create_dir_all(t.path.parent().unwrap()).unwrap();
-        std::fs::write(&t.path, "a copy").unwrap();
-    }
-    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    let tracks = tracks(root);
+    make(&tracks);
+    let mp3 = tracks[1].id.0.clone();
     favorites_in(&data)
         .add_all(&[lj_history::TrackId::new(&mp3)])
         .expect("heart");
+    playlists_in(&data)
+        .create("Mix", &[lj_library::TrackId::new(&mp3)])
+        .expect("playlist");
     write_vectors(&root.join("vectors"), &tracks);
     let r = renderer();
-    let mut a = window(&root);
+    let mut a = window(root);
     a.library
         .add_folder(root.join("music"))
         .expect("the library's folder");
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let into = bin.clone();
-    a.x.delete.trash =
-        Arc::new(move |p: &Path| std::fs::rename(p, into.join(p.file_name().unwrap())));
+    a.x.delete.trash = Arc::new(move |p: &Path| {
+        if refuse {
+            return Err(std::io::Error::other("this Trash is full"));
+        }
+        std::fs::rename(p, bin.join(p.file_name().unwrap()))
+    });
     find(&r, &mut a, &root.join("vectors"));
     for m in press(&r, &a, s::dup_keep_selected()) {
         let _ = a.update(m);
@@ -484,16 +489,117 @@ fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo()
     for m in done {
         let _ = a.update(m);
     }
+    (r, a, tracks)
+}
+
+fn write_copies(tracks: &[Track]) {
+    for t in &tracks[..2] {
+        std::fs::create_dir_all(t.path.parent().unwrap()).unwrap();
+        std::fs::write(&t.path, "a copy").unwrap();
+    }
+}
+
+fn note(merged: usize, went: usize, extra: &[String]) -> String {
+    let mut words = vec![crate::i18n::fmt(
+        crate::i18n::tmpl::dup_result_trash(),
+        &[&merged, &went],
+    )];
+    words.extend(extra.iter().cloned());
+    words.join(" ")
+}
+
+/// Runs the snackbar's Undo to its end; whether it wrote everything.
+fn undo(a: &mut App) -> bool {
+    let done = finish(a.update(Message::X(X::SnackAction)));
+    let ok = matches!(done.as_slice(), [Message::Duplicates(Dp::Undone(true))]);
+    for m in done {
+        let _ = a.update(m);
+    }
+    ok
+}
+
+#[cfg(unix)]
+#[test]
+fn moving_the_other_copy_to_the_trash_moves_its_heart_first_and_offers_no_undo() {
+    let root = scratch("trash");
+    let data = root.join("data");
+    let (_r, a, tracks) = trash_window(&root, false, &write_copies);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
     assert!(!tracks[1].path.exists(), "the MP3 went");
-    assert_eq!(std::fs::read(bin.join("song.mp3")).unwrap(), b"a copy");
+    assert_eq!(std::fs::read(root.join("bin/song.mp3")).unwrap(), b"a copy");
     assert!(tracks[0].path.exists(), "the kept FLAC stays");
-    // Not hidden: the scan takes it away. Its heart and the record went to the FLAC first.
+    // Not hidden: the scan takes it away. Its heart, row and the record went to the FLAC.
     assert!(!a.x.stores.hidden_set.contains(&mp3));
     assert!(a.x.stores.favorite_set.contains(&flac));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![flac.clone()]);
     assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    assert!(a.dups.groups.is_empty());
     let snack = a.x.snack.as_ref().expect("a snackbar");
-    assert_eq!(snack.text, s::track_deleted());
+    assert_eq!(snack.text, note(1, 1, &[]));
     assert!(snack.undo.is_none(), "no Undo for a file in the Trash");
+    assert!(a.scanning.is_some(), "the library is read again");
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_the_trash_refuses_is_hidden_as_without_the_trash_and_undo_puts_everything_back() {
+    let root = scratch("trash-refused");
+    let data = root.join("data");
+    let (_r, mut a, tracks) = trash_window(&root, true, &write_copies);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    assert!(tracks[1].path.exists(), "the refused file stays");
+    // As the plain merge: hidden, its heart and row on the kept copy.
+    assert!(a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&flac));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![flac.clone()]);
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    let refused = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_trash(), &[&1usize]);
+    assert_eq!(snack.text, note(1, 0, &[refused]));
+    assert!(matches!(
+        snack.undo,
+        Some(Undo::Duplicates(Undone::Merge(_)))
+    ));
+    assert!(undo(&mut a));
+    assert!(!a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&mp3));
+    assert!(!a.x.stores.favorite_set.contains(&flac));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![mp3.clone()]);
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), mp3);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_a_kept_link_points_at_is_not_trashed_but_hidden_with_an_undo() {
+    // The kept FLAC is a link to the MP3's file: trashing the MP3 would leave it pointing at
+    // nothing.
+    let root = scratch("trash-link");
+    let (_r, mut a, tracks) = trash_window(&root, false, &|tracks| {
+        write_copies(tracks);
+        std::fs::remove_file(&tracks[0].path).unwrap();
+        std::os::unix::fs::symlink(&tracks[1].path, &tracks[0].path).unwrap();
+    });
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    assert!(
+        !root.join("bin").read_dir().unwrap().any(|_| true),
+        "nothing in the Trash"
+    );
+    assert_eq!(
+        std::fs::read(&tracks[0].path).unwrap(),
+        b"a copy",
+        "the kept link plays"
+    );
+    assert!(a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&flac));
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    let same = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_same(), &[&1usize]);
+    assert_eq!(snack.text, note(1, 0, &[same]));
+    assert!(undo(&mut a));
+    assert!(!a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&mp3));
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
