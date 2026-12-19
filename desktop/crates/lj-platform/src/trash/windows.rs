@@ -16,6 +16,12 @@
 //!    file larger than the bin that it would recycle it, reported success, and the file was in
 //!    no bin; only the second name brought it back. So a drive that cannot give a second name
 //!    (FAT, exFAT) is refused altogether.
+//!
+//! The second name is only ever taken away while the file has another (its own, or its place in
+//! the bin), by a removal of that one name that leaves the file's attributes as they are (a
+//! read-only file included); and the file gets its name back only by a move that fails rather
+//! than replace whatever took the name meanwhile. A second name a stopped program left behind is
+//! dealt with at the next move from its folder by the rule of [`super::keep`].
 
 use std::ffi::OsString;
 use std::io;
@@ -80,6 +86,9 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
             return (Err(refused), Seen::default());
         }
     }
+    if let Some(folder) = path.parent() {
+        tidy_second_names(folder);
+    }
     // A second name for the same file, so that nothing the system does can be its end. Without
     // it nothing is asked of the system: see the third point at the top.
     let keep = keep_name(path);
@@ -114,34 +123,47 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
     let result = match (performed, gone, went) {
         (Ok(()), true, Some(went)) => {
             // The bin holds the file under its own name now; ours is one name too many.
-            let _ = std::fs::remove_file(&keep);
+            if let Err(e) = remove_second_name(&keep, &went) {
+                eprintln!(
+                    "[trash] {} is in the Recycle Bin; its second name {} stays: {e}",
+                    path.display(),
+                    keep.display()
+                );
+            }
             Ok(went)
         }
         (performed, false, _) => {
-            let _ = std::fs::remove_file(&keep);
             let why = match performed {
                 Err(why) => why,
                 Ok(()) if seen.stopped => "the system would have destroyed it".to_string(),
                 Ok(()) => "the system left it in place".to_string(),
             };
+            // The second name goes only while the file at `path` is the same file.
+            let kept = match same_file(path, &keep) {
+                Ok(Some(true)) => match remove_second_name(&keep, path) {
+                    Ok(()) => String::new(),
+                    Err(e) => format!("; its second name {} stays ({e})", keep.display()),
+                },
+                _ => format!("; the file as it was is kept as {}", keep.display()),
+            };
             Err(io::Error::other(format!(
-                "the Recycle Bin did not take {}: {why}",
+                "the Recycle Bin did not take {}: {why}{kept}",
                 path.display()
             )))
         }
         (_, true, _) => {
-            // Left its place and is not in the bin: the kept name becomes the file again.
-            if std::fs::rename(&keep, path).is_ok() {
-                Err(io::Error::other(format!(
+            // Left its place and is not in the bin: the kept name becomes the file again, unless
+            // something else took the name meanwhile.
+            match move_no_replace(&keep, path) {
+                Ok(()) => Err(io::Error::other(format!(
                     "{} did not arrive in the Recycle Bin and was put back",
                     path.display()
-                )))
-            } else {
-                Err(io::Error::other(format!(
-                    "{} left its folder without arriving in the Recycle Bin; it is kept as {}",
+                ))),
+                Err(e) => Err(io::Error::other(format!(
+                    "{} left its folder without arriving in the Recycle Bin; it is kept as {} ({e})",
                     path.display(),
                     keep.display()
-                )))
+                ))),
             }
         }
     };
@@ -150,9 +172,215 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
 
 /// The second name kept beside `path` while the system works.
 fn keep_name(path: &Path) -> PathBuf {
-    let mut name = path.file_name().map(OsString::from).unwrap_or_default();
-    name.push(format!(".latentjam-keep-{}", std::process::id()));
-    path.with_file_name(name)
+    super::keep::name(path, std::process::id())
+}
+
+/// Second names that programs of ours which stopped meanwhile left in `folder` (see
+/// [`super::keep`]): each loses its name while the file has its own, gets its own name back when
+/// that is free, and is left alone when another file has it. A second name of a process still
+/// running (this one included) is not touched.
+fn tidy_second_names(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some((own, pid)) = super::keep::parse(&name) else {
+            continue;
+        };
+        if pid == std::process::id() || process_running(pid) {
+            continue;
+        }
+        let second = entry.path();
+        if !std::fs::symlink_metadata(&second).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let own = folder.join(own);
+        let done = match same_file(&own, &second) {
+            Err(e) => Err(e),
+            Ok(state) => match super::keep::action(state) {
+                super::keep::Action::Remove => remove_second_name(&second, &own),
+                super::keep::Action::PutBack => move_no_replace(&second, &own),
+                super::keep::Action::Leave => Ok(()),
+            },
+        };
+        if let Err(e) = done {
+            eprintln!("[trash] {} is left as it is: {e}", second.display());
+        }
+    }
+}
+
+/// Whether a process with this number runs now.
+fn process_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: plain numbers in; a handle out, closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        // No such process, or one we may not look at (then not one of ours).
+        return false;
+    }
+    let mut code = 0u32;
+    // SAFETY: the handle just opened, and a u32 to write to.
+    let asked = unsafe { GetExitCodeProcess(process, &mut code) } != 0;
+    // SAFETY: the handle opened above, closed once.
+    unsafe { CloseHandle(process) };
+    !asked || code == STILL_ACTIVE as u32
+}
+
+/// Renames `from` to `to` on its volume, failing rather than replace anything at `to`
+/// (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` nor `MOVEFILE_COPY_ALLOWED`).
+fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let (from_w, to_w) = (wide(from.as_os_str()), wide(to.as_os_str()));
+    // SAFETY: two NUL-terminated paths alive for the call.
+    if unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Opens `path` itself (a link is not followed) for `access`, or says it is not there.
+fn open(path: &Path, access: u32) -> io::Result<Option<Handle>> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let path_w = wide(path.as_os_str());
+    // SAFETY: a NUL-terminated path alive for the call; no security attributes, no template.
+    let handle = unsafe {
+        CreateFileW(
+            path_w.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let e = io::Error::last_os_error();
+        return if e.kind() == io::ErrorKind::NotFound {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    Ok(Some(Handle(handle)))
+}
+
+/// A handle of ours, closed when dropped.
+struct Handle(windows_sys::Win32::Foundation::HANDLE);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: a handle CreateFileW gave, closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// The volume and the number of the file at `path`, or `None` when nothing has that name.
+fn file_id(path: &Path) -> io::Result<Option<(u32, u32, u32)>> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let Some(handle) = open(path, 0)? else {
+        return Ok(None);
+    };
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value of that plain struct.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a live handle and a struct of the right type to fill.
+    if unsafe { GetFileInformationByHandle(handle.0, &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    )))
+}
+
+/// What has the name `own` compared with the file named `second`: nothing (`None`), the same
+/// file (`Some(true)`), another (`Some(false)`).
+fn same_file(own: &Path, second: &Path) -> io::Result<Option<bool>> {
+    let second = file_id(second)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    Ok(file_id(own)?.map(|id| id == second))
+}
+
+/// Takes the name `second` away from a file that keeps the name `other`, its attributes as they
+/// are. A hard link shares them, so a read-only file's second name is read-only too, and its
+/// attribute cannot be cleared on that name alone: the name is removed by a deletion that ignores
+/// the attribute (Windows 10 1809 and later, NTFS); where that is not had, the attribute is
+/// cleared, the name removed, and the attribute set again through `other`.
+fn remove_second_name(second: &Path, other: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfoEx, GetFileAttributesW, SetFileAttributesW, SetFileInformationByHandle,
+        DELETE, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        FILE_DISPOSITION_INFO_EX, INVALID_FILE_ATTRIBUTES,
+    };
+    // Never the file's only name.
+    if same_file(other, second)? != Some(true) {
+        return Err(io::Error::other(format!(
+            "{} is not another name of {}",
+            other.display(),
+            second.display()
+        )));
+    }
+    let first = match open(second, DELETE) {
+        Err(e) => e,
+        Ok(None) => return Ok(()),
+        Ok(Some(handle)) => {
+            let info = FILE_DISPOSITION_INFO_EX {
+                Flags: FILE_DISPOSITION_FLAG_DELETE
+                    | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+                    | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+            };
+            // SAFETY: a live handle opened for deletion, and the struct of the class named.
+            let done = unsafe {
+                SetFileInformationByHandle(
+                    handle.0,
+                    FileDispositionInfoEx,
+                    (&raw const info).cast(),
+                    std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+                )
+            } != 0;
+            if done {
+                return Ok(());
+            }
+            io::Error::last_os_error()
+        }
+    };
+    let second_w = wide(second.as_os_str());
+    // SAFETY: a NUL-terminated path alive for the call.
+    let attributes = unsafe { GetFileAttributesW(second_w.as_ptr()) };
+    if attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_READONLY == 0 {
+        return std::fs::remove_file(second)
+            .map_err(|e| io::Error::new(e.kind(), format!("{first}; then {e}")));
+    }
+    // SAFETY: as above.
+    if unsafe { SetFileAttributesW(second_w.as_ptr(), attributes & !FILE_ATTRIBUTE_READONLY) } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let removed = std::fs::remove_file(second);
+    let other_w = wide(other.as_os_str());
+    // The file's own attributes again, through the name it keeps (through `second` when that
+    // could not be removed).
+    let back_on = if removed.is_ok() { &other_w } else { &second_w };
+    // SAFETY: a NUL-terminated path alive for the call.
+    if unsafe { SetFileAttributesW(back_on.as_ptr(), attributes) } == 0 {
+        eprintln!(
+            "[trash] {} could not be made read-only again: {}",
+            other.display(),
+            io::Error::last_os_error()
+        );
+    }
+    removed
 }
 
 /// Why `path` must not be handed to the system at all, or `None`.
@@ -745,6 +973,100 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lj-recycle-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn read_only(path: &Path, on: bool) {
+        let mut p = std::fs::metadata(path).unwrap().permissions();
+        p.set_readonly(on);
+        std::fs::set_permissions(path, p).unwrap();
+    }
+
+    /// A process number no process has (above any Windows gives).
+    const GONE: u32 = 4_000_000_001;
+
+    /// Runs everywhere: a move back never replaces what took the name meanwhile.
+    #[test]
+    fn a_name_is_given_back_only_when_it_is_free() {
+        let dir = scratch("noreplace");
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&a, b"mine").unwrap();
+        std::fs::write(&b, b"theirs").unwrap();
+        assert!(move_no_replace(&a, &b).is_err());
+        assert_eq!(std::fs::read(&a).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&b).unwrap(), b"theirs");
+        let c = dir.join("c.txt");
+        move_no_replace(&a, &c).unwrap();
+        assert!(!a.exists());
+        assert_eq!(std::fs::read(&c).unwrap(), b"mine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs everywhere: a read-only file loses its second name and stays read-only and whole;
+    /// a name that is the file's only one is never taken.
+    #[test]
+    fn a_read_only_files_second_name_goes_and_the_file_stays_read_only() {
+        let dir = scratch("readonly");
+        let file = dir.join("ro.txt");
+        std::fs::write(&file, WORDS).unwrap();
+        let second = keep_name(&file);
+        std::fs::hard_link(&file, &second).unwrap();
+        read_only(&file, true);
+        remove_second_name(&second, &file).unwrap();
+        assert!(!second.exists());
+        assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+        assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+        // Another file at `other`: the second name is the file's only one, and stays.
+        let lone = dir.join("lone.txt.latentjam-keep-1");
+        std::fs::write(&lone, b"only copy").unwrap();
+        assert!(remove_second_name(&lone, &file).is_err());
+        assert_eq!(std::fs::read(&lone).unwrap(), b"only copy");
+        read_only(&file, false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs everywhere: second names a stopped program left are tidied by the rule, and one of a
+    /// running process is not touched.
+    #[test]
+    fn second_names_left_behind_are_removed_given_back_or_left() {
+        let dir = scratch("tidy");
+        // The file has its own name still: the second goes.
+        let kept = dir.join("kept.txt");
+        std::fs::write(&kept, b"k").unwrap();
+        let kept_second = super::super::keep::name(&kept, GONE);
+        std::fs::hard_link(&kept, &kept_second).unwrap();
+        read_only(&kept, true);
+        // Its own name is free: the second becomes it again.
+        let lost = dir.join("lost.txt");
+        let lost_second = super::super::keep::name(&lost, GONE);
+        std::fs::write(&lost_second, b"l").unwrap();
+        // Another file has the name: both are left.
+        let taken = dir.join("taken.txt");
+        std::fs::write(&taken, b"new").unwrap();
+        let taken_second = super::super::keep::name(&taken, GONE);
+        std::fs::write(&taken_second, b"old").unwrap();
+        // This process's own: left (a move may be under way).
+        let mine = dir.join("mine.txt");
+        let mine_second = keep_name(&mine);
+        std::fs::write(&mine_second, b"m").unwrap();
+
+        tidy_second_names(&dir);
+        assert!(!kept_second.exists());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"k");
+        assert!(std::fs::metadata(&kept).unwrap().permissions().readonly());
+        assert!(!lost_second.exists());
+        assert_eq!(std::fs::read(&lost).unwrap(), b"l");
+        assert_eq!(std::fs::read(&taken).unwrap(), b"new");
+        assert_eq!(std::fs::read(&taken_second).unwrap(), b"old");
+        assert_eq!(std::fs::read(&mine_second).unwrap(), b"m");
+        read_only(&kept, false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_file_goes_to_the_real_bin_or_stays_whatever_the_drive() {
         if std::env::var_os("GITHUB_ACTIONS").is_none_or(|v| v != "true") {
@@ -776,6 +1098,20 @@ mod tests {
         taken_out(went, &file);
         assert_eq!(std::fs::read(&file).unwrap(), WORDS);
         assert!(!keep_name(&file).exists());
+
+        // 1b. A read-only file: into the bin, its second name gone, still read-only.
+        read_only(&file, true);
+        let told = moved(&file, true, &dir);
+        note(&said("a read-only file", &told));
+        let went = told
+            .result
+            .as_ref()
+            .expect("the bin takes a read-only file");
+        assert!(!file.exists() && !keep_name(&file).exists());
+        taken_out(went, &file);
+        assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+        read_only(&file, false);
+        assert_eq!(std::fs::read(&file).unwrap(), WORDS);
 
         // The bin's settings for this drive.
         let root_w = {
