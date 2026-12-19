@@ -257,6 +257,12 @@ ko: 파일 자체에 저장되므로 모든 앱에서 수정된 내용을 볼 �
 en: will be removed
 ko: 제거 예정
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+ko: 양식을 연 뒤 이 파일의 태그가 바뀌었습니다. 양식을 닫고 다시 열면 지금의 태그를 볼 수 있습니다.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

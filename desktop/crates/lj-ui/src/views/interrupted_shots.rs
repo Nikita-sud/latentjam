@@ -210,7 +210,13 @@ fn a_save_of_a_file_whose_interrupted_save_cannot_be_finished_waits_for_it() {
         ..Default::default()
     };
     assert_eq!(
-        crate::app::tagform::save(&interrupted::recovery_dir(&data), &file, "a", &edits),
+        crate::app::tagform::save(
+            &interrupted::recovery_dir(&data),
+            &file,
+            "a",
+            &edits,
+            &lj_tags::TagSnapshot::new(lj_tags::TagFormat::Flac, "FLAC")
+        ),
         crate::app::tagform::Saved::Failed(s::tag_recovery_pending().to_string())
     );
     let _ = std::fs::remove_dir_all(&root);

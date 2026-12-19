@@ -257,6 +257,12 @@ he: השינוי נשמר בתוך הקובץ עצמו, כך שכל אפליקצ
 en: will be removed
 he: יוסר
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+he: התגיות של הקובץ הזה השתנו אחרי שהטופס נפתח. סגרו את הטופס ופתחו אותו שוב כדי לראות אותן כפי שהן עכשיו.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

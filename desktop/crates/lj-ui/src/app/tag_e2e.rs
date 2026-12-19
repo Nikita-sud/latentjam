@@ -161,7 +161,13 @@ fn edit_save_rescan_keeps_the_audio() {
         form.set(Field::Lyrics, "La la".into());
         assert!(form.can_save());
         assert_eq!(
-            tagform::save(&recovery, path, &path.display().to_string(), &form.edits()),
+            tagform::save(
+                &recovery,
+                path,
+                &path.display().to_string(),
+                &form.edits(),
+                &form.seen
+            ),
             Saved::Done
         );
     }
@@ -170,7 +176,7 @@ fn edit_save_rescan_keeps_the_audio() {
     let mut form = TagForm::new(a.clone(), "id".into(), &snap);
     form.set(Field::Album, String::new());
     assert_eq!(
-        tagform::save(&recovery, &a, "a", &form.edits()),
+        tagform::save(&recovery, &a, "a", &form.edits(), &form.seen),
         Saved::Done
     );
 
@@ -242,8 +248,8 @@ fn bulk_edit_writes_every_file_and_keeps_their_own_titles() {
     let edits = form.edits();
     assert_eq!(edits.title, None, "titles are never in a bulk edit");
     let recovery = root.join("rec");
-    for (p, id) in &form.files {
-        assert_eq!(tagform::save(&recovery, p, id, &edits), Saved::Done);
+    for ((p, id), seen) in form.files.iter().zip(&form.seen) {
+        assert_eq!(tagform::save(&recovery, p, id, &edits, seen), Saved::Done);
     }
     for (i, p) in files.iter().enumerate() {
         let t = tagform::read(p).unwrap();
@@ -279,7 +285,7 @@ fn real_files_when_given() {
         }
         form.set(Field::Title, "E2E title".into());
         assert_eq!(
-            tagform::save(&root.join("rec"), &copy, "x", &form.edits()),
+            tagform::save(&root.join("rec"), &copy, "x", &form.edits(), &form.seen),
             Saved::Done,
             "{}",
             src.display()

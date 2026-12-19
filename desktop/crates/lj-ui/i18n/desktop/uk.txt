@@ -257,6 +257,12 @@ uk: Зберігається в сам файл, тому виправлення
 en: will be removed
 uk: буде видалено
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+uk: Теги цього файлу змінилися після того, як форму було відкрито. Закрийте форму й відкрийте її знову, щоб побачити їх такими, як вони є зараз.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

@@ -257,6 +257,12 @@ pt-PT: Gravado no próprio ficheiro, por isso todas as aplicações veem a corre
 en: will be removed
 pt-PT: será removido
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+pt-PT: As etiquetas deste ficheiro mudaram depois de o formulário ser aberto. Feche o formulário e abra-o novamente para as ver como estão agora.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

@@ -257,6 +257,12 @@ zh-Hans: 直接写入文件本身，因此所有应用都能看到更正。
 en: will be removed
 zh-Hans: 将被移除
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+zh-Hans: 打开表单后，此文件的标签已更改。关闭表单并重新打开，即可看到它们现在的样子。
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

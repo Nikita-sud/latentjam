@@ -257,6 +257,12 @@ es: Se guarda en el propio archivo, así que todas las aplicaciones ven la corre
 en: will be removed
 es: se quitará
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+es: Las etiquetas de este archivo cambiaron después de abrir el formulario. Cierra el formulario y ábrelo de nuevo para verlas como están ahora.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved
