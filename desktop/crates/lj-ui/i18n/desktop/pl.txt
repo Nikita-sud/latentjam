@@ -705,3 +705,9 @@ pl: Nic nie zostało zapomniane: nie udało się położyć pełnej kopii utworu
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
 pl: LatentJam już działa z folderem danych %1$s, więc ta kopia się nie uruchomi: dwie kopie nadpisywałyby sobie nawzajem zmiany. Najpierw zamknij drugą kopię, a potem uruchom LatentJam ponownie.
+
+[lists_busy]
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+en: Duplicates are being merged. Nothing was changed; try again in a moment.
+pl: Trwa scalanie duplikatów. Nic nie zostało zmienione; spróbuj ponownie za chwilę.

@@ -701,3 +701,9 @@ fr: Rien n’a été oublié : impossible de placer une copie complète du morce
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
 fr: LatentJam est déjà ouvert avec le dossier de données %1$s, cette copie ne démarre donc pas : deux copies écraseraient mutuellement leurs modifications. Fermez d’abord l’autre copie, puis relancez LatentJam.
+
+[lists_busy]
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+en: Duplicates are being merged. Nothing was changed; try again in a moment.
+fr: Les doublons sont en cours de fusion. Rien n’a été modifié ; réessayez dans un instant.

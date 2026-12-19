@@ -701,3 +701,9 @@ pt-PT: Nada foi esquecido: não foi possível colocar uma cópia completa da mú
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
 pt-PT: O LatentJam já está em execução com a pasta de dados %1$s, por isso esta cópia não é iniciada: duas cópias substituiriam as alterações uma da outra. Feche primeiro a outra cópia e depois inicie o LatentJam novamente.
+
+[lists_busy]
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+en: Duplicates are being merged. Nothing was changed; try again in a moment.
+pt-PT: Os duplicados estão a ser fundidos. Nada foi alterado; tente novamente dentro de momentos.

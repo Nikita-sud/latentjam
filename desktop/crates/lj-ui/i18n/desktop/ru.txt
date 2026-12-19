@@ -705,3 +705,9 @@ ru: Ничего не забыто: целую копию трека не уда
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
 ru: LatentJam уже запущен с папкой данных %1$s, поэтому эта копия не запускается: две копии перезаписывали бы изменения друг друга. Сначала закройте другую копию, затем снова запустите LatentJam.
+
+[lists_busy]
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+en: Duplicates are being merged. Nothing was changed; try again in a moment.
+ru: Дубликаты объединяются. Ничего не изменено; попробуйте ещё раз через мгновение.

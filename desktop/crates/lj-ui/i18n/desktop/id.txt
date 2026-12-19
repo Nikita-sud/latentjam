@@ -697,3 +697,9 @@ id: Tidak ada yang dilupakan: salinan utuh lagu tidak dapat diletakkan di sampin
 ## of it using the same data folder; %1$s is the folder. This copy then ends.
 en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
 id: LatentJam sudah berjalan dengan folder data %1$s, jadi salinan ini tidak dimulai: dua salinan akan saling menimpa perubahan. Tutup salinan lainnya terlebih dahulu, lalu jalankan LatentJam lagi.
+
+[lists_busy]
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+en: Duplicates are being merged. Nothing was changed; try again in a moment.
+id: Duplikat sedang digabungkan. Tidak ada yang diubah; coba lagi sebentar lagi.
