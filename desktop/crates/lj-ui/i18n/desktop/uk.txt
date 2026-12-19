@@ -80,6 +80,16 @@ uk: Додати теку з музикою
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 uk: Додайте теку з музикою. LatentJam читає її на місці й нічого в ній не змінює.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+uk: Теку з музикою зараз не вдається прочитати
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+uk: Підключіть диск або мережеву теку, де вона розташована, і оновіть. Її треки та їхній аналіз зберігаються.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ uk: Прибрати теку
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 uk: Якщо прибрати теку, LatentJam лише перестане її читати; файли залишаться на місці.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+uk: Зараз не читається. Її треки та їхній аналіз зберігаються, доки вона не повернеться.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

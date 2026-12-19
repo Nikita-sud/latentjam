@@ -80,6 +80,16 @@ ko: 음악 폴더 추가
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 ko: 음악이 있는 폴더를 추가하세요. LatentJam은 폴더를 그 자리에서 읽으며 아무것도 바꾸지 않습니다.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+ko: 지금은 음악 폴더를 읽을 수 없습니다
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+ko: 폴더가 있는 드라이브나 네트워크 공유를 연결한 다음 새로 고치세요. 노래와 분석은 그대로 보관됩니다.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ ko: 폴더 제거
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 ko: 폴더를 제거하면 LatentJam이 더 이상 읽지 않을 뿐, 파일은 그대로 남습니다.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+ko: 지금은 읽을 수 없습니다. 다시 연결될 때까지 노래와 분석은 그대로 보관됩니다.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

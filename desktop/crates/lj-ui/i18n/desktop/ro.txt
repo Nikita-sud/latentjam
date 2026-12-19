@@ -80,6 +80,16 @@ ro: Adaugă un dosar cu muzică
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 ro: Adaugă un dosar cu muzica ta. LatentJam o citește acolo unde se află și nu modifică nimic în el.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+ro: Un dosar de muzică nu poate fi citit acum
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+ro: Conectează unitatea sau partajarea de rețea pe care se află, apoi reîmprospătează. Melodiile lui și analiza lor sunt păstrate.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ ro: Elimină dosarul
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 ro: Eliminarea unui dosar doar oprește citirea lui de către LatentJam; fișierele rămân unde sunt.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+ro: Nu poate fi citit acum. Melodiile lui și analiza lor sunt păstrate până revine.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

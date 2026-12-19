@@ -80,6 +80,16 @@ de: Musikordner hinzufügen
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 de: Füge einen Ordner mit deiner Musik hinzu. LatentJam liest ihn dort, wo er liegt, und ändert nichts darin.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+de: Ein Musikordner kann gerade nicht gelesen werden
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+de: Schließe das Laufwerk oder die Netzwerkfreigabe an, auf der er liegt, und aktualisiere dann. Seine Titel und ihre Analyse bleiben erhalten.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ de: Ordner entfernen
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 de: Entfernst du einen Ordner, liest LatentJam ihn nur nicht mehr; seine Dateien bleiben, wo sie sind.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+de: Kann gerade nicht gelesen werden. Seine Titel und ihre Analyse bleiben erhalten, bis er wieder da ist.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

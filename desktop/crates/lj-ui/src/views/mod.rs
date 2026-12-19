@@ -5,6 +5,8 @@
 //! player over it, and menus over everything.
 
 mod appearance;
+#[cfg(test)]
+mod away_shots;
 mod backup;
 mod bar;
 mod big;

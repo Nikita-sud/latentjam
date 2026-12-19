@@ -80,6 +80,16 @@ ja: 音楽フォルダを追加
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 ja: 音楽のあるフォルダを追加してください。LatentJamはその場所のまま読み込み、中身は何も変更しません。
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+ja: 音楽フォルダーを今は読み込めません
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+ja: フォルダーがあるドライブまたはネットワーク共有を接続してから、更新してください。曲とその分析は保持されます。
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ ja: フォルダを取り除く
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 ja: フォルダを取り除いても、LatentJamが読み込まなくなるだけで、ファイルはそのまま残ります。
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+ja: 今は読み込めません。戻るまで、曲とその分析は保持されます。
 
 [remember_searches_body]
 en: Show what you searched for before you type.

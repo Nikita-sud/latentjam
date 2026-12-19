@@ -691,6 +691,11 @@ fn library<'a>(app: &'a App) -> El<'a> {
             .spacing(12)
             .align_y(Alignment::Center),
         );
+        // A drive unplugged or a share not mounted: its songs are not shown, but nothing of
+        // them is forgotten.
+        if app.x.scan_reach.away_folders().contains(folder) {
+            folders = folders.push(para(s::folder_away(), CAPTION, p.dim));
+        }
     }
     let scan_words = match &app.scanning {
         Some(pr) => s::scan_progress(pr.done, pr.found),
