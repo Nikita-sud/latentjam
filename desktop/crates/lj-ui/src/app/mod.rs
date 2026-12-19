@@ -259,7 +259,9 @@ pub enum Message {
     LyricsHoldOver,
     /// A timed lyric line clicked: play from its time.
     LyricsSeek(i64),
-    /// A frame while the accent changes.
+    /// Where the lyrics list is and where the line being sung wants it (`lyrics::follow_line`).
+    LyricsAimed(lyrics::Aimed),
+    /// A frame while the accent changes or the lyrics list travels.
     Frame,
     Resized(Size),
     Scale(f32),
@@ -403,6 +405,8 @@ pub struct App {
     pub lyrics: Option<(String, Option<lj_tags::Lyrics>)>,
     /// How the lyrics list follows the line being sung.
     pub lyrics_follow: lyrics::Follow,
+    /// The lyrics list's travel to that line.
+    pub lyrics_glide: lyrics::Glide,
     pub covers: Covers,
     pub memory: Memory,
     pub no_picture: HashSet<FileKey>,
@@ -566,6 +570,7 @@ impl App {
             drag: None,
             lyrics: None,
             lyrics_follow: lyrics::Follow::default(),
+            lyrics_glide: lyrics::Glide::default(),
             covers,
             memory: Memory::new(48 << 20),
             no_picture: HashSet::new(),
@@ -799,11 +804,17 @@ impl App {
         ];
         #[cfg(target_os = "macos")]
         subs.push(window::close_requests().map(|_| Message::CloseRequested));
-        // Ticks only while the accent changes: an idle window draws nothing.
-        if self.fade.running(Instant::now()) {
+        // Ticks only while the accent changes or the lyrics list travels: an idle window draws
+        // nothing.
+        if self.ticking() {
             subs.push(Subscription::run(ticks));
         }
         Subscription::batch(subs)
+    }
+
+    /// The window wants frames: the accent changes, or the lyrics list travels to its line.
+    pub fn ticking(&self) -> bool {
+        self.fade.running(Instant::now()) || self.lyrics_glide.running()
     }
 
     pub fn title(&self) -> String {

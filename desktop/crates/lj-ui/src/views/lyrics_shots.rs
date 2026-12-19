@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use iced::advanced::layout::{Layout, Limits};
-use iced::advanced::widget::operation::{Outcome, Scrollable};
+use iced::advanced::widget::operation::{black_box, Outcome, Scrollable};
 use iced::advanced::widget::{Id, Operation, Tree};
 use iced::advanced::{clipboard, Shell};
 use iced::{mouse, Point, Rectangle, Size, Vector};
@@ -74,18 +74,46 @@ impl Operation for Seen {
 }
 
 /// Runs the window's follow operation on the laid out view, as the runtime would, and answers
-/// where the followed line then sits in the list, as a share of the list's height.
+/// what it found.
+fn aim(r: &iced::Renderer, app: &App) -> lyrics::Aimed {
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let mut op = lyrics::follow_line(LYRICS_LIST.into(), LYRICS_NOW.into(), ACTIVE_LINE_FRACTION);
+    root.as_widget_mut().operate(
+        &mut tree,
+        Layout::new(&node),
+        r,
+        &mut black_box::<lyrics::Aimed, ()>(&mut op),
+    );
+    let Outcome::Some(aimed) = op.finish() else {
+        panic!(
+            "the follow found no line to aim at: at {} ms",
+            app.ps.position_ms
+        );
+    };
+    aimed
+}
+
+/// Runs the window's follow operation on the laid out view and puts the list where it aims, as
+/// the travel's last frame does, and answers where the followed line then sits in the list, as a
+/// share of the list's height.
 fn follow_and_place(r: &iced::Renderer, app: &App) -> f32 {
     let mut root = app.view();
     let mut tree = Tree::new(&root);
     let node = root
         .as_widget_mut()
         .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
-    let mut op =
-        lyrics::follow_line::<()>(LYRICS_LIST.into(), LYRICS_NOW.into(), ACTIVE_LINE_FRACTION);
-    root.as_widget_mut()
-        .operate(&mut tree, Layout::new(&node), r, &mut op);
-    let Outcome::Chain(mut next) = op.finish() else {
+    let mut op = lyrics::follow_line(LYRICS_LIST.into(), LYRICS_NOW.into(), ACTIVE_LINE_FRACTION);
+    root.as_widget_mut().operate(
+        &mut tree,
+        Layout::new(&node),
+        r,
+        &mut black_box::<lyrics::Aimed, ()>(&mut op),
+    );
+    let Outcome::Some(aimed) = op.finish() else {
         let mut seen = Seen::default();
         root.as_widget_mut()
             .operate(&mut tree, Layout::new(&node), r, &mut seen);
@@ -94,6 +122,13 @@ fn follow_and_place(r: &iced::Renderer, app: &App) -> f32 {
             app.ps.position_ms, seen.list, seen.now
         );
     };
+    let mut next = iced::advanced::widget::operation::scrollable::scroll_to::<()>(
+        LYRICS_LIST.into(),
+        iced::advanced::widget::operation::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(aimed.to),
+        },
+    );
     root.as_widget_mut()
         .operate(&mut tree, Layout::new(&node), r, &mut next);
     let mut seen = Seen::default();
@@ -203,6 +238,94 @@ fn the_lyrics_panel_keeps_the_sung_line_a_third_down_and_a_click_plays_from_a_li
     assert!(a.lyrics_follow.held(now));
     assert!(a.lyrics_follow.held(now + lyrics::HOLD_MS - 1));
     assert!(!a.lyrics_follow.held(now + lyrics::HOLD_MS));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// How many subscriptions the window holds now.
+fn subscriptions(app: &App) -> usize {
+    iced::advanced::subscription::into_recipes(app.subscription()).len()
+}
+
+/// A new line sets the list travelling, and the window asks for frames only while it travels:
+/// once the line is in its place, and once a hand stops the travel, it holds no subscription to
+/// frames; an aim measured before the hand, or for a panel since closed, starts nothing. The
+/// window's clock is pinned and moved by hand: no real time passes between frames.
+#[test]
+fn the_lyrics_list_travels_to_each_line_and_wants_no_frames_once_there() {
+    use crate::app::clock::Clock;
+    let root = scratch("lyrics-glide");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let songs = tracks();
+    let lib = Lib::build(Arc::from(songs.clone()));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    a.size = Size::new(1280.0, 800.0);
+    let playing = TrackDescriptor::from(&songs[0]);
+    let id = playing.id.0.clone();
+    a.ps.track = Some(playing);
+    a.ps.position_ms = 0;
+    let _ = a.update(Message::TogglePanel(Panel::Lyrics));
+    let _ = a.update(Message::Lyrics(id, Some(song_words())));
+    // The accent at rest, whatever the machine's speed: only the list can want frames here.
+    let settled = a
+        .fade
+        .at(std::time::Instant::now() + std::time::Duration::from_secs(1));
+    a.fade.snap(settled);
+    let rest = subscriptions(&a);
+    assert!(!a.ticking());
+
+    // Line 5 is sung: the list sets off from where it is.
+    a.ps.position_ms = 20_000 - lyrics::LEAD_MS;
+    a.patch.note_position(a.ps.position_ms);
+    let _ = a.update(Message::Nothing);
+    let aimed = aim(&r, &a);
+    assert!(aimed.to > aimed.shown, "{aimed:?}");
+    let start = a.clock.now_ms();
+    let zone = a.clock.zone();
+    let _ = a.update(Message::LyricsAimed(aimed));
+    assert!(a.lyrics_glide.running());
+    assert!(a.ticking());
+    assert_eq!(subscriptions(&a), rest + 1);
+    // Halfway: still travelling. At its end: in place, and no frames are wanted any more.
+    a.set_clock(Clock::pinned(start + lyrics::GLIDE_MS / 2, zone.clone()));
+    let _ = a.update(Message::Frame);
+    assert!(a.lyrics_glide.running());
+    a.set_clock(Clock::pinned(start + lyrics::GLIDE_MS, zone.clone()));
+    let _ = a.update(Message::Frame);
+    assert!(!a.lyrics_glide.running());
+    assert!(!a.ticking());
+    assert_eq!(subscriptions(&a), rest);
+    // More frames already on their way do nothing.
+    let _ = a.update(Message::Frame);
+    assert!(!a.ticking());
+
+    // A hand on the list stops a travel at once, and an aim measured before it starts none.
+    let again = lyrics::Aimed {
+        shown: aimed.to,
+        to: aimed.to + 120.0,
+        view: aimed.view,
+    };
+    let _ = a.update(Message::LyricsAimed(again));
+    assert!(a.lyrics_glide.running());
+    let _ = a.update(Message::LyricsHand(false));
+    assert!(!a.lyrics_glide.running());
+    assert_eq!(subscriptions(&a), rest);
+    let _ = a.update(Message::LyricsAimed(again));
+    assert!(!a.lyrics_glide.running());
+
+    // Past the hold, a travel under way stops with the panel closed.
+    let after = start + lyrics::GLIDE_MS + lyrics::HOLD_MS + 1;
+    a.set_clock(Clock::pinned(after, zone));
+    let _ = a.update(Message::LyricsHoldOver);
+    let _ = a.update(Message::LyricsAimed(again));
+    assert!(a.lyrics_glide.running());
+    let _ = a.update(Message::TogglePanel(Panel::Lyrics));
+    assert!(!a.lyrics_glide.running());
+    assert_eq!(subscriptions(&a), rest);
+    let _ = a.update(Message::LyricsAimed(again));
+    assert!(!a.lyrics_glide.running());
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

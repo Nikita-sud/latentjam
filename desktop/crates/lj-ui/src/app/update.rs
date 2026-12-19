@@ -48,6 +48,11 @@ fn hold_timer(ms: i64) -> Task<Message> {
     )
 }
 
+/// The lyrics list put at offset `y`.
+fn put_lyrics(y: f32) -> Task<Message> {
+    operation::scroll_to(super::LYRICS_LIST, AbsoluteOffset { x: 0.0, y })
+}
+
 /// A number that changes from call to call, for picking where a shuffle starts.
 fn random_below(n: usize) -> usize {
     if n == 0 {
@@ -120,7 +125,20 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Nothing | Message::Frame => Task::none(),
+            Message::Nothing => Task::none(),
+            Message::Frame => {
+                // Out of sight, a travel of the lyrics list is over at once.
+                let y = if self
+                    .x
+                    .window_shown
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.lyrics_glide.frame(self.clock.now_ms())
+                } else {
+                    self.lyrics_glide.finish()
+                };
+                y.map_or_else(Task::none, put_lyrics)
+            }
             Message::Player(s) => {
                 let old = self.ps.track.as_ref().map(|t| t.id.clone());
                 self.ps = *s;
@@ -340,6 +358,7 @@ impl App {
                     }
                 }
                 self.lyrics_follow.again();
+                self.lyrics_glide.stop();
                 if self.panel == Some(Panel::Lyrics) && self.lyrics.is_none() {
                     return self.load_lyrics();
                 }
@@ -356,6 +375,7 @@ impl App {
                 self.big = open && self.ps.track.is_some();
                 // The lyrics are another list there.
                 self.lyrics_follow.again();
+                self.lyrics_glide.stop();
                 self.menu = None;
                 if self.big && self.panel == Some(Panel::Queue) {
                     self.panel = None;
@@ -395,13 +415,37 @@ impl App {
                 if self.ps.track.as_ref().map(|t| &t.id.0) == Some(&id) {
                     self.lyrics = Some((id, l));
                     self.lyrics_follow.reset();
+                    self.lyrics_glide.stop();
                 }
                 Task::none()
             }
-            Message::LyricsHand(on) => match self.lyrics_follow.hand(on, self.clock.now_ms()) {
-                Some(ms) => hold_timer(ms),
-                None => Task::none(),
-            },
+            Message::LyricsHand(on) => {
+                // The hand has the list from this moment: no frame moves it under it.
+                self.lyrics_glide.stop();
+                match self.lyrics_follow.hand(on, self.clock.now_ms()) {
+                    Some(ms) => hold_timer(ms),
+                    None => Task::none(),
+                }
+            }
+            Message::LyricsAimed(a) => {
+                let now = self.clock.now_ms();
+                // Measured before a hand came, or for a panel since closed: nothing to do.
+                if self.panel != Some(Panel::Lyrics) || self.lyrics_follow.held(now) {
+                    return Task::none();
+                }
+                let jump = self.lyrics_glide.go(a, now);
+                if !self
+                    .x
+                    .window_shown
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    return self
+                        .lyrics_glide
+                        .finish()
+                        .map_or_else(Task::none, put_lyrics);
+                }
+                jump.map_or_else(Task::none, put_lyrics)
+            }
             Message::LyricsHoldOver => match self.lyrics_follow.hold_over(self.clock.now_ms()) {
                 super::lyrics::HoldOver::Again(ms) => hold_timer(ms),
                 // `follow_lyrics`, after every message, aims at the line being sung.
@@ -419,6 +463,8 @@ impl App {
             Message::Resized(s) => {
                 self.size = s;
                 self.lyrics_follow.again();
+                // Aimed again from where the list now is, in its new size.
+                self.lyrics_glide.stop();
                 self.place_later()
             }
             Message::FieldEscape => match self.menu {
@@ -655,6 +701,7 @@ impl App {
     fn follow_lyrics(&mut self) -> Task<Message> {
         if self.panel != Some(Panel::Lyrics) {
             self.lyrics_follow.again();
+            self.lyrics_glide.stop();
             return Task::none();
         }
         let Some((_, Some(l))) = &self.lyrics else {
@@ -663,8 +710,10 @@ impl App {
         let line = super::lyrics::followed(l, self.ps.position_ms);
         match self.lyrics_follow.aim(line, self.clock.now_ms()) {
             super::lyrics::Aim::Stay => Task::none(),
+            // New words from their top: nothing on screen to travel from.
             super::lyrics::Aim::Top => {
-                operation::scroll_to(super::LYRICS_LIST, AbsoluteOffset { x: 0.0, y: 0.0 })
+                self.lyrics_glide.stop();
+                put_lyrics(0.0)
             }
             super::lyrics::Aim::Line => {
                 iced::advanced::widget::operate(super::lyrics::follow_line(
@@ -672,6 +721,7 @@ impl App {
                     super::lyrics::LYRICS_NOW.into(),
                     super::lyrics::ACTIVE_LINE_FRACTION,
                 ))
+                .map(Message::LyricsAimed)
             }
         }
     }

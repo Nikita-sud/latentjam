@@ -401,6 +401,12 @@ pub fn fast_out_slow_in(t: f32) -> f32 {
     cubic_bezier(0.4, 0.0, 0.2, 1.0, t)
 }
 
+/// Motion.kt's `NavigationEasing`, cubic-bezier(0.16, 1, 0.3, 1): a quick start and a smooth
+/// stop, with no overshoot.
+pub fn navigation(t: f32) -> f32 {
+    cubic_bezier(0.16, 1.0, 0.3, 1.0, t)
+}
+
 fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let bez = |a: f32, b: f32, s: f32| {

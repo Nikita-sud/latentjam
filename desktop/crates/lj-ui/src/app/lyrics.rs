@@ -15,12 +15,14 @@
 //! panel opens or the window changes size. A scroll by hand holds it for four seconds, and at the
 //! end of the hold it comes back to the line being sung, new or not, as the phone does: one timer
 //! for the hold's end, armed only while a hand holds the list.
+//!
+//! The list travels to the line as the phone's `animateScrollToItem` does, in a [`Glide`]: the
+//! window's frames come only while one is under way, and a hand on the list stops it at once.
 
 use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
 
-use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
 use iced::advanced::widget::operation::{self, Operation, Outcome};
 use iced::advanced::widget::Id;
 use iced::{Rectangle, Vector};
@@ -291,9 +293,105 @@ impl Follow {
     }
 }
 
-/// Scrolls the list `list` so that the widget `line` in it sits `fraction` of the list's height
-/// from its top, as far as the list goes: one jump, the desktop having no scrolling motion.
-pub fn follow_line<T: Send + 'static>(list: Id, line: Id, fraction: f32) -> impl Operation<T> {
+/// The followed line's travel takes this long (Motion.kt `NAVIGATION_MS`), on Motion.kt's
+/// `NavigationEasing` (`accent::navigation`): a quick start, then a smooth stop with no overshoot.
+pub const GLIDE_MS: i64 = crate::theme::motion::NAVIGATION_MS as i64;
+
+/// The list as [`follow_line`] found it laid out: its offset now, the offset that puts the line in
+/// its place, and the list's height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aimed {
+    pub shown: f32,
+    pub to: f32,
+    pub view: f32,
+}
+
+/// The list's travel to the followed line, on the window's clock (ms). Pure: it is given the time
+/// and answers offsets; the window puts them on the list at its frames.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Glide {
+    run: Option<Run>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Run {
+    from: f32,
+    to: f32,
+    start_ms: i64,
+}
+
+impl Run {
+    fn at(&self, now_ms: i64) -> f32 {
+        let t = (now_ms.saturating_sub(self.start_ms)) as f32 / GLIDE_MS as f32;
+        if t >= 1.0 {
+            return self.to;
+        }
+        // Exactly where it set off (the curve's bisection lands a hair past 0).
+        if t <= 0.0 {
+            return self.from;
+        }
+        self.from + (self.to - self.from) * crate::theme::accent::navigation(t)
+    }
+}
+
+impl Glide {
+    /// Sets off towards `a.to` at `now_ms`: from where a travel under way is now (the list shows
+    /// it, or a frame behind it: on, never back), else from where the list is. A travel longer
+    /// than the list's height starts one height short of the line: no line on screen at its
+    /// start would still be at its end, so the rest would be a blur and is jumped. Gives the
+    /// offset to put on the list at once (that jump); `None`: the frames do it all. A step under
+    /// half a pixel is no travel.
+    pub fn go(&mut self, a: Aimed, now_ms: i64) -> Option<f32> {
+        let shown = self.run.map_or(a.shown, |r| r.at(now_ms));
+        let d = a.to - shown;
+        if d.abs() < 0.5 {
+            self.run = None;
+            return None;
+        }
+        let reach = a.view.max(1.0);
+        let (from, jump) = if d.abs() > reach {
+            (a.to - reach.copysign(d), true)
+        } else {
+            (shown, false)
+        };
+        self.run = Some(Run {
+            from,
+            to: a.to,
+            start_ms: now_ms,
+        });
+        jump.then_some(from)
+    }
+
+    /// The offset for a frame at `now_ms`; the last one (the line in its place) ends the travel.
+    /// `None` with no travel under way.
+    pub fn frame(&mut self, now_ms: i64) -> Option<f32> {
+        let r = self.run?;
+        if now_ms.saturating_sub(r.start_ms) >= GLIDE_MS {
+            self.run = None;
+        }
+        Some(r.at(now_ms))
+    }
+
+    /// Over at once: the offset of the travel's end, if one was under way (a window out of
+    /// sight has nobody to show the travel to).
+    pub fn finish(&mut self) -> Option<f32> {
+        self.run.take().map(|r| r.to)
+    }
+
+    /// Stopped where it is (a hand on the list, another list, the panel closed).
+    pub fn stop(&mut self) {
+        self.run = None;
+    }
+
+    /// A travel is under way: the window wants frames.
+    pub fn running(&self) -> bool {
+        self.run.is_some()
+    }
+}
+
+/// Finds where the list `list` is and the offset that puts the widget `line` in it `fraction` of
+/// the list's height from its top, as far as the list goes ([`Aimed`]).
+pub fn follow_line(list: Id, line: Id, fraction: f32) -> impl Operation<Aimed> {
     FollowLine {
         list,
         line,
@@ -310,23 +408,27 @@ struct FollowLine {
     fraction: f32,
     /// The traversal is inside the list.
     inside: bool,
-    /// The list's bounds and its content's.
-    lists: Option<(Rectangle, Rectangle)>,
+    /// The list's bounds, its content's and its offset now.
+    lists: Option<(Rectangle, Rectangle, Vector)>,
     /// The line's top in the content's coordinates.
     found: Option<f32>,
 }
 
 impl FollowLine {
-    /// The offset that puts the line in its place.
-    fn offset(&self) -> Option<f32> {
-        let ((list, content), top) = (self.lists?, self.found?);
+    /// The list now and the offset that puts the line in its place.
+    fn aimed(&self) -> Option<Aimed> {
+        let ((list, content, now), top) = (self.lists?, self.found?);
         let most = (content.height - list.height).max(0.0);
-        Some((top - list.height * self.fraction).clamp(0.0, most))
+        Some(Aimed {
+            shown: now.y,
+            to: (top - list.height * self.fraction).clamp(0.0, most),
+            view: list.height,
+        })
     }
 }
 
-impl<T: Send + 'static> Operation<T> for FollowLine {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+impl Operation<Aimed> for FollowLine {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Aimed>)) {
         operate(self);
     }
 
@@ -335,32 +437,26 @@ impl<T: Send + 'static> Operation<T> for FollowLine {
         id: Option<&Id>,
         bounds: Rectangle,
         content_bounds: Rectangle,
-        _translation: Vector,
+        translation: Vector,
         _state: &mut dyn operation::Scrollable,
     ) {
         self.inside = id == Some(&self.list);
         if self.inside {
-            self.lists = Some((bounds, content_bounds));
+            self.lists = Some((bounds, content_bounds, translation));
         }
     }
 
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
         if self.inside && self.found.is_none() && id == Some(&self.line) {
-            if let Some((_, content)) = self.lists {
+            if let Some((_, content, _)) = self.lists {
                 self.found = Some(bounds.y - content.y);
             }
         }
     }
 
-    fn finish(&self) -> Outcome<T> {
-        match self.offset() {
-            Some(y) => Outcome::Chain(Box::new(operation::scrollable::scroll_to(
-                self.list.clone(),
-                AbsoluteOffset {
-                    x: None,
-                    y: Some(y),
-                },
-            ))),
+    fn finish(&self) -> Outcome<Aimed> {
+        match self.aimed() {
+            Some(a) => Outcome::Some(a),
             None => Outcome::None,
         }
     }
@@ -488,6 +584,93 @@ mod tests {
         // New lyrics forget the hold.
         f.reset();
         assert_eq!(f.aim(Some(0), 70_002), Aim::Line);
+    }
+
+    fn aimed(shown: f32, to: f32) -> Aimed {
+        Aimed {
+            shown,
+            to,
+            view: 400.0,
+        }
+    }
+
+    #[test]
+    fn the_list_glides_to_its_line_quick_at_first_and_settles_without_overshoot() {
+        let mut g = Glide::default();
+        assert!(!g.running());
+        assert_eq!(g.frame(0), None);
+        assert_eq!(g.go(aimed(100.0, 300.0), 1_000), None);
+        assert!(g.running());
+        assert_eq!(g.frame(1_000), Some(100.0));
+        // Past halfway in a quarter of the time (an ease-out), and never past the line.
+        let quarter = g.frame(1_000 + GLIDE_MS / 4).unwrap();
+        assert!(quarter > 200.0, "{quarter}");
+        let mut last = 100.0;
+        for ms in (1_000..1_000 + GLIDE_MS).step_by(5) {
+            let y = g.frame(ms).unwrap();
+            assert!(y >= last && y <= 300.0, "{ms}: {y} after {last}");
+            last = y;
+        }
+        assert!(g.running());
+        // The last frame puts it in place and asks for no more.
+        assert_eq!(g.frame(1_000 + GLIDE_MS), Some(300.0));
+        assert!(!g.running());
+        assert_eq!(g.frame(1_000 + GLIDE_MS + 16), None);
+    }
+
+    #[test]
+    fn a_new_line_mid_travel_sets_off_from_where_the_list_is_with_no_step_back() {
+        let mut g = Glide::default();
+        let _ = g.go(aimed(0.0, 100.0), 0);
+        let here = g.frame(60).unwrap();
+        assert!(here > 0.0 && here < 100.0);
+        // The list's measure lags a frame behind (0 here): the travel goes on from itself.
+        assert_eq!(g.go(aimed(0.0, 300.0), 60), None);
+        assert_eq!(g.frame(60), Some(here));
+        let mut last = here;
+        for ms in (60..60 + GLIDE_MS).step_by(4) {
+            let y = g.frame(ms).unwrap();
+            assert!(y >= last, "{ms}: {y} after {last}");
+            last = y;
+        }
+        assert_eq!(g.frame(60 + GLIDE_MS), Some(300.0));
+        // Turned back (a seek to an earlier line) mid-way: from where it is, the other way.
+        let _ = g.go(aimed(300.0, 500.0), 1_000);
+        let here = g.frame(1_050).unwrap();
+        assert_eq!(g.go(aimed(300.0, 200.0), 1_050), None);
+        assert_eq!(g.frame(1_050), Some(here));
+        assert_eq!(g.frame(1_050 + GLIDE_MS), Some(200.0));
+    }
+
+    #[test]
+    fn a_travel_beyond_the_list_s_height_jumps_to_one_height_short_of_the_line() {
+        let mut g = Glide::default();
+        // Down, from the top to 2,000 in a list 400 high: jumps to 1,600, glides the rest.
+        assert_eq!(g.go(aimed(0.0, 2_000.0), 0), Some(1_600.0));
+        assert_eq!(g.frame(0), Some(1_600.0));
+        assert_eq!(g.frame(GLIDE_MS), Some(2_000.0));
+        // Up, the same.
+        assert_eq!(g.go(aimed(2_000.0, 0.0), 0), Some(400.0));
+        assert_eq!(g.frame(GLIDE_MS), Some(0.0));
+        // Exactly one height: glided all the way.
+        assert_eq!(g.go(aimed(0.0, 400.0), 0), None);
+        assert_eq!(g.frame(0), Some(0.0));
+    }
+
+    #[test]
+    fn a_glide_stops_at_a_hand_finishes_out_of_sight_and_a_sub_pixel_step_is_none() {
+        let mut g = Glide::default();
+        let _ = g.go(aimed(0.0, 100.0), 0);
+        g.stop();
+        assert!(!g.running());
+        assert_eq!(g.frame(10), None);
+        let _ = g.go(aimed(0.0, 100.0), 0);
+        assert_eq!(g.finish(), Some(100.0));
+        assert!(!g.running());
+        assert_eq!(g.finish(), None);
+        // Already there (another size that changes nothing): no travel, no frames.
+        assert_eq!(g.go(aimed(100.0, 100.4), 0), None);
+        assert!(!g.running());
     }
 
     // LyricsFollowingTest.kt: pausedOrLongLyricResumesAfterHoldWithoutAnotherCueEvent
