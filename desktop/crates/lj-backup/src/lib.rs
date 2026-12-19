@@ -234,6 +234,10 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
         let plan = engine::plan_restore(snapshot, mode, sections, &files, library, desktop)?;
+        if keep_unreadable_settings_aside(data_dir, &files, &plan)? {
+            // Planned from the defaults that file was read as; planned again without it.
+            continue;
+        }
         match device::commit(data_dir, &files, &plan.writes, &mut |a, b| {
             std::fs::rename(a, b)
         }) {
@@ -243,6 +247,43 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
         }
     }
     Err(BackupError::KeptChanging)
+}
+
+/// When `plan` writes [`BACKUP_SETTINGS_FILE`] over bytes this build cannot read (damaged, or a
+/// later build's), which it read as the defaults: the file is moved aside (`<name>.bad`, then
+/// `.bad.2`, ...), so what it held stays on disk, and `true` says to plan again. Only once the
+/// restore has been planned, so a refused one leaves the folder as it was; not moved, the restore
+/// does not go ahead.
+fn keep_unreadable_settings_aside(
+    data_dir: &Path,
+    files: &engine::Files,
+    plan: &engine::Plan,
+) -> io::Result<bool> {
+    let writes_settings = plan
+        .writes
+        .iter()
+        .any(|(name, _)| *name == BACKUP_SETTINGS_FILE);
+    let unreadable = files
+        .get(BACKUP_SETTINGS_FILE)
+        .and_then(Option::as_deref)
+        .is_some_and(|bytes| !engine::settings_file_readable(bytes));
+    if !(writes_settings && unreadable) {
+        return Ok(false);
+    }
+    // Under the data folder's lock, as every writer of the backup's files.
+    let _data = device::lock_data();
+    let path = data_dir.join(BACKUP_SETTINGS_FILE);
+    match std::fs::read(&path) {
+        // Changed since it was read: planned again from what is there now.
+        Ok(now) if Some(&now) != files.get(BACKUP_SETTINGS_FILE).and_then(Option::as_ref) => {
+            return Ok(true)
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+    }
+    lj_core::atomic_file::keep_aside(&path, "backup")?;
+    Ok(true)
 }
 
 /// Reads the backup at `path` and applies it to `data_dir` (`importEncoded`).

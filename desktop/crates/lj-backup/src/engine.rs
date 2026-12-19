@@ -242,14 +242,26 @@ fn lines(files: &Files, name: &str) -> Vec<String> {
     out
 }
 
-/// The phone settings kept beside the desktop's data, or the defaults of a phone never changed.
+/// The phone settings kept beside the desktop's data, or the defaults of a phone never changed
+/// (and of a file this build cannot read: [`settings_file_readable`]).
 fn stored_settings(files: &Files) -> BackupSettings {
     files
         .get(BACKUP_SETTINGS_FILE)
         .and_then(Option::as_ref)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(|t| codec::decode(t).ok())
-        .map_or_else(BackupSettings::phone_defaults, |s| s.settings)
+        .and_then(|bytes| decode_settings(bytes))
+        .unwrap_or_else(BackupSettings::phone_defaults)
+}
+
+fn decode_settings(bytes: &[u8]) -> Option<BackupSettings> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    codec::decode(text).ok().map(|s| s.settings)
+}
+
+/// Whether [`BACKUP_SETTINGS_FILE`]'s bytes read as settings here. One that does not (damaged, or
+/// a later build's) is read as the defaults, so a restore of the settings, which writes the file
+/// from what it read, would write those defaults over it: it is kept aside first.
+pub fn settings_file_readable(bytes: &[u8]) -> bool {
+    decode_settings(bytes).is_some()
 }
 
 fn settings_document(settings: &BackupSettings) -> Result<Vec<u8>, BackupError> {
@@ -637,7 +649,13 @@ fn merge_occurrences(existing: &[String], imported: &[String]) -> Vec<String> {
 }
 
 /// `mergePlaylists`: by id first, then by a name (ignoring case) no other has taken, else new.
-fn merge_playlists(existing: Vec<Playlist>, imported: &[Playlist]) -> Vec<Playlist> {
+/// A new one takes no id of `reserved` (those of the lines this build cannot read, which stay in
+/// the file beside the playlists).
+fn merge_playlists(
+    existing: Vec<Playlist>,
+    imported: &[Playlist],
+    reserved: &HashSet<String>,
+) -> Vec<Playlist> {
     let mut result = existing;
     let stored_index_by_id: HashMap<String, usize> = result
         .iter()
@@ -668,7 +686,11 @@ fn merge_playlists(existing: Vec<Playlist>, imported: &[Playlist]) -> Vec<Playli
             current.added_track_ids = added;
             current.include_in_smart = include;
         } else {
-            let used: HashSet<&str> = result.iter().map(|p| p.id.as_str()).collect();
+            let used: HashSet<&str> = result
+                .iter()
+                .map(|p| p.id.as_str())
+                .chain(reserved.iter().map(String::as_str))
+                .collect();
             let unique = if !used.contains(playlist.id.as_str()) {
                 playlist.id.clone()
             } else {
@@ -888,12 +910,18 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                 ),
             })
             .collect();
-        let playlists = DefaultPlaylists::new(MemoryPlaylists {
-            lines: playlist_lines_with_kept(
-                lj_library::playlist::read_lines(&text(files, PLAYLISTS_FILE_NAME)),
-                &snapshot.kept_playlist_lines,
-            ),
-        });
+        let lines = playlist_lines_with_kept(
+            lj_library::playlist::read_lines(&text(files, PLAYLISTS_FILE_NAME)),
+            &snapshot.kept_playlist_lines,
+        );
+        // The ids the lines this build cannot read may hold: a playlist the merge adds takes none
+        // of them, so no two lines of the file name one id.
+        let unread_ids: HashSet<String> = lines
+            .iter()
+            .filter(|line| is_unread_playlist_line(line))
+            .flat_map(|line| lj_library::playlist::ids_in_unread(line))
+            .collect();
+        let playlists = DefaultPlaylists::new(MemoryPlaylists { lines });
         playlists.update(|stored| match mode {
             // A backup carries no cover: a playlist on this device keeps the one it has.
             RestoreMode::Replace => {
@@ -910,7 +938,7 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
                     })
                     .collect()
             }
-            RestoreMode::Merge => merge_playlists(stored, &imported),
+            RestoreMode::Merge => merge_playlists(stored, &imported, &unread_ids),
         })?;
         let lines = playlists.with_store(|s| s.lines.clone());
         writes.push((PLAYLISTS_FILE_NAME, lines.join("\n").into_bytes()));
