@@ -36,7 +36,9 @@ pub enum Bk {
     Export,
     ExportTo(Option<PathBuf>),
     /// The export ended: written, or why not.
-    Exported(Result<(), String>),
+    /// How many kept lines did not fit in the backup (`ExportReport::kept_lines_left_out`), or
+    /// why it was not written.
+    Exported(Result<usize, String>),
     /// "Import backup": the system's chooser.
     Import,
     Picked(Option<Vec<PathBuf>>),
@@ -167,10 +169,10 @@ fn descriptor(t: &lj_core::Track) -> lj_library::TrackDescriptor {
     }
 }
 
-/// Writes the backup to `path` (on a worker thread).
-pub fn export_job(mut job: Job, now_ms: i64, path: &Path) -> Result<(), String> {
+/// Writes the backup to `path` (on a worker thread): how many kept lines it left out.
+pub fn export_job(mut job: Job, now_ms: i64, path: &Path) -> Result<usize, String> {
     export_to_path(&job.data, &mut job.library, &job.desktop, now_ms, path)
-        .map(|_| ())
+        .map(|r| r.kept_lines_left_out)
         .map_err(|e| e.to_string())
 }
 
@@ -445,7 +447,11 @@ impl App {
             Bk::Exported(r) => {
                 self.backup.busy = false;
                 match r {
-                    Ok(()) => self.show_snack(s::backup_exported().to_string()),
+                    Ok(0) => self.show_snack(s::backup_exported().to_string()),
+                    Ok(left_out) => {
+                        eprintln!("[backup] {left_out} kept lines did not fit and stay here");
+                        self.show_snack(s::backup_exported_left_out(left_out))
+                    }
                     Err(e) => {
                         eprintln!("[backup] not written: {e}");
                         self.show_snack(s::backup_failed().to_string())
@@ -550,7 +556,8 @@ impl App {
                 }
                 // Read anew from the files (the stores keep what they read): the revisions move on,
                 // so SMART and For You take the restored lists.
-                let mut stores = super::data::Stores::open(&self.deps.dirs.data);
+                let mut stores =
+                    super::data::Stores::reopened(&self.deps.dirs.data, &self.x.stores);
                 stores.lists_revision += self.x.stores.lists_revision + 1;
                 stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
                 self.x.stores = stores;

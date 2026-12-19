@@ -29,6 +29,10 @@ pub type HeartTimes<S = LinesFile> = FavoriteTimes<S>;
 pub struct Hearts<S: LinesStore = LinesFile> {
     pub times: Arc<HeartTimes<S>>,
     seen: Option<Vec<String>>,
+    /// [`lj_backup::device::restore_generation`] when the times were last read: a restore that
+    /// committed since (it writes `favorite_times.txt`) makes them read again before a change is
+    /// written, so the copy from before it never goes over the restored times.
+    generation: u64,
 }
 
 impl Hearts<LinesFile> {
@@ -45,6 +49,7 @@ impl<S: LinesStore> Hearts<S> {
         Hearts {
             times: Arc::new(times),
             seen: None,
+            generation: lj_backup::device::restore_generation(),
         }
     }
 
@@ -53,6 +58,15 @@ impl<S: LinesStore> Hearts<S> {
     pub fn observe(&mut self, current: &[String], recording: bool, now_ms: i64) {
         if self.seen.as_deref() == Some(current) {
             return;
+        }
+        // Under the data folder's lock, as every writer of a file a restore replaces: a restore
+        // cannot commit between the check and the write. A duplicate merge, which holds it for
+        // long, changes no favourites the window sees until it has let go.
+        let _data = lj_backup::device::lock_data();
+        let generation = lj_backup::device::restore_generation();
+        if generation != self.generation {
+            self.generation = generation;
+            self.times.reload();
         }
         let Some(before) = self.seen.replace(current.to_vec()) else {
             let hearted: std::collections::HashSet<&str> =

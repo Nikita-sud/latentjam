@@ -14,8 +14,15 @@
 //! list (tolerant on the phone, `decodeAppearance` and `backupValue`) holds the lines of the
 //! listening log and of the playlists that the desktop's stores keep without reading them, and
 //! the pairs of a later build this one does not know, so nothing the stores keep is left out of a
-//! backup and a phone's later settings come back to it.
+//! backup and a phone's later settings come back to it. It holds the time each heart was given
+//! (`favorite_times.txt`) as well, by the heart's place among the "F" records, with the lines of
+//! that file this build does not read.
+//!
+//! The "K" field is bounded (as every field, `MAX_ENCODED_FIELD_CHARS`): an export that has more
+//! of those lines than fit carries what fits ([`fit_kept`]) and says how many it left out, rather
+//! than refusing the backup.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -73,8 +80,15 @@ const MAX_OUTPUT_LEVELS_CHARS: usize = 64 * 1024;
 /// drops unknown ones), so a backup that carries them still restores on the phone.
 const HISTORY_KEPT_KEY: &str = "history_kept";
 const PLAYLISTS_KEPT_KEY: &str = "playlists_kept";
+/// The heart times, the desktop's as well: `<place>:<epoch ms>` for each heart with a time, in the
+/// order the times were first recorded, joined by `,`; the place is the heart's among the "F"
+/// records, from 0. Present (perhaps empty) in every backup the desktop makes, so a replace can
+/// tell "no times" from a backup that does not say (a phone's). The phone skips it as the others.
+const HEART_TIMES_KEY: &str = "heart_times";
+/// The lines of `favorite_times.txt` that this build keeps without reading them, as the log's.
+const HEART_TIMES_KEPT_KEY: &str = "heart_times_kept";
 /// Every key of the "K" list this build reads; any other pair is kept as it was read.
-const KNOWN_LOOK_KEYS: [&str; 17] = [
+const KNOWN_LOOK_KEYS: [&str; 19] = [
     "accent",
     "black",
     "cloud",
@@ -92,6 +106,8 @@ const KNOWN_LOOK_KEYS: [&str; 17] = [
     EQUALIZER_PRESETS_KEY,
     HISTORY_KEPT_KEY,
     PLAYLISTS_KEPT_KEY,
+    HEART_TIMES_KEY,
+    HEART_TIMES_KEPT_KEY,
 ];
 
 /// A document that is no backup this build can read, or a snapshot it may not write
@@ -206,6 +222,14 @@ pub struct Snapshot {
     pub kept_history_lines: Vec<String>,
     /// The playlist store's lines this build cannot read, in file order; as the log's.
     pub kept_playlist_lines: Vec<String>,
+    /// When each heart with a time was given: (its favourite's track reference id, epoch ms), in
+    /// the order the times were first recorded; every id is one of
+    /// [`favorite_track_reference_ids`](Self::favorite_track_reference_ids), once. `None`: the
+    /// backup does not say (a phone's, or one made before the desktop carried them); the
+    /// desktop's, in the "K" list, v11 on.
+    pub heart_times: Option<Vec<(String, i64)>>,
+    /// The lines of `favorite_times.txt` this build cannot read, in file order; as the log's.
+    pub kept_heart_time_lines: Vec<String>,
 }
 
 impl Snapshot {
@@ -226,6 +250,8 @@ impl Snapshot {
             duplicate_verdicts: Vec::new(),
             kept_history_lines: Vec::new(),
             kept_playlist_lines: Vec::new(),
+            heart_times: None,
+            kept_heart_time_lines: Vec::new(),
         }
     }
 
@@ -339,6 +365,54 @@ fn decode_kept_lines(value: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// One heart time of the "K" value: the heart's place among the "F" records and the time.
+fn heart_time_text(place: usize, at_ms: i64) -> String {
+    format!("{place}:{at_ms}")
+}
+
+/// The places of the favourites, by reference id (the first, should one repeat).
+fn favorite_places(snapshot: &Snapshot) -> HashMap<&str, usize> {
+    let mut places = HashMap::new();
+    for (i, id) in snapshot.favorite_track_reference_ids.iter().enumerate() {
+        places.entry(id.as_str()).or_insert(i);
+    }
+    places
+}
+
+/// The heart times as a "K" value ([`validate`] has checked that each names a favourite).
+fn encode_heart_times(snapshot: &Snapshot, times: &[(String, i64)]) -> String {
+    let places = favorite_places(snapshot);
+    times
+        .iter()
+        .filter_map(|(id, at)| places.get(id.as_str()).map(|p| heart_time_text(*p, *at)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The heart times of a "K" value, by place among `favorites`; `None` for a value no build wrote
+/// (a place out of range or given twice, a number that is not one).
+fn decode_heart_times(value: &str, favorites: &[String]) -> Option<Vec<(String, i64)>> {
+    if value.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut seen = std::collections::HashSet::new();
+    value
+        .split(',')
+        .map(|pair| {
+            let (place, at) = pair.split_once(':')?;
+            let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+            let at_digits = at.strip_prefix('-').unwrap_or(at);
+            if !digits(place) || !digits(at_digits) || (place.len() > 1 && place.starts_with('0')) {
+                return None;
+            }
+            let place: usize = place.parse().ok()?;
+            let at: i64 = at.parse().ok()?;
+            let id = favorites.get(place)?;
+            seen.insert(place).then(|| (id.clone(), at))
+        })
+        .collect()
+}
+
 /// A kept line as a store reads one: one line, not empty (which blank lines each store leaves
 /// out is its own rule, applied when the lines are read and when they are restored).
 fn is_kept_line(line: &str) -> bool {
@@ -394,6 +468,18 @@ fn encode_look(snapshot: &Snapshot) -> String {
             encode_kept_lines(&snapshot.kept_playlist_lines)
         ));
     }
+    if let Some(times) = &snapshot.heart_times {
+        look.push_str(&format!(
+            ";{HEART_TIMES_KEY}={}",
+            encode_heart_times(snapshot, times)
+        ));
+    }
+    if !snapshot.kept_heart_time_lines.is_empty() {
+        look.push_str(&format!(
+            ";{HEART_TIMES_KEPT_KEY}={}",
+            encode_kept_lines(&snapshot.kept_heart_time_lines)
+        ));
+    }
     for pair in &settings.other_look_pairs {
         if is_other_look_pair(pair) {
             look.push(';');
@@ -444,11 +530,14 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
     }
     if version >= FIRST_VERSION_WITH_APPEARANCE {
         let look = encode_look(snapshot);
-        let kept =
-            !snapshot.kept_history_lines.is_empty() || !snapshot.kept_playlist_lines.is_empty();
+        // An export makes them fit first (`fit_kept`); a snapshot given as it is may not.
+        let kept = !snapshot.kept_history_lines.is_empty()
+            || !snapshot.kept_playlist_lines.is_empty()
+            || !snapshot.kept_heart_time_lines.is_empty()
+            || snapshot.heart_times.as_ref().is_some_and(|t| !t.is_empty());
         if kept && encode_field(&look).is_err() {
             return error(
-                "The listening history and playlist lines this version cannot read are too large to fit in a backup",
+                "The kept lines and heart times are too large to fit in a backup (see fit_kept)",
             );
         }
         w.record(&[
@@ -738,6 +827,9 @@ struct LookRecord {
     presets: Option<Vec<CustomEqualizerPreset>>,
     kept_history: Vec<String>,
     kept_playlists: Vec<String>,
+    kept_heart_times: Vec<String>,
+    /// The heart times' value as written: read once the "F" records are.
+    heart_times: Option<String>,
     other: Vec<String>,
 }
 
@@ -892,6 +984,8 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
                 };
                 let kept_history = kept(HISTORY_KEPT_KEY)?;
                 let kept_playlists = kept(PLAYLISTS_KEPT_KEY)?;
+                let kept_heart_times = kept(HEART_TIMES_KEPT_KEY)?;
+                let heart_times = look_value(&encoded, HEART_TIMES_KEY).map(str::to_owned);
                 let other = encoded[APPEARANCE_PREFIX.len()..]
                     .split(';')
                     .filter(|pair| is_other_look_pair(pair))
@@ -900,6 +994,8 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
                 look = Some(LookRecord {
                     kept_history,
                     kept_playlists,
+                    kept_heart_times,
+                    heart_times,
                     other,
                     appearance: Appearance::decode(&encoded),
                     smart: look_switch(&encoded, SMART_SWITCH_KEY),
@@ -1132,8 +1228,103 @@ pub fn decode(text: &str) -> Result<Snapshot, FormatError> {
     snapshot.settings = s;
     snapshot.kept_history_lines = look.kept_history;
     snapshot.kept_playlist_lines = look.kept_playlists;
+    snapshot.kept_heart_time_lines = look.kept_heart_times;
+    snapshot.heart_times = match look.heart_times {
+        None => None,
+        Some(value) => Some(
+            decode_heart_times(&value, &snapshot.favorite_track_reference_ids)
+                .map_or_else(|| error("Invalid heart times"), Ok)?,
+        ),
+    };
     validate(&snapshot)?;
     Ok(snapshot)
+}
+
+/// The items `kept` marks; none when it is `None`.
+fn pick<T>(items: Vec<T>, kept: Option<Vec<bool>>) -> Vec<T> {
+    match kept {
+        None => Vec::new(),
+        Some(kept) => items
+            .into_iter()
+            .zip(kept)
+            .filter_map(|(item, keep)| keep.then_some(item))
+            .collect(),
+    }
+}
+
+/// The largest "K" text a field carries (`encode_field`'s bound; the look's added parts are
+/// ASCII, one byte and one UTF-16 unit a character).
+const MAX_LOOK_BYTES: usize = (MAX_ENCODED_FIELD_CHARS - 1) / 2;
+
+/// Makes the kept lines and the heart times fit in the "K" field, so the backup is made whatever
+/// their number: as many as fit, in a fixed order — the heart times first (data this build reads,
+/// a few bytes each), then the heart times' unread lines, the playlists', and the listening log's,
+/// each in its own order; one that does not fit is left out and the next ones are still tried.
+/// Returns how many were left out (0 when everything fits, as almost always).
+pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
+    if snapshot.format_version < FIRST_VERSION_WITH_APPEARANCE {
+        return 0;
+    }
+    if encode_field(&encode_look(snapshot)).is_ok() {
+        return 0;
+    }
+    let times = snapshot.heart_times.take();
+    let heart_lines = std::mem::take(&mut snapshot.kept_heart_time_lines);
+    let playlist_lines = std::mem::take(&mut snapshot.kept_playlist_lines);
+    let history_lines = std::mem::take(&mut snapshot.kept_history_lines);
+    let base = encode_look(snapshot).len();
+    let mut room = MAX_LOOK_BYTES.saturating_sub(base);
+    let mut left_out = 0;
+    // Which items of a key fit: `;key=` once, then each item, with a comma before every one but
+    // the first. `None` when not even the key fits. The key is written when an item is, or
+    // always (the heart times, whose empty value says "none").
+    let mut take = |key: &str, costs: Vec<usize>, always: bool| -> Option<Vec<bool>> {
+        let mut used = key.len() + 2;
+        if used > room {
+            left_out += costs.len();
+            return None;
+        }
+        let mut any = false;
+        let kept: Vec<bool> = costs
+            .iter()
+            .map(|cost| {
+                let cost = cost + usize::from(any);
+                let fits = used + cost <= room;
+                if fits {
+                    used += cost;
+                    any = true;
+                } else {
+                    left_out += 1;
+                }
+                fits
+            })
+            .collect();
+        if any || always {
+            room -= used;
+        }
+        Some(kept)
+    };
+    let hex_costs = |lines: &[String]| lines.iter().map(|l| 2 * l.len()).collect::<Vec<_>>();
+    if let Some(times) = times {
+        let places = favorite_places(snapshot);
+        let costs = times
+            .iter()
+            .map(|(id, at)| {
+                places
+                    .get(id.as_str())
+                    .map_or(0, |p| heart_time_text(*p, *at).len())
+            })
+            .collect();
+        let kept = take(HEART_TIMES_KEY, costs, true);
+        snapshot.heart_times = kept.is_some().then(|| pick(times, kept));
+    }
+    let kept = take(HEART_TIMES_KEPT_KEY, hex_costs(&heart_lines), false);
+    snapshot.kept_heart_time_lines = pick(heart_lines, kept);
+    let kept = take(PLAYLISTS_KEPT_KEY, hex_costs(&playlist_lines), false);
+    snapshot.kept_playlist_lines = pick(playlist_lines, kept);
+    let kept = take(HISTORY_KEPT_KEY, hex_costs(&history_lines), false);
+    snapshot.kept_history_lines = pick(history_lines, kept);
+    left_out
 }
 
 /// Scans record boundaries without splitting the whole text first (`RecordCursor`).
@@ -1234,14 +1425,27 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
             .kept_history_lines
             .iter()
             .chain(&snapshot.kept_playlist_lines)
+            .chain(&snapshot.kept_heart_time_lines)
     };
     if version < FIRST_VERSION_WITH_APPEARANCE
-        && (kept().next().is_some() || !s.other_look_pairs.is_empty())
+        && (kept().next().is_some()
+            || !s.other_look_pairs.is_empty()
+            || snapshot.heart_times.is_some())
     {
         return error("Older backups cannot encode kept lines");
     }
     if kept().any(|line| !is_kept_line(line)) {
         return error("Invalid kept line");
+    }
+    if let Some(times) = &snapshot.heart_times {
+        let places = favorite_places(snapshot);
+        let mut seen = std::collections::HashSet::new();
+        if times
+            .iter()
+            .any(|(id, _)| !places.contains_key(id.as_str()) || !seen.insert(id.as_str()))
+        {
+            return error("Invalid heart times");
+        }
     }
     if s.page_layout != s.page_layout.normalized() {
         return error("Invalid page layout");

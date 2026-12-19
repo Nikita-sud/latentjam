@@ -7,8 +7,9 @@
 //! The phone's local backup on the desktop: the same `.ljbackup` document, written from and
 //! restored into the desktop's data folder (the files the phone keeps under the same names:
 //! `playlists.txt`, `favorites.txt`, `listening_history.log`, `recent_searches.txt`,
-//! `hidden_tracks.txt`, `smart_exclusions.txt`), with the phone's rule for matching a backup's
-//! tracks to this library.
+//! `hidden_tracks.txt`, `smart_exclusions.txt`; and the desktop's `favorite_times.txt`, carried
+//! where the phone's reader skips it), with the phone's rule for matching a backup's tracks to
+//! this library.
 //!
 //! Two files are the backup's own: `duplicate_dismissals.txt` keeps the duplicate finder's
 //! verdicts (`duplicate_merges.txt`, its merges, is read by a restore and never carried) and `backup_settings.txt` the phone settings the desktop has no switch for, so a
@@ -162,20 +163,26 @@ pub struct ExportReport {
     pub tracks: usize,
     pub playlists: usize,
     pub listening_events: usize,
+    /// Kept lines and heart times too many for the backup ([`codec::fit_kept`]): left out of it,
+    /// still on this device. The listener is told how many.
+    pub kept_lines_left_out: usize,
 }
 
-/// The backup document of the data in `data_dir` (`exportEncoded`).
+/// The backup document of the data in `data_dir` (`exportEncoded`), the snapshot it holds, and
+/// how many kept lines and heart times did not fit in it ([`codec::fit_kept`]): the backup is
+/// made all the same, with what fits.
 pub fn export_text<L: BackupLibrary + ?Sized>(
     data_dir: &Path,
     library: &mut L,
     desktop: &DesktopSettings,
     now_ms: i64,
-) -> Result<(String, Snapshot), BackupError> {
+) -> Result<(String, Snapshot, usize), BackupError> {
     // A restore a stop interrupted is finished first: the backup is of one state, never a mix.
     device::recover(data_dir)?;
     let files = device::read_files(data_dir)?;
-    let snapshot = engine::capture(&files, library, desktop, now_ms)?;
-    Ok((codec::encode(&snapshot)?, snapshot))
+    let mut snapshot = engine::capture(&files, library, desktop, now_ms)?;
+    let left_out = codec::fit_kept(&mut snapshot);
+    Ok((codec::encode(&snapshot)?, snapshot, left_out))
 }
 
 /// Writes the backup of `data_dir` to `path`, replacing it whole.
@@ -186,13 +193,14 @@ pub fn export_to_path<L: BackupLibrary + ?Sized>(
     now_ms: i64,
     path: &Path,
 ) -> Result<ExportReport, BackupError> {
-    let (text, snapshot) = export_text(data_dir, library, desktop, now_ms)?;
+    let (text, snapshot, kept_lines_left_out) = export_text(data_dir, library, desktop, now_ms)?;
     lj_history::files::atomic_replace_text(path, &text)?;
     Ok(ExportReport {
         bytes: text.len(),
         tracks: snapshot.tracks.len(),
         playlists: snapshot.playlists.len(),
         listening_events: snapshot.listening_history.len(),
+        kept_lines_left_out,
     })
 }
 

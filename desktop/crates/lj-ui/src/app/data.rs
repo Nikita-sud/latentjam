@@ -99,6 +99,46 @@ impl Stores {
         s
     }
 
+    /// The files read anew (after a restore or a duplicate merge wrote them), keeping what this
+    /// run last read of the hidden tracks when they cannot be read now: a list that once read is
+    /// not taken for an empty one (which would show the removed tracks, have them analysed and
+    /// let SMART queue them).
+    pub fn reopened(dir: &Path, before: &Stores) -> Stores {
+        let mut s = Stores::open(dir);
+        if !s.hidden_known && before.hidden_known {
+            s.hidden_set = before.hidden_set.clone();
+            s.hidden_known = true;
+        }
+        s
+    }
+
+    /// Reads again the favourites, the playlists and the hidden tracks that were never read in
+    /// this run (their files could not be): at natural moments (a rebuild of the library, the
+    /// window come back to the front), never on a timer. Nothing is read for a list already
+    /// known, so this costs nothing at rest. Not while a duplicate merge holds the lists
+    /// ([`Stores::held`]): it reads them all again when it ends, and favourites known meanwhile
+    /// would have the window wait for the merge's lock to record their heart times. Whether one
+    /// of them is known now that was not.
+    pub fn retry_unknown(&mut self) -> bool {
+        if self.held {
+            return false;
+        }
+        let mut read = false;
+        if !self.favorites_known {
+            self.reload_favorites();
+            read |= self.favorites_known;
+        }
+        if !self.playlists_known {
+            self.reload_playlists();
+            read |= self.playlists_known;
+        }
+        if !self.hidden_known {
+            self.reload_hidden();
+            read |= self.hidden_known;
+        }
+        read
+    }
+
     /// Reads every file again; one that cannot be read keeps its list as it was (empty, and not
     /// known, when it was never read) and says so.
     pub fn reload(&mut self) {
@@ -127,8 +167,8 @@ impl Stores {
         if lj_backup::device::restore_generation() != self.generation {
             let (lists, exclusions) = (self.lists_revision, self.exclusions_revision);
             let refused = self.refused;
-            let dir = std::mem::take(&mut self.dir);
-            *self = Stores::open(&dir);
+            let dir = self.dir.clone();
+            *self = Stores::reopened(&dir, self);
             self.lists_revision += lists + 1;
             self.exclusions_revision += exclusions + 1;
             self.refused = refused;
@@ -273,7 +313,23 @@ impl Stores {
 
     /// The phone's rule for several tracks: Favorite adds those that are not yet; when every one
     /// already is, Unfavorite removes them all. Returns (added, removed).
+    ///
+    /// Which of the two it is, is decided on the list the window shows (the copy in memory),
+    /// before a restore or a merge that committed meanwhile is read: a click on Favorite only
+    /// ever adds, even when the files read again already heart every one of the tracks, and a
+    /// click on Unfavorite only ever removes.
     pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
+        let add = !self.all_favorite(ids);
+        self.change_favorites(ids, add)
+    }
+
+    /// Hearts every one of `ids` that is not yet, and never takes a heart back ("Add to
+    /// Favorites" of an M3U import or of a playlist). Returns how many were added.
+    pub fn add_favorites(&mut self, ids: &[String]) -> io::Result<usize> {
+        self.change_favorites(ids, true).map(|(added, _)| added)
+    }
+
+    fn change_favorites(&mut self, ids: &[String], add: bool) -> io::Result<(usize, usize)> {
         let _data = self.fresh()?;
         // Not read yet (the file could not be): read before the change, so that the list as it
         // was is seen first (`first_favorites`) and the change is one to it.
@@ -281,13 +337,12 @@ impl Stores {
             self.reload_favorites();
         }
         let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
-        let all_in = !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i));
-        let r = if all_in {
+        let r = if add {
+            self.favorites.add_all(&hist).map(|c| (c.added_count(), 0))
+        } else {
             self.favorites
                 .remove_all(&hist)
                 .map(|c| (0, c.removed_count()))
-        } else {
-            self.favorites.add_all(&hist).map(|c| (c.added_count(), 0))
         };
         self.reload_favorites();
         r
@@ -618,6 +673,80 @@ mod tests {
             ["/m/new.flac", "/m/restored.flac"]
         );
         assert_eq!(s.favorite_list, ["/m/new.flac", "/m/restored.flac"]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A restore commits from its worker while the window holds the lists it read before.
+    fn restore(d: &Path, files: &[(&'static str, &[u8])]) {
+        let read = lj_backup::device::read_files(d).unwrap();
+        let writes: Vec<(&'static str, Vec<u8>)> =
+            files.iter().map(|(n, b)| (*n, b.to_vec())).collect();
+        lj_backup::device::commit(d, &read, &writes, &mut |a, b| fs::rename(a, b)).unwrap();
+    }
+
+    #[test]
+    fn an_add_never_takes_a_heart_back_when_a_restore_hearted_them_all_meanwhile() {
+        let d = scratch("add-only");
+        fs::write(d.join("favorites.txt"), "/m/old.flac\n").unwrap();
+        let mut s = Stores::open(&d);
+        // What the window shows: neither track is a heart, so the import offers both.
+        assert!(!s.is_favorite("/m/a.flac") && !s.is_favorite("/m/b.flac"));
+        restore(&d, &[("favorites.txt", b"/m/b.flac\n/m/a.flac\n")]);
+        // "Add to Favorites": both are hearts on disk now; nothing is taken back.
+        let added = s
+            .add_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
+            .unwrap();
+        assert_eq!(added, 0);
+        assert_eq!(s.favorite_list, ["/m/b.flac", "/m/a.flac"]);
+        // Favorite (the heart button, F) on what showed as not hearted adds as well, never
+        // removes: the click is read as the window showed it.
+        let mut s = Stores::open(&d);
+        restore(
+            &d,
+            &[("favorites.txt", b"/m/c.flac\n/m/b.flac\n/m/a.flac\n")],
+        );
+        let (added, removed) = s.toggle_favorites(&["/m/c.flac".into()]).unwrap();
+        assert_eq!((added, removed), (0, 0));
+        assert!(s.is_favorite("/m/c.flac"));
+        // And Unfavorite on what showed as hearted only removes, whatever the files say now.
+        let (added, removed) = s.toggle_favorites(&["/m/c.flac".into()]).unwrap();
+        assert_eq!((added, removed), (0, 1));
+        restore(&d, &[("favorites.txt", b"/m/b.flac\n/m/a.flac\n")]);
+        let (added, removed) = s
+            .toggle_favorites(&["/m/a.flac".into(), "/m/b.flac".into()])
+            .unwrap();
+        assert_eq!((added, removed), (0, 2));
+        assert!(s.favorite_list.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn hidden_tracks_read_once_are_kept_through_a_reopen_that_cannot_read_them() {
+        let d = scratch("hidden-kept");
+        let hidden = d.join("hidden_tracks.txt");
+        fs::write(&hidden, "/m/gone").unwrap();
+        let s = Stores::open(&d);
+        assert!(s.hidden_known);
+        // The file cannot be read now (a folder where it is fails every system's read).
+        fs::remove_file(&hidden).unwrap();
+        fs::create_dir(&hidden).unwrap();
+        let again = Stores::reopened(&d, &s);
+        assert!(again.hidden_known, "what this run read stands");
+        assert!(again.hidden_set.contains("/m/gone"));
+        // Never read in this run: not known, and read again at the next natural moment.
+        let mut fresh = Stores::open(&d);
+        assert!(!fresh.hidden_known && fresh.hidden_set.is_empty());
+        assert!(!fresh.retry_unknown(), "still not readable");
+        fs::remove_dir(&hidden).unwrap();
+        fs::write(&hidden, "/m/back").unwrap();
+        // Held by a duplicate merge: not read now (the merge reads everything when it ends).
+        fresh.held = true;
+        assert!(!fresh.retry_unknown());
+        fresh.held = false;
+        assert!(fresh.retry_unknown());
+        assert!(fresh.hidden_known && fresh.hidden_set.contains("/m/back"));
+        // Known lists are not read again.
+        assert!(!fresh.retry_unknown());
         let _ = fs::remove_dir_all(d);
     }
 
