@@ -218,41 +218,45 @@ fn spelled(
 pub struct Kept {
     files: HashSet<(u64, u64)>,
     names: HashSet<PathBuf>,
+    folders: std::collections::HashMap<PathBuf, Option<PathBuf>>,
 }
 
 impl Kept {
     /// Over the files of every track that stays.
     pub fn of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Kept {
         let mut kept = Kept::default();
-        let mut folders = std::collections::HashMap::new();
         for path in paths {
-            if let Some(id) = file_identity(path) {
-                kept.files.insert(id);
-            }
-            // The links on the way (a link to a link to the file): each one a name it needs.
-            let mut at = path.to_path_buf();
-            for _ in 0..40 {
-                let is_link =
-                    std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink());
-                if !is_link {
-                    break;
-                }
-                if let Some(name) = spelled(&at, &mut folders) {
-                    kept.names.insert(name);
-                }
-                let Ok(to) = std::fs::read_link(&at) else {
-                    break;
-                };
-                at = match at.parent() {
-                    Some(parent) if to.is_relative() => parent.join(to),
-                    _ => to,
-                };
-                if let Some(name) = spelled(&at, &mut folders) {
-                    kept.names.insert(name);
-                }
-            }
+            kept.add(path);
         }
         kept
+    }
+
+    /// One more track that stays.
+    pub fn add(&mut self, path: &Path) {
+        if let Some(id) = file_identity(path) {
+            self.files.insert(id);
+        }
+        // The links on the way (a link to a link to the file): each one a name it needs.
+        let mut at = path.to_path_buf();
+        for _ in 0..40 {
+            let is_link = std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink());
+            if !is_link {
+                break;
+            }
+            if let Some(name) = spelled(&at, &mut self.folders) {
+                self.names.insert(name);
+            }
+            let Ok(to) = std::fs::read_link(&at) else {
+                break;
+            };
+            at = match at.parent() {
+                Some(parent) if to.is_relative() => parent.join(to),
+                _ => to,
+            };
+            if let Some(name) = spelled(&at, &mut self.folders) {
+                self.names.insert(name);
+            }
+        }
     }
 
     /// Whether moving `path` to the Trash would take away what a kept track plays.
@@ -271,16 +275,27 @@ impl Kept {
 }
 
 /// Moves each target's file to the Trash (on a worker thread): those outside `folders` are
-/// refused, so is a file a track in `kept` plays, and a failure costs that file only.
-pub fn delete_files(targets: &[Target], folders: &[PathBuf], kept: &Kept, trash: &Trash) -> Report {
+/// refused, so is a file a track in `kept` plays, and a failure costs that file only. Links go
+/// first, and a target that stays joins `kept`: a file is not trashed from under a link to it
+/// that the Trash would not take.
+pub fn delete_files(
+    targets: &[Target],
+    folders: &[PathBuf],
+    kept: &mut Kept,
+    trash: &Trash,
+) -> Report {
     let mut report = Report::default();
-    for t in targets {
+    let is_link =
+        |t: &&Target| std::fs::symlink_metadata(&t.path).is_ok_and(|m| m.file_type().is_symlink());
+    let (links, files): (Vec<&Target>, Vec<&Target>) = targets.iter().partition(is_link);
+    for t in links.into_iter().chain(files) {
         if !inside_folders(&t.path, folders) {
             eprintln!(
                 "[delete] {} is outside the library's folders: refused",
                 t.path.display()
             );
             report.failed += 1;
+            kept.add(&t.path);
             continue;
         }
         if kept.needs(&t.path) {
@@ -289,6 +304,7 @@ pub fn delete_files(targets: &[Target], folders: &[PathBuf], kept: &Kept, trash:
                 t.path.display()
             );
             report.shared.push(t.id.clone());
+            kept.add(&t.path);
             continue;
         }
         match trash(&t.path) {
@@ -296,6 +312,7 @@ pub fn delete_files(targets: &[Target], folders: &[PathBuf], kept: &Kept, trash:
             Err(e) => {
                 eprintln!("[delete] {} not moved to the Trash: {e}", t.path.display());
                 report.failed += 1;
+                kept.add(&t.path);
             }
         }
     }
@@ -344,8 +361,8 @@ impl App {
         let staying = self.paths_staying(&going);
         run_blocking(
             move || {
-                let kept = Kept::of(staying.iter().map(PathBuf::as_path));
-                Arc::new(delete_files(&ask.targets, &folders, &kept, &trash))
+                let mut kept = Kept::of(staying.iter().map(PathBuf::as_path));
+                Arc::new(delete_files(&ask.targets, &folders, &mut kept, &trash))
             },
             |r| Message::X(X::Deleted(r)),
         )
@@ -367,6 +384,15 @@ impl App {
     /// The files went (or some did): the queue lets them go, the library is read again, and the
     /// snackbar says how it went.
     pub(super) fn after_delete(&mut self, report: &Report) -> Task<Message> {
+        let mut tasks = vec![self.let_files_go(report)];
+        if let Some(text) = report.message() {
+            tasks.push(self.show_snack(text));
+        }
+        Task::batch(tasks)
+    }
+
+    /// The tracks whose files went leave the queue, and the library is read again.
+    pub(super) fn let_files_go(&mut self, report: &Report) -> Task<Message> {
         let mut tasks = Vec::new();
         if !report.deleted.is_empty() {
             let ids: HashSet<lj_core::TrackId> = report
@@ -379,9 +405,6 @@ impl App {
             if !self.library.folders().is_empty() {
                 tasks.push(self.start_scan());
             }
-        }
-        if let Some(text) = report.message() {
-            tasks.push(self.show_snack(text));
         }
         Task::batch(tasks)
     }
@@ -455,7 +478,7 @@ mod tests {
         let report = delete_files(
             &[target(&real)],
             &folders,
-            &Kept::of([link.as_path()]),
+            &mut Kept::of([link.as_path()]),
             &trash,
         );
         assert_eq!(report.shared, vec![real.to_string_lossy().into_owned()]);
@@ -472,7 +495,7 @@ mod tests {
         let report = delete_files(
             &[target(&link)],
             &folders,
-            &Kept::of([real.as_path()]),
+            &mut Kept::of([real.as_path()]),
             &trash,
         );
         assert_eq!(report.deleted.len(), 1);

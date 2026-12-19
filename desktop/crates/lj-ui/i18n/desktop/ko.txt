@@ -631,6 +631,40 @@ ko: 다른 파일을 휴지통으로 이동
 en: Move the other files to the Recycle Bin
 ko: 다른 파일을 휴지통으로 이동
 
+[dup_result_trash]
+## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
+## merged into a kept copy, %2$d how many of their files went to the Trash.
+en: Copies merged: %1$d. Files moved to the Trash: %2$d.
+ko: 병합한 사본: %1$d개. 휴지통으로 이동한 파일: %2$d개.
+
+[dup_result_bin]
+## As dup_result_trash, on Windows.
+en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
+ko: 병합한 사본: %1$d개. 휴지통으로 이동한 파일: %2$d개.
+
+[dup_kept_trash]
+## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
+## trashed (as without dup_trash_files). %1$d is how many.
+en: Files the Trash did not take, hidden instead: %1$d.
+ko: 휴지통으로 옮기지 못해 대신 숨긴 파일: %1$d개.
+
+[dup_kept_bin]
+## As dup_kept_trash, on Windows.
+en: Files the Recycle Bin did not take, hidden instead: %1$d.
+ko: 휴지통으로 옮기지 못해 대신 숨긴 파일: %1$d개.
+
+[dup_kept_same]
+## After dup_result_trash: files kept because the kept copy or another track of the library
+## plays the same file (a link to it, or another name of it); their copies were hidden instead.
+en: Files another track in the library also plays, hidden instead: %1$d.
+ko: 라이브러리의 다른 트랙도 재생하므로 대신 숨긴 파일: %1$d개.
+
+[dup_stopped]
+## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
+## meanwhile, or could not be written).
+en: The merge stopped part-way; what it did not reach is unchanged.
+ko: 병합이 도중에 멈췄습니다. 처리되지 않은 항목은 그대로입니다.
+
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
 ## page is shown on the desktop; only the order and the opening page are chosen).

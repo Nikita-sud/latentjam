@@ -635,6 +635,40 @@ hi: बाकी फ़ाइलें ट्रैश में ले जा�
 en: Move the other files to the Recycle Bin
 hi: बाकी फ़ाइलें रीसायकल बिन में ले जाएँ
 
+[dup_result_trash]
+## After a duplicates merge with dup_trash_files (macOS, Linux): %1$d is how many copies were
+## merged into a kept copy, %2$d how many of their files went to the Trash.
+en: Copies merged: %1$d. Files moved to the Trash: %2$d.
+hi: मर्ज की गई कॉपियाँ: %1$d। ट्रैश में ले जाई गई फ़ाइलें: %2$d।
+
+[dup_result_bin]
+## As dup_result_trash, on Windows.
+en: Copies merged: %1$d. Files moved to the Recycle Bin: %2$d.
+hi: मर्ज की गई कॉपियाँ: %1$d। रीसायकल बिन में ले जाई गई फ़ाइलें: %2$d।
+
+[dup_kept_trash]
+## After dup_result_trash: files the Trash did not take; their copies were hidden instead of
+## trashed (as without dup_trash_files). %1$d is how many.
+en: Files the Trash did not take, hidden instead: %1$d.
+hi: जो फ़ाइलें ट्रैश ने नहीं लीं, उन्हें इसके बजाय छिपाया गया: %1$d।
+
+[dup_kept_bin]
+## As dup_kept_trash, on Windows.
+en: Files the Recycle Bin did not take, hidden instead: %1$d.
+hi: जो फ़ाइलें रीसायकल बिन ने नहीं लीं, उन्हें इसके बजाय छिपाया गया: %1$d।
+
+[dup_kept_same]
+## After dup_result_trash: files kept because the kept copy or another track of the library
+## plays the same file (a link to it, or another name of it); their copies were hidden instead.
+en: Files another track in the library also plays, hidden instead: %1$d.
+hi: जिन फ़ाइलों को लाइब्रेरी का कोई दूसरा ट्रैक भी चलाता है, उन्हें इसके बजाय छिपाया गया: %1$d।
+
+[dup_stopped]
+## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
+## meanwhile, or could not be written).
+en: The merge stopped part-way; what it did not reach is unchanged.
+hi: मर्ज बीच में रुक गया; जिन तक यह नहीं पहुँचा, वे जैसे थे वैसे ही हैं।
+
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
 ## page is shown on the desktop; only the order and the opening page are chosen).
