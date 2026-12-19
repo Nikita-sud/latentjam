@@ -10,6 +10,9 @@ mod common;
 use std::fs;
 
 use common::*;
+use lj_backup::codec::Snapshot;
+use lj_backup::engine;
+use lj_backup::settings::BackupSettings;
 use lj_backup::{RestoreMode, Sections, BACKUP_SETTINGS_FILE};
 
 const DAMAGED: &[u8] = b"LatentJam backup v99\nnot settings this build reads\n";
@@ -73,4 +76,51 @@ fn a_refused_restore_moves_nothing_aside() {
         .import_sections(&text, RestoreMode::Merge, Sections::default())
         .is_err());
     assert_eq!(before, d.files());
+}
+
+#[test]
+fn an_export_keeps_an_unreadable_settings_file_aside_and_says_so() {
+    let mut d = device(vec![titled("a", "A")]);
+    let path = d.path().join(BACKUP_SETTINGS_FILE);
+    fs::write(&path, DAMAGED).unwrap();
+    let target = d.path().join("out.ljbackup");
+    let report =
+        lj_backup::export_to_path(d.dir.path(), &mut d.library, &d.desktop, 5, &target).unwrap();
+    let bad = d.path().join(format!("{BACKUP_SETTINGS_FILE}.bad"));
+    assert_eq!(Some(bad.clone()), report.settings_kept_aside);
+    assert_eq!(fs::read(&bad).unwrap(), DAMAGED, "byte for byte");
+    assert!(!path.exists());
+    // The backup carries what a desktop that holds no phone settings carries.
+    let snapshot: Snapshot = lj_backup::read_backup(&target).unwrap();
+    assert_eq!(
+        engine::with_desktop(BackupSettings::phone_defaults(), &d.desktop),
+        snapshot.settings
+    );
+
+    // The next export has nothing to keep aside, and moves nothing more.
+    let report =
+        lj_backup::export_to_path(d.dir.path(), &mut d.library, &d.desktop, 6, &target).unwrap();
+    assert_eq!(None, report.settings_kept_aside);
+    assert_eq!(fs::read(&bad).unwrap(), DAMAGED);
+    assert!(!d
+        .path()
+        .join(format!("{BACKUP_SETTINGS_FILE}.bad.2"))
+        .exists());
+}
+
+#[test]
+fn an_export_leaves_a_readable_settings_file_where_it_is() {
+    let mut d = device(vec![titled("a", "A")]);
+    let mut settings = BackupSettings::phone_defaults();
+    settings.page_header_style = lj_backup::settings::PageHeaderStyle::Pills;
+    d.set_phone_settings(&settings);
+    let before = d.files();
+    let exported =
+        lj_backup::export_text(d.dir.path(), &mut d.library, &d.desktop, d.now_ms + 1).unwrap();
+    assert_eq!(None, exported.settings_kept_aside);
+    assert_eq!(before, d.files());
+    assert_eq!(
+        lj_backup::settings::PageHeaderStyle::Pills,
+        exported.snapshot.settings.page_header_style
+    );
 }

@@ -319,7 +319,7 @@ impl Device {
             self.now_ms,
         )
         .unwrap()
-        .0
+        .text
     }
 
     pub fn import_sections(

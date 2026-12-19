@@ -36,7 +36,7 @@ pub mod settings;
 use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lj_library::{TrackDescriptor, TrackId};
 
@@ -175,23 +175,62 @@ pub struct ExportReport {
     /// Kept lines and heart times too many for the backup ([`codec::fit_kept`]): left out of it,
     /// still on this device. The listener is told how many.
     pub kept_lines_left_out: usize,
+    /// Where [`BACKUP_SETTINGS_FILE`] went when this build could not read it (damaged, or a
+    /// later build's): kept aside, byte for byte, and the backup carries the phone's defaults for
+    /// the settings the desktop has no switch for, as a desktop that never held a phone's
+    /// settings does. A restore of the backup elsewhere gives those defaults: the listener is
+    /// told.
+    pub settings_kept_aside: Option<PathBuf>,
 }
 
-/// The backup document of the data in `data_dir` (`exportEncoded`), the snapshot it holds, and
-/// how many kept lines and heart times did not fit in it ([`codec::fit_kept`]): the backup is
-/// made all the same, with what fits.
+/// What [`export_text`] made.
+#[derive(Clone, Debug)]
+pub struct Exported {
+    /// The backup document.
+    pub text: String,
+    /// The snapshot it holds.
+    pub snapshot: Snapshot,
+    /// How many kept lines and heart times did not fit in it ([`codec::fit_kept`]).
+    pub kept_lines_left_out: usize,
+    /// As [`ExportReport::settings_kept_aside`].
+    pub settings_kept_aside: Option<PathBuf>,
+}
+
+/// The backup document of the data in `data_dir` (`exportEncoded`), the snapshot it holds, how
+/// many kept lines and heart times did not fit in it ([`codec::fit_kept`]): the backup is made
+/// all the same, with what fits; and where an unreadable [`BACKUP_SETTINGS_FILE`] was kept aside.
 pub fn export_text<L: BackupLibrary + ?Sized>(
     data_dir: &Path,
     library: &mut L,
     desktop: &DesktopSettings,
     now_ms: i64,
-) -> Result<(String, Snapshot, usize), BackupError> {
+) -> Result<Exported, BackupError> {
     // A restore a stop interrupted is finished first: the backup is of one state, never a mix.
     device::recover(data_dir)?;
-    let files = device::read_files(data_dir)?;
-    let mut snapshot = engine::capture(&files, library, desktop, now_ms)?;
-    let left_out = codec::fit_kept(&mut snapshot);
-    Ok((codec::encode(&snapshot)?, snapshot, left_out))
+    let mut settings_kept_aside = None;
+    for _ in 0..MAX_RESTORE_ATTEMPTS {
+        let files = device::read_files(data_dir)?;
+        // Read as the defaults, the file would go into the backup as them without a word, and a
+        // restore of it would write them over another device's settings: it is kept aside first,
+        // as a restore keeps it, and the listener is told.
+        match keep_unreadable_settings_aside(data_dir, &files)? {
+            Aside::Readable => {}
+            Aside::Moved(path) => {
+                settings_kept_aside = Some(path);
+                continue;
+            }
+            Aside::Changed => continue,
+        }
+        let mut snapshot = engine::capture(&files, library, desktop, now_ms)?;
+        let kept_lines_left_out = codec::fit_kept(&mut snapshot);
+        return Ok(Exported {
+            text: codec::encode(&snapshot)?,
+            snapshot,
+            kept_lines_left_out,
+            settings_kept_aside,
+        });
+    }
+    Err(BackupError::KeptChanging)
 }
 
 /// Writes the backup of `data_dir` to `path`, replacing it whole.
@@ -202,14 +241,15 @@ pub fn export_to_path<L: BackupLibrary + ?Sized>(
     now_ms: i64,
     path: &Path,
 ) -> Result<ExportReport, BackupError> {
-    let (text, snapshot, kept_lines_left_out) = export_text(data_dir, library, desktop, now_ms)?;
-    lj_history::files::atomic_replace_text(path, &text)?;
+    let exported = export_text(data_dir, library, desktop, now_ms)?;
+    lj_history::files::atomic_replace_text(path, &exported.text)?;
     Ok(ExportReport {
-        bytes: text.len(),
-        tracks: snapshot.tracks.len(),
-        playlists: snapshot.playlists.len(),
-        listening_events: snapshot.listening_history.len(),
-        kept_lines_left_out,
+        bytes: exported.text.len(),
+        tracks: exported.snapshot.tracks.len(),
+        playlists: exported.snapshot.playlists.len(),
+        listening_events: exported.snapshot.listening_history.len(),
+        kept_lines_left_out: exported.kept_lines_left_out,
+        settings_kept_aside: exported.settings_kept_aside,
     })
 }
 
@@ -243,7 +283,11 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
         let plan = engine::plan_restore(snapshot, mode, sections, &files, library, desktop)?;
-        if keep_unreadable_settings_aside(data_dir, &files, &plan)? {
+        let writes_settings = plan
+            .writes
+            .iter()
+            .any(|(name, _)| *name == BACKUP_SETTINGS_FILE);
+        if writes_settings && keep_unreadable_settings_aside(data_dir, &files)? != Aside::Readable {
             // Planned from the defaults that file was read as; planned again without it.
             continue;
         }
@@ -261,41 +305,40 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     Err(BackupError::KeptChanging)
 }
 
-/// When `plan` writes [`BACKUP_SETTINGS_FILE`] over bytes this build cannot read (damaged, or a
-/// later build's), which it read as the defaults: the file is moved aside (`<name>.bad`, then
-/// `.bad.2`, ...), so what it held stays on disk, and `true` says to plan again. Only once the
-/// restore has been planned, so a refused one leaves the folder as it was; not moved, the restore
-/// does not go ahead.
-fn keep_unreadable_settings_aside(
-    data_dir: &Path,
-    files: &engine::Files,
-    plan: &engine::Plan,
-) -> io::Result<bool> {
-    let writes_settings = plan
-        .writes
-        .iter()
-        .any(|(name, _)| *name == BACKUP_SETTINGS_FILE);
-    let unreadable = files
-        .get(BACKUP_SETTINGS_FILE)
-        .and_then(Option::as_deref)
-        .is_some_and(|bytes| !engine::settings_file_readable(bytes));
-    if !(writes_settings && unreadable) {
-        return Ok(false);
+/// What [`keep_unreadable_settings_aside`] did.
+#[derive(Debug, PartialEq, Eq)]
+enum Aside {
+    /// The file reads as settings here, or there is none: nothing was done.
+    Readable,
+    /// It did not, and went to this path.
+    Moved(PathBuf),
+    /// It is no longer what was read: nothing was done, the files are read again.
+    Changed,
+}
+
+/// When [`BACKUP_SETTINGS_FILE`] as read in `files` holds bytes this build cannot read (damaged,
+/// or a later build's), which it reads as the defaults: the file is moved aside (`<name>.bad`,
+/// then `.bad.2`, ...), so what it held stays on disk; the caller reads the files again. A
+/// restore asks only once it has been planned and writes the file, so a refused one leaves the
+/// folder as it was; an export asks before it captures. Not moved, neither goes ahead.
+fn keep_unreadable_settings_aside(data_dir: &Path, files: &engine::Files) -> io::Result<Aside> {
+    let read = files.get(BACKUP_SETTINGS_FILE).and_then(Option::as_ref);
+    if !read.is_some_and(|bytes| !engine::settings_file_readable(bytes)) {
+        return Ok(Aside::Readable);
     }
     // Under the data folder's lock, as every writer of the backup's files.
     let _data = device::lock_data();
     let path = data_dir.join(BACKUP_SETTINGS_FILE);
     match std::fs::read(&path) {
-        // Changed since it was read: planned again from what is there now.
-        Ok(now) if Some(&now) != files.get(BACKUP_SETTINGS_FILE).and_then(Option::as_ref) => {
-            return Ok(true)
-        }
+        // Changed since it was read: read again from what is there now.
+        Ok(now) if Some(&now) != read => return Ok(Aside::Changed),
         Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Aside::Changed),
         Err(e) => return Err(e),
     }
-    lj_core::atomic_file::keep_aside(&path, "backup")?;
-    Ok(true)
+    Ok(Aside::Moved(lj_core::atomic_file::keep_aside(
+        &path, "backup",
+    )?))
 }
 
 /// Reads the backup at `path` and applies it to `data_dir` (`importEncoded`).
