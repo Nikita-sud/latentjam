@@ -828,6 +828,10 @@ dup_kept_same : Files another track in the library also plays, hidden instead: %
 ## Before dup_result_trash when the merge stopped part-way (a playlist or the hearts changed
 ## meanwhile, or could not be written).
 dup_stopped : The merge stopped part-way; what it did not reach is unchanged.
+## A merge that stopped part-way earlier was given up rather than finished: the copies were
+## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
+## it kept failing. Said at the start, or before a new merge.
+dup_set_aside : A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
 
 ## Settings → Pages: the sidebar's order and the page the window opens on.
 pages = settings_pages

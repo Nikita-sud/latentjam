@@ -713,6 +713,13 @@ de: Dateien, die auch ein anderer Titel der Mediathek abspielt, stattdessen ausg
 en: The merge stopped part-way; what it did not reach is unchanged.
 de: Das Zusammenführen wurde unterbrochen; was es nicht erreicht hat, bleibt unverändert.
 
+[dup_set_aside]
+## A merge that stopped part-way earlier was given up rather than finished: the copies were
+## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
+## it kept failing. Said at the start, or before a new merge.
+en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+de: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
 ## page is shown on the desktop; only the order and the opening page are chosen).

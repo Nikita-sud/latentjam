@@ -713,6 +713,13 @@ hi: जिन फ़ाइलों को लाइब्रेरी का �
 en: The merge stopped part-way; what it did not reach is unchanged.
 hi: मर्ज बीच में रुक गया; जिन तक यह नहीं पहुँचा, वे जैसे थे वैसे ही हैं।
 
+[dup_set_aside]
+## A merge that stopped part-way earlier was given up rather than finished: the copies were
+## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
+## it kept failing. Said at the start, or before a new merge.
+en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+hi: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
 ## page is shown on the desktop; only the order and the opening page are chosen).
