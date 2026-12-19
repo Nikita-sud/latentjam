@@ -323,6 +323,50 @@ struct MergeJob {
     /// "Move the other files to the Trash": where each copy's file is, the library's folders and
     /// the Trash.
     delete: Option<DeleteJob>,
+    /// A test's own step, run inside the merge before each rewrite of the log (after the lists).
+    #[cfg(test)]
+    before_log: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// The log as a merge rewrites it (and, in a test, with the test's step before each rewrite).
+struct Log<'a> {
+    history: &'a ListeningHistory<FileHistoryStore>,
+    #[cfg(test)]
+    before: Option<&'a (dyn Fn() + Send + Sync)>,
+}
+
+impl lj_duplicates::merge::MergeHistory for Log<'_> {
+    fn rewrite(
+        &self,
+        rewrite: &mut lj_duplicates::merge::LogRewrite<'_>,
+    ) -> lj_history::Result<()> {
+        #[cfg(test)]
+        if let Some(before) = self.before {
+            before();
+        }
+        lj_duplicates::merge::MergeHistory::rewrite(self.history, rewrite)
+    }
+}
+
+/// Held by a merge, its undo and the duplicate finder's records for every write of the data
+/// folder's files, so that a backup restore commits before all of it or after all of it, never in
+/// between (`lj_backup::device`: a restore's renames are made under the same lock). The listening
+/// history is read again under it: a restore committed before it may not yet have been read by
+/// the player, whose copy of the log in memory is the one the merge rewrites.
+///
+/// Lock order, as everywhere: the data folder's lock first, then the log's own (taken inside each
+/// rewrite and read, as the player's recorder takes it under the data lock to write a listen),
+/// then the heart times' and the other stores' (each a leaf: none of them takes another lock). No
+/// one holding the log's lock or a store's takes the data lock, so none waits for the other. The
+/// Trash is asked before the lock is taken: a slow Trash holds up no listen and no list.
+fn lock_for_merge(
+    history: Option<&ListeningHistory<FileHistoryStore>>,
+) -> std::sync::MutexGuard<'static, ()> {
+    let data = lj_backup::device::lock_data();
+    if let Some(history) = history {
+        history.reload();
+    }
+    data
 }
 
 struct DeleteJob {
@@ -351,7 +395,7 @@ fn exclusions_in(dir: &Path) -> SmartExclusions<LinesFile> {
 /// every group's references are safe.
 fn merge_stores(
     dir: &Path,
-    history: &ListeningHistory<FileHistoryStore>,
+    history: &dyn lj_duplicates::merge::MergeHistory,
     merges: &[(DuplicateGroup, String)],
     hearts: &super::hearts::HeartTimes,
     hide: bool,
@@ -434,10 +478,18 @@ fn merge_job(job: MergeJob) -> Merged {
         merges,
         hearts,
         delete,
+        #[cfg(test)]
+        before_log,
     } = job;
+    let log = Log {
+        history: &history,
+        #[cfg(test)]
+        before: before_log.as_deref(),
+    };
     let keys = merges.iter().map(|(g, _)| g.key()).collect();
     let Some(d) = delete else {
-        let outcome = merge_stores(&dir, &history, &merges, &hearts, true);
+        let _data = lock_for_merge(Some(&history));
+        let outcome = merge_stores(&dir, &log, &merges, &hearts, true);
         return Merged {
             ok: outcome.error.is_none(),
             merged: outcome.journal.merged.len(),
@@ -469,9 +521,11 @@ fn merge_job(job: MergeJob) -> Merged {
     let mut kept = super::delete::Kept::of(d.staying.iter().map(PathBuf::as_path));
     let report = super::delete::delete_files(&targets, &d.folders, &mut kept, &d.trash);
     let went: HashSet<&str> = report.deleted.iter().map(String::as_str).collect();
+    // Both parts under one hold of the lock: no restore commits between them.
+    let _data = lock_for_merge(Some(&history));
     let gone = merge_stores(
         &dir,
-        &history,
+        &log,
         &only_copies(&merges, &|id| went.contains(id)),
         &hearts,
         false,
@@ -487,7 +541,7 @@ fn merge_job(job: MergeJob) -> Merged {
         };
     }
     let stayed = only_copies(&merges, &|id| !went.contains(id));
-    let outcome = merge_stores(&dir, &history, &stayed, &hearts, true);
+    let outcome = merge_stores(&dir, &log, &stayed, &hearts, true);
     merged += outcome.journal.merged.len();
     Merged {
         ok: outcome.error.is_none(),
@@ -506,6 +560,7 @@ fn undo_job(
     hearts: &super::hearts::HeartTimes,
     journal: &MergeJournal,
 ) -> bool {
+    let _data = lock_for_merge(Some(history));
     let favorites = favorites_in(dir);
     let report = undo_merge(
         journal,
@@ -581,6 +636,8 @@ impl App {
             merges,
             hearts: Arc::clone(&self.hearts.times),
             delete,
+            #[cfg(test)]
+            before_log: None,
         }
     }
 
@@ -648,6 +705,7 @@ impl App {
             tasks.push(run_blocking(
                 move || {
                     let none = |_: &[String]| HashSet::new();
+                    let _data = lock_for_merge(None);
                     if let Err(e) = records::forget_shown_in(
                         &dir,
                         &mut shown.iter().map(String::as_str),
@@ -712,7 +770,10 @@ impl App {
                 )
             }
             Undone::Dismiss(ids) => run_blocking(
-                move || records::forget_dismissal(&dir, &ids).is_ok(),
+                move || {
+                    let _data = lock_for_merge(None);
+                    records::forget_dismissal(&dir, &ids).is_ok()
+                },
                 |ok| dp(Dp::Undone(ok)),
             ),
         }
@@ -838,7 +899,10 @@ impl App {
                 let dir = self.deps.dirs.data.clone();
                 run_blocking(
                     move || {
-                        let ok = records::remember_dismissal(&dir, &ids).is_ok();
+                        let ok = {
+                            let _data = lock_for_merge(None);
+                            records::remember_dismissal(&dir, &ids).is_ok()
+                        };
                         (ids, ok)
                     },
                     |(ids, ok)| dp(Dp::Dismissed(ids, ok)),
