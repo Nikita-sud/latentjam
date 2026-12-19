@@ -75,6 +75,18 @@ impl<K: Clone + Eq + Hash, V> LinkedMap<K, V> {
         None
     }
 
+    /// Puts a key that is not there at `place` (at the end when past it): the entries from there on
+    /// move one later. A key already there only takes the value, keeping its place.
+    pub fn insert_at(&mut self, place: usize, key: K, value: V) -> Option<V> {
+        if self.index.contains_key(&key) {
+            return self.insert(key, value);
+        }
+        let place = place.min(self.entries.len());
+        self.entries.insert(place, (key, value));
+        self.reindex();
+        None
+    }
+
     /// `getOrPut`.
     pub fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
         let i = match self.index.get(&key) {
