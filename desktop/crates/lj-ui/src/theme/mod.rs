@@ -343,4 +343,6 @@ pub mod size {
 pub mod motion {
     pub const APPEAR_MS: u64 = 220;
     pub const TOOLTIP_MS: u64 = 600;
+    /// A settle in place, with `NavigationEasing` (`accent::navigation`).
+    pub const NAVIGATION_MS: u64 = 260;
 }
