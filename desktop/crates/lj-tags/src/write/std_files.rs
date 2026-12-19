@@ -7,20 +7,32 @@
 // The desktop has no Kotlin platform file of its own; these follow the Android store (names,
 // listing, deletes, free space) and the iOS replacer (rename, both directories synced, reopen and
 // force). std's `File::sync_all` is `fsync`, and `F_FULLFSYNC` on Apple platforms, as the iOS
-// file's `force`. Not ported: keeping the track's creation date and data protection class across
-// the rename (std has no call for them); the permissions are kept.
+// file's `force`. Not ported: the data protection class (an iOS idea).
+//
+// Not in Kotlin: a save never changes what a track's path is. The library keeps tracks that are
+// symbolic links, and files with more than one name. The replacer follows a link to its file and
+// renames over that file, so the link stays a link; a link that leads nowhere or round in a loop
+// is refused. A file with other names, or a linked file on another volume than the store, is not
+// renamed over at all: `way` tells the writer to copy over it from a verified backup instead. And
+// what the system keeps beside the bytes goes with them: the owner and group where the system
+// allows it, the extended attributes (Finder tags and comments, the quarantine mark, Linux's
+// access lists), macOS's access list, the permissions, and the creation date on macOS and
+// Windows. The modification time is the save's, as an in-place patch gives it: the library
+// notices edited files by it.
 //
 // Windows: the same rename. std asks for it with POSIX semantics, so it is one NTFS transaction and
 // goes through while the player itself still reads the old file. Windows shows a file's creation
-// date in Explorer and music programs sort by it, so there it is carried over; the access list is
-// not (the new file has the store's), which matters only for music shared between accounts.
+// date in Explorer and music programs sort by it, so there it is carried over; the access list,
+// the alternate data streams (the "downloaded from the internet" mark) and the attributes other
+// than read-only are not (the new file has the store's), which matters only for music shared
+// between accounts. Nor are a file's other names seen there: std cannot count them on Windows.
 
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::write_files::{AtomicReplacer, RecoveryDirectory, TargetFile};
+use super::write_files::{AtomicReplacer, RecoveryDirectory, ReplaceWay, TargetFile};
 use crate::tag_io::RandomAccessSource;
 
 /// A [`TargetFile`] over a file opened for reading and writing. It does not buffer.
@@ -291,14 +303,233 @@ fn rename_over(staged: &Path, path: &Path) -> io::Result<()> {
     fs::rename(staged, path)
 }
 
-/// Gives the staged file the creation date of the track it is about to replace. Windows only;
-/// a date that cannot be read or set is left alone, it is not worth failing a save for.
-#[cfg(windows)]
-fn keep_creation_date(staged: &Path, track: &fs::Metadata) {
+/// Gives the staged file what the system keeps of the track beside its bytes, before the rename
+/// puts it in the track's place. `real` is the track's own file, `track` what it was found to be.
+/// The owner and the creation date are kept where the system allows; anything else that cannot be
+/// kept fails the replace, the track untouched.
+fn keep_attributes(staged: &Path, real: &Path, track: &fs::Metadata) -> io::Result<()> {
+    let not_kept = |_| io::Error::other("the track's attributes could not be kept");
+    #[cfg(unix)]
+    {
+        let to = OpenOptions::new()
+            .write(true)
+            .open(staged)
+            .map_err(not_kept)?;
+        let from = File::open(real).map_err(not_kept)?;
+        keep_owner(&to, track);
+        extended::copy_attributes(&from, &to).map_err(not_kept)?;
+        to.set_permissions(track.permissions()).map_err(not_kept)?;
+        keep_creation_date(&to, track);
+        // Last: an entry that denies changes to the file must not stop the steps before it.
+        extended::copy_access_list(&from, &to).map_err(not_kept)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = real;
+        #[cfg(windows)]
+        if let Ok(to) = OpenOptions::new().write(true).open(staged) {
+            keep_creation_date(&to, track);
+        }
+        fs::set_permissions(staged, track.permissions()).map_err(not_kept)
+    }
+}
+
+/// The track's owner and group, where the system lets this process give them away: a failure
+/// leaves the store's (this process's own), it is not worth failing a save for.
+#[cfg(unix)]
+fn keep_owner(to: &File, track: &fs::Metadata) {
+    use std::os::unix::fs::{fchown, MetadataExt};
+    if to
+        .metadata()
+        .is_ok_and(|m| m.uid() == track.uid() && m.gid() == track.gid())
+    {
+        return;
+    }
+    if fchown(to, Some(track.uid()), Some(track.gid())).is_err() {
+        // A user may give a file of theirs to any group they are in.
+        let _ = fchown(to, None, Some(track.gid()));
+    }
+}
+
+/// The track's creation date: Explorer, Finder and music programs sort by it, and a tag edit must
+/// not make an old file new. A date that cannot be read or set is left alone. Linux has no call
+/// that sets it.
+#[cfg(any(windows, target_os = "macos"))]
+fn keep_creation_date(to: &File, track: &fs::Metadata) {
+    #[cfg(target_os = "macos")]
+    use std::os::macos::fs::FileTimesExt;
+    #[cfg(windows)]
     use std::os::windows::fs::FileTimesExt;
     let Ok(created) = track.created() else { return };
-    if let Ok(file) = OpenOptions::new().write(true).open(staged) {
-        let _ = file.set_times(fs::FileTimes::new().set_created(created));
+    let _ = to.set_times(fs::FileTimes::new().set_created(created));
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn keep_creation_date(_to: &File, _track: &fs::Metadata) {}
+
+/// macOS: the system's own copier, for exactly the attributes asked for.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod extended {
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::AsRawFd;
+
+    fn copy(from: &File, to: &File, what: libc::copyfile_flags_t) -> io::Result<()> {
+        // SAFETY: two open descriptors, no state; the call reads one and writes the other.
+        let done = unsafe {
+            libc::fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), what)
+        };
+        if done >= 0 {
+            return Ok(());
+        }
+        // A volume that cannot hold them (both files are on it) has none to keep.
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() == Some(libc::ENOTSUP) {
+            Ok(())
+        } else {
+            Err(e)
+        }
+    }
+
+    /// Every extended attribute: Finder's tags and comment, the quarantine mark, a resource fork.
+    pub fn copy_attributes(from: &File, to: &File) -> io::Result<()> {
+        copy(from, to, libc::COPYFILE_XATTR)
+    }
+
+    pub fn copy_access_list(from: &File, to: &File) -> io::Result<()> {
+        copy(from, to, libc::COPYFILE_ACL)
+    }
+}
+
+/// Linux: every extended attribute by name. The access list is one of them
+/// (`system.posix_acl_access`), so it needs no step of its own. Not built on the machine this was
+/// written on; kept to the three calls and their sizes.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod extended {
+    use std::ffi::CStr;
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::AsRawFd;
+
+    /// The bytes a list or get call gives, asked first for their size; tried again while they
+    /// grow between the two calls.
+    fn sized(call: impl Fn(*mut u8, usize) -> isize) -> io::Result<Vec<u8>> {
+        for _ in 0..4 {
+            let size = call(std::ptr::null_mut(), 0);
+            if size < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut buf = vec![0u8; size as usize];
+            let got = call(buf.as_mut_ptr(), buf.len());
+            if got >= 0 {
+                buf.truncate(got as usize);
+                return Ok(buf);
+            }
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::ERANGE) {
+                return Err(e);
+            }
+        }
+        Err(io::Error::from_raw_os_error(libc::ERANGE))
+    }
+
+    pub fn copy_attributes(from: &File, to: &File) -> io::Result<()> {
+        let (src, dst) = (from.as_raw_fd(), to.as_raw_fd());
+        // SAFETY: `buf` holds `len` writable bytes, or is null with `len` 0.
+        let names = match sized(|buf, len| unsafe { libc::flistxattr(src, buf.cast(), len) }) {
+            Ok(names) => names,
+            // A file system without them (both files are on it) has none to keep.
+            Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        for name in names.split_inclusive(|&b| b == 0) {
+            let Ok(name) = CStr::from_bytes_with_nul(name) else {
+                continue;
+            };
+            // SAFETY: as above; `name` ends in its NUL.
+            let value =
+                sized(|buf, len| unsafe { libc::fgetxattr(src, name.as_ptr(), buf.cast(), len) })?;
+            // SAFETY: `value` is `value.len()` readable bytes.
+            let done = unsafe {
+                libc::fsetxattr(dst, name.as_ptr(), value.as_ptr().cast(), value.len(), 0)
+            };
+            // Labels the system sets (SELinux's, the kernel's trusted names) are its to give.
+            let system = [b"security.".as_slice(), b"trusted.".as_slice()]
+                .into_iter()
+                .any(|p| name.to_bytes().starts_with(p));
+            if done != 0 && !system {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn copy_access_list(_from: &File, _to: &File) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Other Unix systems: nothing beyond the owner and the permissions (the app is not built there).
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+mod extended {
+    use std::fs::File;
+    use std::io;
+
+    pub fn copy_attributes(_from: &File, _to: &File) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub fn copy_access_list(_from: &File, _to: &File) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The track's own file: its path, or for a link the file at the end of it. `linked` says which.
+struct RealFile {
+    path: PathBuf,
+    found: fs::Metadata,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    linked: bool,
+}
+
+/// An error that names the case for a link that leads nowhere or round in a loop, and for a track
+/// that is not a plain file. Nothing is changed.
+fn real_file(path: &Path) -> io::Result<RealFile> {
+    let unreadable = |_| io::Error::other("the track's attributes could not be read");
+    let linked = fs::symlink_metadata(path)
+        .map_err(unreadable)?
+        .file_type()
+        .is_symlink();
+    let real = if linked {
+        fs::canonicalize(path)
+            .map_err(|_| io::Error::other("the track is a link that leads to no file"))?
+    } else {
+        path.to_path_buf()
+    };
+    let found = fs::symlink_metadata(&real).map_err(unreadable)?;
+    if !found.is_file() {
+        return Err(io::Error::other("the track is not a file"));
+    }
+    Ok(RealFile {
+        path: real,
+        found,
+        linked,
+    })
+}
+
+/// Whether the file has a name besides the one being saved. Windows: not known to std, so no.
+fn has_other_names(found: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        found.nlink() > 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = found;
+        false
     }
 }
 
@@ -360,22 +591,63 @@ impl RenameReplacer {
     }
 }
 
-impl AtomicReplacer for RenameReplacer {
-    fn replace(&self, key: &str, staged_name: &str) -> io::Result<Box<dyn TargetFile>> {
+impl RenameReplacer {
+    /// Whether the store's volume holds `real`, so a rename can reach it.
+    #[cfg(unix)]
+    fn reaches(&self, real: &RealFile) -> io::Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(fs::metadata(&self.store_root)?.dev() == real.found.dev())
+    }
+
+    /// The track's folder was checked with the store by `for_volume`; a link may lead off it.
+    #[cfg(windows)]
+    fn reaches(&self, real: &RealFile) -> io::Result<bool> {
+        if !real.linked {
+            return Ok(true);
+        }
+        Ok(same_windows_volume(
+            &fs::canonicalize(&self.store_root)?,
+            &real.path,
+        ))
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn reaches(&self, _real: &RealFile) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn inspect(&self, key: &str) -> io::Result<(RealFile, ReplaceWay)> {
         let path = (self.resolve)(key).ok_or_else(|| io::Error::other("not a writable track"))?;
+        let real = real_file(&path)?;
+        let way = if has_other_names(&real.found) || !self.reaches(&real)? {
+            ReplaceWay::CopyOver
+        } else {
+            ReplaceWay::Rename
+        };
+        Ok((real, way))
+    }
+}
+
+impl AtomicReplacer for RenameReplacer {
+    fn way(&self, key: &str) -> io::Result<ReplaceWay> {
+        Ok(self.inspect(key)?.1)
+    }
+
+    fn replace(&self, key: &str, staged_name: &str) -> io::Result<Box<dyn TargetFile>> {
+        let (real, way) = self.inspect(key)?;
+        if way != ReplaceWay::Rename {
+            return Err(io::Error::other(
+                "the track has other names or is on another volume; a rename would not reach it",
+            ));
+        }
         let staged = self.store_root.join(staged_name);
-        let track = fs::metadata(&path)
-            .map_err(|_| io::Error::other("the track's attributes could not be read"))?;
-        #[cfg(windows)]
-        keep_creation_date(&staged, &track);
-        fs::set_permissions(&staged, track.permissions())
-            .map_err(|_| io::Error::other("the track's attributes could not be kept"))?;
-        rename_over(&staged, &path)?;
-        if let Some(parent) = path.parent() {
+        keep_attributes(&staged, &real.path, &real.found)?;
+        rename_over(&staged, &real.path)?;
+        if let Some(parent) = real.path.parent() {
             sync_directory(parent)?;
         }
         sync_directory(&self.store_root)?;
-        let replaced = FileTargetFile::open(&path)?;
+        let replaced = FileTargetFile::open(&real.path)?;
         // The attributes set on the staged file are metadata a directory sync may not cover.
         replaced.force()?;
         Ok(Box::new(replaced))

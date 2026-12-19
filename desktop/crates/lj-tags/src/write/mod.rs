@@ -26,5 +26,5 @@ pub use std_files::{sync_directory, FileRecoveryDirectory, FileTargetFile, Renam
 pub use tag_recovery::{KeptCopy, Outcome, TagRecovery, TrackCondition};
 pub use write_files::{
     is_storage_full, read, storage_full, AppendingSink, AtomicReplacer, FileOps, RecoveryDirectory,
-    TargetFile,
+    ReplaceWay, TargetFile,
 };
