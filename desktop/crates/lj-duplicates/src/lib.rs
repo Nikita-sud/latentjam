@@ -32,8 +32,8 @@ pub use groups::{
 };
 pub use merge::{
     can_delete_duplicate_files, carry_smart_exclusions, duplicate_copies_to_remove, has_file,
-    merge_duplicate_group, merged_membership, perform_duplicate_merge, undo_merge, MergeError,
-    MergeHooks, MergeJournal, MergeOutcome,
+    journal_without, merge_duplicate_group, merged_membership, perform_duplicate_merge, undo_merge,
+    MergeError, MergeHooks, MergeJournal, MergeOutcome,
 };
 pub use scan::{
     audio_duplicate_groups, find_audio_duplicates, is_duplicate_pair, is_duplicate_verdict,
