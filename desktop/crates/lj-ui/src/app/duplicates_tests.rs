@@ -1042,3 +1042,56 @@ fn the_trash_stopping_at_the_second_file_keeps_the_rest_and_undo_puts_them_back(
 fn the_trash_refusing_the_first_file_leaves_the_others_gone_and_merged() {
     trash_stops("trash-first", 1, false);
 }
+
+/// A window over the two copies, the MP3 hearted and in a playlist, with the merge asked for and
+/// its task (not yet run).
+fn merge_asked(root: &Path) -> (App, iced::Task<Message>, String, String) {
+    let data = root.join("data");
+    let tracks = tracks(root);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    favorites_in(&data)
+        .add_all(&[lj_history::TrackId::new(&mp3)])
+        .expect("heart");
+    playlists_in(&data)
+        .create("Mix", &[lj_library::TrackId::new(&mp3)])
+        .expect("playlist");
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(root);
+    find(&r, &mut a, &root.join("vectors"));
+    assert_eq!(a.dups.groups.len(), 1, "one group of two copies");
+    let _ = a.update(dp(Dp::AskKeepAll));
+    assert!(matches!(a.x.dialog, Some(Dialog::Duplicates(_))));
+    let task = a.update(dp(Dp::Merge));
+    assert!(a.dups.busy);
+    (a, task, flac, mp3)
+}
+
+/// Hidden tracks that could not be read do not make the merged copy "shown again": where it went
+/// is not forgotten.
+#[cfg(unix)]
+#[test]
+fn hidden_tracks_that_could_not_be_read_forget_no_merge() {
+    let root = scratch("hidden-unread");
+    let (mut a, task, flac, mp3) = merge_asked(&root);
+    for m in finish(task) {
+        let _ = a.update(m);
+    }
+    let data = root.join("data");
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    let record = data.join(lj_backup::merges::DUPLICATE_MERGES_FILE);
+    let before = std::fs::read(&record).unwrap();
+    // The hidden tracks' file cannot be read (a folder in its place) when the lists are read.
+    let hidden = data.join(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME);
+    std::fs::remove_file(&hidden).unwrap();
+    std::fs::create_dir_all(&hidden).unwrap();
+    a.x.stores = super::super::data::Stores::open(&data);
+    // The library as it shows with nothing hidden: the MP3 among the tracks.
+    a.lib = Arc::new(Lib::build(Arc::from(tracks(&root))));
+    for m in finish(a.duplicates_after_library()) {
+        let _ = a.update(m);
+    }
+    assert_eq!(std::fs::read(&record).unwrap(), before);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}

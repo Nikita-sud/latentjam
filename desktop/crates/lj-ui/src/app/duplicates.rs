@@ -698,7 +698,10 @@ impl App {
     pub(super) fn duplicates_after_library(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         let dir = self.deps.dirs.data.clone();
-        if dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE).exists() {
+        // Hidden tracks that could not be read would show every merged copy as shown again, and
+        // forget where each went: the record waits until they read.
+        if self.x.stores.hidden_known && dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE).exists()
+        {
             // A merged copy the library shows again is a track of its own again.
             let shown: Vec<String> = self.lib.tracks.iter().map(|t| t.id.0.clone()).collect();
             let hidden = self.x.stores.hidden_set.clone();
