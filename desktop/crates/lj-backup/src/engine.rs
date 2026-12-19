@@ -336,8 +336,6 @@ struct Stores {
     searches: RecentSearches<MemoryLinesStore>,
     hidden: BTreeSet<String>,
     exclusions: SmartExclusions<MemoryLinesStore>,
-    /// The exclusions' store, shared: it holds what they wrote.
-    exclusions_lines: MemoryLinesStore,
     dismissals: Option<String>,
     merges: Option<String>,
 }
@@ -361,7 +359,6 @@ impl Stores {
             ),
             None => BTreeSet::new(),
         };
-        let exclusions_lines = MemoryLinesStore::new(lines(files, names::SMART_EXCLUSIONS));
         Ok(Stores {
             playlists,
             favorites: lj_history::favorites::Favorites::new(MemoryLinesStore::new(lines(
@@ -374,8 +371,10 @@ impl Stores {
             ))),
             searches: RecentSearches::new(MemoryLinesStore::new(searches)),
             hidden,
-            exclusions: SmartExclusions::new(exclusions_lines.clone()),
-            exclusions_lines,
+            exclusions: SmartExclusions::new(MemoryLinesStore::new(lines(
+                files,
+                names::SMART_EXCLUSIONS,
+            ))),
             dismissals: files
                 .get(DUPLICATE_DISMISSALS_FILE)
                 .and_then(Option::as_ref)
@@ -493,6 +492,19 @@ fn playlist_lines_with_kept(current: Vec<String>, kept: &[String]) -> Vec<String
     for line in kept {
         if is_unread_playlist_line(line) && present.insert(line.clone()) {
             out.push(line.clone());
+        }
+    }
+    out
+}
+
+/// The lines of `smart_exclusions.txt` a restore starts from: the device's own, then the backup's
+/// kept lines it does not hold yet (the store writes them back after its exclusions).
+fn exclusion_lines_with_kept(current: Vec<String>, kept: &[String]) -> Vec<String> {
+    let mut present: HashSet<String> = current.iter().cloned().collect();
+    let mut out = current;
+    for line in lj_history::smart_exclusions::unread_lines(kept) {
+        if present.insert(line.clone()) {
+            out.push(line);
         }
     }
     out
@@ -623,6 +635,10 @@ pub fn capture<L: BackupLibrary + ?Sized>(
             .into_iter()
             .filter(|line| is_unread_playlist_line(line))
             .collect(),
+        kept_exclusion_lines: lj_history::smart_exclusions::unread_lines(&lines(
+            files,
+            names::SMART_EXCLUSIONS,
+        )),
         heart_times: Some(heart_times),
         kept_heart_time_lines,
         complete: true,
@@ -1097,11 +1113,18 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
             track_ids: tracks,
             artists,
         };
+        // The backup's unread lines join the device's before the store reads them, so it keeps
+        // them as it keeps its own (in both modes, as the playlists' and the log's).
+        let store = MemoryLinesStore::new(exclusion_lines_with_kept(
+            lines(files, names::SMART_EXCLUSIONS),
+            &snapshot.kept_exclusion_lines,
+        ));
+        let exclusions = SmartExclusions::new(store.clone());
         match mode {
-            RestoreMode::Replace => stores.exclusions.replace(&imported)?,
-            RestoreMode::Merge => stores.exclusions.merge(&imported)?,
+            RestoreMode::Replace => exclusions.replace(&imported)?,
+            RestoreMode::Merge => exclusions.merge(&imported)?,
         }
-        let lines = stores.exclusions_lines.snapshot();
+        let lines = store.snapshot();
         writes.push((names::SMART_EXCLUSIONS, lines.join("\n").into_bytes()));
         report.completed_sections.push(Section::SmartExclusions);
     }

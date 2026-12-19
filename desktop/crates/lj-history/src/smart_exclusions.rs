@@ -130,6 +130,12 @@ fn parse(lines: &[String]) -> (SmartExclusionState, Vec<String>) {
     (state, unread)
 }
 
+/// The lines of [lines] that name no exclusion and that the store keeps as they are, in file
+/// order (empty ones aside): what a backup carries of the file beyond the exclusions.
+pub fn unread_lines(lines: &[String]) -> Vec<String> {
+    parse(lines).1
+}
+
 struct Inner<S> {
     store: S,
     loaded: bool,

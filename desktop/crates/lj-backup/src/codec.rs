@@ -12,9 +12,9 @@
 //!
 //! The desktop carries one thing more, where the phone's reader skips it: the "K" record's key
 //! list (tolerant on the phone, `decodeAppearance` and `backupValue`) holds the lines of the
-//! listening log and of the playlists that the desktop's stores keep without reading them, and
-//! the pairs of a later build this one does not know, so nothing the stores keep is left out of a
-//! backup and a phone's later settings come back to it. It holds the time each heart was given
+//! listening log, of the playlists and of the SMART exclusions that the desktop's stores keep
+//! without reading them, and the pairs of a later build this one does not know, so nothing the
+//! stores keep is left out of a backup and a phone's later settings come back to it. It holds the time each heart was given
 //! (`favorite_times.txt`) as well, by the heart's place among the "F" records, with the lines of
 //! that file this build does not read.
 //!
@@ -85,6 +85,8 @@ const MAX_OUTPUT_LEVELS_CHARS: usize = 64 * 1024;
 /// drops unknown ones), so a backup that carries them still restores on the phone.
 const HISTORY_KEPT_KEY: &str = "history_kept";
 const PLAYLISTS_KEPT_KEY: &str = "playlists_kept";
+/// The lines of `smart_exclusions.txt` that this build keeps without reading them, as the log's.
+const EXCLUSIONS_KEPT_KEY: &str = "exclusions_kept";
 /// The heart times, the desktop's as well: `<place>:<epoch ms>` for each heart with a time, in the
 /// order the times were first recorded, joined by `,`; the place is the heart's among the "F"
 /// records, from 0. Present (perhaps empty) in every backup the desktop makes, so a replace can
@@ -103,7 +105,7 @@ const RECORD_COUNTS_KEY: &str = "record_counts";
 /// The records [`RECORD_COUNTS_KEY`] counts, in the order it lists them.
 const COUNTED_RECORDS: [&str; 9] = ["T", "P", "H", "Q", "D", "X", "A", "F", "N"];
 /// Every key of the "K" list this build reads; any other pair is kept as it was read.
-const KNOWN_LOOK_KEYS: [&str; 20] = [
+const KNOWN_LOOK_KEYS: [&str; 21] = [
     "accent",
     "black",
     "cloud",
@@ -121,6 +123,7 @@ const KNOWN_LOOK_KEYS: [&str; 20] = [
     EQUALIZER_PRESETS_KEY,
     HISTORY_KEPT_KEY,
     PLAYLISTS_KEPT_KEY,
+    EXCLUSIONS_KEPT_KEY,
     HEART_TIMES_KEY,
     HEART_TIMES_KEPT_KEY,
     RECORD_COUNTS_KEY,
@@ -255,6 +258,9 @@ pub struct Snapshot {
     pub kept_history_lines: Vec<String>,
     /// The playlist store's lines this build cannot read, in file order; as the log's.
     pub kept_playlist_lines: Vec<String>,
+    /// The lines of `smart_exclusions.txt` this build reads as no exclusion (a later build's, or
+    /// a damaged one), in file order; as the log's.
+    pub kept_exclusion_lines: Vec<String>,
     /// When each heart with a time was given: (its favourite's track reference id, epoch ms), in
     /// the order the times were first recorded; every id is one of
     /// [`favorite_track_reference_ids`](Self::favorite_track_reference_ids), once. `None`: the
@@ -289,6 +295,7 @@ impl Snapshot {
             duplicate_verdicts: Vec::new(),
             kept_history_lines: Vec::new(),
             kept_playlist_lines: Vec::new(),
+            kept_exclusion_lines: Vec::new(),
             heart_times: None,
             kept_heart_time_lines: Vec::new(),
             complete: true,
@@ -563,6 +570,12 @@ fn encode_look(snapshot: &Snapshot) -> String {
             encode_kept_lines(&snapshot.kept_playlist_lines)
         ));
     }
+    if !snapshot.kept_exclusion_lines.is_empty() {
+        look.push_str(&format!(
+            ";{EXCLUSIONS_KEPT_KEY}={}",
+            encode_kept_lines(&snapshot.kept_exclusion_lines)
+        ));
+    }
     if let Some(times) = &snapshot.heart_times {
         look.push_str(&format!(
             ";{HEART_TIMES_KEY}={}",
@@ -628,6 +641,7 @@ pub fn encode(snapshot: &Snapshot) -> Result<String, FormatError> {
         // An export makes them fit first (`fit_kept`); a snapshot given as it is may not.
         let kept = !snapshot.kept_history_lines.is_empty()
             || !snapshot.kept_playlist_lines.is_empty()
+            || !snapshot.kept_exclusion_lines.is_empty()
             || !snapshot.kept_heart_time_lines.is_empty()
             || snapshot.heart_times.as_ref().is_some_and(|t| !t.is_empty());
         if kept && encode_field(&look).is_err() {
@@ -922,6 +936,7 @@ struct LookRecord {
     presets: Option<Vec<CustomEqualizerPreset>>,
     kept_history: Vec<String>,
     kept_playlists: Vec<String>,
+    kept_exclusions: Vec<String>,
     kept_heart_times: Vec<String>,
     /// The heart times' value as written: read once the "F" records are.
     heart_times: Option<String>,
@@ -1134,6 +1149,7 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 };
                 let kept_history = kept(HISTORY_KEPT_KEY)?;
                 let kept_playlists = kept(PLAYLISTS_KEPT_KEY)?;
+                let kept_exclusions = kept(EXCLUSIONS_KEPT_KEY)?;
                 let kept_heart_times = kept(HEART_TIMES_KEPT_KEY)?;
                 let heart_times = look_value(&encoded, HEART_TIMES_KEY).map(str::to_owned);
                 let record_counts = look_value(&encoded, RECORD_COUNTS_KEY).map(str::to_owned);
@@ -1145,6 +1161,7 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
                 look = Some(LookRecord {
                     kept_history,
                     kept_playlists,
+                    kept_exclusions,
                     kept_heart_times,
                     heart_times,
                     record_counts,
@@ -1401,6 +1418,7 @@ fn decode_text(text: &str) -> Result<Result<Snapshot, CutShort>, FormatError> {
     snapshot.settings = s;
     snapshot.kept_history_lines = look.kept_history;
     snapshot.kept_playlist_lines = look.kept_playlists;
+    snapshot.kept_exclusion_lines = look.kept_exclusions;
     snapshot.kept_heart_time_lines = look.kept_heart_times;
     snapshot.heart_times = match look.heart_times {
         None => None,
@@ -1431,7 +1449,8 @@ const MAX_LOOK_BYTES: usize = (MAX_ENCODED_FIELD_CHARS - 1) / 2;
 
 /// Makes the kept lines and the heart times fit in the "K" field, so the backup is made whatever
 /// their number: as many as fit, in a fixed order — the heart times first (data this build reads,
-/// a few bytes each), then the heart times' unread lines, the playlists', and the listening log's,
+/// a few bytes each), then the heart times' unread lines, the playlists', the SMART exclusions',
+/// and the listening log's,
 /// each in its own order; one that does not fit is left out and the next ones are still tried.
 /// Returns how many were left out (0 when everything fits, as almost always).
 pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
@@ -1444,6 +1463,7 @@ pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
     let times = snapshot.heart_times.take();
     let heart_lines = std::mem::take(&mut snapshot.kept_heart_time_lines);
     let playlist_lines = std::mem::take(&mut snapshot.kept_playlist_lines);
+    let exclusion_lines = std::mem::take(&mut snapshot.kept_exclusion_lines);
     let history_lines = std::mem::take(&mut snapshot.kept_history_lines);
     let base = encode_look(snapshot).len();
     let mut room = MAX_LOOK_BYTES.saturating_sub(base);
@@ -1495,6 +1515,8 @@ pub fn fit_kept(snapshot: &mut Snapshot) -> usize {
     snapshot.kept_heart_time_lines = pick(heart_lines, kept);
     let kept = take(PLAYLISTS_KEPT_KEY, hex_costs(&playlist_lines), false);
     snapshot.kept_playlist_lines = pick(playlist_lines, kept);
+    let kept = take(EXCLUSIONS_KEPT_KEY, hex_costs(&exclusion_lines), false);
+    snapshot.kept_exclusion_lines = pick(exclusion_lines, kept);
     let kept = take(HISTORY_KEPT_KEY, hex_costs(&history_lines), false);
     snapshot.kept_history_lines = pick(history_lines, kept);
     left_out
@@ -1598,6 +1620,7 @@ pub fn validate(snapshot: &Snapshot) -> Result<(), FormatError> {
             .kept_history_lines
             .iter()
             .chain(&snapshot.kept_playlist_lines)
+            .chain(&snapshot.kept_exclusion_lines)
             .chain(&snapshot.kept_heart_time_lines)
     };
     if version < FIRST_VERSION_WITH_APPEARANCE
