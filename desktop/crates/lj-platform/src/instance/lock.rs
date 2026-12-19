@@ -12,7 +12,8 @@
 //! `LockFileEx` on Windows), held by the open file: the system lets go of it when the process
 //! ends in any way, a crash or a kill included, so no stale lock is ever left behind (a file with
 //! a process number in it would be). The file is opened so that a program started by this one
-//! (the analysis worker) does not inherit it.
+//! (the analysis worker) does not inherit it. (A process being started shares it only until its
+//! program runs: a lock dropped in that moment stays held a moment longer, never shorter.)
 //!
 //! A folder on a file system that keeps no such locks (some network shares) cannot be guarded:
 //! the program then runs as before this lock, and says so in its log. On Linux an NFS share
@@ -115,9 +116,15 @@ mod tests {
         d
     }
 
-    /// The other half of the tests below: does nothing unless started by them. `try`: tries the
-    /// lock once and says what it found in `said`; `hold`: takes it, says `held`, and waits to
-    /// be killed (a crash: nothing of this process lets go of the lock).
+    /// The other half of the tests below: does nothing unless started by them.
+    ///
+    /// The lock that a test lets go of is held in a process like this one, which starts nothing
+    /// while it lets go: a process started meanwhile by another thread shares the open files of
+    /// the one that starts it until it runs its own program (the descriptors kept from it are
+    /// closed only then), and so holds their locks for that moment. The tests of this binary run
+    /// side by side and start processes all the time, so a lock dropped in the test binary itself
+    /// is now and then still held a moment later; that only ever keeps a lock longer, never
+    /// gives one to a second holder.
     #[test]
     fn the_lock_in_a_process_of_its_own() {
         let (Some(dir), Some(mode)) = (std::env::var_os(CHILD_DIR), std::env::var_os(CHILD_MODE))
@@ -125,18 +132,68 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let said = dir.join(format!("said-{}", mode.to_string_lossy()));
-        let found = lock_data_folder(&dir, |_| false);
-        let word = match &found {
+        let mode = mode.to_string_lossy().into_owned();
+        match mode.as_str() {
+            // Tries the lock once and says what it found.
+            "try" => say(&dir, &mode, word(&lock_data_folder(&dir, |_| false))),
+            // Takes it, says so, and waits to be killed (a crash: nothing of this process lets
+            // go of the lock).
+            "hold" => {
+                let found = lock_data_folder(&dir, |_| false);
+                say(&dir, &mode, word(&found));
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            // Takes it and starts a process that lives on (`idle`); at `go` lets go of the lock
+            // and says so, and lives on itself until `end`: the drop frees the folder, not the
+            // end of this process or of the one it started.
+            "let-go" => {
+                let found = lock_data_folder(&dir, |_| false);
+                let mut idle = child(&dir, "idle");
+                say(&dir, &mode, word(&found));
+                wait_for(&dir.join("go"));
+                drop(found);
+                say(&dir, &mode, "let go");
+                wait_for(&dir.join("end"));
+                idle.wait().unwrap();
+            }
+            // Started by `let-go` while it holds the lock: lives until `end`.
+            "idle" => {
+                say(&dir, &mode, "idle");
+                wait_for(&dir.join("end"));
+            }
+            // The waits of one process on a lock it holds itself (see the test that starts it).
+            "wait" => say(&dir, &mode, &waits_in_one_process(&dir)),
+            _ => panic!("no such mode: {mode}"),
+        }
+    }
+
+    fn word(found: &Locked) -> &'static str {
+        match found {
             Locked::Held(_) => "held",
             Locked::Busy => "busy",
             Locked::Unguarded(_) => "unguarded",
-        };
-        std::fs::write(&said, word).unwrap();
-        if mode == "hold" {
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-            }
+        }
+    }
+
+    /// Says `word` for `mode`: whole or not at all (written aside, then renamed).
+    fn say(dir: &Path, mode: &str, word: &str) {
+        let part = dir.join(format!("said-{mode}.part"));
+        std::fs::write(&part, word).unwrap();
+        std::fs::rename(&part, dir.join(format!("said-{mode}"))).unwrap();
+    }
+
+    /// Waits until `file` is there, as long as a slow machine may need (a minute).
+    fn wait_for(file: &Path) {
+        let started = Instant::now();
+        while !file.exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{}: never came",
+                file.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -180,17 +237,31 @@ mod tests {
         said(dir, "try")
     }
 
-    /// A second process finds the folder busy while the first holds it, and free once it let go.
+    /// A second process finds the folder busy while the first holds it, and free once it let go,
+    /// while the first and a process it started when it held the lock still run.
     #[test]
     fn a_second_process_finds_the_folder_busy_until_the_first_lets_go() {
         let dir = temp("two");
+        let mut first = child(&dir, "let-go");
+        assert_eq!(said(&dir, "let-go"), "held");
+        assert_eq!(said(&dir, "idle"), "idle");
+        assert_eq!(try_in_child(&dir), "busy");
+        std::fs::write(dir.join("go"), b"").unwrap();
+        assert_eq!(said(&dir, "let-go"), "let go");
+        assert_eq!(try_in_child(&dir), "held");
+        std::fs::write(dir.join("end"), b"").unwrap();
+        assert!(first.wait().unwrap().success());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The lock file is the data folder's own.
+    #[test]
+    fn the_lock_file_is_in_the_data_folder() {
+        let dir = temp("path");
         let Locked::Held(lock) = lock_data_folder(&dir, |_| false) else {
-            panic!("the first lock was not taken");
+            panic!("the lock was not taken");
         };
         assert_eq!(lock.path(), dir.join(LOCK_FILE));
-        assert_eq!(try_in_child(&dir), "busy");
-        drop(lock);
-        assert_eq!(try_in_child(&dir), "held");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -208,36 +279,46 @@ mod tests {
     }
 
     /// In one process too a second take of the lock is refused (each open of the file is a
-    /// holder of its own), and the wait is asked before each new try.
+    /// holder of its own), and the wait is asked before each new try. Run in a process of its
+    /// own, which starts nothing while it lets go of the lock (see the other half above).
     #[test]
     fn a_held_folder_is_tried_again_while_the_wait_says_so() {
         let dir = temp("wait");
-        let Locked::Held(lock) = lock_data_folder(&dir, |_| false) else {
-            panic!("the first lock was not taken");
+        let mut c = child(&dir, "wait");
+        assert!(c.wait().unwrap().success());
+        assert_eq!(
+            said(&dir, "wait"),
+            "held after rounds [0, 1, 2]; busy after 4 rounds"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The body of the test above: what it found, in words.
+    fn waits_in_one_process(dir: &Path) -> String {
+        let Locked::Held(lock) = lock_data_folder(dir, |_| false) else {
+            return "the first lock was not taken".into();
         };
         let mut asked = Vec::new();
         let mut lock = Some(lock);
-        let found = lock_data_folder(&dir, |round| {
+        let found = lock_data_folder(dir, |round| {
             asked.push(round);
             if round == 2 {
                 // The first holder ends while the second waits.
                 lock.take();
             }
-            true
+            // Never for long: a lock that stays taken ends the test with what it found.
+            round < 100
         });
-        assert!(matches!(found, Locked::Held(_)));
-        assert_eq!(asked, [0, 1, 2]);
         let mut rounds = 0;
-        let _held = found;
-        assert!(matches!(
-            lock_data_folder(&dir, |_| {
-                rounds += 1;
-                rounds < 4
-            }),
-            Locked::Busy
-        ));
-        assert_eq!(rounds, 4);
-        let _ = std::fs::remove_dir_all(&dir);
+        let again = lock_data_folder(dir, |_| {
+            rounds += 1;
+            rounds < 4
+        });
+        format!(
+            "{} after rounds {asked:?}; {} after {rounds} rounds",
+            word(&found),
+            word(&again)
+        )
     }
 
     /// A data folder whose lock file cannot be made is not guarded, and says why.
