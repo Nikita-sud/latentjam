@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::io;
 
 use super::journal::{Journal, JournalRecord, JournalState};
-use super::patch_backup::PatchBackup;
+use super::patch_backup::{HeldBytes, PatchBackup};
 use super::tag_recovery::{Outcome, TagRecovery};
 use super::write_files::{
     is_storage_full, length, read, AppendingSink, AtomicReplacer, FileOps, RecoveryDirectory,
@@ -263,6 +263,7 @@ impl<'a> DurableWriter<'a> {
         // Journaled before the first byte is put back, so a crash from here on is recovered as
         // the roll-back the writer began. Roll back all the same if it fails.
         let rolling_back = record.with_state(JournalState::RollingBack);
+        self.hold(&record, c.target, plan);
         let _ = self.journal.append(&rolling_back);
         match self
             .recovery
@@ -434,6 +435,23 @@ impl<'a> DurableWriter<'a> {
         };
         self.journal.append(&prepared)?;
         Ok(prepared)
+    }
+
+    /// Keeps what the target holds at the patch's writes now, durably, before the roll-back of a
+    /// patch that did not verify: a crash in that roll-back can then tell a write storage did not
+    /// keep as written from someone else's edit ([`PatchBackup::judge`]). Best effort: without
+    /// it such a byte is left for the user to decide on. Not a Kotlin port.
+    fn hold(&self, record: &JournalRecord, target: &dyn TargetFile, plan: &InPlacePatch) {
+        let _ = (|| -> io::Result<()> {
+            let Some(held) = HeldBytes::capture(target, plan.writes())? else {
+                return Ok(());
+            };
+            let file = self.directory.create(&record.held_name())?;
+            file.write_at(0, &held.encode())?;
+            file.force()?;
+            drop(file);
+            self.directory.sync()
+        })();
     }
 
     /// Removes a save that never touched its track. The journal goes first, durably.

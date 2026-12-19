@@ -354,6 +354,9 @@ tag_read_only = tag_problem_read_only_storage
 tag_failed = info_edit_failed
 tag_no_space = info_edit_no_space
 tag_recovery_pending = info_edit_recovery_pending
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+tag_changed_since : This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
 ## A snack after the tags were written.
 tags_saved : Tags saved
 stats_lately = stats_section_lately

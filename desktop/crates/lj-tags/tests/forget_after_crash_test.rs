@@ -16,9 +16,10 @@ mod support;
 use std::collections::BTreeMap;
 
 use lj_tags::write::{
-    AtomicReplacer, DurableWriter, JournalState, KeptCopy, TagRecovery, TrackCondition, WriteResult,
+    AtomicReplacer, DurableWriter, JournalState, KeptCopy, Outcome, TagRecovery, TrackCondition,
+    WriteResult,
 };
-use support::crash_harness::{ids, recover_all, TRACK};
+use support::crash_harness::{ids, left_for_forget, recover_all, TRACK};
 use support::wrappers::FlippingFile;
 use support::write_fixtures::{self, Case};
 use support::{catch_power_loss, FaultFiles};
@@ -122,7 +123,12 @@ fn check(
     // Finish, on another copy.
     let finish = files.copy();
     finish.set_crash_at(0);
-    recover_all(&finish, atomic);
+    // A write storage did not keep as written, before the writer read it back, is left for the
+    // user to decide on (only a save through the flipping file, whose edit is the original).
+    if recover_all(&finish, atomic) == [Outcome::Stuck] && original == edited {
+        left_for_forget(&finish, original, place);
+        return;
+    }
     assert!(
         whole(&finish.track_bytes(TRACK)),
         "{place}: Finish left a torn track"

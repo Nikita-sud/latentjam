@@ -273,6 +273,12 @@ ro: Se salvează în fișierul propriu-zis, așa că orice aplicație vede corec
 en: will be removed
 ro: va fi eliminat
 
+[tag_changed_since]
+## The Edit tags form could not save: the file's tags are no longer what the form was filled
+## from (an interrupted earlier save was finished, or another program changed the file).
+en: This file's tags changed after the form was opened. Close the form and open it again to see them as they are now.
+ro: Etichetele acestui fișier s-au schimbat după ce formularul a fost deschis. Închide formularul și deschide-l din nou ca să le vezi așa cum sunt acum.
+
 [tags_saved]
 ## A snack after the tags were written.
 en: Tags saved

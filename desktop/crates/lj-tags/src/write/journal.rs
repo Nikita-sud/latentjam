@@ -129,6 +129,12 @@ impl JournalRecord {
     pub fn backup_name(&self) -> String {
         format!("{}.backup", self.write_id)
     }
+
+    /// What the writer read back of a patch that did not verify ([`super::HeldBytes`]). Not a
+    /// Kotlin port.
+    pub fn held_name(&self) -> String {
+        format!("{}.held", self.write_id)
+    }
 }
 
 pub const SUFFIX: &str = ".journal";
