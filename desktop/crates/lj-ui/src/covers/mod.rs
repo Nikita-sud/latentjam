@@ -3,8 +3,8 @@
 
 //! Cover pictures, away from the window's thread. A request names a file and a size in device
 //! pixels; a few low-priority workers read the embedded picture (lj-tags), decode it (JPEG or
-//! PNG), scale it, round its corners in the pixels (tiny-skia does not clip images to a radius)
-//! and keep the result on disk, keyed by the file's path, size and modification time, so a
+//! PNG here; WebP, GIF, BMP and HEIC through `lj_platform::pictures`), scale it, round its
+//! corners in the pixels (tiny-skia does not clip images to a radius) and keep the result on disk, keyed by the file's path, size and modification time, so a
 //! changed file gets new thumbnails and an unchanged one never decodes again. The window keeps a
 //! bounded set of ready images in memory.
 
@@ -131,7 +131,7 @@ impl Covers {
         self.ask(thumb, path, accent, false)
     }
 
-    /// Asks for a thumbnail of a JPEG or PNG file (a playlist's own cover).
+    /// Asks for a thumbnail of a picture file (a playlist's own cover).
     pub fn request_picture(&self, thumb: Thumb, path: &Path) {
         self.ask(thumb, path, false, true)
     }
@@ -383,13 +383,19 @@ fn decode_picture(path: &Path) -> Option<image::RgbaImage> {
     decode_bytes(&fs::read(path).ok()?)
 }
 
+/// JPEG and PNG by our own decoder; WebP, GIF (its first frame), BMP and HEIC through the
+/// system's where it has one (`lj_platform::pictures`), bounded the same.
 fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let format = image::guess_format(bytes).ok()?;
-    if !matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png) {
-        return None;
+    match image::guess_format(bytes) {
+        Ok(format @ (image::ImageFormat::Jpeg | image::ImageFormat::Png)) => {
+            let img = image::load_from_memory_with_format(bytes, format).ok()?;
+            Some(img.to_rgba8())
+        }
+        _ => {
+            let p = lj_platform::pictures::decode(bytes, lj_tags::MAX_COVER_BYTES as usize)?;
+            image::RgbaImage::from_raw(p.width, p.height, p.rgba)
+        }
     }
-    let img = image::load_from_memory_with_format(bytes, format).ok()?;
-    Some(img.to_rgba8())
 }
 
 /// Scaled so its longer side is at most `side`.
@@ -600,6 +606,28 @@ mod tests {
         // A thumbnail of another size is not taken.
         assert_eq!(read_thumb(&t, 3), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bmp_cover_is_decoded_past_the_jpeg_and_png_path() {
+        // 2 × 1, 24-bit, bottom-up: a red pixel and a blue one, the row padded to 8 bytes.
+        let mut bmp = b"BM".to_vec();
+        bmp.extend_from_slice(&(14u32 + 40 + 8).to_le_bytes());
+        bmp.extend_from_slice(&[0; 4]);
+        bmp.extend_from_slice(&(14u32 + 40).to_le_bytes());
+        let mut info = [0u8; 40];
+        info[0] = 40;
+        info[4] = 2;
+        info[8] = 1;
+        info[12] = 1;
+        info[14] = 24;
+        bmp.extend_from_slice(&info);
+        bmp.extend_from_slice(&[0, 0, 255, 255, 0, 0, 0, 0]);
+        let img = decode_bytes(&bmp).expect("a BMP cover");
+        assert_eq!((2, 1), img.dimensions());
+        assert_eq!(img.as_raw(), &[255, 0, 0, 255, 0, 0, 255, 255]);
+        // Not a picture at all: nothing, as before.
+        assert!(decode_bytes(b"not a picture").is_none());
     }
 
     #[test]
