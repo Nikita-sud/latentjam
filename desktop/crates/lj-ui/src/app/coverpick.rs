@@ -12,7 +12,10 @@
 //!   (tags) or 88 (a playlist), which also drops its EXIF, the place where it was taken included.
 //!
 //! The phone decodes whatever its system decoder reads; the desktop reads JPEG and PNG (the image
-//! codecs it carries), so any other kind of picture is refused here.
+//! codecs it carries), so any other kind of picture is refused here. A picked picture is decoded
+//! as an embedded cover is (`covers::decode_within`), within the same limits: a side past 100 000
+//! (PlaylistCoverPicker.kt `coverDecodeSample`) or a picture cut short is refused, and one larger
+//! than 2048 is decoded scaled down to it (where the system cannot, only up to twice that).
 //!
 //! A playlist's cover is a JPEG of its own in the app's data folder, `playlist-covers/<uuid>.jpg`,
 //! and the playlist names it; a backup carries no cover (lj-backup), as on the phone.
@@ -38,8 +41,6 @@ pub const PLAYLIST_COVER_MAX_EDGE: u32 = 768;
 pub const PLAYLIST_COVER_JPEG_QUALITY: u8 = 88;
 /// CoverImport.android.kt: a picked file larger than this is refused.
 pub const MAX_PICKED_BYTES: u64 = 64 * 1024 * 1024;
-/// PlaylistCoverPicker.kt `coverDecodeSample`: a side outside 1..=100 000 is refused.
-const MAX_SIDE: u32 = 100_000;
 /// PlaylistCoverPicker.kt `PLAYLIST_COVER_DIRECTORY`.
 pub const PLAYLIST_COVER_DIRECTORY: &str = "playlist-covers";
 /// PlaylistCoverPicker.kt `PLAYLIST_COVER_ORPHAN_AGE_MS`.
@@ -113,7 +114,7 @@ pub fn prepare(bytes: &[u8], rule: &Rule) -> Option<Prepared> {
             }
         }
     }
-    let img = decode_upright(bytes)?.into_rgba8();
+    let img = decode_upright(bytes)?;
     let (w, h) = img.dimensions();
     let edge = w.max(h);
     let img = if edge > rule.max_edge {
@@ -139,28 +140,25 @@ pub fn prepare(bytes: &[u8], rule: &Rule) -> Option<Prepared> {
     })
 }
 
-/// A JPEG or PNG decoded and turned as its EXIF says; `None` for anything else, a side outside
-/// 1..=100 000, or a picture larger than the decoder's memory limit.
-fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
+/// A JPEG or PNG decoded as every cover the window shows is decoded (`covers::decode_within`:
+/// kept at most 2048 on its longer side, a larger one scaled down while it is decoded where the
+/// system can, a side past 100 000 or a picture cut short refused), then turned as its EXIF says.
+/// `None` for anything else. The turn is read from the header and done on the decoded picture,
+/// which no system decoder has turned (ImageIO's and WIC's are asked for the pixels as stored).
+fn decode_upright(bytes: &[u8]) -> Option<image::RgbaImage> {
     let format = image::guess_format(bytes).ok()?;
     if !matches!(format, image::ImageFormat::Jpeg | image::ImageFormat::Png) {
         return None;
     }
-    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)
-        .into_dimensions()
-        .ok()?;
-    if !(1..=MAX_SIDE).contains(&w) || !(1..=MAX_SIDE).contains(&h) {
-        return None;
-    }
-    let mut decoder = image::ImageReader::with_format(Cursor::new(bytes), format)
+    let orientation = image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_decoder()
-        .ok()?;
-    let orientation = decoder
+        .ok()?
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    let img = crate::covers::decode_within(bytes, MAX_PICKED_BYTES as usize)?;
+    let mut img = image::DynamicImage::ImageRgba8(img);
     img.apply_orientation(orientation);
-    Some(img)
+    Some(img.into_rgba8())
 }
 
 /// The picture laid on white (the phone draws it over `Color.WHITE` before the JPEG).
@@ -178,7 +176,7 @@ fn on_white(img: &image::RgbaImage) -> image::RgbImage {
 /// A square preview of a stored cover, `px` a side with corners rounded at `radius` (device
 /// pixels), as the window's covers are drawn.
 pub fn preview(bytes: &[u8], px: u32, radius: f32) -> Option<Vec<u8>> {
-    let img = decode_upright(bytes)?.into_rgba8();
+    let img = decode_upright(bytes)?;
     Some(crate::covers::square(&img, px.max(1), radius))
 }
 
@@ -647,6 +645,51 @@ mod tests {
         // A PNG cut short is neither kept nor decoded.
         let png = png_encoded(20, 20, 255);
         assert_eq!(prepare(&png[..png.len() - 30], &TAG_RULE), None);
+    }
+
+    #[test]
+    fn a_picked_picture_is_bounded_as_an_embedded_cover_is() {
+        // Past 100 000 on a side: refused on its header alone, as a cover in a file is.
+        let mut huge = png_encoded(1, 1, 255);
+        huge[16..20].copy_from_slice(&120_000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&120_000u32.to_be_bytes());
+        assert_eq!(prepare(&huge, &TAG_RULE), None);
+        assert_eq!(prepare(&huge, &PLAYLIST_RULE), None);
+        // Larger than the window keeps (2048): decoded scaled down, then to the rule's edge.
+        let wide = png_encoded(2500, 100, 255);
+        assert_eq!(dims(&prepare(&wide, &TAG_RULE).unwrap().bytes), (1000, 40));
+        // Turned as its EXIF says after the decode that scaled it (2500 x 100 kept as 2048 x 82,
+        // stood up as 82 x 2048, then 1000 on its longer side), on every decoder: no system
+        // decoder turns it first.
+        let turned = with_orientation(&jpeg_encoded(2500, 100), 6);
+        assert_eq!(
+            dims(&prepare(&turned, &TAG_RULE).unwrap().bytes),
+            (40, 1000)
+        );
+    }
+
+    #[test]
+    fn a_picked_picture_cut_short_is_refused() {
+        // A JPEG decodes cut short (the decoder gives the missing rows grey): refused instead,
+        // small or large, for either rule.
+        for (w, h) in [(300, 200), (2500, 100)] {
+            let jpeg = jpeg_encoded(w, h);
+            assert!(prepare(&jpeg, &TAG_RULE).is_some());
+            let cut = &jpeg[..jpeg.len() * 2 / 3];
+            assert_eq!(prepare(cut, &TAG_RULE), None, "{w} x {h}");
+            assert_eq!(prepare(cut, &PLAYLIST_RULE), None, "{w} x {h}");
+            assert_eq!(preview(cut, 24, 4.0), None);
+        }
+        // A large PNG cut by a few bytes, far less than its data could ever be shrunk.
+        let png = png_encoded(2500, 100, 255);
+        assert_eq!(prepare(&png[..png.len() - 20], &PLAYLIST_RULE), None);
+        // A whole JPEG with bytes after its end is whole.
+        let mut trailing = jpeg_encoded(300, 200);
+        trailing.extend_from_slice(b"\0\0 left by an editor");
+        assert_eq!(
+            dims(&prepare(&trailing, &TAG_RULE).unwrap().bytes),
+            (300, 200)
+        );
     }
 
     #[test]
