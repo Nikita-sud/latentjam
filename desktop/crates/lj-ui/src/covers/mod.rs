@@ -384,18 +384,74 @@ fn decode_picture(path: &Path) -> Option<image::RgbaImage> {
 }
 
 /// JPEG and PNG by our own decoder; WebP, GIF (its first frame), BMP and HEIC through the
-/// system's where it has one (`lj_platform::pictures`), bounded the same.
+/// system's where it has one (`lj_platform::pictures`), bounded the same: what is kept is at most
+/// [`MAX_EDGE`] on its longer side (the phone's ceiling). A larger JPEG or PNG is decoded scaled
+/// down by the system's decoder (macOS, Windows), else ([`Plan`]) at full size only when that
+/// is at most twice the ceiling, and scaled down at once; past that, and for a damaged picture,
+/// nothing (the placeholder shows).
 fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
+    let max_input = lj_tags::MAX_COVER_BYTES as usize;
     match image::guess_format(bytes) {
         Ok(format @ (image::ImageFormat::Jpeg | image::ImageFormat::Png)) => {
-            let img = image::load_from_memory_with_format(bytes, format).ok()?;
-            Some(img.to_rgba8())
+            let reader = || image::ImageReader::with_format(io::Cursor::new(bytes), format);
+            let (w, h) = reader().into_dimensions().ok()?;
+            match plan(w, h) {
+                Plan::Refuse => None,
+                Plan::Own => own(reader(), MAX_EDGE),
+                Plan::Larger => {
+                    if let Some(p) = lj_platform::pictures::decode_scaled(bytes, max_input) {
+                        return image::RgbaImage::from_raw(p.width, p.height, p.rgba);
+                    }
+                    own(reader(), 2 * MAX_EDGE).map(|img| fit(&img, MAX_EDGE))
+                }
+            }
         }
         _ => {
-            let p = lj_platform::pictures::decode(bytes, lj_tags::MAX_COVER_BYTES as usize)?;
+            let p = lj_platform::pictures::decode(bytes, max_input)?;
             image::RgbaImage::from_raw(p.width, p.height, p.rgba)
         }
     }
+}
+
+/// The longest side of a cover kept: the phone's (`lj_platform::pictures::MAX_EDGE`).
+const MAX_EDGE: u32 = lj_platform::pictures::MAX_EDGE;
+
+/// What becomes of a JPEG or PNG of a size its header declares, decided before any pixel is made.
+#[derive(Debug, PartialEq, Eq)]
+enum Plan {
+    /// Small enough to keep: decoded here.
+    Own,
+    /// Larger than kept: scaled down while decoded by the system's decoder; where there is none,
+    /// decoded here when its longer side is at most twice [`MAX_EDGE`] (the phone's first
+    /// sampling step, `inSampleSize` 2, AndroidTrackArtwork.kt:227) and scaled down after.
+    Larger,
+    /// Empty, or past what the phone decodes at all (`MAX_SOURCE_EDGE`, AndroidTrackArtwork.kt:225).
+    Refuse,
+}
+
+fn plan(width: u32, height: u32) -> Plan {
+    let source = lj_platform::pictures::MAX_SOURCE_EDGE;
+    if width == 0 || height == 0 || width > source || height > source {
+        Plan::Refuse
+    } else if width.max(height) <= MAX_EDGE {
+        Plan::Own
+    } else {
+        Plan::Larger
+    }
+}
+
+/// Our own decode of a JPEG or PNG no larger than `edge` on either side. The decoder checks the
+/// declared size against these limits before it makes any pixel; its buffer is held to `edge`²
+/// pixels of eight bytes (16-bit RGBA, the widest it gives) for a picture we keep, of four (8-bit
+/// RGBA) for one twice the ceiling, which is scaled down at once.
+fn own(mut reader: image::ImageReader<io::Cursor<&[u8]>>, edge: u32) -> Option<image::RgbaImage> {
+    let bytes_per_pixel = if edge <= MAX_EDGE { 8 } else { 4 };
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(edge);
+    limits.max_image_height = Some(edge);
+    limits.max_alloc = Some(u64::from(edge) * u64::from(edge) * bytes_per_pixel);
+    reader.limits(limits);
+    Some(reader.decode().ok()?.into_rgba8())
 }
 
 /// Scaled so its longer side is at most `side`.
@@ -628,6 +684,95 @@ mod tests {
         assert_eq!(img.as_raw(), &[255, 0, 0, 255, 0, 0, 255, 255]);
         // Not a picture at all: nothing, as before.
         assert!(decode_bytes(b"not a picture").is_none());
+    }
+
+    /// A PNG of its signature, an IHDR declaring `w` × `h` (8-bit RGB), an IDAT of an empty zlib
+    /// stream and the end: 65 bytes, no pixels at all.
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        fn crc(bytes: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &b in bytes {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        let mut ihdr = b"IHDR".to_vec();
+        ihdr.extend_from_slice(&w.to_be_bytes());
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        let mut idat = b"IDAT".to_vec();
+        idat.extend_from_slice(&[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        for chunk in [ihdr, idat, b"IEND".to_vec()] {
+            png.extend_from_slice(&(chunk.len() as u32 - 4).to_be_bytes());
+            png.extend_from_slice(&chunk);
+            png.extend_from_slice(&crc(&chunk).to_be_bytes());
+        }
+        png
+    }
+
+    fn encoded(w: u32, h: u32, format: image::ImageFormat) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, 90])
+        });
+        let mut out = io::Cursor::new(Vec::new());
+        img.write_to(&mut out, format).expect("encoded");
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_cover_is_kept_at_most_at_the_phones_ceiling() {
+        // The phone's numbers: 2048 kept (AndroidTrackArtwork.kt:39), 100 000 read at all (:225).
+        assert_eq!(MAX_EDGE, 2048);
+        assert_eq!(plan(2048, 2048), Plan::Own);
+        assert_eq!(plan(1, 1), Plan::Own);
+        assert_eq!(plan(2049, 10), Plan::Larger);
+        assert_eq!(plan(100_000, 1), Plan::Larger);
+        assert_eq!(plan(100_001, 1), Plan::Refuse);
+        assert_eq!(plan(0, 5), Plan::Refuse);
+        // Larger JPEG and PNG covers show, scaled down to the ceiling on their longer side.
+        for (format, (w, h), want) in [
+            (image::ImageFormat::Png, (2500, 100), (2048, 82)),
+            (image::ImageFormat::Jpeg, (3000, 24), (2048, 16)),
+            (image::ImageFormat::Png, (40, 30), (40, 30)),
+        ] {
+            let img = decode_bytes(&encoded(w, h, format)).expect("a cover");
+            assert_eq!(img.dimensions(), want, "{format:?} {w} x {h}");
+        }
+    }
+
+    #[test]
+    fn a_huge_declared_size_is_refused_before_any_pixel_is_made() {
+        // Past what the phone reads at all: refused on the header alone, on every system.
+        let huge = png_header(120_000, 120_000);
+        let (w, h) =
+            image::ImageReader::with_format(io::Cursor::new(&huge[..]), image::ImageFormat::Png)
+                .into_dimensions()
+                .expect("the header reads");
+        assert_eq!((plan(w, h), w, h), (Plan::Refuse, 120_000, 120_000));
+        assert!(decode_bytes(&huge).is_none());
+        // Larger than twice the ceiling with no pixels behind it: the system's decoder finds
+        // nothing to scale, and ours refuses the declared size against its limits before
+        // making the 60 000² picture (14 GB) it would need.
+        let large = png_header(60_000, 60_000);
+        assert!(decode_bytes(&large).is_none());
+        let mut limited =
+            image::ImageReader::with_format(io::Cursor::new(&large[..]), image::ImageFormat::Png);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(2 * MAX_EDGE);
+        limits.max_image_height = Some(2 * MAX_EDGE);
+        limited.limits(limits);
+        assert!(matches!(
+            limited.decode(),
+            Err(image::ImageError::Limits(_))
+        ));
     }
 
     #[test]

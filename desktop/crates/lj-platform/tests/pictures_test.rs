@@ -402,3 +402,40 @@ fn assert_close(name: &str, want: &[u8], got: &[u8]) {
         assert!(near || loose, "{name}: pixel {i} is {g:?}, want {w:?}");
     }
 }
+
+/// What a cover keeps: the phone's 2048 on the longer side (AndroidTrackArtwork.kt:39), at most
+/// 16 MiB of RGBA; a larger picture is decoded at the size that fits, up to the phone's 100 000
+/// (AndroidTrackArtwork.kt:225), past which it is refused unread.
+#[test]
+fn a_large_picture_is_scaled_to_the_phones_ceiling() {
+    assert_eq!(pictures::MAX_EDGE, 2048);
+    assert_eq!(pictures::MAX_DECODED_BYTES, 16 << 20);
+    assert_eq!(pictures::scaled_size(2048, 2048), Some((2048, 2048)));
+    assert_eq!(pictures::scaled_size(13, 7), Some((13, 7)));
+    assert_eq!(pictures::scaled_size(4096, 4096), Some((2048, 2048)));
+    assert_eq!(pictures::scaled_size(3000, 1500), Some((2048, 1024)));
+    assert_eq!(pictures::scaled_size(100_000, 1), Some((2048, 1)));
+    assert_eq!(pictures::scaled_size(100_001, 1), None);
+    assert_eq!(pictures::scaled_size(0, 1), None);
+
+    // A BMP 3000 × 40: the system's decoder gives it scaled; ours keeps it whole (it is far
+    // under the pixel bound); either way at most 16 MiB.
+    let (w, h) = (3000, 40);
+    let file = make_bmp(w, h, BmpPixels::Rgb24(&pattern_opaque(w, h, 9)), false);
+    let got = pictures::decode(&file, INPUT).expect("a picture");
+    let scaled = pictures::decode_scaled(&file, INPUT);
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        assert_eq!((got.width, got.height), (2048, 27));
+        let scaled = scaled.expect("the system scales any picture it reads");
+        assert_eq!((scaled.width, scaled.height), (2048, 27));
+    } else {
+        assert_eq!((got.width, got.height), (3000, 40));
+        assert_eq!(scaled, None, "no system decoder to ask");
+    }
+    // A header past the phone's limit is refused unread, whatever decodes it.
+    let mut far = file.clone();
+    far[18..22].copy_from_slice(&200_000i32.to_le_bytes());
+    assert_eq!(None, pictures::decode(&far, INPUT));
+    assert_eq!(None, pictures::decode_scaled(&far, INPUT));
+    assert_eq!(None, pictures::decode_scaled(&file, file.len() - 1));
+}
