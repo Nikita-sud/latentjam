@@ -761,3 +761,38 @@ ar: LatentJam يعمل بالفعل باستخدام مجلد البيانات %
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ar: جارٍ دمج النسخ المكررة. لم يتغير شيء؛ حاول مرة أخرى بعد قليل.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+ar.zero: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطع منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+ar.one: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطع منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+ar.two: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطعان منها غير موجودين على هذا الكمبيوتر ولم يُضمَّنا.
+ar.few: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقاطع منها غير موجودة على هذا الكمبيوتر ولم تُضمَّن.
+ar.many: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطعًا منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+ar.other: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطع منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+ar.zero: تم تصدير النسخة الاحتياطية. %1$d سطر من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع له المكان فاستُبعد؛ يبقى على هذا الكمبيوتر.
+ar.one: تم تصدير النسخة الاحتياطية. %1$d سطر من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع له المكان فاستُبعد؛ يبقى على هذا الكمبيوتر.
+ar.two: تم تصدير النسخة الاحتياطية. %1$d سطران من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لهما المكان فاستُبعدا؛ يبقيان على هذا الكمبيوتر.
+ar.few: تم تصدير النسخة الاحتياطية. %1$d أسطر من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لها المكان فاستُبعدت؛ تبقى على هذا الكمبيوتر.
+ar.many: تم تصدير النسخة الاحتياطية. %1$d سطرًا من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لها المكان فاستُبعدت؛ تبقى على هذا الكمبيوتر.
+ar.other: تم تصدير النسخة الاحتياطية. %1$d سطر من سجل الاستماع أو قوائم التشغيل أو أوقات الإعجاب لم يتسع لها المكان فاستُبعدت؛ تبقى على هذا الكمبيوتر.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+ar: لا يمكن قراءة المقاطع التي أُزيلت من LatentJam الآن، لذلك تظهر مؤقتًا. ينتظر SMART والتحليل حتى يمكن قراءتها؛ لا يتغير شيء.

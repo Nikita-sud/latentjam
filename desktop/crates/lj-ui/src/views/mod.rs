@@ -24,6 +24,8 @@ mod interrupted_shots;
 #[cfg(test)]
 mod lang_shots;
 #[cfg(test)]
+mod lists_shots;
+#[cfg(test)]
 mod look_shots;
 #[cfg(test)]
 mod lyrics_shots;

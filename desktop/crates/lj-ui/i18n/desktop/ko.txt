@@ -741,3 +741,28 @@ ko: LatentJam이 이미 데이터 폴더 %1$s(으)로 실행 중이므로 이 �
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ko: 중복 항목을 병합하는 중입니다. 아무것도 변경되지 않았습니다. 잠시 후 다시 시도하세요.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+ko.other: 재생목록을 %1$s(으)로 저장했습니다. 그중 %2$d곡은 이 컴퓨터에 없어 제외되었습니다.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+ko.other: 백업을 내보냈습니다. 감상 기록, 재생목록 또는 좋아요 시각 중 %1$d개 줄은 들어가지 않아 제외되었습니다. 이 컴퓨터에는 그대로 남아 있습니다.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+ko: LatentJam에서 제거한 곡을 지금 읽을 수 없어 당분간 표시됩니다. 읽을 수 있을 때까지 SMART와 분석은 기다립니다. 아무것도 변경되지 않습니다.

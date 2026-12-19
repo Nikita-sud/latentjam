@@ -745,3 +745,30 @@ pt-BR: O LatentJam já está em execução com a pasta de dados %1$s, então est
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 pt-BR: Os duplicados estão sendo mesclados. Nada foi alterado; tente de novo em instantes.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+pt-BR.one: Playlist salva como %1$s. %2$d das faixas não está neste computador e ficou de fora.
+pt-BR.other: Playlist salva como %1$s. %2$d das faixas não estão neste computador e ficaram de fora.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+pt-BR.one: Backup exportado. %1$d linha do histórico de audição, das playlists ou das datas dos favoritos não coube e ficou de fora; ela continua neste computador.
+pt-BR.other: Backup exportado. %1$d linhas do histórico de audição, das playlists ou das datas dos favoritos não couberam e ficaram de fora; elas continuam neste computador.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+pt-BR: As faixas removidas do LatentJam não podem ser lidas agora, então são mostradas por enquanto. O SMART e a análise esperam até que possam ser lidas; nada é alterado.

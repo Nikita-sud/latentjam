@@ -745,3 +745,30 @@ fr: LatentJam est déjà ouvert avec le dossier de données %1$s, cette copie ne
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 fr: Les doublons sont en cours de fusion. Rien n’a été modifié ; réessayez dans un instant.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+fr.one: Playlist enregistrée sous %1$s. %2$d de ses morceaux n’est pas sur cet ordinateur et a été laissé de côté.
+fr.other: Playlist enregistrée sous %1$s. %2$d de ses morceaux ne sont pas sur cet ordinateur et ont été laissés de côté.
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+fr.one: Sauvegarde exportée. %1$d ligne de l’historique d’écoute, des playlists ou des dates des favoris n’y tenait pas et a été laissée de côté ; elle reste sur cet ordinateur.
+fr.other: Sauvegarde exportée. %1$d lignes de l’historique d’écoute, des playlists ou des dates des favoris n’y tenaient pas et ont été laissées de côté ; elles restent sur cet ordinateur.
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+fr: Les morceaux retirés de LatentJam ne peuvent pas être lus pour le moment ; ils sont donc affichés en attendant. SMART et l’analyse attendent qu’ils puissent être lus ; rien n’est modifié.

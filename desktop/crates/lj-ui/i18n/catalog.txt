@@ -263,6 +263,11 @@ relative_paths_body = settings_playlist_relative_paths_body
 m3u_files : M3U playlists
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 m3u_exported : Playlist saved as %1$s
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+m3u_exported_left_out :one Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+m3u_exported_left_out :other Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
 ## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
 ## be read; no file was written.
 export_list_unreadable : This list can't be read right now, so it was not exported. Nothing was written.
@@ -541,6 +546,12 @@ backup_merge = backup_merge
 backup_replace = backup_replace
 backup_replace_warning = backup_replace_warning
 backup_exported = backup_export_success
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+backup_exported_left_out :one Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+backup_exported_left_out :other Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
 backup_restored = backup_import_success
 backup_partial = backup_import_partial
 backup_failed = backup_failed
@@ -817,3 +828,8 @@ second_copy : LatentJam is already running with the data folder %1$s, so this co
 ## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
 ## the duplicates the listener merged are still being written; nothing was changed.
 lists_busy : Duplicates are being merged. Nothing was changed; try again in a moment.
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+hidden_unreadable : The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.

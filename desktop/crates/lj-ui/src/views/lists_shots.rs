@@ -1,0 +1,151 @@
+// Copyright (c) 2026 LatentJam Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! The listener's lists in the window when a file cannot be read or another writer changed it:
+//! a heart given before the window has heard of a restore keeps the restored heart times, hidden
+//! tracks that cannot be read are said and read again at the next natural moment, and an export
+//! that leaves something out says how much.
+
+use std::sync::Arc;
+
+use lj_history::favorite_times::FavoriteTimes;
+use lj_history::files::{names, LinesFile};
+
+use super::sound_shots::{deps, scratch, tracks};
+use crate::app::backup::Bk;
+use crate::app::extra::X;
+use crate::app::library::Lib;
+use crate::app::m3u::M3;
+use crate::app::{App, Message};
+use crate::strings as s;
+
+fn on_disk(a: &App) -> Vec<(String, i64)> {
+    FavoriteTimes::new(LinesFile::new(a.deps.dirs.data.join(names::FAVORITE_TIMES)))
+        .all()
+        .iter()
+        .map(|(id, at)| (id.as_str().to_owned(), *at))
+        .collect()
+}
+
+fn booted(root: &std::path::Path) -> App {
+    let songs = tracks();
+    let (mut a, _) = App::boot(deps(root));
+    a.set_clock(super::smart_shots::stand_clock());
+    a.x.scanned = Arc::from(songs.clone());
+    let _ = a.update(Message::LibraryReady(
+        a.scan_generation,
+        Arc::new(Lib::build(Arc::from(songs))),
+    ));
+    a
+}
+
+fn hex(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_heart_given_before_the_window_hears_of_a_restore_keeps_the_restored_heart_times() {
+    let root = scratch("lists-restored-times");
+    let mut a = booted(&root);
+    let now = a.clock.now_ms();
+    let ids: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let _ = a.update(Message::X(X::Favorite(Arc::from([0]))));
+    assert_eq!(on_disk(&a), [(ids[0].clone(), now)]);
+
+    // A restore commits from its worker: the hearts and their times of the backup.
+    let data = a.deps.dirs.data.clone();
+    let read = lj_backup::device::read_files(&data).unwrap();
+    let times = format!("ft1|{}|5\nft1|{}|3\nft9|later", hex(&ids[1]), hex(&ids[0]));
+    lj_backup::device::commit(
+        &data,
+        &read,
+        &[
+            (
+                names::FAVORITES,
+                format!("{}\n{}", ids[1], ids[0]).into_bytes(),
+            ),
+            (names::FAVORITE_TIMES, times.into_bytes()),
+        ],
+        &mut |x, y| std::fs::rename(x, y),
+    )
+    .unwrap();
+    // A heart given before the window has the restore's message: the times are read again
+    // first, so the restored ones stay and only the new heart gets a time.
+    let _ = a.update(Message::X(X::Favorite(Arc::from([2]))));
+    assert_eq!(
+        a.x.stores.favorite_list,
+        [ids[2].clone(), ids[1].clone(), ids[0].clone()]
+    );
+    assert_eq!(
+        on_disk(&a),
+        [
+            (ids[1].clone(), 5),
+            (ids[0].clone(), 3),
+            (ids[2].clone(), now)
+        ]
+    );
+    let text = std::fs::read_to_string(data.join(names::FAVORITE_TIMES)).unwrap();
+    assert!(text.ends_with("ft9|later"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn hidden_tracks_that_cannot_be_read_are_said_once_and_read_again_when_the_window_comes_back() {
+    let root = scratch("lists-hidden-unread");
+    let hidden = root
+        .join("data")
+        .join(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME);
+    // A folder where the file is: its read fails (not "missing") on every system.
+    std::fs::create_dir_all(&hidden).unwrap();
+    let mut a = booted(&root);
+    assert!(!a.x.stores.hidden_known);
+    a.x.snack = None;
+    let _ = a.rebuild_library();
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(s::hidden_unreadable())
+    );
+    // Said once, not at every rebuild.
+    a.x.snack = None;
+    let _ = a.rebuild_library();
+    assert!(a.x.snack.is_none());
+    // Coming back to the window with the file readable again reads it and rebuilds.
+    std::fs::remove_dir(&hidden).unwrap();
+    let first = a.lib.core[0].id.0.clone();
+    std::fs::write(&hidden, &first).unwrap();
+    let _ = a.update(Message::Focus(false));
+    let _ = a.update(Message::Focus(true));
+    assert!(a.x.stores.hidden_known);
+    assert!(a.x.stores.hidden_set.contains(&first));
+    assert!(!a.x.hidden_unread_said);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_export_that_leaves_something_out_says_how_much() {
+    let root = scratch("lists-left-out");
+    let mut a = booted(&root);
+    let _ = a.update(Message::M3u(M3::Exported(Ok(("Mix.m3u8".into(), 0)))));
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some("Playlist saved as Mix.m3u8")
+    );
+    let _ = a.update(Message::M3u(M3::Exported(Ok(("Mix.m3u8".into(), 1)))));
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(
+            "Playlist saved as Mix.m3u8. 1 of its tracks isn't on this computer and was left out."
+        )
+    );
+    a.backup.busy = true;
+    let _ = a.update(Message::Backup(Bk::Exported(Ok(3))));
+    assert!(!a.backup.busy);
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(
+            "Backup exported. 3 lines of the listening history, the playlists or the heart times \
+             didn't fit in it and were left out; they stay on this computer."
+        )
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -745,3 +745,30 @@ hi: LatentJam पहले से डेटा फ़ोल्डर %1$s के
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 hi: डुप्लिकेट मिलाए जा रहे हैं। कुछ नहीं बदला गया; थोड़ी देर में फिर कोशिश करें।
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+hi.one: प्लेलिस्ट %1$s नाम से सहेजी गई। इसका %2$d ट्रैक इस कंप्यूटर पर नहीं है और छोड़ दिया गया।
+hi.other: प्लेलिस्ट %1$s नाम से सहेजी गई। इसके %2$d ट्रैक इस कंप्यूटर पर नहीं हैं और छोड़ दिए गए।
+
+[backup_exported_left_out]
+## After a backup was saved, when lines of the files it carries as they are (the listening
+## history's and the playlists' lines a later version wrote or that are damaged, and the times
+## the hearts were given) were too many to fit in it; they stay on this computer. %1$d is how many
+## were left out of the backup.
+en.one: Backup exported. %1$d line of the listening history, the playlists or the heart times didn't fit in it and was left out; it stays on this computer.
+en.other: Backup exported. %1$d lines of the listening history, the playlists or the heart times didn't fit in it and were left out; they stay on this computer.
+hi.one: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंद के समय की %1$d पंक्ति इसमें नहीं समाई और छोड़ दी गई; वह इस कंप्यूटर पर बनी रहती है।
+hi.other: बैकअप निर्यात हो गया। सुनने के इतिहास, प्लेलिस्ट या पसंद के समय की %1$d पंक्तियाँ इसमें नहीं समाईं और छोड़ दी गईं; वे इस कंप्यूटर पर बनी रहती हैं।
+
+[hidden_unreadable]
+## A snackbar: the list of tracks removed from LatentJam could not be read (and was never read
+## since the program started), so the library shows them for now, and SMART and the analysis do
+## not take the library until it reads. Nothing is changed; it is read again on the next change
+## of the library and when the window comes back to the front.
+en: The tracks removed from LatentJam can't be read right now, so they are shown for now. SMART and the analysis wait until they can be read; nothing is changed.
+hi: LatentJam से हटाए गए ट्रैक अभी पढ़े नहीं जा सकते, इसलिए फ़िलहाल वे दिखाए जा रहे हैं। SMART और विश्लेषण तब तक रुके रहेंगे जब तक उन्हें पढ़ा न जा सके; कुछ भी नहीं बदला जाता।
