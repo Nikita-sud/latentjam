@@ -13,3 +13,5 @@ publish.workspace = true
 # The stores a backup reads and restores, with the phone's file formats and Kotlin string rules.
 lj-history = { path = "../lj-history" }
 lj-library = { path = "../lj-library" }
+# The keeping aside of a stored file this build cannot read (`atomic_file::keep_aside`).
+lj-core = { path = "../lj-core" }

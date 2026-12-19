@@ -242,14 +242,26 @@ fn lines(files: &Files, name: &str) -> Vec<String> {
     out
 }
 
-/// The phone settings kept beside the desktop's data, or the defaults of a phone never changed.
+/// The phone settings kept beside the desktop's data, or the defaults of a phone never changed
+/// (and of a file this build cannot read: [`settings_file_readable`]).
 fn stored_settings(files: &Files) -> BackupSettings {
     files
         .get(BACKUP_SETTINGS_FILE)
         .and_then(Option::as_ref)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(|t| codec::decode(t).ok())
-        .map_or_else(BackupSettings::phone_defaults, |s| s.settings)
+        .and_then(|bytes| decode_settings(bytes))
+        .unwrap_or_else(BackupSettings::phone_defaults)
+}
+
+fn decode_settings(bytes: &[u8]) -> Option<BackupSettings> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    codec::decode(text).ok().map(|s| s.settings)
+}
+
+/// Whether [`BACKUP_SETTINGS_FILE`]'s bytes read as settings here. One that does not (damaged, or
+/// a later build's) is read as the defaults, so a restore of the settings, which writes the file
+/// from what it read, would write those defaults over it: it is kept aside first.
+pub fn settings_file_readable(bytes: &[u8]) -> bool {
+    decode_settings(bytes).is_some()
 }
 
 fn settings_document(settings: &BackupSettings) -> Result<Vec<u8>, BackupError> {
