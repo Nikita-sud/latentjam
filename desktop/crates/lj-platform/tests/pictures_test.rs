@@ -290,7 +290,7 @@ fn a_gif_first_image_is_placed_on_its_screen() {
 }
 
 #[test]
-fn a_gif_cut_inside_its_data_keeps_the_rows_it_has() {
+fn our_gif_decoder_keeps_the_rows_a_cut_gif_has() {
     let (_, file, want) = gifs().swap_remove(2);
     // The file ends halfway through the LZW data, inside a sub-block.
     let cut = &file[..file.len() / 2];
@@ -304,6 +304,9 @@ fn a_gif_cut_inside_its_data_keeps_the_rows_it_has() {
         .0
         .iter()
         .all(|p| p[3] == 0));
+    // The cover is no picture, though, whichever decoder this system has (pictures/whole.rs).
+    assert!(pictures::whole::cut_short(cut));
+    assert_eq!(None, pictures::decode(cut, INPUT));
 }
 
 #[test]

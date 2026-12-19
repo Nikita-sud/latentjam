@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Damaged pictures never panic, loop or allocate past the bound: our own BMP and GIF decoders
-//! on seeded mutations of the synthetic pictures (bit flips, random bytes, runs, truncation,
-//! stretches duplicated or deleted, size fields made huge; see lj-codecs'
+//! (and the walk that tells a cut picture, `pictures::whole`) on seeded mutations of the
+//! synthetic pictures (bit flips, random bytes, runs, truncation, stretches duplicated or
+//! deleted, size fields made huge; see lj-codecs'
 //! `tests/support/mutate.rs`), and on this system [`pictures::decode`] (the system's decoder on
 //! macOS and Windows) over fewer of them. The allocation bound is the decoded size the module
 //! allows ([`pictures::MAX_DECODED_BYTES`]) plus a small multiple of the input: a damaged header
@@ -105,6 +106,7 @@ fn damaged_bmps_and_gifs_never_break_our_decoders() {
         |input| {
             let _ = bmp::decode(input);
             let _ = gif::decode(input);
+            let _ = pictures::whole::cut_short(input);
             if let Some(layout) = gif::layout(input) {
                 let (w, h) = (layout.image_width, layout.image_height);
                 // Small enough that the image built here and the picture stay under the bound.

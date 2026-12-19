@@ -15,7 +15,7 @@ use lj_core::{
 use lj_player::{Command, RepeatMode, ShuffleMode};
 
 /// A tiny "JPEG": the magic and some bytes; the panel gets it untouched.
-const PICTURE: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 0xFF, 0xD9];
+const PICTURE: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0, 5, 3, 4, 5, 0xFF, 0xD9];
 
 /// A FLAC file with a PICTURE block holding [`PICTURE`].
 fn flac_with_cover(rate: u32, frames: &[[i16; 2]]) -> Vec<u8> {
