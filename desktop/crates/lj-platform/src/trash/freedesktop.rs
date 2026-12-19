@@ -8,9 +8,18 @@
 //!
 //! A file goes to the home trash (`$XDG_DATA_HOME/Trash`) when it is on that trash's device;
 //! otherwise to its volume's: `$topdir/.Trash/$uid` when `$topdir/.Trash` is a real folder with
-//! the sticky bit, else `$topdir/.Trash-$uid`, made when missing. The file is renamed into the
-//! trash, which keeps it on its device; nothing is copied, and nothing is ever unlinked. When the
-//! rename fails the file stays and its `.trashinfo` is taken back.
+//! the sticky bit and that folder can be made or used, else `$topdir/.Trash-$uid`, made when
+//! missing. The file's folder is taken with its links resolved (the file itself is not followed:
+//! a link is trashed as a link), so the volume, and the `Path=` relative to its top, are those of
+//! the place the file really is.
+//!
+//! The file is moved into the trash on its own device without replacing anything there: on Linux
+//! by `renameat2(RENAME_NOREPLACE)`; where that call or the filesystem does not have it (and on
+//! the other Unix systems) by a hard link in the trash and then the removal of the file's old
+//! name, which is a move as well: the file's bytes are never copied and never unlinked, and a
+//! name taken meanwhile fails the link instead of being replaced. A filesystem with neither
+//! refuses the move. When the move fails the file stays and its `.trashinfo` is taken back; a
+//! name another program took meanwhile makes the next free one tried.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -28,13 +37,18 @@ const MAX_NAMES: u32 = 10_000;
 /// be tried with made-up devices.
 pub(crate) type Device<'a> = &'a dyn Fn(&Path) -> io::Result<u64>;
 
-/// Where a file is to go: the trash's folder, and the volume's top folder when it is a volume's
-/// trash (the `.trashinfo` then names the file relative to it).
+/// Where a file is to go: the trash's folder, the one to use when that one cannot be (a volume's
+/// `.Trash-$uid` after its `.Trash/$uid`), and the volume's top folder when it is a volume's trash
+/// (the `.trashinfo` then names the file relative to it).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Choice {
     pub root: PathBuf,
+    pub fallback: Option<PathBuf>,
     pub top: Option<PathBuf>,
 }
+
+/// How a file is moved to its place in the trash: never over anything that is there.
+type Move<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
 /// Moves `file` (an absolute path) into the trash the specification gives it; gives its new path.
 /// `local_s`: now, in local time, seconds since 1970 (the `DeletionDate`).
@@ -45,8 +59,20 @@ pub(crate) fn trash(
     local_s: i64,
     dev: Device<'_>,
 ) -> io::Result<PathBuf> {
+    trash_with(file, home_trash, uid, local_s, dev, &move_no_replace)
+}
+
+fn trash_with(
+    file: &Path,
+    home_trash: &Path,
+    uid: u32,
+    local_s: i64,
+    dev: Device<'_>,
+    mv: Move<'_>,
+) -> io::Result<PathBuf> {
+    let file = &resolve_parent(file)?;
     let choice = choose(file, home_trash, uid, dev)?;
-    prepare(&choice, uid)?;
+    let root = prepare_first(&choice, uid)?;
     let name = file
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a path with no file name"))?;
@@ -55,16 +81,120 @@ pub(crate) fn trash(
         None => file,
     };
     let text = trashinfo(named.as_os_str().as_bytes(), local_s);
-    let (stored, info) = reserve(&choice.root, name, &text)?;
-    if let Err(e) = fs::rename(file, &stored) {
-        // The file stays where it is; so does nothing of it in the trash.
-        let _ = fs::remove_file(&info);
-        return Err(io::Error::new(
-            e.kind(),
-            format!("{} could not be moved to the Trash: {e}", file.display()),
-        ));
+    let mut from = 1;
+    loop {
+        let (stored, info, taken) = reserve(&root, name, &text, from)?;
+        match mv(file, &stored) {
+            Ok(()) => return Ok(stored),
+            Err(e) => {
+                // The file stays where it is; so does nothing of it in the trash.
+                let _ = fs::remove_file(&info);
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    // Another program took the name after it was found free: the next one.
+                    from = taken + 1;
+                    continue;
+                }
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("{} could not be moved to the Trash: {e}", file.display()),
+                ));
+            }
+        }
     }
-    Ok(stored)
+}
+
+/// `file` with the links of its folder resolved; the file itself is not followed (a link is
+/// trashed as a link, not what it points to).
+pub(crate) fn resolve_parent(file: &Path) -> io::Result<PathBuf> {
+    let name = file
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a path with no file name"))?;
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a file with no folder"))?;
+    Ok(fs::canonicalize(parent)?.join(name))
+}
+
+/// Renames `from` to `to` when nothing is at `to`, else fails with `AlreadyExists` and changes
+/// nothing (see the module).
+pub(crate) fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    match rename_no_replace(from, to) {
+        Ok(()) => return Ok(()),
+        // The kernel (before 3.15) or the filesystem has no such rename: the link below.
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+            ) => {}
+        Err(e) => return Err(e),
+    }
+    link_then_unlink(from, to)
+}
+
+/// `renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE)`, through `syscall` (the C library
+/// may predate its wrapper).
+#[cfg(target_os = "linux")]
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both are NUL-ended strings that live through the call, which only reads them; the
+    // other arguments are plain integers of the types the system call takes.
+    let done = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The file gets the name `to` as a second hard link (which fails when anything has that name),
+/// then loses its name `from`: a move in two steps, on the same device, that never replaces nor
+/// copies. A filesystem without hard links refuses it, and the file stays.
+pub(crate) fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    let same = |a: &Path, b: &Path| match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => Some(a.dev() == b.dev() && a.ino() == b.ino()),
+        _ => None,
+    };
+    match same(from, to) {
+        Some(true) => {}
+        // A system whose link followed a symbolic link: `to` is a second name of what it points
+        // to, which keeps its own; the link is not moved.
+        Some(false) => {
+            let _ = fs::remove_file(to);
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("{} could not be linked as itself", from.display()),
+            ));
+        }
+        None => {
+            return Err(io::Error::other(format!(
+                "{} was linked to {} and then could not be found: both names are left",
+                from.display(),
+                to.display()
+            )))
+        }
+    }
+    if let Err(e) = fs::remove_file(from) {
+        // The file keeps its name; the trash's second name of it goes (only while it is that).
+        if same(from, to) == Some(true) {
+            let _ = fs::remove_file(to);
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Which trash takes `file` (see the module).
@@ -74,22 +204,29 @@ pub(crate) fn choose(
     uid: u32,
     dev: Device<'_>,
 ) -> io::Result<Choice> {
-    let device = dev(file)?;
+    // A file is on its folder's device (asked of the folder, so a link is not followed).
+    let folder = file
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a file with no folder"))?;
+    let device = dev(folder)?;
     if dev(existing_ancestor(home_trash))? == device {
         return Ok(Choice {
             root: home_trash.to_path_buf(),
+            fallback: None,
             top: None,
         });
     }
     let top = mount_top(file, device, dev)?;
     let shared = top.join(".Trash");
-    let root = if shared_trash_usable(&shared) {
-        shared.join(uid.to_string())
+    let own = top.join(format!(".Trash-{uid}"));
+    let (root, fallback) = if shared_trash_usable(&shared) {
+        (shared.join(uid.to_string()), Some(own))
     } else {
-        top.join(format!(".Trash-{uid}"))
+        (own, None)
     };
     Ok(Choice {
         root,
+        fallback,
         top: Some(top),
     })
 }
@@ -129,24 +266,35 @@ fn shared_trash_usable(shared: &Path) -> bool {
     })
 }
 
+/// The trash the choice can use: its first, else its fallback (the specification's
+/// `$topdir/.Trash-$uid` when `$topdir/.Trash/$uid` cannot be made or used).
+fn prepare_first(choice: &Choice, uid: u32) -> io::Result<PathBuf> {
+    match prepare(&choice.root, uid) {
+        Ok(()) => Ok(choice.root.clone()),
+        Err(first) => match &choice.fallback {
+            Some(fallback) => prepare(fallback, uid)
+                .map(|()| fallback.clone())
+                .map_err(|e| io::Error::new(e.kind(), format!("{first}; and {e}"))),
+            None => Err(first),
+        },
+    }
+}
+
 /// Makes the trash's `files` and `info` folders where missing, for this user alone; a trash
 /// folder that is a link, or another user's, is refused.
-fn prepare(choice: &Choice, uid: u32) -> io::Result<()> {
+fn prepare(root: &Path, uid: u32) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true).mode(0o700);
-    builder.create(&choice.root)?;
-    let meta = fs::symlink_metadata(&choice.root)?;
+    builder.create(root)?;
+    let meta = fs::symlink_metadata(root)?;
     if !meta.file_type().is_dir() || meta.uid() != uid {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!(
-                "{} is not a trash folder of this user",
-                choice.root.display()
-            ),
+            format!("{} is not a trash folder of this user", root.display()),
         ));
     }
     for sub in ["files", "info"] {
-        let dir = choice.root.join(sub);
+        let dir = root.join(sub);
         builder.create(&dir)?;
         if !fs::symlink_metadata(&dir)?.file_type().is_dir() {
             return Err(io::Error::other(format!(
@@ -159,9 +307,15 @@ fn prepare(choice: &Choice, uid: u32) -> io::Result<()> {
 }
 
 /// Takes a name in the trash: writes `info/NAME.trashinfo` (made only if no such file is there)
-/// for the first `NAME` that neither `files` nor `info` holds. Gives `files/NAME` and the info file.
-fn reserve(root: &Path, name: &OsStr, text: &str) -> io::Result<(PathBuf, PathBuf)> {
-    for n in 1..=MAX_NAMES {
+/// for the first `NAME`, from the `from`th on, that neither `files` nor `info` holds. Gives
+/// `files/NAME`, the info file and the number of the name.
+fn reserve(
+    root: &Path,
+    name: &OsStr,
+    text: &str,
+    from: u32,
+) -> io::Result<(PathBuf, PathBuf, u32)> {
+    for n in from..=MAX_NAMES {
         let candidate = candidate_name(name, n);
         let stored = root.join("files").join(&candidate);
         if fs::symlink_metadata(&stored).is_ok() {
@@ -181,7 +335,7 @@ fn reserve(root: &Path, name: &OsStr, text: &str) -> io::Result<(PathBuf, PathBu
                     let _ = fs::remove_file(&info);
                     return Err(e);
                 }
-                return Ok((stored, info));
+                return Ok((stored, info, n));
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -271,7 +425,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lj-fdo-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir
+        // With its links resolved (macOS's temporary folder is under one), as a trash sees it.
+        fs::canonicalize(&dir).unwrap()
     }
 
     fn real_dev(p: &Path) -> io::Result<u64> {
@@ -331,6 +486,7 @@ mod tests {
             on_home,
             Choice {
                 root: home.to_path_buf(),
+                fallback: None,
                 top: None
             }
         );
@@ -339,6 +495,7 @@ mod tests {
             other,
             Choice {
                 root: PathBuf::from("/media/disk/.Trash-1000"),
+                fallback: None,
                 top: Some(PathBuf::from("/media/disk")),
             }
         );
@@ -357,6 +514,7 @@ mod tests {
         let dev = |p: &Path| Ok(if p.starts_with(&dir) { 7 } else { 1 });
         let choice = choose(&file, Path::new("/elsewhere/Trash"), 501, &dev).unwrap();
         assert_eq!(choice.root, shared.join("501"));
+        assert_eq!(choice.fallback, Some(dir.join(".Trash-501")));
         assert_eq!(choice.top.as_deref(), Some(dir.as_path()));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -433,6 +591,133 @@ mod tests {
         fs::write(&other, b"w").unwrap();
         assert!(trash(&other, Path::new("/elsewhere/Trash"), uid + 1, 0, &dev).is_err());
         assert!(other.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_move_never_replaces_what_has_the_name() {
+        let dir = temp("noreplace");
+        let (a, b) = (dir.join("a.mp3"), dir.join("b.mp3"));
+        fs::write(&a, b"mine").unwrap();
+        fs::write(&b, b"theirs").unwrap();
+        assert_eq!(
+            move_no_replace(&a, &b).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            link_then_unlink(&a, &b).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&a).unwrap(), b"mine");
+        assert_eq!(fs::read(&b).unwrap(), b"theirs");
+        // A free name: moved, the same file (not a copy), one name only.
+        let ino = fs::metadata(&a).unwrap().ino();
+        let c = dir.join("c.mp3");
+        move_no_replace(&a, &c).unwrap();
+        assert!(!a.exists());
+        assert_eq!(fs::metadata(&c).unwrap().ino(), ino);
+        assert_eq!(fs::metadata(&c).unwrap().nlink(), 1);
+        // The two-step move on its own as well (Linux takes the other path first).
+        let d = dir.join("d.mp3");
+        link_then_unlink(&c, &d).unwrap();
+        assert!(!c.exists());
+        assert_eq!(fs::metadata(&d).unwrap().ino(), ino);
+        assert_eq!(fs::metadata(&d).unwrap().nlink(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_taken_after_it_was_found_free_is_left_and_the_next_one_taken() {
+        let dir = temp("race");
+        let music = dir.join("Music");
+        fs::create_dir_all(&music).unwrap();
+        let uid = fs::metadata(&dir).unwrap().uid();
+        let home_trash = dir.join("Trash");
+        let file = music.join("s.mp3");
+        fs::write(&file, b"mine").unwrap();
+        // Another program writes `files/s.mp3` (without its info) just before the move.
+        let racer = |from: &Path, to: &Path| {
+            if to.file_name() == Some(OsStr::new("s.mp3")) {
+                fs::write(to, b"theirs").unwrap();
+            }
+            move_no_replace(from, to)
+        };
+        let went = trash_with(&file, &home_trash, uid, 0, &real_dev, &racer).unwrap();
+        assert_eq!(went, home_trash.join("files").join("s.2.mp3"));
+        assert_eq!(fs::read(&went).unwrap(), b"mine");
+        assert_eq!(
+            fs::read(home_trash.join("files").join("s.mp3")).unwrap(),
+            b"theirs"
+        );
+        assert!(!home_trash.join("info").join("s.mp3.trashinfo").exists());
+        assert!(home_trash.join("info").join("s.2.mp3.trashinfo").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_under_a_linked_folder_goes_to_the_volume_it_is_on_named_from_its_top() {
+        let dir = temp("linked");
+        let volume = dir.join("volume");
+        fs::create_dir_all(volume.join("Music")).unwrap();
+        let uid = fs::metadata(&dir).unwrap().uid();
+        // `dir/home/Music` is a link to the volume's `Music`.
+        fs::create_dir_all(dir.join("home")).unwrap();
+        std::os::unix::fs::symlink(volume.join("Music"), dir.join("home").join("Music")).unwrap();
+        let file = dir.join("home").join("Music").join("v.mp3");
+        fs::write(&file, b"v").unwrap();
+        // The volume is a device of its own; the rest, the home trash's included, another.
+        let dev = |p: &Path| Ok(if p.starts_with(&volume) { 9 } else { 1 });
+        let home_trash = dir.join("home").join("Trash");
+        let went = trash(&file, &home_trash, uid, 0, &dev).unwrap();
+        let root = volume.join(format!(".Trash-{uid}"));
+        assert_eq!(went, root.join("files").join("v.mp3"));
+        let info = fs::read_to_string(root.join("info").join("v.mp3.trashinfo")).unwrap();
+        assert!(info.contains("\nPath=Music/v.mp3\n"), "{info}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_link_is_trashed_as_a_link_and_what_it_points_to_stays() {
+        let dir = temp("symlink");
+        let uid = fs::metadata(&dir).unwrap().uid();
+        let target = dir.join("target.mp3");
+        fs::write(&target, b"t").unwrap();
+        let link = dir.join("link.mp3");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let home_trash = dir.join("Trash");
+        let went = trash(&link, &home_trash, uid, 0, &real_dev).unwrap();
+        assert!(fs::symlink_metadata(&went)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"t");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shared_trash_whose_user_folder_cannot_be_used_gives_way_to_trash_uid() {
+        let dir = temp("fallback");
+        let uid = fs::metadata(&dir).unwrap().uid();
+        let shared = dir.join(".Trash");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        // `.Trash/$uid` is a link: never used.
+        let elsewhere = dir.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, shared.join(uid.to_string())).unwrap();
+        fs::create_dir(dir.join("Music")).unwrap();
+        let file = dir.join("Music").join("f.mp3");
+        fs::write(&file, b"f").unwrap();
+        let dev = |p: &Path| Ok(if p.starts_with(&dir) { 7 } else { 1 });
+        let went = trash(&file, Path::new("/elsewhere/Trash"), uid, 0, &dev).unwrap();
+        assert_eq!(
+            went,
+            dir.join(format!(".Trash-{uid}"))
+                .join("files")
+                .join("f.mp3")
+        );
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

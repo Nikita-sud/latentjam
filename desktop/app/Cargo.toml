@@ -21,6 +21,8 @@ lj-app-analysis.workspace = true
 lj-player.workspace = true
 lj-ui.workspace = true
 lj-smart-service.workspace = true
+# At the start, a backup restore a stop interrupted is finished before anything reads the data.
+lj-backup = { path = "../crates/lj-backup" }
 # Already in the build (the window toolkit writes its notes through it); used to hear which
 # graphics card the toolkit took (src/graphics.rs).
 log = "0.4"

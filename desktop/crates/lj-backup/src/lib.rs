@@ -169,6 +169,8 @@ pub fn export_text<L: BackupLibrary + ?Sized>(
     desktop: &DesktopSettings,
     now_ms: i64,
 ) -> Result<(String, Snapshot), BackupError> {
+    // A restore a stop interrupted is finished first: the backup is of one state, never a mix.
+    device::recover(data_dir)?;
     let files = device::read_files(data_dir)?;
     let snapshot = engine::capture(&files, library, desktop, now_ms)?;
     Ok((codec::encode(&snapshot)?, snapshot))
@@ -218,6 +220,7 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     mode: RestoreMode,
     sections: &Sections,
 ) -> Result<RestoreReport, BackupError> {
+    device::recover(data_dir)?;
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
         let plan = engine::plan_restore(snapshot, mode, sections, &files, library, desktop)?;

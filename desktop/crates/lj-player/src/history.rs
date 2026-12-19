@@ -63,6 +63,9 @@ pub struct HistoryRecorder {
     /// While a backup restore rewrites the log ([`HistoryRecorder::hold`]): the listens that
     /// finished meanwhile, written once it is done.
     held: Option<Vec<(ListenEvent, bool, i64)>>,
+    /// [`lj_backup::device::restore_generation`] when the log in memory was read: a restore
+    /// committed since makes it read again before the next listen is written.
+    generation: u64,
     /// SMART's impression log: told of each state and finished listen while the history
     /// records (`onSnapshot` / `onListen` of PlaybackHistoryRecorder.kt).
     smart_log: Arc<SmartLogRecorder>,
@@ -98,6 +101,7 @@ impl HistoryRecorder {
             enabled: true,
             ignored: None,
             held: None,
+            generation: lj_backup::device::restore_generation(),
             smart_log: Arc::new(SmartLogRecorder::in_directory(data_dir)),
             smart_queue: None,
             smart_queue_ids: HashSet::new(),
@@ -153,6 +157,8 @@ impl HistoryRecorder {
         if let Err(e) = self.smart_log.forget_all() {
             eprintln!("[history] the SMART log could not be cleared: {e}");
         }
+        let _data = lj_backup::device::lock_data();
+        self.read_again_after_a_restore();
         self.history.clear()
     }
 
@@ -160,6 +166,15 @@ impl HistoryRecorder {
     /// instead of written, so none is written into a log being replaced.
     pub fn hold(&mut self) {
         self.held.get_or_insert_with(Vec::new);
+    }
+
+    /// A restore committed since the log in memory was read: it is read again from disk.
+    fn read_again_after_a_restore(&mut self) {
+        let now = lj_backup::device::restore_generation();
+        if now != self.generation {
+            self.generation = now;
+            self.history.reload();
+        }
     }
 
     /// The restore is over: the log is read again as it now is on disk, and the listens kept back
@@ -352,6 +367,10 @@ impl HistoryRecorder {
                 ..event.clone()
             }
         };
+        // A restore never commits between its check of the log and its renames with a listen
+        // landing in between (that listen would go to the file being replaced).
+        let _data = lj_backup::device::lock_data();
+        self.read_again_after_a_restore();
         // As on the phone, a failed write costs this listen only; recording goes on. SMART's log
         // follows the queue's own ids and hears of the row that played.
         match self.history.record(recorded) {
@@ -557,6 +576,31 @@ mod tests {
         // Released, listens are written at once again.
         recorder.write(listen("after", 4_000), false, 4_000);
         assert_eq!(ids(&recorder), ["restored", "during", "after"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A restore that committed while the log was not held (the hold had not reached the player
+    /// yet): the next listen is written after the restored ones, and the copy in memory is the
+    /// restored log's, not the one from before.
+    #[test]
+    fn a_listen_after_an_unheld_restore_reads_the_restored_log_first() {
+        let dir = std::env::temp_dir().join(format!("lj-player-unheld-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.write(listen("before", 1_000), false, 1_000);
+        assert_eq!(ids(&recorder), ["before"]);
+        let bytes = listen("restored", 2_000).serialize() + "\n";
+        let read = lj_backup::device::read_files(&dir).unwrap();
+        lj_backup::device::commit(
+            &dir,
+            &read,
+            &[("listening_history.log", bytes.into_bytes())],
+            &mut |a, b| std::fs::rename(a, b),
+        )
+        .unwrap();
+        recorder.write(listen("after", 3_000), false, 3_000);
+        assert_eq!(ids(&recorder), ["restored", "after"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
