@@ -870,23 +870,31 @@ impl App {
         let stores = &self.x.stores;
         if self.smart_sent.lists != Some(stores.lists_revision) {
             self.smart_sent.lists = Some(stores.lists_revision);
-            // The heart times follow the same changes (`launchFavoriteRecorder`, AppGraph.kt:359).
-            self.hearts.observe(
-                &stores.favorite_list,
-                self.settings.save_history,
-                self.clock.now_ms(),
-            );
-            smart.set_favourites(stores.favorite_list.clone());
-            smart.set_playlists(
-                stores
-                    .playlist_list
-                    .iter()
-                    .map(|p| lj_smart::SmartPlaylist {
-                        track_ids: p.track_ids.clone(),
-                        include_in_smart: p.include_in_smart,
-                    })
-                    .collect(),
-            );
+            // A list that could not be read is not an empty one: nothing is diffed against it
+            // (it would take every heart back, with its time) until it reads, which moves the
+            // revision on again.
+            if stores.favorites_known {
+                // The heart times follow the same changes (`launchFavoriteRecorder`,
+                // AppGraph.kt:359).
+                self.hearts.observe(
+                    &stores.favorite_list,
+                    self.settings.save_history,
+                    self.clock.now_ms(),
+                );
+                smart.set_favourites(stores.favorite_list.clone());
+            }
+            if stores.playlists_known {
+                smart.set_playlists(
+                    stores
+                        .playlist_list
+                        .iter()
+                        .map(|p| lj_smart::SmartPlaylist {
+                            track_ids: p.track_ids.clone(),
+                            include_in_smart: p.include_in_smart,
+                        })
+                        .collect(),
+                );
+            }
         }
         if self.smart_sent.exclusions != Some(stores.exclusions_revision) {
             // The first time the service read the file itself.

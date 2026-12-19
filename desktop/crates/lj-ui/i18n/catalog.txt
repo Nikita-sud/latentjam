@@ -801,3 +801,9 @@ pages_order = settings_pages_order
 page_move_up = settings_page_move_up
 page_move_down = settings_page_move_down
 pages_reset = settings_pages_reset
+## Shown in a message box, before any window, by a start of the program that finds another copy
+## of it using the same data folder; %1$s is the folder. This copy then ends.
+second_copy : LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
+## A snackbar: a heart, a playlist change, a hidden track or a SMART exclusion was asked for while
+## the duplicates the listener merged are still being written; nothing was changed.
+lists_busy : Duplicates are being merged. Nothing was changed; try again in a moment.

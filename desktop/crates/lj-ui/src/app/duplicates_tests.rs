@@ -1042,3 +1042,116 @@ fn the_trash_stopping_at_the_second_file_keeps_the_rest_and_undo_puts_them_back(
 fn the_trash_refusing_the_first_file_leaves_the_others_gone_and_merged() {
     trash_stops("trash-first", 1, false);
 }
+
+/// A window over the two copies, the MP3 hearted and in a playlist, with the merge asked for and
+/// its task (not yet run).
+fn merge_asked(root: &Path) -> (App, iced::Task<Message>, String, String) {
+    let data = root.join("data");
+    let tracks = tracks(root);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    favorites_in(&data)
+        .add_all(&[lj_history::TrackId::new(&mp3)])
+        .expect("heart");
+    playlists_in(&data)
+        .create("Mix", &[lj_library::TrackId::new(&mp3)])
+        .expect("playlist");
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(root);
+    find(&r, &mut a, &root.join("vectors"));
+    assert_eq!(a.dups.groups.len(), 1, "one group of two copies");
+    let _ = a.update(dp(Dp::AskKeepAll));
+    assert!(matches!(a.x.dialog, Some(Dialog::Duplicates(_))));
+    let task = a.update(dp(Dp::Merge));
+    assert!(a.dups.busy);
+    (a, task, flac, mp3)
+}
+
+/// A heart and a playlist row asked for in the window after the merge wrote its files, before the
+/// window heard of it, are refused while the merge holds the lists; given anyway, they are
+/// written over the merged lists, not from the window's copy of the lists before the merge
+/// (which would give the MP3 its heart and row back and take the FLAC's).
+#[cfg(unix)]
+#[test]
+fn a_heart_given_while_a_merge_ends_keeps_the_merge() {
+    let root = scratch("heart-after-merge");
+    let (mut a, task, flac, mp3) = merge_asked(&root);
+    let other = tracks(&root)[2].id.0.clone();
+    let done = finish(task);
+    assert!(
+        matches!(done.as_slice(), [Message::Duplicates(Dp::Merged(m))] if m.ok),
+        "{done:?}"
+    );
+    // The merge is on disk; the window has not had its message yet. A heart asked for now is
+    // refused, and said so: the lists are held until the window hears of the merge.
+    assert!(a.x.stores.held);
+    let refused =
+        a.x.stores
+            .toggle_favorites(std::slice::from_ref(&other))
+            .unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ResourceBusy);
+    assert!(a.x.stores.refused);
+    let _ = a.update(Message::Nothing);
+    assert!(!a.x.stores.refused);
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(s::lists_busy())
+    );
+    // Were they not held, the window's copy from before the merge would not be written over
+    // the merged files: it reads them again first.
+    a.x.stores.held = false;
+    a.x.stores
+        .toggle_favorites(std::slice::from_ref(&other))
+        .expect("heart");
+    let pl = a.x.stores.playlist_list[0].id.clone();
+    a.x.stores
+        .add_to_playlist(&pl, std::slice::from_ref(&other))
+        .expect("row");
+    for m in done {
+        let _ = a.update(m);
+    }
+    let data = root.join("data");
+    let hearts: Vec<String> = favorites_in(&data)
+        .all()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().to_owned())
+        .collect();
+    assert!(
+        hearts.contains(&flac) && hearts.contains(&other) && !hearts.contains(&mp3),
+        "{hearts:?}"
+    );
+    let rows = playlists_in(&data).all().unwrap()[0].track_ids.clone();
+    assert_eq!(rows, vec![flac.clone(), other.clone()]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Hidden tracks that could not be read do not make the merged copy "shown again": where it went
+/// is not forgotten.
+#[cfg(unix)]
+#[test]
+fn hidden_tracks_that_could_not_be_read_forget_no_merge() {
+    let root = scratch("hidden-unread");
+    let (mut a, task, flac, mp3) = merge_asked(&root);
+    for m in finish(task) {
+        let _ = a.update(m);
+    }
+    let data = root.join("data");
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    let record = data.join(lj_backup::merges::DUPLICATE_MERGES_FILE);
+    let before = std::fs::read(&record).unwrap();
+    // The hidden tracks' file cannot be read (a folder in its place) when the lists are read.
+    let hidden = data.join(lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME);
+    std::fs::remove_file(&hidden).unwrap();
+    std::fs::create_dir_all(&hidden).unwrap();
+    a.x.stores = super::super::data::Stores::open(&data);
+    // The library as it shows with nothing hidden: the MP3 among the tracks.
+    a.lib = Arc::new(Lib::build(Arc::from(tracks(&root))));
+    for m in finish(a.duplicates_after_library()) {
+        let _ = a.update(m);
+    }
+    assert_eq!(std::fs::read(&record).unwrap(), before);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
