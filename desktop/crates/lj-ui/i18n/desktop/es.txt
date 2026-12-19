@@ -785,3 +785,22 @@ es: Las canciones quitadas de LatentJam no se pueden leer ahora, así que por ah
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
 es: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+es: Se ha terminado una restauración que se interrumpió.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+es: Se ha deshecho una restauración que se interrumpió. Tus datos están como antes.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+es: %1$s cambió después de que se detuviera la restauración, así que se queda como está. Sus otras versiones se guardan a su lado: %2$s

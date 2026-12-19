@@ -791,3 +791,22 @@ pl: Utworów usuniętych z LatentJam nie da się teraz odczytać, więc na razie
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
 pl: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+pl: Przerwane przywracanie zostało dokończone.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+pl: Przerwane przywracanie zostało cofnięte. Twoje dane są takie jak wcześniej.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+pl: Plik %1$s zmienił się po przerwaniu przywracania, więc zostaje bez zmian. Jego inne wersje są zachowane obok: %2$s

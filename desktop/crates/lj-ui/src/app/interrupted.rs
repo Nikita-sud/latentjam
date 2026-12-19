@@ -19,6 +19,10 @@
 //! not finish it. Its Forget tries Finish once more, and then never deletes the only whole copy
 //! of the song: what the save kept is put beside the file as "<name> (original).<ext>" first, and
 //! when that cannot be done nothing is forgotten.
+//!
+//! A backup restore a stop cut off is finished by the start before the window opens
+//! (`lj_backup::device::recover`); the window says once, at the start, which way it went and which
+//! files changed since stay as they are, with where their other versions were kept.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -26,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use iced::Task;
+use lj_backup::device::{LeftRestore, Recovered};
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::write::{
     sync_directory, FileRecoveryDirectory, FileTargetFile, JournalRecord, JournalState, Outcome,
@@ -497,6 +502,34 @@ pub fn finish_words(results: &[(String, Finished)]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
+/// The snackbar at the start after a restore a stop had cut off: finished, undone, or left for
+/// now (the restore's own "stopped part-way"), then a line for each file written after the stop,
+/// which stays as it is, with the names its other versions were kept under beside it.
+pub fn left_restore_words(left: &LeftRestore) -> String {
+    let head = match left.way {
+        Some(Recovered::RolledBack) => s::backup_cut_off_undone(),
+        Some(_) => s::backup_cut_off_done(),
+        None => s::backup_partial(),
+    };
+    let mut lines = vec![head.to_string()];
+    for k in &left.kept {
+        let names: Vec<String> = k
+            .copies
+            .iter()
+            .map(|c| {
+                c.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+            .collect();
+        lines.push(crate::i18n::fmt(
+            crate::i18n::tmpl::backup_cut_off_kept(),
+            &[&k.file.display(), &names.join(", ")],
+        ));
+    }
+    lines.join("\n")
+}
+
 /// The section's state.
 #[derive(Debug, Default)]
 pub struct Interrupted {
@@ -573,6 +606,14 @@ impl App {
             &i.missing,
             &i.whole,
         )
+    }
+
+    /// At the start: what the finishing of a restore the last stop cut off came to, said once.
+    pub(super) fn tell_left_restore(&mut self) -> Task<Message> {
+        match lj_backup::device::take_left_restore(&self.deps.dirs.data) {
+            Some(left) => self.show_snack(left_restore_words(&left)),
+            None => Task::none(),
+        }
     }
 
     /// A tag save is on its way: its file has an open record that is no interruption.
@@ -754,6 +795,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lj_backup::device::KeptBeside;
 
     fn record(id: &str, target: &str, state: JournalState) -> JournalRecord {
         JournalRecord::new(id, target, state, 10, 10)
@@ -914,5 +956,191 @@ mod tests {
             finish_words(&r(&[Finished::Foreign])),
             Some(s::tag_recovery_left(1))
         );
+    }
+
+    #[test]
+    fn a_cut_off_restore_is_told_by_the_way_it_went_and_what_stays() {
+        let left = |way, kept| LeftRestore { way, kept };
+        assert_eq!(
+            left_restore_words(&left(Some(Recovered::RolledForward), Vec::new())),
+            s::backup_cut_off_done()
+        );
+        assert_eq!(
+            left_restore_words(&left(Some(Recovered::RolledBack), Vec::new())),
+            s::backup_cut_off_undone()
+        );
+        assert_eq!(
+            left_restore_words(&left(None, Vec::new())),
+            s::backup_partial()
+        );
+        let data = Path::new("data");
+        let kept = vec![KeptBeside {
+            file: data.join("hidden_tracks.txt"),
+            copies: vec![
+                data.join("hidden_tracks.txt.bad"),
+                data.join("hidden_tracks.txt.bad.2"),
+            ],
+        }];
+        assert_eq!(
+            left_restore_words(&left(Some(Recovered::RolledBack), kept)),
+            format!(
+                "{}\n{} changed after the restore stopped, so it stays as it is. Its other \
+                 versions are kept beside it: hidden_tracks.txt.bad, hidden_tracks.txt.bad.2",
+                s::backup_cut_off_undone(),
+                data.join("hidden_tracks.txt").display()
+            )
+        );
+    }
+
+    /// The program's parts as `main` joins them, over a silent output and no analysis models.
+    fn deps(root: &Path) -> crate::Deps {
+        let dirs = lj_core::AppDirs {
+            data: root.join("data"),
+            cache: root.join("cache"),
+        };
+        let mut core = lj_player::PlayerCore::new(
+            lj_player::PlayerConfig {
+                data_dir: Some(dirs.data.clone()),
+                ..lj_player::PlayerConfig::default()
+            },
+            Arc::new(lj_audio::AppDecoders),
+            Box::new(lj_audio::NullOutput::new(None)),
+        );
+        let smart = Arc::new(lj_smart_service::SmartService::start(
+            lj_smart_service::ServiceConfig::new(dirs.data.clone()),
+        ));
+        core.set_smart_planner(smart.planner());
+        let player = Arc::new(lj_player::Player::start(core));
+        smart.connect(player.sender());
+        let mut config = lj_app_analysis::Config::for_app(dirs.data.clone());
+        config.models_dir = Some(root.join("models"));
+        let analysis = Arc::new(lj_app_analysis::Analysis::start(config));
+        crate::Deps {
+            dirs,
+            tag_reader: Arc::new(lj_audio::OwnTagReader),
+            player,
+            analysis,
+            smart,
+            outside: Default::default(),
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("lj-ui-left-restore-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::create_dir_all(root.join("cache")).unwrap();
+        root
+    }
+
+    struct Killed;
+
+    /// A restore of favourites "a" → "b", recent searches none → "s", hidden "h0" → "h" into
+    /// `data`, the program killed at the `die_at`-th swap of a file into place.
+    fn restore_killed(data: &Path, die_at: usize) {
+        static QUIET: std::sync::Once = std::sync::Once::new();
+        QUIET.call_once(|| {
+            let default = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                if info.payload().downcast_ref::<Killed>().is_none() {
+                    default(info);
+                }
+            }));
+        });
+        std::fs::write(data.join("favorites.txt"), "a").unwrap();
+        std::fs::write(data.join("hidden_tracks.txt"), "h0").unwrap();
+        let read = lj_backup::device::read_files(data).unwrap();
+        let writes = vec![
+            ("favorites.txt", b"b".to_vec()),
+            ("recent_searches.txt", b"s".to_vec()),
+            ("hidden_tracks.txt", b"h".to_vec()),
+        ];
+        let mut swaps = 0;
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            lj_backup::device::commit(data, &read, &writes, &mut |from, to| {
+                swaps += 1;
+                if swaps == die_at {
+                    std::panic::panic_any(Killed);
+                }
+                std::fs::rename(from, to)
+            })
+        }));
+        assert!(killed.is_err());
+        assert!(lj_backup::device::restore_unfinished(data));
+    }
+
+    /// A start as `main` makes it, the cut-off restore finished before the window opens: what
+    /// the window says at once.
+    fn start(root: &Path) -> Option<String> {
+        let _ = lj_backup::device::recover(&root.join("data"));
+        let (a, _) = App::boot(deps(root));
+        let said = a.x.snack.as_ref().map(|s| s.text.clone());
+        a.deps.player.shutdown();
+        said
+    }
+
+    fn read_data(root: &Path, name: &str) -> String {
+        std::fs::read_to_string(root.join("data").join(name)).unwrap()
+    }
+
+    #[test]
+    fn the_start_after_a_restore_was_cut_off_says_once_which_way_it_went() {
+        // Killed before each swap: finished.
+        for die_at in 1..=3 {
+            let root = scratch(&format!("forward{die_at}"));
+            restore_killed(&root.join("data"), die_at);
+            assert_eq!(
+                start(&root).as_deref(),
+                Some(s::backup_cut_off_done()),
+                "{die_at}"
+            );
+            assert_eq!(read_data(&root, "favorites.txt"), "b");
+            assert_eq!(read_data(&root, "hidden_tracks.txt"), "h");
+            assert_eq!(start(&root), None, "{die_at}: told again");
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        // A restored file lost: undone.
+        let root = scratch("back");
+        restore_killed(&root.join("data"), 3);
+        std::fs::remove_file(root.join("data").join("hidden_tracks.txt.ljbackup-new")).unwrap();
+        assert_eq!(start(&root).as_deref(), Some(s::backup_cut_off_undone()));
+        assert_eq!(read_data(&root, "favorites.txt"), "a");
+        assert_eq!(read_data(&root, "hidden_tracks.txt"), "h0");
+        assert_eq!(start(&root), None);
+        let _ = std::fs::remove_dir_all(&root);
+        // A heart given after the stop: the file stays, and where its other versions went is
+        // said.
+        let root = scratch("kept");
+        let data = root.join("data");
+        restore_killed(&data, 2);
+        std::fs::write(data.join("favorites.txt"), "b\nheart").unwrap();
+        let said = start(&root).expect("told");
+        assert_eq!(
+            said,
+            left_restore_words(&LeftRestore {
+                way: Some(Recovered::RolledForward),
+                kept: vec![KeptBeside {
+                    file: data.join("favorites.txt"),
+                    copies: vec![data.join("favorites.txt.bad")],
+                }],
+            })
+        );
+        assert!(said.contains(&data.join("favorites.txt").display().to_string()));
+        assert!(said.ends_with("favorites.txt.bad"), "{said}");
+        assert_eq!(read_data(&root, "favorites.txt"), "b\nheart");
+        assert_eq!(read_data(&root, "favorites.txt.bad"), "a");
+        assert_eq!(start(&root), None);
+        let _ = std::fs::remove_dir_all(&root);
+        // Neither way can be done now: said at each start while it is so.
+        let root = scratch("left");
+        let data = root.join("data");
+        restore_killed(&data, 2);
+        std::fs::remove_file(data.join("hidden_tracks.txt.ljbackup-new")).unwrap();
+        std::fs::remove_file(data.join("favorites.txt.ljbackup-old")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(start(&root).as_deref(), Some(s::backup_partial()));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -13,7 +13,8 @@
 //! 3. writes the commit note ([`MANIFEST_FILE`]: every file with the length and hash of its new
 //!    and of its previous bytes) beside, syncs it, renames it into place and syncs the folder;
 //! 4. renames the new files over their targets and syncs the folder;
-//! 5. removes the note, then the copies.
+//! 5. marks beside the note that its files are settled ([`DONE_FILE`]), removes the note, then the
+//!    copies and the mark.
 //!
 //! A rename that fails (Windows refuses one while an antivirus holds the file) is tried again as
 //! every write of a stored file is; a swap that still fails puts the files back, or, failing that,
@@ -28,6 +29,9 @@
 //! program ran on and recorded a listen, a heart, a playlist edit): it is never replaced. It stays
 //! the live file, and the commit's copies of it go beside it under its kept-aside names
 //! (`<name>.bad`, `<name>.bad.2`, ...), so no version of it is lost either way.
+//! A note marked settled outlived its commit (its removal was refused, or the program stopped just
+//! then; the program may have run on and written to the files): it is only removed, and no file
+//! is looked at, put back or forward.
 //! Staged files with no note beside them are what a commit stopped before 3, or after 5, left:
 //! they are removed (only those of the backup's own file names).
 //!
@@ -51,6 +55,11 @@ pub const MANIFEST_FILE: &str = "restore.ljbackup-commit";
 const MANIFEST_TEMP: &str = "restore.ljbackup-commit.tmp";
 const MANIFEST_HEADER: &str = "ljbackup-commit 1";
 const MANIFEST_END: &str = "end";
+/// Written beside the note once a commit's files are settled, just before the note goes: should
+/// the note outlive it (its removal refused, the program stopped), a later finishing knows the
+/// files are settled and only removes the note, whatever was written to them since.
+const DONE_FILE: &str = "restore.ljbackup-done";
+const DONE_HEADER: &str = "ljbackup-done 1";
 
 /// Held by whoever writes the backup's files in this program: a commit's check and renames, and
 /// every writer that keeps a copy in memory.
@@ -155,11 +164,19 @@ fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+type Remove<'a> = dyn FnMut(&Path) -> io::Result<()> + 'a;
+
+/// `remove`, tried again while another program holds the file, as [`rename_busy`]; a file that is
+/// not there is no error.
+fn remove_busy(remove: &mut Remove, path: &Path) -> io::Result<()> {
+    lj_core::atomic_file::while_busy(|| match remove(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    })
+}
+
 fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    remove_busy(&mut |p| fs::remove_file(p), path)
 }
 
 fn sync_dir(dir: &Path) {
@@ -256,9 +273,14 @@ fn decode_manifest(text: &str) -> Option<Vec<Entry>> {
 }
 
 fn write_manifest(dir: &Path, entries: &[Entry]) -> io::Result<()> {
+    write_manifest_with(dir, entries, &mut |from, to| fs::rename(from, to))
+}
+
+/// [`write_manifest`], its rename by `rename` (tried again while the file is busy).
+fn write_manifest_with(dir: &Path, entries: &[Entry], rename: &mut Rename) -> io::Result<()> {
     let temp = dir.join(MANIFEST_TEMP);
     let written = write_synced(&temp, encode_manifest(entries).as_bytes())
-        .and_then(|()| fs::rename(&temp, dir.join(MANIFEST_FILE)));
+        .and_then(|()| rename_busy(rename, &temp, &dir.join(MANIFEST_FILE)));
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -292,6 +314,48 @@ enum Way {
     Forward,
     /// Every previous file back (and a file there was none of removed).
     Back,
+}
+
+impl Way {
+    fn recovered(self) -> Recovered {
+        match self {
+            Way::Forward => Recovered::RolledForward,
+            Way::Back => Recovered::RolledBack,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Way::Forward => "forward",
+            Way::Back => "back",
+        }
+    }
+}
+
+/// The settled mark of the note whose bytes are `note`: the way its files went, and the note's
+/// digest, so a mark is never taken for a later note's.
+fn encode_done(way: Way, note: &[u8]) -> String {
+    format!(
+        "{DONE_HEADER}\n{}\t{}\n",
+        way.word(),
+        Digest::of(note).encode()
+    )
+}
+
+/// The way a settled mark says the note `note` went; `None` for no mark, a torn one, or another
+/// note's.
+fn decode_done(mark: &[u8], note: &[u8]) -> Option<Way> {
+    let mut lines = std::str::from_utf8(mark).ok()?.lines();
+    if lines.next()? != DONE_HEADER {
+        return None;
+    }
+    let (word, digest) = lines.next()?.split_once('\t')?;
+    if lines.next().is_some() || Digest::decode(digest)? != Digest::of(note) {
+        return None;
+    }
+    [Way::Forward, Way::Back]
+        .into_iter()
+        .find(|w| w.word() == word)
 }
 
 /// What one of a commit's files holds now.
@@ -358,10 +422,19 @@ fn can(way: Way, looks: &[Look]) -> bool {
     })
 }
 
+/// A file written after a restore stopped, which its finishing left as it is, and where the
+/// restore's own versions of it (its restored one, the one from before) were kept beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptBeside {
+    pub file: PathBuf,
+    pub copies: Vec<PathBuf>,
+}
+
 /// Keeps the commit's copies of `target` (its staged new bytes, its previous bytes), which holds
 /// neither of them, beside it under its kept-aside names (`<name>.bad`, `.bad.2`, ...), so that
-/// the finishing of the note, which removes the copies, removes no version of the file.
-fn keep_copies(target: &Path) -> io::Result<()> {
+/// the finishing of the note, which removes the copies, removes no version of the file. Each
+/// copy kept is told in `told`.
+fn keep_copies(target: &Path, told: &mut Vec<KeptBeside>) -> io::Result<()> {
     for (copy, what) in [
         (staged_path(target), "the restored version"),
         (previous_path(target), "the version from before the restore"),
@@ -376,14 +449,28 @@ fn keep_copies(target: &Path) -> io::Result<()> {
             target.display(),
             kept.display()
         );
+        match told.iter_mut().find(|k| k.file == target) {
+            Some(k) => k.copies.push(kept),
+            None => told.push(KeptBeside {
+                file: target.to_path_buf(),
+                copies: vec![kept],
+            }),
+        }
     }
     Ok(())
 }
 
 /// Brings every file of the commit `way`, when each that holds its new or previous bytes can be;
 /// `None` when one cannot (then nothing was touched). A file that holds neither stays as it is,
-/// the commit's copies of it kept beside it: no version of it is lost, whichever way it goes.
-fn roll(dir: &Path, entries: &[Entry], way: Way, rename: &mut Rename) -> Option<io::Result<()>> {
+/// the commit's copies of it kept beside it (told in `kept`): no version of it is lost, whichever
+/// way it goes.
+fn roll(
+    dir: &Path,
+    entries: &[Entry],
+    way: Way,
+    rename: &mut Rename,
+    kept: &mut Vec<KeptBeside>,
+) -> Option<io::Result<()>> {
     let looks = match look(dir, entries) {
         Ok(looks) => looks,
         Err(e) => return Some(Err(e)),
@@ -393,7 +480,7 @@ fn roll(dir: &Path, entries: &[Entry], way: Way, rename: &mut Rename) -> Option<
     }
     let mut steps = || -> io::Result<()> {
         for l in looks.iter().filter(|l| l.holds == Holds::Other) {
-            keep_copies(&l.target)?;
+            keep_copies(&l.target, kept)?;
         }
         for l in &looks {
             match (way, l.holds) {
@@ -416,22 +503,19 @@ fn roll(dir: &Path, entries: &[Entry], way: Way, rename: &mut Rename) -> Option<
 }
 
 /// Tries each of `ways` in turn (each looks at the files afresh) until one brings every file there;
-/// the first error when none did, or `InvalidData` when none could be tried.
+/// the first error when none did, or `InvalidData` when none could be tried. The files left as
+/// they are, with where their copies went, are told in `kept`.
 fn settle(
     dir: &Path,
     entries: &[Entry],
     rename: &mut Rename,
     ways: &[Way],
-) -> io::Result<Recovered> {
+    kept: &mut Vec<KeptBeside>,
+) -> io::Result<Way> {
     let mut failed = None;
     for &way in ways {
-        match roll(dir, entries, way, rename) {
-            Some(Ok(())) => {
-                return Ok(match way {
-                    Way::Forward => Recovered::RolledForward,
-                    Way::Back => Recovered::RolledBack,
-                })
-            }
+        match roll(dir, entries, way, rename, kept) {
+            Some(Ok(())) => return Ok(way),
             Some(Err(e)) => {
                 failed.get_or_insert(e);
             }
@@ -461,13 +545,27 @@ fn sweep(dir: &Path) -> io::Result<()> {
         remove(previous_path(&target));
     }
     remove(dir.join(MANIFEST_TEMP));
+    remove(dir.join(DONE_FILE));
     first_error.map_or(Ok(()), Err)
 }
 
-/// The commit is decided (its files are all new or all previous): the note goes, then the copies.
-fn finish(dir: &Path) -> io::Result<()> {
+/// The commit whose note's bytes are `note` is decided (its files are all new or all previous,
+/// as `way` brought them): that is marked beside the note, then the note goes (by `remove`), then
+/// the copies and the mark.
+fn finish(dir: &Path, way: Way, note: &[u8], remove: &mut Remove) -> io::Result<()> {
     sync_dir(dir);
-    remove_if_present(&dir.join(MANIFEST_FILE))?;
+    if let Err(e) = write_synced(&dir.join(DONE_FILE), encode_done(way, note).as_bytes()) {
+        // Unmarked, a note that outlives this is finished as one cut off (no file written since
+        // is replaced either way).
+        eprintln!("[backup] the restore's files are settled, but that could not be marked: {e}");
+    }
+    finish_settled(dir, remove)
+}
+
+/// The note of a commit whose files are settled goes (by `remove`), then the copies and the mark.
+fn finish_settled(dir: &Path, remove: &mut Remove) -> io::Result<()> {
+    sync_dir(dir);
+    remove_busy(remove, &dir.join(MANIFEST_FILE))?;
     sync_dir(dir);
     sweep(dir)
 }
@@ -491,14 +589,15 @@ pub fn restore_unfinished(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(MANIFEST_FILE)).is_ok()
 }
 
-/// Under both locks: finishes the note in `dir`, if there is one.
-fn recover_held(dir: &Path) -> io::Result<Recovered> {
-    let result = recover_note(dir);
+/// Under both locks: finishes the note in `dir`, if there is one; the files it left as they are
+/// are told in `kept`.
+fn recover_held(dir: &Path, kept: &mut Vec<KeptBeside>) -> io::Result<Recovered> {
+    let result = recover_note(dir, kept);
     mark_unsettled(dir, result.is_err() && restore_unfinished(dir));
     result
 }
 
-fn recover_note(dir: &Path) -> io::Result<Recovered> {
+fn recover_note(dir: &Path, kept: &mut Vec<KeptBeside>) -> io::Result<Recovered> {
     let text = match fs::read(dir.join(MANIFEST_FILE)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             sweep(dir)?;
@@ -507,9 +606,8 @@ fn recover_note(dir: &Path) -> io::Result<Recovered> {
         Err(e) => return Err(e),
         Ok(bytes) => bytes,
     };
-    let entries = String::from_utf8(text)
+    let entries = std::str::from_utf8(&text)
         .ok()
-        .as_deref()
         .and_then(decode_manifest)
         .ok_or_else(|| {
             io::Error::new(
@@ -520,17 +618,59 @@ fn recover_note(dir: &Path) -> io::Result<Recovered> {
                 ),
             )
         })?;
+    // Its files were settled before (the note outlived that): they are not looked at again, so
+    // none written since is put back or forward.
+    if let Some(way) = current(&dir.join(DONE_FILE))?.and_then(|mark| decode_done(&mark, &text)) {
+        finish_settled(dir, &mut real_remove)?;
+        return Ok(way.recovered());
+    }
     let mut rename = |from: &Path, to: &Path| fs::rename(from, to);
-    let outcome = settle(dir, &entries, &mut rename, &[Way::Forward, Way::Back]);
+    let outcome = settle(dir, &entries, &mut rename, &[Way::Forward, Way::Back], kept);
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    let outcome = outcome?;
-    finish(dir)?;
-    Ok(outcome)
+    let way = outcome?;
+    finish(dir, way, &text, &mut real_remove)?;
+    Ok(way.recovered())
 }
 
-fn recover_locked(dir: &Path) -> io::Result<Recovered> {
+fn recover_locked(dir: &Path, kept: &mut Vec<KeptBeside>) -> io::Result<Recovered> {
     let _data = lock(&DATA);
-    recover_held(dir)
+    recover_held(dir, kept)
+}
+
+/// What [`recover`] did with a restore a stop had cut off, for the window to tell the listener
+/// once ([`take_left_restore`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftRestore {
+    /// [`Recovered::RolledForward`] (the restore is complete) or [`Recovered::RolledBack`] (it is
+    /// undone: the files are as before it); `None`: it could not be finished now, and its note
+    /// stays, tried again before the next write of the files.
+    pub way: Option<Recovered>,
+    /// The files written after it stopped, left as they are, and where its copies of them went.
+    pub kept: Vec<KeptBeside>,
+}
+
+/// The data folders whose cut-off restore [`recover`] finished, or found it could not, and the
+/// window was not told of yet.
+static LEFT: Mutex<Vec<(PathBuf, LeftRestore)>> = Mutex::new(Vec::new());
+
+/// What the last [`recover`] of `dir` did with a restore a stop had cut off, once: `None` when it
+/// found none, and after the first call.
+pub fn take_left_restore(dir: &Path) -> Option<LeftRestore> {
+    let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = left.iter().position(|(d, _)| d == dir)?;
+    Some(left.remove(at).1)
+}
+
+fn tell_left_restore(dir: &Path, result: &io::Result<Recovered>, kept: Vec<KeptBeside>) {
+    let way = match result {
+        Ok(Recovered::Nothing) => return,
+        Ok(way) => Some(*way),
+        Err(_) if restore_unfinished(dir) => None,
+        Err(_) => return,
+    };
+    let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
+    left.retain(|(d, _)| d != dir);
+    left.push((dir.to_path_buf(), LeftRestore { way, kept }));
 }
 
 /// Finishes a commit a stop interrupted (forward, or back when it cannot go forward) and removes
@@ -538,10 +678,14 @@ fn recover_locked(dir: &Path) -> io::Result<Recovered> {
 /// restore. An error means something was left as it is, the note included, for a later try:
 /// then every write of the backup's files ([`lock_data`]) tries again first. A file written
 /// meanwhile (it holds neither the commit's new bytes nor its previous ones) is never replaced:
-/// it stays, and the commit's copies of it are kept beside it.
+/// it stays, and the commit's copies of it are kept beside it. What it did with a note is kept
+/// for the window to tell ([`take_left_restore`]).
 pub fn recover(dir: &Path) -> io::Result<Recovered> {
     let _commits = lock(&COMMITS);
-    recover_locked(dir)
+    let mut kept = Vec::new();
+    let result = recover_locked(dir, &mut kept);
+    tell_left_restore(dir, &result, kept);
+    result
 }
 
 /// Before a write ([`lock_data`], whose lock is held): a note this program left unfinished is
@@ -563,7 +707,7 @@ fn settle_left() {
         Err(std::sync::TryLockError::WouldBlock) => return,
     };
     for dir in dirs {
-        match recover_held(&dir) {
+        match recover_held(&dir, &mut Vec::new()) {
             Ok(Recovered::Nothing) => {}
             Ok(done) => eprintln!(
                 "[backup] the restore that stopped half-way in {} is finished: {done:?}",
@@ -603,6 +747,10 @@ pub fn commit(
     commit_until(dir, read, writes, rename, None)
 }
 
+fn real_remove(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
 /// A swap of `commit` failed with `error`, some files new and some not, both locks held: back to
 /// how it was (each rename tried again while the file is busy); failing that, forward (the files
 /// that did not swap may now); failing that, back once more. Only when none of them brings every
@@ -612,14 +760,25 @@ fn failed_swap(
     dir: &Path,
     entries: &[Entry],
     rename: &mut Rename,
+    remove: &mut Remove,
     error: io::Error,
 ) -> Result<(), CommitError> {
-    let settled = settle(dir, entries, rename, &[Way::Back, Way::Forward, Way::Back]);
-    let finished = settled.as_ref().ok().map(|_| finish(dir));
+    let settled = settle(
+        dir,
+        entries,
+        rename,
+        &[Way::Back, Way::Forward, Way::Back],
+        &mut Vec::new(),
+    );
+    let note = encode_manifest(entries);
+    let finished = settled
+        .as_ref()
+        .ok()
+        .map(|&way| finish(dir, way, note.as_bytes(), remove));
     let left = restore_unfinished(dir);
     mark_unsettled(dir, left);
     match (settled, finished) {
-        (Ok(Recovered::RolledForward), Some(_)) if !left => {
+        (Ok(Way::Forward), Some(_)) if !left => {
             eprintln!("[backup] a file of the restore was busy ({error}); it is in place now");
             Ok(())
         }
@@ -649,6 +808,18 @@ pub(crate) fn commit_until(
     rename: &mut Rename,
     stop_after: Option<usize>,
 ) -> Result<(), CommitError> {
+    commit_with(dir, read, writes, rename, &mut real_remove, stop_after)
+}
+
+/// [`commit_until`], the note removed by `remove` (a parameter so a test can make it fail).
+fn commit_with(
+    dir: &Path,
+    read: &Files,
+    writes: &[(&'static str, Vec<u8>)],
+    rename: &mut Rename,
+    remove: &mut Remove,
+    stop_after: Option<usize>,
+) -> Result<(), CommitError> {
     let changes: Vec<&(&'static str, Vec<u8>)> = writes
         .iter()
         .filter(|(name, bytes)| read.get(name).and_then(Option::as_ref) != Some(bytes))
@@ -658,7 +829,7 @@ pub(crate) fn commit_until(
     }
     let _commits = lock(&COMMITS);
     fs::create_dir_all(dir)?;
-    if recover_locked(dir)? != Recovered::Nothing {
+    if recover_locked(dir, &mut Vec::new())? != Recovered::Nothing {
         // An earlier restore was finished just now: what was read is not what is there.
         return Err(CommitError::Changed);
     }
@@ -708,11 +879,12 @@ pub(crate) fn commit_until(
         let target = dir.join(e.name);
         if let Err(error) = rename_busy(rename, &staged_path(&target), &target) {
             GENERATION.fetch_add(1, Ordering::SeqCst);
-            return failed_swap(dir, &entries, rename, error);
+            return failed_swap(dir, &entries, rename, remove, error);
         }
     }
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    if let Err(e) = finish(dir) {
+    let note = encode_manifest(&entries);
+    if let Err(e) = finish(dir, Way::Forward, note.as_bytes(), remove) {
         // Every file is in place; the note is finished forward at the next start.
         eprintln!("[backup] the restore's leftovers stay until the next start: {e}");
     }
@@ -1020,6 +1192,50 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// The note's rename into place, and a removal (of the note, of a copy), are tried again too.
+    #[cfg(windows)]
+    #[test]
+    fn the_note_s_rename_and_a_removal_refused_while_busy_are_tried_again() {
+        let d = dir("busynote");
+        let entries = vec![Entry {
+            name: "favorites.txt",
+            new: Digest::of(b"b"),
+            previous: None,
+        }];
+        let mut refusals = 0;
+        let mut rename = |from: &Path, to: &Path| {
+            if to.ends_with(MANIFEST_FILE) && refusals < 2 {
+                refusals += 1;
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            fs::rename(from, to)
+        };
+        write_manifest_with(&d, &entries, &mut rename).unwrap();
+        assert_eq!(refusals, 2);
+        assert_eq!(names_in(&d), [MANIFEST_FILE]);
+
+        let mut refusals = 0;
+        let mut remove = |path: &Path| {
+            if refusals < 2 {
+                refusals += 1;
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            fs::remove_file(path)
+        };
+        remove_busy(&mut remove, &d.join(MANIFEST_FILE)).unwrap();
+        assert_eq!(refusals, 2);
+        assert!(names_in(&d).is_empty());
+        // Gone already: no error, and no try again.
+        let mut tries = 0;
+        let mut gone = |path: &Path| {
+            tries += 1;
+            fs::remove_file(path)
+        };
+        remove_busy(&mut gone, &d.join(MANIFEST_FILE)).unwrap();
+        assert_eq!(tries, 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn a_stop_after_any_number_of_renames_is_rolled_forward_whole() {
         for stopped in 0..3 {
@@ -1034,6 +1250,135 @@ mod tests {
             assert_eq!(recover(&d).unwrap(), Recovered::Nothing);
             fs::remove_dir_all(&d).unwrap();
         }
+    }
+
+    /// Every file was swapped in, but the note could not be removed (held by another program) and
+    /// the program ran on: hearts undone back to the old list, a playlist edited. The finishing
+    /// at the next start only removes the note: it neither puts a file back nor keeps copies.
+    #[test]
+    fn a_restore_whose_note_outlived_it_is_not_done_again_over_later_changes() {
+        let d = dir("settledleft");
+        let (read_before, writes) = three(&d);
+        let mut remove = |path: &Path| {
+            if path.ends_with(MANIFEST_FILE) {
+                return Err(io::Error::other("held by another program"));
+            }
+            fs::remove_file(path)
+        };
+        commit_with(&d, &read_before, &writes, &mut real, &mut remove, None).unwrap();
+        assert!(restore_unfinished(&d));
+        fs::write(d.join("favorites.txt"), "a").unwrap();
+        fs::write(d.join("playlists.txt"), "p\nmore").unwrap();
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_eq!(read(&d, "favorites.txt"), "a");
+        assert_eq!(read(&d, "playlists.txt"), "p\nmore");
+        assert_eq!(read(&d, "hidden_tracks.txt"), "h");
+        assert_eq!(
+            names_in(&d),
+            ["favorites.txt", "hidden_tracks.txt", "playlists.txt"]
+        );
+        assert_eq!(recover(&d).unwrap(), Recovered::Nothing);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A start ([`recover`]) after a stop at each stage of a commit: the window is told which way
+    /// it went once, and a start after that tells nothing.
+    #[test]
+    fn each_way_a_cut_off_restore_ends_is_told_once() {
+        let told = |d: &Path, way: Option<Recovered>, kept: Vec<KeptBeside>| {
+            assert_eq!(take_left_restore(d), Some(LeftRestore { way, kept }));
+            assert_eq!(take_left_restore(d), None);
+        };
+        let told_nothing_more = |d: &Path| {
+            assert_eq!(recover(d).unwrap(), Recovered::Nothing);
+            assert_eq!(take_left_restore(d), None);
+        };
+        // After each number of renames: finished forward.
+        for stopped in 0..3 {
+            let d = dir(&format!("told{stopped}"));
+            let (read_before, writes) = three(&d);
+            commit_until(&d, &read_before, &writes, &mut real, Some(stopped)).unwrap();
+            assert_eq!(take_left_restore(&d), None);
+            recover(&d).unwrap();
+            told(&d, Some(Recovered::RolledForward), Vec::new());
+            told_nothing_more(&d);
+            fs::remove_dir_all(&d).unwrap();
+        }
+        // A new file lost: undone.
+        let d = dir("toldback");
+        let (read_before, writes) = three(&d);
+        commit_until(&d, &read_before, &writes, &mut real, Some(2)).unwrap();
+        fs::remove_file(staged_path(&d.join("hidden_tracks.txt"))).unwrap();
+        recover(&d).unwrap();
+        told(&d, Some(Recovered::RolledBack), Vec::new());
+        told_nothing_more(&d);
+        fs::remove_dir_all(&d).unwrap();
+        // Two files written after the stop: each is named with where its other versions went.
+        let d = dir("toldkept");
+        let (read_before, writes) = three(&d);
+        commit_until(&d, &read_before, &writes, &mut real, Some(1)).unwrap();
+        fs::write(d.join("favorites.txt"), "b\nheart").unwrap();
+        fs::write(d.join("hidden_tracks.txt"), "h0\nmore").unwrap();
+        recover(&d).unwrap();
+        let favorites = d.join("favorites.txt");
+        let hidden = d.join("hidden_tracks.txt");
+        told(
+            &d,
+            Some(Recovered::RolledForward),
+            vec![
+                KeptBeside {
+                    file: favorites.clone(),
+                    copies: vec![d.join("favorites.txt.bad")],
+                },
+                KeptBeside {
+                    file: hidden.clone(),
+                    copies: vec![
+                        d.join("hidden_tracks.txt.bad"),
+                        d.join("hidden_tracks.txt.bad.2"),
+                    ],
+                },
+            ],
+        );
+        assert_eq!(read(&d, "hidden_tracks.txt.bad"), "h");
+        assert_eq!(read(&d, "hidden_tracks.txt.bad.2"), "h0");
+        told_nothing_more(&d);
+        fs::remove_dir_all(&d).unwrap();
+        // Settled, but the note outlived it: told once, as the way it went.
+        let d = dir("toldsettled");
+        let (read_before, writes) = three(&d);
+        let mut remove = |path: &Path| {
+            if path.ends_with(MANIFEST_FILE) {
+                return Err(io::Error::other("held by another program"));
+            }
+            fs::remove_file(path)
+        };
+        commit_with(&d, &read_before, &writes, &mut real, &mut remove, None).unwrap();
+        recover(&d).unwrap();
+        told(&d, Some(Recovered::RolledForward), Vec::new());
+        told_nothing_more(&d);
+        fs::remove_dir_all(&d).unwrap();
+        // Neither way can be done: told that it is left, at every start while it is.
+        let d = dir("toldleft");
+        let (read_before, writes) = three(&d);
+        commit_until(&d, &read_before, &writes, &mut real, Some(1)).unwrap();
+        fs::remove_file(staged_path(&d.join("hidden_tracks.txt"))).unwrap();
+        fs::remove_file(previous_path(&d.join("favorites.txt"))).unwrap();
+        for _ in 0..2 {
+            assert!(recover(&d).is_err());
+            told(&d, None, Vec::new());
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_mark_of_another_note_is_not_taken_for_this_one() {
+        let d = dir("othermark");
+        let (read, writes) = three(&d);
+        commit_until(&d, &read, &writes, &mut real, Some(1)).unwrap();
+        fs::write(d.join(DONE_FILE), encode_done(Way::Back, b"another note")).unwrap();
+        assert_eq!(recover(&d).unwrap(), Recovered::RolledForward);
+        assert_new(&d);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -733,6 +733,9 @@ impl App {
         let lyrics = app.load_lyrics();
         // The tag saves a closed program cut off, read once now (Settings lists them).
         let interrupted = app.update_interrupted(interrupted::Is::Refresh);
+        // A backup restore the last stop cut off, which the start finished before the window:
+        // which way it went, said once.
+        let left_restore = app.tell_left_restore();
         // The system says when a sound device comes or goes, on a thread of its own: the window
         // is only sent word.
         let devices = if cfg!(test) {
@@ -775,6 +778,7 @@ impl App {
                 plays,
                 lyrics,
                 interrupted,
+                left_restore,
                 tour::start(),
             ]),
         )

@@ -785,3 +785,22 @@ hi: LatentJam से हटाए गए ट्रैक अभी पढ़े 
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
 hi: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+hi: बीच में रुका एक रिस्टोर पूरा कर दिया गया है।
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+hi: बीच में रुका एक रिस्टोर पूर्ववत कर दिया गया है। आपका डेटा पहले जैसा है।
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+hi: रिस्टोर रुकने के बाद %1$s बदला गया था, इसलिए वह जैसा है वैसा ही रहेगा। उसके दूसरे संस्करण उसके पास रखे गए हैं: %2$s

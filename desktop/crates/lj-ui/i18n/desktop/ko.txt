@@ -779,3 +779,22 @@ ko: LatentJam에서 제거한 곡을 지금 읽을 수 없어 당분간 표시�
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
 ko: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+
+[backup_cut_off_done]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start finished it (every restored file is in place).
+en: A restore that was cut off has been finished.
+ko: 중단된 복원을 마쳤습니다.
+
+[backup_cut_off_undone]
+## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
+## start undid it (every file is as it was before the restore).
+en: A restore that was cut off has been undone. Your data is as it was before.
+ko: 중단된 복원을 되돌렸습니다. 데이터는 이전과 같습니다.
+
+[backup_cut_off_kept]
+## After backup_cut_off_done or backup_cut_off_undone, one line per file: %1$s is a file of the
+## data folder that was changed after the restore stopped and is left as it is; %2$s the file
+## names, beside it, where the restore's other versions of it were kept.
+en: %1$s changed after the restore stopped, so it stays as it is. Its other versions are kept beside it: %2$s
+ko: %1$s은(는) 복원이 멈춘 뒤 변경되어 그대로 둡니다. 다른 버전은 그 옆에 보관되어 있습니다: %2$s
