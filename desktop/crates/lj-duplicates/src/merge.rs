@@ -590,6 +590,11 @@ pub struct UndoReport {
 /// under the kept copy. The heart times go back where the merge's still stand, and the "not in
 /// SMART" marks the kept tracks took go too. Showing the hidden
 /// copies and forgetting the record of the merge is the caller's.
+///
+/// Not put back: the heart changes SMART's own log noted (the undo's are noted after them, as
+/// any later change), and a "not in SMART" mark a kept track took is taken off even when the
+/// listener gave it the same mark since (the marks have no compare-and-swap). Play counts follow
+/// the listens.
 pub fn undo_merge<S: LinesStore>(
     journal: &MergeJournal,
     playlists: &dyn MergePlaylists,
