@@ -82,8 +82,63 @@ impl<'a> TagRecovery<'a> {
 
     /// Finishes `record` on `target`, which must be the file the record names, opened for writing.
     pub fn recover(&self, record: &JournalRecord, target: &dyn TargetFile) -> Outcome {
-        // A killed process leaves its last record readable before it is on storage: forced, and
-        // its file listed durably, before anything is done on its word.
+        if !self.forced(record) {
+            return Outcome::Stuck;
+        }
+        self.recover_forced(record, target)
+    }
+
+    /// Finishes `record` on `target` the way its bytes already are, for a new save of the track:
+    /// what the library and the editor read from a whole track is what stays in it. Not a Kotlin
+    /// port.
+    ///
+    /// A track that is its original is closed as rolled back: a prepared or begun rewrite is
+    /// dropped, not finished forward into an edit the editor never showed. A track that is the
+    /// complete patch ([`PatchBackup::applied`], and its tags read) or the rewrite's new file is
+    /// closed as done: not undone under an editor that shows the edit. Not one byte of the track
+    /// is written for either. A patch the writer had begun to roll back (`RollingBack`) found its
+    /// edit wrong, so it is rolled back even when every write landed; that, and a track that is
+    /// neither, goes as [`TagRecovery::recover`] does, which changes the track: the caller then
+    /// compares what it reads with what the editor showed.
+    pub fn settle(&self, record: &JournalRecord, target: &dyn TargetFile) -> Outcome {
+        if !self.forced(record) {
+            return Outcome::Stuck;
+        }
+        let found = (|| -> io::Result<Option<Outcome>> {
+            target.force()?; // What is read next must be what storage holds.
+            Ok(match record.state {
+                JournalState::PatchPrepared => match self.patch_backup(record)? {
+                    Some(b) if b.matches(target)? => Some(Outcome::RolledBack),
+                    Some(b) if b.applied(target)? && reads(target)? => Some(Outcome::Completed),
+                    _ => None,
+                },
+                JournalState::ReplacePrepared | JournalState::Replacing => {
+                    if matches(target, record.final_length, record.staged_crc)? {
+                        Some(Outcome::Completed)
+                    } else if matches(target, record.original_length, record.original_crc)? {
+                        Some(Outcome::RolledBack)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            })
+        })();
+        match found {
+            Ok(Some(Outcome::Completed)) => self
+                .close(record, JournalState::Done, Outcome::Completed)
+                .unwrap_or(Outcome::Stuck),
+            Ok(Some(_)) => self
+                .close(record, JournalState::RolledBack, Outcome::RolledBack)
+                .unwrap_or(Outcome::Stuck),
+            Ok(None) => self.recover_forced(record, target),
+            Err(_) => Outcome::Stuck,
+        }
+    }
+
+    /// A killed process leaves its last record readable before it is on storage: forced, and its
+    /// file listed durably, before anything is done on its word.
+    fn forced(&self, record: &JournalRecord) -> bool {
         let forced = (|| -> io::Result<bool> {
             let Some(file) = self.directory.open(&record.journal_name())? else {
                 return Ok(false);
@@ -93,9 +148,10 @@ impl<'a> TagRecovery<'a> {
             self.directory.sync()?;
             Ok(true)
         })();
-        if !matches!(forced, Ok(true)) {
-            return Outcome::Stuck;
-        }
+        matches!(forced, Ok(true))
+    }
+
+    fn recover_forced(&self, record: &JournalRecord, target: &dyn TargetFile) -> Outcome {
         match record.state {
             JournalState::PatchPrepared | JournalState::RollingBack => {
                 self.roll_back_patch(record, target, None)
@@ -498,6 +554,11 @@ impl<'a> TagRecovery<'a> {
         };
         attempt().unwrap_or(false)
     }
+}
+
+/// Whether a tag codec reads `file` and takes its tags for editable.
+fn reads(file: &dyn RandomAccessSource) -> io::Result<bool> {
+    Ok(crate::tag_codec::read(file)?.is_some_and(|t| t.editable()))
 }
 
 fn matches(file: &dyn RandomAccessSource, size: i64, crc: i64) -> io::Result<bool> {

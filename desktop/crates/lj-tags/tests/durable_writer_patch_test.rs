@@ -322,6 +322,88 @@ fn a_process_killed_anywhere_in_the_writers_own_roll_back_and_then_a_power_loss_
     }
 }
 
+/// The track after `interrupted`, with the patch's writes all landed: the save was cut after its
+/// patch verified and before `Done` was journaled.
+fn applied(case: &Case) -> FaultFiles {
+    let files = interrupted(case, None);
+    files.put(TRACK, &expected(case));
+    files
+}
+
+fn settle_all(files: &FaultFiles) -> Vec<Outcome> {
+    let recovery = TagRecovery::new(&files.directory, None);
+    let outcomes = recovery
+        .pending()
+        .unwrap()
+        .iter()
+        .map(|r| recovery.settle(r, &files.track(TRACK)))
+        .collect();
+    recovery.sweep();
+    outcomes
+}
+
+#[test]
+fn settling_a_complete_patch_keeps_the_edit_the_library_shows() {
+    for case in in_place() {
+        let files = applied(&case);
+        assert_eq!(
+            vec![Outcome::Completed],
+            settle_all(&files),
+            "{}",
+            case.name
+        );
+        assert_eq!(expected(&case), files.track_bytes(TRACK), "{}", case.name);
+        assert_eq!(BTreeSet::new(), files.store_names(), "{}", case.name);
+        // Finish, unlike a save, still undoes it, as the phone does.
+        let files = applied(&case);
+        assert_eq!(vec![Outcome::RolledBack], recover_all(&files, false));
+        assert_eq!(case.original, files.track_bytes(TRACK), "{}", case.name);
+    }
+}
+
+#[test]
+fn settling_an_untouched_track_closes_the_patch_as_rolled_back() {
+    let case = first();
+    let files = interrupted(&case, None);
+    files.put(TRACK, &case.original);
+    assert_eq!(vec![Outcome::RolledBack], settle_all(&files));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn settling_a_patch_the_writer_was_rolling_back_rolls_it_back_even_when_complete() {
+    // `RollingBack`: the writer found the edit wrong. Its bytes are not kept, whatever they are.
+    let case = first();
+    let files = applied(&case);
+    let journal = Journal::new(&files.directory);
+    let open = journal.open().unwrap();
+    journal
+        .append(&open[0].with_state(JournalState::RollingBack))
+        .unwrap();
+    assert_eq!(vec![Outcome::RolledBack], settle_all(&files));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+    assert_eq!(BTreeSet::new(), files.store_names());
+}
+
+#[test]
+fn settling_a_track_cut_mid_patch_rolls_it_back() {
+    let case = first();
+    let files = interrupted(&case, None);
+    let WritePlan::InPlacePatch(p) = plan(&case) else {
+        panic!("{}", case.name)
+    };
+    let w = &p.writes()[0];
+    // Half of the first write landed.
+    files.put(TRACK, &case.original);
+    files
+        .track(TRACK)
+        .write_at(w.offset as u64, &w.bytes[..w.bytes.len() / 2])
+        .unwrap();
+    assert_eq!(vec![Outcome::RolledBack], settle_all(&files));
+    assert_eq!(case.original, files.track_bytes(TRACK));
+}
+
 /// Another tagger rewrote the bytes of our first write, at the same size, after the crash.
 fn rewritten_by_another_tagger(case: &Case, landed: usize) -> FaultFiles {
     let files = interrupted(case, None);
@@ -362,6 +444,9 @@ fn recovery_does_not_put_our_original_over_another_taggers_edit_in_our_ranges() 
             TrackCondition::MayBeTorn,
             recovery.condition(&open[0], Some(&files.track(TRACK)))
         );
+        // A save waits for it too.
+        assert_eq!(vec![Outcome::Stuck], settle_all(&files), "{landed}");
+        assert_eq!(found, files.track_bytes(TRACK), "{landed}");
         // Forget keeps the original beside the track first; the track keeps their edit.
         files.put("copy", &[]);
         let kept = recovery
