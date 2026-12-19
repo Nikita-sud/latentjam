@@ -281,6 +281,14 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     playlists_in(&data)
         .create("Mix", &[lj_library::TrackId::new(&mp3)])
         .expect("playlist");
+    // When the MP3 was hearted.
+    let times_file = data.join(names::FAVORITE_TIMES);
+    lj_history::favorite_times::FavoriteTimes::new(LinesFile::new(times_file.clone())).update(
+        &[lj_history::TrackId::new(&mp3)],
+        &[],
+        5_000,
+    );
+    let times_before = std::fs::read(&times_file).expect("the heart times");
     write_vectors(&root.join("vectors"), &tracks);
     let r = renderer();
     let mut a = window(&root);
@@ -330,6 +338,15 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     assert!(!a.x.stores.favorite_set.contains(&mp3));
     assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![flac.clone()]);
     assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    // The FLAC took the MP3's heart time.
+    let at = |id: &str| {
+        a.hearts
+            .times
+            .all()
+            .get(&lj_history::TrackId::new(id))
+            .copied()
+    };
+    assert_eq!((at(&flac), at(&mp3)), (Some(5_000), None));
     let snack = a.x.snack.as_ref().expect("a snackbar");
     assert_eq!(snack.text, s::dup_merged());
     let Some(Undo::Duplicates(Undone::Merge(journal))) = snack.undo.clone() else {
@@ -354,6 +371,8 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     assert!(!a.x.stores.favorite_set.contains(&flac));
     assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![mp3.clone()]);
     assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), mp3);
+    // The heart times as they were, the file byte for byte.
+    assert_eq!(std::fs::read(&times_file).unwrap(), times_before);
     // No music file came to be.
     assert!(!root.join("music").exists());
     drop(a);

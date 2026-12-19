@@ -19,7 +19,7 @@ use std::fmt;
 use std::io;
 use std::sync::Arc;
 
-use lj_history::favorite_times::FavoriteTimes;
+use lj_history::favorite_times::{FavoriteTimes, TimesMove};
 use lj_history::favorites::Favorites;
 use lj_history::files::LinesStore;
 use lj_history::smart_exclusions::SmartExclusions;
@@ -75,7 +75,15 @@ pub trait MergeFavorites {
     ) -> io::Result<bool>;
     /// The heart times of `hearted` copies go to `survivor`, before the favourites are rewritten
     /// (`favoriteTimes?.move(heartedDuplicates, survivor.id)`); nothing without heart times.
-    fn move_heart_times(&self, _hearted: &[HistoryId], _survivor: &HistoryId) {}
+    /// Gives what changed, for the undo.
+    fn move_heart_times(&self, _hearted: &[HistoryId], _survivor: &HistoryId) -> Option<TimesMove> {
+        None
+    }
+
+    /// Undoes one [`move_heart_times`](Self::move_heart_times); whether all of it was put back.
+    fn put_back_heart_times(&self, _moved: &TimesMove) -> bool {
+        true
+    }
 }
 
 impl<S: LinesStore> MergeFavorites for Favorites<S> {
@@ -112,8 +120,12 @@ impl<S: LinesStore, T: LinesStore> MergeFavorites for TimedFavorites<'_, S, T> {
         self.favorites.replace_if_unchanged(expected, replacement)
     }
 
-    fn move_heart_times(&self, hearted: &[HistoryId], survivor: &HistoryId) {
-        self.times.move_times(hearted, survivor);
+    fn move_heart_times(&self, hearted: &[HistoryId], survivor: &HistoryId) -> Option<TimesMove> {
+        self.times.move_times(hearted, survivor)
+    }
+
+    fn put_back_heart_times(&self, moved: &TimesMove) -> bool {
+        self.times.put_back(moved)
     }
 }
 
@@ -237,6 +249,8 @@ pub struct MergeJournal {
     pub merged: Vec<(String, String)>,
     /// The kept tracks that took a copy's "not in SMART" mark.
     pub excluded: Vec<String>,
+    /// Each group's move of heart times, as the times were before it.
+    pub heart_times: Vec<TimesMove>,
 }
 
 impl MergeJournal {
@@ -353,7 +367,12 @@ pub fn merge_duplicate_group(
             .cloned()
             .collect();
         if !hearted.is_empty() {
-            favorites.move_heart_times(&history_ids(&hearted), &HistoryId::new(survivor));
+            // Journalled before the favourites' swap: a swap refused still leaves the times moved.
+            if let Some(moved) =
+                favorites.move_heart_times(&history_ids(&hearted), &HistoryId::new(survivor))
+            {
+                journal.heart_times.push(moved);
+            }
         }
         if !favorites.replace_if_unchanged(&history_ids(&current), &history_ids(&replacement))? {
             return Err(MergeError::Changed(
@@ -568,7 +587,8 @@ pub struct UndoReport {
 
 /// Reverses a merge's playlist rows, hearts and listens from its journal (the desktop's own):
 /// each list only where it is still as the merge left it, each listen only where it still stands
-/// under the kept copy. The "not in SMART" marks the kept tracks took go too. Showing the hidden
+/// under the kept copy. The heart times go back where the merge's still stand, and the "not in
+/// SMART" marks the kept tracks took go too. Showing the hidden
 /// copies and forgetting the record of the merge is the caller's.
 pub fn undo_merge<S: LinesStore>(
     journal: &MergeJournal,
@@ -590,6 +610,11 @@ pub fn undo_merge<S: LinesStore>(
                 report.error = Some(e.into());
                 return report;
             }
+        }
+    }
+    for moved in journal.heart_times.iter().rev() {
+        if !favorites.put_back_heart_times(moved) {
+            report.kept_edits += 1;
         }
     }
     for edit in journal.playlists.iter().rev() {

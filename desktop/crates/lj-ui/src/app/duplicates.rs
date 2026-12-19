@@ -498,17 +498,22 @@ fn merge_job(job: MergeJob) -> Merged {
     }
 }
 
-/// A merge's undo: its rows, hearts and listens back, the copies shown again, the record of where
-/// they went forgotten.
+/// A merge's undo: its rows, hearts, heart times and listens back, the copies shown again, the
+/// record of where they went forgotten.
 fn undo_job(
     dir: &Path,
     history: &ListeningHistory<FileHistoryStore>,
+    hearts: &super::hearts::HeartTimes,
     journal: &MergeJournal,
 ) -> bool {
+    let favorites = favorites_in(dir);
     let report = undo_merge(
         journal,
         &playlists_in(dir),
-        &favorites_in(dir),
+        &lj_duplicates::merge::TimedFavorites {
+            favorites: &favorites,
+            times: hearts,
+        },
         history,
         Some(&exclusions_in(dir)),
     );
@@ -700,8 +705,9 @@ impl App {
         match undone {
             Undone::Merge(journal) => {
                 let history = self.history_for_duplicates();
+                let hearts = Arc::clone(&self.hearts.times);
                 run_blocking(
-                    move || undo_job(&dir, &history, &journal),
+                    move || undo_job(&dir, &history, &hearts, &journal),
                     |ok| dp(Dp::Undone(ok)),
                 )
             }
