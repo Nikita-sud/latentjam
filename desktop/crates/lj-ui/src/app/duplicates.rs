@@ -369,6 +369,25 @@ fn lock_for_merge(
     data
 }
 
+/// [`lock_for_merge`] for a merge or its undo, which write the lists the window keeps a copy of
+/// (hearts, playlists, hidden tracks, exclusions): when it lets go, the restore generation has
+/// moved on, still under the lock, so the window reads them again before its next change rather
+/// than writing its copy from before the merge over the merged files.
+struct ListsLock(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl ListsLock {
+    fn take(history: &ListeningHistory<FileHistoryStore>) -> ListsLock {
+        ListsLock(lock_for_merge(Some(history)))
+    }
+}
+
+impl Drop for ListsLock {
+    fn drop(&mut self) {
+        // Before the guard inside is dropped: no writer reads the number between.
+        lj_backup::device::files_changed();
+    }
+}
+
 struct DeleteJob {
     paths: HashMap<String, PathBuf>,
     folders: Vec<PathBuf>,
@@ -488,7 +507,7 @@ fn merge_job(job: MergeJob) -> Merged {
     };
     let keys = merges.iter().map(|(g, _)| g.key()).collect();
     let Some(d) = delete else {
-        let _data = lock_for_merge(Some(&history));
+        let _data = ListsLock::take(&history);
         let outcome = merge_stores(&dir, &log, &merges, &hearts, true);
         return Merged {
             ok: outcome.error.is_none(),
@@ -522,7 +541,7 @@ fn merge_job(job: MergeJob) -> Merged {
     let report = super::delete::delete_files(&targets, &d.folders, &mut kept, &d.trash);
     let went: HashSet<&str> = report.deleted.iter().map(String::as_str).collect();
     // Both parts under one hold of the lock: no restore commits between them.
-    let _data = lock_for_merge(Some(&history));
+    let _data = ListsLock::take(&history);
     let gone = merge_stores(
         &dir,
         &log,
@@ -560,7 +579,7 @@ fn undo_job(
     hearts: &super::hearts::HeartTimes,
     journal: &MergeJournal,
 ) -> bool {
-    let _data = lock_for_merge(Some(history));
+    let _data = ListsLock::take(history);
     let favorites = favorites_in(dir);
     let report = undo_merge(
         journal,
@@ -758,13 +777,14 @@ impl App {
     }
 
     pub(super) fn undo_duplicates(&mut self, undone: Undone) -> Task<Message> {
-        if self.dups.busy {
+        if self.dups.busy || self.transfer_busy() {
             return Task::none();
         }
         self.dups.busy = true;
         let dir = self.deps.dirs.data.clone();
         match undone {
             Undone::Merge(journal) => {
+                self.x.stores.held = true;
                 let history = self.history_for_duplicates();
                 let hearts = Arc::clone(&self.hearts.times);
                 run_blocking(
@@ -853,10 +873,12 @@ impl App {
                         return Task::none();
                     }
                 };
-                if self.dups.busy {
+                if self.dups.busy || self.transfer_busy() {
                     return Task::none();
                 }
                 self.dups.busy = true;
+                // The window's changes of the lists wait (are refused) until the merge is done.
+                self.x.stores.held = true;
                 let delete = ask.delete_files && ask.can_delete;
                 let job = self.merge_job_now(ask.merges, delete);
                 run_blocking(move || Arc::new(merge_job(job)), |m| dp(Dp::Merged(m)))

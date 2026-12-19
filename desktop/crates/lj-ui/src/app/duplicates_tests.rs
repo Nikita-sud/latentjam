@@ -1067,6 +1067,66 @@ fn merge_asked(root: &Path) -> (App, iced::Task<Message>, String, String) {
     (a, task, flac, mp3)
 }
 
+/// A heart and a playlist row asked for in the window after the merge wrote its files, before the
+/// window heard of it, are refused while the merge holds the lists; given anyway, they are
+/// written over the merged lists, not from the window's copy of the lists before the merge
+/// (which would give the MP3 its heart and row back and take the FLAC's).
+#[cfg(unix)]
+#[test]
+fn a_heart_given_while_a_merge_ends_keeps_the_merge() {
+    let root = scratch("heart-after-merge");
+    let (mut a, task, flac, mp3) = merge_asked(&root);
+    let other = tracks(&root)[2].id.0.clone();
+    let done = finish(task);
+    assert!(
+        matches!(done.as_slice(), [Message::Duplicates(Dp::Merged(m))] if m.ok),
+        "{done:?}"
+    );
+    // The merge is on disk; the window has not had its message yet. A heart asked for now is
+    // refused, and said so: the lists are held until the window hears of the merge.
+    assert!(a.x.stores.held);
+    let refused =
+        a.x.stores
+            .toggle_favorites(std::slice::from_ref(&other))
+            .unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ResourceBusy);
+    assert!(a.x.stores.refused);
+    let _ = a.update(Message::Nothing);
+    assert!(!a.x.stores.refused);
+    assert_eq!(
+        a.x.snack.as_ref().map(|s| s.text.as_str()),
+        Some(s::lists_busy())
+    );
+    // Were they not held, the window's copy from before the merge would not be written over
+    // the merged files: it reads them again first.
+    a.x.stores.held = false;
+    a.x.stores
+        .toggle_favorites(std::slice::from_ref(&other))
+        .expect("heart");
+    let pl = a.x.stores.playlist_list[0].id.clone();
+    a.x.stores
+        .add_to_playlist(&pl, std::slice::from_ref(&other))
+        .expect("row");
+    for m in done {
+        let _ = a.update(m);
+    }
+    let data = root.join("data");
+    let hearts: Vec<String> = favorites_in(&data)
+        .all()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().to_owned())
+        .collect();
+    assert!(
+        hearts.contains(&flac) && hearts.contains(&other) && !hearts.contains(&mp3),
+        "{hearts:?}"
+    );
+    let rows = playlists_in(&data).all().unwrap()[0].track_ids.clone();
+    assert_eq!(rows, vec![flac.clone(), other.clone()]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Hidden tracks that could not be read do not make the merged copy "shown again": where it went
 /// is not forgotten.
 #[cfg(unix)]

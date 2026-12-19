@@ -402,10 +402,11 @@ impl App {
         }
     }
 
-    /// A restore or an export runs, or a history import: one at a time, as each rewrites the
-    /// history the other reads.
+    /// A restore or an export runs, or a history import, or a duplicate merge or its undo: one
+    /// at a time, as each rewrites the history (and a merge the lists) the other reads. A restore
+    /// started while a merge runs would only find the files changed under it and stop.
     pub fn transfer_busy(&self) -> bool {
-        self.backup.busy || self.listens.running()
+        self.backup.busy || self.listens.running() || self.dups.busy
     }
 
     pub(super) fn update_backup(&mut self, b: Bk) -> Task<Message> {

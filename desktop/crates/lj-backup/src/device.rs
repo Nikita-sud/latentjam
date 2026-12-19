@@ -68,11 +68,18 @@ pub fn data_lock_held() -> bool {
     matches!(DATA.try_lock(), Err(std::sync::TryLockError::WouldBlock))
 }
 
-/// How many times a restore (or the finishing of one) has changed the files in this program. A
-/// writer that keeps a file's content in memory reads it again when this moved since it last
-/// did; it reads the number before the files.
+/// How many times a restore (or the finishing of one, or a writer through [`files_changed`]) has
+/// changed the files in this program. A writer that keeps a file's content in memory reads it
+/// again when this moved since it last did; it reads the number before the files.
 pub fn restore_generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
+}
+
+/// Says that a writer of this program that keeps no copy of the files (a duplicate merge, its
+/// undo) changed them: [`restore_generation`] moves on, so every writer that keeps a copy reads
+/// the files again before it writes. Called while holding [`lock_data`], after the writes.
+pub fn files_changed() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Reads every file a backup touches; a missing one is `None`.

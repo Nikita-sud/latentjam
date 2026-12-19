@@ -45,6 +45,14 @@ pub struct Stores {
     pub favorites_known: bool,
     pub playlists_known: bool,
     pub hidden_known: bool,
+    /// A duplicate merge or its undo is writing these files on its own thread: the window's
+    /// changes of them are refused (and [`Stores::refused`] says one was) rather than waiting on
+    /// the window's thread for the data folder's lock, which the merge holds for as long as it
+    /// rewrites the listening history (about a quarter of a second for 200,000 listens on a fast
+    /// disk, seconds on a slow one).
+    pub held: bool,
+    /// A change was refused while [`Stores::held`] (the window says so, then clears this).
+    pub refused: bool,
     /// Newest first, as the file.
     pub favorite_list: Vec<String>,
     pub favorite_set: HashSet<String>,
@@ -73,6 +81,8 @@ impl Stores {
             favorites_known: false,
             playlists_known: false,
             hidden_known: false,
+            held: false,
+            refused: false,
             favorite_list: Vec::new(),
             favorite_set: HashSet::new(),
             playlist_list: Vec::new(),
@@ -95,17 +105,39 @@ impl Stores {
 
     /// Taken by every write, for its length: a restore cannot commit in the middle of it, and one
     /// that committed since these lists were read makes them read again first, so a copy from
-    /// before the restore is never written over the restored files (`lj_backup::device`).
-    fn fresh(&mut self) -> MutexGuard<'static, ()> {
+    /// before the restore is never written over the restored files (`lj_backup::device`). A
+    /// duplicate merge and its undo move the same number when they let go of the lock, so a
+    /// copy from before a merge is not written over the merged files either. Refused while
+    /// [`Stores::held`].
+    fn fresh(&mut self) -> io::Result<MutexGuard<'static, ()>> {
+        if self.held {
+            self.refused = true;
+            return Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                "duplicates are being merged; the lists are not changed meanwhile",
+            ));
+        }
         let data = lj_backup::device::lock_data();
         if lj_backup::device::restore_generation() != self.generation {
             let (lists, exclusions) = (self.lists_revision, self.exclusions_revision);
+            let refused = self.refused;
             let dir = std::mem::take(&mut self.dir);
             *self = Stores::open(&dir);
             self.lists_revision += lists + 1;
             self.exclusions_revision += exclusions + 1;
+            self.refused = refused;
         }
-        data
+        Ok(data)
+    }
+
+    /// For the recent searches, which no merge writes: while one runs ([`Stores::held`]) they are
+    /// written without the lock (no restore can commit then: one waits for the merge), so the
+    /// window never waits for it.
+    fn fresh_searches(&mut self) -> Option<MutexGuard<'static, ()>> {
+        if self.held {
+            return None;
+        }
+        self.fresh().ok()
     }
 
     fn reload_exclusions(&mut self) {
@@ -131,7 +163,7 @@ impl Stores {
     /// "Don't recommend this track" for every id, or, when all already are, "Recommend this
     /// track again". Returns whether they are excluded now.
     pub fn toggle_track_exclusion(&mut self, ids: &[String]) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let exclude = !ids.iter().all(|i| self.track_excluded(i));
         let mut r = Ok(());
         for id in ids {
@@ -153,7 +185,7 @@ impl Stores {
     /// "Don't recommend this artist", or "Recommend this artist again" when it is excluded.
     /// Returns whether it is excluded now.
     pub fn toggle_artist_exclusion(&mut self, artist: &str) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let exclude = !self.artist_excluded(artist);
         let r = if exclude {
             self.exclusions_file.exclude_artist(artist)
@@ -166,7 +198,7 @@ impl Stores {
 
     /// Lets one excluded track (by id) or artist back in.
     pub fn include(&mut self, track: Option<&str>, artist: Option<&str>) -> io::Result<()> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = match (track, artist) {
             (Some(id), _) => self.exclusions_file.include_track(&HistoryId::new(id)),
             (None, Some(a)) => self.exclusions_file.include_artist(a),
@@ -178,7 +210,7 @@ impl Stores {
 
     /// "Clear all exclusions".
     pub fn clear_exclusions(&mut self) -> io::Result<()> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.exclusions_file.clear();
         self.reload_exclusions();
         r
@@ -233,7 +265,7 @@ impl Stores {
     /// The phone's rule for several tracks: Favorite adds those that are not yet; when every one
     /// already is, Unfavorite removes them all. Returns (added, removed).
     pub fn toggle_favorites(&mut self, ids: &[String]) -> io::Result<(usize, usize)> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let hist: Vec<HistoryId> = ids.iter().map(HistoryId::new).collect();
         let all_in = !ids.is_empty() && ids.iter().all(|i| self.favorite_set.contains(i));
         let r = if all_in {
@@ -254,7 +286,7 @@ impl Stores {
     // ----- hidden -----
 
     pub fn hide(&mut self, ids: &[String]) -> io::Result<()> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.hidden.hide(ids).map(|all| {
             self.hidden_set = all;
             self.hidden_known = true;
@@ -266,7 +298,7 @@ impl Stores {
     }
 
     pub fn unhide(&mut self, ids: &[String]) -> io::Result<()> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.hidden.unhide(ids).map(|all| {
             self.hidden_set = all;
             self.hidden_known = true;
@@ -289,7 +321,7 @@ impl Stores {
     }
 
     pub fn create_playlist(&mut self, name: &str, ids: &[String]) -> io::Result<Playlist> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.create(name, &ids);
         self.after(r)
@@ -302,7 +334,15 @@ impl Stores {
         reports: &[lj_library::m3u::ImportReport],
         fallback_name: &str,
     ) -> lj_library::m3u::PlaylistsCreated {
-        let _data = self.fresh();
+        let _data = match self.fresh() {
+            Ok(data) => data,
+            Err(e) => {
+                return lj_library::m3u::PlaylistsCreated {
+                    created: Vec::new(),
+                    failure: Some(e),
+                }
+            }
+        };
         let made =
             lj_library::m3u::create_playlists_from_imports(&self.playlists, reports, fallback_name);
         self.reload_playlists();
@@ -310,14 +350,14 @@ impl Stores {
     }
 
     pub fn rename_playlist(&mut self, id: &str, name: &str) -> io::Result<()> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.playlists.rename(id, name);
         self.after(r)
     }
 
     /// Deletes and returns the playlist with its place, for Undo.
     pub fn delete_playlist(&mut self, id: &str) -> io::Result<Option<(Playlist, usize)>> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let Some(i) = self.playlist_list.iter().position(|p| p.id == id) else {
             return Ok(None);
         };
@@ -327,7 +367,7 @@ impl Stores {
     }
 
     pub fn restore_playlist(&mut self, pl: &Playlist, index: usize) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.playlists.restore(pl, index as i64);
         self.after(r)
     }
@@ -335,7 +375,7 @@ impl Stores {
     /// Names a stored cover as the playlist's (`None`: its tracks' artwork again); false when
     /// the playlist is gone.
     pub fn set_playlist_artwork(&mut self, id: &str, reference: Option<&str>) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.playlists.set_artwork(id, reference);
         self.after(r)
     }
@@ -355,7 +395,7 @@ impl Stores {
     }
 
     pub fn add_to_playlist(&mut self, id: &str, ids: &[String]) -> io::Result<()> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.add_tracks(id, &ids);
         self.after(r)
@@ -366,14 +406,14 @@ impl Stores {
         id: &str,
         ids: &[String],
     ) -> io::Result<Option<PlaylistTrackChange>> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let ids: Vec<TrackId> = ids.iter().map(TrackId::new).collect();
         let r = self.playlists.remove_tracks(id, &ids);
         self.after(r)
     }
 
     pub fn undo_remove(&mut self, id: &str, change: &PlaylistTrackChange) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.playlists.restore_tracks_if_unchanged(id, change);
         self.after(r)
     }
@@ -381,7 +421,7 @@ impl Stores {
     /// Moves the track at `from` of the playlist's own order to `to`; only while the playlist
     /// still holds what the window shows.
     pub fn move_in_playlist(&mut self, id: &str, from: usize, to: usize) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let Some(pl) = self.playlist(id) else {
             return Ok(false);
         };
@@ -396,7 +436,7 @@ impl Stores {
     }
 
     pub fn toggle_smart(&mut self, id: &str) -> io::Result<bool> {
-        let _data = self.fresh();
+        let _data = self.fresh()?;
         let r = self.playlists.toggle_include_in_smart(id);
         self.after(r)
     }
@@ -404,7 +444,7 @@ impl Stores {
     // ----- recent searches -----
 
     pub fn record_search(&mut self, q: &str) {
-        let _data = self.fresh();
+        let _data = self.fresh_searches();
         if q.trim().is_empty() {
             return;
         }
@@ -415,7 +455,7 @@ impl Stores {
     }
 
     pub fn forget_search(&mut self, q: &str) {
-        let _data = self.fresh();
+        let _data = self.fresh_searches();
         if let Err(e) = self.recent.remove(q) {
             eprintln!("[stores] recent searches: {e}");
         }
@@ -423,7 +463,7 @@ impl Stores {
     }
 
     pub fn clear_searches(&mut self) {
-        let _data = self.fresh();
+        let _data = self.fresh_searches();
         if let Err(e) = self.recent.clear() {
             eprintln!("[stores] recent searches: {e}");
         }
