@@ -202,6 +202,18 @@ pub fn app_dirs() -> AppDirs {
     os::app_dirs()
 }
 
+/// Shows `text` in a message box of the system's, titled `title`, with an OK button, and
+/// returns when it is closed. For the program's start, before any window: on macOS from the
+/// main thread. Where no message box can be shown (no desktop), it returns at once.
+pub fn tell(title: &str, text: &str) {
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title(title)
+        .set_description(text)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
 /// Shows the system's folder chooser. Returns `None` when the user cancels.
 pub async fn pick_folder(title: &str) -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()

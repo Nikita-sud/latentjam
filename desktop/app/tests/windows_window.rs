@@ -1008,7 +1008,8 @@ fn close_and_end(running: &mut Running, window: HWND, what: &str, log: &Path) {
 /// One running copy per data folder, through the real program and the real named pipe: a second
 /// start with a file hands it to the running window and ends with success, without a window of
 /// its own; a start without files brings a minimised window back; a start asked to run alone
-/// gets its own window. What cannot be required of a test machine (whether Windows lets the
+/// hands its file over too when the data folder is the running copy's, and gets its own window
+/// on a folder of its own. What cannot be required of a test machine (whether Windows lets the
 /// window take the front; what a start does in the moment the first copy is ending) is written
 /// to `instance.log` for a person to read.
 #[test]
@@ -1085,13 +1086,30 @@ fn a_second_start_goes_to_the_running_window() {
         is_in_front(window)
     ));
 
-    // A start asked to run alone: its own window, nothing handed over.
+    // A start asked to run alone on the same data folder may not use it while the first copy
+    // does (two copies would write over each other's files): its file goes to the first copy,
+    // and it ends with success without a window.
+    let same_log = shots.join("instance-alone-same.log");
+    let mut same = start_on(&data, &same_log, &[&song], true);
+    ends_well(
+        &mut same,
+        "a start asked to run alone on the same data folder",
+        &[&same_log, &first_log],
+    );
+    taken_within(
+        &first_log,
+        3,
+        "a start asked to run alone on the same data folder",
+    );
+
+    // A start asked to run alone on a data folder of its own: its own window, nothing handed
+    // over.
     let alone_log = shots.join("instance-alone.log");
-    let mut alone = start_on(&data, &alone_log, &[&song], true);
+    let mut alone = start_on(&home.join("other-home"), &alone_log, &[&song], true);
     let alone_window = window_within(&mut alone, "a start asked to run alone", &alone_log);
     assert_ne!(alone_window, window);
     std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(taken_in(&first_log), 2, "{}", said_in(&first_log));
+    assert_eq!(taken_in(&first_log), 3, "{}", said_in(&first_log));
     close_and_end(
         &mut alone,
         alone_window,

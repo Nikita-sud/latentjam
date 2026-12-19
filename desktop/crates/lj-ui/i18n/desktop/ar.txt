@@ -711,3 +711,9 @@ ar: وُضعت نسخة كاملة من الأغنية بجانب الملف: %1
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
 ar: لم يُنسَ شيء: تعذّر وضع نسخة كاملة من الأغنية بجانب الملف، لذا يحتفظ LatentJam بما يحتاجه لإصلاحه.
+
+[second_copy]
+## Shown in a message box, before any window, by a start of the program that finds another copy
+## of it using the same data folder; %1$s is the folder. This copy then ends.
+en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
+ar: LatentJam يعمل بالفعل باستخدام مجلد البيانات %1$s، لذلك لا تبدأ هذه النسخة: ستكتب النسختان فوق تغييرات بعضهما. أغلق النسخة الأخرى أولاً، ثم شغّل LatentJam مرة أخرى.

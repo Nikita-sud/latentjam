@@ -699,3 +699,9 @@ ru: Целая копия трека положена рядом с файлом
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
 ru: Ничего не забыто: целую копию трека не удалось положить рядом с файлом, поэтому LatentJam хранит то, что нужно для его восстановления.
+
+[second_copy]
+## Shown in a message box, before any window, by a start of the program that finds another copy
+## of it using the same data folder; %1$s is the folder. This copy then ends.
+en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
+ru: LatentJam уже запущен с папкой данных %1$s, поэтому эта копия не запускается: две копии перезаписывали бы изменения друг друга. Сначала закройте другую копию, затем снова запустите LatentJam.

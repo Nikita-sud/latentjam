@@ -695,3 +695,9 @@ tr: Şarkının eksiksiz bir kopyası dosyanın yanına kondu: %1$s
 ## When Forget could not put that copy beside the file (or the file is not there).
 en: Nothing was forgotten: a whole copy of the song could not be put beside the file, so LatentJam keeps what it needs to repair it.
 tr: Hiçbir şey unutulmadı: şarkının eksiksiz bir kopyası dosyanın yanına konamadı, bu yüzden LatentJam onu onarmak için gerekenleri saklıyor.
+
+[second_copy]
+## Shown in a message box, before any window, by a start of the program that finds another copy
+## of it using the same data folder; %1$s is the folder. This copy then ends.
+en: LatentJam is already running with the data folder %1$s, so this copy does not start: two copies would write over each other's changes. Close the other copy first, then start LatentJam again.
+tr: LatentJam zaten %1$s veri klasörüyle çalışıyor, bu yüzden bu kopya başlamıyor: iki kopya birbirinin değişikliklerinin üzerine yazar. Önce diğer kopyayı kapatın, ardından LatentJam’i yeniden başlatın.
