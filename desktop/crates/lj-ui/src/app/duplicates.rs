@@ -11,6 +11,11 @@
 //! With "Move the other files to the Trash" every copy is merged and hidden first, as without
 //! the Trash, and only then do the files go; a copy whose file went is shown again for the scan
 //! to take away, a copy whose file stayed keeps the Undo (`merge_job`).
+//!
+//! Every merge writes down what it is about to do before it changes a store
+//! (`lj_duplicates::pending`) and takes the record away once every store is done: one the
+//! program did not see to its end, stopped or with a store that could not be written, is
+//! finished at the next start ([`finish_interrupted_merge`]), or before the next merge.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,9 +25,10 @@ use std::sync::Arc;
 use iced::Task;
 use lj_backup::dismissals::Exclusions;
 use lj_core::DecoderFactory;
-use lj_duplicates::merge::{MergeHooks, MergeJournal};
+use lj_duplicates::merge::{MergeError, MergeHooks, MergeJournal, MergeOutcome};
+use lj_duplicates::pending::{self, Pending, PendingMerge};
 use lj_duplicates::{
-    describe_duplicate_group, find_audio_duplicates, perform_duplicate_merge, picks_after_scan,
+    describe_duplicate_group, find_audio_duplicates, perform_merge_of, picks_after_scan,
     recommended_copy, records, sound_length_ms, undo_merge, DuplicateGroup, Gatherers,
 };
 use lj_history::favorites::Favorites;
@@ -62,6 +68,8 @@ pub enum Dp {
     Undone(bool),
     /// The record of merged copies was brought up to date after a library read.
     RecordChecked,
+    /// What became of a merge left from before (at the start).
+    Leftover(Leftover),
 }
 
 fn dp(d: Dp) -> Message {
@@ -119,6 +127,9 @@ pub struct Merged {
     pub merged: usize,
     /// With "Move the other files to the Trash": what became of the files.
     pub deleted: Option<super::delete::Report>,
+    /// The merge stopped part-way and its record stays, for the next start to finish it: the
+    /// record's number, which its Undo takes away with the rest.
+    pub pending: Option<u64>,
 }
 
 /// The note after a merge with "Move the other files to the Trash": how many copies were merged,
@@ -159,7 +170,8 @@ pub fn trash_merge_note(m: &Merged, report: &super::delete::Report) -> String {
 /// What a snackbar's Undo puts back.
 #[derive(Clone, Debug)]
 pub enum Undone {
-    Merge(Box<MergeJournal>),
+    /// The journal, and the merge's record when it was left for the next start.
+    Merge(Box<MergeJournal>, Option<u64>),
     Dismiss(Vec<String>),
 }
 
@@ -341,6 +353,13 @@ enum Step {
     Log,
     /// With the Trash, after the files: the copies whose files went are shown again.
     Unhide,
+    /// The copies hidden, once every group's references moved.
+    Hide,
+    /// Where the copies went and their "not in SMART" marks, after they are hidden.
+    Record,
+    /// The record of the merge under way taken away, every store done (refused: kept, as by a
+    /// program stopped just before).
+    Settle,
 }
 
 /// The log as a merge rewrites it (and, in a test, with the test's steps before its writes).
@@ -502,15 +521,17 @@ fn exclusions_in(dir: &Path) -> SmartExclusions<LinesFile> {
     SmartExclusions::new(LinesFile::new(dir.join(names::SMART_EXCLUSIONS)))
 }
 
-/// `performDuplicateMerge` with the phone's `onCopiesMerged`: the copies' "not in SMART" marks
-/// follow the song, and where each copy went is remembered. The copies are hidden once every
-/// group's references are safe.
+/// `performDuplicateMerge` with the phone's `onCopiesMerged` over the groups of `record`: the
+/// copies' "not in SMART" marks follow the song, and where each copy went is remembered. The
+/// copies are hidden once every group's references are safe. Once every store is done, the
+/// record is taken away; a merge that stops leaves it. Every step does only what is left to do,
+/// so this is also the finish of a merge left part-way, and changes nothing over a whole one.
 fn merge_stores(
     dir: &Path,
     log: &Log<'_>,
-    merges: &[(DuplicateGroup, String)],
+    record: &PendingMerge,
     hearts: &super::hearts::HeartTimes,
-) -> lj_duplicates::merge::MergeOutcome {
+) -> MergeOutcome {
     let playlists = playlists_in(dir);
     let playlists = Stepped {
         inner: &playlists,
@@ -528,32 +549,181 @@ fn merge_stores(
     let hidden = HiddenTracks::in_dir(dir);
     let exclusions = exclusions_in(dir);
     let excluded = std::cell::RefCell::new(Vec::new());
-    let mut outcome = perform_duplicate_merge(
-        merges,
+    // What of the copies' marks and of where they went could not be written: the record stays.
+    let unrecorded: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let mut outcome = perform_merge_of(
+        &record.tracks(),
         &playlists,
         &favorites,
         log,
         MergeHooks {
             hide: Box::new(|copies| {
+                if !log.step(Step::Hide) {
+                    return Err("the hidden tracks cannot be written".to_owned());
+                }
                 let ids: Vec<String> = copies.iter().map(|t| t.id.0.clone()).collect();
                 hidden.hide(&ids).map(|_| ()).map_err(|e| e.to_string())
             }),
             copies_merged: Box::new(|merged| {
+                if !log.step(Step::Record) {
+                    let e = "the merge's record cannot be written".to_owned();
+                    *unrecorded.borrow_mut() = Some(e.clone());
+                    return Err(e);
+                }
                 // Each on its own: where the copies went is remembered whatever becomes of the mark.
                 match lj_duplicates::carry_smart_exclusions(&exclusions, merged) {
                     Ok(taken) => *excluded.borrow_mut() = taken,
-                    Err(e) => eprintln!("[duplicates] SMART exclusions not carried: {e}"),
+                    Err(e) => {
+                        eprintln!("[duplicates] SMART exclusions not carried: {e}");
+                        *unrecorded.borrow_mut() = Some(e.to_string());
+                    }
                 }
-                records::remember_merges(dir, merged).map_err(|e| e.to_string())
+                records::remember_merges(dir, merged).map_err(|e| {
+                    let e = e.to_string();
+                    unrecorded.borrow_mut().get_or_insert_with(|| e.clone());
+                    e
+                })
             }),
             ..MergeHooks::default()
         },
     );
     outcome.journal.excluded = excluded.into_inner();
-    if let Some(e) = &outcome.error {
-        eprintln!("[duplicates] merge stopped: {e}");
+    if let (None, Some(e)) = (&outcome.error, unrecorded.into_inner()) {
+        outcome.error = Some(MergeError::Record(e));
+    }
+    match &outcome.error {
+        Some(e) => eprintln!("[duplicates] merge stopped: {e}"),
+        // Every store is done. A record that cannot be taken away only has the next start run
+        // the merge once more, which changes nothing.
+        None if log.step(Step::Settle) => {
+            if let Err(e) = pending::remove(dir, record.token) {
+                eprintln!("[duplicates] the record of a finished merge stays: {e}");
+            }
+        }
+        None => {}
     }
     outcome
+}
+
+/// What became of a merge left from before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Leftover {
+    /// None was there.
+    None,
+    /// It was finished: how many copies it merged.
+    Finished(usize),
+    /// It could not be finished; its record stays for the next try.
+    Stopped,
+    /// Its record could not be read; it is kept aside (`<name>.bad`, ...), never deleted.
+    Damaged,
+}
+
+/// Under the data folder's lock: finishes the merge whose record is in `dir`, if there is one.
+fn finish_left(dir: &Path, log: &Log<'_>, hearts: &super::hearts::HeartTimes) -> Leftover {
+    match pending::read(dir) {
+        Ok(Pending::None) => Leftover::None,
+        Ok(Pending::Merge(record)) => {
+            eprintln!(
+                "[duplicates] finishing a merge left part-way ({} copies)",
+                record.pairs().len()
+            );
+            let outcome = merge_stores(dir, log, &record, hearts);
+            match outcome.error {
+                None => Leftover::Finished(record.pairs().len()),
+                Some(_) => Leftover::Stopped,
+            }
+        }
+        Ok(Pending::Damaged) => {
+            // Logged by `keep_aside`; one that cannot be moved stays where it is, never written over.
+            let _ = lj_core::atomic_file::keep_aside(
+                &dir.join(pending::PENDING_MERGE_FILE),
+                "duplicates",
+            );
+            Leftover::Damaged
+        }
+        Err(e) => {
+            eprintln!("[duplicates] the record of a merge left part-way cannot be read: {e}");
+            Leftover::Stopped
+        }
+    }
+}
+
+/// [`finish_interrupted_merge`] with the log as a merge writes it.
+fn finish_logged(dir: &Path, log: &Log<'_>, hearts: &super::hearts::HeartTimes) -> Leftover {
+    // No record, nothing done: one look at the folder.
+    if !pending::exists(dir) {
+        return Leftover::None;
+    }
+    let _data = ListsLock::take(log.history);
+    finish_left(dir, log, hearts)
+}
+
+/// For the start: a duplicate merge the program did not see to its end (stopped, or a store that
+/// could not be written) is finished from its record, so that every store points at the kept
+/// copies, as after a merge that went through; or its record, damaged, is kept aside. Nothing is
+/// done, and nothing read, when no record is there.
+pub fn finish_interrupted_merge(
+    dir: &Path,
+    history: &ListeningHistory<FileHistoryStore>,
+    hearts: &super::hearts::HeartTimes,
+) -> Leftover {
+    let log = Log {
+        history,
+        #[cfg(test)]
+        before: None,
+    };
+    finish_logged(dir, &log, hearts)
+}
+
+/// A merge's number, for its record: its Undo takes away its own record and no other's.
+fn merge_token() -> u64 {
+    use std::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    now ^ NEXT.fetch_add(1, Ordering::Relaxed).rotate_right(1)
+}
+
+/// Under the data folder's lock: the stores' part of a merge of `merges`, written down first. A
+/// merge left from before is finished first; while its record stays (it could not be finished,
+/// or kept aside), this one changes nothing, as its record would go over that one. Gives the
+/// outcome and, when it stopped part-way, the number of the record left for the next start; a
+/// merge that stopped before it changed anything takes its record away.
+fn merge_recorded(
+    dir: &Path,
+    log: &Log<'_>,
+    merges: &[(DuplicateGroup, String)],
+    hearts: &super::hearts::HeartTimes,
+) -> (MergeOutcome, Option<u64>) {
+    let refused = |e: String| MergeOutcome {
+        error: Some(MergeError::Record(e)),
+        ..MergeOutcome::default()
+    };
+    if finish_left(dir, log, hearts) != Leftover::None && pending::exists(dir) {
+        return (
+            refused("a merge left from before could not be finished".to_owned()),
+            None,
+        );
+    }
+    let record = PendingMerge::of(merges, merge_token());
+    if let Err(e) = pending::write(dir, &record) {
+        return (refused(e.to_string()), None);
+    }
+    let outcome = merge_stores(dir, log, &record, hearts);
+    let left = match &outcome.error {
+        None => None,
+        // Nothing changed: nothing to finish.
+        Some(_) if outcome.journal.is_empty() => match pending::remove(dir, record.token) {
+            Ok(_) => None,
+            Err(e) => {
+                eprintln!("[duplicates] the record of a merge that changed nothing stays: {e}");
+                Some(record.token)
+            }
+        },
+        Some(_) => Some(record.token),
+    };
+    (outcome, left)
 }
 
 /// A merge. With "Move the other files to the Trash" no file goes before every reference has
@@ -588,13 +758,14 @@ fn merge_job(job: MergeJob) -> Merged {
     let keys = merges.iter().map(|(g, _)| g.key()).collect();
     let Some(d) = delete else {
         let _data = ListsLock::take(&history);
-        let outcome = merge_stores(&dir, &log, &merges, &hearts);
+        let (outcome, pending) = merge_recorded(&dir, &log, &merges, &hearts);
         return Merged {
             ok: outcome.error.is_none(),
             merged: outcome.journal.merged.len(),
             journal: outcome.journal,
             keys,
             deleted: None,
+            pending,
         };
     };
     // Every copy that goes must have a file inside the library's folders (`canDeleteDuplicateFiles`).
@@ -606,11 +777,12 @@ fn merge_job(job: MergeJob) -> Merged {
             journal: MergeJournal::default(),
             keys,
             deleted: Some(super::delete::Report::default()),
+            pending: None,
         };
     }
-    let all = {
+    let (all, pending) = {
         let _data = ListsLock::take(&history);
-        merge_stores(&dir, &log, &merges, &hearts)
+        merge_recorded(&dir, &log, &merges, &hearts)
     };
     if all.error.is_some() {
         return Merged {
@@ -619,6 +791,7 @@ fn merge_job(job: MergeJob) -> Merged {
             journal: all.journal,
             keys,
             deleted: Some(super::delete::Report::default()),
+            pending,
         };
     }
     let merged: HashSet<&str> = all.journal.merged.iter().map(|(c, _)| c.as_str()).collect();
@@ -658,16 +831,20 @@ fn merge_job(job: MergeJob) -> Merged {
         journal,
         keys,
         deleted: Some(report),
+        pending: None,
     }
 }
 
 /// A merge's undo: its rows, hearts, heart times and listens back, the copies shown again, the
-/// record of where they went forgotten.
+/// record of where they went forgotten. The record of a merge that stopped part-way (`pending`)
+/// goes once all of it is back; an undo that could not put everything back keeps it, so that the
+/// next start finishes the merge rather than leave it half undone.
 fn undo_job(
     dir: &Path,
     history: &ListeningHistory<FileHistoryStore>,
     hearts: &super::hearts::HeartTimes,
     journal: &MergeJournal,
+    pending: Option<u64>,
 ) -> bool {
     let _data = ListsLock::take(history);
     let favorites = favorites_in(dir);
@@ -694,6 +871,12 @@ fn undo_job(
     let copies: HashSet<String> = journal.merged.iter().map(|(c, _)| c.clone()).collect();
     if let Err(e) = records::forget_merges(dir, &copies) {
         eprintln!("[duplicates] merge record not updated: {e}");
+    }
+    if let (true, Some(token)) = (ok, pending) {
+        if let Err(e) = pending::remove(dir, token) {
+            // The next start finishes the merge again.
+            eprintln!("[duplicates] the record of the merge undone stays: {e}");
+        }
     }
     ok
 }
@@ -764,6 +947,26 @@ impl App {
             .filter(|t| super::delete::inside_folders(&t.path, folders))
             .map(|t| (t.id.0.clone(), t.path.clone()))
             .collect()
+    }
+
+    /// At the start: a duplicate merge left part-way by the last run is finished on a thread of
+    /// its own ([`finish_interrupted_merge`]), the lists held meanwhile and read again after, and
+    /// the listener told; nothing at all when no record is there.
+    // Called from the start (`App::boot`), beside the read of interrupted tag saves.
+    #[allow(dead_code)]
+    pub(super) fn finish_interrupted_merges(&mut self) -> Task<Message> {
+        let dir = self.deps.dirs.data.clone();
+        if self.dups.busy || !pending::exists(&dir) {
+            return Task::none();
+        }
+        self.dups.busy = true;
+        self.x.stores.held = true;
+        let history = self.history_for_duplicates();
+        let hearts = Arc::clone(&self.hearts.times);
+        run_blocking(
+            move || finish_interrupted_merge(&dir, &history, &hearts),
+            |left| dp(Dp::Leftover(left)),
+        )
     }
 
     /// Starts the finder over the library as it is now; one that was running stops.
@@ -885,12 +1088,12 @@ impl App {
         self.dups.busy = true;
         let dir = self.deps.dirs.data.clone();
         match undone {
-            Undone::Merge(journal) => {
+            Undone::Merge(journal, pending) => {
                 self.x.stores.held = true;
                 let history = self.history_for_duplicates();
                 let hearts = Arc::clone(&self.hearts.times);
                 run_blocking(
-                    move || undo_job(&dir, &history, &hearts, &journal),
+                    move || undo_job(&dir, &history, &hearts, &journal, pending),
                     |ok| dp(Dp::Undone(ok)),
                 )
             }
@@ -994,8 +1197,9 @@ impl App {
                 }
                 let report = m.deleted.clone().unwrap_or_default();
                 let text = trash_merge_note(&m, &report);
-                let undo = (!m.journal.is_empty())
-                    .then(|| Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()))));
+                let undo = (!m.journal.is_empty()).then(|| {
+                    Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()), m.pending))
+                });
                 let reload = self.reload_after_duplicates();
                 let gone = self.let_files_go(&report);
                 Task::batch([reload, gone, self.snack(text, undo)])
@@ -1005,13 +1209,17 @@ impl App {
                 if m.ok {
                     self.dups.groups.retain(|g| !m.keys.contains(&g.key()));
                 }
+                // Stopped part-way, it is finished at the next start unless undone.
                 let text = if m.ok {
                     s::dup_merged()
+                } else if m.pending.is_some() {
+                    s::dup_stopped()
                 } else {
                     s::manage_failed()
                 };
-                let undo = (!m.journal.is_empty())
-                    .then(|| Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()))));
+                let undo = (!m.journal.is_empty()).then(|| {
+                    Undo::Duplicates(Undone::Merge(Box::new(m.journal.clone()), m.pending))
+                });
                 let reload = self.reload_after_duplicates();
                 Task::batch([reload, self.snack(text.to_string(), undo)])
             }
@@ -1083,6 +1291,20 @@ impl App {
                 Task::batch([rebuild, snack])
             }
             Dp::RecordChecked => Task::none(),
+            Dp::Leftover(left) => {
+                self.dups.busy = false;
+                let text = match left {
+                    Leftover::None => {
+                        self.x.stores.held = false;
+                        return Task::none();
+                    }
+                    Leftover::Finished(_) => s::dup_merged(),
+                    Leftover::Stopped => s::dup_stopped(),
+                    Leftover::Damaged => s::manage_failed(),
+                };
+                let reload = self.reload_after_duplicates();
+                Task::batch([reload, self.show_snack(text.to_string())])
+            }
             Dp::Undone(ok) => {
                 self.dups.busy = false;
                 let reload = self.reload_after_duplicates();

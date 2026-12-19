@@ -355,7 +355,7 @@ fn a_merge_hides_the_copy_moves_its_heart_and_playlist_row_and_undo_puts_them_ba
     assert_eq!((at(&flac), at(&mp3)), (Some(5_000), None));
     let snack = a.x.snack.as_ref().expect("a snackbar");
     assert_eq!(snack.text, s::dup_merged());
-    let Some(Undo::Duplicates(Undone::Merge(journal))) = snack.undo.clone() else {
+    let Some(Undo::Duplicates(Undone::Merge(journal, None))) = snack.undo.clone() else {
         panic!("the snackbar has no Undo of the merge");
     };
 
@@ -704,7 +704,7 @@ fn a_file_the_trash_refuses_is_hidden_as_without_the_trash_and_undo_puts_everyth
     assert_eq!(snack.text, note(1, 0, &[refused]));
     assert!(matches!(
         snack.undo,
-        Some(Undo::Duplicates(Undone::Merge(_)))
+        Some(Undo::Duplicates(Undone::Merge(_, None)))
     ));
     assert!(undo(&mut a));
     assert!(!a.x.stores.hidden_set.contains(&mp3));
@@ -1225,7 +1225,13 @@ fn trash_stops(name: &str, nth: usize, after: bool) {
     assert!(!m.journal.is_empty());
     let hearts_times =
         super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
-    assert!(undo_job(&data, &history, &hearts_times, &m.journal));
+    assert!(undo_job(
+        &data,
+        &history,
+        &hearts_times,
+        &m.journal,
+        m.pending
+    ));
     let owner = |i: usize| {
         if refused.contains(&i) {
             copies[i].clone()
@@ -1478,18 +1484,30 @@ fn a_merge_that_stops(name: &str, step: Step, nth: usize) {
         assert_eq!(&records::merges(&data).survivor_of(copy, &|_| false), on);
     }
     assert!(hidden_on_disk(&data).is_empty());
+    // A merge that changed something keeps its record, for the next start to finish it; one
+    // that changed nothing has none.
+    assert_eq!(m.pending.is_some(), !m.journal.is_empty());
+    assert_eq!(pending::exists(&data), !m.journal.is_empty());
 
     // Its Undo puts back what it changed; a list changed under it keeps the change.
     assert_eq!(m.journal.is_empty(), step != Step::Log && nth == 1);
     let hearts_times =
         super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
-    assert!(undo_job(&data, &three.history, &hearts_times, &m.journal));
+    assert!(undo_job(
+        &data,
+        &three.history,
+        &hearts_times,
+        &m.journal,
+        m.pending
+    ));
     assert_eq!(listens_on_disk(&data), three.listens_before);
     assert_eq!(hearts_on_disk(&data), three.hearts_before);
     assert_eq!(mix_on_disk(&data), three.mix_before);
     for copy in &three.copies {
         assert_eq!(&records::merges(&data).survivor_of(copy, &|_| false), copy);
     }
+    // Undone, there is nothing left to finish.
+    assert!(!pending::exists(&data));
     let _ = std::fs::remove_dir_all(&three.root);
 }
 
@@ -1516,4 +1534,423 @@ fn a_log_that_cannot_be_written_for_the_second_group_moves_no_file() {
 #[test]
 fn a_log_that_cannot_be_written_for_the_first_group_moves_no_file() {
     a_merge_that_stops("stop-log-first", Step::Log, 1);
+}
+
+// ----- A plain merge stopped part-way: its record, and its finish at the next start -----
+
+/// The heart times and "not in SMART" marks of [`Three`] too: copies 0 and 1 hearted at a time
+/// of their own (2 without one), copy 0 not in SMART.
+fn plain_three(name: &str) -> Three {
+    let three = Three::new(name);
+    let times = hearts_in(&three.data);
+    for (i, at) in [(0usize, 5_000i64), (1, 6_000)] {
+        times.update(&[lj_history::TrackId::new(&three.copies[i])], &[], at);
+    }
+    exclusions_in(&three.data)
+        .exclude_track(&lj_history::TrackId::new(&three.copies[0]))
+        .unwrap();
+    three
+}
+
+/// The heart times as a start of the program reads them from `data`.
+fn hearts_in(data: &Path) -> super::super::hearts::HeartTimes {
+    super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)))
+}
+
+/// Every store a merge writes, as it is on disk: the files byte for byte, the playlists by name
+/// and rows.
+fn stores_on_disk(data: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = [
+        names::FAVORITES,
+        names::FAVORITE_TIMES,
+        names::SMART_EXCLUSIONS,
+        names::LISTENING_HISTORY,
+        lj_library::hidden_tracks::HIDDEN_TRACKS_FILE_NAME,
+        lj_backup::merges::DUPLICATE_MERGES_FILE,
+    ]
+    .iter()
+    .map(|name| {
+        (
+            (*name).to_owned(),
+            std::fs::read(data.join(name)).unwrap_or_default(),
+        )
+    })
+    .collect();
+    let lists: Vec<_> = playlists_in(data)
+        .all()
+        .expect("the playlists")
+        .into_iter()
+        .map(|p| (p.name, p.track_ids, p.added_track_ids))
+        .collect();
+    out.push(("playlists".to_owned(), format!("{lists:?}").into_bytes()));
+    out
+}
+
+/// The stores of [`plain_three`] after its merge went through, whole.
+fn merged_whole(name: &str) -> Vec<(String, Vec<u8>)> {
+    let three = plain_three(name);
+    let m = merge_job(plain_job(
+        &three.data,
+        &three.history,
+        groups_of(&three.pairs),
+    ));
+    assert!(m.ok && m.pending.is_none() && m.merged == 3);
+    assert!(
+        !pending::exists(&three.data),
+        "a whole merge leaves no record"
+    );
+    let stores = stores_on_disk(&three.data);
+    let _ = std::fs::remove_dir_all(&three.root);
+    stores
+}
+
+/// How a merge is cut off at a step: the program stops there, or the step's write fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cut {
+    Stop,
+    Fail,
+}
+
+/// [`plain_three`] merged without the Trash, cut off at the `nth` time (from 1) it comes to
+/// `step`: the record stays (but where the merge changed nothing and could tell so), and the
+/// next start finishes the merge to what a whole merge leaves; a second finish changes nothing.
+fn cut_merge(name: &str, step: Step, nth: usize, cut: Cut) {
+    let whole = merged_whole(name);
+    let three = plain_three(name);
+    let data = three.data.clone();
+    let before = stores_on_disk(&data);
+    let mut job = plain_job(&data, &three.history, groups_of(&three.pairs));
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    job.before = Some(Arc::new({
+        let seen = seen.clone();
+        move |at| {
+            if at != step || seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 != nth {
+                return true;
+            }
+            match cut {
+                Cut::Stop => panic!("the program stops here"),
+                Cut::Fail => false,
+            }
+        }
+    }));
+    let changed_nothing = step == Step::Playlist && nth == 1;
+    match cut {
+        Cut::Stop => {
+            let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| merge_job(job)));
+            assert!(stopped.is_err(), "{step:?} {nth}: the merge got there");
+        }
+        Cut::Fail => {
+            let m = merge_job(job);
+            assert!(
+                seen.load(std::sync::atomic::Ordering::SeqCst) >= nth,
+                "{step:?} {nth}: the merge got there"
+            );
+            // Only a refused removal of the record leaves the merge itself whole.
+            assert_eq!(m.ok, step == Step::Settle, "{step:?} {nth}");
+            if changed_nothing {
+                assert!(m.journal.is_empty() && m.pending.is_none());
+                assert!(
+                    !pending::exists(&data),
+                    "nothing changed, nothing to finish"
+                );
+                assert_eq!(stores_on_disk(&data), before);
+                let _ = std::fs::remove_dir_all(&three.root);
+                return;
+            }
+            if step != Step::Settle {
+                assert!(m.pending.is_some(), "{step:?} {nth}");
+            }
+        }
+    }
+    // The record of the merge stays, naming every pair.
+    let Ok(Pending::Merge(record)) = pending::read(&data) else {
+        panic!("{step:?} {nth} {cut:?}: no record of the merge");
+    };
+    let mut pairs = record.pairs();
+    pairs.sort();
+    let mut expected: Vec<(String, String)> = three
+        .copies
+        .iter()
+        .cloned()
+        .zip(three.kepts.iter().cloned())
+        .collect();
+    expected.sort();
+    assert_eq!(pairs, expected);
+    if step != Step::Settle {
+        assert_ne!(
+            stores_on_disk(&data),
+            whole,
+            "{step:?} {nth}: cut off part-way"
+        );
+    }
+
+    // The next start: the log and the heart times read afresh, the merge finished.
+    drop(three.history);
+    let history = log_in(&data);
+    let left = finish_interrupted_merge(&data, &history, &hearts_in(&data));
+    assert_eq!(left, Leftover::Finished(3), "{step:?} {nth} {cut:?}");
+    assert!(!pending::exists(&data));
+    assert_eq!(stores_on_disk(&data), whole, "{step:?} {nth} {cut:?}");
+    // Finished twice, nothing changes: with no record, nothing is even read; with the record
+    // back (its removal lost), every step finds nothing left to do.
+    assert_eq!(
+        finish_interrupted_merge(&data, &history, &hearts_in(&data)),
+        Leftover::None
+    );
+    pending::write(&data, &record).unwrap();
+    assert_eq!(
+        finish_interrupted_merge(&data, &log_in(&data), &hearts_in(&data)),
+        Leftover::Finished(3)
+    );
+    assert!(!pending::exists(&data));
+    assert_eq!(stores_on_disk(&data), whole);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// Each `step` of the merge, at each time it comes to it, both ways.
+fn cut_everywhere(name: &str, step: Step, times: usize) {
+    for nth in 1..=times {
+        for cut in [Cut::Stop, Cut::Fail] {
+            cut_merge(&format!("{name}-{nth}-{cut:?}"), step, nth, cut);
+        }
+    }
+}
+
+#[test]
+fn a_merge_cut_off_at_a_playlist_is_finished_at_the_next_start() {
+    cut_everywhere("cut-playlist", Step::Playlist, 3);
+}
+
+#[test]
+fn a_merge_cut_off_at_the_hearts_is_finished_at_the_next_start() {
+    cut_everywhere("cut-hearts", Step::Favorites, 3);
+}
+
+#[test]
+fn a_merge_cut_off_at_the_log_is_finished_at_the_next_start() {
+    cut_everywhere("cut-log", Step::Log, 3);
+}
+
+#[test]
+fn a_merge_cut_off_before_hiding_the_copies_is_finished_at_the_next_start() {
+    cut_everywhere("cut-hide", Step::Hide, 1);
+}
+
+#[test]
+fn a_merge_cut_off_before_its_marks_and_record_is_finished_at_the_next_start() {
+    cut_everywhere("cut-record", Step::Record, 1);
+}
+
+#[test]
+fn a_merge_cut_off_before_its_record_goes_is_finished_at_the_next_start() {
+    cut_everywhere("cut-settle", Step::Settle, 1);
+}
+
+/// A finish that is itself cut off keeps the record, and the one after it finishes.
+#[test]
+fn a_finish_cut_off_is_finished_by_the_next() {
+    let whole = merged_whole("finish-cut");
+    let three = plain_three("finish-cut");
+    let data = three.data.clone();
+    let mut job = plain_job(&data, &three.history, groups_of(&three.pairs));
+    job.before = Some(Arc::new(|at| at != Step::Favorites));
+    let m = merge_job(job);
+    assert!(!m.ok && m.pending.is_some());
+    let log = Log {
+        history: &three.history,
+        before: Some(&|at| at != Step::Log),
+    };
+    assert_eq!(
+        finish_logged(&data, &log, &hearts_in(&data)),
+        Leftover::Stopped
+    );
+    assert!(pending::exists(&data));
+    assert_eq!(
+        finish_interrupted_merge(&data, &log_in(&data), &hearts_in(&data)),
+        Leftover::Finished(3)
+    );
+    assert_eq!(stores_on_disk(&data), whole);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// A merge started while one from before is left finishes that one first, then itself.
+#[test]
+fn a_merge_left_from_before_is_finished_before_the_next() {
+    let three = plain_three("left-then-merge");
+    let data = three.data.clone();
+    let mut groups = groups_of(&three.pairs);
+    let last = groups.split_off(2);
+    let mut job = plain_job(&data, &three.history, groups);
+    job.before = Some(Arc::new(|at| at != Step::Log));
+    let m = merge_job(job);
+    assert!(!m.ok && m.pending.is_some());
+    let m = merge_job(plain_job(&data, &three.history, last));
+    assert!(m.ok && m.pending.is_none());
+    assert!(!pending::exists(&data));
+    assert_eq!(hidden_on_disk(&data).len(), 3);
+    for (i, copy) in three.copies.iter().enumerate() {
+        assert_eq!(
+            records::merges(&data).survivor_of(copy, &|_| false),
+            three.kepts[i]
+        );
+    }
+    let mut hearts = hearts_on_disk(&data);
+    hearts.sort();
+    let mut kepts = three.kepts.clone();
+    kepts.sort();
+    assert_eq!(hearts, kepts);
+    assert_eq!(mix_on_disk(&data), three.kepts);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// A record that cannot be read is kept aside (`.bad`, then `.bad.2`), never deleted, and changes
+/// no store; a merge after it goes through.
+#[test]
+fn a_damaged_record_is_kept_aside() {
+    let three = plain_three("damaged-record");
+    let data = three.data.clone();
+    let before = stores_on_disk(&data);
+    let file = data.join(pending::PENDING_MERGE_FILE);
+    let bad = |n: &str| data.join(format!("{}{n}", pending::PENDING_MERGE_FILE));
+    std::fs::write(&file, "latentjam duplicate merge 1\n12\nnot hex\n").unwrap();
+    assert_eq!(
+        finish_interrupted_merge(&data, &three.history, &hearts_in(&data)),
+        Leftover::Damaged
+    );
+    assert!(!file.exists());
+    assert_eq!(
+        std::fs::read_to_string(bad(".bad")).unwrap(),
+        "latentjam duplicate merge 1\n12\nnot hex\n"
+    );
+    assert_eq!(stores_on_disk(&data), before);
+    // Again: the next generation beside the first, which stays as it was.
+    std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+    assert_eq!(
+        finish_interrupted_merge(&data, &three.history, &hearts_in(&data)),
+        Leftover::Damaged
+    );
+    assert_eq!(
+        std::fs::read(bad(".bad.2")).unwrap(),
+        vec![0xff, 0xfe, 0x00]
+    );
+    assert_eq!(
+        std::fs::read_to_string(bad(".bad")).unwrap(),
+        "latentjam duplicate merge 1\n12\nnot hex\n"
+    );
+    // A merge with a damaged record there keeps it aside too, then goes through.
+    std::fs::write(&file, "torn").unwrap();
+    let m = merge_job(plain_job(&data, &three.history, groups_of(&three.pairs)));
+    assert!(m.ok);
+    assert_eq!(std::fs::read_to_string(bad(".bad.3")).unwrap(), "torn");
+    assert!(!file.exists());
+    assert_eq!(hidden_on_disk(&data).len(), 3);
+    let _ = std::fs::remove_dir_all(&three.root);
+}
+
+/// The window at its start: a merge left part-way by the last run is finished on a thread of its
+/// own, the lists held meanwhile and read again after, and the listener told. With no record,
+/// nothing is done.
+#[test]
+fn the_window_finishes_a_merge_left_from_the_last_run() {
+    let root = scratch("start-finish");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    favorites_in(&data)
+        .add_all(&[lj_history::TrackId::new(&mp3)])
+        .expect("heart");
+    playlists_in(&data)
+        .create("Mix", &[lj_library::TrackId::new(&mp3)])
+        .expect("playlist");
+    let mut a = window(&root);
+    assert!(matches!(
+        finish(a.finish_interrupted_merges()).as_slice(),
+        []
+    ));
+    assert!(!a.dups.busy && !a.x.stores.held);
+    // The last run wrote the record of merging the MP3 into the FLAC and stopped.
+    pending::write(
+        &data,
+        &PendingMerge {
+            token: 1,
+            groups: vec![(flac.clone(), vec![mp3.clone()])],
+        },
+    )
+    .unwrap();
+    let task = a.finish_interrupted_merges();
+    assert!(a.dups.busy && a.x.stores.held);
+    let done = finish(task);
+    assert!(
+        matches!(
+            done.as_slice(),
+            [Message::Duplicates(Dp::Leftover(Leftover::Finished(1)))]
+        ),
+        "{done:?}"
+    );
+    for m in done {
+        let _ = a.update(m);
+    }
+    assert!(!a.dups.busy && !a.x.stores.held);
+    assert!(!pending::exists(&data));
+    assert!(a.x.stores.hidden_set.contains(&mp3));
+    assert!(a.x.stores.favorite_set.contains(&flac));
+    assert!(!a.x.stores.favorite_set.contains(&mp3));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![flac.clone()]);
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    assert_eq!(snack.text, s::dup_merged());
+    assert!(snack.undo.is_none());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A merge that stops part-way in the window says so and offers its Undo, which takes the record
+/// away with the rest.
+#[test]
+fn a_merge_stopped_in_the_window_says_so_and_its_undo_leaves_nothing_to_finish() {
+    let root = scratch("stopped-window");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    favorites_in(&data)
+        .add_all(&[lj_history::TrackId::new(&mp3)])
+        .expect("heart");
+    playlists_in(&data)
+        .create("Mix", &[lj_library::TrackId::new(&mp3)])
+        .expect("playlist");
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(&root);
+    find(&r, &mut a, &root.join("vectors"));
+    assert_eq!(a.dups.groups.len(), 1, "one group of two copies");
+    // The merge as its thread runs it, its hiding of the copy refused.
+    let mut job = a.merge_job_now(vec![(a.dups.groups[0].clone(), flac.clone())], false);
+    job.before = Some(Arc::new(|at| at != Step::Hide));
+    a.dups.busy = true;
+    a.x.stores.held = true;
+    let m = merge_job(job);
+    assert!(!m.ok && m.pending.is_some());
+    assert!(pending::exists(&data));
+    let _ = a.update(dp(Dp::Merged(Arc::new(m))));
+    let snack = a.x.snack.as_ref().expect("a snackbar");
+    assert_eq!(snack.text, s::dup_stopped());
+    assert!(matches!(
+        snack.undo,
+        Some(Undo::Duplicates(Undone::Merge(_, Some(_))))
+    ));
+    let task = a.update(Message::X(X::SnackAction));
+    let done = finish(task);
+    assert!(
+        matches!(done.as_slice(), [Message::Duplicates(Dp::Undone(true))]),
+        "{done:?}"
+    );
+    for m in done {
+        let _ = a.update(m);
+    }
+    assert!(!pending::exists(&data), "undone, nothing is left to finish");
+    assert!(a.x.stores.favorite_set.contains(&mp3));
+    assert!(!a.x.stores.favorite_set.contains(&flac));
+    assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![mp3.clone()]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
 }
