@@ -1642,6 +1642,9 @@ dependencies = [
 [[package]]
 name = "lj-history"
 version = "0.1.0"
+dependencies = [
+ "lj-core",
+]
 
 [[package]]
 name = "lj-infer"

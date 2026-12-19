@@ -5,7 +5,10 @@
 //! `SmartExclusions.kt`). File `smart_exclusions.txt`: `T:<hex of a track id>` lines sorted by id,
 //! then `A:<hex of an artist>` lines sorted by the lower-cased artist (UTF-16 order), joined by
 //! `\n` without a final line feed. On read the hex is decoded leniently (malformed UTF-8 becomes
-//! U+FFFD); a line without a known tag or with bad hex is skipped; a blank artist is skipped.
+//! U+FFFD). A line this build reads as no exclusion (one without a known tag, with bad hex or with
+//! a blank value: a later build's, or one damaged) is kept as it was read and written back after
+//! the exclusions by every write, as the history and the heart times keep theirs; only [clear]
+//! (SmartExclusions::clear), which empties the list on purpose, removes such lines.
 
 use std::io;
 use std::sync::{Mutex, PoisonError};
@@ -75,7 +78,7 @@ impl SmartExclusionState {
     }
 }
 
-fn serialize(state: &SmartExclusionState) -> Vec<String> {
+fn serialize(state: &SmartExclusionState, unread: &[String]) -> Vec<String> {
     let mut tracks: Vec<&TrackId> = state.track_ids.iter().collect();
     tracks.sort_by(|a, b| kotlin::cmp_utf16(a.as_str(), b.as_str()));
     let mut artists: Vec<(&String, String)> = state
@@ -92,18 +95,25 @@ fn serialize(state: &SmartExclusionState) -> Vec<String> {
                 .into_iter()
                 .map(|(artist, _)| format!("A:{}", kotlin::encode_hex(artist))),
         )
+        .chain(unread.iter().cloned())
         .collect()
 }
 
-fn parse(lines: &[String]) -> SmartExclusionState {
+/// The exclusions [lines] name, and the lines that name none (empty ones aside), in file order.
+fn parse(lines: &[String]) -> (SmartExclusionState, Vec<String>) {
     let mut state = SmartExclusionState::default();
+    let mut unread = Vec::new();
     for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
         // substringAfter(':', "") / substringBefore(':')
         let (tag, hex) = match line.split_once(':') {
             Some((tag, hex)) => (tag, hex),
             None => (line.as_str(), ""),
         };
         let Some(value) = kotlin::decode_hex_lenient(hex) else {
+            unread.push(line.clone());
             continue;
         };
         match tag {
@@ -114,16 +124,18 @@ fn parse(lines: &[String]) -> SmartExclusionState {
             "A" if !kotlin::is_blank(&value) => {
                 state.artists.insert(value);
             }
-            _ => {}
+            _ => unread.push(line.clone()),
         }
     }
-    state
+    (state, unread)
 }
 
 struct Inner<S> {
     store: S,
     loaded: bool,
     state: SmartExclusionState,
+    /// The file's lines that name no exclusion, written back after them (see the module).
+    unread: Vec<String>,
 }
 
 /// `SmartExclusions`.
@@ -138,6 +150,7 @@ impl<S: LinesStore> SmartExclusions<S> {
                 store,
                 loaded: false,
                 state: SmartExclusionState::default(),
+                unread: Vec::new(),
             }),
         }
     }
@@ -160,7 +173,7 @@ impl<S: LinesStore> SmartExclusions<S> {
     fn ensure_loaded(inner: &mut Inner<S>) -> io::Result<()> {
         if !inner.loaded {
             let lines = inner.store.read()?;
-            inner.state = parse(&lines);
+            (inner.state, inner.unread) = parse(&lines);
             inner.loaded = true;
         }
         Ok(())
@@ -177,7 +190,8 @@ impl<S: LinesStore> SmartExclusions<S> {
             return Ok(());
         }
         // A failed write leaves the state as it was.
-        inner.store.write(&serialize(&next))?;
+        let lines = serialize(&next, &inner.unread);
+        inner.store.write(&lines)?;
         inner.state = next;
         Ok(())
     }
@@ -232,11 +246,22 @@ impl<S: LinesStore> SmartExclusions<S> {
         })
     }
 
+    /// Empties the list, the lines this build cannot read included.
     pub fn clear(&self) -> io::Result<()> {
-        self.update(|_| SmartExclusionState::default())
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::ensure_loaded(&mut inner)?;
+        let empty = SmartExclusionState::default();
+        if inner.state == empty && inner.unread.is_empty() {
+            return Ok(());
+        }
+        inner.store.write(&serialize(&empty, &[]))?;
+        inner.state = empty;
+        inner.unread.clear();
+        Ok(())
     }
 
-    /// Replaces both sets in one durable write (local backup restore).
+    /// Replaces both sets in one durable write (local backup restore). The lines this build cannot
+    /// read stay.
     pub fn replace(&self, state: &SmartExclusionState) -> io::Result<()> {
         self.update(|_| state.normalized())
     }

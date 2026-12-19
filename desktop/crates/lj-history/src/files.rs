@@ -4,9 +4,11 @@
 //! The files on disk, with the phone's crash safety (port of `AtomicFile.android.kt` and the file
 //! stores of `History.android.kt`).
 //!
-//! * A rewrite goes to a sibling `.<name>.tmp`, is flushed and synced, then renamed over the live
-//!   file, and the directory is synced; the temporary is deleted whatever happens. A crash leaves
-//!   either the old file or the new one, never a mix.
+//! * A rewrite goes to a temporary file of its own beside the live one (`lj_core::atomic_file`:
+//!   `.<name>.<process>.<number>.ljtmp`, made only when no file has that name, so two writers
+//!   never share one), is flushed and synced, then renamed over the live file, and the directory
+//!   is synced; the temporary is deleted whatever happens. A crash leaves either the old file or
+//!   the new one, never a mix.
 //! * An append is synced before it returns; the first append, which creates the file, also syncs
 //!   the directory. An append to a file whose last byte is not a line feed (a torn tail from a
 //!   crash) first ends that fragment with a line feed, so the new record stays whole.
@@ -23,6 +25,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use lj_core::atomic_file;
 
 use crate::history::HistoryStore;
 
@@ -36,14 +41,6 @@ pub mod names {
     pub const SMART_PRESSES: &str = "smart_presses.txt";
     pub const FORYOU_IMPRESSIONS: &str = "foryou_impressions.txt";
     pub const SMART_IMPRESSIONS: &str = "smart_impressions.log";
-}
-
-fn temporary_of(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    path.with_file_name(format!(".{name}.tmp"))
 }
 
 fn create_parent(path: &Path) -> io::Result<()> {
@@ -77,24 +74,45 @@ pub fn atomic_replace(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<()> {
+    atomic_replace_checked(path, write, |_| Ok(()))
+}
+
+/// [atomic_replace], with [check] run on the finished, synced new file just before the rename:
+/// an error from it leaves [path] as it was.
+fn atomic_replace_checked(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    check: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<()> {
     create_parent(path)?;
-    let temporary = temporary_of(path);
-    let result = (|| {
-        let file = File::create(&temporary)?;
-        let mut writer = BufWriter::new(file);
-        write(&mut writer)?;
-        writer.flush()?;
-        let file = writer.into_inner().map_err(|e| e.into_error())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)?;
-        sync_directory_of(path);
-        Ok(())
-    })();
-    if temporary.exists() {
-        let _ = fs::remove_file(&temporary);
+    atomic_file::write_with_check(
+        path,
+        |file| {
+            let mut writer = BufWriter::new(file);
+            write(&mut writer)?;
+            writer.flush()
+        },
+        check,
+    )?;
+    remove_leftover_temporaries(path);
+    Ok(())
+}
+
+/// What rewrites that never finished left beside [path]: the temporary files of writers that died
+/// (`lj_core::atomic_file::remove_stale_temps`), and the one name every rewrite of earlier builds
+/// used, `.<name>.tmp`, which no rewrite uses any more. Only files no one has written to for
+/// [atomic_file::STALE_TEMP_AGE] go: a writer still at it (a copy of an earlier build on a folder
+/// whose lock the system cannot keep) writes to its file all along.
+fn remove_leftover_temporaries(path: &Path) {
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    atomic_file::remove_stale_temps(directory, 0, atomic_file::STALE_TEMP_AGE);
+    if let Some(name) = path.file_name() {
+        let earlier = format!(".{}.tmp", name.to_string_lossy());
+        atomic_file::remove_old_temps(directory, &[earlier.as_str()], atomic_file::STALE_TEMP_AGE);
     }
-    result
 }
 
 /// `atomicReplaceText`.
@@ -153,7 +171,11 @@ pub fn for_each_line(path: &Path, consume: &mut dyn FnMut(&str)) -> io::Result<(
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    each_line(BufReader::with_capacity(64 * 1024, file), consume)
+}
+
+/// The lines of [reader], as [for_each_line] reads them.
+fn each_line(mut reader: impl BufRead, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
     let mut segment: Vec<u8> = Vec::new();
     loop {
         segment.clear();
@@ -198,15 +220,156 @@ pub fn read_text(path: &Path) -> io::Result<Option<String>> {
 
 /// `listening_history.log`: one serialized listen per line, each ended by a line feed
 /// (`FileHistoryStore`).
+///
+/// The store remembers what the file is as far as it knows it: as it was last read, plus its own
+/// appends, or as it last wrote it. [replace_all_if_unchanged](HistoryStore::replace_all_if_unchanged)
+/// renames its rewrite over the log only when the log still is that; when another writer added
+/// to it or replaced it meanwhile (a second copy of the program on a folder whose lock the system
+/// cannot keep, such as a network share), it writes nothing and says so, and the history reads
+/// the log again and computes the rewrite anew, so no line the other writer added is lost.
+///
+/// What it compares, at about the cost of opening the file: the length, which every append
+/// changes; the file's identity (device and inode on Unix, the creation time elsewhere), which
+/// every rewrite by rename changes; the time of the last change; and the last [TAIL_BYTES] bytes.
+/// The time alone is too coarse on some file systems (FAT keeps two seconds, a share what its
+/// server keeps), and a creation time can be carried over to a file renamed into a name just
+/// freed (Windows), but no rewrite this program makes keeps the length, the identity, the time
+/// and the end of the file all as they were. A false alarm only costs a second read.
 #[derive(Clone, Debug)]
 pub struct FileHistoryStore {
     path: PathBuf,
+    known: Known,
 }
+
+/// The last bytes of the log the store remembers.
+pub const TAIL_BYTES: usize = 4096;
+
+/// What [FileHistoryStore] knows the log to be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Known {
+    /// Nothing: not read yet, or another writer was seen at it since.
+    Unsure,
+    /// No file.
+    Missing,
+    File(Fingerprint),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Fingerprint {
+    len: u64,
+    identity: Option<(u64, u64)>,
+    modified: Option<SystemTime>,
+    /// The last `min(len, TAIL_BYTES)` bytes.
+    tail: Vec<u8>,
+}
+
+impl Fingerprint {
+    fn of(metadata: &fs::Metadata, tail: Vec<u8>) -> Self {
+        Fingerprint {
+            len: metadata.len(),
+            identity: identity(metadata),
+            modified: metadata.modified().ok(),
+            tail,
+        }
+    }
+}
+
+/// Device and inode: a file renamed over the log is another file.
+#[cfg(unix)]
+fn identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+/// The creation time, seconds and nanoseconds, where the system keeps one.
+#[cfg(not(unix))]
+fn identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
+    let created = metadata.created().ok()?;
+    let since = created.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((since.as_secs(), u64::from(since.subsec_nanos())))
+}
+
+/// The last [TAIL_BYTES] of the bytes it was given, and how many it was given.
+#[derive(Default)]
+struct Tail {
+    bytes: Vec<u8>,
+    len: u64,
+}
+
+impl Tail {
+    fn push(&mut self, data: &[u8]) {
+        self.len += data.len() as u64;
+        if data.len() >= TAIL_BYTES {
+            self.bytes.clear();
+            self.bytes
+                .extend_from_slice(&data[data.len() - TAIL_BYTES..]);
+            return;
+        }
+        self.bytes.extend_from_slice(data);
+        if self.bytes.len() > 2 * TAIL_BYTES {
+            self.bytes.drain(..self.bytes.len() - TAIL_BYTES);
+        }
+    }
+
+    fn into_bytes(mut self) -> Vec<u8> {
+        if self.bytes.len() > TAIL_BYTES {
+            self.bytes.drain(..self.bytes.len() - TAIL_BYTES);
+        }
+        self.bytes
+    }
+}
+
+/// A reader that keeps the [Tail] of what passed through it.
+struct Tallied<R> {
+    inner: R,
+    tail: Tail,
+}
+
+impl<R: Read> Read for Tallied<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.tail.push(&buffer[..read]);
+        Ok(read)
+    }
+}
+
+/// A writer that keeps the [Tail] of what passed through it.
+struct TalliedWriter<'a> {
+    inner: &'a mut dyn Write,
+    tail: &'a mut Tail,
+}
+
+impl Write for TalliedWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(data)?;
+        self.tail.push(&data[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// The marker a rewrite stops with when the log is no longer what the store knew.
+#[derive(Debug)]
+struct ChangedMeanwhile;
+
+impl std::fmt::Display for ChangedMeanwhile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the listening history was changed by another writer")
+    }
+}
+
+impl std::error::Error for ChangedMeanwhile {}
 
 impl FileHistoryStore {
     /// The log at [path] (normally `<data dir>/listening_history.log`).
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        FileHistoryStore { path: path.into() }
+        FileHistoryStore {
+            path: path.into(),
+            known: Known::Unsure,
+        }
     }
 
     /// The log inside [directory] under the phone's name.
@@ -216,6 +379,81 @@ impl FileHistoryStore {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the log still is what the store knows it to be.
+    fn unchanged(&self) -> io::Result<bool> {
+        let opened = File::open(&self.path);
+        match (&self.known, opened) {
+            (Known::Unsure, _) => Ok(false),
+            (Known::Missing, Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            (_, Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            (_, Err(error)) => Err(error),
+            (Known::Missing, Ok(_)) => Ok(false),
+            (Known::File(known), Ok(mut file)) => {
+                let metadata = file.metadata()?;
+                if metadata.len() != known.len
+                    || identity(&metadata) != known.identity
+                    || metadata.modified().ok() != known.modified
+                {
+                    return Ok(false);
+                }
+                let mut tail = vec![0u8; known.tail.len()];
+                file.seek(SeekFrom::Start(known.len - tail.len() as u64))?;
+                file.read_exact(&mut tail)?;
+                Ok(tail == known.tail)
+            }
+        }
+    }
+
+    /// Writes [lines] as the whole log; with [checked], only while the log is unchanged.
+    fn rewrite(
+        &mut self,
+        lines: &mut dyn Iterator<Item = String>,
+        checked: bool,
+    ) -> io::Result<bool> {
+        let mut tail = Tail::default();
+        let mut written: Option<fs::Metadata> = None;
+        let result = atomic_replace_checked(
+            &self.path,
+            |writer| {
+                let mut writer = TalliedWriter {
+                    inner: writer,
+                    tail: &mut tail,
+                };
+                for line in lines {
+                    writer.write_all(line.as_bytes())?;
+                    writer.write_all(b"\n")?;
+                }
+                Ok(())
+            },
+            |file| {
+                if checked && !self.unchanged()? {
+                    return Err(io::Error::other(ChangedMeanwhile));
+                }
+                written = Some(file.metadata()?);
+                Ok(())
+            },
+        );
+        match result {
+            Ok(()) => {
+                self.known = match written {
+                    Some(metadata) if metadata.len() == tail.len => {
+                        Known::File(Fingerprint::of(&metadata, tail.into_bytes()))
+                    }
+                    _ => Known::Unsure,
+                };
+                Ok(true)
+            }
+            Err(error)
+                if error
+                    .get_ref()
+                    .is_some_and(|inner| inner.is::<ChangedMeanwhile>()) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -227,25 +465,83 @@ impl HistoryStore for FileHistoryStore {
         } else {
             ""
         };
-        durable_append(&self.path, &format!("{separator}{line}\n"))
+        let record = format!("{separator}{line}\n");
+        create_parent(&self.path)?;
+        let created = !self.path.exists();
+        let known = std::mem::replace(&mut self.known, Known::Unsure);
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        file.write_all(record.as_bytes())?;
+        file.flush()?;
+        file.sync_all()?;
+        // The log is still known when it holds what was known and this record, nothing more.
+        let added = record.len() as u64;
+        self.known = match (known, file.metadata()) {
+            (Known::File(mut known), Ok(metadata))
+                if identity(&metadata) == known.identity && metadata.len() == known.len + added =>
+            {
+                let mut tail = Tail {
+                    bytes: std::mem::take(&mut known.tail),
+                    len: known.len,
+                };
+                tail.push(record.as_bytes());
+                Known::File(Fingerprint::of(&metadata, tail.into_bytes()))
+            }
+            (Known::Missing, Ok(metadata)) if metadata.len() == added => {
+                let mut tail = Tail::default();
+                tail.push(record.as_bytes());
+                Known::File(Fingerprint::of(&metadata, tail.into_bytes()))
+            }
+            _ => Known::Unsure,
+        };
+        drop(file);
+        if created {
+            sync_directory_of(&self.path);
+        }
+        Ok(())
     }
 
     fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
-        for_each_line(&self.path, consume)
+        self.known = Known::Unsure;
+        let file = match File::open(&self.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.known = Known::Missing;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut tallied = Tallied {
+            inner: file,
+            tail: Tail::default(),
+        };
+        each_line(BufReader::with_capacity(64 * 1024, &mut tallied), consume)?;
+        // Known only when nothing was added after the read reached the end.
+        let metadata = tallied.inner.metadata()?;
+        if metadata.len() == tallied.tail.len {
+            self.known = Known::File(Fingerprint::of(&metadata, tallied.tail.into_bytes()));
+        }
+        Ok(())
     }
 
     fn replace_all(&mut self, lines: &mut dyn Iterator<Item = String>) -> io::Result<()> {
-        atomic_replace(&self.path, |writer| {
-            for line in lines {
-                writer.write_all(line.as_bytes())?;
-                writer.write_all(b"\n")?;
-            }
-            Ok(())
-        })
+        self.rewrite(lines, false).map(|_| ())
+    }
+
+    fn replace_all_if_unchanged(
+        &mut self,
+        lines: &mut dyn Iterator<Item = String>,
+    ) -> io::Result<bool> {
+        self.rewrite(lines, true)
     }
 
     fn clear(&mut self) -> io::Result<()> {
-        delete_durably(&self.path)
+        self.known = Known::Unsure;
+        delete_durably(&self.path)?;
+        self.known = Known::Missing;
+        Ok(())
     }
 }
 

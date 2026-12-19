@@ -31,6 +31,17 @@ pub trait HistoryStore: Send {
         Ok(())
     }
 
+    /// [replace_all](Self::replace_all), unless the log holds what this store has not read or
+    /// written itself (another writer added to it or replaced it since): then nothing is written
+    /// and the answer is false, and the history reads the log again before it rewrites it. The
+    /// default is for a store no one else writes, and always writes.
+    fn replace_all_if_unchanged(
+        &mut self,
+        lines: &mut dyn Iterator<Item = String>,
+    ) -> io::Result<bool> {
+        self.replace_all(lines).map(|()| true)
+    }
+
     /// Removes the whole log.
     fn clear(&mut self) -> io::Result<()>;
 }
@@ -218,38 +229,7 @@ impl<S: HistoryStore> ListeningHistory<S> {
     fn loaded(&self) -> Result<MutexGuard<'_, Inner<S>>> {
         let mut inner = self.lock();
         if !inner.loaded {
-            // Lines are parsed as they are read, and each song's id (and each shuffle mode and
-            // parent) is kept once.
-            let mut parsed: Vec<Arc<ListenEvent>> = Vec::new();
-            let mut folded = ListenCounts::new();
-            let mut ids: HashSet<Arc<str>> = HashSet::new();
-            let mut texts: HashSet<Arc<str>> = HashSet::new();
-            let mut unread: Vec<Box<str>> = Vec::new();
-            let mut newer: Vec<NewerLine> = Vec::new();
-            inner.store.read_each(&mut |line| {
-                let mut intern_id = |id: &str| TrackId(intern(&mut ids, id));
-                let mut intern_text = |text: &str| intern(&mut texts, text);
-                match ListenEvent::parse_interned(line, &mut intern_id, &mut intern_text) {
-                    Some(event) => {
-                        folded.add(&event);
-                        let event = Arc::new(event);
-                        if is_later_format(line) {
-                            newer.push(NewerLine {
-                                event: Arc::clone(&event),
-                                line: Box::from(line),
-                            });
-                        }
-                        parsed.push(event);
-                    }
-                    None if line.trim().is_empty() => {}
-                    None => unread.push(Box::from(line)),
-                }
-            })?;
-            inner.events = parsed;
-            inner.aggregates = folded;
-            inner.unread = unread;
-            inner.newer = newer;
-            inner.loaded = true;
+            read_log(&mut inner)?;
         }
         Ok(inner)
     }
@@ -293,13 +273,31 @@ impl<S: HistoryStore> ListeningHistory<S> {
     }
 
     /// Replaces the complete log with [events], oldest first (local backup restore). The lines this
-    /// build cannot read stay (see [ListeningHistory]).
+    /// build cannot read stay (see [ListeningHistory]), those another writer added meanwhile
+    /// included (the log is read again first, as for [merge](Self::merge)). The listens are
+    /// [events], as asked: a listen another writer recorded meanwhile is replaced like the rest.
     pub fn replace(&self, events: Vec<ListenEvent>) -> Result<()> {
-        let written = {
+        let mut replacement: Vec<Arc<ListenEvent>> = events.into_iter().map(Arc::new).collect();
+        let (written, reread) = {
             let mut inner = self.loaded()?;
-            write_all(&mut inner, events.into_iter().map(Arc::new).collect())
+            let mut reread = false;
+            let mut tries = 0;
+            let written = loop {
+                match write_all(&mut inner, replacement) {
+                    Ok(Written::Done) => break Ok(()),
+                    Ok(Written::Changed(back)) => {
+                        replacement = back;
+                        if let Err(error) = read_again(&mut inner, &mut tries) {
+                            break Err(error);
+                        }
+                        reread = true;
+                    }
+                    Err(error) => break Err(error),
+                }
+            };
+            (written, reread)
         };
-        if written.is_ok() {
+        if written.is_ok() || reread {
             self.changed();
         }
         written
@@ -311,30 +309,55 @@ impl<S: HistoryStore> ListeningHistory<S> {
     /// replacement, or `None` when nothing changed (then nothing is written; the Kotlin contract's
     /// "returns the very list it was handed"). A replacement longer than [max_events] is refused
     /// before the store is touched. Returns the number of events the log holds afterwards.
+    ///
+    /// When another writer changed the log since it was read (a second copy of the program on a
+    /// data folder whose lock the system cannot keep), the store refuses the rewrite: the log is
+    /// read again, with what the other writer added, and [combine] is called again on it. Only the
+    /// last call's answer counts, so [combine] must compute it from its arguments alone. After a
+    /// few such rounds in a row the merge gives up with an error and writes nothing.
     pub fn merge(
         &self,
         imported: &[Arc<ListenEvent>],
         max_events: usize,
-        combine: impl FnOnce(&[Arc<ListenEvent>], &[Arc<ListenEvent>]) -> Option<Vec<Arc<ListenEvent>>>,
+        mut combine: impl FnMut(
+            &[Arc<ListenEvent>],
+            &[Arc<ListenEvent>],
+        ) -> Option<Vec<Arc<ListenEvent>>>,
     ) -> Result<usize> {
         let written = {
             let mut inner = self.loaded()?;
-            let Some(merged) = combine(&inner.events, imported) else {
-                return Ok(inner.events.len());
+            let mut reread = false;
+            let mut tries = 0;
+            let written = loop {
+                let Some(merged) = combine(&inner.events, imported) else {
+                    break Ok(None);
+                };
+                if merged.len() > max_events {
+                    break Err(Error::TooManyEvents {
+                        held: merged.len(),
+                        max: max_events,
+                    });
+                }
+                let held = merged.len();
+                match write_all(&mut inner, merged) {
+                    Ok(Written::Done) => break Ok(Some(held)),
+                    Ok(Written::Changed(_)) => {
+                        if let Err(error) = read_again(&mut inner, &mut tries) {
+                            break Err(error);
+                        }
+                        reread = true;
+                    }
+                    Err(error) => break Err(error),
+                }
             };
-            if merged.len() > max_events {
-                return Err(Error::TooManyEvents {
-                    held: merged.len(),
-                    max: max_events,
-                });
-            }
-            let held = merged.len();
-            write_all(&mut inner, merged).map(|()| held)
+            let held_now = inner.events.len();
+            (written, reread, held_now)
         };
-        if written.is_ok() {
+        let (written, reread, held_now) = written;
+        if reread || matches!(written, Ok(Some(_))) {
             self.changed();
         }
-        written
+        written.map(|held| held.unwrap_or(held_now))
     }
 
     /// Drops the copy in memory: the log is read from its store again at its next use. For a log
@@ -413,6 +436,69 @@ impl<S: HistoryStore> ListeningHistory<S> {
     }
 }
 
+/// Reads the whole log into [inner], replacing what it held; a failed read leaves it as it was.
+fn read_log<S: HistoryStore>(inner: &mut Inner<S>) -> io::Result<()> {
+    // Lines are parsed as they are read, and each song's id (and each shuffle mode and parent) is
+    // kept once.
+    let mut parsed: Vec<Arc<ListenEvent>> = Vec::new();
+    let mut folded = ListenCounts::new();
+    let mut ids: HashSet<Arc<str>> = HashSet::new();
+    let mut texts: HashSet<Arc<str>> = HashSet::new();
+    let mut unread: Vec<Box<str>> = Vec::new();
+    let mut newer: Vec<NewerLine> = Vec::new();
+    inner.store.read_each(&mut |line| {
+        let mut intern_id = |id: &str| TrackId(intern(&mut ids, id));
+        let mut intern_text = |text: &str| intern(&mut texts, text);
+        match ListenEvent::parse_interned(line, &mut intern_id, &mut intern_text) {
+            Some(event) => {
+                folded.add(&event);
+                let event = Arc::new(event);
+                if is_later_format(line) {
+                    newer.push(NewerLine {
+                        event: Arc::clone(&event),
+                        line: Box::from(line),
+                    });
+                }
+                parsed.push(event);
+            }
+            None if line.trim().is_empty() => {}
+            None => unread.push(Box::from(line)),
+        }
+    })?;
+    inner.events = parsed;
+    inner.aggregates = folded;
+    inner.unread = unread;
+    inner.newer = newer;
+    inner.loaded = true;
+    Ok(())
+}
+
+/// Rounds of "the log changed meanwhile, read it again" one rewrite goes through before it gives
+/// up. Another writer appends a listen every few minutes at most and a rewrite takes well under a
+/// second, so a second round already is rare; four in a row means something keeps rewriting it.
+const REWRITE_ROUNDS: usize = 4;
+
+/// After the store refused a rewrite because the log changed meanwhile: reads it again, or gives
+/// up once [REWRITE_ROUNDS] are used.
+fn read_again<S: HistoryStore>(inner: &mut Inner<S>, rounds: &mut usize) -> Result<()> {
+    *rounds += 1;
+    if *rounds >= REWRITE_ROUNDS {
+        return Err(Error::Io(io::Error::other(
+            "the listening history kept being changed by another writer while it was rewritten; \
+             nothing was written",
+        )));
+    }
+    read_log(inner)?;
+    Ok(())
+}
+
+/// What [write_all] did.
+enum Written {
+    Done,
+    /// The log changed since it was read: nothing was written, and here is the replacement back.
+    Changed(Vec<Arc<ListenEvent>>),
+}
+
 fn intern(pool: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
     if let Some(shared) = pool.get(value) {
         return Arc::clone(shared);
@@ -422,13 +508,13 @@ fn intern(pool: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
     shared
 }
 
-/// Publishes [replacement] to the store and then to memory; a failed write leaves memory as it was.
-/// The lines this build cannot read go first, and a later format's line stands for its listen
-/// (see [ListeningHistory]).
+/// Publishes [replacement] to the store and then to memory; a failed write, or one the store
+/// refused because the log changed meanwhile, leaves memory as it was. The lines this build cannot
+/// read go first, and a later format's line stands for its listen (see [ListeningHistory]).
 fn write_all<S: HistoryStore>(
     inner: &mut Inner<S>,
     replacement: Vec<Arc<ListenEvent>>,
-) -> Result<()> {
+) -> Result<Written> {
     let mut aggregates = ListenCounts::new();
     for event in &replacement {
         aggregates.add(event);
@@ -441,16 +527,23 @@ fn write_all<S: HistoryStore>(
     } = inner;
     // Lines are serialized as the store asks for them.
     let newer = if unread.is_empty() && newer.is_empty() {
-        store.replace_all(&mut replacement.iter().map(|e| e.serialize()))?;
+        if !store.replace_all_if_unchanged(&mut replacement.iter().map(|e| e.serialize()))? {
+            return Ok(Written::Changed(replacement));
+        }
         Vec::new()
     } else {
         let mut kept = kept_newer_lines(newer, &replacement);
-        store.replace_all(&mut unread.iter().map(|line| line.to_string()).chain(
-            replacement.iter().enumerate().map(|(i, e)| {
-                kept.get(&i)
-                    .map_or_else(|| e.serialize(), |line| line.to_string())
-            }),
-        ))?;
+        let written = store.replace_all_if_unchanged(
+            &mut unread.iter().map(|line| line.to_string()).chain(
+                replacement.iter().enumerate().map(|(i, e)| {
+                    kept.get(&i)
+                        .map_or_else(|| e.serialize(), |line| line.to_string())
+                }),
+            ),
+        )?;
+        if !written {
+            return Ok(Written::Changed(replacement));
+        }
         let mut indices: Vec<usize> = kept.keys().copied().collect();
         indices.sort_unstable();
         indices
@@ -466,7 +559,7 @@ fn write_all<S: HistoryStore>(
     inner.newer = newer;
     inner.events = replacement;
     inner.aggregates = aggregates;
-    Ok(())
+    Ok(Written::Done)
 }
 
 /// Which listens of [replacement] (by index) are written as the later format's line they were read

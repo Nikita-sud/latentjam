@@ -313,3 +313,26 @@ fn hostile_titles_are_matched_in_bounded_time() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_zip_cut_right_after_an_entry_fails_as_one_cut_inside_it() {
+    let zip = stored_zip(&[
+        ("listens/1.jsonl", &plain(1_700_000_000, "A", "One")),
+        ("listens/2.jsonl", &plain(1_700_000_100, "A", "Two")),
+    ]);
+    // Without its central directory (46 bytes here), and cut at the second entry's header.
+    let second = zip
+        .windows(4)
+        .rposition(|w| w == [0x50, 0x4b, 0x03, 0x04])
+        .unwrap();
+    for cut in [zip.len() - 46, second] {
+        let result = read_all(input(zip[..cut].to_vec(), 7));
+        assert!(
+            matches!(result, Err(ReadError::Invalid(ref why)) if why.contains("breaks off")),
+            "cut at {cut}: {result:?}"
+        );
+    }
+    let (rows, summary) = read_all(input(zip, 7)).unwrap();
+    assert_eq!(vec!["One", "Two"], titles(&rows));
+    assert!(!summary.truncated);
+}
