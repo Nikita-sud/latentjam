@@ -80,6 +80,16 @@ ar: إضافة مجلد موسيقى
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 ar: أضف مجلدًا يحتوي على موسيقاك. يقرأه LatentJam في مكانه ولا يغيّر فيه شيئًا.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+ar: لا يمكن قراءة مجلد موسيقى الآن
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+ar: صِل القرص أو المشاركة الشبكية التي يوجد عليها، ثم حدِّث. أغانيه وتحليلها محفوظة.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ ar: إزالة المجلد
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 ar: إزالة المجلد توقف قراءة LatentJam له فقط؛ وتبقى ملفاته في مكانها.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+ar: لا يمكن قراءته الآن. أغانيه وتحليلها محفوظة حتى يعود.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

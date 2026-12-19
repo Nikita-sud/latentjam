@@ -80,6 +80,16 @@ fr: Ajouter un dossier de musique
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 fr: Ajoutez un dossier contenant votre musique. LatentJam la lit là où elle se trouve et n’y modifie rien.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+fr: Un dossier de musique est illisible pour le moment
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+fr: Branchez le disque ou le partage réseau qui le contient, puis actualisez. Ses titres et leur analyse sont conservés.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ fr: Retirer le dossier
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 fr: Retirer un dossier empêche seulement LatentJam de le lire ; ses fichiers restent où ils sont.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+fr: Illisible pour le moment. Ses titres et leur analyse sont conservés jusqu’à son retour.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

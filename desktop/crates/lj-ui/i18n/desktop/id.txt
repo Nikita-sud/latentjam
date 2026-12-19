@@ -80,6 +80,16 @@ id: Tambahkan Folder Musik
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 id: Tambahkan folder berisi musik Anda. LatentJam membacanya di tempatnya dan tidak mengubah apa pun di dalamnya.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+id: Folder musik tidak dapat dibaca saat ini
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+id: Sambungkan drive atau folder jaringan tempat folder itu berada, lalu muat ulang. Lagu-lagunya dan analisisnya tetap disimpan.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ id: Hapus folder
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 id: Menghapus folder hanya membuat LatentJam berhenti membacanya; file-filenya tetap di tempatnya.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+id: Tidak dapat dibaca saat ini. Lagu-lagunya dan analisisnya tetap disimpan sampai folder ini kembali.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

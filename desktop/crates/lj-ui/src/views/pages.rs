@@ -992,6 +992,20 @@ pub(super) fn library_empty<'a>(app: &'a App, f: &Frame) -> El<'a> {
             &s::scan_progress(progress.done, progress.found),
             None,
         ),
+        // Folders there but away: not "no music", and adding one is not the answer.
+        None if !app.x.scan_reach.away_folders().is_empty() => empty_state(
+            p,
+            s::library_away(),
+            s::library_away_hint(),
+            Some(kind_button(
+                app.look,
+                Kind::Filled,
+                s::refresh(),
+                None,
+                40.0,
+                Some(Message::Refresh),
+            )),
+        ),
         None => {
             let action = row![
                 kind_button(

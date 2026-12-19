@@ -80,6 +80,16 @@ es: Añadir carpeta de música
 en: Add a folder with your music. LatentJam reads it where it is and changes nothing in it.
 es: Añade una carpeta con tu música. LatentJam la lee donde está y no cambia nada en ella.
 
+[library_away]
+## The empty library page when a music folder is on a drive or network share that is not there
+## now (unplugged, not mounted, unreachable).
+en: A music folder can't be read right now
+es: No se puede leer una carpeta de música ahora mismo
+
+[library_away_hint]
+en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
+es: Conecta la unidad o la carpeta de red donde está y actualiza. Sus canciones y su análisis se conservan.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -363,6 +373,12 @@ es: Quitar carpeta
 [folder_remove_note]
 en: Removing a folder only stops LatentJam reading it; its files stay where they are.
 es: Quitar una carpeta solo hace que LatentJam deje de leerla; sus archivos se quedan donde están.
+
+[folder_away]
+## Under a folder in Settings that could not be read in the last scan (a drive unplugged, a
+## share not mounted).
+en: Can't be read right now. Its songs and their analysis are kept until it is back.
+es: No se puede leer ahora mismo. Sus canciones y su análisis se conservan hasta que vuelva.
 
 [remember_searches_body]
 en: Show what you searched for before you type.
