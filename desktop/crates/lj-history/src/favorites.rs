@@ -10,7 +10,7 @@ use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::files::LinesStore;
+use crate::files::{changed_meanwhile, LinesStore, SinceRead, CHANGE_ATTEMPTS};
 use crate::kotlin;
 use crate::linked::LinkedSet;
 use crate::types::TrackId;
@@ -74,30 +74,52 @@ impl<S: LinesStore> Favorites<S> {
     fn loaded(&self) -> io::Result<MutexGuard<'_, Inner<S>>> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !inner.loaded {
-            // Every write keeps one heart a track; a file that holds one twice (an edit by hand)
-            // is read the same way, the first kept. Reading writes nothing back.
-            let read = inner.store.read()?;
-            let ids: Vec<TrackId> = read
-                .into_iter()
-                .filter(|l| !kotlin::is_blank(l))
-                .map(TrackId::new)
-                .collect();
-            inner.ids.extend(distinct(&ids));
+            Self::reread(&mut inner)?;
             inner.loaded = true;
         }
         Ok(inner)
     }
 
-    /// Commits [replacement] to the store and then to memory; a failed write changes nothing.
-    fn publish(&self, inner: &mut Inner<S>, replacement: Vec<TrackId>) -> io::Result<()> {
-        let lines: Vec<String> = replacement
-            .iter()
-            .map(|id| id.as_str().to_owned())
+    /// The list as the store holds it now; a failed read keeps the one held.
+    fn reread(inner: &mut Inner<S>) -> io::Result<()> {
+        // Every write keeps one heart a track; a file that holds one twice (an edit by hand)
+        // is read the same way, the first kept. Reading writes nothing back.
+        let read = inner.store.read()?;
+        let ids: Vec<TrackId> = read
+            .into_iter()
+            .filter(|l| !kotlin::is_blank(l))
+            .map(TrackId::new)
             .collect();
-        inner.store.write(&lines)?;
-        inner.ids = replacement;
-        self.revision.fetch_add(1, Ordering::SeqCst);
+        inner.ids = distinct(&ids);
         Ok(())
+    }
+
+    /// Makes [change] on the list as the store holds it now: read again first when another
+    /// writer changed it since (a restore, a sync tool, another copy of the program), and made
+    /// again when one comes in before the write lands. [change] gives the list to write (`None`:
+    /// nothing to write) and what the call returns. Commits to the store and then to memory; a
+    /// failed write changes nothing.
+    fn change<T>(&self, change: impl Fn(&[TrackId]) -> (Option<Vec<TrackId>>, T)) -> io::Result<T> {
+        let mut inner = self.loaded()?;
+        for _ in 0..CHANGE_ATTEMPTS {
+            if inner.store.since_read()? == SinceRead::Changed {
+                Self::reread(&mut inner)?;
+            }
+            let (replacement, out) = change(&inner.ids);
+            let Some(replacement) = replacement else {
+                return Ok(out);
+            };
+            let lines: Vec<String> = replacement
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect();
+            if inner.store.write_if_unchanged(&lines)? {
+                inner.ids = replacement;
+                self.revision.fetch_add(1, Ordering::SeqCst);
+                return Ok(out);
+            }
+        }
+        Err(changed_meanwhile())
     }
 
     /// Every favourite, newest first.
@@ -111,82 +133,82 @@ impl<S: LinesStore> Favorites<S> {
 
     /// Flips [id]'s state; true when the track is now a favourite.
     pub fn toggle(&self, id: &TrackId) -> io::Result<bool> {
-        let mut inner = self.loaded()?;
-        let replacement = if inner.ids.contains(id) {
-            inner.ids.iter().filter(|it| *it != id).cloned().collect()
-        } else {
-            let mut list = Vec::with_capacity(inner.ids.len() + 1);
-            list.push(id.clone());
-            list.extend(inner.ids.iter().cloned());
-            list
-        };
-        self.publish(&mut inner, replacement)?;
-        Ok(inner.ids.contains(id))
+        self.change(|ids| {
+            if ids.contains(id) {
+                (
+                    Some(ids.iter().filter(|it| *it != id).cloned().collect()),
+                    false,
+                )
+            } else {
+                let mut list = Vec::with_capacity(ids.len() + 1);
+                list.push(id.clone());
+                list.extend(ids.iter().cloned());
+                (Some(list), true)
+            }
+        })
     }
 
     /// Hearts every one of [ids] in one durable write; the new ones become the newest, in the
     /// order given. Nothing is written when every one already is a favourite.
     pub fn add_all(&self, ids: &[TrackId]) -> io::Result<FavoritesChange> {
-        let mut inner = self.loaded()?;
-        let before = inner.ids.clone();
-        let present: HashSet<&TrackId> = before.iter().collect();
-        let fresh: LinkedSet<TrackId> = ids
-            .iter()
-            .filter(|id| !present.contains(id))
-            .cloned()
-            .collect();
-        if fresh.is_empty() {
-            return Ok(FavoritesChange {
-                after: before.clone(),
-                before,
-            });
-        }
-        let mut after: Vec<TrackId> = fresh.iter().cloned().collect();
-        after.extend(before.iter().cloned());
-        self.publish(&mut inner, after.clone())?;
-        Ok(FavoritesChange { before, after })
+        self.change(|current| {
+            let before = current.to_vec();
+            let present: HashSet<&TrackId> = before.iter().collect();
+            let fresh: LinkedSet<TrackId> = ids
+                .iter()
+                .filter(|id| !present.contains(id))
+                .cloned()
+                .collect();
+            if fresh.is_empty() {
+                let after = before.clone();
+                return (None, FavoritesChange { before, after });
+            }
+            let mut after: Vec<TrackId> = fresh.iter().cloned().collect();
+            after.extend(before.iter().cloned());
+            (Some(after.clone()), FavoritesChange { before, after })
+        })
     }
 
     /// Takes every one of [ids] out in one durable write; none removed, nothing written.
     pub fn remove_all(&self, ids: &[TrackId]) -> io::Result<FavoritesChange> {
-        let mut inner = self.loaded()?;
-        let before = inner.ids.clone();
-        let removed: HashSet<&TrackId> = ids.iter().collect();
-        let after: Vec<TrackId> = before
-            .iter()
-            .filter(|id| !removed.contains(id))
-            .cloned()
-            .collect();
-        if after.len() == before.len() {
-            return Ok(FavoritesChange {
-                after: before.clone(),
-                before,
-            });
-        }
-        self.publish(&mut inner, after.clone())?;
-        Ok(FavoritesChange { before, after })
+        self.change(|current| {
+            let before = current.to_vec();
+            let removed: HashSet<&TrackId> = ids.iter().collect();
+            let after: Vec<TrackId> = before
+                .iter()
+                .filter(|id| !removed.contains(id))
+                .cloned()
+                .collect();
+            if after.len() == before.len() {
+                return (None, FavoritesChange { before, after });
+            }
+            (Some(after.clone()), FavoritesChange { before, after })
+        })
     }
 
     /// Replaces the whole list (the restore path), keeping order, dropping duplicates.
     pub fn replace(&self, ids: &[TrackId]) -> io::Result<()> {
-        let mut inner = self.loaded()?;
-        self.publish(&mut inner, distinct(ids))
+        let replacement = distinct(ids);
+        self.change(|_| (Some(replacement.clone()), ()))
     }
 
-    /// Exact ordered compare-and-set, used by duplicate merge without clobbering a newer heart.
+    /// Exact ordered compare-and-set, used by duplicate merge without clobbering a newer heart:
+    /// compared with the list as the store holds it now.
     pub fn replace_if_unchanged(
         &self,
         expected: &[TrackId],
         replacement: &[TrackId],
     ) -> io::Result<bool> {
-        let mut inner = self.loaded()?;
-        if inner.ids != expected {
-            return Ok(false);
-        }
         let normalized = distinct(replacement);
-        if normalized != inner.ids {
-            self.publish(&mut inner, normalized)?;
-        }
-        Ok(true)
+        self.change(|current| {
+            if current != expected {
+                return (None, false);
+            }
+            if normalized != current {
+                (Some(normalized.clone()), true)
+            } else {
+                (None, true)
+            }
+        })
     }
 }
