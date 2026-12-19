@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::io;
 
 use super::journal::{Journal, JournalRecord, JournalState};
-use super::patch_backup::PatchBackup;
+use super::patch_backup::{HeldBytes, PatchBackup, Whose};
 use super::write_files::{length, read, AtomicReplacer, FileOps, RecoveryDirectory, TargetFile};
 use crate::kt;
 use crate::tag_io::RandomAccessSource;
@@ -179,13 +179,13 @@ impl<'a> TagRecovery<'a> {
         )? {
             return Ok(Some(KeptCopy::Original));
         }
+        // Whoever left the track as it is, the copy is the original exactly when it reads back as
+        // one: the track itself is only read.
         if let (Some(target), Some(backup)) = (target, self.patch_backup(record)?) {
-            if backup.explains(target)? {
-                FileOps::copy_over(target, out)?;
-                backup.restore(out)?;
-                if backup.matches(out)? {
-                    return Ok(Some(KeptCopy::Original));
-                }
+            FileOps::copy_over(target, out)?;
+            backup.restore(out)?;
+            if backup.matches(out)? {
+                return Ok(Some(KeptCopy::Original));
             }
         }
         if self.copy_store_file(
@@ -202,6 +202,14 @@ impl<'a> TagRecovery<'a> {
     fn patch_backup(&self, record: &JournalRecord) -> io::Result<Option<PatchBackup>> {
         Ok(match self.directory.open(&record.patch_name())? {
             Some(file) => FileOps::read_all(&*file)?.and_then(|b| PatchBackup::decode(&b)),
+            None => None,
+        })
+    }
+
+    /// What the writer read back before its roll-back, when it kept it whole.
+    fn held(&self, record: &JournalRecord) -> io::Result<Option<HeldBytes>> {
+        Ok(match self.directory.open(&record.held_name())? {
+            Some(file) => FileOps::read_all(&*file)?.and_then(|b| HeldBytes::decode(&b)),
             None => None,
         })
     }
@@ -278,8 +286,17 @@ impl<'a> TagRecovery<'a> {
             }
             // Only the writer's in-process roll-back (`known` given) skips the question of whose
             // change this is: it undoes what it has just written.
-            if known.is_none() && !backup.explains(target)? {
-                return self.close(record, JournalState::Abandoned, Outcome::Foreign);
+            if known.is_none() {
+                match backup.judge(target, self.held(record)?.as_ref())? {
+                    Whose::Ours => {}
+                    Whose::Theirs => {
+                        return self.close(record, JournalState::Abandoned, Outcome::Foreign)
+                    }
+                    // Left exactly as found, and so is the store: closing would delete the only
+                    // copy of the original if storage, not a person, put that byte there.
+                    // Forget keeps a whole copy beside the file before it gives the save up.
+                    Whose::Unsure => return Ok(Outcome::Stuck),
+                }
             }
             backup.restore(target)?;
             if backup.matches(target)? {
@@ -386,6 +403,7 @@ impl<'a> TagRecovery<'a> {
             let names = self.directory.names()?;
             for name in [
                 record.patch_name(),
+                record.held_name(),
                 record.staged_name(),
                 record.backup_name(),
                 record.journal_name(),
