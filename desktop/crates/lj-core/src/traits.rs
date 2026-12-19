@@ -113,7 +113,8 @@ pub struct NowPlaying {
 }
 
 /// The playing track's cover for the system media controls: the picture exactly as embedded in
-/// the file (JPEG or PNG bytes), shared, sent once when the track changes.
+/// the file when it is a JPEG or PNG, else a PNG made from it (lj-platform
+/// `pictures::media_artwork`); shared, sent once when the track changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Artwork {
     pub bytes: std::sync::Arc<[u8]>,

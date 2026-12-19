@@ -439,3 +439,32 @@ fn a_large_picture_is_scaled_to_the_phones_ceiling() {
     assert_eq!(None, pictures::decode_scaled(&far, INPUT));
     assert_eq!(None, pictures::decode_scaled(&file, file.len() - 1));
 }
+
+/// A PNG cut short, by far less than the 1032 to 1 that `png::too_little_data` knows, gives no
+/// picture rather than one with blank rows: the system decoders would give the missing rows grey,
+/// black or empty (pictures/whole.rs). The PNG is our own writer's, so its data is about as large
+/// as its pixels and a cut of a few bytes leaves almost all of them.
+#[test]
+fn a_cut_picture_is_no_picture_through_the_systems_decoder() {
+    let (w, h) = (3000usize, 40usize);
+    let picture = picture(w, h, support::pattern(w, h, 4));
+    let png = pictures::png::encode(&picture).expect("a PNG");
+    assert!(!pictures::whole::cut_short(&png));
+    let whole = pictures::decode_scaled(&png, INPUT);
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        let whole = whole.expect("the system reads the whole PNG");
+        assert_eq!((whole.width, whole.height), (2048, 27));
+    } else {
+        assert_eq!(whole, None, "no system decoder to ask");
+    }
+    // Cut inside its data, inside its check sum, and just before IEND.
+    for cut in [png.len() / 2, png.len() - 14, png.len() - 12] {
+        assert!(!pictures::png::too_little_data(&png[..cut]));
+        assert!(pictures::whole::cut_short(&png[..cut]), "cut at {cut}");
+        assert_eq!(
+            pictures::decode_scaled(&png[..cut], INPUT),
+            None,
+            "cut at {cut}"
+        );
+    }
+}

@@ -383,16 +383,30 @@ fn decode_picture(path: &Path) -> Option<image::RgbaImage> {
     decode_bytes(&fs::read(path).ok()?)
 }
 
+/// An embedded cover, or a picture file of its own, as the window keeps it
+/// ([`decode_within`] with the tag readers' bound).
+fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
+    decode_within(bytes, lj_tags::MAX_COVER_BYTES as usize)
+}
+
 /// JPEG and PNG by our own decoder; WebP, GIF (its first frame), BMP and HEIC through the
 /// system's where it has one (`lj_platform::pictures`), bounded the same: what is kept is at most
 /// [`MAX_EDGE`] on its longer side (the phone's ceiling). A larger JPEG or PNG is decoded scaled
 /// down by the system's decoder (macOS, Windows), else ([`Plan`]) at full size only when that
-/// is at most twice the ceiling, and scaled down at once; past that, and for a damaged picture,
-/// nothing (the placeholder shows).
-fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let max_input = lj_tags::MAX_COVER_BYTES as usize;
+/// is at most twice the ceiling, and scaled down at once; past that, for a damaged picture and
+/// for a JPEG or PNG cut short (whose missing rows a decoder may give blank:
+/// `lj_platform::pictures::whole`), nothing (the placeholder shows). More than `max_input`
+/// bytes is refused unread. Every picture the window shows goes through here: covers in the
+/// files and the pictures picked for a cover (`app::coverpick`).
+pub(crate) fn decode_within(bytes: &[u8], max_input: usize) -> Option<image::RgbaImage> {
+    if bytes.len() > max_input {
+        return None;
+    }
     match image::guess_format(bytes) {
         Ok(format @ (image::ImageFormat::Jpeg | image::ImageFormat::Png)) => {
+            if lj_platform::pictures::whole::cut_short(bytes) {
+                return None;
+            }
             let reader = || image::ImageReader::with_format(io::Cursor::new(bytes), format);
             let (w, h) = reader().into_dimensions().ok()?;
             match plan(w, h) {
@@ -745,6 +759,74 @@ mod tests {
         ] {
             let img = decode_bytes(&encoded(w, h, format)).expect("a cover");
             assert_eq!(img.dimensions(), want, "{format:?} {w} x {h}");
+        }
+    }
+
+    #[test]
+    fn a_cover_cut_short_shows_no_picture() {
+        // Our own JPEG decoder gives a cut JPEG's missing rows grey, and the system's decoders
+        // (macOS ImageIO: grey for JPEG, black for PNG; Windows: empty) do the same: each is
+        // refused before any decoder is asked, small (our decoder) or large (the system's).
+        for (format, w, h) in [
+            (image::ImageFormat::Jpeg, 300, 200),
+            (image::ImageFormat::Jpeg, 2500, 100),
+            (image::ImageFormat::Png, 300, 200),
+            (image::ImageFormat::Png, 2500, 100),
+        ] {
+            let whole = encoded(w, h, format);
+            assert!(decode_bytes(&whole).is_some(), "{format:?} {w} x {h}");
+            for cut in [whole.len() / 2, whole.len() - 3] {
+                assert!(
+                    decode_bytes(&whole[..cut]).is_none(),
+                    "{format:?} {w} x {h} cut at {cut} of {}",
+                    whole.len()
+                );
+            }
+        }
+        // The grey rows are real: our JPEG decoder alone takes the cut picture.
+        let jpeg = encoded(300, 200, image::ImageFormat::Jpeg);
+        let reader = image::ImageReader::with_format(
+            io::Cursor::new(&jpeg[..jpeg.len() / 2]),
+            image::ImageFormat::Jpeg,
+        );
+        assert!(
+            own(reader, MAX_EDGE).is_some(),
+            "the decoder alone is lenient"
+        );
+    }
+
+    #[test]
+    fn a_whole_cover_with_more_after_it_shows() {
+        // Bytes after the end: an editor's leftovers, or a second picture (MPO) after the first.
+        for format in [image::ImageFormat::Jpeg, image::ImageFormat::Png] {
+            let mut more = encoded(120, 80, format);
+            more.extend_from_slice(b"\0\0\xFF\xD8 leftovers");
+            assert_eq!(decode_bytes(&more).unwrap().dimensions(), (120, 80));
+        }
+        let mut mpo = encoded(120, 80, image::ImageFormat::Jpeg);
+        mpo.extend(encoded(60, 40, image::ImageFormat::Jpeg));
+        assert_eq!(decode_bytes(&mpo).unwrap().dimensions(), (120, 80));
+    }
+
+    #[test]
+    fn a_picture_written_for_the_media_controls_is_a_png_any_decoder_reads() {
+        // lj-platform writes BMP, GIF, WebP and HEIC covers as PNG for the media controls; the
+        // `image` crate's decoder (its check sums included) reads them back unchanged.
+        for alpha in [255u8, 7] {
+            let rgba: Vec<u8> = (0..70 * 300)
+                .flat_map(|i: u32| [(i % 251) as u8, (i / 70) as u8, 40, alpha])
+                .collect();
+            let picture = lj_platform::pictures::Picture {
+                width: 70,
+                height: 300,
+                rgba: rgba.clone(),
+            };
+            let png = lj_platform::pictures::png::encode(&picture).unwrap();
+            let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                .expect("a PNG")
+                .into_rgba8();
+            assert_eq!(back.dimensions(), (70, 300));
+            assert_eq!(back.into_raw(), rgba);
         }
     }
 
