@@ -10,9 +10,12 @@
 //! 2. The system's own file operation (`IFileOperation`, no window of any kind) is watched
 //!    ([`Watch`]): for each file the system says whether it will recycle it; a file it would
 //!    destroy instead is refused at that moment, before it is touched.
-//! 3. While the system works, a second name for the same file (a hard link, where the drive has
-//!    them) is kept beside it. A file that left its place without arriving in the bin gets its
-//!    name back from that link.
+//! 3. While the system works, a second name for the same file (a hard link) is kept beside it.
+//!    A file that left its place without arriving in the bin gets its name back from that link.
+//!    This is not spare caution: on the machines of the automatic checks the system said of a
+//!    file larger than the bin that it would recycle it, reported success, and the file was in
+//!    no bin; only the second name brought it back. So a drive that cannot give a second name
+//!    (FAT, exFAT) is refused altogether.
 
 use std::ffi::OsString;
 use std::io;
@@ -77,10 +80,17 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
             return (Err(refused), Seen::default());
         }
     }
-    // A second name for the same file, so that nothing the system does can be its end. A drive
-    // without hard links (FAT, exFAT) goes on without one: the look above and the watch remain.
+    // A second name for the same file, so that nothing the system does can be its end. Without
+    // it nothing is asked of the system: see the third point at the top.
     let keep = keep_name(path);
-    let kept = std::fs::hard_link(path, &keep).is_ok();
+    if let Err(e) = std::fs::hard_link(path, &keep) {
+        let refused = io::Error::other(format!(
+            "{} is not moved to the Recycle Bin: its drive gives a file no second name to keep \
+             it by meanwhile ({e})",
+            path.display()
+        ));
+        return (Err(refused), Seen::default());
+    }
     // The system's file operation wants a thread set up its own way; ours is made for it and
     // ends with it, so the caller's thread is left as it was.
     let asked = path.to_path_buf();
@@ -103,16 +113,12 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
         .filter(|w| std::fs::symlink_metadata(w).is_ok());
     let result = match (performed, gone, went) {
         (Ok(()), true, Some(went)) => {
-            if kept {
-                // The bin holds the file under its own name now; ours is one name too many.
-                let _ = std::fs::remove_file(&keep);
-            }
+            // The bin holds the file under its own name now; ours is one name too many.
+            let _ = std::fs::remove_file(&keep);
             Ok(went)
         }
         (performed, false, _) => {
-            if kept {
-                let _ = std::fs::remove_file(&keep);
-            }
+            let _ = std::fs::remove_file(&keep);
             let why = match performed {
                 Err(why) => why,
                 Ok(()) if seen.stopped => "the system would have destroyed it".to_string(),
@@ -125,15 +131,16 @@ fn recycle_with(path: &Path, look_first: bool) -> (io::Result<PathBuf>, Seen) {
         }
         (_, true, _) => {
             // Left its place and is not in the bin: the kept name becomes the file again.
-            if kept && std::fs::rename(&keep, path).is_ok() {
+            if std::fs::rename(&keep, path).is_ok() {
                 Err(io::Error::other(format!(
                     "{} did not arrive in the Recycle Bin and was put back",
                     path.display()
                 )))
             } else {
                 Err(io::Error::other(format!(
-                    "{} left its folder without arriving in the Recycle Bin",
-                    path.display()
+                    "{} left its folder without arriving in the Recycle Bin; it is kept as {}",
+                    path.display(),
+                    keep.display()
                 )))
             }
         }
@@ -717,6 +724,25 @@ mod tests {
             !keep_name(file).exists(),
             "{what}: the second name is gone at the end"
         );
+    }
+
+    /// Runs everywhere: nothing is asked of the system, so no bin and no setting is touched.
+    #[test]
+    fn a_file_that_cannot_be_given_a_second_name_is_refused_and_left_alone() {
+        let dir = std::env::temp_dir().join(format!("lj-recycle-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("latentjam-recycle-test.txt");
+        std::fs::write(&file, WORDS).unwrap();
+        // The second name is taken already, so the link cannot be made.
+        std::fs::write(keep_name(&file), b"in the way").unwrap();
+        let (result, seen) = recycle_with(&file, true);
+        let why = result.expect_err("refused").to_string();
+        assert!(why.contains("no second name"), "{why}");
+        assert!(seen.before.is_none(), "the system was not asked");
+        assert_eq!(std::fs::read(&file).unwrap(), WORDS);
+        assert_eq!(std::fs::read(keep_name(&file)).unwrap(), b"in the way");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -22,11 +22,11 @@ pub(crate) mod freedesktop;
 #[cfg(windows)]
 mod windows;
 
-/// Whether this build moves files to the Trash at all. Not on Windows yet: nobody has checked on
-/// a real machine that a file the Recycle Bin cannot take (a bin switched off for the drive, a
-/// file larger than the bin) stays where it is instead of being destroyed. Until that is seen,
-/// [`move_to_trash`] refuses there and nothing is deleted.
-pub const AVAILABLE: bool = !cfg!(windows);
+/// Whether this build moves files to the Trash at all. On Windows since the automatic checks
+/// showed, on x64 and arm64 machines, that a file the Recycle Bin cannot take (a bin switched off
+/// for the drive, a file larger than the bin, a network path, a `subst` letter) stays where it is
+/// and no window appears ([`windows`]).
+pub const AVAILABLE: bool = true;
 
 /// Moves the file at `path` to the Trash. Gives where it went when the system says
 /// (its place in the Recycle Bin on Windows). A directory is
@@ -63,12 +63,6 @@ fn system(path: &Path) -> io::Result<Option<PathBuf>> {
 
 #[cfg(windows)]
 fn system(path: &Path) -> io::Result<Option<PathBuf>> {
-    if !AVAILABLE {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "moving files to the Recycle Bin is not switched on in this build",
-        ));
-    }
     windows::recycle(path)
 }
 
@@ -109,7 +103,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         windows,
-        ignore = "the Recycle Bin gives no name for a trashed file to take back out"
+        ignore = "the Recycle Bin has its own test, which also removes the bin's note of the file"
     )]
     fn a_file_made_here_goes_to_the_real_trash_and_is_taken_out_again() {
         let dir = std::env::temp_dir().join(format!("lj-trash-real-{}", std::process::id()));
