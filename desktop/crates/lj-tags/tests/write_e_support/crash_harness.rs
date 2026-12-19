@@ -73,6 +73,15 @@ fn save(case: &Case, crash_at: i32, atomic: bool, flip: bool) -> (FaultFiles, Op
 }
 
 pub fn recover_all(files: &FaultFiles, atomic: bool) -> Vec<Outcome> {
+    recover_or_finish_all(files, atomic, false)
+}
+
+/// [`recover_all`] the way the desktop's "Finish now" does it (`TagRecovery::finish`).
+pub fn finish_all(files: &FaultFiles, atomic: bool) -> Vec<Outcome> {
+    recover_or_finish_all(files, atomic, true)
+}
+
+fn recover_or_finish_all(files: &FaultFiles, atomic: bool, finish: bool) -> Vec<Outcome> {
     let replacer = files.replacer();
     let recovery = TagRecovery::new(
         &files.directory,
@@ -86,7 +95,13 @@ pub fn recover_all(files: &FaultFiles, atomic: bool) -> Vec<Outcome> {
         .pending()
         .expect("pending")
         .iter()
-        .map(|r| recovery.recover(r, &files.track(&r.target)))
+        .map(|r| {
+            if finish {
+                recovery.finish(r, &files.track(&r.target))
+            } else {
+                recovery.recover(r, &files.track(&r.target))
+            }
+        })
         .collect();
     recovery.sweep();
     outcomes
@@ -137,6 +152,17 @@ fn losses_during_recovery(seed: i64) -> Vec<Survival> {
 /// Runs `case` with power lost everywhere. With `flip` every save's patch fails its read-back,
 /// so the save rolls itself back: then the only whole outcome is the original.
 pub fn everywhere(case: &Case, atomic: bool, flip: bool) {
+    everywhere_with(case, atomic, flip, false)
+}
+
+/// [`everywhere`], recovered the way "Finish now" does it.
+pub fn everywhere_finishing(case: &Case, atomic: bool, flip: bool) {
+    everywhere_with(case, atomic, flip, true)
+}
+
+fn everywhere_with(case: &Case, atomic: bool, flip: bool, finish: bool) {
+    let recover_all =
+        |files: &FaultFiles, atomic: bool| recover_or_finish_all(files, atomic, finish);
     let edited = if flip {
         case.original.clone()
     } else {
@@ -221,6 +247,17 @@ pub fn everywhere(case: &Case, atomic: bool, flip: bool) {
 /// recovery that follows is itself cut by a power loss at every operation, and when it finishes,
 /// power is lost after it. After each power loss, every state from `survivals` is tried.
 pub fn after_process_death(case: &Case, atomic: bool, flip: bool) {
+    after_process_death_with(case, atomic, flip, false)
+}
+
+/// [`after_process_death`], recovered the way "Finish now" does it.
+pub fn after_process_death_finishing(case: &Case, atomic: bool, flip: bool) {
+    after_process_death_with(case, atomic, flip, true)
+}
+
+fn after_process_death_with(case: &Case, atomic: bool, flip: bool, finish: bool) {
+    let recover_all =
+        |files: &FaultFiles, atomic: bool| recover_or_finish_all(files, atomic, finish);
     let edited = if flip {
         case.original.clone()
     } else {

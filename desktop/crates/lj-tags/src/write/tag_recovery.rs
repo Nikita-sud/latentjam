@@ -88,6 +88,40 @@ impl<'a> TagRecovery<'a> {
         self.recover_forced(record, target)
     }
 
+    /// Finishes `record` on `target` for the user's "Finish now": as [`TagRecovery::recover`],
+    /// except that a patch cut off before its `Done` whose every write landed is kept, not rolled
+    /// back. Not a Kotlin port: the phone undoes such a patch, and the user's edit with it.
+    ///
+    /// Kept only on the evidence [`TagRecovery::settle`] keeps it on: the track is not its
+    /// original ([`PatchBackup::matches`]), it is the complete patch ([`PatchBackup::applied`]:
+    /// the planned length, every write read back, the bytes outside them unchanged) and a tag
+    /// codec reads it. A patch the writer had begun to roll back (`RollingBack`) found its edit
+    /// wrong and is rolled back whatever its bytes; a rewrite is finished forward or put back as
+    /// `recover` does, never dropped. Anything else, a patch cut off partway or a track another
+    /// program has changed since, goes exactly as `recover` takes it.
+    pub fn finish(&self, record: &JournalRecord, target: &dyn TargetFile) -> Outcome {
+        if !self.forced(record) {
+            return Outcome::Stuck;
+        }
+        let complete = (|| -> io::Result<bool> {
+            if record.state != JournalState::PatchPrepared {
+                return Ok(false);
+            }
+            target.force()?; // What is read next must be what storage holds.
+            let Some(backup) = self.patch_backup(record)? else {
+                return Ok(false);
+            };
+            Ok(!backup.matches(target)? && backup.applied(target)? && reads(target)?)
+        })();
+        match complete {
+            Ok(true) => self
+                .close(record, JournalState::Done, Outcome::Completed)
+                .unwrap_or(Outcome::Stuck),
+            Ok(false) => self.recover_forced(record, target),
+            Err(_) => Outcome::Stuck,
+        }
+    }
+
     /// Finishes `record` on `target` the way its bytes already are, for a new save of the track:
     /// what the library and the editor read from a whole track is what stays in it. Not a Kotlin
     /// port.
