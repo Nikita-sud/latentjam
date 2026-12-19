@@ -1,9 +1,10 @@
 // Copyright (c) 2026 LatentJam Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! A library folder away for the scan (a drive unplugged, a mount point left empty): the window
-//! says so instead of showing an empty library as normal, and the scan's reach, not a look at
-//! the folder afterwards, is what the analysis is told.
+//! A library folder away for the scan (a drive unplugged, a share not there): the window says so
+//! instead of showing an empty library as normal, and the scan's reach, not a look at the folder
+//! afterwards, is what the analysis is told. A folder that was read but showed none of its songs
+//! (emptied, or a mount point left empty) keeps them the same way, and is not called unreadable.
 
 use std::sync::Arc;
 
@@ -27,21 +28,26 @@ fn shown(r: &iced::Renderer, a: &App, words: &str) -> bool {
     texts(r, a).iter().any(|(t, _)| t == words)
 }
 
-#[test]
-fn an_away_folder_is_named_and_its_songs_are_kept() {
-    let root = scratch("away");
+/// How the window shows a folder whose song is gone for the second scan: `gone` takes the
+/// folder away whole (its listing fails), otherwise only the song goes and the folder is there,
+/// empty. Returns the app after the scan, on the Tracks page, and the song.
+fn after_second_scan(name: &str, gone: bool) -> (App, std::path::PathBuf, std::path::PathBuf) {
+    let root = scratch(name);
     let mnt = root.join("mnt");
     std::fs::create_dir_all(&mnt).unwrap();
     let song = mnt.join("a.mp3");
     std::fs::write(&song, b"x").unwrap();
     let cache = root.join("cache");
-    // The scan before, with the drive there, then one with its mount point empty.
+    // The scan before, with the drive there, then one without it.
     lj_core::library::scan(std::slice::from_ref(&mnt), &cache, &NoTags, &mut |_| {});
-    std::fs::remove_file(&song).unwrap();
-    let away = lj_core::library::scan(std::slice::from_ref(&mnt), &cache, &NoTags, &mut |_| {});
-    assert!(away.tracks.is_empty());
+    if gone {
+        std::fs::remove_dir_all(&mnt).unwrap();
+    } else {
+        std::fs::remove_file(&song).unwrap();
+    }
+    let second = lj_core::library::scan(std::slice::from_ref(&mnt), &cache, &NoTags, &mut |_| {});
+    assert!(second.tracks.is_empty());
 
-    let r = renderer();
     let (mut a, _) = App::boot(deps(&root));
     // Not this test's business: no analysis process.
     a.deps.analysis.set_enabled(false);
@@ -51,28 +57,63 @@ fn an_away_folder_is_named_and_its_songs_are_kept() {
     let _ = a.update(Message::ScanFinished(
         g,
         Arc::from(Vec::new()),
-        Arc::new(away.stats),
-        Arc::new(away.reach),
+        Arc::new(second.stats),
+        Arc::new(second.reach),
     ));
     // The drive is back before anything else looks: what the scan saw still holds.
+    std::fs::create_dir_all(&mnt).unwrap();
     std::fs::write(&song, b"x").unwrap();
     assert!(!a.x.scan_reach.vouches_gone(&lj_core::track_key(&song).0));
     let _ = a.update(Message::LibraryReady(
         g,
         Arc::new(Lib::build(Arc::from(Vec::new()))),
     ));
-
     let _ = a.update(Message::Go(Page::Tracks));
+    (a, root, mnt)
+}
+
+#[test]
+fn an_away_folder_is_named_and_its_songs_are_kept() {
+    let (mut a, root, mnt) = after_second_scan("away", true);
+    let r = renderer();
     assert!(shown(&r, &a, s::library_away()));
     assert!(shown(&r, &a, s::library_away_hint()));
     assert!(!shown(&r, &a, s::library_empty()));
+    assert!(!shown(&r, &a, s::library_emptied()));
     let _ = a.update(Message::Go(Page::Settings));
     let _ = a.update(Message::X(X::Section(Section::Library)));
     assert!(shown(&r, &a, s::folder_away()));
+    assert!(!shown(&r, &a, s::folder_emptied()));
 
     // Every folder removed: nothing is away any more, and nothing is vouched gone either.
     let _ = a.update(Message::X(X::RemoveFolder(mnt.clone())));
     assert!(a.x.scan_reach.away_folders().is_empty());
-    assert!(!a.x.scan_reach.vouches_gone(&lj_core::track_key(&song).0));
+    assert!(!a
+        .x
+        .scan_reach
+        .vouches_gone(&lj_core::track_key(&mnt.join("a.mp3")).0));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A folder read whole that shows none of its songs (emptied, or a drive's mount point left
+/// empty) is said to be just that, not "can't be read", and not an empty library either: its
+/// songs are kept as an away folder's are.
+#[test]
+fn an_emptied_folder_is_shown_as_readable_and_its_songs_are_kept() {
+    let (mut a, root, mnt) = after_second_scan("emptied", false);
+    assert_eq!(a.x.scan_reach.emptied_folders(), std::slice::from_ref(&mnt));
+    assert!(a.x.scan_reach.away_folders().is_empty());
+    let r = renderer();
+    assert!(shown(&r, &a, s::library_emptied()));
+    assert!(shown(&r, &a, s::library_emptied_hint()));
+    assert!(!shown(&r, &a, s::library_away()));
+    assert!(!shown(&r, &a, s::library_empty()));
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Library)));
+    assert!(shown(&r, &a, s::folder_emptied()));
+    assert!(!shown(&r, &a, s::folder_away()));
+
+    let _ = a.update(Message::X(X::RemoveFolder(mnt.clone())));
+    assert!(a.x.scan_reach.emptied_folders().is_empty());
     let _ = std::fs::remove_dir_all(root);
 }

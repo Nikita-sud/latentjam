@@ -90,6 +90,16 @@ ar: لا يمكن قراءة مجلد موسيقى الآن
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 ar: صِل القرص أو المشاركة الشبكية التي يوجد عليها، ثم حدِّث. أغانيه وتحليلها محفوظة.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+ar: لا يحتوي مجلد موسيقى على أي موسيقى الآن
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+ar: يتم الاحتفاظ بأغانيه وتحليلها حتى تعود. إذا كان على قرص أو مشاركة شبكة، فقم بتوصيله ثم حدّث.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -194,6 +204,12 @@ ar: قوائم تشغيل M3U
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
 ar: تم حفظ قائمة التشغيل باسم %1$s
+
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+ar: لا يمكن قراءة هذه القائمة الآن، لذلك لم يتم تصديرها. لم تتم كتابة أي شيء.
 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
@@ -379,6 +395,12 @@ ar: إزالة المجلد توقف قراءة LatentJam له فقط؛ وتبق
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 ar: لا يمكن قراءته الآن. أغانيه وتحليلها محفوظة حتى يعود.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+ar: يمكن قراءته، لكن أغانيه ليست فيه الآن. يتم الاحتفاظ بها وبتحليلها حتى تعود.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

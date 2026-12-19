@@ -90,6 +90,16 @@ pt-PT: Não é possível ler uma pasta de música neste momento
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 pt-PT: Ligue a unidade ou a partilha de rede onde está e atualize. As músicas e a respetiva análise são mantidas.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+pt-PT: Uma pasta de música não tem músicas neste momento
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+pt-PT: As músicas e a respetiva análise são mantidas até voltarem. Se estiver numa unidade ou partilha de rede, ligue-a e depois atualize.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -194,6 +204,12 @@ pt-PT: Listas M3U
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
 pt-PT: Lista guardada como %1$s
+
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+pt-PT: Esta lista não pode ser lida agora, por isso não foi exportada. Nada foi escrito.
 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
@@ -379,6 +395,12 @@ pt-PT: Remover uma pasta só faz o LatentJam deixar de a ler; os ficheiros ficam
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 pt-PT: Não é possível ler neste momento. As músicas e a respetiva análise são mantidas até a pasta voltar.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+pt-PT: Pode ser lida, mas as músicas não estão nela neste momento. Elas e a respetiva análise são mantidas até voltarem.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

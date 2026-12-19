@@ -181,16 +181,23 @@ impl App {
                     s.files, s.from_cache, s.tags_read, s.failed, s.walk_ms, s.total_ms
                 );
                 let _ = g;
-                if !reach.away_folders().is_empty() {
-                    eprintln!(
-                        "[library] away this scan, their songs and analysis kept: {}",
-                        reach
-                            .away_folders()
-                            .iter()
-                            .map(|f| f.display().to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
+                for (folders, what) in [
+                    (reach.away_folders(), "away"),
+                    (
+                        reach.emptied_folders(),
+                        "read but showing none of their songs",
+                    ),
+                ] {
+                    if !folders.is_empty() {
+                        eprintln!(
+                            "[library] {what} this scan, their songs and analysis kept: {}",
+                            folders
+                                .iter()
+                                .map(|f| f.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                    }
                 }
                 let old = std::mem::replace(&mut self.x.scanned, tracks);
                 crate::app::release::later(old);

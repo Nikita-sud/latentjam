@@ -90,6 +90,16 @@ ko: 지금은 음악 폴더를 읽을 수 없습니다
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 ko: 폴더가 있는 드라이브나 네트워크 공유를 연결한 다음 새로 고치세요. 노래와 분석은 그대로 보관됩니다.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+ko: 음악 폴더에 지금 음악이 없습니다
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+ko: 곡과 분석은 다시 돌아올 때까지 보관됩니다. 드라이브나 네트워크 공유에 있다면 연결한 다음 새로 고치세요.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -194,6 +204,12 @@ ko: M3U 재생목록
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 en: Playlist saved as %1$s
 ko: 재생목록을 %1$s(으)로 저장했습니다
+
+[export_list_unreadable]
+## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
+## be read; no file was written.
+en: This list can't be read right now, so it was not exported. Nothing was written.
+ko: 지금은 이 목록을 읽을 수 없어 내보내지 않았습니다. 아무것도 기록되지 않았습니다.
 
 [m3u_not_in_library]
 ## The import report: why a line of an M3U file found no track.
@@ -379,6 +395,12 @@ ko: 폴더를 제거하면 LatentJam이 더 이상 읽지 않을 뿐, 파일은 
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 ko: 지금은 읽을 수 없습니다. 다시 연결될 때까지 노래와 분석은 그대로 보관됩니다.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+ko: 읽을 수는 있지만 지금 곡이 들어 있지 않습니다. 곡과 분석은 다시 돌아올 때까지 보관됩니다.
 
 [remember_searches_body]
 en: Show what you searched for before you type.
