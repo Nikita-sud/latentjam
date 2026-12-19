@@ -228,6 +228,8 @@ fn an_export_reads_back_to_the_same_text() {
     let mut after = d.files();
     // The restore keeps the phone settings it has no switch for beside the data.
     after.remove(lj_backup::BACKUP_SETTINGS_FILE);
+    // And the settings it left for the window to take.
+    after.remove(lj_backup::PENDING_SETTINGS_FILE);
     assert_eq!(before, after);
     let again = d.export();
     let mut first = codec::decode(&text).unwrap();

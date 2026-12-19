@@ -38,11 +38,17 @@ pub const DUPLICATE_DISMISSALS_FILE: &str = "duplicate_dismissals.txt";
 /// The phone settings the desktop has no switch for, kept as a settings-only backup document so a
 /// backup this desktop writes gives them back to the phone.
 pub const BACKUP_SETTINGS_FILE: &str = "backup_settings.txt";
+/// The desktop's settings a restore left for the window and the player to take. It is written
+/// with the restore's other files, in the same commit, so a restore a stop interrupted and
+/// [`crate::device::recover`] finished at the next start leaves it too; the window takes it then
+/// (or at once, after a restore that was not interrupted) and removes it once its own settings
+/// and the player's are on disk ([`crate::settings_taken`]). The desktop's own: never in a backup.
+pub const PENDING_SETTINGS_FILE: &str = "backup_settings.pending";
 /// The most listens a backup carries (`MAX_CAPTURE_HISTORY`).
 pub const MAX_CAPTURE_HISTORY: usize = 500_000;
 
 /// Every file of the data folder a backup reads or a restore may write.
-pub const FILES: [&str; 9] = [
+pub const FILES: [&str; 10] = [
     PLAYLISTS_FILE_NAME,
     names::FAVORITES,
     names::LISTENING_HISTORY,
@@ -51,6 +57,7 @@ pub const FILES: [&str; 9] = [
     names::SMART_EXCLUSIONS,
     DUPLICATE_DISMISSALS_FILE,
     BACKUP_SETTINGS_FILE,
+    PENDING_SETTINGS_FILE,
     // Read only: where the duplicate finder's merged copies went (see `merged_copy_survivors`).
     DUPLICATE_MERGES_FILE,
 ];
@@ -242,6 +249,46 @@ fn stored_settings(files: &Files) -> BackupSettings {
 
 fn settings_document(settings: &BackupSettings) -> Result<Vec<u8>, BackupError> {
     Ok(codec::encode(&Snapshot::empty(0, settings.clone()))?.into_bytes())
+}
+
+/// [`PENDING_SETTINGS_FILE`]'s bytes: `applied` as a settings-only backup document, the Tracks
+/// order as the desktop holds it (the phone's form would turn "date modified" into "date added").
+fn pending_document(applied: &DesktopSettings) -> Result<Vec<u8>, BackupError> {
+    let mut settings = with_desktop(BackupSettings::phone_defaults(), applied);
+    settings.song_sort = applied.song_sort;
+    settings_document(&settings)
+}
+
+/// The settings [`PENDING_SETTINGS_FILE`] holds; `None` for bytes this build does not read.
+pub fn pending_settings_of(bytes: &[u8]) -> Option<DesktopSettings> {
+    let s = codec::decode(std::str::from_utf8(bytes).ok()?)
+        .ok()?
+        .settings;
+    Some(DesktopSettings {
+        theme: s.theme_mode,
+        shape: s.appearance.shape,
+        song_sort: s.song_sort,
+        album_sort: s.album_sort,
+        save_listening_history: s.save_listening_history,
+        remember_searches: s.remember_searches,
+        album_folders: s.album_folders?,
+        smart_enabled: s.smart_enabled?,
+        smart_queue_length: s.smart_queue_length,
+        artist_variety: s.artist_variety,
+        learn_from_habits: s.learn_from_habits?,
+        crossfade_seconds: s.crossfade_seconds,
+        normalize_volume: s.normalize_volume,
+        adaptive_crossfade: s.adaptive_crossfade?,
+        include_novelty_mixes: s.include_novelty_mixes,
+        custom_equalizer_presets: s.custom_equalizer_presets?,
+        track_color_mode: s.track_color_mode,
+        custom_accent: s.appearance.custom_accent,
+        pure_black: s.appearance.pure_black,
+        cloud: s.appearance.cloud,
+        player_background: s.appearance.player_background,
+        page_layout: s.page_layout,
+        start_page: s.start_page,
+    })
 }
 
 /// An in-memory [`PlaylistStore`] over the lines of `playlists.txt`.
@@ -835,7 +882,17 @@ pub fn plan_restore<L: BackupLibrary + ?Sized>(
     if sections.settings {
         let (kept, applied) = restored_settings(snapshot, mode, stored_settings(files), desktop);
         writes.push((BACKUP_SETTINGS_FILE, settings_document(&kept)?));
-        report.settings = Some(applied);
+        // What the window applies is what the note left on disk says, byte for byte: a restore
+        // finished by `recover` after a stop gives the window the same settings as this one.
+        let pending = pending_document(&applied)?;
+        let taken = pending_settings_of(&pending).ok_or_else(|| {
+            BackupError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the restored settings do not read back",
+            ))
+        })?;
+        writes.push((PENDING_SETTINGS_FILE, pending));
+        report.settings = Some(taken);
         report.completed_sections.push(Section::Settings);
     }
 
