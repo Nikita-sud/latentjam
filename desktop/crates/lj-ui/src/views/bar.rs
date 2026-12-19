@@ -17,6 +17,7 @@ use crate::theme::{Pal, Type, BODY, CAPTION, SECONDARY};
 use crate::ui::components::{cover, icon_button, label, placeholder, tip};
 use crate::ui::icons::{icon, Icon};
 use crate::ui::layout::{Frame, Mode};
+use crate::ui::widgets::bubble::bubble;
 use crate::ui::widgets::clip::clip;
 use crate::ui::widgets::hole::{hole, punched};
 use crate::ui::widgets::row::anchor;
@@ -276,13 +277,53 @@ pub(crate) fn look(app: &App, kind: Kind, ink: Ink, fill: Color) -> Look {
     }
 }
 
-/// `line` as a picture of its own when the window shows one (macOS), else as it is.
+/// `line` as a picture of its own when the window shows one (macOS), else as it is; with the
+/// bubble over its handle while it is dragged.
 fn moving<'a>(app: &'a App, kind: Kind, ink: Ink, fill: Color, line: El<'a>) -> El<'a> {
-    if app.picture_on() {
+    let line = if app.picture_on() {
         hole(app.patch.clone(), look(app, kind, ink, fill), line).into()
     } else {
         line
-    }
+    };
+    with_bubble(app, kind, line)
+}
+
+/// The scrub bubble's time (`titleSmall`, PlayerSeekBar.kt:354) and lyric line (`labelSmall`
+/// in two lines at most and at least, 230 wide at most, centred: :366-374; the window's caption
+/// type is its small text).
+const BUBBLE_TIME: Type = Type::new(14.0, 20.0, crate::theme::MEDIUM);
+const BUBBLE_LYRIC_WIDTH: f32 = 230.0;
+
+/// `row` (of `kind`) with, while the seek line is dragged, the bubble over its handle: the time
+/// there and the lyric line sung there when the song's timed lyrics are read
+/// (PlayerSeekBar.kt:126-133, 273-286, 319-379). Not on a wheel turn or at rest: only a held
+/// line shows it.
+pub(crate) fn with_bubble<'a>(app: &'a App, kind: Kind, row: El<'a>) -> El<'a> {
+    let floating = app.seeking.map(|ms| {
+        let dur = app.duration_ms().max(1) as f32;
+        let ms = ms.clamp(0.0, dur);
+        let p = app.look.p;
+        let mut words = column![label(s::time(ms as i64), BUBBLE_TIME, p.on)]
+            .spacing(2)
+            .align_x(Alignment::Center);
+        if let Some(line) = app.lyric_at(ms as i64) {
+            words = words.push(
+                container(
+                    crate::ui::components::para(line, CAPTION, p.on)
+                        .align_x(iced::alignment::Horizontal::Center),
+                )
+                .max_width(BUBBLE_LYRIC_WIDTH)
+                .height(Length::Fixed(2.0 * CAPTION.line))
+                .clip(true),
+            );
+        }
+        let el: El<'a> = container(words)
+            .padding(Padding::from([6.0, 10.0]))
+            .style(styles::tooltip_box(p))
+            .into();
+        (ms / dur, el)
+    });
+    bubble(kind, SEEK_HANDLE, floating, row).into()
 }
 
 /// Position, seek line, length (or time left: click to switch).

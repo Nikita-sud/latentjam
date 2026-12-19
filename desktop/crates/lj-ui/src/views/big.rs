@@ -131,6 +131,7 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         } else {
             moving
         };
+    let moving = super::bar::with_bubble(app, Kind::Big, moving);
     let left = column![
         container(cover_el).center(Length::Fill),
         Space::new().height(10),
