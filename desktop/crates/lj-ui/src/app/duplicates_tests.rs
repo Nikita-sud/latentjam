@@ -850,3 +850,195 @@ fn a_merge_after_a_restore_the_player_has_not_read_yet_merges_the_restored_log()
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Three groups, each a kept FLAC and an MP3 copy whose file is in the library's folder, the
+/// copies hearted, in one playlist and played; the Trash refuses the `nth` file it is asked
+/// for (from 1), and with `after` every one after it too.
+fn trash_stops(name: &str, nth: usize, after: bool) {
+    let root = scratch(name);
+    let data = root.join("data");
+    let music = root.join("music");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let pairs: Vec<(PathBuf, PathBuf)> = (0..3)
+        .map(|i| {
+            (
+                music.join(format!("a/song{i}.flac")),
+                music.join(format!("b/song{i}.mp3")),
+            )
+        })
+        .collect();
+    for (kept, copy) in &pairs {
+        for p in [kept, copy] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, format!("the sound of {}", id(p))).unwrap();
+        }
+    }
+    let copies: Vec<String> = pairs.iter().map(|(_, c)| id(c)).collect();
+    let kepts: Vec<String> = pairs.iter().map(|(k, _)| id(k)).collect();
+    favorites_in(&data)
+        .add_all(
+            &copies
+                .iter()
+                .map(lj_history::TrackId::new)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let hearts_before = hearts_on_disk(&data);
+    playlists_in(&data)
+        .create(
+            "Mix",
+            &copies
+                .iter()
+                .map(lj_library::TrackId::new)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let history = log_in(&data);
+    for (i, c) in copies.iter().enumerate() {
+        history.record(played(c, 1_000 * (i as i64 + 1))).unwrap();
+        history
+            .record(played(&kepts[i], 10_000 * (i as i64 + 1)))
+            .unwrap();
+    }
+    let listens_before = listens_on_disk(&data);
+
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let trash: super::super::delete::Trash = Arc::new({
+        let (asked, bin) = (asked.clone(), bin.clone());
+        move |p: &Path| {
+            let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if n == nth || (after && n > nth) {
+                return Err(std::io::Error::other("the Trash stopped taking files"));
+            }
+            std::fs::rename(p, bin.join(p.file_name().unwrap()))
+        }
+    });
+    let mut job = plain_job(&data, &history, groups_of(&pairs));
+    job.delete = Some(DeleteJob {
+        paths: pairs.iter().map(|(_, c)| (id(c), c.clone())).collect(),
+        folders: vec![music.clone()],
+        staying: pairs.iter().map(|(k, _)| k.clone()).collect(),
+        trash,
+    });
+    let m = merge_job(job);
+    let report = m.deleted.clone().expect("the Trash was asked");
+    let refused: Vec<usize> = (0..3)
+        .filter(|i| *i + 1 == nth || (after && *i + 1 > nth))
+        .collect();
+    let went: Vec<usize> = (0..3).filter(|i| !refused.contains(i)).collect();
+    assert!(m.ok, "the merge went through");
+    assert_eq!(m.merged, 3);
+    assert_eq!(report.failed, refused.len());
+    assert_eq!(
+        report.deleted,
+        went.iter().map(|i| copies[*i].clone()).collect::<Vec<_>>()
+    );
+
+    // No file of the listener's is lost: each copy in its place or in the Trash, whole; the kept
+    // ones where they were.
+    for (i, (kept, copy)) in pairs.iter().enumerate() {
+        assert_eq!(
+            std::fs::read_to_string(kept).unwrap(),
+            format!("the sound of {}", id(kept))
+        );
+        let at = if went.contains(&i) {
+            assert!(!copy.exists());
+            bin.join(copy.file_name().unwrap())
+        } else {
+            copy.clone()
+        };
+        assert_eq!(
+            std::fs::read_to_string(&at).unwrap(),
+            format!("the sound of {}", id(copy))
+        );
+    }
+    // Every heart, row and listen is on the kept copies, none lost or doubled; only the copies
+    // whose files stayed are hidden.
+    assert_eq!(hearts_on_disk(&data).len(), hearts_before.len());
+    let mut hearts = hearts_on_disk(&data);
+    hearts.sort();
+    let mut all_kept = kepts.clone();
+    all_kept.sort();
+    assert_eq!(hearts, all_kept);
+    assert_eq!(mix_on_disk(&data), kepts);
+    let listens = listens_on_disk(&data);
+    assert_eq!(listens.len(), listens_before.len());
+    for (track, at) in &listens_before {
+        let i = copies.iter().position(|c| c == track);
+        let on = i.map_or(track.clone(), |i| kepts[i].clone());
+        assert!(listens.contains(&(on, *at)), "{track} at {at}");
+    }
+    assert_eq!(
+        hidden_on_disk(&data),
+        refused
+            .iter()
+            .map(|i| copies[*i].clone())
+            .collect::<Vec<_>>()
+    );
+    for (i, copy) in copies.iter().enumerate() {
+        assert_eq!(
+            records::merges(&data).survivor_of(copy, &|_| false),
+            kepts[i],
+            "where {copy} went is remembered"
+        );
+    }
+
+    // Undo puts back what stayed: the refused copies have their hearts, rows and listens again
+    // and are shown; those in the Trash stay merged into their kept copy.
+    assert!(!m.journal.is_empty());
+    let hearts_times =
+        super::super::hearts::HeartTimes::new(LinesFile::new(data.join(names::FAVORITE_TIMES)));
+    assert!(undo_job(&data, &history, &hearts_times, &m.journal));
+    let owner = |i: usize| {
+        if refused.contains(&i) {
+            copies[i].clone()
+        } else {
+            kepts[i].clone()
+        }
+    };
+    // A refused copy has its heart again; a kept copy whose copy went keeps the one it took.
+    let mut expected_hearts: Vec<String> = (0..3).map(owner).collect();
+    expected_hearts.sort();
+    let mut hearts = hearts_on_disk(&data);
+    hearts.sort();
+    assert_eq!(hearts, expected_hearts);
+    assert_eq!(mix_on_disk(&data), (0..3).map(owner).collect::<Vec<_>>());
+    let listens = listens_on_disk(&data);
+    assert_eq!(listens.len(), listens_before.len());
+    for (i, c) in copies.iter().enumerate() {
+        let at = 1_000 * (i as i64 + 1);
+        assert!(listens.contains(&(owner(i), at)), "{c}'s listen");
+        assert!(listens.contains(&(kepts[i].clone(), 10_000 * (i as i64 + 1))));
+    }
+    assert!(hidden_on_disk(&data).is_empty());
+    for i in &refused {
+        assert_eq!(
+            records::merges(&data).survivor_of(&copies[*i], &|_| false),
+            copies[*i],
+            "a copy put back is a track of its own again"
+        );
+    }
+    for i in &went {
+        assert_eq!(
+            records::merges(&data).survivor_of(&copies[*i], &|_| false),
+            kepts[*i]
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_trash_refusing_the_second_file_costs_that_file_only_and_undo_puts_it_back() {
+    trash_stops("trash-second", 2, false);
+}
+
+#[test]
+fn the_trash_stopping_at_the_second_file_keeps_the_rest_and_undo_puts_them_back() {
+    trash_stops("trash-stops", 2, true);
+}
+
+#[test]
+fn the_trash_refusing_the_first_file_leaves_the_others_gone_and_merged() {
+    trash_stops("trash-first", 1, false);
+}
