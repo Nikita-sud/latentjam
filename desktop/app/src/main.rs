@@ -154,6 +154,13 @@ fn main() -> std::process::ExitCode {
         dirs.cache.display()
     );
     let _ = std::fs::create_dir_all(&dirs.data);
+    // A backup restore a stop interrupted is finished (all new files, or all previous ones)
+    // before the player or the window reads a file of it.
+    match lj_backup::device::recover(&dirs.data) {
+        Ok(lj_backup::device::Recovered::Nothing) => {}
+        Ok(done) => eprintln!("[backup] an interrupted restore was finished: {done:?}"),
+        Err(e) => eprintln!("[backup] an interrupted restore is left as it is: {e}"),
+    }
     let config = PlayerConfig {
         data_dir: Some(dirs.data.clone()),
         ..PlayerConfig::default()
