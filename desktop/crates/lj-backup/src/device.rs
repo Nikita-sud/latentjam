@@ -62,6 +62,12 @@ pub fn lock_data() -> MutexGuard<'static, ()> {
     lock(&DATA)
 }
 
+/// Whether someone holds the data folder's lock now (for the checks of the program's writers:
+/// a test asks it from inside a write that must hold it).
+pub fn data_lock_held() -> bool {
+    matches!(DATA.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+}
+
 /// How many times a restore (or the finishing of one) has changed the files in this program. A
 /// writer that keeps a file's content in memory reads it again when this moved since it last
 /// did; it reads the number before the files.
@@ -392,7 +398,7 @@ pub fn commit(
 }
 
 /// [`commit`], stopping as a crash would after `stop_after` renames when it is given (tests).
-fn commit_until(
+pub(crate) fn commit_until(
     dir: &Path,
     read: &Files,
     writes: &[(&'static str, Vec<u8>)],
