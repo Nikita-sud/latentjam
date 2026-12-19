@@ -60,10 +60,9 @@ pub fn keep_aside(path: &Path, who: &str) -> std::io::Result<PathBuf> {
         .unwrap_or_default();
     name.push(".bad");
     let bad = path.with_file_name(name);
-    // Windows renames onto no existing file.
-    if cfg!(windows) && bad.exists() {
-        fs::remove_file(&bad)?;
-    }
+    // The rename replaces an older `.bad` on every system (on Windows too: std asks for it). The
+    // older one is not removed first: when `path` then turned out to be missing, the copy kept
+    // aside was gone for nothing, as the Windows machines of the automatic checks showed.
     let moved = fs::rename(path, &bad);
     match &moved {
         Ok(()) => {
