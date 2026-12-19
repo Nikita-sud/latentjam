@@ -1017,8 +1017,14 @@ impl App {
             // again. Its file must be there: the library read again right after a merge moved
             // the copy's file to the Trash is built from the scan from before it, which still
             // lists the file; so is one whose drive is away.
+            //
+            // Which copies are hidden is read on the thread, under the lock, not taken from the
+            // window now: a merge (or the start's finish of one) may hide a copy and remember
+            // where it went between now and then, and the window's list from before would show
+            // that copy as brought back and forget it. Under the lock the file is as the last
+            // merge left it, and none hides a copy until the check is done; a copy the library
+            // listed before the merge hid it is hidden on disk, so it stays merged.
             let shown = Arc::clone(&self.lib.core);
-            let hidden = self.x.stores.hidden_set.clone();
             tasks.push(run_blocking(
                 move || {
                     let paths: HashMap<&str, &Path> = shown
@@ -1032,6 +1038,15 @@ impl App {
                             .collect()
                     };
                     let _data = lock_for_merge(None);
+                    let hidden = match HiddenTracks::in_dir(&dir).load() {
+                        Ok(hidden) => hidden,
+                        Err(e) => {
+                            eprintln!(
+                                "[duplicates] hidden tracks not read, no merge forgotten: {e}"
+                            );
+                            return;
+                        }
+                    };
                     if let Err(e) = records::forget_shown_in(
                         &dir,
                         &mut shown.iter().map(|t| t.id.0.as_str()),

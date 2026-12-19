@@ -4,8 +4,8 @@
 //! Settings → Library → Audio duplicates in the real window over a synthetic library in a temp
 //! folder: "Find duplicates", the group card, the merge question, the merge and its Undo, and
 //! "Not duplicates". The tasks the window starts are run to their end here; the finder's own
-//! thread is stood in for by the function it runs (`scan_job`). No music file exists but the two
-//! small ones the Trash test writes into its temp folder and moves into a fake Trash there.
+//! thread is stood in for by the function it runs (`scan_job`). No music file exists but small
+//! ones some tests write into their temp folder (the Trash tests move them into a fake Trash there).
 //! Nothing plays; the clock is pinned.
 
 use std::path::{Path, PathBuf};
@@ -1952,6 +1952,64 @@ fn a_merge_stopped_in_the_window_says_so_and_its_undo_leaves_nothing_to_finish()
     assert!(a.x.stores.favorite_set.contains(&mp3));
     assert!(!a.x.stores.favorite_set.contains(&flac));
     assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![mp3.clone()]);
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The files of the window's two copies (a FLAC and an MP3 of one song), written as small files
+/// in the temp folder, so that a check of whether a track's file is there finds them.
+fn write_song_files(tracks: &[Track]) {
+    for t in &tracks[..2] {
+        std::fs::create_dir_all(t.path.parent().unwrap()).unwrap();
+        std::fs::write(&t.path, format!("the sound of {}", t.id.0)).unwrap();
+    }
+}
+
+/// The start finishes a merge left before it hid the copy while the first library read checks
+/// the record of merged copies: the check, whichever runs first, does not take the copy the
+/// finish hid for one the listener brought back, and where it went is not forgotten.
+#[test]
+fn the_start_finish_and_the_first_library_read_forget_no_merge() {
+    let root = scratch("start-finish-vs-library");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    write_song_files(&tracks);
+    let (flac, mp3) = (tracks[0].id.0.clone(), tracks[1].id.0.clone());
+    // An earlier merge is remembered, so the library read checks the record.
+    records::remember_merges(&data, &[("an old copy".to_owned(), "its song".to_owned())]).unwrap();
+    let mut a = window(&root);
+    assert!(a.x.stores.hidden_known);
+    assert!(a.lib.core.iter().any(|t| t.id.0 == mp3), "the copy shows");
+    // The last run wrote the record of merging the MP3 into the FLAC and stopped before it hid
+    // the MP3.
+    pending::write(
+        &data,
+        &PendingMerge {
+            token: 1,
+            groups: vec![(flac.clone(), vec![mp3.clone()])],
+            ..PendingMerge::default()
+        },
+    )
+    .unwrap();
+    // The library read's check starts while the finish holds the data folder's lock; it runs
+    // once the finish has hidden the copy and remembered where it went.
+    let held = lj_backup::device::lock_data();
+    let check = a.duplicates_after_library();
+    let history = a.history_for_duplicates();
+    let log = Log {
+        history: &history,
+        before: None,
+    };
+    assert_eq!(
+        finish_left(&data, &log, &a.hearts.times),
+        Leftover::Finished(1)
+    );
+    drop(held);
+    for m in finish(check) {
+        let _ = a.update(m);
+    }
+    assert!(hidden_on_disk(&data).contains(&mp3));
+    assert_eq!(records::merges(&data).survivor_of(&mp3, &|_| false), flac);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
