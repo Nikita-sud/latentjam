@@ -1032,3 +1032,191 @@ fn a_deleted_copy_is_remembered_before_its_file_goes() {
         strings(&["remember 2 as 1", "publish", "delete"])
     );
 }
+
+// --- A merge narrowed to the copies whose files stayed (the window's Trash) ---
+
+/// Everything a merge touches, in memory, the same each time it is made.
+struct World {
+    playlists: Playlists,
+    favorites: Hearts,
+    times_store: MemoryLinesStore,
+    times: lj_history::favorite_times::FavoriteTimes<MemoryLinesStore>,
+    history: History,
+    exclusions: SmartExclusions<MemoryLinesStore>,
+}
+
+impl World {
+    fn new() -> World {
+        let id = HistoryId::new;
+        let playlists = playlists();
+        let ids = |xs: &[&str]| xs.iter().map(|x| TrackId::new(*x)).collect::<Vec<_>>();
+        playlists
+            .create("Mix", &ids(&["s1", "g2", "x", "g1", "k1", "s3", "g2"]))
+            .unwrap();
+        playlists.create("Two", &ids(&["g1", "s1"])).unwrap();
+        playlists.create("Gone only", &ids(&["g2", "y"])).unwrap();
+        let times_store = MemoryLinesStore::default();
+        let times = lj_history::favorite_times::FavoriteTimes::new(times_store.clone());
+        times.update(&[id("g2")], &[], 10);
+        times.update(&[id("s1")], &[], 20);
+        times.update(&[id("g1")], &[], 30);
+        times.update(&[id("k1")], &[], 50);
+        let favorites = hearts(&["g1", "s1", "x", "k1", "s3", "g2"]);
+        let history = history_of(&[
+            listen("g1", 100, true),
+            listen("s1", 200, true),
+            listen("k1", 300, false),
+            listen("g2", 400, true),
+            listen("s3", 500, true),
+        ]);
+        let exclusions = SmartExclusions::new(MemoryLinesStore::default());
+        exclusions.exclude_track(&id("g1")).unwrap();
+        exclusions.exclude_track(&id("s3")).unwrap();
+        World {
+            playlists,
+            favorites,
+            times_store,
+            times,
+            history,
+            exclusions,
+        }
+    }
+
+    fn merge(&self, merges: &[(crate::DuplicateGroup, String)]) -> MergeJournal {
+        let timed = TimedFavorites {
+            favorites: &self.favorites,
+            times: &self.times,
+        };
+        let mut outcome = perform_duplicate_merge(
+            merges,
+            &self.playlists,
+            &timed,
+            &self.history,
+            MergeHooks::default(),
+        );
+        assert!(outcome.error.is_none());
+        outcome.journal.excluded =
+            carry_smart_exclusions(&self.exclusions, &outcome.journal.merged).unwrap();
+        outcome.journal
+    }
+
+    fn undo(&self, journal: &MergeJournal) -> UndoReport {
+        let timed = TimedFavorites {
+            favorites: &self.favorites,
+            times: &self.times,
+        };
+        undo_merge(
+            journal,
+            &self.playlists,
+            &timed,
+            &self.history,
+            Some(&self.exclusions),
+        )
+    }
+
+    /// The lists (rows and the order they were added in), hearts, heart times, log and marks,
+    /// to compare two worlds by. The heart times by track: a time put back goes to the place it
+    /// had among the times before the whole merge, which the gone copies' times no longer hold.
+    #[allow(clippy::type_complexity)]
+    fn state(
+        &self,
+    ) -> (
+        Vec<(Vec<String>, Vec<String>)>,
+        Vec<String>,
+        Vec<String>,
+        Vec<(String, i64)>,
+        Vec<String>,
+    ) {
+        let mut marks: Vec<String> = self
+            .exclusions
+            .load()
+            .unwrap()
+            .track_ids
+            .iter()
+            .map(|i| i.as_str().to_owned())
+            .collect();
+        marks.sort();
+        (
+            self.playlists
+                .all()
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.track_ids, p.added_track_ids))
+                .collect(),
+            hearted(&self.favorites),
+            {
+                let mut times = self.times_store.snapshot();
+                times.sort();
+                times
+            },
+            self.history
+                .all_events()
+                .unwrap()
+                .iter()
+                .map(|e| (e.track_id.as_str().to_owned(), e.started_at_ms))
+                .collect(),
+            marks,
+        )
+    }
+}
+
+fn group_of(keep: &str, others: &[&str]) -> (crate::DuplicateGroup, String) {
+    let tracks: Vec<TrackDescriptor> = std::iter::once(keep)
+        .chain(others.iter().copied())
+        .map(track)
+        .collect();
+    let group = describe_duplicate_group(&tracks, &|_| 0, &HashSet::new(), &HashMap::new());
+    (group, keep.to_owned())
+}
+
+#[test]
+fn undoing_the_narrowed_journal_leaves_what_a_merge_of_the_gone_copies_alone_leaves() {
+    // A group whose one copy went and one stayed, a group whose copy went, one whose copy stayed.
+    let merges = [
+        group_of("k1", &["g1", "s1"]),
+        group_of("k2", &["g2"]),
+        group_of("k3", &["s3"]),
+    ];
+    let gone = set(&["g1", "g2"]);
+    let alone = World::new();
+    alone.merge(&[group_of("k1", &["g1"]), group_of("k2", &["g2"])]);
+
+    let world = World::new();
+    let before = world.state();
+    let journal = world.merge(&merges);
+    assert_ne!(world.state(), before);
+    let marks = world.exclusions.load().unwrap().track_ids;
+    let narrowed = journal_without(&journal, &merges, &gone, &|c| {
+        marks.contains(&HistoryId::new(c))
+    });
+    assert_eq!(narrowed.hidden, strings(&["s1", "s3"]));
+    assert_eq!(
+        narrowed.merged,
+        vec![
+            ("s1".to_owned(), "k1".to_owned()),
+            ("s3".to_owned(), "k3".to_owned())
+        ]
+    );
+    assert!(narrowed.listens.iter().all(|m| !gone.contains(&m.from)));
+    // The list only gone copies were in needs no undo.
+    assert_eq!(narrowed.playlists.len(), 2);
+    let report = world.undo(&narrowed);
+    assert!(report.error.is_none());
+    assert_eq!(report.kept_edits, 0);
+    assert_eq!(world.state(), alone.state());
+}
+
+#[test]
+fn a_journal_narrowed_by_no_gone_copy_is_the_whole_journal_and_by_every_copy_undoes_nothing() {
+    let merges = [group_of("k1", &["g1", "s1"]), group_of("k2", &["g2"])];
+    let world = World::new();
+    let journal = world.merge(&merges);
+    let marks = world.exclusions.load().unwrap().track_ids;
+    let marked = |c: &str| marks.contains(&HistoryId::new(c));
+    assert_eq!(
+        journal_without(&journal, &merges, &HashSet::new(), &marked),
+        journal
+    );
+    let every = journal_without(&journal, &merges, &set(&["g1", "s1", "g2"]), &marked);
+    assert!(every.is_empty(), "{every:?}");
+}

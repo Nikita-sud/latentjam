@@ -19,7 +19,7 @@ use std::fmt;
 use std::io;
 use std::sync::Arc;
 
-use lj_history::favorite_times::{FavoriteTimes, TimesMove};
+use lj_history::favorite_times::{FavoriteTimes, TimeBefore, TimesMove};
 use lj_history::favorites::Favorites;
 use lj_history::files::LinesStore;
 use lj_history::smart_exclusions::SmartExclusions;
@@ -552,6 +552,134 @@ pub fn perform_duplicate_merge(
     }
     outcome.error = failure;
     outcome
+}
+
+/// The journal of a whole merge narrowed to the copies not in `gone` (the desktop's own): its
+/// undo puts back every other copy's rows, hearts, heart times and listens, and leaves the gone
+/// copies' on the track that took them, as if the gone copies had been merged first, on their
+/// own, and the rest after with this journal. The window merges every copy before it moves a
+/// file to the Trash, and keeps the Undo of the copies whose files stayed only.
+///
+/// Each list's undo goes from the list as the merge left it to the list with only the gone
+/// copies merged (`merged_membership` of the gone copies, group by group, over the list as the
+/// merge found it: merging in two parts gives the list one merge gives, as it keeps each first
+/// place). A kept track's "not in SMART" mark stays when a gone copy of it has the mark, as the
+/// copy keeps its own (`excluded`). A move of heart times keeps the gone copies' part: the kept
+/// track's time to go back to is the earliest of its own and theirs.
+pub fn journal_without(
+    journal: &MergeJournal,
+    merges: &[(crate::DuplicateGroup, String)],
+    gone: &HashSet<String>,
+    excluded: &dyn Fn(&str) -> bool,
+) -> MergeJournal {
+    // Each group's gone copies with their survivor, in the merge's order.
+    let parts: Vec<(HashSet<String>, &str)> = merges
+        .iter()
+        .map(|(group, survivor)| {
+            let copies: HashSet<String> = group
+                .copies
+                .iter()
+                .map(|c| c.track.id.0.clone())
+                .filter(|id| id != survivor && gone.contains(id))
+                .collect();
+            (copies, survivor.as_str())
+        })
+        .filter(|(copies, _)| !copies.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return journal.clone();
+    }
+    let only_gone = |list: &[String]| -> Vec<String> {
+        parts
+            .iter()
+            .fold(list.to_vec(), |list, (copies, survivor)| {
+                merged_membership(&list, copies, survivor).unwrap_or(list)
+            })
+    };
+
+    let mut out = MergeJournal::default();
+    // A list the merge rewrote more than once: as it found it first, as it left it last.
+    let mut lists: Vec<PlaylistEdit> = Vec::new();
+    for edit in &journal.playlists {
+        match lists.iter_mut().find(|e| e.id == edit.id) {
+            Some(e) => {
+                e.after_tracks = edit.after_tracks.clone();
+                e.after_added = edit.after_added.clone();
+            }
+            None => lists.push(edit.clone()),
+        }
+    }
+    for mut edit in lists {
+        edit.before_tracks = only_gone(&edit.before_tracks);
+        edit.before_added = only_gone(&edit.before_added);
+        if edit.before_tracks != edit.after_tracks || edit.before_added != edit.after_added {
+            out.playlists.push(edit);
+        }
+    }
+    if let (Some((first, _)), Some((_, last))) =
+        (journal.favorites.first(), journal.favorites.last())
+    {
+        let before = only_gone(first);
+        if before != *last {
+            out.favorites.push((before, last.clone()));
+        }
+    }
+    out.listens = journal
+        .listens
+        .iter()
+        .filter(|m| !gone.contains(&m.from))
+        .cloned()
+        .collect();
+    out.hidden = journal
+        .hidden
+        .iter()
+        .filter(|id| !gone.contains(*id))
+        .cloned()
+        .collect();
+    out.merged = journal
+        .merged
+        .iter()
+        .filter(|(copy, _)| !gone.contains(copy))
+        .cloned()
+        .collect();
+    out.excluded = journal
+        .excluded
+        .iter()
+        .filter(|kept| {
+            !journal
+                .merged
+                .iter()
+                .any(|(copy, to)| to == *kept && gone.contains(copy) && excluded(copy))
+        })
+        .cloned()
+        .collect();
+    for moved in &journal.heart_times {
+        let (went, stay): (Vec<&TimeBefore>, Vec<&TimeBefore>) =
+            moved.leaving.iter().partition(|t| gone.contains(&t.id));
+        if went.is_empty() {
+            out.heart_times.push(moved.clone());
+            continue;
+        }
+        if stay.is_empty() {
+            continue;
+        }
+        // The kept track as a move of the gone copies alone would have left it
+        // (`FavoriteTimes::move_times`): the earliest time, or timeless and passed on.
+        let at = std::iter::once(moved.survivor.at)
+            .chain(went.iter().map(|t| t.at))
+            .flatten()
+            .min();
+        out.heart_times.push(TimesMove {
+            survivor: TimeBefore {
+                at,
+                moved_timeless: at.is_none(),
+                ..moved.survivor.clone()
+            },
+            survivor_after: moved.survivor_after,
+            leaving: stay.into_iter().cloned().collect(),
+        });
+    }
+    out
 }
 
 /// A copy's "not in SMART" mark moves to the kept track (`carrySmartExclusions`); the copy keeps
