@@ -25,6 +25,7 @@ pub mod gif;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod png;
+pub mod shrink;
 pub mod whole;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -44,6 +45,18 @@ pub const MAX_PIXELS: u64 = MAX_EDGE as u64 * MAX_EDGE as u64;
 
 /// The most decoded RGBA a picture may take: [`MAX_PIXELS`] of four bytes each, 16 MiB.
 pub const MAX_DECODED_BYTES: u64 = MAX_PIXELS * 4;
+
+/// The longest side of a cover made for the system media controls ([`media_artwork`]), which
+/// draw it small: a panel's thumbnail, a notification, a lock screen. None of the three systems
+/// gives a size it draws at: Windows' `SystemMediaTransportControlsDisplayUpdater.Thumbnail`
+/// takes a stream of any size, MPRIS' `mpris:artUrl` names a file of any size, and macOS'
+/// `MPMediaItemArtwork` asks its handler for an image at whatever size the panel wants. 512 is
+/// what Chromium asks of a page's artwork for its media notification
+/// (`kMediaSessionNotificationArtworkDesiredSize`, components/media_message_center/
+/// media_notification_constants.cc) and Chrome on Android's notification target (512 × 512,
+/// web.dev's Media Session article). At it the PNG written ([`png::encode`], stored, not
+/// compressed) is at most about 1 MiB, not the 16 MiB of a full-size cover.
+pub const MEDIA_EDGE: u32 = 512;
 
 /// A decoded picture: `width` × `height` pixels, RGBA, alpha not premultiplied, rows top first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,10 +180,10 @@ pub fn decode_scaled(bytes: &[u8], max_input: usize) -> Option<Picture> {
 /// PNG is handed on as it is, the system's panel decoding it itself, once its structure shows it
 /// whole (a cut one, whose missing rows a panel's decoder may draw blank, is no cover: [`whole`],
 /// [`png::too_little_data`]). WebP, GIF, BMP and HEIC, which not every panel reads (MPRIS
-/// clients on Linux take a file of a kind they know), are decoded here, bounded as [`decode`] is
-/// (so never larger than [`MAX_DECODED_BYTES`]), and written as a PNG ([`png::encode`]). `None`
-/// for anything else, for a picture this system cannot decode (WebP and HEIC on Linux), and for
-/// more than `max_input` bytes.
+/// clients on Linux take a file of a kind they know), are decoded here, bounded as [`decode`] is,
+/// made no larger than [`MEDIA_EDGE`] on their longer side ([`shrink`]) and written as a PNG
+/// ([`png::encode`]). `None` for anything else, for a picture this system cannot decode (WebP and
+/// HEIC on Linux), and for more than `max_input` bytes.
 pub fn media_artwork(bytes: Vec<u8>, max_input: usize) -> Option<lj_core::Artwork> {
     if bytes.len() > max_input {
         return None;
@@ -190,6 +203,7 @@ pub fn media_artwork(bytes: Vec<u8>, max_input: usize) -> Option<lj_core::Artwor
     }
     let picture = decode(&bytes, max_input)?;
     drop(bytes);
+    let picture = shrink::within(picture, MEDIA_EDGE)?;
     Some(artwork(png::encode(&picture)?, "image/png"))
 }
 
@@ -471,5 +485,90 @@ mod tests {
         // Our GIF decoder alone would show the rows it has, the rest transparent.
         let noise = cases().swap_remove(3);
         assert!(gif::decode(&noise.file[..noise.file.len() / 2]).is_some());
+    }
+
+    /// The bound of a PNG [`png::encode`] writes for a picture of `w` × `h`, RGBA: signature,
+    /// IHDR, the IDAT's frame, the zlib header and check sum, the rows, five bytes per stored
+    /// block, IEND.
+    fn png_bound(w: u64, h: u64) -> u64 {
+        let raw = h * (w * 4 + 1);
+        8 + 25 + 12 + 2 + 4 + raw + raw.div_ceil(0xFFFF) * 5 + 12
+    }
+
+    #[test]
+    fn the_media_controls_get_a_cover_no_larger_than_they_draw() {
+        assert_eq!(MEDIA_EDGE, 512);
+        // Each half its own colour (top red, bottom blue; left and right told apart too), so a
+        // shrink that turned or mirrored the picture would show.
+        let halves = |w: usize, h: usize| -> Vec<u8> {
+            (0..w * h)
+                .flat_map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    [
+                        if y < h / 2 { 220 } else { 10 },
+                        if x < w / 2 { 200 } else { 40 },
+                        if y < h / 2 { 10 } else { 230 },
+                        255,
+                    ]
+                })
+                .collect()
+        };
+        for ((w, h), want) in [
+            ((1000, 600), (512, 307)),
+            ((300, 900), (171, 512)),
+            ((3000, 40), (512, 7)),
+            ((200, 100), (200, 100)),
+        ] {
+            let rgba = halves(w, h);
+            let file = support::bmp(w, h, support::BmpPixels::Rgb24(&rgba), false);
+            let art = media_artwork(file, 16 << 20).expect("a cover");
+            let got = png::tests::read_written(&art.bytes);
+            assert_eq!((got.width, got.height), want, "{w} x {h}");
+            // The proportions kept, to the rounding of a side.
+            let ratio = w as f64 / h as f64;
+            let (gw, gh) = (f64::from(got.width), f64::from(got.height));
+            assert!(
+                (gw / gh - ratio).abs() <= ratio / gh.min(gw) + 1e-9,
+                "{w} x {h}"
+            );
+            assert!(art.bytes.len() as u64 <= png_bound(want.0.into(), want.1.into()));
+            let at = |x: u32, y: u32| {
+                let i = ((y * got.width + x) * 4) as usize;
+                [got.rgba[i], got.rgba[i + 1], got.rgba[i + 2]]
+            };
+            let (gw, gh) = (got.width, got.height);
+            if gh >= 4 {
+                let (top, bottom) = (at(gw / 4, gh / 4), at(gw / 4, gh * 3 / 4));
+                assert!(top[0] > 200 && top[2] < 30, "{w} x {h}: {top:?}");
+                assert!(bottom[0] < 30 && bottom[2] > 200, "{w} x {h}: {bottom:?}");
+            }
+            let (left, right) = (at(gw / 8, 0), at(gw * 7 / 8, 0));
+            assert!(
+                left[1] > 190 && right[1] < 50,
+                "{w} x {h}: {left:?} {right:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_largest_cover_makes_a_png_of_about_a_mebibyte() {
+        // A 2048 x 2048 cover with transparency, the most any decode gives (16 MiB of RGBA):
+        // its PNG for the media controls was 16 MiB, now it is the bound of 512 x 512 RGBA.
+        let (w, h) = (2048usize, 2048usize);
+        let mut rgba = support::pattern(w, h, 11);
+        for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            p[3] = (i % 7 * 40) as u8;
+        }
+        let file = support::bmp(w, h, support::BmpPixels::Rgba32(&rgba), true);
+        let art = media_artwork(file, 32 << 20).expect("a cover");
+        let got = png::tests::read_written(&art.bytes);
+        assert_eq!((got.width, got.height), (512, 512));
+        let bound = png_bound(512, 512);
+        assert!(
+            art.bytes.len() as u64 <= bound,
+            "{} > {bound}",
+            art.bytes.len()
+        );
+        assert!(bound < 1_100_000);
     }
 }
