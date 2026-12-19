@@ -500,7 +500,7 @@ fn trash_asked(
     assert!(
         matches!(&a.x.dialog, Some(Dialog::Duplicates(ask)) if ask.can_delete && !ask.delete_files)
     );
-    for m in press(&r, &a, s::dup_trash_files()) {
+    for m in press(&r, &a, trash_button()) {
         let _ = a.update(m);
     }
     assert!(matches!(&a.x.dialog, Some(Dialog::Duplicates(ask)) if ask.delete_files));
@@ -559,11 +559,36 @@ fn write_copies(tracks: &[Track]) {
     }
 }
 
+/// The button that sends the other files away, as this system names the place: the Recycle Bin
+/// on Windows, the Trash elsewhere.
+fn trash_button() -> &'static str {
+    if cfg!(windows) {
+        s::dup_bin_files()
+    } else {
+        s::dup_trash_files()
+    }
+}
+
+/// The words of a merge's result, as this system names the place.
+fn result_words() -> &'static str {
+    if cfg!(windows) {
+        crate::i18n::tmpl::dup_result_bin()
+    } else {
+        crate::i18n::tmpl::dup_result_trash()
+    }
+}
+
+/// The words for files the place did not take, as this system names it.
+fn kept_words() -> &'static str {
+    if cfg!(windows) {
+        crate::i18n::tmpl::dup_kept_bin()
+    } else {
+        crate::i18n::tmpl::dup_kept_trash()
+    }
+}
+
 fn note(merged: usize, went: usize, extra: &[String]) -> String {
-    let mut words = vec![crate::i18n::fmt(
-        crate::i18n::tmpl::dup_result_trash(),
-        &[&merged, &went],
-    )];
+    let mut words = vec![crate::i18n::fmt(result_words(), &[&merged, &went])];
     words.extend(extra.iter().cloned());
     words.join(" ")
 }
@@ -674,7 +699,7 @@ fn a_file_the_trash_refuses_is_hidden_as_without_the_trash_and_undo_puts_everyth
     assert!(a.x.stores.favorite_set.contains(&flac));
     assert_eq!(a.x.stores.playlist_list[0].track_ids, vec![flac.clone()]);
     let snack = a.x.snack.as_ref().expect("a snackbar");
-    let refused = crate::i18n::fmt(crate::i18n::tmpl::dup_kept_trash(), &[&1usize]);
+    let refused = crate::i18n::fmt(kept_words(), &[&1usize]);
     assert_eq!(snack.text, note(1, 0, &[refused]));
     assert!(matches!(
         snack.undo,
@@ -1420,10 +1445,7 @@ fn a_merge_that_stops(name: &str, step: Step, nth: usize) {
         format!(
             "{} {}",
             s::dup_stopped(),
-            crate::i18n::fmt(
-                crate::i18n::tmpl::dup_result_trash(),
-                &[&groups_merged, &0usize]
-            )
+            crate::i18n::fmt(result_words(), &[&groups_merged, &0usize])
         )
     );
     for (kept, copy) in three.pairs.iter() {
