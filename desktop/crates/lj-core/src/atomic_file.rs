@@ -134,12 +134,7 @@ pub fn write_with(
         // The data must be on disk before the rename makes it the real file.
         f.sync_all()?;
         drop(f);
-        retry(
-            || fs::rename(&tmp, path),
-            is_busy,
-            &BUSY_WAITS_MS,
-            std::thread::sleep,
-        )?;
+        while_busy(|| fs::rename(&tmp, path))?;
         // The rename itself must survive a power cut too. Best effort: the new file is already
         // the real one, and a folder that cannot be opened (Windows has no handle for it) does
         // not make the write a failure.
@@ -180,6 +175,14 @@ pub fn keep_aside(path: &Path, who: &str) -> std::io::Result<PathBuf> {
         ),
     }
     moved
+}
+
+/// Moves `copy`, another version of the stored file `path` (one that must not be lost, but must
+/// not stay where it is either), to the next of `path`'s kept-aside names, beside the ones
+/// [`keep_aside`] keeps: `<name>.bad`, `<name>.bad.2`, ... (never over a file there). Returns
+/// where it went. `path` itself is not touched.
+pub fn keep_beside(path: &Path, copy: &Path) -> std::io::Result<PathBuf> {
+    move_aside_from(path, copy)
 }
 
 /// The kept-aside names of `path` and their numbers (`.bad` is 1), oldest first.
@@ -232,6 +235,11 @@ fn aside_name(path: &Path, n: u64) -> PathBuf {
 /// Moves `path` to the next kept-aside name (never over a file there) and keeps at most
 /// [`KEPT_ASIDE`] of them.
 fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    move_aside_from(path, path)
+}
+
+/// Moves `from` to the next kept-aside name of `path` and keeps at most [`KEPT_ASIDE`] of them.
+fn move_aside_from(path: &Path, from: &Path) -> io::Result<PathBuf> {
     let kept = kept_aside(path);
     let mut n = kept.last().map_or(1, |(n, _)| n + 1);
     let mut bad = aside_name(path, n);
@@ -240,7 +248,7 @@ fn move_aside(path: &Path) -> io::Result<PathBuf> {
         bad = aside_name(path, n);
     }
     // A rename, not a copy: whatever made the file unreadable, its bytes move as they are.
-    fs::rename(path, &bad)?;
+    while_busy(|| fs::rename(from, &bad))?;
     sync_folder_of(path);
     let kept = kept_aside(path);
     if kept.len() > KEPT_ASIDE {
@@ -281,6 +289,13 @@ fn is_busy(e: &std::io::Error) -> bool {
 #[cfg(not(windows))]
 fn is_busy(_: &std::io::Error) -> bool {
     false
+}
+
+/// Runs `op`, a rename or a removal of a stored file, again while it fails because another
+/// program holds the file at that moment (Windows; see [`is_busy`]), with the waits a [`write`]
+/// gets: about half a second in all. Elsewhere it runs once. Returns the last error.
+pub fn while_busy<T>(op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry(op, is_busy, &BUSY_WAITS_MS, std::thread::sleep)
 }
 
 /// Runs `op`; while it fails with an error `busy` accepts, waits the next of `waits_ms` and runs
@@ -733,6 +748,36 @@ mod tests {
         fs::write(dir.join("f.json.bad.x"), b"").unwrap();
         fs::write(dir.join("f.json.badge"), b"").unwrap();
         assert_eq!(kept_aside(&p).len(), KEPT_ASIDE);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Another version of a stored file goes to the next kept-aside name of it, after the ones
+    /// there; the stored file itself stays.
+    #[test]
+    fn another_version_is_kept_beside_after_the_ones_kept_before() {
+        let dir = crate::library::tests::temp_dir("atomic-beside");
+        let p = dir.join("favorites.txt");
+        fs::write(&p, b"live").unwrap();
+        fs::write(dir.join("favorites.txt.bad"), b"kept before").unwrap();
+        let copy = dir.join("favorites.txt.ljbackup-new");
+        fs::write(&copy, b"another version").unwrap();
+        assert_eq!(
+            keep_beside(&p, &copy).unwrap(),
+            dir.join("favorites.txt.bad.2")
+        );
+        assert!(!copy.exists());
+        assert_eq!(fs::read(&p).unwrap(), b"live");
+        assert_eq!(
+            fs::read(dir.join("favorites.txt.bad")).unwrap(),
+            b"kept before"
+        );
+        assert_eq!(
+            fs::read(dir.join("favorites.txt.bad.2")).unwrap(),
+            b"another version"
+        );
+        // Nothing there to keep: an error, nothing made.
+        assert!(keep_beside(&p, &copy).is_err());
+        assert_eq!(kept_aside(&p).len(), 2);
         let _ = fs::remove_dir_all(dir);
     }
 
