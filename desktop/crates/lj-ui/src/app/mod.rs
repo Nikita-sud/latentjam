@@ -253,6 +253,8 @@ pub enum Message {
     Lyrics(String, Option<lj_tags::Lyrics>),
     /// A hand on the lyrics list (`true`: its scrollbar pressed) or leaving it.
     LyricsHand(bool),
+    /// The timer of a hand's hold on the lyrics list is due.
+    LyricsHoldOver,
     /// A timed lyric line clicked: play from its time.
     LyricsSeek(i64),
     /// A frame while the accent changes.
@@ -710,6 +712,8 @@ impl App {
         // The privacy switch reaches the player before anything plays from the window.
         app.send(Command::SetHistoryEnabled(app.settings.save_history));
         let plays = app.load_plays();
+        // The song left from last time: its lyrics are read now, so its Lyrics button shows.
+        let lyrics = app.load_lyrics();
         // The tag saves a closed program cut off, read once now (Settings lists them).
         let interrupted = app.update_interrupted(interrupted::Is::Refresh);
         // The system says when a sound device comes or goes, on a thread of its own: the window
@@ -740,6 +744,7 @@ impl App {
                 window,
                 theme,
                 plays,
+                lyrics,
                 interrupted,
                 tour::start(),
             ]),
@@ -917,6 +922,15 @@ impl App {
             lyrics::Timeline::new(&l.lines).changes(),
             self.ps.position_ms,
         )
+    }
+
+    /// The Lyrics button is shown: the song playing has lyrics with a word in them, read (the
+    /// phone shows its button only then, NowPlayingScreen.kt:400-411 and 542-553), or the panel
+    /// is open, so the button that closes it stays.
+    pub fn lyrics_button(&self) -> bool {
+        let playing = self.ps.track.as_ref().map(|t| &t.id.0);
+        self.panel == Some(Panel::Lyrics)
+            || matches!(&self.lyrics, Some((id, Some(_))) if Some(id) == playing)
     }
 
     /// The analysis' card in Settings, or the list of its failures, is on screen.

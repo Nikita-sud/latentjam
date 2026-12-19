@@ -559,10 +559,12 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
         ),
         |r| Message::Menu(MenuKind::Player, r),
     );
-    let right = row![
+    let mut right = row![
         Space::new().width(Length::Fill),
         volume(app, ink, if wide { 84.0 } else { 64.0 }),
-        icon_button(
+    ];
+    if app.lyrics_button() {
+        right = right.push(icon_button(
             Icon::Lyrics,
             36.0,
             20.0,
@@ -571,15 +573,16 @@ pub fn view<'a>(app: &'a App, f: &Frame) -> El<'a> {
             true,
             Some(Message::TogglePanel(Panel::Lyrics)),
             s::lyrics(),
-            p
-        ),
-        app.heart(36.0, 20.0, ink.on),
-        queue_b,
-        more,
-    ]
-    .spacing(2)
-    .align_y(Alignment::Center)
-    .width(Length::Fixed(side_w));
+            p,
+        ));
+    }
+    let right = right
+        .push(app.heart(36.0, 20.0, ink.on))
+        .push(queue_b)
+        .push(more)
+        .spacing(2)
+        .align_y(Alignment::Center)
+        .width(Length::Fixed(side_w));
     let body = container(
         row![left, center, right]
             .spacing(16)

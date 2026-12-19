@@ -206,3 +206,27 @@ fn the_lyrics_panel_keeps_the_sung_line_a_third_down_and_a_click_plays_from_a_li
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_lyrics_button_shows_only_for_a_song_with_lyrics_or_while_the_panel_is_open() {
+    let root = scratch("lyrics-button");
+    let (mut a, _) = App::boot(deps(&root));
+    let songs = tracks();
+    let first = TrackDescriptor::from(&songs[0]);
+    let id = first.id.0.clone();
+    a.ps.track = Some(first);
+    // Not read yet, then read without lyrics: no button (NowPlayingScreen.kt:542-553).
+    assert!(!a.lyrics_button());
+    let _ = a.update(Message::Lyrics(id.clone(), None));
+    assert!(!a.lyrics_button());
+    let _ = a.update(Message::Lyrics(id, Some(song_words())));
+    assert!(a.lyrics_button());
+    // The lyrics read are another song's: none for this one yet.
+    a.ps.track = Some(TrackDescriptor::from(&songs[1]));
+    assert!(!a.lyrics_button());
+    // The open panel keeps the button that closes it.
+    a.panel = Some(Panel::Lyrics);
+    assert!(a.lyrics_button());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
