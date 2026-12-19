@@ -649,12 +649,12 @@ pub struct LeftRestore {
     pub kept: Vec<KeptBeside>,
 }
 
-/// The data folders whose cut-off restore [`recover`] finished, or found it could not, and the
-/// window was not told of yet.
+/// The data folders whose cut-off restore [`recover`] finished, or found it could not, or a later
+/// write finished ([`lock_data`]), and the window was not told of yet.
 static LEFT: Mutex<Vec<(PathBuf, LeftRestore)>> = Mutex::new(Vec::new());
 
-/// What the last [`recover`] of `dir` did with a restore a stop had cut off, once: `None` when it
-/// found none, and after the first call.
+/// What the last [`recover`] of `dir` did with a restore a stop had cut off, or the write that
+/// finished it later ([`lock_data`]), once: `None` when there was none, and after the first call.
 pub fn take_left_restore(dir: &Path) -> Option<LeftRestore> {
     let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
     let at = left.iter().position(|(d, _)| d == dir)?;
@@ -707,13 +707,20 @@ fn settle_left() {
         Err(std::sync::TryLockError::WouldBlock) => return,
     };
     for dir in dirs {
-        match recover_held(&dir, &mut Vec::new()) {
+        let mut kept = Vec::new();
+        let result = recover_held(&dir, &mut kept);
+        match &result {
             Ok(Recovered::Nothing) => {}
             Ok(done) => eprintln!(
                 "[backup] the restore that stopped half-way in {} is finished: {done:?}",
                 dir.display()
             ),
             Err(e) => eprintln!("[backup] a restore that stopped half-way is still left: {e}"),
+        }
+        // Finished now: the window tells which way it went at its next message
+        // ([`take_left_restore`]). One still left was told already, and is not told at each write.
+        if result.is_ok() {
+            tell_left_restore(&dir, &result, kept);
         }
     }
 }
@@ -1168,6 +1175,15 @@ mod tests {
         let unsettled = UNSETTLED.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(!unsettled.contains(&d));
         drop(unsettled);
+        // Which way it went is kept for the window, once.
+        assert_eq!(
+            take_left_restore(&d),
+            Some(LeftRestore {
+                way: Some(Recovered::RolledForward),
+                kept: Vec::new(),
+            })
+        );
+        assert_eq!(take_left_restore(&d), None);
         fs::remove_dir_all(&d).unwrap();
     }
 
