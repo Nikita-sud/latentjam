@@ -80,10 +80,15 @@ impl App {
         self.gate
             .calm
             .store(calm, std::sync::atomic::Ordering::Relaxed);
-        self.analysis_watched.store(
-            self.analysis_on_screen(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let watched = self.analysis_on_screen();
+        if self
+            .analysis_watched
+            .swap(watched, std::sync::atomic::Ordering::Relaxed)
+            != watched
+        {
+            // The card came or went: a status it waits for goes at once.
+            self.analysis_wake.0.ring();
+        }
         task
     }
 

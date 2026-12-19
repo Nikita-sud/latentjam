@@ -39,6 +39,8 @@ pub mod stats;
 #[cfg(test)]
 mod tag_e2e;
 pub mod tagform;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod threads_tests;
 mod tour;
 mod update;
 
@@ -382,6 +384,8 @@ pub struct App {
     pub patch: Arc<patch::Shared>,
     /// The analysis' own card (or its failures) is on screen: its status comes at once.
     pub analysis_watched: Arc<std::sync::atomic::AtomicBool>,
+    /// Rings the analysis' thread (`analysis_updates`); the thread ends with the window.
+    pub analysis_wake: pace::WakeGuard,
     /// The window has the keyboard.
     pub focused: bool,
     pub big: bool,
@@ -566,6 +570,7 @@ impl App {
             gate,
             patch: picture,
             analysis_watched: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            analysis_wake: pace::WakeGuard(Arc::new(pace::Wake::default())),
             focused: true,
             smart_sent: SmartSent::default(),
             fy,
@@ -640,6 +645,7 @@ impl App {
                 let player = app.deps.player.clone();
                 let player_tx = player_tx.clone();
                 let picture = app.patch.clone();
+                let analysis_wake = app.analysis_wake.0.clone();
                 move |raw| {
                     // The seek line's picture can be laid from the next frame on.
                     picture.set_window(raw);
@@ -660,9 +666,12 @@ impl App {
                     let gate = gate.clone();
                     let player = player.clone();
                     let player_tx = player_tx.clone();
+                    let analysis_wake = analysis_wake.clone();
                     lj_platform::on_window_visibility(raw, move |seen| {
                         gate.shown.store(seen, std::sync::atomic::Ordering::Relaxed);
                         if seen {
+                            // A status held while the window was away goes now.
+                            analysis_wake.ring();
                             let now = player.state();
                             gate.reset();
                             if gate.take(&now) {
@@ -1172,36 +1181,56 @@ fn analysis_updates(app: &App) -> Task<Message> {
     let (tx, rx) = mpsc::unbounded();
     let shown = app.x.window_shown.clone();
     let watched = app.analysis_watched.clone();
+    let wake = app.analysis_wake.0.clone();
     let first = app.deps.analysis.status();
+    let mut latest = first.state.clone();
     let mut pace = pace::Pace::new(first.state.clone(), Instant::now());
     let _ = tx.unbounded_send(Box::new(first));
     let mut seen = app.deps.analysis.revision();
-    // Held weakly, and the loop ends with the window's listener: this thread must not keep the
-    // analysis (and its scheduler's thread) alive after the window that asked is gone.
+    // Each new status rings the thread; the watcher lets go once the thread is gone.
+    let bell = Arc::downgrade(&wake);
+    app.deps
+        .analysis
+        .watch_while(Box::new(move |_| match bell.upgrade() {
+            Some(bell) => {
+                bell.ring();
+                true
+            }
+            None => false,
+        }));
+    // Held weakly, and the loop ends with the window (`WakeGuard`) or its listener: this thread
+    // must not keep the analysis (and its scheduler's thread) alive after the window that asked
+    // is gone. It sleeps until rung, or until a waiting status is due (`pace`).
     let analysis = Arc::downgrade(&app.deps.analysis);
     std::thread::Builder::new()
         .name("lj-ui-analysis".into())
         .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            if tx.is_closed() {
+            let due = if shown.load(Relaxed) {
+                pace.due(watched.load(Relaxed), &latest)
+            } else {
+                None
+            };
+            if wake.wait(due) == pace::Woke::Closed || tx.is_closed() {
                 break;
             }
             let Some(analysis) = analysis.upgrade() else {
                 break;
             };
-            if !shown.load(Relaxed) {
-                continue;
-            }
             let now = analysis.revision();
             if now != seen {
                 seen = now;
                 pace.changed();
             }
-            if !pace.pending() {
+            if !shown.load(Relaxed) || !pace.pending() {
                 continue;
             }
             let status = analysis.status();
-            if pace.send(watched.load(Relaxed), &status.state, Instant::now())
+            drop(analysis);
+            latest = status.state.clone();
+            let at = Instant::now();
+            let watched = watched.load(Relaxed);
+            if pace.due(watched, &latest).is_some_and(|d| d <= at)
+                && pace.send(watched, &status.state, at)
                 && tx.unbounded_send(Box::new(status)).is_err()
             {
                 break;
