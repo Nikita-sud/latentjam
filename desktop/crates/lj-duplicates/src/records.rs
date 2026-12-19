@@ -77,8 +77,9 @@ pub fn forget_merges(dir: &Path, copies: &HashSet<String>) -> io::Result<()> {
 }
 
 /// After a library read: drops the merge of every copy the library shows again
-/// (`DuplicateMerges.forgetShownIn`). A copy listed but hidden, or one whose file `gone` proves
-/// gone, stays merged.
+/// (`DuplicateMerges.forgetShownIn`). A copy listed but hidden, or one `gone` names (the window:
+/// no file there, as for a copy whose file a merge just moved to the Trash while the listing from
+/// before it still names it), stays merged.
 pub fn forget_shown_in(
     dir: &Path,
     shown: &mut dyn Iterator<Item = &str>,

@@ -721,18 +721,30 @@ impl App {
         // forget where each went: the record waits until they read.
         if self.x.stores.hidden_known && dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE).exists()
         {
-            // A merged copy the library shows again is a track of its own again.
-            let shown: Vec<String> = self.lib.tracks.iter().map(|t| t.id.0.clone()).collect();
+            // A merged copy the library shows again, with its file there, is a track of its own
+            // again. Its file must be there: the library read again right after a merge moved
+            // the copy's file to the Trash is built from the scan from before it, which still
+            // lists the file; so is one whose drive is away.
+            let shown = Arc::clone(&self.lib.core);
             let hidden = self.x.stores.hidden_set.clone();
             tasks.push(run_blocking(
                 move || {
-                    let none = |_: &[String]| HashSet::new();
+                    let paths: HashMap<&str, &Path> = shown
+                        .iter()
+                        .map(|t| (t.id.0.as_str(), t.path.as_path()))
+                        .collect();
+                    let gone = |ids: &[String]| -> HashSet<String> {
+                        ids.iter()
+                            .filter(|id| !paths.get(id.as_str()).is_some_and(|p| p.is_file()))
+                            .cloned()
+                            .collect()
+                    };
                     let _data = lock_for_merge(None);
                     if let Err(e) = records::forget_shown_in(
                         &dir,
-                        &mut shown.iter().map(String::as_str),
+                        &mut shown.iter().map(|t| t.id.0.as_str()),
                         &hidden,
-                        &none,
+                        &gone,
                     ) {
                         eprintln!("[duplicates] merge record not updated: {e}");
                     }
