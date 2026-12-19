@@ -90,6 +90,16 @@ ja: 音楽フォルダーを今は読み込めません
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 ja: フォルダーがあるドライブまたはネットワーク共有を接続してから、更新してください。曲とその分析は保持されます。
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+ja: 音楽フォルダに現在音楽がありません
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+ja: 曲とその分析は、曲が戻るまで保持されます。ドライブやネットワーク共有にある場合は、接続してから更新してください。
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ ja: フォルダを取り除いても、LatentJamが読み込まなくなるだ�
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 ja: 今は読み込めません。戻るまで、曲とその分析は保持されます。
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+ja: 読み込めますが、曲が現在ありません。曲とその分析は、曲が戻るまで保持されます。
 
 [remember_searches_body]
 en: Show what you searched for before you type.

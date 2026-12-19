@@ -695,6 +695,10 @@ fn library<'a>(app: &'a App) -> El<'a> {
         // them is forgotten.
         if app.x.scan_reach.away_folders().contains(folder) {
             folders = folders.push(para(s::folder_away(), CAPTION, p.dim));
+        } else if app.x.scan_reach.emptied_folders().contains(folder) {
+            // Read, and nothing where its songs were (emptied, or a mount point left empty):
+            // not "can't be read", but its songs are kept all the same.
+            folders = folders.push(para(s::folder_emptied(), CAPTION, p.dim));
         }
     }
     let scan_words = match &app.scanning {

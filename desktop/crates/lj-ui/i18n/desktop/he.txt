@@ -90,6 +90,16 @@ he: לא ניתן לקרוא כרגע תיקיית מוזיקה
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 he: חברו את הכונן או שיתוף הרשת שהיא נמצאת בו, ואז רעננו. השירים שלה והניתוח שלהם נשמרים.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+he: בתיקיית מוזיקה אין כרגע מוזיקה
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+he: השירים שלה והניתוח שלהם נשמרים עד שיחזרו. אם היא נמצאת בכונן או בשיתוף רשת, חבר אותם ואז רענן.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ he: הסרת תיקייה רק מפסיקה את הקריאה שלה ב־LatentJ
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 he: לא ניתן לקרוא אותה כרגע. השירים שלה והניתוח שלהם נשמרים עד שתחזור.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+he: ניתן לקרוא אותה, אבל השירים שלה לא נמצאים בה כרגע. הם והניתוח שלהם נשמרים עד שיחזרו.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

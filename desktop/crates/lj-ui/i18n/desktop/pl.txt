@@ -90,6 +90,16 @@ pl: Nie można teraz odczytać folderu z muzyką
 en: Connect the drive or network share it is on, then refresh. Its songs and their analysis are kept.
 pl: Podłącz dysk lub udział sieciowy, na którym się znajduje, a potem odśwież. Jego utwory i ich analiza zostają zachowane.
 
+[library_emptied]
+## The empty library page when a music folder could be read but showed none of the songs that
+## were in it (emptied, or a drive's empty mount point).
+en: A music folder has no music in it right now
+pl: Folder z muzyką nie zawiera teraz żadnej muzyki
+
+[library_emptied_hint]
+en: Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+pl: Jego utwory i ich analiza są zachowane, dopóki nie wrócą. Jeśli jest na dysku lub udziale sieciowym, podłącz go, a potem odśwież.
+
 [refresh]
 ## Button: read the music folders again.
 en: Refresh
@@ -385,6 +395,12 @@ pl: Usunięcie folderu sprawia tylko, że LatentJam przestaje go odczytywać; pl
 ## share not mounted).
 en: Can't be read right now. Its songs and their analysis are kept until it is back.
 pl: Nie można go teraz odczytać. Jego utwory i ich analiza zostają zachowane, dopóki nie wróci.
+
+[folder_emptied]
+## Under a folder in Settings that could be read in the last scan but showed none of the songs
+## that were in it (emptied, or a drive's empty mount point).
+en: Can be read, but its songs are not in it now. They and their analysis are kept until they are back.
+pl: Można go odczytać, ale nie ma w nim teraz jego utworów. One i ich analiza są zachowane, dopóki nie wrócą.
 
 [remember_searches_body]
 en: Show what you searched for before you type.

@@ -150,7 +150,7 @@ impl Library {
                 let result = scan(&folders, &cache_dir, reader.as_ref(), &mut |p| {
                     on_event(ScanEvent::Progress(p))
                 });
-                on_event(ScanEvent::Finished(result));
+                on_event(ScanEvent::Finished(Box::new(result)));
             })
             .expect("spawn scan thread")
     }
@@ -186,7 +186,8 @@ pub struct ScanResult {
 #[derive(Clone, Debug)]
 pub enum ScanEvent {
     Progress(ScanProgress),
-    Finished(ScanResult),
+    /// Boxed: many times the size of a progress report, and sent once a scan.
+    Finished(Box<ScanResult>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -513,8 +514,11 @@ fn walk(dir: &Path, reach: &mut ReachBuilder, sink: &mut dyn FnMut(Found)) -> bo
     entries.retain(|e| !is_hidden(e));
     if entries.is_empty() {
         // An unmounted mount point looks like this; so does a folder emptied on purpose, and the
-        // scan cannot tell them apart. What was known under it is kept.
-        reach.away_dir(dir);
+        // scan cannot tell them apart. What was known under it is kept; the folder itself could
+        // be read (unless it was cut short, said above).
+        if !cut_short {
+            reach.empty_dir(dir);
+        }
         return true;
     }
     entries.sort_by_key(|e| e.file_name());
@@ -787,7 +791,8 @@ pub(crate) mod tests {
     }
 
     /// A drive that is not mounted leaves its mount point as an empty folder: nothing in it is
-    /// taken as deleted, its tags stay cached, and the folder is named as away.
+    /// taken as deleted, its tags stay cached, and the folder is named as emptied (it can be
+    /// read; it shows nothing), not as away.
     #[test]
     fn an_empty_mount_point_vouches_for_nothing_under_it() {
         let root = temp_dir("reach-mount");
@@ -807,7 +812,8 @@ pub(crate) mod tests {
         let r2 = scan_of(std::slice::from_ref(&mnt), &cache, &reader);
         assert!(r2.tracks.is_empty());
         assert!(!r2.reach.vouches_gone(&id(&song)));
-        assert_eq!(r2.reach.away_folders(), std::slice::from_ref(&mnt));
+        assert!(r2.reach.away_folders().is_empty());
+        assert_eq!(r2.reach.emptied_folders(), std::slice::from_ref(&mnt));
 
         // Mounted again: the tags come from the cache, not read again.
         fs::create_dir_all(mnt.join("album")).unwrap();
@@ -819,6 +825,7 @@ pub(crate) mod tests {
         assert_eq!(r3.tracks.len(), 1);
         assert_eq!(r3.stats.tags_read, 0);
         assert!(r3.reach.away_folders().is_empty());
+        assert!(r3.reach.emptied_folders().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -838,7 +845,77 @@ pub(crate) mod tests {
         let r = scan_of(std::slice::from_ref(&music), &cache, &reader);
         assert_eq!(r.tracks.len(), 1);
         assert!(!r.reach.vouches_gone(&id(&away)));
-        assert_eq!(r.reach.away_folders(), std::slice::from_ref(&music));
+        assert!(r.reach.away_folders().is_empty());
+        assert_eq!(r.reach.emptied_folders(), std::slice::from_ref(&music));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A folder emptied on purpose (what the system leaves beside files, such as `.DS_Store`,
+    /// does not count): its songs are kept, and it is named as emptied, not as unreadable.
+    #[test]
+    fn an_emptied_folder_is_named_emptied_not_away() {
+        let root = temp_dir("reach-emptied");
+        let music = root.join("music");
+        let other = root.join("other");
+        fs::create_dir_all(music.join("album")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let song = music.join("album/a.mp3");
+        fs::write(&song, b"x").unwrap();
+        fs::write(music.join("b.mp3"), b"x").unwrap();
+        fs::write(other.join("c.mp3"), b"x").unwrap();
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        let folders = [music.clone(), other.clone()];
+        assert_eq!(scan_of(&folders, &cache, &reader).tracks.len(), 3);
+        fs::remove_dir_all(music.join("album")).unwrap();
+        fs::remove_file(music.join("b.mp3")).unwrap();
+        fs::write(music.join(".DS_Store"), b"x").unwrap();
+        let r = scan_of(&folders, &cache, &reader);
+        assert_eq!(r.tracks.len(), 1);
+        assert!(!r.reach.vouches_gone(&id(&song)));
+        assert!(!r.reach.vouches_gone(&id(&music.join("b.mp3"))));
+        assert!(r.reach.away_folders().is_empty());
+        assert_eq!(r.reach.emptied_folders(), std::slice::from_ref(&music));
+        // Music in it again: nothing is said of it any more.
+        fs::write(music.join("b.mp3"), b"x").unwrap();
+        let r = scan_of(&folders, &cache, &reader);
+        assert!(r.reach.emptied_folders().is_empty() && r.reach.away_folders().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A folder with an emptied folder in it and one that cannot be read is away: something of
+    /// it could not be read, whatever order its kept tracks come in.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_partly_emptied_and_partly_unreadable_is_away() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("reach-both");
+        let music = root.join("music");
+        let locked = music.join("b-locked");
+        fs::create_dir_all(music.join("a-emptied/x")).unwrap();
+        fs::create_dir_all(music.join("c-emptied/x")).unwrap();
+        fs::create_dir_all(&locked).unwrap();
+        for song in [
+            "a-emptied/x/1.mp3",
+            "b-locked/2.mp3",
+            "c-emptied/x/3.mp3",
+            "4.mp3",
+        ] {
+            fs::write(music.join(song), b"x").unwrap();
+        }
+        let cache = root.join("cache");
+        let reader = CountingReader(AtomicUsize::new(0));
+        scan_of(std::slice::from_ref(&music), &cache, &reader);
+        fs::remove_dir_all(music.join("a-emptied/x")).unwrap();
+        fs::remove_dir_all(music.join("c-emptied/x")).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let r = scan_of(std::slice::from_ref(&music), &cache, &reader);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        // Run as root the folder still reads: nothing to check then.
+        if r.tracks.len() == 1 {
+            assert_eq!(r.reach.away_folders(), std::slice::from_ref(&music));
+            assert!(r.reach.emptied_folders().is_empty());
+        }
         let _ = fs::remove_dir_all(root);
     }
 
@@ -869,6 +946,7 @@ pub(crate) mod tests {
             assert!(!r.reach.vouches_gone(&id(&song)));
             assert!(r.reach.vouches_gone(&id(&music.join("gone.mp3"))));
             assert_eq!(r.reach.away_folders(), std::slice::from_ref(&music));
+            assert!(r.reach.emptied_folders().is_empty());
         }
         let _ = fs::remove_dir_all(root);
     }
@@ -886,7 +964,9 @@ pub(crate) mod tests {
         scan_of(std::slice::from_ref(&drive), &cache, &reader);
         fs::remove_dir_all(&drive).unwrap();
         let r = scan_of(std::slice::from_ref(&drive), &cache, &reader);
+        // Gone with the drive: its listing fails, so it is away, not emptied.
         assert_eq!(r.reach.away_folders(), std::slice::from_ref(&drive));
+        assert!(r.reach.emptied_folders().is_empty());
         // Back again before the library is rebuilt from the scan.
         fs::create_dir_all(&drive).unwrap();
         fs::write(&song, b"x").unwrap();
