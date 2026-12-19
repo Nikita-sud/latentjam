@@ -168,3 +168,35 @@ fn moving_a_favorite_preserves_its_heart_timestamp_and_keeps_timeless_hearts_tim
         times.all()
     );
 }
+
+#[test]
+fn a_reload_reads_the_file_again_so_a_restored_file_is_not_written_over() {
+    let store = memory(&["ft1|61|10"]);
+    let times = FavoriteTimes::new(store.clone());
+    assert_eq!(times_of(&[("a", 10)]), times.all());
+    // Another writer (a backup restore) replaces the file while the copy above is held.
+    store
+        .clone()
+        .write(&["ft1|62|5".to_string(), "ft9|later".to_string()])
+        .unwrap();
+    times.reload();
+    times.update(&[id("c")], &[], 30);
+    assert_eq!(times_of(&[("b", 5), ("c", 30)]), times.all());
+    assert_eq!(
+        vec!["ft1|62|5", "ft1|63|30", "ft9|later"],
+        store.clone().read().unwrap()
+    );
+}
+
+#[test]
+fn the_lines_read_and_written_as_the_store_does() {
+    let lines = ["ft1|61|10", "", "garbage", "ft1|62|20", "ft1|61|30"];
+    let (times, unread) =
+        lj_history::favorite_times::read_lines(lines.iter().map(|l| l.to_string()));
+    assert_eq!(times_of(&[("a", 30), ("b", 20)]), times);
+    assert_eq!(vec!["garbage"], unread);
+    assert_eq!(
+        vec!["ft1|61|30", "ft1|62|20", "garbage"],
+        lj_history::favorite_times::write_lines(&times, &unread)
+    );
+}

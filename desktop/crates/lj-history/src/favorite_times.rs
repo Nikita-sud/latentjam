@@ -31,17 +31,7 @@ impl<S: LinesStore> Inner<S> {
     fn loaded(&mut self) -> Option<&mut LinkedMap<TrackId, i64>> {
         if self.times.is_none() {
             let lines = self.store.read().ok()?;
-            let mut map = LinkedMap::new();
-            let mut unread = Vec::new();
-            for line in lines {
-                match read_time(&line) {
-                    Some((id, at)) => {
-                        map.insert(id, at);
-                    }
-                    None if line.is_empty() => {}
-                    None => unread.push(line),
-                }
-            }
+            let (map, unread) = read_lines(lines);
             self.times = Some(map);
             self.unread = unread;
         }
@@ -50,13 +40,36 @@ impl<S: LinesStore> Inner<S> {
 
     fn write(&mut self) {
         let Some(map) = &self.times else { return };
-        let lines: Vec<String> = map
-            .iter()
-            .map(|(id, at)| format!("{FORMAT}|{}|{at}", kotlin::encode_hex(id.as_str())))
-            .chain(self.unread.iter().cloned())
-            .collect();
-        let _ = self.store.write(&lines);
+        let _ = self.store.write(&write_lines(map, &self.unread));
     }
+}
+
+/// The file's lines read as [`FavoriteTimes`] reads them: the heart times in file order (a later
+/// line of the same heart wins), and every other line but an empty one, kept as it is.
+pub fn read_lines(
+    lines: impl IntoIterator<Item = String>,
+) -> (LinkedMap<TrackId, i64>, Vec<String>) {
+    let mut map = LinkedMap::new();
+    let mut unread = Vec::new();
+    for line in lines {
+        match read_time(&line) {
+            Some((id, at)) => {
+                map.insert(id, at);
+            }
+            None if line.is_empty() => {}
+            None => unread.push(line),
+        }
+    }
+    (map, unread)
+}
+
+/// The file's lines for `times` and the `unread` lines kept after them, as every write gives them.
+pub fn write_lines(times: &LinkedMap<TrackId, i64>, unread: &[String]) -> Vec<String> {
+    times
+        .iter()
+        .map(|(id, at)| format!("{FORMAT}|{}|{at}", kotlin::encode_hex(id.as_str())))
+        .chain(unread.iter().cloned())
+        .collect()
 }
 
 /// One `ft1` line's heart; `None` for any other line.
@@ -258,6 +271,17 @@ impl<S: LinesStore> FavoriteTimes<S> {
         }
         inner.write();
         whole
+    }
+
+    /// Forgets the times read, so the next use reads the file again: after a backup restore wrote
+    /// it, the copy read before is not written back over the restored times. What a duplicate
+    /// merge's [`move_times`](Self::move_times) remembers of the timeless hearts it passed on is
+    /// kept: it is about hearts the favourites list has not caught up with yet, not about the
+    /// file, and a merge (which writes the file through this same store) moves the same number.
+    pub fn reload(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.times = None;
+        inner.unread.clear();
     }
 
     /// Forgets every heart time, here and in the file (part of clearing the listening history).
