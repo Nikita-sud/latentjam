@@ -200,6 +200,12 @@ fn is_later_version(version: &str) -> bool {
     }
 }
 
+/// Whether [line] is written in a format later than v5 (told by its first field alone). A later
+/// line that [ListenEvent::parse] reads holds fields after the fourteen this build knows.
+pub(crate) fn is_later_format(line: &str) -> bool {
+    is_later_version(line.split('|').next().unwrap_or(""))
+}
+
 /// `toLongOrNull()?.takeIf { it >= 0 }`.
 fn non_negative(field: &str) -> Option<i64> {
     kotlin::to_long(field).filter(|value| *value >= 0)
