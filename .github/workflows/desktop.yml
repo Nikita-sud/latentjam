@@ -47,6 +47,9 @@ jobs:
     # on Windows arm64 at 75 with every test passed (40 minutes of debug tests, 27.5 of release
     # ones) and the shipped binary still building. Both Windows limits are again about one and a
     # half times what that run needed.
+    # Run 50472363299 was stopped on Linux at 40 with every test passed (36.4 minutes) and the
+    # shipped binary, about 4.3 minutes in the two runs before, still building; Windows x64 took
+    # 75 minutes in it. Linux and Windows x64 get one and a half times those lengths.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -54,10 +57,10 @@ jobs:
         include:
           - name: Linux x86-64
             os: ubuntu-24.04
-            timeout: 40
+            timeout: 60
           - name: Windows x64
             os: windows-2025
-            timeout: 95
+            timeout: 110
           - name: Windows arm64
             os: windows-11-arm
             timeout: 115
