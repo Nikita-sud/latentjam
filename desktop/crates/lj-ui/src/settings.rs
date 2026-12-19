@@ -264,6 +264,21 @@ fn newest_written(file: &Path) -> bool {
         .is_some_and(|n| n.written == n.asked)
 }
 
+impl Settings {
+    /// Returns once every save of the settings in `data_dir` asked for so far has run: whether
+    /// the newest reached the disk (with none asked for, what is there is what there is).
+    pub fn wait_saved(data_dir: &Path) -> bool {
+        let file = path(data_dir);
+        settled(&file);
+        SAVES
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&file)
+            .is_none_or(|n| n.written == n.asked)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
