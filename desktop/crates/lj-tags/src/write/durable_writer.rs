@@ -7,6 +7,11 @@
 // write id holding a '.'), this answers `Failed` instead: a library call must not panic in a build
 // that aborts on panic. The messages Kotlin builds itself are kept word for word; those it takes
 // from an exception carry the `io::Error` text instead.
+//
+// Not in Kotlin: a rewrite asks the replacer first how it can be put in place
+// (`AtomicReplacer::way`). A track with more than one name, or a link whose file is on another
+// volume than the store, is copied over from a verified backup, as a save without a replacer is,
+// so the file itself takes the edit and every name of it keeps showing it.
 
 use std::cell::RefCell;
 use std::io;
@@ -16,7 +21,7 @@ use super::patch_backup::PatchBackup;
 use super::tag_recovery::{Outcome, TagRecovery};
 use super::write_files::{
     is_storage_full, length, read, AppendingSink, AtomicReplacer, FileOps, RecoveryDirectory,
-    TargetFile,
+    ReplaceWay, TargetFile,
 };
 use crate::kt;
 use crate::tag_codec::{self, Codec};
@@ -271,7 +276,12 @@ impl<'a> DurableWriter<'a> {
     fn rewrite(&self, c: &Context, segments: &[OutputSegment]) -> WriteResult {
         let original_length = c.seen_length;
         let new_length = WritePlan::rewrite_length(segments);
-        let atomic = self.replacer.is_some();
+        // A track with other names, or whose file a rename cannot reach, is copied over in place.
+        let atomic = match self.replacer.map(|r| r.way(c.key)) {
+            None | Some(Ok(ReplaceWay::CopyOver)) => false,
+            Some(Ok(ReplaceWay::Rename)) => true,
+            Some(Err(e)) => return WriteResult::failed(message(&e, "the file cannot be replaced")),
+        };
         let store_needed = new_length + if atomic { 0 } else { original_length } + REWRITE_MARGIN;
         if self.directory.free_bytes() < store_needed {
             return WriteResult::NotEnoughSpace;

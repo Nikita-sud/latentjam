@@ -12,5 +12,10 @@ publish.workspace = true
 [dependencies]
 lj-mkv.workspace = true
 
+# The rename replacer carries a track's extended attributes and access list to the file that
+# replaces it (`write/std_files.rs`). Already in the build through the sound and window libraries.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 lj-mkv = { workspace = true, features = ["mux"] }
