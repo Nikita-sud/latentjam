@@ -274,15 +274,16 @@ impl HistoryRecorder {
     /// The restore is over: the log is read again as it now is on disk, and the listens kept back
     /// meanwhile are written to it.
     pub fn release(&mut self) {
-        let held = self.held.take();
+        let mut held = self.held.take().unwrap_or_default();
         // As every write: no restore commits between the reading of the log and the appends.
         let _data = lj_backup::device::lock_data();
         self.generation = lj_backup::device::restore_generation();
         self.history.reload();
         if self.held_on_disk {
+            held = self.not_on_disk(held);
             self.add_held_listens();
         }
-        for event in held.into_iter().flatten() {
+        for event in held {
             let recorded = self.as_written(event);
             if let Err(e) = self.history.record(recorded) {
                 eprintln!("[history] a listen could not be written: {e}");
@@ -294,14 +295,48 @@ impl HistoryRecorder {
     /// go into the log at the next start, after the restore was finished or undone; only those
     /// that could not be put there are written now, as at the end of the restore.
     pub fn quit(&mut self) {
-        let Some(held) = self.held.as_mut() else {
+        let Some(held) = self.held.take() else {
             return;
+        };
+        let mut held = if self.held_on_disk {
+            self.not_on_disk(held)
+        } else {
+            held
         };
         let file = &mut self.held_file;
         held.retain(|event| file.append(&event.serialize()).is_err());
-        if !held.is_empty() {
+        self.held = Some(held);
+        if self.held.as_ref().is_some_and(|h| !h.is_empty()) {
             self.release();
         }
+    }
+
+    /// `events` (listens held in memory) without those the held file already holds: an append
+    /// that failed after its line was written (at the sync) left the listen in both. Told apart
+    /// as [`add_held_listens`](Self::add_held_listens) tells them from the log's, one for one.
+    /// When the file cannot be read all are kept: a listen twice rather than none.
+    fn not_on_disk(&mut self, mut events: Vec<ListenEvent>) -> Vec<ListenEvent> {
+        if events.is_empty() {
+            return events;
+        }
+        let mut on_disk: HashMap<ListenEvent, usize> = HashMap::new();
+        let read = self.held_file.read_each(&mut |line| {
+            if let Some(event) = ListenEvent::parse(line) {
+                *on_disk.entry(event).or_default() += 1;
+            }
+        });
+        if let Err(e) = read {
+            eprintln!("[history] the held listens could not be read; those in memory stay: {e}");
+            return events;
+        }
+        events.retain(|event| match on_disk.get_mut(event).filter(|n| **n > 0) {
+            Some(count) => {
+                *count -= 1;
+                false
+            }
+            None => true,
+        });
+        events
     }
 
     /// Adds the listens of [`HELD_LISTENS_FILE`] to the log, in their order, and removes the file;
@@ -1054,6 +1089,35 @@ mod tests {
         recorder.held_on_disk = true;
         assert!(recorder.forget().is_err());
         assert_eq!(ids(&recorder), ["before"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An append to the held file that failed at its sync after the line was written: the listen
+    /// is on disk and in memory, and is written into the log once.
+    #[test]
+    fn a_held_listen_both_on_disk_and_in_memory_is_written_once() {
+        let dir = scratch("held-dup-release");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.hold();
+        recorder.write(listen("a", 3_000), false, 3_000);
+        recorder.held.as_mut().unwrap().push(listen("a", 3_000));
+        recorder.release();
+        assert_eq!(ids(&recorder), ["a"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same at a quit during the hold: the next start adds it once.
+    #[test]
+    fn a_held_listen_both_on_disk_and_in_memory_is_kept_once_at_a_quit() {
+        let dir = scratch("held-dup-quit");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.hold();
+        recorder.write(listen("a", 3_000), false, 3_000);
+        recorder.held.as_mut().unwrap().push(listen("a", 3_000));
+        recorder.quit();
+        drop(recorder);
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["a"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
