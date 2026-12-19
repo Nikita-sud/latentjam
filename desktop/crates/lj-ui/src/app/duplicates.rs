@@ -869,7 +869,7 @@ impl App {
 
     /// The lists, hearts and listens read anew after a merge or its undo wrote them.
     fn reload_after_duplicates(&mut self) -> Task<Message> {
-        let mut stores = super::data::Stores::open(&self.deps.dirs.data);
+        let mut stores = super::data::Stores::reopened(&self.deps.dirs.data, &self.x.stores);
         stores.lists_revision += self.x.stores.lists_revision + 1;
         stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
         self.x.stores = stores;
