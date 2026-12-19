@@ -383,15 +383,25 @@ fn decode_picture(path: &Path) -> Option<image::RgbaImage> {
     decode_bytes(&fs::read(path).ok()?)
 }
 
+/// An embedded cover, or a picture file of its own, as the window keeps it
+/// ([`decode_within`] with the tag readers' bound).
+fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
+    decode_within(bytes, lj_tags::MAX_COVER_BYTES as usize)
+}
+
 /// JPEG and PNG by our own decoder; WebP, GIF (its first frame), BMP and HEIC through the
 /// system's where it has one (`lj_platform::pictures`), bounded the same: what is kept is at most
 /// [`MAX_EDGE`] on its longer side (the phone's ceiling). A larger JPEG or PNG is decoded scaled
 /// down by the system's decoder (macOS, Windows), else ([`Plan`]) at full size only when that
 /// is at most twice the ceiling, and scaled down at once; past that, for a damaged picture and
 /// for a JPEG or PNG cut short (whose missing rows a decoder may give blank:
-/// `lj_platform::pictures::whole`), nothing (the placeholder shows).
-fn decode_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let max_input = lj_tags::MAX_COVER_BYTES as usize;
+/// `lj_platform::pictures::whole`), nothing (the placeholder shows). More than `max_input`
+/// bytes is refused unread. Every picture the window shows goes through here: covers in the
+/// files and the pictures picked for a cover (`app::coverpick`).
+pub(crate) fn decode_within(bytes: &[u8], max_input: usize) -> Option<image::RgbaImage> {
+    if bytes.len() > max_input {
+        return None;
+    }
     match image::guess_format(bytes) {
         Ok(format @ (image::ImageFormat::Jpeg | image::ImageFormat::Png)) => {
             if lj_platform::pictures::whole::cut_short(bytes) {
