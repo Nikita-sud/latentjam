@@ -745,3 +745,12 @@ pt-PT: O LatentJam já está em execução com a pasta de dados %1$s, por isso e
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 pt-PT: Os duplicados estão a ser fundidos. Nada foi alterado; tente novamente dentro de momentos.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+pt-PT.one: Lista guardada como %1$s. %2$d das faixas não está neste computador e ficou de fora.
+pt-PT.other: Lista guardada como %1$s. %2$d das faixas não estão neste computador e ficaram de fora.

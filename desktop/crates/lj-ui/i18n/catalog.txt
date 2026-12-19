@@ -263,6 +263,11 @@ relative_paths_body = settings_playlist_relative_paths_body
 m3u_files : M3U playlists
 ## After "Export as M3U" wrote the file; %1$s is the file's name.
 m3u_exported : Playlist saved as %1$s
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+m3u_exported_left_out :one Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+m3u_exported_left_out :other Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
 ## A snackbar: Export as M3U was asked for while the favourites (or the playlists) file could not
 ## be read; no file was written.
 export_list_unreadable : This list can't be read right now, so it was not exported. Nothing was written.

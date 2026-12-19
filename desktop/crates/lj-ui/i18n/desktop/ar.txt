@@ -761,3 +761,16 @@ ar: LatentJam يعمل بالفعل باستخدام مجلد البيانات %
 ## the duplicates the listener merged are still being written; nothing was changed.
 en: Duplicates are being merged. Nothing was changed; try again in a moment.
 ar: جارٍ دمج النسخ المكررة. لم يتغير شيء؛ حاول مرة أخرى بعد قليل.
+
+[m3u_exported_left_out]
+## After "Export as M3U" wrote the file, when some of the list's tracks have no file on this
+## computer (gone, on a drive not connected, or a phone's track that was never here) and are not
+## in it; %1$s is the file's name, %2$d how many were left out.
+en.one: Playlist saved as %1$s. %2$d of its tracks isn't on this computer and was left out.
+en.other: Playlist saved as %1$s. %2$d of its tracks aren't on this computer and were left out.
+ar.zero: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطع منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+ar.one: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطع منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+ar.two: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطعان منها غير موجودين على هذا الكمبيوتر ولم يُضمَّنا.
+ar.few: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقاطع منها غير موجودة على هذا الكمبيوتر ولم تُضمَّن.
+ar.many: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطعًا منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.
+ar.other: تم حفظ قائمة التشغيل باسم %1$s. %2$d مقطع منها غير موجود على هذا الكمبيوتر ولم يُضمَّن.

@@ -48,7 +48,8 @@ pub enum M3 {
     /// "Export as M3U" of a playlist (its id), or of Favorites (`None`).
     Export(Option<String>),
     ExportTo(Arc<Export>, Option<PathBuf>),
-    Exported(Result<String, String>),
+    /// The file's name and how many of the list's tracks it left out, or why it failed.
+    Exported(Result<(String, usize), String>),
     RelativePaths(bool),
 }
 
@@ -166,6 +167,9 @@ pub struct Export {
     /// What the chooser offers (`export_file_name`).
     pub file_name: String,
     pub tracks: Vec<lj_library::Track>,
+    /// The list's rows left out: tracks whose file this program does not know (not found by a
+    /// scan: gone, on a drive not there, or a phone's track that never was here).
+    pub left_out: usize,
     pub relative: bool,
 }
 
@@ -225,11 +229,66 @@ pub fn split_playlists(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
         .partition(|p| p.to_str().is_some_and(is_m3u_file_name) && p.is_file())
 }
 
+/// The tracks of `ids` with a file this program knows, in order: those the library shows, and
+/// those it keeps out of sight (removed from LatentJam, a file being repaired), which are still
+/// the list's; and how many have no known file.
+pub fn export_tracks(
+    ids: &[String],
+    shown: impl Fn(&str) -> Option<lj_library::Track>,
+    scanned: &[lj_core::Track],
+    album_folders: &HashSet<String>,
+) -> (Vec<lj_library::Track>, usize) {
+    let mut out = Vec::with_capacity(ids.len());
+    let mut unseen: Vec<(usize, &str)> = Vec::new();
+    for id in ids {
+        match shown(id) {
+            Some(t) => out.push(Some(t)),
+            None => {
+                unseen.push((out.len(), id));
+                out.push(None);
+            }
+        }
+    }
+    if !unseen.is_empty() {
+        let wanted: HashSet<&str> = unseen.iter().map(|(_, id)| *id).collect();
+        let found: HashMap<&str, lj_library::Track> = scanned
+            .iter()
+            .filter(|t| wanted.contains(t.id.0.as_str()))
+            .map(|t| {
+                (
+                    t.id.0.as_str(),
+                    Arc::new(super::library::descriptor(t, album_folders)),
+                )
+            })
+            .collect();
+        for (at, id) in unseen {
+            out[at] = found.get(id).cloned();
+        }
+    }
+    let left_out = out.iter().filter(|t| t.is_none()).count();
+    (out.into_iter().flatten().collect(), left_out)
+}
+
 fn m3(m: M3) -> Message {
     Message::M3u(m)
 }
 
 impl App {
+    fn export_tracks(&self, ids: &[String]) -> (Vec<lj_library::Track>, usize) {
+        let marks: HashSet<String> = self.settings.album_folders.iter().cloned().collect();
+        export_tracks(
+            ids,
+            |id| {
+                self.lib
+                    .by_id
+                    .get(id)
+                    .and_then(|&i| self.lib.tracks.get(i).cloned())
+            },
+            &self.x.scanned,
+            &marks,
+        )
+    }
+
     pub(super) fn update_m3u(&mut self, m: M3) -> Task<Message> {
         match m {
             M3::Import => Task::perform(
@@ -363,15 +422,12 @@ impl App {
                         self.x.stores.favorite_list.clone(),
                     ),
                 };
-                let tracks: Vec<lj_library::Track> = ids
-                    .iter()
-                    .filter_map(|t| self.lib.by_id.get(t))
-                    .filter_map(|&i| self.lib.tracks.get(i).cloned())
-                    .collect();
+                let (tracks, left_out) = self.export_tracks(&ids);
                 let export = Arc::new(Export {
                     file_name: export_file_name(&name),
                     name,
                     tracks,
+                    left_out,
                     relative: self.settings.relative_playlist_paths,
                 });
                 let offered = export.file_name.clone();
@@ -390,10 +446,13 @@ impl App {
             }
             M3::ExportTo(_, None) => Task::none(),
             M3::ExportTo(export, Some(target)) => run_blocking(
-                move || write_file(&export, &target),
+                move || write_file(&export, &target).map(|file| (file, export.left_out)),
                 |r| m3(M3::Exported(r)),
             ),
-            M3::Exported(Ok(file)) => self.show_snack(s::m3u_exported(&file)),
+            M3::Exported(Ok((file, 0))) => self.show_snack(s::m3u_exported(&file)),
+            M3::Exported(Ok((file, left_out))) => {
+                self.show_snack(s::m3u_exported_left_out(&file, left_out))
+            }
             M3::Exported(Err(e)) => {
                 eprintln!("[m3u] playlist not written: {e}");
                 self.show_snack(s::manage_failed().to_string())
@@ -404,5 +463,55 @@ impl App {
                 Task::none()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn core(id: &str) -> lj_core::Track {
+        lj_core::Track {
+            id: lj_core::TrackId(id.to_owned()),
+            path: PathBuf::from(format!("/music/{id}.flac")),
+            title: id.to_uppercase(),
+            artists: vec!["Artist".to_owned()],
+            album: None,
+            album_artist: None,
+            track_number: None,
+            disc_number: None,
+            year: None,
+            genre: None,
+            duration_ms: 1_000,
+            file_size: 1,
+            mtime_ms: 0,
+        }
+    }
+
+    #[test]
+    fn an_export_writes_every_track_whose_file_is_known_and_counts_the_rest() {
+        // "a" is shown; "h" is out of sight (removed from LatentJam, or a file being repaired)
+        // but scanned; "gone" was never found by a scan here.
+        let scanned = [core("a"), core("h")];
+        let shown = |id: &str| {
+            (id == "a").then(|| {
+                Arc::new(super::super::library::descriptor(
+                    &scanned[0],
+                    &HashSet::new(),
+                ))
+            })
+        };
+        let ids: Vec<String> = ["h", "gone", "a", "h"].map(str::to_owned).to_vec();
+        let (tracks, left_out) = export_tracks(&ids, shown, &scanned, &HashSet::new());
+        assert_eq!(
+            tracks.iter().map(|t| t.id.0.as_str()).collect::<Vec<_>>(),
+            ["h", "a", "h"],
+            "in the list's order, each row as it is"
+        );
+        assert_eq!(left_out, 1);
+        assert_eq!(
+            s::m3u_exported_left_out("Mix.m3u8", 2),
+            "Playlist saved as Mix.m3u8. 2 of its tracks aren't on this computer and were left out."
+        );
     }
 }

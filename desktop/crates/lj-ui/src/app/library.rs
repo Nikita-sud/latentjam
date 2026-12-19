@@ -140,7 +140,10 @@ fn folder_name(t: &lj_core::Track) -> Option<String> {
         .map(|n| n.to_string_lossy().into_owned())
 }
 
-fn descriptor(t: &lj_core::Track, album_folders: &HashSet<String>) -> lj_library::TrackDescriptor {
+pub(super) fn descriptor(
+    t: &lj_core::Track,
+    album_folders: &HashSet<String>,
+) -> lj_library::TrackDescriptor {
     let artist = t.artist_line();
     // In a folder marked "show as an album", a song whose tags name no album takes the folder's
     // name (AlbumFolders.kt); every other song keeps what its tags say.
