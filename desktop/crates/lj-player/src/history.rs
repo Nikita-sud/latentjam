@@ -18,7 +18,9 @@
 //! log line per listen, appended and synced as the log is. Once the restore is over
 //! ([`HistoryRecorder::release`]), and at the next start when the program was stopped before
 //! that, the listens there are added to the log and the file goes. The file is in no backup and
-//! no restore touches it; it exists only while it holds listens not yet in the log.
+//! no restore touches it; it exists only while it holds listens not yet in the log. A quit
+//! during the restore that finds that file refusing a listen puts it in a second one beside it
+//! ([`HELD_LISTENS_SPARE_FILE`]), added at the next start the same way.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -41,6 +43,11 @@ pub const PAUSE_SETTLE_MS: i64 = 1_000;
 /// not carry it: its listens are carried once they are in the log, which they are before the
 /// next listen is written and at the next start.
 pub const HELD_LISTENS_FILE: &str = "listening_history.held.log";
+
+/// Beside [`HELD_LISTENS_FILE`], as it is: the listens a quit during a restore could not append
+/// to that file (it refused them while the program ran too), so the quit need not write them into
+/// the log the restore is replacing. Added to the log with that file's, after them.
+pub const HELD_LISTENS_SPARE_FILE: &str = "listening_history.held.spare.log";
 
 /// What the history needs of one player state.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,7 +88,9 @@ pub struct HistoryRecorder {
     held: Option<Vec<ListenEvent>>,
     /// [`HELD_LISTENS_FILE`], appended to while the log is held.
     held_file: FileHistoryStore,
-    /// The held listens' file may hold listens not yet in the log: written to in this run, or
+    /// [`HELD_LISTENS_SPARE_FILE`], appended to by a quit only.
+    spare_file: FileHistoryStore,
+    /// The held listens' files may hold listens not yet in the log: written to in this run, or
     /// found at the start, and not yet emptied into the log.
     held_on_disk: bool,
     /// [`lj_backup::device::restore_generation`] when the log in memory was read: a restore
@@ -98,6 +107,17 @@ pub struct HistoryRecorder {
     /// Tests: the held listens' files cannot be removed (a busy file on Windows).
     #[cfg(test)]
     held_delete_fails: bool,
+}
+
+/// Whether `event` is one of `counts` not yet matched: if so, it is matched now (one for one).
+fn one_of(counts: &mut HashMap<ListenEvent, usize>, event: &ListenEvent) -> bool {
+    match counts.get_mut(event).filter(|n| **n > 0) {
+        Some(count) => {
+            *count -= 1;
+            true
+        }
+        None => false,
+    }
 }
 
 fn listen_start(cause: Option<StartCause>) -> Option<ListenStart> {
@@ -123,7 +143,9 @@ impl HistoryRecorder {
     pub fn in_directory(data_dir: &Path) -> HistoryRecorder {
         let held_file = FileHistoryStore::new(data_dir.join(HELD_LISTENS_FILE));
         // One look at the folder; nothing more unless a stop left held listens.
-        let held_on_disk = std::fs::symlink_metadata(held_file.path()).is_ok();
+        let spare_file = FileHistoryStore::new(data_dir.join(HELD_LISTENS_SPARE_FILE));
+        let held_on_disk = std::fs::symlink_metadata(held_file.path()).is_ok()
+            || std::fs::symlink_metadata(spare_file.path()).is_ok();
         let mut recorder = HistoryRecorder {
             tracker: HistorySessionTracker::default(),
             history: Arc::new(ListeningHistory::new(FileHistoryStore::in_directory(
@@ -136,6 +158,7 @@ impl HistoryRecorder {
             ignored: None,
             held: None,
             held_file,
+            spare_file,
             held_on_disk,
             generation: lj_backup::device::restore_generation(),
             smart_log: Arc::new(SmartLogRecorder::in_directory(data_dir)),
@@ -216,8 +239,11 @@ impl HistoryRecorder {
         let _data = lj_backup::device::lock_data();
         self.read_again_after_a_restore();
         if self.held_on_disk {
-            let path = self.held_file.path().to_path_buf();
-            self.held_on_disk = !self.clear_held(&path)?;
+            let mut gone = true;
+            for path in self.held_paths() {
+                gone &= self.clear_held(&path)?;
+            }
+            self.held_on_disk = !gone;
         }
         if let Some(held) = self.held.as_mut() {
             held.clear();
@@ -291,27 +317,59 @@ impl HistoryRecorder {
         }
     }
 
-    /// Quitting: a restore that still holds the log keeps holding it. Its listens are on disk and
-    /// go into the log at the next start, after the restore was finished or undone; only those
-    /// that could not be put there are written now, as at the end of the restore.
+    /// Quitting: a restore that still holds the log keeps holding it, and may still replace it
+    /// (it runs on its own thread, and plans again when the log changed under it): the held
+    /// files are not emptied into it. Their listens go into the log at the next start, after the
+    /// restore was finished or undone. A listen held in memory only is appended to the held file
+    /// again, or else to [`HELD_LISTENS_SPARE_FILE`]; one neither takes is written into the log as
+    /// the last way left (a merge, or a restore that never commits, keeps it there; a replace
+    /// does not).
     pub fn quit(&mut self) {
         let Some(held) = self.held.take() else {
             return;
         };
-        let mut held = if self.held_on_disk {
+        let held = if self.held_on_disk {
             self.not_on_disk(held)
         } else {
             held
         };
-        let file = &mut self.held_file;
-        held.retain(|event| file.append(&event.serialize()).is_err());
-        self.held = Some(held);
-        if self.held.as_ref().is_some_and(|h| !h.is_empty()) {
-            self.release();
+        let mut refused = Vec::new();
+        for event in held {
+            let line = event.serialize();
+            match self.held_file.append(&line) {
+                Ok(()) => self.held_on_disk = true,
+                Err(e) => match self.spare_file.append(&line) {
+                    Ok(()) => self.held_on_disk = true,
+                    Err(spare) => {
+                        eprintln!("[history] a held listen is kept in no file ({e}; {spare})");
+                        refused.push(event);
+                    }
+                },
+            }
+        }
+        self.held = Some(Vec::new());
+        if refused.is_empty() {
+            return;
+        }
+        let _data = lj_backup::device::lock_data();
+        self.read_again_after_a_restore();
+        for event in refused {
+            let recorded = self.as_written(event);
+            if let Err(e) = self.history.record(recorded) {
+                eprintln!("[history] a held listen is lost: {e}");
+            }
         }
     }
 
-    /// `events` (listens held in memory) without those the held file already holds: an append
+    /// The held listens' files: [`HELD_LISTENS_FILE`] and [`HELD_LISTENS_SPARE_FILE`].
+    fn held_paths(&self) -> [PathBuf; 2] {
+        [
+            self.held_file.path().to_path_buf(),
+            self.spare_file.path().to_path_buf(),
+        ]
+    }
+
+    /// `events` (listens held in memory) without those the held files already hold: an append
     /// that failed after its line was written (at the sync) left the listen in both. Told apart
     /// as [`add_held_listens`](Self::add_held_listens) tells them from the log's, one for one.
     /// When the file cannot be read all are kept: a listen twice rather than none.
@@ -320,50 +378,60 @@ impl HistoryRecorder {
             return events;
         }
         let mut on_disk: HashMap<ListenEvent, usize> = HashMap::new();
-        let read = self.held_file.read_each(&mut |line| {
-            if let Some(event) = ListenEvent::parse(line) {
-                *on_disk.entry(event).or_default() += 1;
+        for file in [&mut self.held_file, &mut self.spare_file] {
+            let read = file.read_each(&mut |line| {
+                if let Some(event) = ListenEvent::parse(line) {
+                    *on_disk.entry(event).or_default() += 1;
+                }
+            });
+            if let Err(e) = read {
+                eprintln!(
+                    "[history] the held listens could not be read; those in memory stay: {e}"
+                );
+                return events;
             }
-        });
-        if let Err(e) = read {
-            eprintln!("[history] the held listens could not be read; those in memory stay: {e}");
-            return events;
         }
-        events.retain(|event| match on_disk.get_mut(event).filter(|n| **n > 0) {
-            Some(count) => {
-                *count -= 1;
-                false
-            }
-            None => true,
-        });
+        events.retain(|event| !one_of(&mut on_disk, event));
         events
     }
 
-    /// Adds the listens of [`HELD_LISTENS_FILE`] to the log, in their order, and removes the file;
-    /// called holding the data folder's lock, with the log read as it is on disk. Safe to stop at
-    /// any point: a listen of the file that the log already holds (an adding a stop cut short) is
-    /// not added again, and the file goes only once every listen of it is in the log.
+    /// Adds the listens of [`HELD_LISTENS_FILE`], then those of [`HELD_LISTENS_SPARE_FILE`], to
+    /// the log, in their order, and removes the files; called holding the data folder's lock,
+    /// with the log read as it is on disk. Safe to stop at any point: a listen of the files that
+    /// the log already holds (an adding a stop cut short) is not added again, and the files go
+    /// only once every listen of them is in the log. A listen of the spare file that the first
+    /// holds too (an append there that failed only at its sync) is one listen.
     ///
     /// A listen is told apart by all its fields: two listens of one track that started in the
-    /// same millisecond and played as long are one. A line of the file that is no listen (a
-    /// damaged one, the end of a write a stop cut off) is not lost: the file is kept aside, under
-    /// `<name>.bad`, instead of removed.
+    /// same millisecond and played as long are one. A line of a file that is no listen (a
+    /// damaged one, the end of a write a stop cut off) is not lost: that file is kept aside,
+    /// under `<name>.bad`, instead of removed.
     fn add_held_listens(&mut self) {
-        let mut events = Vec::new();
-        let mut unreadable = 0usize;
-        let read = self
-            .held_file
-            .read_each(&mut |line| match ListenEvent::parse(line) {
+        let mut read: [(Vec<ListenEvent>, usize); 2] = Default::default();
+        for (file, (events, unreadable)) in [&mut self.held_file, &mut self.spare_file]
+            .into_iter()
+            .zip(read.iter_mut())
+        {
+            let done = file.read_each(&mut |line| match ListenEvent::parse(line) {
                 Some(event) => events.push(event),
                 None if line.trim().is_empty() => {}
-                None => unreadable += 1,
+                None => *unreadable += 1,
             });
-        if let Err(e) = read {
-            eprintln!("[history] the held listens could not be read; they stay for later: {e}");
-            return;
+            if let Err(e) = done {
+                eprintln!("[history] the held listens could not be read; they stay for later: {e}");
+                return;
+            }
+        }
+        let [(mut events, unreadable), (spare, spare_unreadable)] = read;
+        if !spare.is_empty() {
+            let mut in_held: HashMap<ListenEvent, usize> = HashMap::new();
+            for event in &events {
+                *in_held.entry(event.clone()).or_default() += 1;
+            }
+            events.extend(spare.into_iter().filter(|e| !one_of(&mut in_held, e)));
         }
         let events: Vec<ListenEvent> = events.into_iter().map(|e| self.as_written(e)).collect();
-        // The listens of the log that one of the file could be: those of its start times.
+        // The listens of the log that one of the files could be: those of its start times.
         let starts: HashSet<i64> = events.iter().map(|e| e.started_at_ms).collect();
         let mut in_log: HashMap<ListenEvent, usize> = HashMap::new();
         match self.history.all_events() {
@@ -378,8 +446,7 @@ impl HistoryRecorder {
             }
         }
         for event in events {
-            if let Some(count) = in_log.get_mut(&event).filter(|n| **n > 0) {
-                *count -= 1;
+            if one_of(&mut in_log, &event) {
                 continue;
             }
             if let Err(e) = self.history.record(event) {
@@ -387,16 +454,21 @@ impl HistoryRecorder {
                 return;
             }
         }
-        let path = self.held_file.path().to_path_buf();
-        let gone = if unreadable > 0 {
-            lj_core::atomic_file::keep_aside(&path, "history").map(drop)
-        } else {
-            self.delete_held(&path)
-        };
-        match gone {
-            Ok(()) => self.held_on_disk = false,
+        let mut all_gone = true;
+        for (path, unreadable) in self.held_paths().iter().zip([unreadable, spare_unreadable]) {
+            let gone = if unreadable > 0 {
+                lj_core::atomic_file::keep_aside(path, "history").map(drop)
+            } else {
+                self.delete_held(path)
+            };
             // Every listen of it is in the log: the next adding finds them there.
-            Err(e) => eprintln!("[history] the held listens' file stays: {e}"),
+            if let Err(e) = gone {
+                eprintln!("[history] the held listens' file stays: {e}");
+                all_gone = false;
+            }
+        }
+        if all_gone {
+            self.held_on_disk = false;
         }
     }
 
@@ -1118,6 +1190,70 @@ mod tests {
         drop(recorder);
         let recorder = HistoryRecorder::in_directory(&dir);
         assert_eq!(ids(&recorder), ["a"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Quitting while the restore still runs, one held listen in memory only (its append failed)
+    /// and the held file still refusing appends: the held file is not emptied into the log the
+    /// restore is about to replace. Both listens are there after the restore and the next start.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_during_a_hold_with_a_listen_in_memory_leaves_the_held_file_alone() {
+        let dir = scratch("held-quit-memory");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.hold();
+        recorder.write(listen("a", 3_000), false, 3_000);
+        let held = dir.join(HELD_LISTENS_FILE);
+        let mut readonly = std::fs::metadata(&held).unwrap().permissions();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&held, readonly).unwrap();
+        recorder.write(listen("b", 4_000), false, 4_000);
+        assert_eq!(recorder.held.as_ref().map(Vec::len), Some(1));
+        recorder.quit();
+        assert!(!dir.join("listening_history.log").exists());
+        restore_log(&dir, &(listen("restored", 2_000).serialize() + "\n"));
+        drop(recorder);
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["restored", "a", "b"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Neither held file takes the listen held in memory at the quit: it is written into the log
+    /// as the last way left, and the held file, still not emptied into it, stays for the next start.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_whose_held_files_refuse_a_listen_writes_that_one_into_the_log() {
+        let dir = scratch("held-quit-refused");
+        let mut recorder = HistoryRecorder::in_directory(&dir);
+        recorder.hold();
+        recorder.write(listen("a", 3_000), false, 3_000);
+        let held = dir.join(HELD_LISTENS_FILE);
+        let mut readonly = std::fs::metadata(&held).unwrap().permissions();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&held, readonly).unwrap();
+        std::fs::create_dir(dir.join(HELD_LISTENS_SPARE_FILE)).unwrap();
+        recorder.write(listen("b", 4_000), false, 4_000);
+        recorder.quit();
+        assert_eq!(ids(&recorder), ["b"]);
+        assert_eq!(
+            std::fs::read_to_string(&held).unwrap(),
+            listen("a", 3_000).serialize() + "\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A spare file left by a quit: its listens come after the held file's, one that is in both
+    /// is added once, and both files go.
+    #[test]
+    fn the_spare_held_file_is_added_after_the_held_one() {
+        let dir = scratch("held-spare");
+        let (a, b) = (listen("a", 3_000), listen("b", 4_000));
+        std::fs::write(dir.join(HELD_LISTENS_FILE), a.serialize() + "\n").unwrap();
+        let spare = format!("{}\n{}\n", a.serialize(), b.serialize());
+        std::fs::write(dir.join(HELD_LISTENS_SPARE_FILE), spare).unwrap();
+        let recorder = HistoryRecorder::in_directory(&dir);
+        assert_eq!(ids(&recorder), ["a", "b"]);
+        assert_eq!(names_in(&dir), ["listening_history.log"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
