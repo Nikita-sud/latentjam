@@ -206,3 +206,119 @@ fn the_lyrics_panel_keeps_the_sung_line_a_third_down_and_a_click_plays_from_a_li
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_lyrics_button_shows_only_for_a_song_with_lyrics_or_while_the_panel_is_open() {
+    let root = scratch("lyrics-button");
+    let (mut a, _) = App::boot(deps(&root));
+    let songs = tracks();
+    let first = TrackDescriptor::from(&songs[0]);
+    let id = first.id.0.clone();
+    a.ps.track = Some(first);
+    // Not read yet, then read without lyrics: no button (NowPlayingScreen.kt:542-553).
+    assert!(!a.lyrics_button());
+    let _ = a.update(Message::Lyrics(id.clone(), None));
+    assert!(!a.lyrics_button());
+    let _ = a.update(Message::Lyrics(id, Some(song_words())));
+    assert!(a.lyrics_button());
+    // The lyrics read are another song's: none for this one yet.
+    a.ps.track = Some(TrackDescriptor::from(&songs[1]));
+    assert!(!a.lyrics_button());
+    // The open panel keeps the button that closes it.
+    a.panel = Some(Panel::Lyrics);
+    assert!(a.lyrics_button());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The texts of the window's overlays (the scrub bubble, an open tooltip) as laid out now.
+fn floating(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
+    struct Texts(Vec<(String, Rectangle)>);
+    impl Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+            self.0.push((text.to_string(), bounds));
+        }
+    }
+    let mut root = app.view();
+    let mut tree = Tree::new(&root);
+    let node = root
+        .as_widget_mut()
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
+    let viewport = Rectangle::with_size(app.size);
+    let mut found = Texts(Vec::new());
+    if let Some(mut overlay) =
+        root.as_widget_mut()
+            .overlay(&mut tree, Layout::new(&node), r, &viewport, Vector::ZERO)
+    {
+        let node = overlay.as_overlay_mut().layout(r, app.size);
+        overlay
+            .as_overlay_mut()
+            .operate(Layout::new(&node), r, &mut found);
+    }
+    found.0
+}
+
+/// While the seek line is held, a bubble over its handle shows the time there and the lyric line
+/// sung there, in the bar and in the big player (PlayerSeekBar.kt:126-133, 273-286); with lyrics
+/// that do not know their times, the time alone; at rest and once let go, nothing.
+#[test]
+fn a_held_seek_line_shows_the_time_and_the_lyric_line_over_its_handle() {
+    let root = scratch("scrub-bubble");
+    let r = renderer();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let songs = tracks();
+    let lib = Lib::build(Arc::from(songs.clone()));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, Arc::new(lib)));
+    a.size = Size::new(1280.0, 800.0);
+    let playing = TrackDescriptor::from(&songs[0]);
+    let id = playing.id.0.clone();
+    a.ps.track = Some(playing);
+    a.ps.duration_ms = 200_000;
+    a.ps.position_ms = 0;
+    let _ = a.update(Message::Lyrics(id.clone(), Some(song_words())));
+    assert!(floating(&r, &a).is_empty(), "nothing floats at rest");
+
+    // Held at 0:31: line 10 is sung from 0:30.
+    let _ = a.update(Message::SeekPreview(31_000.0));
+    let time = crate::strings::time(31_000);
+    for big in [false, true] {
+        let _ = a.update(Message::BigPlayer(big));
+        let shown = floating(&r, &a);
+        let words: Vec<&str> = shown.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(words, [time.as_str(), "Line 10"], "big: {big}");
+        // Above the row: the row's own position label (the held time) is under the bubble.
+        let label = texts(&r, &a)
+            .into_iter()
+            .filter(|(t, _)| *t == time)
+            .map(|(_, b)| b)
+            .max_by(|x, y| x.y.total_cmp(&y.y))
+            .expect("the position under the line");
+        let bubble = shown[1].1;
+        assert!(
+            bubble.y + bubble.height < label.y,
+            "{bubble:?} over {label:?}"
+        );
+    }
+
+    // Lyrics without times: the time alone.
+    let plain = Lyrics {
+        lines: vec![LyricLine {
+            time_ms: None,
+            text: "Words".into(),
+        }],
+    };
+    let _ = a.update(Message::Lyrics(id, Some(plain)));
+    let shown = floating(&r, &a);
+    assert_eq!(
+        shown.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+        [time.as_str()]
+    );
+    // Let go: gone.
+    let _ = a.update(Message::SeekCommit);
+    assert!(floating(&r, &a).is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

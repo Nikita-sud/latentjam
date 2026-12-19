@@ -285,11 +285,15 @@ enum Input {
 struct Shared {
     status: Mutex<Status>,
     revision: AtomicU64,
-    watchers: Mutex<Vec<Watcher>>,
+    watchers: Mutex<Vec<WatchWhile>>,
 }
 
 /// Told of each new status, on the scheduler's thread.
 pub type Watcher = Box<dyn Fn(&Status) + Send>;
+
+/// Told of each new status, on the scheduler's thread, until it answers false (its listener is
+/// gone): then it is dropped.
+pub type WatchWhile = Box<dyn FnMut(&Status) -> bool + Send>;
 
 /// The scheduler. Dropping it stops the analysis and waits for it (as [`shutdown`](Self::shutdown)).
 pub struct Analysis {
@@ -378,14 +382,24 @@ impl Analysis {
     /// Calls `watch` with the status now and with every change after, on the scheduler's thread
     /// (keep it short: it holds the scheduler).
     pub fn watch(&self, watch: Watcher) {
+        self.watch_while(Box::new(move |s| {
+            watch(s);
+            true
+        }));
+    }
+
+    /// As [`watch`](Self::watch), until `watch` answers false: it is dropped then, and told
+    /// nothing more (a window's watcher, which ends with its window).
+    pub fn watch_while(&self, mut watch: WatchWhile) {
         // Under the watchers' lock: a change published meanwhile reaches it after this status.
         let mut watchers = self
             .shared
             .watchers
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        watch(&self.status());
-        watchers.push(watch);
+        if watch(&self.status()) {
+            watchers.push(watch);
+        }
     }
 
     /// A copy of the status.
@@ -558,14 +572,24 @@ impl Scheduler {
     fn run(mut self, rx: &Receiver<Input>) {
         loop {
             let now = Instant::now();
-            let mut wake = now + Duration::from_secs(1);
-            for at in [self.linger_until, self.restart_at, Some(self.next_power)]
-                .into_iter()
-                .flatten()
-            {
-                wake = wake.min(at);
-            }
-            match rx.recv_timeout(wake.saturating_duration_since(now)) {
+            let input = if self.at_rest() {
+                // Nothing runs, nothing is due: no wake until an input comes. The power supply,
+                // not read while at rest, is read before the input is handled (a pass it starts
+                // knows the battery, as one started from the timed reads did).
+                let input = rx.recv().map_err(|_| RecvTimeoutError::Disconnected);
+                self.read_power(Instant::now());
+                input
+            } else {
+                let mut wake = now + Duration::from_secs(1);
+                for at in [self.linger_until, self.restart_at, Some(self.next_power)]
+                    .into_iter()
+                    .flatten()
+                {
+                    wake = wake.min(at);
+                }
+                rx.recv_timeout(wake.saturating_duration_since(now))
+            };
+            match input {
                 Ok(Input::Shutdown(ack)) => {
                     self.stop(rx);
                     let _ = ack.send(());
@@ -585,6 +609,16 @@ impl Scheduler {
 
     fn job_running(&self) -> bool {
         self.jobs_done < self.jobs_sent
+    }
+
+    /// No pass runs, no analysis process is there, and nothing waits for its time: the status
+    /// does not change with the clock, and the power supply matters to no pass.
+    fn at_rest(&self) -> bool {
+        !self.job_running()
+            && self.worker.is_none()
+            && self.linger_until.is_none()
+            && self.restart_at.is_none()
+            && self.rebuild_kill_at.is_none()
     }
 
     fn handle(&mut self, input: Input) {
@@ -1113,26 +1147,7 @@ impl Scheduler {
             );
         }
         if now >= self.next_power {
-            self.next_power = now + self.cfg.power_every;
-            let p = (self.cfg.power)();
-            if p != self.power {
-                eprintln!("[analysis] power: {}", power_words(p));
-            }
-            self.power = p;
-            self.battery_wait = match p {
-                Some(Power {
-                    on_battery: true,
-                    percent: Some(pct),
-                }) => {
-                    if self.battery_wait {
-                        pct <= BATTERY_RESUME_PERCENT
-                    } else {
-                        pct <= BATTERY_WAIT_PERCENT
-                    }
-                }
-                _ => false,
-            };
-            self.apply_controls();
+            self.read_power(now);
         }
         if self.linger_until.is_some_and(|at| now >= at) {
             self.linger_until = None;
@@ -1154,6 +1169,30 @@ impl Scheduler {
             self.restart_at = None;
             self.start_job();
         }
+    }
+
+    /// Reads the power supply: a low battery holds the pass.
+    fn read_power(&mut self, now: Instant) {
+        self.next_power = now + self.cfg.power_every;
+        let p = (self.cfg.power)();
+        if p != self.power {
+            eprintln!("[analysis] power: {}", power_words(p));
+        }
+        self.power = p;
+        self.battery_wait = match p {
+            Some(Power {
+                on_battery: true,
+                percent: Some(pct),
+            }) => {
+                if self.battery_wait {
+                    pct <= BATTERY_RESUME_PERCENT
+                } else {
+                    pct <= BATTERY_WAIT_PERCENT
+                }
+            }
+            _ => false,
+        };
+        self.apply_controls();
     }
 
     fn status(&self) -> Status {
@@ -1246,15 +1285,11 @@ impl Scheduler {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = status.clone();
             self.shared.revision.fetch_add(1, Ordering::AcqRel);
-            for watch in self
-                .shared
+            self.shared
                 .watchers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-            {
-                watch(&status);
-            }
+                .retain_mut(|watch| watch(&status));
             self.published = status;
         }
     }

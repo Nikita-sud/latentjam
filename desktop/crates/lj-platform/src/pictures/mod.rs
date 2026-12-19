@@ -12,9 +12,11 @@
 //!   from the formats' public descriptions. No WebP or HEIC there: a picture in them is `None`.
 //!
 //! Every way in is bounded the same: the caller passes the picture no larger than it reads
-//! covers ([`decode`] refuses more than `max_input` bytes), and a picture whose decoded RGBA would
-//! pass [`MAX_DECODED_BYTES`] is refused before its pixels are made. Damaged input is `None`,
-//! never a panic. Decoding takes a while: call it off the window's thread.
+//! covers ([`decode`] refuses more than `max_input` bytes), and no picture comes out larger than
+//! [`MAX_DECODED_BYTES`]. The systems' decoders (macOS, Windows) decode a larger picture scaled
+//! down, its longer side to [`MAX_EDGE`], as the phone does: the full-size pixels are never made
+//! here. Our own decoders refuse it before its pixels are made. Damaged input is `None`, never a
+//! panic. Decoding takes a while: call it off the window's thread.
 
 pub mod bmp;
 pub mod gif;
@@ -23,12 +25,21 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
-/// The most decoded RGBA a picture may take: the 512 MiB the JPEG/PNG decoder (`image`'s default
-/// limits) allows a cover.
-pub const MAX_DECODED_BYTES: u64 = 512 << 20;
+/// The longest side a decoded cover keeps: the phone's ceiling for every cover it decodes
+/// (`AndroidTrackArtwork.MAX_DIMENSION`, AndroidTrackArtwork.kt:39), larger pictures being
+/// decoded scaled down to it. It is also the window's largest drawn cover: the big player's
+/// 380 points at any scale are asked for at most 2048 pixels (lj-ui `App::thumb_key`).
+pub const MAX_EDGE: u32 = 2048;
 
-/// The most pixels a picture may have: [`MAX_DECODED_BYTES`] of four bytes each.
-pub const MAX_PIXELS: u64 = MAX_DECODED_BYTES / 4;
+/// The longest side of a picture the systems' decoders are asked to scale down: the phone's
+/// (`artworkSampleSize`, AndroidTrackArtwork.kt:225). Past it a picture is refused unread.
+pub const MAX_SOURCE_EDGE: u32 = 100_000;
+
+/// The most pixels a decoded picture may have: a square of [`MAX_EDGE`].
+pub const MAX_PIXELS: u64 = MAX_EDGE as u64 * MAX_EDGE as u64;
+
+/// The most decoded RGBA a picture may take: [`MAX_PIXELS`] of four bytes each, 16 MiB.
+pub const MAX_DECODED_BYTES: u64 = MAX_PIXELS * 4;
 
 /// A decoded picture: `width` × `height` pixels, RGBA, alpha not premultiplied, rows top first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,8 +93,26 @@ pub fn fits(width: u64, height: u64) -> bool {
     width > 0 && height > 0 && width.saturating_mul(height) <= MAX_PIXELS
 }
 
+/// The size a picture of `width` × `height` is decoded at: as it is when its longer side is at
+/// most [`MAX_EDGE`], else scaled down so that it is (never up, never below one pixel). `None`
+/// for an empty picture or one past [`MAX_SOURCE_EDGE`].
+pub fn scaled_size(width: u64, height: u64) -> Option<(u32, u32)> {
+    let limit = u64::from(MAX_SOURCE_EDGE);
+    if width == 0 || height == 0 || width > limit || height > limit {
+        return None;
+    }
+    let long = width.max(height);
+    let edge = u64::from(MAX_EDGE);
+    if long <= edge {
+        return Some((width as u32, height as u32));
+    }
+    let side = |s: u64| ((s * edge + long / 2) / long).clamp(1, edge) as u32;
+    Some((side(width), side(height)))
+}
+
 /// The picture in `bytes`, when it is one of [`Kind`] that this system can decode; `None` for
-/// any other format, a damaged picture, more than `max_input` bytes or more than [`MAX_PIXELS`].
+/// any other format, a damaged picture or more than `max_input` bytes. The systems' decoders give
+/// a large picture at [`scaled_size`]; our own refuse one past [`MAX_PIXELS`].
 pub fn decode(bytes: &[u8], max_input: usize) -> Option<Picture> {
     if bytes.len() > max_input {
         return None;
@@ -94,6 +123,34 @@ pub fn decode(bytes: &[u8], max_input: usize) -> Option<Picture> {
     let fine = fits(picture.width.into(), picture.height.into())
         && picture.rgba.len() as u64 == u64::from(picture.width) * u64::from(picture.height) * 4;
     fine.then_some(picture)
+}
+
+/// Any picture the system's decoder reads (JPEG and PNG too), at [`scaled_size`]: for a cover
+/// larger than the window's own decoder keeps. `None` where the system has no decoder to ask
+/// (Linux and the rest), for more than `max_input` bytes, or a picture that does not decode.
+pub fn decode_scaled(bytes: &[u8], max_input: usize) -> Option<Picture> {
+    if bytes.len() > max_input {
+        return None;
+    }
+    let picture = decode_system(bytes)?;
+    let fine = fits(picture.width.into(), picture.height.into())
+        && picture.rgba.len() as u64 == u64::from(picture.width) * u64::from(picture.height) * 4;
+    fine.then_some(picture)
+}
+
+#[cfg(target_os = "macos")]
+fn decode_system(bytes: &[u8]) -> Option<Picture> {
+    macos::decode(bytes)
+}
+
+#[cfg(target_os = "windows")]
+fn decode_system(bytes: &[u8]) -> Option<Picture> {
+    windows::decode(bytes)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn decode_system(_bytes: &[u8]) -> Option<Picture> {
+    None
 }
 
 #[cfg(target_os = "macos")]

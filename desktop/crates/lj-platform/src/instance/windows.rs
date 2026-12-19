@@ -526,6 +526,11 @@ mod tests {
         Transport::new(&key, std::path::Path::new("")).unwrap()
     }
 
+    /// How long a test waits for the serving thread before it fails: the time after which cargo's
+    /// test runner reports a test as running too long (a hand-over takes milliseconds; a slow or
+    /// busy machine may take many times that and still pass).
+    const WAIT: Duration = Duration::from_secs(60);
+
     fn pause(_round: u32) {
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -553,7 +558,7 @@ mod tests {
                 panic!("the second start reaches the first");
             };
             wire::hand_over(&mut c, &sent).unwrap();
-            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), sent);
+            assert_eq!(rx.recv_timeout(WAIT).unwrap(), sent);
         }
         let mut third = transport("hands");
         assert!(matches!(
@@ -585,7 +590,7 @@ mod tests {
         };
         let sent = vec![b"C\0:\0".to_vec()];
         wire::hand_over(&mut c, &sent).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), sent);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), sent);
         let took = from.elapsed();
         assert!(
             took < Duration::from_secs(12),
@@ -674,7 +679,7 @@ mod tests {
         };
         let sent = vec![b"C\0:\0".to_vec()];
         wire::hand_over(&mut c, &sent).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), sent);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), sent);
     }
 
     /// A first copy that serves nobody ends its serving at once too.

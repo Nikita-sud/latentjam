@@ -181,6 +181,8 @@ pub enum Job {
     },
     Stats {
         data: PathBuf,
+        /// The log the player writes, read from memory; `None`: read from the data folder.
+        history: Option<Arc<lj_history::ListeningHistory<lj_history::files::FileHistoryStore>>>,
         key: (u64, i64),
     },
     Entities,
@@ -277,10 +279,12 @@ impl Job {
                     found,
                 });
             }
-            Job::Stats { data, key } => {
-                let history = lj_history::ListeningHistory::new(
-                    lj_history::files::FileHistoryStore::in_directory(&data),
-                );
+            Job::Stats { data, history, key } => {
+                let history = history.unwrap_or_else(|| {
+                    Arc::new(lj_history::ListeningHistory::new(
+                        lj_history::files::FileHistoryStore::in_directory(&data),
+                    ))
+                });
                 match history.stats() {
                     Ok(stats) => {
                         let by_id = stats
@@ -627,9 +631,22 @@ impl App {
         }
     }
 
-    /// The page opened: the statistics if the history changed, the alias index once, the lyrics.
-    fn search_opened(&mut self) -> Task<Message> {
-        let mut tasks = Vec::new();
+    /// The listening history changed (a listen recorded, an import or a merge of duplicates
+    /// written, the log cleared or restored): the statistics the order reads are read again, at
+    /// once while the page is open, else when it opens. The phone's Search reloads them whenever
+    /// `historyRevision` moves (SearchScreen.kt:200-212), which a listen recorded
+    /// (AppGraph.kt:351) and an import (AppGraph.kt:199) advance.
+    pub(super) fn search_history_changed(&mut self) -> Task<Message> {
+        self.searching.stats_key = None;
+        if self.searching.open {
+            self.search_stats()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// The statistics, when the history changed since they were read.
+    fn search_stats(&mut self) -> Task<Message> {
         let data = self.deps.dirs.data.clone();
         let log = data.join(lj_history::files::names::LISTENING_HISTORY);
         let key = std::fs::metadata(&log).map_or((0, 0), |m| {
@@ -640,10 +657,17 @@ impl App {
                 .map_or(0, |d| d.as_millis() as i64);
             (m.len(), at)
         });
-        if self.searching.stats_key != Some(key) {
-            self.searching.stats_key = Some(key);
-            tasks.push(self.schedule(Job::Stats { data, key }));
+        if self.searching.stats_key == Some(key) {
+            return Task::none();
         }
+        self.searching.stats_key = Some(key);
+        let history = self.deps.player.shared_history();
+        self.schedule(Job::Stats { data, history, key })
+    }
+
+    /// The page opened: the statistics if the history changed, the alias index once, the lyrics.
+    fn search_opened(&mut self) -> Task<Message> {
+        let mut tasks = vec![self.search_stats()];
         if !self.searching.entities_asked {
             self.searching.entities_asked = true;
             tasks.push(self.schedule(Job::Entities));
