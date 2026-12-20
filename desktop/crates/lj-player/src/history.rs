@@ -1193,10 +1193,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Makes `path` refuse appends, as long as what is returned lives: the file is made read-only
+    /// (Unix), or held open by another handle that shares it for reading and removing only
+    /// (Windows, where a read-only file could not be removed at the next start either).
+    #[cfg(unix)]
+    fn refuse_appends(path: &Path) -> Option<std::fs::File> {
+        let mut readonly = std::fs::metadata(path).unwrap().permissions();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(path, readonly).unwrap();
+        None
+    }
+
+    #[cfg(windows)]
+    fn refuse_appends(path: &Path) -> Option<std::fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_DELETE: u32 = 0x4;
+        let other = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(path)
+            .unwrap();
+        Some(other)
+    }
+
     /// Quitting while the restore still runs, one held listen in memory only (its append failed)
     /// and the held file still refusing appends: the held file is not emptied into the log the
     /// restore is about to replace. Both listens are there after the restore and the next start.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_quit_during_a_hold_with_a_listen_in_memory_leaves_the_held_file_alone() {
         let dir = scratch("held-quit-memory");
@@ -1204,13 +1228,12 @@ mod tests {
         recorder.hold();
         recorder.write(listen("a", 3_000), false, 3_000);
         let held = dir.join(HELD_LISTENS_FILE);
-        let mut readonly = std::fs::metadata(&held).unwrap().permissions();
-        readonly.set_readonly(true);
-        std::fs::set_permissions(&held, readonly).unwrap();
+        let refusing = refuse_appends(&held);
         recorder.write(listen("b", 4_000), false, 4_000);
         assert_eq!(recorder.held.as_ref().map(Vec::len), Some(1));
         recorder.quit();
         assert!(!dir.join("listening_history.log").exists());
+        drop(refusing);
         restore_log(&dir, &(listen("restored", 2_000).serialize() + "\n"));
         drop(recorder);
         let recorder = HistoryRecorder::in_directory(&dir);
@@ -1220,7 +1243,7 @@ mod tests {
 
     /// Neither held file takes the listen held in memory at the quit: it is written into the log
     /// as the last way left, and the held file, still not emptied into it, stays for the next start.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_quit_whose_held_files_refuse_a_listen_writes_that_one_into_the_log() {
         let dir = scratch("held-quit-refused");
@@ -1228,9 +1251,7 @@ mod tests {
         recorder.hold();
         recorder.write(listen("a", 3_000), false, 3_000);
         let held = dir.join(HELD_LISTENS_FILE);
-        let mut readonly = std::fs::metadata(&held).unwrap().permissions();
-        readonly.set_readonly(true);
-        std::fs::set_permissions(&held, readonly).unwrap();
+        let refusing = refuse_appends(&held);
         std::fs::create_dir(dir.join(HELD_LISTENS_SPARE_FILE)).unwrap();
         recorder.write(listen("b", 4_000), false, 4_000);
         recorder.quit();
@@ -1239,6 +1260,7 @@ mod tests {
             std::fs::read_to_string(&held).unwrap(),
             listen("a", 3_000).serialize() + "\n"
         );
+        drop(refusing);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
