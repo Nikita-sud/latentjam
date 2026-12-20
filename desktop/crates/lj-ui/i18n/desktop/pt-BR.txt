@@ -718,7 +718,7 @@ pt-BR: A mesclagem parou no meio; o que ela não alcançou ficou inalterado.
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-pt-BR: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+pt-BR: Uma mesclagem que parou no meio não foi concluída; o que ela não alcançou ficou inalterado. Você pode mesclar essas cópias de novo em Duplicatas de áudio.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -791,7 +791,7 @@ pt-BR: As faixas removidas do LatentJam não podem ser lidas agora, então são 
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-pt-BR: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+pt-BR: Não substituídas, porque o backup não tem nada para elas e pode ter sido cortado: %1$s. Elas ficam como estavam neste computador.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -816,17 +816,17 @@ pt-BR: %1$s mudou depois que a restauração parou, então fica como está. As o
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-pt-BR: The heart is kept, but the time it was given could not be saved.
+pt-BR: A faixa continua nos favoritos, mas não foi possível salvar quando ela foi marcada.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-pt-BR: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+pt-BR: Mescladas em vez de substituídas, porque o backup pode ter sido cortado ali: %1$s. O que estava só neste computador é mantido.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-pt-BR: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+pt-BR: Não foi possível ler as configurações do celular guardadas aqui. O arquivo delas fica guardado como %1$s, e este backup traz os valores padrão no lugar delas.

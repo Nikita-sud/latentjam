@@ -718,7 +718,7 @@ hi: मर्ज बीच में रुक गया; जिन तक य�
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-hi: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+hi: बीच में छूटा एक मर्ज पूरा नहीं हुआ; जिन तक यह नहीं पहुँचा, वे जैसे थे वैसे ही हैं। आप उन कॉपी को "ऑडियो डुप्लिकेट" में फिर से मिला सकते हैं।
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -791,7 +791,7 @@ hi: LatentJam से हटाए गए ट्रैक अभी पढ़े 
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-hi: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+hi: बदला नहीं गया, क्योंकि बैकअप में इनके लिए कुछ नहीं है और हो सकता है वह बीच में कट गया हो: %1$s। ये इस कंप्यूटर पर जैसे थे वैसे ही रहेंगे।
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -816,17 +816,17 @@ hi: रिस्टोर रुकने के बाद %1$s बदला ग
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-hi: The heart is kept, but the time it was given could not be saved.
+hi: ट्रैक पसंदीदा में बना रहेगा, लेकिन उसे पसंदीदा बनाने का समय सहेजा नहीं जा सका।
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-hi: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+hi: बदलने के बजाय मिला दिया गया, क्योंकि हो सकता है बैकअप वहाँ बीच में कट गया हो: %1$s। जो सिर्फ़ इस कंप्यूटर पर था, वह रखा गया है।
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-hi: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+hi: यहाँ रखी गई फ़ोन की सेटिंग पढ़ी नहीं जा सकीं। उनकी फ़ाइल %1$s नाम से रखी गई है, और इस बैकअप में उनकी जगह डिफ़ॉल्ट सेटिंग हैं।

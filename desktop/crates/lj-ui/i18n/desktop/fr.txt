@@ -718,7 +718,7 @@ fr: La fusion s’est arrêtée en cours de route ; ce qu’elle n’a pas attei
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-fr: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+fr: Une fusion laissée en cours de route n’a pas été terminée ; ce qu’elle n’a pas atteint est inchangé. Vous pouvez fusionner à nouveau ces copies dans Doublons audio.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -791,7 +791,7 @@ fr: Les morceaux retirés de LatentJam ne peuvent pas être lus pour le moment ;
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-fr: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+fr: Non remplacées, car la sauvegarde ne contient rien pour elles et a peut-être été coupée : %1$s. Elles restent telles quelles sur cet ordinateur.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -816,17 +816,17 @@ fr: %1$s a changé après l’arrêt de la restauration ; il reste donc tel quel
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-fr: The heart is kept, but the time it was given could not be saved.
+fr: Le titre reste dans les favoris, mais l’heure de l’ajout n’a pas pu être enregistrée.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-fr: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+fr: Fusionnées au lieu d’être remplacées, car la sauvegarde a peut-être été coupée à cet endroit : %1$s. Ce qui n’était que sur cet ordinateur est conservé.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-fr: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+fr: Les paramètres du téléphone gardés ici n’ont pas pu être lus. Leur fichier est conservé sous le nom %1$s, et cette sauvegarde contient les valeurs par défaut à la place.

@@ -718,7 +718,7 @@ de: Das Zusammenführen wurde unterbrochen; was es nicht erreicht hat, bleibt un
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-de: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+de: Ein unterbrochenes Zusammenführen wurde nicht abgeschlossen; was es nicht erreicht hat, bleibt unverändert. Du kannst diese Kopien unter „Audio-Duplikate“ erneut zusammenführen.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -791,7 +791,7 @@ de: Die aus LatentJam entfernten Titel können gerade nicht gelesen werden, dahe
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-de: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+de: Nicht ersetzt, da das Backup dafür nichts enthält und möglicherweise abgeschnitten ist: %1$s. Sie bleiben auf diesem Computer, wie sie waren.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -816,17 +816,17 @@ de: %1$s wurde nach dem Abbruch der Wiederherstellung geändert und bleibt daher
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-de: The heart is kept, but the time it was given could not be saved.
+de: Der Titel bleibt in den Favoriten, aber der Zeitpunkt konnte nicht gespeichert werden.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-de: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+de: Zusammengeführt statt ersetzt, da das Backup dort möglicherweise abgeschnitten ist: %1$s. Was nur auf diesem Computer war, bleibt erhalten.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-de: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+de: Die hier gespeicherten Einstellungen des Telefons konnten nicht gelesen werden. Ihre Datei bleibt als %1$s erhalten, und dieses Backup enthält dafür die Standardwerte.

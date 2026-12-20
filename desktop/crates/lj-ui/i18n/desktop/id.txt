@@ -714,7 +714,7 @@ id: Penggabungan berhenti di tengah jalan; yang belum tercapai tidak berubah.
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-id: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+id: Penggabungan yang berhenti di tengah jalan tidak diselesaikan; yang belum tercapai tidak berubah. Kamu dapat menggabungkan salinan itu lagi di Duplikat audio.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -785,7 +785,7 @@ id: Lagu yang dihapus dari LatentJam tidak dapat dibaca saat ini, jadi untuk sem
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-id: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+id: Tidak diganti, karena cadangan tidak berisi apa pun untuknya dan mungkin terpotong: %1$s. Semuanya tetap seperti semula di komputer ini.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -810,17 +810,17 @@ id: %1$s berubah setelah pemulihan berhenti, jadi tetap seperti adanya. Versi la
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-id: The heart is kept, but the time it was given could not be saved.
+id: Lagu tetap di favorit, tetapi waktu menandainya tidak dapat disimpan.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-id: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+id: Digabungkan alih-alih diganti, karena cadangan mungkin terpotong di bagian itu: %1$s. Yang hanya ada di komputer ini tetap disimpan.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-id: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+id: Setelan ponsel yang tersimpan di sini tidak dapat dibaca. Filenya disimpan sebagai %1$s, dan cadangan ini memuat nilai bawaan sebagai gantinya.

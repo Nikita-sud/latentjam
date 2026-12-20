@@ -714,7 +714,7 @@ ko: 병합이 도중에 멈췄습니다. 처리되지 않은 항목은 그대로
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-ko: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+ko: 도중에 멈춘 병합이 완료되지 않았습니다. 처리되지 않은 항목은 그대로입니다. "오디오 중복"에서 해당 복사본을 다시 병합할 수 있습니다.
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -785,7 +785,7 @@ ko: LatentJam에서 제거한 곡을 지금 읽을 수 없어 당분간 표시�
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-ko: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+ko: 백업에 해당 데이터가 없고 도중에 잘렸을 수 있어 대체하지 않았습니다: %1$s. 이 컴퓨터에서는 그대로 유지됩니다.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -810,17 +810,17 @@ ko: %1$s은(는) 복원이 멈춘 뒤 변경되어 그대로 둡니다. 다른 �
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-ko: The heart is kept, but the time it was given could not be saved.
+ko: 즐겨찾기는 유지되지만 즐겨찾기한 시간을 저장할 수 없습니다.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-ko: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+ko: 백업이 그 부분에서 잘렸을 수 있어 대체 대신 병합했습니다: %1$s. 이 컴퓨터에만 있던 항목은 유지됩니다.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-ko: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+ko: 여기에 보관된 휴대폰 설정을 읽을 수 없습니다. 해당 파일은 %1$s(으)로 보관되며, 이 백업에는 대신 기본값이 들어 있습니다.

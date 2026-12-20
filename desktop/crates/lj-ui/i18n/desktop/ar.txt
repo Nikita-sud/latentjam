@@ -734,7 +734,7 @@ ar: توقّف الدمج في منتصف الطريق؛ وما لم يصل إل
 ## changed since (shown again, hearted, a backup restored), the kept track is gone, or finishing
 ## it kept failing. Said at the start, or before a new merge.
 en: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
-ar: A merge left part-way was not finished; what it did not reach is unchanged. You can merge those copies again in Audio duplicates.
+ar: لم يكتمل دمج توقّف في منتصف الطريق؛ وما لم يصل إليه بقي دون تغيير. يمكنك دمج تلك النسخ مرة أخرى في «التكرارات الصوتية».
 
 [pages_sub]
 ## Settings → Pages in the list of sections: the phone's subtitle without "Visibility" (every
@@ -815,7 +815,7 @@ ar: لا يمكن قراءة المقاطع التي أُزيلت من LatentJam
 ## nothing for them and does not count its records (a phone's, or an older desktop's), so it may
 ## have been cut short there. %1$s is the sections' names, joined by commas.
 en: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
-ar: Not replaced, as the backup has nothing for them and may have been cut short: %1$s. They stay as they were on this computer.
+ar: لم يُستبدل، لأن النسخة الاحتياطية لا تحتوي على شيء لها وربما انقطعت: %1$s. تبقى كما كانت على هذا الكمبيوتر.
 
 [backup_cut_off_done]
 ## A snackbar at the start: a backup restore was cut off when the program last stopped, and this
@@ -840,17 +840,17 @@ ar: تغيّر %1$s بعد توقف الاستعادة، لذا يبقى كما 
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 en: The heart is kept, but the time it was given could not be saved.
-ar: The heart is kept, but the time it was given could not be saved.
+ar: بقي المقطع في المفضلة، لكن تعذّر حفظ وقت إضافته.
 
 [backup_sections_merged]
 ## A line after "Backup restored" when a replace merged sections instead: the backup does not
 ## count its records and ends inside them, so it may have been cut short there. %1$s is the
 ## sections' names, joined by commas.
 en: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
-ar: Merged instead of replaced, as the backup may have been cut short there: %1$s. What was only on this computer is kept.
+ar: دُمج بدل الاستبدال، لأن النسخة الاحتياطية ربما انقطعت هناك: %1$s. ما كان موجودًا على هذا الكمبيوتر فقط محفوظ.
 
 [backup_settings_aside]
 ## A line after "Backup exported" when the file of the phone's settings could not be read: it
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
-ar: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
+ar: تعذّرت قراءة إعدادات الهاتف المحفوظة هنا. ملفها محفوظ باسم %1$s، وتحمل هذه النسخة الاحتياطية الإعدادات الافتراضية بدلًا منها.
