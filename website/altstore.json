@@ -18,13 +18,20 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.9.9",
+          "date": "2026-12-20T19:28:09Z",
+          "localizedDescription": "AAC and M4A files that stuttered on some Android versions now play through a decoder of LatentJam's own, the equaliser's graph behaves, and playback needs less memory on phones with a small heap. Still fully on-device: no account, no catalogue, no network.",
+          "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.9/LatentJam-v0.9.9-unsigned.ipa",
+          "size": 46349315,
+          "buildVersion": "50",
+          "minOSVersion": "15.1"
+        },
+        {
           "version": "0.9.8",
           "date": "2026-12-10T20:15:25Z",
           "localizedDescription": "Any audio file can be opened and played without adding it to the library, each output gets its own level for sensitive headphones, and the equaliser keeps the presets you save. Still fully on-device: no account, no catalogue, no network.",
           "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.8/LatentJam-v0.9.8-unsigned.ipa",
-          "size": 46345730,
-          "buildVersion": "49",
-          "minOSVersion": "15.1"
+          "size": 46345730
         },
         {
           "version": "0.9.7",
@@ -159,11 +166,11 @@
           "NSAppleMusicUsageDescription": "LatentJam uses your on-device music library to organize tracks and make private recommendations locally."
         }
       },
-      "version": "0.9.8",
-      "versionDate": "2026-12-10T20:15:25Z",
-      "versionDescription": "Any audio file can be opened and played without adding it to the library, each output gets its own level for sensitive headphones, and the equaliser keeps the presets you save. Still fully on-device: no account, no catalogue, no network.",
-      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.8/LatentJam-v0.9.8-unsigned.ipa",
-      "size": 46345730
+      "version": "0.9.9",
+      "versionDate": "2026-12-20T19:28:09Z",
+      "versionDescription": "AAC and M4A files that stuttered on some Android versions now play through a decoder of LatentJam's own, the equaliser's graph behaves, and playback needs less memory on phones with a small heap. Still fully on-device: no account, no catalogue, no network.",
+      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.9/LatentJam-v0.9.9-unsigned.ipa",
+      "size": 46349315
     }
   ],
   "news": []
