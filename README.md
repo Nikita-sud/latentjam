@@ -25,7 +25,8 @@
 <p align="center">
   <b><a href="https://github.com/Nikita-sud/latentjam/releases/latest">Android APK</a></b> ·
   <b><a href="https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/">F-Droid</a></b> ·
-  <b><a href="#install">iPhone (sideload, not on the App Store)</a></b><br>
+  <b><a href="#install">iPhone (sideload, not on the App Store)</a></b> ·
+  <b><a href="https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1">Desktop (alpha)</a></b><br>
   <sub>No account · no analytics · no ads · no internet permission on Android · <a href="#support">Support</a> · <a href="PRIVACY.md">Privacy</a> · <a href="#install">Install guide</a></sub>
 </p>
 
@@ -69,6 +70,7 @@ leaves it.
 **Which one?** On Android, take the arm64 APK: it is always the newest version and the smaller
 download. Use F-Droid if you already do (it updates the app for you), but it can be a release
 behind, so the newest features may not have arrived there yet. On iPhone, sideload the IPA.
+On a computer, there is a first alpha for macOS, Windows and Linux (last item below).
 
 - **Android APK** — from the [Releases page](https://github.com/Nikita-sud/latentjam/releases/latest),
   download `LatentJam-vX.Y.Z-arm64.apk` (about 37 MB; fits almost any phone from the last decade).
@@ -96,6 +98,15 @@ behind, so the newest features may not have arrived there yet. On iPhone, sidelo
   you import through the Files app and from songs downloaded to your Music library. Protected Apple
   Music downloads play and are searchable but can't be analysed by sound, so SMART, the map and the
   mixes work best with imported files or DRM-free purchases.
+- **Desktop (alpha)** — a first alpha for **macOS** (Apple silicon, macOS 14.2+), **Windows** (x64 and
+  arm64) and **Linux** (x86-64) is on its own
+  [release page](https://github.com/Nikita-sud/latentjam/releases/tag/desktop-v0.1.0-alpha.1). It is a separate
+  application written in Rust that plays the music files on your computer and builds SMART queues
+  from them; its source is on the
+  [`feat/desktop-linux`](https://github.com/Nikita-sud/latentjam/tree/feat/desktop-linux/desktop) branch,
+  not yet on `main`. It passes its automated tests on all three systems, but nobody has run it by
+  hand on Windows or Linux yet. The packages are unsigned, so macOS and Windows show a warning; the
+  release page says how to get past it. It does not update itself.
 
 **Where your music comes from on Android:** LatentJam plays what Android's own media index knows
 about; there is no manual "add folder" yet. If songs are missing, try Settings → Library → Refresh
