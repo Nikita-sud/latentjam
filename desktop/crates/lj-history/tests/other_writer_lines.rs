@@ -369,6 +369,27 @@ fn exclusions_unchanged_on_disk_are_not_read_again() {
     assert_eq!((1, 2), (store.reads(), store.writes()));
 }
 
+/// "Clear all exclusions" on a list read empty that another writer filled since: what it put
+/// there is cleared too (the listener asked for none at all), and a list read empty that no one
+/// changed is neither read again nor written.
+#[test]
+fn clearing_exclusions_read_empty_clears_what_another_writer_put_there() {
+    let dir = TempDir::new("exclusions-clear");
+    let path = dir.file(files::names::SMART_EXCLUSIONS);
+    let store = Counted::new(&path);
+    let exclusions = SmartExclusions::new(store.clone());
+    assert!(exclusions.load().unwrap().track_ids.is_empty());
+    exclusions.clear().unwrap();
+    assert_eq!((1, 0), (store.reads(), store.writes()));
+    replaced_by_other(
+        &path,
+        &[&format!("T:{}", encode_hex("theirs")), "Z:later build"],
+    );
+    exclusions.clear().unwrap();
+    assert!(on_file(&path).is_empty(), "{:?}", on_file(&path));
+    assert!(exclusions.state().track_ids.is_empty());
+}
+
 // ----- SMART presses -----
 
 fn press_line(key: &str, count: i64) -> String {

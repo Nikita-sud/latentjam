@@ -273,13 +273,20 @@ impl<S: LinesStore> SmartExclusions<S> {
         })
     }
 
-    /// Empties the list, the lines this build cannot read included.
+    /// Empties the list, the lines this build cannot read included. A list that looks empty is
+    /// looked at again first (one `stat`): another writer may have filled it since it was read.
     pub fn clear(&self) -> io::Result<()> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Self::ensure_loaded(&mut inner)?;
         let empty = SmartExclusionState::default();
-        if inner.state == empty && inner.unread.is_empty() {
-            return Ok(());
+        let empty_as_read = |inner: &Inner<S>| inner.state == empty && inner.unread.is_empty();
+        if empty_as_read(&inner) {
+            if inner.store.since_read()? == SinceRead::Changed {
+                Self::reread(&mut inner)?;
+            }
+            if empty_as_read(&inner) {
+                return Ok(());
+            }
         }
         inner.store.write(&serialize(&empty, &[]))?;
         inner.state = empty;

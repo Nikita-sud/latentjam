@@ -830,3 +830,9 @@ fr: Fusionnées au lieu d’être remplacées, car la sauvegarde a peut-être é
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 fr: Les paramètres du téléphone gardés ici n’ont pas pu être lus. Leur fichier est conservé sous le nom %1$s, et cette sauvegarde contient les valeurs par défaut à la place.
+
+[history_clear_failed]
+## A snackbar after Clear listening history: a file of the history was in use (busy) and could
+## not be removed or emptied, so nothing of the history was cleared; it is all still there.
+en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
+fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car l’un de ses fichiers est occupé. Rien n’a été effacé ; réessayez dans un instant.

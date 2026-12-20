@@ -194,6 +194,19 @@ impl Stores {
         self.exclusions_revision += 1;
     }
 
+    /// The window's copy after a change of the exclusions, kept to what the file holds: the
+    /// change read the file again first when another writer had changed it, and wrote over what
+    /// it read, so once it went through the store's state is the file's (no look at the disk
+    /// needed). One that failed may have stopped anywhere: the file is looked at again.
+    fn exclusions_changed(&mut self, written: bool) {
+        if written {
+            self.exclusions = self.exclusions_file.state();
+            self.exclusions_revision += 1;
+        } else {
+            self.reload_exclusions();
+        }
+    }
+
     // ----- SMART exclusions -----
 
     /// Whether SMART leaves the track out by its id.
@@ -208,9 +221,15 @@ impl Stores {
 
     /// "Don't recommend this track" for every id, or, when all already are, "Recommend this
     /// track again". Returns whether they are excluded now.
+    ///
+    /// Which of the two is what the window showed when it was pressed, read before anything is
+    /// read again (a restore committed since makes the lists read again first): pressed on a
+    /// track shown as recommended, it is excluded, whatever another writer did to the file
+    /// meanwhile. What is written is decided on the file as it is now: each change reads it
+    /// again first when another writer changed it (one look at it when none did).
     pub fn toggle_track_exclusion(&mut self, ids: &[String]) -> io::Result<bool> {
-        let _data = self.fresh()?;
         let exclude = !ids.iter().all(|i| self.track_excluded(i));
+        let _data = self.fresh()?;
         let mut r = Ok(());
         for id in ids {
             let id = HistoryId::new(id);
@@ -224,21 +243,22 @@ impl Stores {
                 break;
             }
         }
-        self.reload_exclusions();
+        self.exclusions_changed(r.is_ok());
         r.map(|()| exclude)
     }
 
-    /// "Don't recommend this artist", or "Recommend this artist again" when it is excluded.
-    /// Returns whether it is excluded now.
+    /// "Don't recommend this artist", or "Recommend this artist again" when it is shown
+    /// excluded (as [`Stores::toggle_track_exclusion`] decides). Returns whether it is excluded
+    /// now.
     pub fn toggle_artist_exclusion(&mut self, artist: &str) -> io::Result<bool> {
-        let _data = self.fresh()?;
         let exclude = !self.artist_excluded(artist);
+        let _data = self.fresh()?;
         let r = if exclude {
             self.exclusions_file.exclude_artist(artist)
         } else {
             self.exclusions_file.include_artist(artist)
         };
-        self.reload_exclusions();
+        self.exclusions_changed(r.is_ok());
         r.map(|()| exclude)
     }
 
@@ -248,9 +268,9 @@ impl Stores {
         let r = match (track, artist) {
             (Some(id), _) => self.exclusions_file.include_track(&HistoryId::new(id)),
             (None, Some(a)) => self.exclusions_file.include_artist(a),
-            (None, None) => Ok(()),
+            (None, None) => return Ok(()),
         };
-        self.reload_exclusions();
+        self.exclusions_changed(r.is_ok());
         r
     }
 
@@ -258,7 +278,7 @@ impl Stores {
     pub fn clear_exclusions(&mut self) -> io::Result<()> {
         let _data = self.fresh()?;
         let r = self.exclusions_file.clear();
-        self.reload_exclusions();
+        self.exclusions_changed(r.is_ok());
         r
     }
 
@@ -821,6 +841,127 @@ mod tests {
         );
         assert_eq!(again.playlist("theirs").unwrap().track_ids, ["/m/x"]);
         assert!(s.playlist("theirs").is_some(), "the window shows it too");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// The exclusions file as a restore puts it: one durable commit, from its worker, while the
+    /// window still holds what it read.
+    fn restore_exclusions(d: &Path, lines: &[String]) {
+        let read = lj_backup::device::read_files(d).unwrap();
+        lj_backup::device::commit(
+            d,
+            &read,
+            &[(names::SMART_EXCLUSIONS, lines.join("\n").into_bytes())],
+            &mut |a, b| fs::rename(a, b),
+        )
+        .unwrap();
+    }
+
+    fn excluded_track(id: &str) -> String {
+        format!("T:{}", lj_history::kotlin::encode_hex(id))
+    }
+
+    fn excluded_artist(name: &str) -> String {
+        format!("A:{}", lj_history::kotlin::encode_hex(name))
+    }
+
+    fn exclusions_on_disk(d: &Path) -> Vec<String> {
+        fs::read_to_string(d.join(names::SMART_EXCLUSIONS))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// "Don't recommend" pressed on a track the window shows recommended, after a restore that
+    /// excluded it (and another) committed unseen: it stays excluded, as pressed, not taken back
+    /// in by a toggle decided on the restored file; the window then shows the file as it is.
+    #[test]
+    fn excluding_a_track_after_a_restore_excluded_it_keeps_it_excluded() {
+        let d = scratch("excl-restored-in");
+        let mut s = Stores::open(&d);
+        assert!(!s.track_excluded("/m/a"));
+        restore_exclusions(&d, &[excluded_track("/m/a"), excluded_track("/m/b")]);
+        assert!(s.toggle_track_exclusion(&["/m/a".into()]).unwrap());
+        assert!(s.track_excluded("/m/a") && s.track_excluded("/m/b"));
+        assert_eq!(
+            exclusions_on_disk(&d),
+            [excluded_track("/m/a"), excluded_track("/m/b")]
+        );
+        assert_eq!(Stores::open(&d).exclusions, s.exclusions);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// The other way: "Recommend again" on a track shown excluded that a restore took out (and
+    /// put another in): it stays recommended, and the other one stays excluded.
+    #[test]
+    fn including_a_track_after_a_restore_included_it_keeps_it_included() {
+        let d = scratch("excl-restored-out");
+        let mut s = Stores::open(&d);
+        assert!(s.toggle_track_exclusion(&["/m/a".into()]).unwrap());
+        restore_exclusions(&d, &[excluded_track("/m/b")]);
+        assert!(!s.toggle_track_exclusion(&["/m/a".into()]).unwrap());
+        assert!(!s.track_excluded("/m/a") && s.track_excluded("/m/b"));
+        assert_eq!(exclusions_on_disk(&d), [excluded_track("/m/b")]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// The same for an artist.
+    #[test]
+    fn excluding_an_artist_after_a_restore_excluded_it_keeps_it_excluded() {
+        let d = scratch("excl-restored-artist");
+        let mut s = Stores::open(&d);
+        assert!(!s.artist_excluded("Vey"));
+        restore_exclusions(&d, &[excluded_artist("vey")]);
+        assert!(s.toggle_artist_exclusion("Vey").unwrap());
+        assert!(s.artist_excluded("Vey"));
+        assert_eq!(exclusions_on_disk(&d), [excluded_artist("vey")]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A writer the window is not told of (another copy of the program on a folder the system
+    /// cannot lock) changed the file: the toggle does what the window showed, keeps what that
+    /// writer put there, and the window's copy follows the file.
+    #[test]
+    fn an_exclusion_toggle_keeps_what_another_writer_put_in_the_file_meanwhile() {
+        let d = scratch("excl-other-writer");
+        let mut s = Stores::open(&d);
+        assert!(s.toggle_track_exclusion(&["/m/b".into()]).unwrap());
+        // No restore generation moves.
+        fs::write(
+            d.join(names::SMART_EXCLUSIONS),
+            [excluded_track("/m/a"), excluded_track("/m/c")].join("\n"),
+        )
+        .unwrap();
+        assert!(s.toggle_track_exclusion(&["/m/a".into()]).unwrap());
+        assert_eq!(
+            exclusions_on_disk(&d),
+            [excluded_track("/m/a"), excluded_track("/m/c")]
+        );
+        assert!(s.track_excluded("/m/c") && !s.track_excluded("/m/b"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// "Clear all exclusions" with the window showing none, after another writer put some in the
+    /// file: none is left in the file, as the window says.
+    #[test]
+    fn clearing_exclusions_clears_what_another_writer_put_in_the_file() {
+        let d = scratch("excl-clear-other");
+        let mut s = Stores::open(&d);
+        assert!(s.exclusions.track_ids.is_empty());
+        fs::write(
+            d.join(names::SMART_EXCLUSIONS),
+            [excluded_track("/m/a"), excluded_artist("Vey")].join("\n"),
+        )
+        .unwrap();
+        s.clear_exclusions().unwrap();
+        assert!(
+            exclusions_on_disk(&d).is_empty(),
+            "{:?}",
+            exclusions_on_disk(&d)
+        );
+        assert_eq!(s.exclusions, SmartExclusionState::default());
+        assert_eq!(Stores::open(&d).exclusions, SmartExclusionState::default());
         let _ = fs::remove_dir_all(d);
     }
 

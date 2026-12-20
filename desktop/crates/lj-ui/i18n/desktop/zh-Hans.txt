@@ -824,3 +824,9 @@ zh-Hans: 已合并而非替换，因为备份可能在此处被截断：%1$s。�
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 zh-Hans: 无法读取此处保存的手机设置。其文件已保留为 %1$s，此备份中使用的是默认设置。
+
+[history_clear_failed]
+## A snackbar after Clear listening history: a file of the history was in use (busy) and could
+## not be removed or emptied, so nothing of the history was cleared; it is all still there.
+en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
+zh-Hans: 其中一个文件正被占用，暂时无法清除收听历史。未清除任何内容；请稍后再试。

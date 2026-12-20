@@ -55,8 +55,111 @@ fn hearts_given_in_the_window_keep_their_time_while_the_history_is_kept() {
     let _ = a.update(Message::X(X::Favorite(Arc::from([at(&songs[2].id.0)]))));
     assert_eq!(on_disk(&a), [(songs[2].id.0.clone(), now)]);
     let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
     assert_eq!(on_disk(&a), []);
     assert!(a.x.stores.is_favorite(&songs[2].id.0), "the hearts stay");
+}
+
+/// Waits for the player's answer to the "Clear history" the window sent, and gives the window
+/// the report that carries it, as the player's reports reach it.
+pub(super) fn answer_clear_history(a: &mut App) {
+    let asked = a.x.clearing_history.expect("a clearing was asked for");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let state = a.deps.player.state();
+        if state.history_clearing.is_some_and(|c| c.request == asked) {
+            let _ = a.update(Message::Player(Box::new(state)));
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the player never answered"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Clear history refused by the player (the held listens' file can be neither removed nor
+/// emptied): the window clears nothing of its own as if it had worked (the heart times, the
+/// play counts, For You's memory and the statistics stay, the history being all still on disk)
+/// and tells the listener; once the file is free, the clearing goes through.
+#[test]
+fn a_refused_clear_history_keeps_what_the_window_shows_and_says_so() {
+    let root = scratch("hearts-clear-refused");
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    // A folder where the held listens' file goes: the player can neither remove nor empty it.
+    let held = data.join(lj_player::history::HELD_LISTENS_FILE);
+    std::fs::create_dir(&held).unwrap();
+    // One listen in the log.
+    lj_history::history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(
+        &data,
+    ))
+    .record(lj_history::types::ListenEvent {
+        track_id: lj_history::types::TrackId::new("s00"),
+        started_at_ms: 1_000,
+        played_ms: 200_000,
+        track_duration_ms: Some(200_000),
+        completed: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let songs = tracks();
+    let (mut a, _) = App::boot(deps(&root));
+    a.set_clock(super::smart_shots::stand_clock());
+    let now = a.clock.now_ms();
+    a.x.scanned = Arc::from(songs.clone());
+    let _ = a.update(Message::LibraryReady(
+        a.scan_generation,
+        Arc::new(Lib::build(Arc::from(songs.clone()))),
+    ));
+    let core: Vec<String> = a.lib.core.iter().map(|t| t.id.0.clone()).collect();
+    let at = |id: &str| core.iter().position(|c| c == id).unwrap();
+    let _ = a.update(Message::X(X::Favorite(Arc::from([at(&songs[1].id.0)]))));
+    assert_eq!(on_disk(&a), [(songs[1].id.0.clone(), now)]);
+    a.x.plays = Arc::new(crate::app::data::Plays::read(&data));
+    assert_eq!(a.x.plays.events, 1);
+    a.x.stats = Some(Err("shown".to_string()));
+    let offer = ("shown".to_string(), "hero", 1);
+    a.fy.reported_for_tests().insert(offer.clone());
+
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    assert_eq!(
+        on_disk(&a),
+        [(songs[1].id.0.clone(), now)],
+        "the heart time stays"
+    );
+    assert_eq!(a.hearts.times.all().len(), 1, "and the window keeps it");
+    assert_eq!(a.x.plays.events, 1, "the counts stay");
+    assert!(a.x.stats.is_some(), "the statistics stay");
+    assert!(
+        a.fy.reported_for_tests().contains(&offer),
+        "For You keeps its memory"
+    );
+    assert_eq!(
+        crate::app::data::Plays::read(&data).events,
+        1,
+        "the log stays"
+    );
+    assert!(
+        a.x.snack
+            .as_ref()
+            .is_some_and(|s| s.text.contains(crate::strings::history_clear_failed())),
+        "{:?}",
+        a.x.snack.as_ref().map(|s| &s.text)
+    );
+    assert_eq!(a.x.clearing_history, None);
+
+    // The file is free again: the next clearing goes through, and the window follows it.
+    std::fs::remove_dir(&held).unwrap();
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    assert_eq!(on_disk(&a), []);
+    assert_eq!(a.x.plays.events, 0);
+    assert!(a.x.stats.is_none());
+    assert!(!a.fy.reported_for_tests().contains(&offer));
+    assert_eq!(crate::app::data::Plays::read(&data).events, 0);
 }
 
 /// A favourites file that could not be read is not an empty list of hearts: nothing is diffed

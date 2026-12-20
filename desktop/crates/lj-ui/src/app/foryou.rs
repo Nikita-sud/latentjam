@@ -310,6 +310,12 @@ impl ForYou {
         self.built = None;
         self.current_since_shown = false;
     }
+
+    /// The offers already recorded, for tests to set and read.
+    #[cfg(test)]
+    pub(crate) fn reported_for_tests(&mut self) -> &mut HashSet<(String, &'static str, i64)> {
+        &mut self.reported
+    }
 }
 
 /// What the page's cards and buttons send.

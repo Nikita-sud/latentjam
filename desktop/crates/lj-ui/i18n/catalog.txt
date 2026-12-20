@@ -865,3 +865,6 @@ hidden_unreadable : The tracks removed from LatentJam can't be read right now, s
 ## A snackbar: a heart was given, and is kept in the favourites, but the time it was given (a
 ## file of its own) could not be saved. Said once until such a time saves again.
 heart_time_failed : The heart is kept, but the time it was given could not be saved.
+## A snackbar after Clear listening history: a file of the history was in use (busy) and could
+## not be removed or emptied, so nothing of the history was cleared; it is all still there.
+history_clear_failed : The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.

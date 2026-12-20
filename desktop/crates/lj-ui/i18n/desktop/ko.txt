@@ -824,3 +824,9 @@ ko: 백업이 그 부분에서 잘렸을 수 있어 대체 대신 병합했습�
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 ko: 여기에 보관된 휴대폰 설정을 읽을 수 없습니다. 해당 파일은 %1$s(으)로 보관되며, 이 백업에는 대신 기본값이 들어 있습니다.
+
+[history_clear_failed]
+## A snackbar after Clear listening history: a file of the history was in use (busy) and could
+## not be removed or emptied, so nothing of the history was cleared; it is all still there.
+en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
+ko: 파일 중 하나가 사용 중이어서 지금은 감상 기록을 지울 수 없습니다. 아무것도 지워지지 않았습니다. 잠시 후 다시 시도하세요.

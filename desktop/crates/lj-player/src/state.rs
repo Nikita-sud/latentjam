@@ -152,7 +152,9 @@ pub enum Command {
     /// progress is dropped); on again, recording starts with the next play.
     SetHistoryEnabled(bool),
     /// Empties the listening history, and keeps the listen in progress out of the emptied log.
-    ClearHistory,
+    /// The number is the asker's own for this request: it comes back with what became of it in
+    /// [`PlayerState::history_clearing`].
+    ClearHistory(u64),
     /// A local backup restore rewrites the history: `true` keeps the listens that finish back
     /// from the log; `false` reads the log again and writes them.
     HoldHistory(bool),
@@ -164,6 +166,16 @@ pub enum Command {
     /// player thread ticks to take it in. Asks nothing of the player itself.
     #[doc(hidden)]
     Wake,
+}
+
+/// What became of the last [`Command::ClearHistory`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryClearing {
+    /// The number the request carried.
+    pub request: u64,
+    /// `false`: the history could not be cleared (a file of it was busy) and nothing of it was
+    /// cleared; it is all still there.
+    pub cleared: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +231,9 @@ pub struct PlayerState {
     /// start, opened files, a queue row): a start that plans first reads it when tapped and
     /// stands down if it moved (`LaterStartWatch`).
     pub user_starts: u64,
+    /// The last "Clear history" the player carried out, and whether it cleared: `None` before
+    /// the first.
+    pub history_clearing: Option<HistoryClearing>,
 }
 
 impl Default for PlayerState {
@@ -249,6 +264,7 @@ impl Default for PlayerState {
             sleep_timer: SleepTimerState::Off,
             last_error: None,
             user_starts: 0,
+            history_clearing: None,
         }
     }
 }
