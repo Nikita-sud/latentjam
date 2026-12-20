@@ -335,3 +335,127 @@ fn an_imported_listen_goes_to_the_copy_the_library_shows() {
             .collect::<Vec<_>>()
     );
 }
+
+/// A store whose every write checks that `lock` is held meanwhile (by the import's write lock).
+struct Guarded {
+    inner: MemoryHistoryStore,
+    lock: &'static std::sync::Mutex<()>,
+}
+
+impl Guarded {
+    fn check(&self) {
+        assert!(
+            matches!(
+                self.lock.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ),
+            "the history is written without its write lock"
+        );
+    }
+}
+
+impl lj_history::HistoryStore for Guarded {
+    fn append(&mut self, line: &str) -> io::Result<()> {
+        self.check();
+        self.inner.append(line)
+    }
+
+    fn read_each(&mut self, consume: &mut dyn FnMut(&str)) -> io::Result<()> {
+        self.inner.read_each(consume)
+    }
+
+    fn replace_all(&mut self, lines: &mut dyn Iterator<Item = String>) -> io::Result<()> {
+        self.check();
+        self.inner.replace_all(lines)
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.check();
+        self.inner.clear()
+    }
+}
+
+fn two_listens() -> Vec<u8> {
+    export(&[
+        plain(1_700_000_000, "Artist", "First"),
+        plain(1_700_000_300, "Artist", "Second"),
+    ])
+}
+
+#[test]
+fn an_import_whose_write_lock_is_held_elsewhere_writes_nothing_and_says_so() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let stored = ListenEvent::new("t3", 1_600_000_000_000, 1_000, None, false, false).serialize();
+    let store = MemoryHistoryStore::new(vec![stored.clone()]);
+    let lines = store.lines.clone();
+    let history = ListeningHistory::new(store);
+    let tracks = tracks();
+    let hidden = HashSet::new();
+    let asked = std::cell::Cell::new(0);
+    let try_lock = || {
+        asked.set(asked.get() + 1);
+        LOCK.try_lock()
+            .ok()
+            .map(|guard| Box::new(guard) as Box<dyn std::any::Any>)
+    };
+    let importer = Importer {
+        write_lock: &try_lock,
+        ..Importer::new(&tracks, &hidden, NOW)
+    };
+    let (held, release) = std::sync::mpsc::channel::<()>();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let result = std::thread::scope(|scope| {
+        // Another holder (a restore) holds the lock while the import comes to its write.
+        scope.spawn(move || {
+            let _guard = LOCK.lock().unwrap();
+            go.send(()).unwrap();
+            let _ = release.recv();
+        });
+        wait.recv().unwrap();
+        let result = importer.import(&history, input(two_listens(), 4096), |_| Ok(()));
+        held.send(()).unwrap();
+        result
+    });
+    assert!(matches!(result, Err(ImportError::Busy)), "{result:?}");
+    assert_eq!(1, asked.get(), "the write asked for the lock once");
+    // Not a line of it: the log is as it was, on disk and in memory.
+    assert_eq!(vec![stored], *lines.lock().unwrap());
+    assert_eq!(1, history.all_events().unwrap().len());
+    // Let go, the same import is made whole.
+    let report = importer
+        .import(&history, input(two_listens(), 4096), |_| Ok(()))
+        .unwrap();
+    assert_eq!(2, report.imported);
+    assert_eq!(3, history.all_events().unwrap().len());
+}
+
+#[test]
+fn an_import_writes_the_history_holding_its_write_lock_and_lets_it_go() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let history = ListeningHistory::new(Guarded {
+        inner: MemoryHistoryStore::new(Vec::new()),
+        lock: &LOCK,
+    });
+    let tracks = tracks();
+    let hidden = HashSet::new();
+    let take = || {
+        Some(Box::new(
+            LOCK.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) as Box<dyn std::any::Any>)
+    };
+    let importer = Importer {
+        write_lock: &take,
+        ..Importer::new(&tracks, &hidden, NOW)
+    };
+    let report = importer
+        .import(&history, input(two_listens(), 4096), |_| {
+            // Not while the export is read.
+            assert!(LOCK.try_lock().is_ok(), "held while reading");
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(2, report.imported);
+    assert_eq!(2, history.all_events().unwrap().len());
+    assert!(LOCK.try_lock().is_ok(), "let go after the write");
+}

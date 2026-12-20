@@ -86,6 +86,62 @@ pub fn lock_data() -> MutexGuard<'static, ()> {
     data
 }
 
+/// The data folders a restore is under way in ([`crate::restore_snapshot`], from before its first
+/// read of the files to the end of its last commit), once for each restore.
+static RESTORING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Says, while it lives, that a restore is under way in its data folder
+/// ([`lock_data_unless_restoring`]). Made by [`crate::restore_snapshot`] before it reads the
+/// files, holding no other lock; the folder's list is a leaf lock, held by no one who takes
+/// another.
+#[must_use]
+pub struct RestoreUnderWay(PathBuf);
+
+impl RestoreUnderWay {
+    pub fn begin(dir: &Path) -> RestoreUnderWay {
+        lock_restoring().push(dir.to_path_buf());
+        RestoreUnderWay(dir.to_path_buf())
+    }
+}
+
+impl Drop for RestoreUnderWay {
+    fn drop(&mut self) {
+        let mut restoring = lock_restoring();
+        if let Some(at) = restoring.iter().position(|d| *d == self.0) {
+            restoring.remove(at);
+        }
+    }
+}
+
+fn lock_restoring() -> MutexGuard<'static, Vec<PathBuf>> {
+    RESTORING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a restore is under way in `dir` ([`RestoreUnderWay`]).
+pub fn restore_under_way(dir: &Path) -> bool {
+    lock_restoring().iter().any(|d| d == dir)
+}
+
+/// [`lock_data`] for a writer that must not write while a restore is under way in `dir` (an
+/// import of listens from another service): `None`, the lock let go again, when one is. Such a
+/// restore plans from the files as it reads them and plans again when one changed before its
+/// commit; a replace would then drop what was written meanwhile, though the writer was told it
+/// was written. The player keeps its listens back for that time instead
+/// (`HistoryRecorder::hold`); a writer that cannot is refused, and writes nothing.
+///
+/// Asked under the lock: a restore that begins after the answer commits only once the write is
+/// done and the lock let go, and reads the written file or finds it changed and reads it again,
+/// so the write lands before it, whole; one that ended before the answer committed before it.
+/// Taken as [`lock_data`] (it waits for a listen, a heart or a commit's renames being written),
+/// in the same place of the lock order: before the listening log's own lock and every store's.
+pub fn lock_data_unless_restoring(dir: &Path) -> Option<MutexGuard<'static, ()>> {
+    let data = lock_data();
+    if restore_under_way(dir) {
+        return None;
+    }
+    Some(data)
+}
+
 /// Whether someone holds the data folder's lock now (for the checks of the program's writers:
 /// a test asks it from inside a write that must hold it).
 pub fn data_lock_held() -> bool {
@@ -916,6 +972,31 @@ fn commit_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_writer_that_must_not_write_during_a_restore_is_refused_only_while_one_is_under_way() {
+        let d = dir("restoring");
+        let other = dir("restoring-other");
+        assert!(lock_data_unless_restoring(&d).is_some());
+        let first = RestoreUnderWay::begin(&d);
+        let second = RestoreUnderWay::begin(&d);
+        assert!(lock_data_unless_restoring(&d).is_none());
+        // Another folder's writer is not.
+        assert!(lock_data_unless_restoring(&other).is_some());
+        drop(first);
+        assert!(
+            lock_data_unless_restoring(&d).is_none(),
+            "one restore still"
+        );
+        drop(second);
+        let held = lock_data_unless_restoring(&d);
+        assert!(held.is_some() && data_lock_held());
+        drop(held);
+        // Refused, the lock was let go again: this thread takes it once more.
+        let _restoring = RestoreUnderWay::begin(&d);
+        assert!(lock_data_unless_restoring(&d).is_none());
+        drop(lock_data());
+    }
 
     fn dir(name: &str) -> PathBuf {
         let dir =

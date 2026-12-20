@@ -28,7 +28,8 @@ pub mod reader;
 pub use export::{export_history, export_listens, ExportOptions, ExportReport};
 pub use forms::{loose_form, strict_form, version_marks};
 pub use importer::{
-    merged_copy_redirects, remove_imported, ImportError, ImportReport, Importer, MAX_HISTORY_EVENTS,
+    merged_copy_redirects, remove_imported, ImportError, ImportReport, Importer, WriteLock,
+    MAX_HISTORY_EVENTS,
 };
 pub use lastfm::date_seconds as last_fm_date_seconds;
 pub use matcher::{ListenMatcher, Match};
