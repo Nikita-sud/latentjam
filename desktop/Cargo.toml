@@ -9,7 +9,7 @@ members = ["crates/*", "app"]
 exclude = ["patches/wayland-protocols-misc", "patches/wayland-protocols-plasma"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2021"
 license = "Apache-2.0"
 publish = false

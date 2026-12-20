@@ -15,6 +15,10 @@
 #ifndef AppVersion
   #error AppVersion is not given
 #endif
+; The numbers of the version alone (0.1.0 of 0.1.0-alpha.1), for the file's version field.
+#ifndef NumericVersion
+  #define NumericVersion AppVersion
+#endif
 #ifndef Exe
   #error Exe is not given
 #endif
@@ -36,7 +40,7 @@ AppName=LatentJam
 AppVersion={#AppVersion}
 AppVerName=LatentJam {#AppVersion}
 AppPublisher=LatentJam Project
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
 DefaultDirName={autopf}\LatentJam
 DisableProgramGroupPage=yes
 DisableDirPage=auto

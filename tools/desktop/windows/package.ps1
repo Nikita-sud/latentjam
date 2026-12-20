@@ -43,7 +43,9 @@ if ($LASTEXITCODE -ne 0 -or -not $sysroot) { throw "rustc --print sysroot failed
 $rustCopyright = Join-Path $sysroot "share\doc\rust\COPYRIGHT-library.html"
 if (-not (Test-Path $rustCopyright)) { throw "no $rustCopyright in the Rust toolchain" }
 
-$defines = @("/DAppVersion=$version", "/DArch=$Arch", "/DExe=$Exe", "/DOutDir=$OutDir", "/DRustCopyright=$rustCopyright")
+# Windows' own version field takes numbers only: 0.1.0-alpha.1 goes there as 0.1.0.
+$numeric = ($version -split '-')[0]
+$defines = @("/DAppVersion=$version", "/DNumericVersion=$numeric", "/DArch=$Arch", "/DExe=$Exe", "/DOutDir=$OutDir", "/DRustCopyright=$rustCopyright")
 if (-not $NoMl) {
     $ml = Join-Path $repo "androidApp\src\main\assets\ml"
     if (-not (Test-Path $ml)) { throw "no models at $ml" }

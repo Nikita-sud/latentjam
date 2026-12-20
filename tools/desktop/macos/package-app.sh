@@ -58,7 +58,8 @@ cp "$binary" "$app/Contents/MacOS/latentjam"
 # Cargo's own `strip = true` relies on a tool some toolchains ship broken; the system one always works.
 strip -x "$app/Contents/MacOS/latentjam"
 
-sed -e "s/@VERSION@/$version/g" -e "s/@MIN_MACOS@/$MACOSX_DEPLOYMENT_TARGET/g" \
+# CFBundleVersion takes numbers only: 0.1.0-alpha.1 goes there as 0.1.0.
+sed -e "s/@VERSION@/$version/g" -e "s/@NUMERIC_VERSION@/${version%%-*}/g" -e "s/@MIN_MACOS@/$MACOSX_DEPLOYMENT_TARGET/g" \
     "$here/Info.plist.in" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 

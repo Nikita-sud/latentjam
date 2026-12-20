@@ -1,5 +1,6 @@
 name: Verify desktop
-# The Rust desktop app in desktop/. Builds and tests only: nothing is published, no secrets are read.
+# The Rust desktop app in desktop/. Builds and tests, and keeps the packages it built with the run
+# for two weeks. No release is made, no tag is set, no secrets are read.
 on:
   push:
     paths:
@@ -150,7 +151,7 @@ jobs:
         env:
           LJ_INFER_NO_SIMD: "1"
       - name: Release binary
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         run: |
           cargo build --locked --release
           ls -l target/release/latentjam*
@@ -187,8 +188,27 @@ jobs:
             echo "::error title=glibc::the Linux binary asks for $newest, newer than Ubuntu 22.04 has (2.35)"
             exit 1
           fi
+      # The app and its disk image, as tools/desktop/macos/package-app.sh builds them for Apple
+      # silicon (the release binary is built there). The signature is ad hoc: there is no
+      # certificate here. The image is checked, opened read-only, and the app in it must carry a
+      # valid signature and the licence texts.
+      - name: macOS disk image
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: |
+          tools/desktop/macos/package-app.sh --dmg
+          image=$(ls desktop/target/macos/LatentJam-*-macos-arm64.dmg)
+          hdiutil verify "$image"
+          mount="$RUNNER_TEMP/dmg"
+          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount"
+          codesign --verify --strict "$mount/LatentJam.app"
+          plutil -p "$mount/LatentJam.app/Contents/Info.plist" | grep -E 'CFBundle(Short)?Version|LSMinimumSystemVersion'
+          test -f "$mount/LatentJam.app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+          test -f "$mount/LatentJam.app/Contents/Resources/ml/mnv4_audio.onnx"
+          hdiutil detach "$mount"
+          (cd desktop/target/macos && shasum -a 256 "$(basename "$image")" | tee "$(basename "$image").sha256")
       # The installer is built from the release binary, installed for the runner's user, looked at
-      # and uninstalled again. Nothing is uploaded.
+      # and uninstalled again.
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -197,9 +217,13 @@ jobs:
           $arch = if ($env:RUNNER_ARCH -eq "ARM64") { "arm64" } else { "x64" }
           $setup = ./tools/desktop/windows/package.ps1 -Arch $arch | Select-Object -Last 1
           ./tools/desktop/windows/check-installer.ps1 -Setup $setup -Exe desktop/target/release/latentjam.exe
+          $name = Split-Path $setup -Leaf
+          $sum = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          "$sum  $name" | Set-Content -NoNewline -Encoding ascii "$setup.sha256"
+          Get-Content "$setup.sha256"
       # The Linux archive is built from the release binary, its launcher checked by the
       # freedesktop.org validator, its contents listed, and it is installed into a temporary
-      # prefix and uninstalled again. Nothing is uploaded.
+      # prefix and uninstalled again.
       - name: Linux package
         if: runner.os == 'Linux'
         working-directory: .
@@ -216,3 +240,21 @@ jobs:
           "$unpacked"/LatentJam-*/uninstall.sh --prefix "$prefix"
           left=$(find "$prefix" -name '*latentjam*' -print; grep -rl latentjam "$prefix" || true)
           if [ -n "$left" ]; then echo "left after uninstalling: $left"; exit 1; fi
+          (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" | tee "$(basename "$archive").sha256")
+      # The package this job built and checked, with its SHA-256, kept with the run for two weeks
+      # for a person to download and try. Unsigned (macOS: ad hoc). Not a release: nothing here
+      # makes one or sets a tag.
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            desktop/target/windows/LatentJam-*-setup.exe
+            desktop/target/windows/LatentJam-*-setup.exe.sha256
+            desktop/target/linux/LatentJam-*.tar.gz
+            desktop/target/linux/LatentJam-*.tar.gz.sha256
+            desktop/target/macos/LatentJam-*.dmg
+            desktop/target/macos/LatentJam-*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
