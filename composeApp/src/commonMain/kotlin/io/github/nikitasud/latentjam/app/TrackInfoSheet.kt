@@ -232,6 +232,25 @@ private fun TrackInfoSheetContent(
         Unit
     }
     if (askDiscard) DiscardChangesDialog(onDiscard = discard, onKeepEditing = keepEditing)
+    // Cancel sits beside Save, so with edits made it asks as Back does. From the info view it goes back
+    // there, not out of the sheet, which is why it has its own question.
+    var askCancel by remember(track.id) { mutableStateOf(false) }
+    val leaveEdit = leave@{
+        askCancel = false
+        // The save began while the question was up: it is no longer this button's to drop.
+        if (sheetBusy()) return@leave
+        if (initiallyEditing) {
+            // Opened to edit: there is no info view to go back to.
+            discard()
+        } else {
+            forgetPickedCover()
+            form = fileForm
+            baseline = fileForm
+            failure = null
+            editing = false
+        }
+    }
+    if (askCancel) DiscardChangesDialog(onDiscard = leaveEdit, onKeepEditing = { askCancel = false })
 
     val fileLabel = remember(track.folderPath, track.fileName, track.audioUri) {
         track.fileName?.let { name ->
@@ -474,20 +493,14 @@ private fun TrackInfoSheetContent(
                     cancelLabel = stringResource(Res.string.info_cancel),
                     confirmLabel = stringResource(if (saving) Res.string.info_saving else Res.string.info_save),
                     confirmEnabled = canSave,
-                    busy = saving,
+                    // From the Save tap on, not only once the saver has it: a Cancel in between would open a
+                    // question that outlives the start of the save.
+                    busy = saving || starting,
                     onCancel = {
+                        if (sheetBusy()) return@EditorActions
                         focus.clearFocus()
                         keyboard?.hide()
-                        if (initiallyEditing) {
-                            // Opened to edit: there is no info view to go back to.
-                            discard()
-                        } else {
-                            forgetPickedCover()
-                            form = fileForm
-                            baseline = fileForm
-                            failure = null
-                            editing = false
-                        }
+                        if (unsaved()) askCancel = true else leaveEdit()
                     },
                     onConfirm = {
                         val current = form

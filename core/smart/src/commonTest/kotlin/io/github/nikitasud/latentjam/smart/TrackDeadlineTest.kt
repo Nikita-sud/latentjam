@@ -284,6 +284,17 @@ internal class TrackDeadlineTest {
         assertEquals(0, lookAheadFor(workers = 3, freeHeapBytes = -1))
     }
 
+    @Test
+    fun aHeapWithoutRoomForTwoDecodedTracksDoesNotDecodeAhead() {
+        val mb = 1024L * 1024L
+        // Two tracks' waveforms and one busy worker are 12.3 MiB: half of 24.65 MiB.
+        assertEquals(false, roomToDecodeAhead(freeHeapBytes = 21 * mb)) // a 48 MB heap, a library and music playing
+        assertEquals(false, roomToDecodeAhead(freeHeapBytes = 24 * mb))
+        assertEquals(true, roomToDecodeAhead(freeHeapBytes = 25 * mb))
+        assertEquals(true, roomToDecodeAhead(freeHeapBytes = 40 * mb))
+        assertEquals(false, roomToDecodeAhead(freeHeapBytes = -1))
+    }
+
     private val decodedLock = kotlinx.coroutines.sync.Mutex()
 
     private val chunkB = listOf("e", "f", "g").map { TrackDescriptor(TrackId(it), audioUri = "test://$it") }

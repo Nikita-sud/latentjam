@@ -1,0 +1,9 @@
+lj_aac_tables.h holds the numeric tables of ISO/IEC 14496-3 that an AAC decoder needs: the Huffman codebooks,
+the scalefactor band offsets, the SBR QMF window and noise table, and the SBR and parametric stereo Huffman codes
+and filter prototypes.
+
+The numbers were taken from the table files of JAAD (https://github.com/DV8FromTheWorld/JAADec, released into
+the public domain) and rewritten by tools/aac/gen_tables.py into this project's own layout: every Huffman code
+is a flat list of (length, codeword, value) rows, whatever form it had there. Only tables of the standard were
+taken. No decoder code was taken from JAAD or from any other decoder: lj_aac*.cpp is written from the standard,
+and tables that can be computed (windows, powers, the parametric stereo rotations) are computed at start.

@@ -411,15 +411,25 @@ internal class AndroidAudioDecoder(private val context: Context) {
                 // this device + stream format and may be remembered for unchanged bytes; failures
                 // while creating/starting the chosen codec remain retryable availability failures.
                 val decoderName = regularCodecs.findDecoderForFormat(inputFormat)
-                // The platform lists no decoder for this stream: one the app brings (Apple Lossless) reads it.
-                val own = if (decoderName == null) appDecoder(mime, inputFormat) else null
+                // The platform lists no decoder for this stream: one the app brings (Apple Lossless) reads it. So it does
+                // where the app prefers its own to the platform's (AAC).
+                val ownFirst = AppPcmDecoders.factory?.preferred(mime) == true
+                val own = if (decoderName == null || ownFirst) appDecoder(mime, inputFormat) else null
                 if (own != null) {
                     if (stages != null) lap { stages.lookup += it }
                     failureStage = AudioDecodeFailureStage.DECODE
                     val decoded = own.use { decodePackets(it, extractor, targetSampleRate, targetSamples, downmixMode, isCancelled) }
-                        ?: return AudioDecodeResult.InvalidAudio("Decoder produced no valid PCM at ${startMs}ms ($mime)")
-                    mark = System.nanoTime()
-                    return AudioDecodeResult.Success(decoded.waveform, decoded.validSamples)
+                    if (decoded != null) {
+                        mark = System.nanoTime()
+                        return AudioDecodeResult.Success(decoded.waveform, decoded.validSamples)
+                    }
+                    // The app's decoder read nothing. Where the platform has one too, that one is tried from the same
+                    // place; where it has none, this is all there is.
+                    if (decoderName == null) {
+                        return AudioDecodeResult.InvalidAudio("Decoder produced no valid PCM at ${startMs}ms ($mime)")
+                    }
+                    extractor.seekTo(startMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    failureStage = AudioDecodeFailureStage.CODEC
                 }
                 // The lookup is strict: it refuses a stream outside the sample rates, bitrates or channel counts a
                 // decoder declares, which the decoder often reads all the same (AAC at 96 kHz, PCM above 96 kHz on
@@ -433,6 +443,8 @@ internal class AndroidAudioDecoder(private val context: Context) {
                     null
                 }
                 if (stages != null) lap { stages.lookup += it }
+                // After the lookup, which is strict about what a format names.
+                inputFormat.askForLongPacketRoom()
                 val codec = try {
                     startCodec(decoderName ?: byMime!!, inputFormat, backoff, isCancelled)
                 } catch (refused: Exception) {
@@ -483,6 +495,9 @@ internal class AndroidAudioDecoder(private val context: Context) {
     /** The app's own decoder for [mime], configured from the container's codec data, or null. */
     private fun appDecoder(mime: String, format: MediaFormat): AppPcmDecoder? {
         val factory = AppPcmDecoders.factory ?: return null
+        // Packets with an ADTS header each (AAC from a transport stream) or encrypted ones are not what the app's
+        // decoders read; the platform's takes them as they are.
+        if (format.containsKey(MediaFormat.KEY_IS_ADTS) && format.getInteger(MediaFormat.KEY_IS_ADTS) == 1) return null
         val csd = format.getByteBuffer("csd-0") ?: return null
         val configuration = ByteArray(csd.remaining()).also { csd.duplicate().get(it) }
         // A failure to open is not "no decoder": it goes on as a failure of the codec stage, which is tried again.
@@ -583,6 +598,10 @@ internal class AndroidAudioDecoder(private val context: Context) {
         var inputDone = false
         var outputDone = false
         val info = MediaCodec.BufferInfo()
+        val stage = SampleStage()
+        var staged = false
+        var stagedSize = 0
+        var stagedTime = 0L
         val guard = DecodeLoopGuard(
             wallBudgetNanos = DECODE_WALL_BUDGET_NANOS,
             idleBudgetNanos = DECODE_IDLE_BUDGET_NANOS,
@@ -681,21 +700,29 @@ internal class AndroidAudioDecoder(private val context: Context) {
             var progressed = false
             while (!inputDone) {
                 lap { stages!!.convert += it }
+                // The file is read into the app's own buffer, before the codec is asked for one of its: see
+                // [SampleStage]. A sample read while the codec had no buffer free waits here for the next round.
+                if (!staged) {
+                    stagedSize = readSource { stage.read(extractor) }
+                    if (stagedSize >= 0) stagedTime = readSource { extractor.sampleTime }
+                    staged = true
+                    lap { stages!!.read += it }
+                    checkLiveness()
+                }
                 val inputIndex = codec.dequeueInputBuffer(0)
                 lap { stages!!.inputWait += it }
                 if (inputIndex < 0) break
-                val buffer = codec.getInputBuffer(inputIndex)
-                    ?: error("Codec returned no input buffer for index $inputIndex")
-                val size = readSource { extractor.readSampleData(buffer, 0) }
-                checkLiveness()
-                if (size < 0) {
+                if (stagedSize < 0) {
                     codec.queueInputBuffer(
                         inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                     )
                     inputDone = true
                 } else {
-                    val sampleTime = readSource { extractor.sampleTime }
-                    codec.queueInputBuffer(inputIndex, 0, size, sampleTime, 0)
+                    val buffer = codec.getInputBuffer(inputIndex)
+                        ?: error("Codec returned no input buffer for index $inputIndex")
+                    stage.copyInto(buffer, stagedSize)
+                    codec.queueInputBuffer(inputIndex, 0, stagedSize, stagedTime, 0)
+                    staged = false
                     readSource { extractor.advance() }
                 }
                 lap { stages!!.read += it }

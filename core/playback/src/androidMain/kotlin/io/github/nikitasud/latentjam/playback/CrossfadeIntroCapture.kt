@@ -160,7 +160,11 @@ internal class CrossfadeIntroCapture(
         }
         val built = ExoPlayer.Builder(context, renderers)
             // As the main player reads them, so an ALAC opening is decoded too.
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context), AlacPcmExtractorsFactory()))
+            .setMediaSourceFactory(
+                ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context), DecodedPcmMediaExtractor.Factory())
+                    // Or the first megabyte of an AAC file is decoded whole before the target below is asked about.
+                    .setContinueLoadingCheckIntervalBytes(PlaybackBuffer.CHECK_INTERVAL_BYTES),
+            )
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(LOAD_MIN_MS, LOAD_MAX_MS, LOAD_START_MS, LOAD_START_MS)

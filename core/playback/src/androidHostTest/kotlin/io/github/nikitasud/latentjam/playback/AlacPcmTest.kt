@@ -98,17 +98,17 @@ class AlacPcmTest {
         val alac = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_ALAC).setChannelCount(6).setSampleRate(44100)
             .setInitializationData(listOf(surround)).build()
         val inner = Track()
-        AlacPcmTrackOutput(inner).format(alac)
+        DecodedPcmTrackOutput(inner).format(alac)
         assertEquals(MimeTypes.AUDIO_ALAC, inner.format?.sampleMimeType)
         val stereo = Track()
-        AlacPcmTrackOutput(stereo).format(alac.buildUpon().setChannelCount(2).setInitializationData(listOf(result.cookie)).build())
+        DecodedPcmTrackOutput(stereo).format(alac.buildUpon().setChannelCount(2).setInitializationData(listOf(result.cookie)).build())
         assertEquals(MimeTypes.AUDIO_RAW, stereo.format?.sampleMimeType)
     }
 
     @Test
     fun aSampleSizeNoAlacFrameCanHaveIsRefusedBeforeItIsAllocated() {
         val result = extract("alac16.m4a")
-        val output = AlacPcmTrackOutput(Track())
+        val output = DecodedPcmTrackOutput(Track())
         output.format(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_ALAC).setChannelCount(2).setSampleRate(44100)
             .setInitializationData(listOf(result.cookie)).build())
         val claimed = 512 * 1024 * 1024
@@ -126,8 +126,8 @@ class AlacPcmTest {
     /** Runs [name] through Mp4Extractor twice: wrapped (the PCM) and bare (the ALAC packets). */
     private fun extract(name: String): Extracted {
         val bytes = resource(name)
-        val wrapped = Capture().also { run(AlacPcmExtractor(Mp4Extractor()), bytes, it) }
-        val bare = Capture().also { run(Mp4Extractor(), bytes, it) }
+        val wrapped = Capture().also { runExtractor(DecodedPcmExtractor(Mp4Extractor()), bytes, it) }
+        val bare = Capture().also { runExtractor(Mp4Extractor(), bytes, it) }
         val audio = wrapped.tracks.values.single { it.format?.let { f -> MimeTypes.isAudio(f.sampleMimeType) } == true }
         val bareAudio = bare.tracks.values.single { it.format?.sampleMimeType == MimeTypes.AUDIO_ALAC }
         return Extracted(
@@ -136,75 +136,6 @@ class AlacPcmTest {
             cookie = checkNotNull(bareAudio.format).initializationData.first(),
             packets = bareAudio.samples(),
         )
-    }
-
-    private fun run(extractor: Extractor, bytes: ByteArray, output: Capture) {
-        extractor.init(output)
-        var position = 0L
-        val holder = PositionHolder()
-        while (true) {
-            val input = DefaultExtractorInput(ArrayReader(bytes, position.toInt()), position, bytes.size.toLong())
-            var result: Int
-            do {
-                result = extractor.read(input, holder)
-            } while (result == Extractor.RESULT_CONTINUE)
-            if (result == Extractor.RESULT_END_OF_INPUT) break
-            position = holder.position
-        }
-        extractor.release()
-    }
-
-    private class ArrayReader(private val bytes: ByteArray, private var position: Int) : DataReader {
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            if (position >= bytes.size) return C.RESULT_END_OF_INPUT
-            val count = minOf(length, bytes.size - position)
-            System.arraycopy(bytes, position, buffer, offset, count)
-            position += count
-            return count
-        }
-    }
-
-    private class Capture : ExtractorOutput {
-        val tracks = LinkedHashMap<Int, Track>()
-        override fun track(id: Int, type: Int): TrackOutput = tracks.getOrPut(id) { Track() }
-        override fun endTracks() = Unit
-        override fun seekMap(seekMap: SeekMap) = Unit
-    }
-
-    private class Track : TrackOutput {
-        var format: Format? = null
-        val data = ByteArrayOutputStream()
-        private val sizes = ArrayList<Int>()
-
-        override fun format(format: Format) {
-            this.format = format
-        }
-
-        override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int {
-            val buffer = ByteArray(length)
-            val read = input.read(buffer, 0, length)
-            if (read == C.RESULT_END_OF_INPUT) return read
-            data.write(buffer, 0, read)
-            return read
-        }
-
-        override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
-            val buffer = ByteArray(length)
-            data.readBytes(buffer, 0, length)
-            this.data.write(buffer)
-        }
-
-        override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
-            assertEquals(0, offset)
-            sizes += size
-        }
-
-        /** The samples, cut from the written bytes by their sizes. */
-        fun samples(): List<ByteArray> {
-            val all = data.toByteArray()
-            var at = 0
-            return sizes.map { size -> all.copyOfRange(at, at + size).also { at += size } }
-        }
     }
 
     private fun resource(name: String): ByteArray =

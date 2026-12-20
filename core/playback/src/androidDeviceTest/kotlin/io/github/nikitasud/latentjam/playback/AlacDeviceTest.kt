@@ -72,7 +72,7 @@ class AlacDeviceTest {
     private fun extract(name: String): Pair<Format, ByteArray> {
         val bytes = asset(name)
         val output = Capture()
-        val extractor = AlacPcmExtractor(Mp4Extractor())
+        val extractor = DecodedPcmExtractor(Mp4Extractor())
         extractor.init(output)
         var position = 0L
         val holder = PositionHolder()

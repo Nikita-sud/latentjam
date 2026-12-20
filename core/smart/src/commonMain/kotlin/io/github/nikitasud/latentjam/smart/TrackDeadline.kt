@@ -391,3 +391,13 @@ internal fun lookAheadFor(workers: Int, freeHeapBytes: Long): Int {
     }
     return depth.coerceAtLeast(0)
 }
+
+/**
+ * Whether the heap has room to decode ahead at all. Even at depth 0 [DeadlineDecoding.each] holds two tracks'
+ * waveforms while a worker decodes a third: about 13 MB. Where that is more than half of the [freeHeapBytes] left
+ * (a 48 MB heap with a library loaded and music playing has some 20 MB), tracks are analysed one window at a time
+ * instead: one waveform and one decode, about 6 MB. Measured on such a heap: decoding ahead ran out of memory some
+ * fifty times in 30 seconds and playback stopped.
+ */
+internal fun roomToDecodeAhead(freeHeapBytes: Long): Boolean =
+    2 * PREFETCHED_TRACK_BYTES + DECODE_TRANSIENT_BYTES <= freeHeapBytes / 2

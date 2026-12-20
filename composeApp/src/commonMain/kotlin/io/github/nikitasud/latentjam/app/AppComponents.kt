@@ -152,6 +152,12 @@ import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.addOutline
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -293,6 +299,44 @@ internal const val FOR_YOU_QUEUED_EXCLUSION = 25
 // The full player owns precise seeking; the browse pill updates this glanceable hint less often so
 // playback does not invalidate the browse shell every 500 ms.
 internal const val MINI_PLAYER_PROGRESS_STEP_MS = 1_000L
+
+/**
+ * Whether the mini player's playhead went unwatched before this sample: samples come once a step
+ * while it is on screen, so a longer silence means the pill was not collecting. Null is the first sample.
+ */
+internal fun miniProgressWasAway(sinceLastSampleMs: Long?): Boolean =
+    sinceLastSampleMs != null && sinceLastSampleMs > 2 * MINI_PLAYER_PROGRESS_STEP_MS
+
+/** The most redraws of the mini player's playhead in one step of ordinary playback: the cloud's own rate. */
+internal const val MINI_PLAYER_MAX_REDRAWS = 20
+
+/** What the mini player's playhead shows: whose it is, how far along, and how far one step of playback moves it. */
+internal data class MiniProgressSample(val trackId: TrackId?, val fraction: Float, val stepFraction: Float)
+
+internal fun miniProgressSample(trackId: TrackId?, positionMs: Long, durationMs: Long): MiniProgressSample {
+    if (durationMs <= 0) return MiniProgressSample(trackId, 0f, 0f)
+    val coarsePosition = positionMs / MINI_PLAYER_PROGRESS_STEP_MS * MINI_PLAYER_PROGRESS_STEP_MS
+    return MiniProgressSample(
+        trackId = trackId,
+        fraction = (coarsePosition.toFloat() / durationMs).coerceIn(0f, 1f),
+        stepFraction = (MINI_PLAYER_PROGRESS_STEP_MS.toFloat() / durationMs).coerceIn(0f, 1f),
+    )
+}
+
+/**
+ * How many times the mini player's playhead is redrawn while it crosses [deltaFraction] of a line [widthPx] wide
+ * in one step: once for each pixel it moves, and no more than [MINI_PLAYER_MAX_REDRAWS] (a short track moves
+ * faster than that, and a redraw per pixel there was every display frame again). Null when the move is more than
+ * playback makes in a step ([stepFraction], with room for a late sample), or before the width is known: that is a
+ * jump, and is animated as one sweep.
+ */
+internal fun miniProgressRedraws(deltaFraction: Float, widthPx: Int, stepFraction: Float): Int? {
+    if (widthPx <= 0 || deltaFraction > stepFraction * MINI_PLAYER_JUMP_STEPS) return null
+    return kotlin.math.ceil(deltaFraction * widthPx).toInt().coerceIn(1, MINI_PLAYER_MAX_REDRAWS)
+}
+
+/** A sample may come a little late and carry more than one step; past this many it is a seek. */
+private const val MINI_PLAYER_JUMP_STEPS = 2.5f
 
 /**
  * The pill's own height, above whatever navigation-bar inset it is sitting on.
@@ -1433,6 +1477,11 @@ internal fun MiniPlayerPill(
                 )
                 .clip(playerShape)
                 .then(if (bar) Modifier else Modifier.background(miniSurface, playerShape).border(1.dp, edge, playerShape))
+                // On Android 7 a rounded clip inside another replaces it instead of adding to it, and the playhead
+                // has one of its own: there it ran the pill's whole width along its foot and stuck out past both
+                // corners (the pill clipped it again as soon as the playhead's own clip was taken away). Clipped
+                // while drawing, it stays inside on every version.
+                .then(if (bar) Modifier else Modifier.clipWhileDrawing(playerShape))
                 .clickable(onClick = onOpen),
         ) {
             // At compact widths or large text, give the song name the room it needs. Previous
@@ -1578,6 +1627,14 @@ internal fun miniPlayerSurfaceColor(accent: () -> TrackAccent): () -> Color {
     return remember(accent, floor, share) { { lerp(floor, accent().container, share) } }
 }
 
+/** Clips what is drawn to [shape] on the canvas itself, for where the platform's outline clip is not applied. */
+private fun Modifier.clipWhileDrawing(shape: androidx.compose.ui.graphics.Shape): Modifier = drawWithContent {
+    val path = androidx.compose.ui.graphics.Path().apply {
+        addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent))
+    }
+    clipPath(path) { this@drawWithContent.drawContent() }
+}
+
 /** Isolates the playhead ticker from the rest of the browse hierarchy. */
 @Composable
 internal fun MiniPlayerProgress(
@@ -1589,53 +1646,67 @@ internal fun MiniPlayerProgress(
 ) {
     val liveProgressSample by remember(playback) {
         playback.state.map { now ->
-            now.track?.id to if (now.durationMs > 0) {
-                val coarsePosition =
-                    now.positionMs / MINI_PLAYER_PROGRESS_STEP_MS * MINI_PLAYER_PROGRESS_STEP_MS
-                (coarsePosition.toFloat() / now.durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
+            miniProgressSample(now.track?.id, now.positionMs, now.durationMs)
         }.distinctUntilChanged()
     }.collectPlayerState(
         playback.state.value.let { now ->
-            now.track?.id to if (now.durationMs > 0) {
-                val coarsePosition =
-                    now.positionMs / MINI_PLAYER_PROGRESS_STEP_MS * MINI_PLAYER_PROGRESS_STEP_MS
-                (coarsePosition.toFloat() / now.durationMs).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
+            miniProgressSample(now.track?.id, now.positionMs, now.durationMs)
         },
         active = live,
     )
     var progressSample by remember { mutableStateOf(liveProgressSample) }
     LaunchedEffect(liveProgressSample) {
-        if (liveProgressSample.first != null) progressSample = liveProgressSample
+        if (liveProgressSample.trackId != null) progressSample = liveProgressSample
     }
     val reduceMotion = rememberReduceMotion()
-    androidx.compose.runtime.key(progressSample.first) {
-        val animatedProgress = remember { Animatable(progressSample.second) }
-        LaunchedEffect(progressSample.second, reduceMotion) {
-            if (reduceMotion || progressSample.second < animatedProgress.value) {
+    androidx.compose.runtime.key(progressSample.trackId) {
+        val animatedProgress = remember { Animatable(progressSample.fraction) }
+        var widthPx by remember { mutableIntStateOf(0) }
+        var lastSample by remember { mutableStateOf<kotlin.time.TimeMark?>(null) }
+        LaunchedEffect(progressSample.fraction, reduceMotion) {
+            val sinceLastMs = lastSample?.elapsedNow()?.inWholeMilliseconds
+            lastSample = kotlin.time.TimeSource.Monotonic.markNow()
+            if (reduceMotion || progressSample.fraction < animatedProgress.value ||
+                miniProgressWasAway(sinceLastMs)
+            ) {
                 // Track replacement, repeat-one and explicit restart all regress. Sweeping the
                 // bar backward for a second misrepresents playback, so regressions snap.
-                animatedProgress.snapTo(progressSample.second)
+                // So does the first sample after the pill was not watching (screen off, app in the
+                // background, the full player open): the line would race through minutes of music
+                // it never showed, as if catching up.
+                animatedProgress.snapTo(progressSample.fraction)
             } else {
-                animatedProgress.animateTo(
-                    targetValue = progressSample.second,
-                    animationSpec = tween(
-                        MINI_PLAYER_PROGRESS_STEP_MS.toInt(),
-                        easing = LinearEasing,
-                    ),
-                )
+                val from = animatedProgress.value
+                val to = progressSample.fraction
+                val redraws = miniProgressRedraws(to - from, widthPx, progressSample.stepFraction)
+                if (redraws == null) {
+                    // A jump (a seek, a first sample): one smooth sweep, as before.
+                    animatedProgress.animateTo(
+                        targetValue = to,
+                        animationSpec = tween(
+                            MINI_PLAYER_PROGRESS_STEP_MS.toInt(),
+                            easing = LinearEasing,
+                        ),
+                    )
+                } else {
+                    // Ordinary playback moves the line a few pixels a second. Animating that asked for every
+                    // display frame, each redrawing the window for a fraction of a pixel (measured: 27-36
+                    // frames a second on every library page). One redraw per pixel is all that can be seen.
+                    // Drawn first, waited after: the last redraw lands before the next sample arrives and
+                    // cancels this run. Waiting first lost it every step, and on a track of half an hour or
+                    // more (one redraw a step) the line fell behind until it was swept as a jump.
+                    for (step in 1..redraws) {
+                        animatedProgress.snapTo(from + (to - from) * step / redraws)
+                        if (step < redraws) delay(MINI_PLAYER_PROGRESS_STEP_MS / redraws)
+                    }
+                }
             }
         }
         // A timeline fills from the left in every language (TimeDirection).
         TimeDirection {
             LinearProgressIndicator(
                 progress = { animatedProgress.value },
-                modifier = modifier,
+                modifier = modifier.onSizeChanged { widthPx = it.width },
                 color = accent.onContainer.copy(alpha = 0.9f),
                 trackColor = Color.Transparent,
                 drawStopIndicator = {},

@@ -5,9 +5,12 @@
 package io.github.nikitasud.latentjam.app
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -86,7 +89,19 @@ internal actual fun rememberLocalBackupFileExchange(
     val currentExportResult by rememberUpdatedState(onExportResult)
     val currentImportResult by rememberUpdatedState(onImportResult)
     val createDocument = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(exportMimeType),
+        remember(exportMimeType) {
+            object : ActivityResultContracts.CreateDocument(exportMimeType) {
+                override fun createIntent(context: Context, input: String): Intent =
+                    super.createIntent(context, input).setType(
+                        createdDocumentMimeType(
+                            requested = exportMimeType,
+                            fileName = input,
+                            mimeOfExtension = MimeTypeMap.getSingleton()::getMimeTypeFromExtension,
+                            extensionOfMime = MimeTypeMap.getSingleton()::getExtensionFromMimeType,
+                        ),
+                    )
+            }
+        },
     ) { uri -> model.exportDestination(uri?.toString()) }
     val openDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         model.importSource(uri?.toString())
@@ -503,4 +518,30 @@ private suspend fun InputStream.readBounded(budget: ImportReadBudget): ByteArray
         }
     }
     return result.toByteArray()
+}
+
+/**
+ * The type a new document is asked for under, so that it keeps the name it was given.
+ *
+ * The system's storage providers compare the type with the one they file the name's extension under,
+ * and where the two differ they add the type's own extension: asked for `audio/x-mpegurl`, Android 7
+ * saved `Mix.m3u8` as `Mix.m3u8.m3u`, a name players read as the older format with no fixed text
+ * encoding. Which extensions a device knows, and under which types, changes between Android versions,
+ * so the device is asked:
+ * - the extension is filed under a type: that type, and the two agree;
+ * - the extension is unknown, which the providers take for plain bytes, and [requested] has an
+ *   extension of its own that would be added: plain bytes;
+ * - neither is known (the backup): [requested], which leaves the name alone.
+ */
+internal fun createdDocumentMimeType(
+    requested: String,
+    fileName: String,
+    mimeOfExtension: (String) -> String?,
+    extensionOfMime: (String) -> String?,
+): String {
+    val extension = fileName.substringAfterLast('.', "").lowercase()
+    if (extension.isEmpty()) return requested
+    mimeOfExtension(extension)?.let { return it }
+    val added = extensionOfMime(requested)
+    return if (added != null && added != extension) "application/octet-stream" else requested
 }
