@@ -145,8 +145,9 @@ pub struct RestoreReport {
     /// With the settings section: the desktop's settings as the restore leaves them, to apply.
     pub settings: Option<DesktopSettings>,
     /// The sections a replace left as they were, in the order they are applied: the file has
-    /// nothing for them while this device holds data in them, and does not count its records
-    /// ([`Snapshot::complete`]), so it cannot show it was not cut short there.
+    /// nothing for them (no record; only kept lines, read before every list, with no record of a
+    /// later kind after them) while this device holds data in them, and does not count its
+    /// records ([`Snapshot::complete`]), so it cannot show it was not cut short there.
     pub sections_kept: Vec<Section>,
     /// The section a replace merged instead, the device keeping what the file lacks there: the
     /// file does not count its records, so a cut at the end of a line could have shortened the
@@ -1292,11 +1293,44 @@ fn device_holds(stores: &Stores, files: &Files, section: Section) -> Result<bool
     })
 }
 
+/// The kinds of a section's records, in the order every writer writes them ([`Snapshot::last_record`]);
+/// the tracks come before them all, and the look ("K", with every kept line) before the tracks.
+const LIST_RECORDS: [&str; 8] = ["P", "H", "Q", "D", "X", "A", "F", "N"];
+
+/// Whether `snapshot`, a file that does not count its records, was read past every record of
+/// `section`: its last record is of a kind written after them, so a cut, if there was one, took
+/// nothing of `section`.
+fn read_past(snapshot: &Snapshot, section: Section) -> bool {
+    let place = |tag: &str| LIST_RECORDS.iter().position(|t| *t == tag);
+    let Some(last) = snapshot.last_record.as_deref().and_then(place) else {
+        return false;
+    };
+    LIST_RECORDS
+        .iter()
+        .enumerate()
+        .filter(|(_, tag)| section_of_record(tag) == Some(section))
+        .all(|(at, _)| at < last)
+}
+
+/// Whether `snapshot`, a file that does not count its records, shows it reached `section`: a
+/// record of it, or a kept line of it ([`file_has`]) once a record of a later kind
+/// ([`read_past`]) shows the cut, if any, came after. The kept lines are in the look, which is
+/// read before every track and every list, whatever the cut: alone they prove nothing.
+fn file_reached(snapshot: &Snapshot, section: Section) -> bool {
+    let records = match section {
+        Section::Playlists => !snapshot.playlists.is_empty(),
+        Section::ListeningHistory => !snapshot.listening_history.is_empty(),
+        _ => file_has(snapshot, section),
+    };
+    records || (file_has(snapshot, section) && read_past(snapshot, section))
+}
+
 /// The sections a replace from `snapshot`, a file that does not count its records, would empty
 /// while this device holds data in them, in the order they are applied. Such a file cut off at the
 /// end of a line reads as a whole, shorter backup: every record after the cut is gone and nothing
-/// tells it. So a section the file has nothing for (no record and no kept line) is not emptied on
-/// the file's word alone; the device's data in it stays.
+/// tells it. So a section the file shows nothing of ([`file_reached`]: no record, and no kept line
+/// with a record of a later kind after it) is not emptied on the file's word alone; the device's
+/// data in it stays.
 fn unproven_emptying(
     snapshot: &Snapshot,
     sections: &Sections,
@@ -1306,7 +1340,7 @@ fn unproven_emptying(
     let mut kept = Vec::new();
     for section in RECORD_SECTIONS {
         if chosen(snapshot, sections, section)
-            && !file_has(snapshot, section)
+            && !file_reached(snapshot, section)
             && device_holds(stores, files, section)?
         {
             kept.push(section);

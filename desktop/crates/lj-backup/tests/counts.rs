@@ -477,3 +477,192 @@ fn a_replace_from_a_counted_file_replaces_every_section_exactly() {
     assert!(report.sections_merged.is_empty());
     assert_eq!(vec!["b", "a"], empty.hearts());
 }
+
+// A file that does not count its records carries the log's and the playlists' kept lines (those
+// this build keeps without reading them) in its "K" record, before every track and every list.
+// They are read whatever the cut, so they prove nothing of where the file was cut: only a record
+// of a later kind does (every writer writes the kinds in one order).
+
+/// A log line this build does not read, kept as it is.
+const UNREAD_LISTEN: &str = "garbage|line";
+/// A later build's playlist line, kept as it is.
+const LATER_PLAYLIST: &str = "v9\u{1f}6d6978\u{1f}4c61746572\u{1f}more";
+
+fn log_text(d: &Device) -> String {
+    fs::read_to_string(d.path().join(lj_history::files::names::LISTENING_HISTORY))
+        .unwrap_or_default()
+}
+
+fn playlists_text(d: &Device) -> String {
+    fs::read_to_string(d.path().join(lj_library::playlist::PLAYLISTS_FILE_NAME)).unwrap_or_default()
+}
+
+/// A countless backup whose log and playlists hold a kept line beside one readable record each
+/// (`readable`; none when false), and a heart after them.
+fn kept_lines_text(readable: bool) -> String {
+    let mut source = device(abc());
+    let mut log = String::new();
+    let mut lists = String::new();
+    if readable {
+        log = format!("{}\n", event("a", 100).serialize());
+        lists = format!(
+            "{}\n",
+            lj_library::playlist::PlaylistSerializer::serialize(&playlist(
+                "p1",
+                "One",
+                &["a"],
+                &["a"]
+            ))
+        );
+    }
+    fs::write(
+        source
+            .path()
+            .join(lj_history::files::names::LISTENING_HISTORY),
+        format!("{log}{UNREAD_LISTEN}\n"),
+    )
+    .unwrap();
+    fs::write(
+        source
+            .path()
+            .join(lj_library::playlist::PLAYLISTS_FILE_NAME),
+        format!("{lists}{LATER_PLAYLIST}\n"),
+    )
+    .unwrap();
+    source.set_hearts(&["b"]);
+    let text = countless(&source.export());
+    let snapshot = codec::decode(&text).unwrap();
+    assert!(!snapshot.complete);
+    assert_eq!(vec![UNREAD_LISTEN.to_owned()], snapshot.kept_history_lines);
+    assert_eq!(
+        vec![LATER_PLAYLIST.to_owned()],
+        snapshot.kept_playlist_lines
+    );
+    assert_eq!(Some("F"), snapshot.last_record.as_deref());
+    text
+}
+
+#[test]
+fn a_countless_file_cut_before_its_lists_keeps_what_only_kept_lines_speak_for() {
+    // Cut after the tracks: every list is gone, the kept lines in the look are still read.
+    let cut = cut_after_last(&kept_lines_text(true), &["T"]);
+    let snapshot = codec::decode(&cut).unwrap();
+    assert!(snapshot.playlists.is_empty() && snapshot.listening_history.is_empty());
+    assert!(!snapshot.kept_history_lines.is_empty() && !snapshot.kept_playlist_lines.is_empty());
+    assert_eq!(None, snapshot.last_record.as_deref());
+    let mut d = own_device();
+    let (log, lists) = (log_text(&d), playlists_text(&d));
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    for section in [
+        Section::Playlists,
+        Section::ListeningHistory,
+        Section::Favorites,
+    ] {
+        assert!(report.sections_kept.contains(&section), "{section:?}");
+        assert!(!report.completed_sections.contains(&section), "{section:?}");
+    }
+    assert!(report.sections_merged.is_empty());
+    // Nothing of the device's was emptied: its listen, its playlist and its heart stay as they were.
+    assert_eq!(log, log_text(&d));
+    assert_eq!(lists, playlists_text(&d));
+    assert_eq!(vec![999], starts(&d));
+    assert_eq!(vec!["q"], playlist_ids(&d));
+    assert_eq!(vec!["c"], d.hearts());
+}
+
+#[test]
+fn a_countless_file_cut_inside_the_playlists_keeps_the_listens_only_kept_lines_speak_for() {
+    // Cut after the first playlist: the listens after it are gone, the log's kept line is not.
+    let cut = cut_after_last(&kept_lines_text(true), &["P"]);
+    let snapshot = codec::decode(&cut).unwrap();
+    assert!(snapshot.listening_history.is_empty());
+    assert_eq!(Some("P"), snapshot.last_record.as_deref());
+    let mut d = own_device();
+    let log = log_text(&d);
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    assert!(report.sections_kept.contains(&Section::ListeningHistory));
+    assert!(report.sections_kept.contains(&Section::Favorites));
+    assert_eq!(vec![Section::Playlists], report.sections_merged);
+    assert_eq!(log, log_text(&d));
+    assert_eq!(vec![999], starts(&d));
+    // The playlists the cut is in are merged: the device's stays beside the file's.
+    assert_eq!(vec!["p1", "q"], playlist_ids(&d));
+    assert_eq!(vec!["c"], d.hearts());
+}
+
+#[test]
+fn a_countless_file_cut_inside_the_listens_replaces_the_playlists_before_them() {
+    // Cut after the listen: the playlists come before it, so they are whole, their kept line too.
+    let cut = cut_after_last(&kept_lines_text(true), &["H"]);
+    assert_eq!(
+        Some("H"),
+        codec::decode(&cut).unwrap().last_record.as_deref()
+    );
+    let mut d = own_device();
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    assert_eq!(vec![Section::ListeningHistory], report.sections_merged);
+    assert!(!report.sections_kept.contains(&Section::Playlists));
+    assert!(report.completed_sections.contains(&Section::Playlists));
+    assert_eq!(vec!["p1"], playlist_ids(&d));
+    assert!(
+        playlists_text(&d).lines().any(|l| l == LATER_PLAYLIST),
+        "{}",
+        playlists_text(&d)
+    );
+    assert_eq!(vec![100, 999], starts(&d));
+    assert!(report.sections_kept.contains(&Section::Favorites));
+    assert_eq!(vec!["c"], d.hearts());
+}
+
+#[test]
+fn a_countless_file_read_past_its_lists_replaces_them_with_their_kept_lines() {
+    // Whole (it ends with the heart, after the lists): the lists are replaced, kept lines and all.
+    let mut d = own_device();
+    let report = restore_file(
+        &mut d,
+        kept_lines_text(true).as_bytes(),
+        RestoreMode::Replace,
+    )
+    .unwrap();
+    assert!(report.sections_kept.is_empty());
+    assert_eq!(vec![Section::Favorites], report.sections_merged);
+    assert_eq!(vec![100], starts(&d));
+    assert!(
+        log_text(&d).lines().any(|l| l == UNREAD_LISTEN),
+        "{}",
+        log_text(&d)
+    );
+    assert_eq!(vec!["p1"], playlist_ids(&d));
+    // Lists of kept lines only, a heart after them: the file was read past them, so a replace
+    // takes them at their word and the device's own listen and playlist go.
+    let mut d = own_device();
+    let report = restore_file(
+        &mut d,
+        kept_lines_text(false).as_bytes(),
+        RestoreMode::Replace,
+    )
+    .unwrap();
+    assert!(report.sections_kept.is_empty());
+    assert!(report
+        .completed_sections
+        .contains(&Section::ListeningHistory));
+    assert!(report.completed_sections.contains(&Section::Playlists));
+    assert!(starts(&d).is_empty());
+    assert_eq!(
+        vec![UNREAD_LISTEN],
+        log_text(&d).lines().collect::<Vec<_>>()
+    );
+    assert!(playlist_ids(&d).is_empty());
+    assert_eq!(
+        vec![LATER_PLAYLIST],
+        playlists_text(&d).lines().collect::<Vec<_>>()
+    );
+    // The same file cut before its heart (after the tracks) proves nothing of its lists.
+    let cut = cut_after_last(&kept_lines_text(false), &["T"]);
+    let mut d = own_device();
+    let report = restore_file(&mut d, cut.as_bytes(), RestoreMode::Replace).unwrap();
+    assert!(report.sections_kept.contains(&Section::ListeningHistory));
+    assert!(report.sections_kept.contains(&Section::Playlists));
+    assert_eq!(vec![999], starts(&d));
+    assert_eq!(vec!["q"], playlist_ids(&d));
+}
