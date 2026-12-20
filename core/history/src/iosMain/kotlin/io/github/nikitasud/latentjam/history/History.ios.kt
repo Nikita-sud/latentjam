@@ -90,9 +90,7 @@ private fun NSData.toByteArray(): ByteArray {
 
 @OptIn(ExperimentalForeignApi::class)
 private fun readLines(path: String): List<String> {
-    val text = readText(path)
-    // A trailing newline would otherwise yield a phantom empty final record.
-    return text.split("\n").dropLastWhile { it.isEmpty() }
+    return storedLines(readText(path))
 }
 
 @OptIn(ExperimentalForeignApi::class)

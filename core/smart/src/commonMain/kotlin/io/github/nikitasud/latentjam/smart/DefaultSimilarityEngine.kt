@@ -1437,6 +1437,8 @@ internal class DefaultSimilarityEngine(
                 rememberWalk(continued?.through ?: listOf(seed.id), ids, walk, companionGroups)
             }
             ids.ifEmpty {
+                // The queue= line above named the audio plan; say which queue is given instead.
+                println("SMART: queue=metadata, the audio plan came out empty")
                 metadataFallback(seed, library, length, history, companionGroups)
             }
         }

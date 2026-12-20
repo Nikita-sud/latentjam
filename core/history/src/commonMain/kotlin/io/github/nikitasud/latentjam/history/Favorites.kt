@@ -174,7 +174,8 @@ public class DefaultFavorites(
 
     private suspend fun ensureLoaded() {
         if (loaded) return
-        store.read().filter { it.isNotBlank() }.mapTo(ids, ::TrackId)
+        // Every write keeps one heart a track; a file that holds one twice (an edit by hand) is read the same way.
+        store.read().filter { it.isNotBlank() }.distinct().mapTo(ids, ::TrackId)
         loaded = true
     }
 }

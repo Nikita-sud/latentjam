@@ -10,6 +10,8 @@ import io.github.nikitasud.latentjam.library.AutoPlaylistKind
 import io.github.nikitasud.latentjam.library.FolderGroup
 import io.github.nikitasud.latentjam.library.GenreGroup
 import io.github.nikitasud.latentjam.library.LibraryCatalog
+import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -48,6 +50,20 @@ internal class QueueSourceTest {
             QueueSourceGroup.Folder(secondFolder),
             source("folder:/second/Shared").resolveGroup(catalog),
         )
+    }
+
+    @Test
+    fun aSavedAlbumSourceFromBeforeTheSpacesChangeStillOpensItsAlbum() {
+        val tracks = listOf(
+            TrackDescriptor(TrackId("1"), title = "Come Together", artist = "The Beatles", album = "Abbey\u00A0Road"),
+            TrackDescriptor(TrackId("2"), title = "Something", artist = "The Beatles", album = "Abbey Road"),
+        )
+        val built = LibraryCatalog.build(tracks)
+        val album = built.albums.single()
+        // The session as 0.9.8 saved it on iOS, whose `\s` left the no-break space in the key.
+        val saved = QueueSource(QueueSourceKind.LIBRARY_GROUP, "Abbey Road", "album:album:v2:10:abbey\u00A0road:artist:11:the beatles")
+        assertEquals(QueueSourceGroup.Album(album), saved.resolveGroup(built))
+        assertEquals(QueueSourceGroup.Album(album), source("album:${album.key}").resolveGroup(built))
     }
 
     @Test
