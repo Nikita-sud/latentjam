@@ -179,10 +179,11 @@ impl App {
                     self.big = false;
                 }
                 self.on_player_change();
+                let cleared = self.history_cleared();
                 if old != new {
-                    return self.load_lyrics();
+                    return Task::batch([cleared, self.load_lyrics()]);
                 }
-                Task::none()
+                cleared
             }
             Message::ScanProgress(g, p) => {
                 if g == self.scan_generation {

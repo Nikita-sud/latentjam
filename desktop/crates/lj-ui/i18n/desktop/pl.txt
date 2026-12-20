@@ -836,3 +836,9 @@ pl: Scalono zamiast zastąpić, bo kopia mogła zostać tam ucięta: %1$s. To, c
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 pl: Nie udało się odczytać zapisanych tu ustawień telefonu. Ich plik zachowano jako %1$s, a ta kopia zawiera w ich miejsce wartości domyślne.
+
+[history_clear_failed]
+## A snackbar after Clear listening history: a file of the history was in use (busy) and could
+## not be removed or emptied, so nothing of the history was cleared; it is all still there.
+en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
+pl: Nie udało się teraz wyczyścić historii słuchania, ponieważ jeden z jej plików jest zajęty. Nic nie zostało usunięte; spróbuj ponownie za chwilę.

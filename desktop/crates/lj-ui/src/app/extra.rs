@@ -338,6 +338,10 @@ pub struct State {
     /// The library was last built while the hidden tracks could not be read (never read in this
     /// run): the listener was told so once (`hidden_unreadable`), not at every rebuild.
     pub hidden_unread_said: bool,
+    /// The "Clear history" sent to the player and not answered yet (the number it carries):
+    /// what the window shows of the history is cleared only once the player says it cleared
+    /// ([`lj_player::PlayerState::history_clearing`]).
+    pub clearing_history: Option<u64>,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
@@ -396,6 +400,7 @@ impl State {
             dropped: Vec::new(),
             m3u_waiting: Vec::new(),
             hidden_unread_said: false,
+            clearing_history: None,
             smart: Default::default(),
             eq_presets: Default::default(),
             delete: Default::default(),
@@ -1573,21 +1578,13 @@ impl App {
             }
             X::ClearHistory => {
                 self.x.dialog = None;
-                self.send(Command::ClearHistory);
-                // When each song was hearted is listening data: it goes too (App.kt:4810).
-                self.hearts.times.clear();
-                self.fy.forget();
-                self.x.plays = Arc::new(Plays::default());
-                self.x.stats = None;
-                // The player empties the log on its own thread; read again after it did.
-                let dir = self.deps.dirs.data.clone();
-                blocking(
-                    move || {
-                        std::thread::sleep(std::time::Duration::from_millis(300));
-                        Arc::new(Plays::read(&dir))
-                    },
-                    |p| xm(X::PlaysReady(p)),
-                )
+                // The player empties the log on its own thread, and may be refused (a file of
+                // it busy): what the window shows of the history waits for its answer
+                // (`history_cleared`).
+                let request = self.x.id();
+                self.x.clearing_history = Some(request);
+                self.send(Command::ClearHistory(request));
+                Task::none()
             }
             X::RememberSearches(on) => {
                 self.settings.remember_searches = on;
@@ -2010,6 +2007,35 @@ impl App {
         // The curve: the output level is the output's own (`X::Preamp`).
         self.send(Command::SetEqualizerCurve(eq));
         Task::none()
+    }
+
+    /// The player's answer to the "Clear history" the window is waiting for, once it comes in
+    /// a report. Cleared: what the window derives from the history goes too, and the log is read
+    /// again. Refused: the history is all still on disk, so nothing here is cleared either (no
+    /// For You memory, heart times, counts or statistics shown as gone that are still there),
+    /// and the listener is told to try again.
+    pub(super) fn history_cleared(&mut self) -> Task<Message> {
+        let (Some(asked), Some(answer)) = (self.x.clearing_history, self.ps.history_clearing)
+        else {
+            return Task::none();
+        };
+        if answer.request != asked {
+            return Task::none();
+        }
+        self.x.clearing_history = None;
+        if !answer.cleared {
+            return self.tell(s::history_clear_failed().to_string());
+        }
+        // When each song was hearted is listening data: it goes too (App.kt:4810).
+        self.hearts.times.clear();
+        self.fy.forget();
+        self.x.plays = Arc::new(Plays::default());
+        self.x.stats = None;
+        let dir = self.deps.dirs.data.clone();
+        blocking(
+            move || Arc::new(Plays::read(&dir)),
+            |p| xm(X::PlaysReady(p)),
+        )
     }
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {

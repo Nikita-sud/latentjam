@@ -235,6 +235,10 @@ impl HistoryRecorder {
     /// behind would put them back into the emptied log at the next write. One that cannot be
     /// removed (busy) is emptied in place instead; one that can be neither fails the clearing
     /// before anything is cleared, so no half of it is kept.
+    ///
+    /// The rest follows the log only once the log is cleared: a log that cannot be emptied keeps
+    /// the listens kept back in memory, the SMART log and the listen in progress, so a refused
+    /// clearing leaves the history as it was (the caller says so).
     pub fn forget(&mut self) -> lj_history::Result<()> {
         let _data = lj_backup::device::lock_data();
         self.read_again_after_a_restore();
@@ -245,6 +249,7 @@ impl HistoryRecorder {
             }
             self.held_on_disk = !gone;
         }
+        self.history.clear()?;
         if let Some(held) = self.held.as_mut() {
             held.clear();
         }
@@ -254,7 +259,7 @@ impl HistoryRecorder {
         if let Err(e) = self.smart_log.forget_all() {
             eprintln!("[history] the SMART log could not be cleared: {e}");
         }
-        self.history.clear()
+        Ok(())
     }
 
     /// Clears a held listens' file for [`forget`](Self::forget): `true` when it is gone, `false`

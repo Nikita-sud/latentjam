@@ -250,6 +250,8 @@ pub struct PlayerCore {
     shut: bool,
     /// [`PlayerState::user_starts`].
     user_starts: u64,
+    /// [`PlayerState::history_clearing`].
+    history_clearing: Option<crate::state::HistoryClearing>,
     /// What [`Command::NextStartFrom`] named for the next start, and the parent of the queue
     /// playing now.
     next_parent: Option<Arc<str>>,
@@ -344,6 +346,7 @@ impl PlayerCore {
             media_art_for: None,
             media_art: None,
             user_starts: 0,
+            history_clearing: None,
             next_parent: None,
             queue_parent: None,
             listeners: Vec::new(),
@@ -900,12 +903,17 @@ impl PlayerCore {
                     h.set_enabled(on);
                 }
             }
-            Command::ClearHistory => {
-                if let Some(h) = self.history.as_mut() {
-                    if let Err(e) = h.forget() {
+            Command::ClearHistory(request) => {
+                // Without a history there is nothing to clear: that is cleared.
+                let cleared = match self.history.as_mut().map(|h| h.forget()) {
+                    Some(Err(e)) => {
                         eprintln!("[history] the history could not be cleared: {e}");
+                        false
                     }
-                }
+                    _ => true,
+                };
+                // The window waits for this to clear what it shows of the history.
+                self.history_clearing = Some(crate::state::HistoryClearing { request, cleared });
             }
             Command::HoldHistory(hold) => {
                 if let Some(h) = self.history.as_mut() {
@@ -1712,6 +1720,7 @@ impl PlayerCore {
             sleep_timer: self.sleep.state(),
             last_error: self.last_error.clone(),
             user_starts: self.user_starts,
+            history_clearing: self.history_clearing,
         }
     }
 
@@ -1996,6 +2005,7 @@ fn same_but_position(a: &PlayerState, b: &PlayerState) -> bool {
         && a.sleep_timer == b.sleep_timer
         && a.last_error == b.last_error
         && a.user_starts == b.user_starts
+        && a.history_clearing == b.history_clearing
 }
 
 /// A file's content as a short name (FNV-1a, 64 bits, hex): a temporary track's id.

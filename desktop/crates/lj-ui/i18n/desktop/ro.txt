@@ -836,3 +836,9 @@ ro: Combinate în loc de înlocuite, deoarece copia poate a fost tăiată acolo:
 ## was kept under the name %1$s in the data folder, and the backup carries the defaults for them.
 en: The phone's settings kept here could not be read. Their file is kept as %1$s, and this backup carries the defaults for them.
 ro: Setările telefonului păstrate aici nu au putut fi citite. Fișierul lor este păstrat ca %1$s, iar această copie conține în locul lor valorile implicite.
+
+[history_clear_failed]
+## A snackbar after Clear listening history: a file of the history was in use (busy) and could
+## not be removed or emptied, so nothing of the history was cleared; it is all still there.
+en: The listening history could not be cleared right now because one of its files is busy. Nothing was cleared; try again in a moment.
+ro: Istoricul de ascultare nu a putut fi șters acum, deoarece unul dintre fișierele lui este ocupat. Nu s-a șters nimic; încearcă din nou peste câteva momente.

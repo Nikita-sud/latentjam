@@ -813,13 +813,68 @@ fn history_switch_off_writes_nothing() {
         index: 0,
     });
     rig.run_ms(1_000);
-    rig.send(Command::ClearHistory);
+    rig.send(Command::ClearHistory(1));
     rig.run_ms(4_000);
     rig.send(Command::Shutdown);
     let events = rig.core.history().unwrap().history().all_events().unwrap();
     let ids: Vec<&str> = events.iter().map(|e| e.track_id.as_str()).collect();
     assert!(!ids.contains(&"id:one"), "{events:#?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A clearing the history refuses (a file of it busy) reaches the window as refused, with the
+/// number it was asked with, and the log keeps its listens; one that clears says so.
+#[test]
+fn a_refused_clear_history_is_reported_to_the_window() {
+    let dir = temp_dir("history-clear-refused");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    // A folder where the held listens' file goes: neither removed as a file nor emptied.
+    let held = data.join(lj_player::history::HELD_LISTENS_FILE);
+    std::fs::create_dir(&held).unwrap();
+    let tracks = three_levels(&dir, 1.0);
+    let mut rig = Rig::new(config(Some(data.clone())));
+    rig.send(Command::PlayTracks {
+        tracks: tracks[..1].to_vec(),
+        index: 0,
+    });
+    rig.run_ms(1_000 + 1_500);
+    let listens = || listens_on_disk(&data);
+    assert_eq!(listens(), 1);
+    assert_eq!(state(&mut rig).history_clearing, None);
+
+    rig.send(Command::ClearHistory(7));
+    assert_eq!(
+        state(&mut rig).history_clearing,
+        Some(lj_player::HistoryClearing {
+            request: 7,
+            cleared: false
+        })
+    );
+    assert_eq!(listens(), 1, "a refused clearing keeps the listens");
+
+    std::fs::remove_dir(&held).unwrap();
+    rig.send(Command::ClearHistory(8));
+    assert_eq!(
+        state(&mut rig).history_clearing,
+        Some(lj_player::HistoryClearing {
+            request: 8,
+            cleared: true
+        })
+    );
+    assert_eq!(listens(), 0);
+    rig.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// How many listens the log in `data` holds, read from disk.
+fn listens_on_disk(data: &std::path::Path) -> usize {
+    lj_history::history::ListeningHistory::new(lj_history::files::FileHistoryStore::in_directory(
+        data,
+    ))
+    .all_events()
+    .unwrap()
+    .len()
 }
 
 /// (e) A file that will not open and one whose decoder fails halfway are passed over with an
