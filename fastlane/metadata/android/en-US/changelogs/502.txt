@@ -1,0 +1,4 @@
+AAC and M4A files that stuttered on some Android versions now play through LatentJam's own AAC decoder (AAC-LC, HE-AAC, HE-AAC v2).
+The equaliser's response graph is taller and glides to a new scale instead of jumping.
+Playback and library analysis need less memory on phones with a small heap.
+The mini player's progress line no longer races to catch up, and the screen is redrawn far less while music plays.

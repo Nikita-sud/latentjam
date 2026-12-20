@@ -68,8 +68,8 @@ android {
         applicationId = "io.github.nikitasud.latentjam.kmp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 49
-        versionName = "0.9.8"
+        versionCode = 50
+        versionName = "0.9.9"
     }
 
     if (uploadKeystore != null) {
