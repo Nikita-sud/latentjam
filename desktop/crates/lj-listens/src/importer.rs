@@ -91,6 +91,9 @@ pub enum ImportError {
     Cancelled,
     /// The history could not be written.
     History(lj_history::Error),
+    /// The write was refused ([`Importer::write_lock`]: a backup restore is under way in the data
+    /// folder); nothing was written.
+    Busy,
 }
 
 impl fmt::Display for ImportError {
@@ -101,6 +104,9 @@ impl fmt::Display for ImportError {
             ImportError::LibraryEmpty => f.write_str("the library holds no tracks"),
             ImportError::Cancelled => f.write_str("the import was cancelled"),
             ImportError::History(e) => write!(f, "{e}"),
+            ImportError::Busy => {
+                f.write_str("a backup is being restored, so the history was not written")
+            }
         }
     }
 }
@@ -169,6 +175,16 @@ pub fn merged_copy_redirects(
     redirects
 }
 
+/// Taken just before the history is written, and held until it is: a guard, or `None` when the
+/// write may not happen now ([`ImportError::Busy`]). The caller's own lock, so this crate need not
+/// know it: the desktop's data folder lock, refused while a backup restore is under way
+/// (`lj_backup::device::lock_data_unless_restoring`).
+pub type WriteLock<'a> = &'a dyn Fn() -> Option<Box<dyn std::any::Any>>;
+
+fn no_lock() -> Option<Box<dyn std::any::Any>> {
+    Some(Box::new(()))
+}
+
 /// Loads exports into a listening history (`ListenBrainzImporter`).
 pub struct Importer<'a> {
     /// Every track the library knows, hidden ones too (`allKnownTracks`).
@@ -181,6 +197,10 @@ pub struct Importer<'a> {
     pub max_history_events: usize,
     /// Where a merged-away copy went; by default the id itself.
     pub merged_into: MergedInto<'a>,
+    /// Held around the history's write only, never while the export is read (which can take
+    /// minutes): taken after the one-import-at-a-time lock, before the history's own lock. By
+    /// default nothing is taken.
+    pub write_lock: WriteLock<'a>,
 }
 
 fn itself(copy: &str, _shown: &dyn Fn(&str) -> bool) -> String {
@@ -195,12 +215,14 @@ impl<'a> Importer<'a> {
             now_ms,
             max_history_events: MAX_HISTORY_EVENTS,
             merged_into: &itself,
+            write_lock: &no_lock,
         }
     }
 
     /// Reads `source` (dropped, so closed, when the read ends), matches and merges. `on_progress`
     /// gets the rows read so far every [`PROGRESS_EVERY`] rows and once at the end; returning
-    /// [`Stop`] cancels the import before anything is written.
+    /// [`Stop`] cancels the import before anything is written. The write is made holding
+    /// [`Importer::write_lock`]; when it is refused nothing is written ([`ImportError::Busy`]).
     pub fn import<S: HistoryStore>(
         &self,
         history: &ListeningHistory<S>,
@@ -260,6 +282,8 @@ impl<'a> Importer<'a> {
             truncated: summary.truncated,
         };
         if !candidates.is_empty() {
+            // Last, before the write: nothing of the import is written unless it is held.
+            let _write = (self.write_lock)().ok_or(ImportError::Busy)?;
             let max = self.max_history_events;
             // The history may call this again on a log another writer changed meanwhile: each
             // call counts from the read's own figures, so only the last call's counts stand.

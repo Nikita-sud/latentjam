@@ -133,12 +133,17 @@ fn descriptor(t: &lj_core::Track) -> lj_smart::TrackDescriptor {
 /// Reads `path` and folds its listens into `history` (on a worker thread): every scanned file is
 /// a candidate, hidden ones too (a hidden copy's listens go to the copy it was merged into).
 /// `progress` hears the rows read; `cancel` stops the import before anything is written.
+/// The write takes the data folder's lock (`data`, as every writer of its files), and none is
+/// made while a backup restore is under way there: the import then fails, writing nothing
+/// ([`lj_backup::device::lock_data_unless_restoring`]). Lock order, as everywhere: the import's
+/// own (one at a time, held while it reads), then the data folder's, then the log's.
 /// `merges` are the duplicate finder's (`mergedInto = merges::survivorOf`,
 /// ListenBrainzImportSettings.kt:126): a listen that fits only a hidden merged copy goes to the
 /// track it went into.
 #[allow(clippy::too_many_arguments)]
 pub fn import_job(
     path: &Path,
+    data: &Path,
     history: &ListeningHistory<FileHistoryStore>,
     tracks: &[lj_core::Track],
     hidden: &HashSet<String>,
@@ -153,8 +158,16 @@ pub fn import_job(
         Failure::Failed
     })?;
     let merged_into = |copy: &str, shown: &dyn Fn(&str) -> bool| merges.survivor_of(copy, shown);
+    let write_lock = || {
+        let data = lj_backup::device::lock_data_unless_restoring(data)?;
+        // As a duplicate merge's: a restore committed before may not yet have been read into the
+        // player's copy of the log, which the import rewrites; read again under the lock.
+        history.reload();
+        Some(Box::new(data) as Box<dyn std::any::Any>)
+    };
     let importer = Importer {
         merged_into: &merged_into,
+        write_lock: &write_lock,
         ..Importer::new(&library, hidden, now_ms)
     };
     let result = importer.import(history, std::io::BufReader::new(file), |rows| {
@@ -173,7 +186,8 @@ pub fn import_job(
             ImportError::Invalid(_) => Failure::Invalid,
             ImportError::LibraryEmpty => Failure::EmptyLibrary,
             ImportError::Cancelled => Failure::Cancelled,
-            ImportError::Io(_) | ImportError::History(_) => Failure::Failed,
+            // A restore under way: "Could not import this file", nothing written.
+            ImportError::Io(_) | ImportError::History(_) | ImportError::Busy => Failure::Failed,
         }
     })
 }
@@ -214,6 +228,7 @@ impl App {
             let merges = lj_duplicates::records::merges(&data);
             let r = import_job(
                 &path,
+                &data,
                 &history,
                 &tracks,
                 &hidden,
@@ -351,6 +366,7 @@ mod tests {
         let history = ListeningHistory::new(FileHistoryStore::in_directory(&dir));
         let report = import_job(
             &export,
+            &dir,
             &history,
             &tracks,
             &hidden,
@@ -368,6 +384,55 @@ mod tests {
             .map(|e| e.track_id.as_str().to_owned())
             .collect();
         assert_eq!(written, ["flac"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// While a backup restore is under way in the data folder the import writes nothing and
+    /// fails; once it is over the same import is made.
+    #[test]
+    fn an_import_during_a_restore_writes_nothing_and_fails() {
+        let dir =
+            std::env::temp_dir().join(format!("lj-ui-listens-restoring-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let export = dir.join("listens.jsonl");
+        std::fs::write(
+            &export,
+            r#"{"listened_at":1700000000,"track_metadata":{"artist_name":"Band","track_name":"Song"}}"#,
+        )
+        .unwrap();
+        let log = dir.join(lj_history::files::names::LISTENING_HISTORY);
+        let stored =
+            lj_history::ListenEvent::new("song", 1_600_000_000_000, 1_000, None, false, false)
+                .serialize();
+        std::fs::write(&log, format!("{stored}\n")).unwrap();
+        let tracks = [track("song", "Song")];
+        let hidden = HashSet::new();
+        let merges = lj_backup::merges::decode(None);
+        let history = ListeningHistory::new(FileHistoryStore::in_directory(&dir));
+        let run = || {
+            import_job(
+                &export,
+                &dir,
+                &history,
+                &tracks,
+                &hidden,
+                &merges,
+                1_800_000_000_000,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+        };
+        let restore = lj_backup::device::RestoreUnderWay::begin(&dir);
+        assert_eq!(run().unwrap_err(), Failure::Failed);
+        assert_eq!(
+            format!("{stored}\n"),
+            std::fs::read_to_string(&log).unwrap()
+        );
+        assert_eq!(1, history.all_events().unwrap().len());
+        drop(restore);
+        assert_eq!(run().unwrap().imported, 1);
+        assert_eq!(2, history.all_events().unwrap().len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

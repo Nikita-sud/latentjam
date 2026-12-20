@@ -279,6 +279,8 @@ pub fn restore_snapshot<L: BackupLibrary + ?Sized>(
     mode: RestoreMode,
     sections: &Sections,
 ) -> Result<RestoreReport, BackupError> {
+    // Until its last commit: an import of listens writes nothing meanwhile.
+    let _under_way = device::RestoreUnderWay::begin(data_dir);
     device::recover(data_dir)?;
     for _ in 0..MAX_RESTORE_ATTEMPTS {
         let files = device::read_files(data_dir)?;
@@ -468,6 +470,44 @@ mod tests {
         let o = restore_outcome(&Err(BackupError::Unfinished(io::Error::other("held"))));
         assert!(o.reload_app);
         assert_eq!(o.message, RestoreMessage::Partial);
+    }
+
+    /// A library that notes, when the restore asks it for its tracks, whether the restore says it
+    /// is under way in its folder.
+    struct Watching {
+        dir: PathBuf,
+        seen: Vec<bool>,
+    }
+
+    impl BackupLibrary for Watching {
+        fn all_known_tracks(&mut self) -> io::Result<Vec<TrackDescriptor>> {
+            self.seen.push(device::restore_under_way(&self.dir));
+            Ok(Vec::new())
+        }
+
+        fn missing_track_ids(&mut self, _: &[TrackId]) -> io::Result<HashSet<TrackId>> {
+            Ok(HashSet::new())
+        }
+    }
+
+    #[test]
+    fn a_restore_says_it_is_under_way_until_it_ends() {
+        let d = dir("under-way");
+        let mut library = Watching {
+            dir: d.clone(),
+            seen: Vec::new(),
+        };
+        restore_snapshot(
+            &backup(),
+            &d,
+            &mut library,
+            &desktop(),
+            RestoreMode::Merge,
+            &Sections::default(),
+        )
+        .unwrap();
+        assert!(!library.seen.is_empty() && library.seen.iter().all(|&s| s));
+        assert!(!device::restore_under_way(&d));
     }
 
     fn dir(name: &str) -> PathBuf {
