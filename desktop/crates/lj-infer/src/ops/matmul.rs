@@ -456,6 +456,100 @@ unsafe fn row_neon(
     }
 }
 
+/// x86, one row of A against every panel of B: per output the tile's arithmetic (the same `fmadd`
+/// chain from +0 inside each K block and the same block combination), generic over `super::x86`.
+/// Columns 0..7 of a panel in a 256-bit accumulator, 8..11 in a 128-bit one, two panels at a
+/// time. A partial last panel computes its padded columns (B's panels are zero padded, the bias
+/// is padded with zeros) in a scratch row and copies only the real ones.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn row_x86<V: super::x86::Simd>(
+    arow: &[f32],
+    bp: &[f32],
+    n: usize,
+    k: usize,
+    bk: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+) {
+    let panels = n.div_ceil(NR);
+    assert!(arow.len() >= k && bp.len() >= panels * k * NR && out.len() >= n && k > 0);
+    assert!(bias.is_none_or(|b| b.len() >= n));
+    let (va8, va4) = (V::set1_f(alpha), V::set1_q(alpha));
+    let mut p0 = 0;
+    while p0 < panels {
+        let g = 2.min(panels - p0);
+        let mut res = [[0.0f32; NR]; 2];
+        let mut bpad = [[0.0f32; NR]; 2];
+        if let Some(b) = bias {
+            for q in 0..g {
+                let j0 = (p0 + q) * NR;
+                let nr = NR.min(n - j0);
+                bpad[q][..nr].copy_from_slice(&b[j0..j0 + nr]);
+            }
+        }
+        let mut kb = 0;
+        while kb < k {
+            let ke = k.min(kb + bk);
+            let mut w = [V::zero_f(); 2];
+            let mut t = [V::zero_q(); 2];
+            for kk in kb..ke {
+                let av8 = V::set1_f(*arow.as_ptr().add(kk));
+                let av4 = V::set1_q(*arow.as_ptr().add(kk));
+                for q in 0..g {
+                    let b = bp.as_ptr().add((p0 + q) * k * NR + kk * NR);
+                    w[q] = V::fmadd_f(av8, V::loadu_f(b), w[q]);
+                    t[q] = V::fmadd_q(av4, V::loadu_q(b.add(8)), t[q]);
+                }
+            }
+            for q in 0..g {
+                let d = res[q].as_mut_ptr();
+                let (r8, r4) = if kb > 0 {
+                    (
+                        V::fmadd_f(w[q], va8, V::loadu_f(d)),
+                        V::fmadd_q(t[q], va4, V::loadu_q(d.add(8))),
+                    )
+                } else if bias.is_some() {
+                    let bq = bpad[q].as_ptr();
+                    (
+                        V::fmadd_f(w[q], va8, V::loadu_f(bq)),
+                        V::fmadd_q(t[q], va4, V::loadu_q(bq.add(8))),
+                    )
+                } else {
+                    (V::mul_f(w[q], va8), V::mul_q(t[q], va4))
+                };
+                V::storeu_f(d, r8);
+                V::storeu_q(d.add(8), r4);
+            }
+            kb = ke;
+        }
+        for (q, r) in res.iter().enumerate().take(g) {
+            let j0 = (p0 + q) * NR;
+            let nr = NR.min(n - j0);
+            out[j0..j0 + nr].copy_from_slice(&r[..nr]);
+        }
+        p0 += g;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn row_avx2(
+    arow: &[f32],
+    bp: &[f32],
+    n: usize,
+    k: usize,
+    bk: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+) {
+    row_x86::<super::x86::Avx2>(arow, bp, n, k, bk, alpha, bias, out)
+}
+
 /// Rows `[0, m)` of `C = alpha * A * B (+ bias)` from B packed by `pack_b`; `apanel` is scratch.
 #[allow(clippy::too_many_arguments)]
 fn sgemm_rows(
@@ -481,8 +575,8 @@ fn sgemm_rows(
     for i0 in (0..m).step_by(MR) {
         let mr = MR.min(m - i0);
         // one or two rows left: row by row instead of a mostly padded tile
-        #[cfg(target_arch = "aarch64")]
-        if simd && mr <= 2 && k > 0 {
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        if simd && mr <= 2 && k > 0 && (cfg!(target_arch = "aarch64") || f.avx2_fma) {
             for r in i0..i0 + mr {
                 row.clear();
                 if trans_a {
@@ -490,8 +584,17 @@ fn sgemm_rows(
                 } else {
                     row.extend_from_slice(&a[r * lda..r * lda + k]);
                 }
-                // SAFETY: NEON was detected at run time; bounds are asserted inside.
-                unsafe { row_neon(&row, bp, n, k, bk, alpha, bias, &mut out[r * n..]) };
+                let o = &mut out[r * n..];
+                // SAFETY: NEON (on Arm) or AVX2 and FMA (on x86, checked above) were detected at
+                // run time; bounds are asserted inside.
+                #[cfg(target_arch = "aarch64")]
+                unsafe {
+                    row_neon(&row, bp, n, k, bk, alpha, bias, o)
+                };
+                #[cfg(target_arch = "x86_64")]
+                unsafe {
+                    row_avx2(&row, bp, n, k, bk, alpha, bias, o)
+                };
             }
             continue;
         }
@@ -522,12 +625,12 @@ fn sgemm_rows(
 }
 
 /// Columns per block of the direct kernel (no packing).
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64", test))]
 const DN: usize = 8;
 
 /// Whether [`sgemm_direct`] takes a product: one K block (`k <= bk`), N a multiple of [`DN`], and
 /// K short enough that packing A and B costs more than reading them in place.
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn direct_fits(n: usize, k: usize, bk: usize) -> bool {
     k > 0 && k <= bk && k <= 64 && n >= DN && n.is_multiple_of(DN)
 }
@@ -663,8 +766,120 @@ unsafe fn direct_rows_neon(
     }
 }
 
-/// [`direct_rows_neon`] on its rows split over threads, as [`sgemm_packed_mt`] splits.
-#[cfg(target_arch = "aarch64")]
+/// x86: `R` rows by 8 columns in registers, generic over `super::x86`; B rows straight from the
+/// row-major matrix, each A value broadcast. Per output exactly [`direct_rows_plain`]'s
+/// arithmetic: `acc = fmadd(a[r][kk], b[kk][j], acc)` from +0 over increasing K (`fmadd`: one
+/// rounding, as `mul_add`), then `fmadd(acc, alpha, bias)` or `mul(acc, alpha)`.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn direct_block_x86<V: super::x86::Simd, const R: usize>(
+    a: *const f32,
+    lda: usize,
+    b: *const f32,
+    out: *mut f32,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    let valpha = V::set1_f(alpha);
+    let mut j0 = 0;
+    while j0 < n {
+        let mut acc = [V::zero_f(); R];
+        for kk in 0..k {
+            let bv = V::loadu_f(b.add(kk * n + j0));
+            for (r, ar) in acc.iter_mut().enumerate() {
+                *ar = V::fmadd_f(V::set1_f(*a.add(r * lda + kk)), bv, *ar);
+            }
+        }
+        for (r, &v) in acc.iter().enumerate() {
+            let res = match bias {
+                Some(bb) => V::fmadd_f(v, valpha, V::loadu_f(bb.as_ptr().add(j0))),
+                None => V::mul_f(v, valpha),
+            };
+            V::storeu_f(out.add(r * n + j0), res);
+        }
+        j0 += DN;
+    }
+}
+
+/// Rows `[0, m)` by [`direct_block_x86`] (bounds as in `direct_rows_neon`).
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn direct_rows_x86<V: super::x86::Simd>(
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    assert!(n.is_multiple_of(DN) && k > 0 && lda >= k);
+    assert!(m == 0 || (a.len() >= (m - 1) * lda + k && out.len() >= m * n));
+    assert!(b.len() >= k * n && bias.is_none_or(|bb| bb.len() >= n));
+    let (pa, pb, po) = (a.as_ptr(), b.as_ptr(), out.as_mut_ptr());
+    let mut r = 0;
+    while r + 8 <= m {
+        direct_block_x86::<V, 8>(pa.add(r * lda), lda, pb, po.add(r * n), n, k, alpha, bias);
+        r += 8;
+    }
+    while r < m {
+        direct_block_x86::<V, 1>(pa.add(r * lda), lda, pb, po.add(r * n), n, k, alpha, bias);
+        r += 1;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn direct_rows_avx2(
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    direct_rows_x86::<super::x86::Avx2>(a, lda, b, out, m, n, k, alpha, bias)
+}
+
+/// Whether this CPU has a direct kernel (and SIMD is on).
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+fn direct_on() -> bool {
+    let f = features();
+    (cfg!(target_arch = "aarch64") && f.neon) || (cfg!(target_arch = "x86_64") && f.avx2_fma)
+}
+
+/// The direct kernel of this CPU. Safety: only when [`direct_on`]; bounds are asserted inside.
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[allow(clippy::too_many_arguments)]
+unsafe fn direct_rows(
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    #[cfg(target_arch = "aarch64")]
+    direct_rows_neon(a, lda, b, out, m, n, k, alpha, bias);
+    #[cfg(target_arch = "x86_64")]
+    direct_rows_avx2(a, lda, b, out, m, n, k, alpha, bias);
+}
+
+/// [`direct_rows`] on its rows split over threads, as [`sgemm_packed_mt`] splits.
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[allow(clippy::too_many_arguments)]
 fn sgemm_direct(
     a: &[f32],
@@ -683,17 +898,16 @@ fn sgemm_direct(
         m * n * k,
         super::FLOAT_WORK_PER_THREAD,
     );
-    // SAFETY (both calls): NEON was detected at run time (the caller checks); bounds are
-    // asserted inside.
+    // SAFETY (both calls): the caller checks `direct_on`; bounds are asserted inside.
     if t <= 1 {
-        unsafe { direct_rows_neon(a, k, b, out, m, n, k, alpha, bias) };
+        unsafe { direct_rows(a, k, b, out, m, n, k, alpha, bias) };
         return;
     }
     let rows = m.div_ceil(t).div_ceil(MR) * MR;
     workers.for_chunks(out, rows * n, &|ci, chunk| {
         let r0 = ci * rows;
         let mr = chunk.len() / n;
-        unsafe { direct_rows_neon(&a[r0 * k..], k, b, chunk, mr, n, k, alpha, bias) };
+        unsafe { direct_rows(&a[r0 * k..], k, b, chunk, mr, n, k, alpha, bias) };
     });
 }
 
@@ -1099,9 +1313,9 @@ fn gemm_like(
         }
     }
     // short K and N in whole 8-column blocks: A and B read in place, no packing
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     if simd
-        && features().neon
+        && direct_on()
         && b_shared
         && !trans_a
         && !trans_b
@@ -1181,8 +1395,8 @@ fn gemm_like(
     }
     let lda = if trans_a { m } else { k };
     // each batch's A and B read in place (attention's products: K <= 64, N a multiple of 8)
-    #[cfg(target_arch = "aarch64")]
-    let direct = simd && features().neon && !trans_a && !trans_b && direct_fits(n, k, bk);
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    let direct = simd && direct_on() && !trans_a && !trans_b && direct_fits(n, k, bk);
     let run = |range: std::ops::Range<usize>, out: &mut [f32]| {
         let mut apanel = Vec::new();
         let mut own_bp = Vec::new();
@@ -1190,12 +1404,12 @@ fn gemm_like(
         for (i, bi) in range.enumerate() {
             let (ao, bo) = offs[bi];
             let am = &av[ao * a_mat..(ao + 1) * a_mat];
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
             if direct {
                 let bm = &bv[bo * b_mat..(bo + 1) * b_mat];
                 let o = &mut out[i * m * n..(i + 1) * m * n];
-                // SAFETY: NEON was detected at run time; bounds are asserted inside.
-                unsafe { direct_rows_neon(am, k, bm, o, m, n, k, alpha, bias_v) };
+                // SAFETY: `direct_on` was checked; bounds are asserted inside.
+                unsafe { direct_rows(am, k, bm, o, m, n, k, alpha, bias_v) };
                 continue;
             }
             let bpp: &[f32] = if b_shared {
@@ -2060,8 +2274,29 @@ mod tests {
                     direct_rows_plain(&a, k, &b, &mut plain, m, n, k, alpha, bv);
                     assert_eq!(bits(&want), bits(&plain), "plain m {m} k {k} n {n}");
                     assert_eq!(bits(&want), bits(&tiles), "tiles m {m} k {k} n {n}");
-                    #[cfg(target_arch = "aarch64")]
-                    if features().neon {
+                    let mut model = vec![2.0f32; m * n];
+                    // SAFETY: the lane model touches only the slices, as asserted inside.
+                    unsafe {
+                        direct_rows_x86::<crate::ops::x86::Emu>(
+                            &a, k, &b, &mut model, m, n, k, alpha, bv,
+                        )
+                    };
+                    assert_eq!(bits(&want), bits(&model), "x86 model m {m} k {k} n {n}");
+                    for (i, row) in a.chunks(k).take(3).enumerate() {
+                        // the x86 row kernel against the plain rows of the same product
+                        let mut bp = Vec::new();
+                        pack_b(&b, k, n, &mut bp);
+                        let mut r = vec![2.0f32; n];
+                        // SAFETY: the lane model touches only the slices, as asserted inside.
+                        unsafe {
+                            row_x86::<crate::ops::x86::Emu>(row, &bp, n, k, 4, alpha, bv, &mut r)
+                        };
+                        let mut w = vec![0.0f32; n];
+                        sgemm_plain(row, k, &b, &mut w, 1, n, k, 4, alpha, bv);
+                        assert_eq!(bits(&w), bits(&r), "x86 row model {i} m {m} k {k} n {n}");
+                    }
+                    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+                    if direct_on() {
                         for threads in [1, 3] {
                             let mut got = vec![2.0f32; m * n];
                             sgemm_direct(
@@ -2075,21 +2310,34 @@ mod tests {
                                 bv,
                                 &mut Workers::new(threads),
                             );
-                            assert_eq!(bits(&want), bits(&got), "neon m {m} k {k} n {n}");
+                            assert_eq!(bits(&want), bits(&got), "simd m {m} k {k} n {n}");
                         }
                     }
                 }
             }
-            // NaN: the SIMD tile and the direct kernel use the same instruction per step
+            // NaN: the SIMD tile and the direct kernel use the same instruction per step (on
+            // x86 the compiler picks among the operand orders of vfmadd, which decides which NaN
+            // comes out: there NaN is compared as NaN)
             a[1 % (m * k)] = f32::NAN;
             b[2 % (k * n)] = -f32::NAN;
-            #[cfg(target_arch = "aarch64")]
-            if features().neon {
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            if direct_on() {
                 let mut tiles = vec![0.0f32; m * n];
                 sgemm_mt(&a, k, &b, &mut tiles, m, n, k, PACKED_BK, 1.0, None, 1);
                 let mut got = vec![0.0f32; m * n];
                 sgemm_direct(&a, &b, &mut got, m, n, k, 1.0, None, &mut Workers::new(1));
-                assert_eq!(bits(&tiles), bits(&got), "NaN m {m} k {k} n {n}");
+                let nan_free = |v: &[f32]| {
+                    v.iter()
+                        .map(|x| {
+                            if x.is_nan() && cfg!(target_arch = "x86_64") {
+                                u32::MAX
+                            } else {
+                                x.to_bits()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(nan_free(&tiles), nan_free(&got), "NaN m {m} k {k} n {n}");
             }
             let mut want = vec![0.0f32; m * n];
             sgemm_plain(&a, k, &b, &mut want, m, n, k, PACKED_BK, 1.0, None);
