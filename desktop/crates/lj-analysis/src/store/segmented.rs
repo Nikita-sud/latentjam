@@ -847,7 +847,7 @@ fn lookup<'a>(entries: &'a [(String, String)], key: &str) -> Option<&'a str> {
 }
 
 impl SegmentedStore {
-    /// [`IndexStore::load_rows`]; after a failure some files may still be held open.
+    /// [`IndexStore::load_rows`]; some files may still be held open after it.
     fn load_held(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
         self.state = None;
         self.pending_migration = None;
@@ -962,11 +962,11 @@ impl SegmentedStore {
 impl IndexStore for SegmentedStore {
     fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
         let loaded = self.load_held(version, row);
-        if loaded.is_err() {
-            self.single().hold_open(false);
-            for store in self.stores.values_mut() {
-                store.hold_open(false);
-            }
+        // Whatever the load found: a single file that is damaged or another version's is held
+        // when it answers that there is no snapshot.
+        self.single().hold_open(false);
+        for store in self.stores.values_mut() {
+            store.hold_open(false);
         }
         loaded
     }

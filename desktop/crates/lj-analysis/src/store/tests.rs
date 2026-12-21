@@ -2044,3 +2044,96 @@ fn the_segments_heads_say_how_many_rows_a_load_delivers() {
     fs::remove_file(dir.join("smart_index.v.s000001.bin")).unwrap();
     assert_eq!(segmented_store(dir, 4).stored_rows(VERSION, 4), 6);
 }
+
+/// A file store that notes, by file name, whether it was last told to keep its file open.
+struct Noted {
+    store: FileStore,
+    name: String,
+    held: Arc<Mutex<HashMap<String, bool>>>,
+}
+
+impl IndexStore for Noted {
+    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
+        self.store.load_rows(version, row)
+    }
+
+    fn hold_open(&mut self, hold: bool) {
+        self.held.lock().unwrap().insert(self.name.clone(), hold);
+        self.store.hold_open(hold);
+    }
+
+    fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
+        self.store.save_snapshot(version, snapshot)
+    }
+
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.store.clear()
+    }
+}
+
+#[test]
+fn no_file_stays_open_after_a_load_whatever_it_found() {
+    let single = "smart_index.v.bin";
+    let segment = "smart_index.v.s000001.bin";
+    let manifest = "smart_index.v.manifest.bin";
+    for (what, segmented, damaged, version, usable) in [
+        ("no files", false, None, VERSION, false),
+        ("a single file", false, Some(("", 0)), VERSION, true),
+        ("another version's", false, Some(("", 0)), "other", false),
+        ("a damaged one", false, Some((single, 30)), VERSION, false),
+        ("segments", true, None, VERSION, true),
+        (
+            "a damaged segment",
+            true,
+            Some((segment, 30)),
+            VERSION,
+            true,
+        ),
+        (
+            "a damaged manifest",
+            true,
+            Some((manifest, 9)),
+            VERSION,
+            false,
+        ),
+    ] {
+        let root = TempDir::new("held-after");
+        let dir = root.path().to_path_buf();
+        let rows = (0..10)
+            .map(|i| row(&format!("t{i}"), &[i as f32; 4], None))
+            .collect();
+        let snapshot = snap(rows, &[("f", "x")]);
+        if segmented {
+            segmented_store(&dir, 4).save_snapshot(VERSION, &snapshot)
+        } else if damaged.is_some() {
+            FileStore::new(&dir, single, true).save_snapshot(VERSION, &snapshot)
+        } else {
+            Ok(())
+        }
+        .unwrap();
+        if let Some((name, length)) = damaged.filter(|(name, _)| !name.is_empty()) {
+            let bytes = fs::read(dir.join(name)).unwrap();
+            fs::write(dir.join(name), &bytes[..length]).unwrap();
+        }
+        let held = Arc::new(Mutex::new(HashMap::new()));
+        let (in_dir, notes) = (dir.clone(), Arc::clone(&held));
+        let mut store = SegmentedStore::with_limits(
+            single,
+            Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
+                Box::new(Noted {
+                    store: FileStore::new(&in_dir, name, true),
+                    name: name.to_string(),
+                    held: Arc::clone(&notes),
+                })
+            }),
+            lister(&dir),
+            4,
+            SEGMENT_BYTES,
+        );
+        let loaded = store.load_snapshot(version).unwrap();
+        assert_eq!(loaded.is_some(), usable, "{what}");
+        let held = held.lock().unwrap();
+        assert!(held.contains_key(single), "{what}: read");
+        assert!(held.values().all(|&h| !h), "{what}: {held:?}");
+    }
+}
