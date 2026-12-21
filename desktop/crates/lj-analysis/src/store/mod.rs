@@ -244,6 +244,18 @@ pub trait IndexStore {
     /// when there is no usable snapshot, in which case rows already delivered must be discarded.
     fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult;
 
+    /// From `true` to `false`, every load reads the one file the first of them opened, so a
+    /// writer replacing or removing it meanwhile cannot change what the later ones read.
+    /// A store that does not keep files open ignores it.
+    fn hold_open(&mut self, _hold: bool) {}
+
+    /// How many `dim`-wide rows a load of `version` is likely to deliver, as the stored files'
+    /// heads say, to size a table once. Only a hint (0: unknown), never more than the files
+    /// have room for.
+    fn stored_rows(&mut self, _version: &str, _dim: usize) -> usize {
+        0
+    }
+
     /// The whole snapshot for `version`. Rows keep their first occurrence; failures of ids that
     /// have a row are dropped.
     fn load_snapshot(&mut self, version: &str) -> Result<Option<Snapshot>, RestoreFailure> {

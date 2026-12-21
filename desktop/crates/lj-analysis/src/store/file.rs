@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{BufWriter, ErrorKind, Read, Write};
+use std::io::{BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -38,32 +38,91 @@ const HEADER_BYTES: i64 = 20;
 pub const MAX_SNAPSHOT_BYTES: i64 = 64 * 1024 * 1024;
 
 /// One snapshot file in a directory.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FileStore {
     file: PathBuf,
     temp_file: PathBuf,
     maximum_snapshot_bytes: i64,
     half: bool,
+    /// The next loads read one open file ([`IndexStore::hold_open`]), kept in `held`.
+    hold: bool,
+    held: Option<fs::File>,
 }
 
-/// The file's own damage: no usable snapshot.
-struct Damage;
+/// Why a file's rows stopped coming.
+#[derive(Debug)]
+enum Stop {
+    /// The file's own damage: no usable snapshot.
+    Damage,
+    /// It could not be read now.
+    Unread(std::io::Error),
+}
 
-type Parse<T> = Result<T, Damage>;
+type Parse<T> = Result<T, Stop>;
 
-struct Cursor<'a> {
-    bytes: &'a [u8],
+/// Bytes of a file held at once while its rows are read (a longer string gets its own length).
+const READ_BUFFER: usize = 256 * 1024;
+
+/// The file's `length` bytes, read through a buffer: a 64 MiB table is never in memory whole.
+struct Input<'a> {
+    file: &'a mut dyn Read,
+    /// Bytes of `length` not read from the file yet.
+    left: usize,
+    buffer: Vec<u8>,
     at: usize,
+    end: usize,
 }
 
-impl Cursor<'_> {
-    fn take(&mut self, n: usize) -> Parse<&[u8]> {
-        if self.bytes.len() - self.at < n {
-            return Err(Damage);
+impl<'a> Input<'a> {
+    fn new(file: &'a mut dyn Read, length: usize) -> Input<'a> {
+        Input {
+            file,
+            left: length,
+            buffer: vec![0; READ_BUFFER.min(length)],
+            at: 0,
+            end: 0,
         }
-        let s = &self.bytes[self.at..self.at + n];
+    }
+
+    fn take(&mut self, n: usize) -> Parse<&[u8]> {
+        if self.end - self.at < n {
+            if self.end - self.at + self.left < n {
+                return Err(Stop::Damage);
+            }
+            self.buffer.copy_within(self.at..self.end, 0);
+            self.end -= self.at;
+            self.at = 0;
+            if self.buffer.len() < n {
+                self.buffer.resize(n, 0);
+            }
+            while self.end < n {
+                let room = (self.buffer.len() - self.end).min(self.left);
+                match self.file.read(&mut self.buffer[self.end..self.end + room]) {
+                    Ok(0) => return Err(Stop::Damage), // shorter than when it was opened
+                    Ok(got) => {
+                        self.end += got;
+                        self.left -= got;
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) => return Err(Stop::Unread(e)),
+                }
+            }
+        }
+        let s = &self.buffer[self.at..self.at + n];
         self.at += n;
         Ok(s)
+    }
+
+    /// The rows ended: the file must too, at the length it was opened with.
+    fn finish(self) -> Parse<()> {
+        if self.at != self.end || self.left != 0 {
+            return Err(Stop::Damage);
+        }
+        match self.file.take(1).read_to_end(&mut Vec::new()) {
+            Ok(0) => Ok(()),
+            Ok(_) => Err(Stop::Damage), // longer than when it was opened
+            Err(e) => Err(Stop::Unread(e)),
+        }
     }
 
     fn i32(&mut self) -> Parse<i32> {
@@ -74,15 +133,28 @@ impl Cursor<'_> {
         Ok(u16::from_be_bytes(self.take(2)?.try_into().unwrap()))
     }
 
-    fn f32(&mut self) -> Parse<f32> {
-        Ok(f32::from_bits(self.i32()? as u32))
+    /// `dim` components, halves widened.
+    fn components(&mut self, dim: usize, halves: bool) -> Parse<Vec<f32>> {
+        Ok(if halves {
+            let bytes = self.take(dim * 2)?.as_chunks::<2>().0;
+            bytes
+                .iter()
+                .map(|b| half::to_float(u16::from_be_bytes(*b)))
+                .collect()
+        } else {
+            let bytes = self.take(dim * 4)?.as_chunks::<4>().0;
+            bytes
+                .iter()
+                .map(|b| f32::from_bits(u32::from_be_bytes(*b)))
+                .collect()
+        })
     }
 
     /// `readSizedUtf8`: a size in `0..=MAX_STRING_BYTES`, then bytes decoded with replacement.
     fn sized_utf8(&mut self) -> Parse<String> {
         let size = self.i32()?;
         if !(0..=MAX_STRING_BYTES).contains(&size) {
-            return Err(Damage);
+            return Err(Stop::Damage);
         }
         Ok(String::from_utf8_lossy(self.take(size as usize)?).into_owned())
     }
@@ -93,7 +165,7 @@ impl Cursor<'_> {
             return Ok(None);
         }
         if !(0..=MAX_STRING_BYTES).contains(&size) {
-            return Err(Damage);
+            return Err(Stop::Damage);
         }
         Ok(Some(
             String::from_utf8_lossy(self.take(size as usize)?).into_owned(),
@@ -121,23 +193,23 @@ fn decode_modified_utf8(bytes: &[u8]) -> Parse<String> {
                 i += 1;
             }
             12 | 13 => {
-                let c2 = u16::from(*bytes.get(i + 1).ok_or(Damage)?);
+                let c2 = u16::from(*bytes.get(i + 1).ok_or(Stop::Damage)?);
                 if c2 & 0xC0 != 0x80 {
-                    return Err(Damage);
+                    return Err(Stop::Damage);
                 }
                 units.push(((c & 0x1F) << 6) | (c2 & 0x3F));
                 i += 2;
             }
             14 => {
-                let c2 = u16::from(*bytes.get(i + 1).ok_or(Damage)?);
-                let c3 = u16::from(*bytes.get(i + 2).ok_or(Damage)?);
+                let c2 = u16::from(*bytes.get(i + 1).ok_or(Stop::Damage)?);
+                let c3 = u16::from(*bytes.get(i + 2).ok_or(Stop::Damage)?);
                 if c2 & 0xC0 != 0x80 || c3 & 0xC0 != 0x80 {
-                    return Err(Damage);
+                    return Err(Stop::Damage);
                 }
                 units.push(((c & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F));
                 i += 3;
             }
-            _ => return Err(Damage),
+            _ => return Err(Stop::Damage),
         }
     }
     Ok(String::from_utf16_lossy(&units))
@@ -147,24 +219,27 @@ fn is_loadable_size(size: i64, maximum: i64) -> bool {
     (0..=maximum).contains(&size)
 }
 
-/// The streaming decoder (`decodeStoredIndexRows`): each finite row goes to `row` as it is read.
-fn decode_rows(
-    bytes: &[u8],
+/// What a file's head says of its rows.
+struct Head {
+    format: i32,
+    halves: bool,
+    dim: i32,
+    count: i32,
+}
+
+/// The head of a file of `length` bytes: up to its first row.
+fn decode_head(
+    input: &mut Input<'_>,
+    length: i64,
     expected_model_version: &str,
     maximum: i64,
-    row: &mut RowSink<'_>,
-) -> Parse<Vec<(String, String)>> {
-    let encoded_size = bytes.len() as i64;
-    if !is_loadable_size(encoded_size, maximum) {
-        return Err(Damage);
-    }
-    let mut input = Cursor { bytes, at: 0 };
-    if input.i32()? != FILE_MAGIC {
-        return Err(Damage);
+) -> Parse<Head> {
+    if !is_loadable_size(length, maximum) || input.i32()? != FILE_MAGIC {
+        return Err(Stop::Damage);
     }
     let format = input.i32()?;
     if !(LEGACY_FORMAT_VERSION..=HALF_FORMAT_VERSION).contains(&format) {
-        return Err(Damage);
+        return Err(Stop::Damage);
     }
     let halves = format == HALF_FORMAT_VERSION;
     let model_version = if format == LEGACY_FORMAT_VERSION {
@@ -173,14 +248,14 @@ fn decode_rows(
         input.sized_utf8()?
     };
     if model_version != expected_model_version {
-        return Err(Damage);
+        return Err(Stop::Damage);
     }
     let dim = input.i32()?;
     let count = input.i32()?;
     if (!(1..=MAX_DIMENSION).contains(&dim) && !(dim == 0 && count == 0))
         || !(0..=MAX_ENTRIES).contains(&count)
     {
-        return Err(Damage);
+        return Err(Stop::Damage);
     }
     let string_overhead: i64 = if format == LEGACY_FORMAT_VERSION {
         2
@@ -188,9 +263,36 @@ fn decode_rows(
         8
     };
     let minimum_row_bytes = i64::from(dim) * if halves { 2 } else { 4 } + string_overhead;
-    if i64::from(count) * minimum_row_bytes > encoded_size {
-        return Err(Damage);
+    if i64::from(count) * minimum_row_bytes > length {
+        return Err(Stop::Damage);
     }
+    Ok(Head {
+        format,
+        halves,
+        dim,
+        count,
+    })
+}
+
+/// The streaming decoder (`decodeStoredIndexRows`) of a file of `length` bytes: each finite row
+/// goes to `row` as it is read.
+fn decode_rows(
+    file: &mut dyn Read,
+    length: i64,
+    expected_model_version: &str,
+    maximum: i64,
+    row: &mut RowSink<'_>,
+) -> Parse<Vec<(String, String)>> {
+    if !is_loadable_size(length, maximum) {
+        return Err(Stop::Damage);
+    }
+    let mut input = Input::new(file, length as usize);
+    let Head {
+        format,
+        halves,
+        dim,
+        count,
+    } = decode_head(&mut input, length, expected_model_version, maximum)?;
     let mut seen: HashSet<String> = HashSet::with_capacity((count as usize).min(1024));
     for _ in 0..count {
         let id = if format == LEGACY_FORMAT_VERSION {
@@ -198,21 +300,14 @@ fn decode_rows(
         } else {
             input.sized_utf8()?
         };
-        let mut vector = Vec::with_capacity(dim as usize);
-        for _ in 0..dim {
-            vector.push(if halves {
-                half::to_float(input.u16()?)
-            } else {
-                input.f32()?
-            });
-        }
+        let vector = input.components(dim as usize, halves)?;
         let identity = if format >= IDENTITY_FORMAT_VERSION {
             input.nullable_sized_utf8()?
         } else {
             None
         };
         if !seen.insert(id.clone()) {
-            return Err(Damage);
+            return Err(Stop::Damage);
         }
         if vector.iter().all(|v| v.is_finite()) {
             row(id, vector, identity);
@@ -224,20 +319,18 @@ fn decode_rows(
         if !(0..=MAX_ENTRIES).contains(&failed_count)
             || i64::from(count) + i64::from(failed_count) > i64::from(MAX_ENTRIES)
         {
-            return Err(Damage);
+            return Err(Stop::Damage);
         }
         for _ in 0..failed_count {
             let id = input.sized_utf8()?;
             let identity = input.sized_utf8()?;
             if !seen.insert(id.clone()) {
-                return Err(Damage);
+                return Err(Stop::Damage);
             }
             failed.push((id, identity));
         }
     }
-    if input.at != bytes.len() {
-        return Err(Damage);
-    }
+    input.finish()?;
     Ok(failed)
 }
 
@@ -438,6 +531,8 @@ impl FileStore {
             temp_file: dir.join(format!("{file_name}.tmp")),
             maximum_snapshot_bytes,
             half,
+            hold: false,
+            held: None,
         }
     }
 
@@ -446,63 +541,69 @@ impl FileStore {
         &self.file
     }
 
-    /// The whole file, read at most one byte past the envelope; `None` when it is absent, over the
-    /// envelope, or changed size while being read.
-    fn read_bounded(&self) -> Result<Option<Vec<u8>>, RestoreFailure> {
-        let declared = match fs::metadata(&self.file) {
-            Ok(m) if m.is_file() => m.len() as i64,
-            Ok(_) => {
-                return Err(RestoreFailure(format!(
-                    "{} is not a file",
-                    self.file.display()
-                )))
+    /// The file open at its start and its length; `None` when it is absent or over the envelope.
+    /// The one held open ([`IndexStore::hold_open`]) when there is one.
+    fn opened(&mut self) -> Result<Option<(fs::File, i64)>, RestoreFailure> {
+        let unread = |e: std::io::Error| RestoreFailure(e.to_string());
+        let mut file = match self.held.take() {
+            Some(file) => file,
+            None => {
+                match fs::metadata(&self.file) {
+                    Ok(m) if m.is_file() => {}
+                    Ok(_) => {
+                        return Err(RestoreFailure(format!(
+                            "{} is not a file",
+                            self.file.display()
+                        )))
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(unread(e)),
+                }
+                match fs::File::open(&self.file) {
+                    Ok(file) => file,
+                    // Gone since it was looked at, as if it had been gone then.
+                    Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(unread(e)),
+                }
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(RestoreFailure(e.to_string())),
         };
-        if !is_loadable_size(declared, self.maximum_snapshot_bytes) {
-            return Ok(None);
-        }
-        let file = fs::File::open(&self.file).map_err(|e| RestoreFailure(e.to_string()))?;
-        let mut bytes = Vec::with_capacity(declared as usize);
-        file.take(self.maximum_snapshot_bytes as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| RestoreFailure(e.to_string()))?;
-        if bytes.len() as i64 != declared || bytes.len() as i64 > self.maximum_snapshot_bytes {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
+        file.seek(SeekFrom::Start(0)).map_err(unread)?;
+        let length = file.metadata().map_err(unread)?.len() as i64;
+        Ok(is_loadable_size(length, self.maximum_snapshot_bytes).then_some((file, length)))
     }
 
-    fn format_version(bytes: &[u8]) -> Option<i32> {
-        if bytes.len() < 8 || i32::from_be_bytes(bytes[..4].try_into().unwrap()) != FILE_MAGIC {
-            return None;
-        }
-        Some(i32::from_be_bytes(bytes[4..8].try_into().unwrap()))
+    /// The format of the open file, for one that starts as these files do.
+    fn format_version(file: &mut fs::File) -> Option<i32> {
+        let mut start = [0u8; 8];
+        file.seek(SeekFrom::Start(0)).ok()?;
+        file.read_exact(&mut start).ok()?;
+        let word = |at: usize| i32::from_be_bytes(start[at..at + 4].try_into().unwrap());
+        (word(0) == FILE_MAGIC).then(|| word(4))
     }
 
     /// A half store's float file (formats 1–3) rewritten as halves: staged beside the old file,
     /// read back and compared row by row (by hash), then renamed over it. Any failure leaves the
     /// float file as it was.
     fn migrate_to_halves(&self, model_version: &str, bytes: &[u8]) {
-        if !Self::format_version(bytes)
-            .is_some_and(|v| (LEGACY_FORMAT_VERSION..=FORMAT_VERSION).contains(&v))
-        {
-            return;
-        }
         let staged = self.staged_path();
         let max = self.maximum_snapshot_bytes;
         let result = (|| -> Option<()> {
             let mut rows = Vec::new();
             let mut written = RowHash::new();
-            let failed = decode_rows(bytes, model_version, max, &mut |id, vector, identity| {
-                written.add(&id, &vector, identity.as_deref());
-                rows.push(super::StoredRow {
-                    id,
-                    vector,
-                    identity,
-                });
-            })
+            let failed = decode_rows(
+                &mut &bytes[..],
+                bytes.len() as i64,
+                model_version,
+                max,
+                &mut |id, vector, identity| {
+                    written.add(&id, &vector, identity.as_deref());
+                    rows.push(super::StoredRow {
+                        id,
+                        vector,
+                        identity,
+                    });
+                },
+            )
             .ok()?;
             let snapshot = Snapshot {
                 rows,
@@ -518,12 +619,17 @@ impl FileStore {
             let back = fs::read(&staged).ok()?;
             let mut read = RowHash::new();
             let mut read_rows = 0;
-            let read_failed =
-                decode_rows(&back, model_version, max, &mut |id, vector, identity| {
+            let read_failed = decode_rows(
+                &mut &back[..],
+                back.len() as i64,
+                model_version,
+                max,
+                &mut |id, vector, identity| {
                     read.add(&id, &vector, identity.as_deref());
                     read_rows += 1;
-                })
-                .ok()?;
+                },
+            )
+            .ok()?;
             if read_failed == failed && read_rows == snapshot.rows.len() && read.0 == written.0 {
                 fs::rename(&staged, &self.file).ok()?;
                 sync_directory(self.file.parent());
@@ -546,14 +652,49 @@ impl FileStore {
 
 impl IndexStore for FileStore {
     fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
-        let Some(bytes) = self.read_bounded()? else {
+        let Some((mut file, length)) = self.opened()? else {
             return Ok(None);
         };
-        let failed = decode_rows(&bytes, version, self.maximum_snapshot_bytes, row).ok();
-        if failed.is_some() && self.half {
-            self.migrate_to_halves(version, &bytes);
+        let max = self.maximum_snapshot_bytes;
+        let failed = match decode_rows(&mut file, length, version, max, row) {
+            Ok(failed) => Some(failed),
+            Err(Stop::Damage) => None,
+            Err(Stop::Unread(e)) => return Err(RestoreFailure(e.to_string())),
+        };
+        if failed.is_some()
+            && self.half
+            && Self::format_version(&mut file)
+                .is_some_and(|v| (LEGACY_FORMAT_VERSION..=FORMAT_VERSION).contains(&v))
+        {
+            let mut bytes = Vec::with_capacity(length as usize);
+            let read = file
+                .seek(SeekFrom::Start(0))
+                .and_then(|_| (&mut file).take(length as u64).read_to_end(&mut bytes));
+            // Closed first: the next load reads the file of halves that replaces this one.
+            drop(file);
+            if read.is_ok_and(|n| n as i64 == length) {
+                self.migrate_to_halves(version, &bytes);
+            }
+        } else if self.hold {
+            self.held = Some(file);
         }
         Ok(failed)
+    }
+
+    fn hold_open(&mut self, hold: bool) {
+        self.hold = hold;
+        self.held = None;
+    }
+
+    fn stored_rows(&mut self, version: &str, dim: usize) -> usize {
+        let Ok(Some((mut file, length))) = self.opened() else {
+            return 0;
+        };
+        let mut input = Input::new(&mut file, length as usize);
+        match decode_head(&mut input, length, version, self.maximum_snapshot_bytes) {
+            Ok(head) if head.dim as usize == dim => head.count as usize,
+            _ => 0,
+        }
     }
 
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {

@@ -1814,3 +1814,183 @@ fn a_save_from_lent_halves_writes_the_bytes_of_a_save_from_their_floats() {
     assert_eq!(oks, [true, true, false, true, false]);
     assert_eq!(outcomes[0], outcomes[1]);
 }
+
+/// A file store whose file is replaced (or removed) as soon as its first read ended, as by a
+/// save of the analysis in another process.
+struct Overtaken {
+    store: FileStore,
+    path: std::path::PathBuf,
+    with: Option<Vec<u8>>,
+    reads: usize,
+    /// Whether the file is kept open between the two reads.
+    holds: bool,
+}
+
+impl IndexStore for Overtaken {
+    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
+        let loaded = self.store.load_rows(version, row);
+        self.reads += 1;
+        if self.reads == 1 && self.path.exists() {
+            match &self.with {
+                Some(bytes) => lj_core::atomic_file::write(&self.path, bytes).unwrap(),
+                None => fs::remove_file(&self.path).unwrap(),
+            }
+        }
+        loaded
+    }
+
+    fn hold_open(&mut self, hold: bool) {
+        if self.holds {
+            self.store.hold_open(hold);
+        }
+    }
+
+    fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
+        self.store.save_snapshot(version, snapshot)
+    }
+
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.store.clear()
+    }
+}
+
+#[test]
+fn a_save_landing_between_a_segments_two_reads_does_not_lose_the_table() {
+    let rows: Vec<StoredRow> = (0..10)
+        .map(|i| row(&format!("t{i}"), &[i as f32 / 8.0; 4], Some("#d1:x")))
+        .collect();
+    let overtaken = "smart_index.v.s000001.bin";
+    for replaced in [false, true] {
+        for threads in [1, 4] {
+            for holds in [true, false] {
+                let root = TempDir::new("overtaken");
+                let dir = root.path().to_path_buf();
+                segmented_store(&dir, 4)
+                    .save_snapshot(VERSION, &snap(rows.clone(), &[]))
+                    .unwrap();
+                let with =
+                    replaced.then(|| fs::read(dir.join("smart_index.v.s000002.bin")).unwrap());
+                let in_dir = dir.clone();
+                let mut store = SegmentedStore::with_limits(
+                    "smart_index.v.bin",
+                    Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
+                        let store = FileStore::new(&in_dir, name, true);
+                        if name != overtaken {
+                            return Box::new(store);
+                        }
+                        Box::new(Overtaken {
+                            store,
+                            path: in_dir.join(name),
+                            with: with.clone(),
+                            reads: 0,
+                            holds,
+                        })
+                    }),
+                    lister(&dir),
+                    4,
+                    SEGMENT_BYTES,
+                )
+                .reading(ParallelReads {
+                    threads,
+                    on_start: None,
+                });
+                let mut delivered = Vec::new();
+                let loaded = store.load_rows(VERSION, &mut |id, v, identity| {
+                    delivered.push((id, v.iter().map(|c| c.to_bits()).collect(), identity));
+                });
+                if holds {
+                    assert_eq!(loaded.unwrap(), Some(Vec::new()));
+                    assert_eq!(delivered, bits_of(&rows), "the table as it was opened");
+                } else {
+                    // What the check between the two reads is for: never the other content.
+                    assert!(loaded.is_err(), "replaced {replaced}, {threads} threads");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_float_segment_rewritten_as_halves_by_its_check_is_delivered_from_the_halves() {
+    let root = TempDir::new("held-migration");
+    let dir = root.path();
+    let rows: Vec<StoredRow> = (0..6)
+        .map(|i| row(&format!("t{i}"), &[0.1 + i as f32 / 7.0; 4], None))
+        .collect();
+    segmented_store(dir, 4)
+        .save_snapshot(VERSION, &snap(rows.clone(), &[]))
+        .unwrap();
+    // The first segment as a float file (its digest is of the halves it stands for).
+    let segment = "smart_index.v.s000000.bin";
+    FileStore::new(dir, segment, false)
+        .save_snapshot(VERSION, &snap(rows[..4].to_vec(), &[]))
+        .unwrap();
+    let halves: Vec<StoredRow> = rows
+        .iter()
+        .map(|r| row(&r.id, &rounded(&r.vector), None))
+        .collect();
+    let (delivered, _) = every_delivery(&mut segmented_store(dir, 4));
+    assert_eq!(delivered, bits_of(&halves));
+    assert_eq!(version_of(&dir.join(segment)), 4);
+}
+
+#[test]
+fn a_file_longer_than_the_read_buffer_reads_as_written_and_only_whole() {
+    let root = TempDir::new("read-buffer");
+    let dir = root.path();
+    // Rows across the buffer's edges, an identity longer than the buffer, failures at the end.
+    let mut rows = wide_rows(500, 384, 5);
+    rows[250].identity = Some("ü".repeat(200_000));
+    let snapshot = snap(rows.clone(), &[("gone", "#d1:gone")]);
+    for half in [false, true] {
+        let mut store = FileStore::new(dir, "x.bin", half);
+        store.save_snapshot("v", &snapshot).unwrap();
+        let expected: Vec<StoredRow> = rows
+            .iter()
+            .map(|r| StoredRow {
+                vector: if half {
+                    rounded(&r.vector)
+                } else {
+                    r.vector.clone()
+                },
+                ..r.clone()
+            })
+            .collect();
+        assert_eq!(read_back(&mut store, "v"), Some(bits_of(&expected)));
+        assert_eq!(store.stored_rows("v", 384), 500);
+        assert_eq!(store.stored_rows("v", 960), 0, "another width");
+        assert_eq!(store.stored_rows("w", 384), 0, "another version");
+        let bytes = fs::read(dir.join("x.bin")).unwrap();
+        for cut in [1, 9, 300_000, bytes.len() - 21, bytes.len() - 1] {
+            fs::write(dir.join("x.bin"), &bytes[..bytes.len() - cut]).unwrap();
+            assert_eq!(read_back(&mut store, "v"), None, "{cut} bytes short");
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        fs::write(dir.join("x.bin"), &longer).unwrap();
+        assert_eq!(read_back(&mut store, "v"), None, "one byte more");
+    }
+    // A head promising more rows than the file has room for promises nothing.
+    let mut head = Vec::new();
+    header(&mut head, 384, 1_000_000, 3);
+    fs::write(dir.join("y.bin"), &head).unwrap();
+    assert_eq!(
+        FileStore::new(dir, "y.bin", false).stored_rows("model", 384),
+        0
+    );
+}
+
+#[test]
+fn the_segments_heads_say_how_many_rows_a_load_delivers() {
+    let root = TempDir::new("stored-rows");
+    let dir = root.path();
+    let rows: Vec<StoredRow> = (0..10)
+        .map(|i| row(&format!("t{i}"), &[i as f32; 4], None))
+        .collect();
+    let mut store = segmented_store(dir, 4);
+    assert_eq!(store.stored_rows(VERSION, 4), 0, "nothing stored");
+    store.save_snapshot(VERSION, &snap(rows, &[])).unwrap();
+    assert_eq!(segmented_store(dir, 4).stored_rows(VERSION, 4), 10);
+    fs::remove_file(dir.join("smart_index.v.s000001.bin")).unwrap();
+    assert_eq!(segmented_store(dir, 4).stored_rows(VERSION, 4), 6);
+}

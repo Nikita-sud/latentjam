@@ -1641,6 +1641,10 @@ fn load_vectors(dir: &Path, library: &[TrackDescriptor], generation: u64) -> Vec
         library.iter().map(|t| (t.id.as_str(), t)).collect();
     let version = lj_smart::chain::engine_config::AUDIO_MODEL_VERSION;
     let mut audio = VectorTable::new(lj_smart::snapshot::AUDIO_DIM, true);
+    let rows = |store: &mut Box<dyn IndexStore + Send>, version: &str, dim: usize| {
+        store.stored_rows(version, dim).min(library.len())
+    };
+    audio.reserve(rows(&mut audio_store, version, audio.dim()));
     let mut digests = IdentityDigests::new();
     let loaded = audio_store.load_rows(version, &mut |id, vector, stored| {
         let Some(t) = current.get(id.as_str()) else {
@@ -1697,7 +1701,9 @@ fn load_vectors(dir: &Path, library: &[TrackDescriptor], generation: u64) -> Vec
         }
     };
     let mut text = VectorTable::new(lj_smart::snapshot::TEXT_DIM, false);
-    let restored = text_store.load_rows(lj_smart::engine::TEXT_INDEX_VERSION, &mut |id, v, _| {
+    let text_version = lj_smart::engine::TEXT_INDEX_VERSION;
+    text.reserve(rows(&mut text_store, text_version, text.dim()));
+    let restored = text_store.load_rows(text_version, &mut |id, v, _| {
         if current.contains_key(id.as_str()) {
             let _ = text.upsert(&id, &v);
         }

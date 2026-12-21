@@ -524,12 +524,14 @@ impl SegmentedStore {
     }
 
     /// The store's file read without delivering its rows: its digest, or `None` when it does not
-    /// read.
+    /// read. The file stays open for [`Self::deliver_checked`], so a save that replaces or
+    /// removes it between the two reads changes nothing.
     fn checked_digest(
         store: &mut (dyn IndexStore + Send),
         version: &str,
         floats: bool,
     ) -> Result<Option<Digest>, RestoreFailure> {
+        store.hold_open(true);
         let mut digest = DigestBuilder::new(version, floats);
         let failed = store.load_rows(version, &mut |id, vector, identity| {
             digest.add(&id, identity.as_deref(), &vector)
@@ -836,8 +838,9 @@ fn lookup<'a>(entries: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-impl IndexStore for SegmentedStore {
-    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
+impl SegmentedStore {
+    /// [`IndexStore::load_rows`]; after a failure some files may still be held open.
+    fn load_held(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
         self.state = None;
         self.pending_migration = None;
         let manifest = self.read_manifest(version)?;
@@ -855,10 +858,12 @@ impl IndexStore for SegmentedStore {
                     return Ok(None);
                 };
                 let failed = Self::deliver_checked(self.single(), version, floats, digest, row)?;
+                self.single().hold_open(false);
                 self.pending_migration = Some(digest.hex());
                 return Ok(Some(failed));
             }
         };
+        self.single().hold_open(false);
         let mut hashes = Vec::new();
         let mut positions = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -869,6 +874,7 @@ impl IndexStore for SegmentedStore {
                 let store = self.store(listed.number);
                 let digest = Self::checked_digest(store, version, floats)?;
                 if digest != Some(listed.digest) {
+                    self.store(listed.number).hold_open(false);
                     continue; // damaged: only its rows are analysed again
                 }
                 let position = segments.len();
@@ -887,6 +893,7 @@ impl IndexStore for SegmentedStore {
                         row(id, vector, identity);
                     },
                 )?;
+                self.store(listed.number).hold_open(false);
                 segments.push(*listed);
             }
         }
@@ -957,6 +964,7 @@ impl IndexStore for SegmentedStore {
                             }
                         }
                     }
+                    store.hold_open(false);
                     opened[at] = Some(store);
                 }
             });
@@ -982,6 +990,7 @@ impl IndexStore for SegmentedStore {
                 )?;
                 failures = Some(listed);
             }
+            self.store(listed.number).hold_open(false);
         }
         self.state = Some(State::new(
             segments,
@@ -991,6 +1000,33 @@ impl IndexStore for SegmentedStore {
             positions,
         ));
         Ok(Some(failed))
+    }
+}
+
+impl IndexStore for SegmentedStore {
+    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
+        let loaded = self.load_held(version, row);
+        if loaded.is_err() {
+            self.single().hold_open(false);
+            for store in self.stores.values_mut() {
+                store.hold_open(false);
+            }
+        }
+        loaded
+    }
+
+    fn stored_rows(&mut self, version: &str, dim: usize) -> usize {
+        match self.read_manifest(version) {
+            Ok(Some(manifest)) => {
+                let numbers: HashSet<i32> = manifest.segments.iter().map(|s| s.number).collect();
+                numbers
+                    .into_iter()
+                    .map(|n| self.store(n).stored_rows(version, dim))
+                    .sum()
+            }
+            Ok(None) => self.single().stored_rows(version, dim),
+            Err(_) => 0,
+        }
     }
 
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {

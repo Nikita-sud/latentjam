@@ -723,7 +723,8 @@ impl SmartEngine {
             self.index_revision += 1;
             self.snapshot_cache = None;
         }
-        // Restored row by row, the tables' buffers doubled as they grew: up to twice the rows.
+        // Sized by the stored rows; a store that could not tell them grew its table by doubling,
+        // up to twice the rows.
         self.index.shrink_to_fit();
         self.text_index.shrink_to_fit();
         if let Some(table) = self.sem_text_index.as_mut() {
@@ -806,6 +807,7 @@ impl AudioRestore<'_> {
         let table = &mut *self.table;
         let identities = &mut *self.identities;
         let mut adopted = 0usize;
+        table.reserve(self.store.stored_rows(self.version, table.dim()));
         let loaded = self
             .store
             .load_rows(self.version, &mut |id, vector, identity| {
@@ -853,6 +855,7 @@ fn restore_text(
     table: &mut VectorTable,
     identities: &mut IdentityDigests,
 ) {
+    table.reserve(store.stored_rows(TEXT_INDEX_VERSION, table.dim()));
     let restored = store.load_rows(TEXT_INDEX_VERSION, &mut |id, vector, identity| {
         if table.upsert(&id, &vector).is_ok() {
             if let Some(identity) = identity {
@@ -873,6 +876,7 @@ fn restore_sem_text(
     identities: &mut IdentityDigests,
 ) -> bool {
     if let Some(store) = store {
+        table.reserve(store.stored_rows(&sem_text_index_version(), table.dim()));
         let restored = store.load_rows(&sem_text_index_version(), &mut |id, vector, identity| {
             if let Some(identity) = identity {
                 if table.upsert(&id, &vector).is_ok() {

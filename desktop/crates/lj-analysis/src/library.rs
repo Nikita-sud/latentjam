@@ -272,7 +272,7 @@ impl Library {
         lib.restore_audio();
         lib.restore_energies();
         lib.restore_text();
-        // Restored row by row, the tables' buffers doubled as they grew.
+        // Sized by the stored rows; a store that could not tell them grew its table by doubling.
         lib.audio.shrink_to_fit();
         lib.text.shrink_to_fit();
         lib.sem_text.shrink_to_fit();
@@ -289,6 +289,11 @@ impl Library {
             return;
         }
         let started_empty = self.audio.is_empty();
+        if started_empty {
+            let stored = &mut self.stores.audio;
+            self.audio
+                .reserve(stored.stored_rows(AUDIO_MODEL_VERSION, EMBEDDING_DIM));
+        }
         let mut adopted = Vec::new();
         let audio = &mut self.audio;
         let identities = &mut self.audio_identities;
@@ -385,6 +390,7 @@ impl Library {
     fn restore_text(&mut self) {
         if self.text.is_empty() {
             let text = &mut self.text;
+            text.reserve(self.stores.text.stored_rows(TEXT_INDEX_VERSION, TEXT_DIM));
             let ids = &mut self.text_identities;
             let restored =
                 self.stores
@@ -403,6 +409,11 @@ impl Library {
         }
         if self.sem_text.is_empty() {
             let sem = &mut self.sem_text;
+            sem.reserve(
+                self.stores
+                    .sem_text
+                    .stored_rows(SEM_TEXT_INDEX_VERSION, TEXT_DIM),
+            );
             let ids = &mut self.sem_text_identities;
             let restored =
                 self.stores

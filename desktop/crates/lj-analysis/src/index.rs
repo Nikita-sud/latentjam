@@ -231,6 +231,7 @@ impl VectorTable {
             Arc::make_mut(&mut self.floats).reserve_exact(rows * self.dim);
         }
         self.slots.reserve_exact(rows);
+        self.by_id.reserve(rows);
     }
 
     /// Gives back what a table grown row by row holds beyond its rows: a buffer doubles as it
