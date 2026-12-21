@@ -1,0 +1,87 @@
+name: Desktop inference speed
+# How fast lj-infer (the desktop app's own ONNX interpreter, desktop/crates/lj-infer) runs the app's
+# three models on x86-64, next to ONNX Runtime 1.26.0 with the phone's session settings. Measures
+# only: the tables go to the job log and the job summary. Nothing is uploaded, published or tagged;
+# no secrets are read. See desktop/tools/infer-bench/README.md.
+on:
+  push:
+    paths:
+      - "desktop/tools/infer-bench/**"
+      - ".github/workflows/desktop-bench.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-bench-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # The toolchain the desktop code is developed with (as in desktop.yml).
+  RUST_TOOLCHAIN: "1.98.0"
+jobs:
+  bench:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            os: ubuntu-24.04
+          # No libljq4 here (its CMake build assumes a GCC/Clang command line), so ONNX Runtime
+          # cannot load the audio model's custom operator: text encoder and semantic head only.
+          - name: Windows x64
+            os: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Rust toolchain
+        run: |
+          # On Windows on Arm the build and the tests are to be Arm's own, not x64 ones run by emulation.
+          if [ "$RUNNER_OS" = Windows ] && [ "$RUNNER_ARCH" = ARM64 ]; then rustup set default-host aarch64-pc-windows-msvc; fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
+          rustup default "$RUST_TOOLCHAIN"
+          rustc -vV
+      - name: Processor
+        run: |
+          uname -m
+          if [ "$RUNNER_OS" = Linux ]; then
+            lscpu
+          else
+            powershell -NoProfile -Command "Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed"
+          fi
+      # The phone's runtime and its dependencies, every version pinned, wheels only.
+      - name: ONNX Runtime 1.26.0
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary :all: --no-deps \
+            onnxruntime==1.26.0 numpy==2.3.5 flatbuffers==26.12.11 packaging==26.4 protobuf==7.37.0
+          python -c "import onnxruntime, numpy; print(onnxruntime.__version__, numpy.__version__, onnxruntime.get_available_providers())"
+      # The shipped profile (`release`: lj-infer at opt-level 3, fat LTO, one code unit).
+      - name: Build lj-infer's bench
+        working-directory: desktop
+        run: |
+          cargo build --locked --release -p lj-infer --example bench
+          ls -l target/release/examples/
+      # As desktop/tools/infer-golden/run.sh builds it in its container.
+      - name: Build libljq4 (the audio model's custom operator)
+        if: runner.os == 'Linux'
+        run: |
+          CC=clang CXX=clang++ cmake -S core/ort-ops/src/main/cpp -B "$RUNNER_TEMP/ljq4" -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build "$RUNNER_TEMP/ljq4" -j"$(nproc)" > /dev/null
+          ls -l "$RUNNER_TEMP/ljq4/libljq4.so"
+          echo "LJQ4_ARG=--lib $RUNNER_TEMP/ljq4/libljq4.so" >> "$GITHUB_ENV"
+      - name: Measure (interleaved sets; warm, threads, cold, per operator)
+        run: |
+          exe=desktop/target/release/examples/bench
+          [ "$RUNNER_OS" = Windows ] && exe="$exe.exe"
+          python -I desktop/tools/infer-bench/driver.py --lj "$exe" \
+            --models androidApp/src/main/assets/ml $LJQ4_ARG \
+            --out "$RUNNER_TEMP/bench" --sets 5 --thread-sets 3 --cold-samples 10 --nospin \
+            --summary "$GITHUB_STEP_SUMMARY"
