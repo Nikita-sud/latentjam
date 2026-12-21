@@ -14,6 +14,7 @@
 //! on them (`ENDSESSION_CLOSEAPP`): the system's Restart Manager sends them. The session goes on
 //! then and nobody stops the process, so after the saving the program closes its own window.
 
+use std::io::Write;
 use std::sync::mpsc;
 use std::sync::{Mutex, Once, PoisonError};
 
@@ -90,7 +91,7 @@ fn run(ready: mpsc::Sender<()>) {
         )
     };
     if window.is_null() {
-        eprintln!("[app] no window for the end of the session: its saving will be skipped");
+        note("[app] no window for the end of the session: its saving will be skipped");
     }
     let _ = ready.send(());
     if window.is_null() {
@@ -119,11 +120,6 @@ unsafe extern "system" fn window_proc(
         WM_ENDSESSION => {
             if wparam != 0 {
                 let make_way = lparam & ENDSESSION_CLOSEAPP as LPARAM != 0;
-                if make_way {
-                    eprintln!("[app] an installer asks the program to close");
-                } else {
-                    eprintln!("[app] Windows is ending the session");
-                }
                 if let Some(handler) = HANDLER
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -131,6 +127,14 @@ unsafe extern "system" fn window_proc(
                 {
                     handler();
                 }
+                // After the saving, which a log no one reads must not hold up; then the last
+                // lines are in the log before Windows stops the process.
+                note(if make_way {
+                    "[app] an installer asks the program to close"
+                } else {
+                    "[app] Windows is ending the session"
+                });
+                crate::log::finish();
                 if make_way {
                     close_visible_windows();
                 }
@@ -140,6 +144,13 @@ unsafe extern "system" fn window_proc(
         // SAFETY: passes on exactly what Windows handed in.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
+}
+
+/// A line on the standard error, lost when no one takes it. The analysis process runs this code
+/// too, and its standard error is the pipe of the app's log: broken once the app is gone, and
+/// `eprintln!` would panic there, ending the process before its work is saved.
+fn note(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// Closes this process's visible top-level windows as their cross would: the toolkit's `run`
@@ -164,12 +175,16 @@ fn close_visible_windows() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SendMessageW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, SendMessageTimeoutW, SendMessageW, SMTO_NORMAL,
+    };
 
-    /// This process's hidden window (another program under test may have one too).
-    fn own_window() -> HWND {
+    /// The hidden window of the process `of` (another program under test may have one too).
+    fn window_of(of: u32) -> HWND {
         let class: Vec<u16> = SESSION_END_WINDOW_CLASS
             .encode_utf16()
             .chain(Some(0))
@@ -187,7 +202,7 @@ mod tests {
                 assert!(!window.is_null(), "the hidden window is not there");
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(window, &mut pid);
-                if pid == GetCurrentProcessId() {
+                if pid == of {
                     return window;
                 }
             }
@@ -207,7 +222,8 @@ mod tests {
         on_session_end(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         });
-        let window = own_window();
+        // SAFETY: takes nothing and cannot fail.
+        let window = window_of(unsafe { GetCurrentProcessId() });
         // SAFETY: messages with no pointers in them to a live window of this process; each call
         // returns when the window's thread has answered.
         unsafe {
@@ -222,5 +238,62 @@ mod tests {
         }
         assert_eq!(second.load(Ordering::SeqCst), 1);
         assert_eq!(first.load(Ordering::SeqCst), 0);
+    }
+
+    const CHILD_ENV: &str = "LJ_SESSION_TEST_CHILD";
+
+    /// Not a test of its own: the process the test below starts. It says when it listens and
+    /// when its handler has run, and ends well when its input closes.
+    #[test]
+    fn session_child_entry() {
+        if std::env::var_os(CHILD_ENV).is_none() {
+            return;
+        }
+        on_session_end(|| println!("\nsaved"));
+        println!("\nlistening");
+        let mut rest = String::new();
+        let _ = std::io::stdin().read_line(&mut rest);
+    }
+
+    /// The analysis process outlives an app that crashed: its standard error is a broken pipe
+    /// then. Asked to end, it still saves and lives on to finish.
+    #[test]
+    fn a_broken_standard_error_does_not_stop_the_saving() {
+        let module = module_path!().split_once("::").unwrap().1;
+        for closing in [0, ENDSESSION_CLOSEAPP as LPARAM] {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::session_child_entry")])
+                .arg("--nocapture")
+                .env(CHILD_ENV, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            drop(child.stderr.take());
+            let input = child.stdin.take();
+            let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
+            assert!(said.any(|l| l.unwrap() == "listening"), "it never listened");
+            let window = window_of(child.id());
+            let mut answer = 0usize;
+            // SAFETY: a message with no pointers in it, and a valid place for the answer.
+            let answered = unsafe {
+                SendMessageTimeoutW(
+                    window,
+                    WM_ENDSESSION,
+                    1,
+                    closing,
+                    SMTO_NORMAL,
+                    20_000,
+                    &mut answer,
+                )
+            };
+            // Its input closes: a child that is still there ends, and its output with it.
+            drop(input);
+            assert!(said.any(|l| l.unwrap() == "saved"), "it did not save");
+            assert_ne!(answered, 0, "it did not answer");
+            let status = child.wait().unwrap();
+            assert!(status.success(), "{status}");
+        }
     }
 }
