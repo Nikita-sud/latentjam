@@ -572,9 +572,9 @@ pub(crate) fn run(
     if t <= 1 {
         f(&u, xv, m, n, &par, &mut y);
     } else {
-        let rows = m.div_ceil(t).div_ceil(CHUNK) * CHUNK;
+        let rows = super::units_per_task(m.div_ceil(CHUNK), t) * CHUNK;
         let (u, par) = (&u, &par);
-        ctx.workers.for_chunks(&mut y, rows * n, &|ci, chunk| {
+        ctx.workers.for_chunks(t, &mut y, rows * n, &|ci, chunk| {
             let r0 = ci * rows;
             let cnt = chunk.len() / n;
             f(u, &xv[r0 * k..(r0 + cnt) * k], cnt, n, par, chunk)

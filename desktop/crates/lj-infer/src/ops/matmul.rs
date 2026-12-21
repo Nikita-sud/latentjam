@@ -1105,8 +1105,8 @@ fn sgemm_direct(
         unsafe { direct_rows(a, k, b, out, m, n, k, alpha, bias) };
         return;
     }
-    let rows = m.div_ceil(t).div_ceil(MR) * MR;
-    workers.for_chunks(out, rows * n, &|ci, chunk| {
+    let rows = super::units_per_task(m.div_ceil(MR), t) * MR;
+    workers.for_chunks(t, out, rows * n, &|ci, chunk| {
         let r0 = ci * rows;
         let mr = chunk.len() / n;
         unsafe { direct_rows(&a[r0 * k..], k, b, chunk, mr, n, k, alpha, bias) };
@@ -1159,8 +1159,8 @@ fn sgemm_packed_mt(
         );
         return;
     }
-    let rows = m.div_ceil(t).div_ceil(MR) * MR;
-    workers.for_chunks(out, rows * n, &|ci, chunk| {
+    let rows = super::units_per_task(m.div_ceil(MR), t) * MR;
+    workers.for_chunks(t, out, rows * n, &|ci, chunk| {
         let r0 = ci * rows;
         let mr = chunk.len() / n;
         sgemm_rows(
@@ -1667,12 +1667,13 @@ fn gemm_like(
     if t <= 1 || m * n == 0 {
         run(0..nb, &mut out);
     } else {
-        let per = nb.div_ceil(t);
-        ctx.workers.for_chunks(&mut out, per * m * n, &|ci, chunk| {
-            let start = ci * per;
-            let cnt = chunk.len() / (m * n);
-            run(start..start + cnt, chunk)
-        });
+        let per = super::units_per_task(nb, t);
+        ctx.workers
+            .for_chunks(t, &mut out, per * m * n, &|ci, chunk| {
+                let start = ci * per;
+                let cnt = chunk.len() / (m * n);
+                run(start..start + cnt, chunk)
+            });
     }
     Ok(Tensor {
         shape,
@@ -1807,10 +1808,10 @@ fn int_gemm_packed(
     } else if t <= 1 {
         part(0, &mut packed, &mut out);
     } else {
-        let rows = m.div_ceil(igemm::P).div_ceil(t) * igemm::P;
+        let rows = super::units_per_task(m.div_ceil(igemm::P), t) * igemm::P;
         let pks = crate::workers::chunks(&mut packed, rows * kp);
         let outs = crate::workers::chunks(&mut out, rows * n);
-        ctx.workers.run(outs.len(), &|i| {
+        ctx.workers.run(t, outs.len(), &|i| {
             let mut pk = pks[i].lock().unwrap_or_else(|e| e.into_inner());
             let mut o = outs[i].lock().unwrap_or_else(|e| e.into_inner());
             part(i * rows, &mut pk, &mut o)

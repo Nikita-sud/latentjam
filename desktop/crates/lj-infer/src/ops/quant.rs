@@ -400,9 +400,9 @@ fn par_min_max(v: &[f32], ctx: &mut Ctx) -> (f32, f32) {
     }
     #[cfg(test)]
     super::SPLITS.with(|s| s.set(s.get() + 1));
-    let per = pieces.div_ceil(t) * PIECE;
+    let per = super::units_per_task(pieces, t) * PIECE;
     let mut parts = vec![(f32::MAX, f32::MIN); v.len().div_ceil(per)];
-    ctx.workers.for_chunks(&mut parts, 1, &|i, p| {
+    ctx.workers.for_chunks(t, &mut parts, 1, &|i, p| {
         p[0] = min_max(&v[i * per..v.len().min((i + 1) * per)])
     });
     combine_min_max(&parts)
