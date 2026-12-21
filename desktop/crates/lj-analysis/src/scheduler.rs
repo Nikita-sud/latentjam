@@ -20,6 +20,7 @@
 //!   the track a worker is on through [`Options::observer`]).
 //! - Progress: [`Analyzer::progress`].
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -30,7 +31,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::assets;
-use crate::audio::{AudioError, AudioModel, Stopped, AUDIO_MODEL_VERSION};
+use crate::audio::{AudioError, AudioModel, Stopped, TrackWindows, AUDIO_MODEL_VERSION};
+use crate::audio::{SAMPLE_RATE, WINDOW_SAMPLES};
 use crate::library::{Library, Track, TrackOutcome};
 use crate::semantic::{trained_encoder, SemanticHead};
 use crate::text::{ArtistKnowledge, EntityIndex, KnowledgePack, TextEncoder, TEXT_INDEX_VERSION};
@@ -270,8 +272,17 @@ impl Shared {
     /// Called before each window. Blocks while the pass is paused; between tracks, also while
     /// this worker is beyond the playback allowance. While music plays, rests once before going
     /// on. False when the pass is cancelled, or between tracks when nothing is left to take.
-    fn checkpoint(&self, worker: usize, opts: &Options, between_tracks: bool) -> bool {
+    /// `on_hold` runs once before a pause is waited out: it may last for hours, and nothing of the
+    /// track may stay open meanwhile (its drive could not be ejected).
+    fn checkpoint(
+        &self,
+        worker: usize,
+        opts: &Options,
+        between_tracks: bool,
+        on_hold: &mut dyn FnMut(),
+    ) -> bool {
         let mut rested = false;
+        let mut told = false;
         loop {
             if self.cancelled.load(Ordering::Acquire) {
                 return false;
@@ -284,6 +295,12 @@ impl Shared {
                 // the pass ends while music still plays.
                 if between_tracks && lock(&self.queue).is_empty() {
                     return false;
+                }
+                if !told {
+                    told = true;
+                    drop(c);
+                    on_hold();
+                    continue;
                 }
                 let _ = self
                     .wake
@@ -518,7 +535,7 @@ fn work(
 ) {
     let mut session = model.session();
     loop {
-        if !shared.checkpoint(worker, opts, true) {
+        if !shared.checkpoint(worker, opts, true, &mut || {}) {
             return;
         }
         let Some(track) = lock(&shared.queue).pop_front() else {
@@ -533,11 +550,16 @@ fn work(
         let _ = tx.send(Message::Started(track.id.clone()));
         // The first window follows the check above; the others check again.
         let mut first = true;
-        let mut checkpoint =
-            || std::mem::take(&mut first) || shared.checkpoint(worker, opts, false);
+        let windows = RefCell::new(TrackWindows::new(&path, SAMPLE_RATE, WINDOW_SAMPLES));
+        let mut checkpoint = || {
+            std::mem::take(&mut first)
+                || shared.checkpoint(worker, opts, false, &mut || windows.borrow_mut().release())
+        };
         let result = catch_unwind(AssertUnwindSafe(|| {
-            session.embed(&path, track.duration_ms, &mut checkpoint)
+            session.embed_windows(&windows, track.duration_ms, &mut checkpoint)
         }));
+        // Closed before anyone hears that the track is finished.
+        drop(windows);
         if let Some(o) = &opts.observer {
             (o.0)(TrackEvent::Finished(&track.id));
         }

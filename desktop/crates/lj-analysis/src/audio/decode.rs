@@ -169,10 +169,27 @@ fn is_float_wav(path: &Path) -> bool {
 
 /// Opens `path` with the first decoder that takes it; `None` when none does.
 pub fn open(path: &Path) -> lj_core::Result<Option<(Box<dyn Decoder>, CodecKind)>> {
-    for &(open, not_ours, kind, refine) in DECODERS {
+    Ok(open_first(path)?.map(|o| (o.decoder, o.kind)))
+}
+
+/// A decoder as [`open`] found it, with its place in [`DECODERS`].
+struct Opened {
+    decoder: Box<dyn Decoder>,
+    kind: CodecKind,
+    which: usize,
+}
+
+fn open_first(path: &Path) -> lj_core::Result<Option<Opened>> {
+    for (which, &(open, not_ours, kind, refine)) in DECODERS.iter().enumerate() {
         match open(path) {
             Err(e) if not_ours(&e) => {}
-            Ok(d) => return Ok(Some((d, refine(path, kind)))),
+            Ok(decoder) => {
+                return Ok(Some(Opened {
+                    decoder,
+                    kind: refine(path, kind),
+                    which,
+                }))
+            }
             Err(e) => return Err(e),
         }
     }
@@ -248,6 +265,113 @@ pub fn block_to_mono(
     }
 }
 
+/// Whether a decoder of [`DECODERS`], after a window was read from it, gives for a seek to a
+/// later window exactly the samples a fresh open and the same seek give. A `true` rests on the
+/// decoder's seek rebuilding every piece of state its output depends on (see [`TrackWindows`])
+/// and on the window digests of both ways agreeing bit for bit on a synthetic library. AAC does
+/// not: the noise its bands of substituted noise are filled with comes from one generator that
+/// runs on through every seek, so after a window it is other noise of the same level than after
+/// an open (every second and third window of the synthetic set; with the generator set back they
+/// are equal bit for bit), and parametric stereo keeps its last parameters too. So it is opened
+/// anew; Matroska hands its packets to the same decoders
+/// and learns cluster positions while it reads, so it is opened anew too.
+const REUSABLE: [bool; 7] = [true, true, true, true, false, false, true];
+
+/// The windows of one track, in the order the analysis asks for them. The phone opens the file
+/// anew for each window; here the decoder of one window is kept for the next one when that one
+/// starts later in the file and the decoder is one of those whose seek leaves no trace of what
+/// was read before ([`REUSABLE`]): a seek restarts the decoder's state at a sync point before
+/// the target and decodes its pre-roll again (MP3: the frames before it and the bit reservoir
+/// from scratch, found by the same walk of frame headers; Vorbis: no overlap, the first packet
+/// only primes; Opus: a new decoder and 80 ms of pre-roll; FLAC, ALAC and PCM keep no state
+/// between frames; the Ogg links are found once at the open). Any other window (the first one,
+/// the head, an earlier start, one after a failed or damaged window, every window of AAC and
+/// Matroska) opens the file again, with the decoder that took it the first time: the decoders
+/// before it in the chain said "not ours" then and would again.
+pub struct TrackWindows<'a> {
+    path: &'a Path,
+    target_rate: u32,
+    target_samples: usize,
+    /// The decoder that took the file, and its path.
+    chosen: Option<(usize, CodecKind)>,
+    /// The decoder of the last window and where it started, when it may serve the next one.
+    kept: Option<(Box<dyn Decoder>, i64)>,
+}
+
+impl<'a> TrackWindows<'a> {
+    /// The windows of the file at `path`, resampled to `target_rate`, `target_samples` long.
+    pub fn new(path: &'a Path, target_rate: u32, target_samples: usize) -> Self {
+        TrackWindows {
+            path,
+            target_rate,
+            target_samples,
+            chosen: None,
+            kept: None,
+        }
+    }
+
+    /// Closes the file if it is kept open for the next window, which then opens it again as if
+    /// for the first time (it may have been replaced by then).
+    pub fn release(&mut self) {
+        self.kept = None;
+        self.chosen = None;
+    }
+
+    /// Whether the file is kept open for the next window.
+    #[cfg(test)]
+    pub(crate) fn holds_the_file(&self) -> bool {
+        self.kept.is_some()
+    }
+
+    /// Opens the file the way [`open`] does, starting with the decoder that took it before.
+    fn open(&mut self) -> lj_core::Result<Option<(Box<dyn Decoder>, CodecKind)>> {
+        if let Some((which, kind)) = self.chosen {
+            let (open, not_ours, _, _) = DECODERS[which];
+            match open(self.path) {
+                Ok(d) => return Ok(Some((d, kind))),
+                // Not the file it was a moment ago: the whole chain again.
+                Err(e) if not_ours(&e) => self.chosen = None,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(open_first(self.path)?.map(|o| {
+            self.chosen = Some((o.which, o.kind));
+            (o.decoder, o.kind)
+        }))
+    }
+
+    /// The window starting at `start_ms`: exactly what [`decode_window`] gives for it.
+    pub fn window(&mut self, start_ms: i64) -> Result<DecodedWindow, WindowError> {
+        let kept = self.kept.take();
+        let mut decoder = match kept {
+            Some((d, last)) if start_ms > 0 && start_ms > last => d,
+            _ => match self.open() {
+                Ok(Some((d, _))) => d,
+                Ok(None) => {
+                    return Err(WindowError::Invalid(format!(
+                        "No decoder for this format at {start_ms}ms"
+                    )))
+                }
+                Err(e) => return Err(classify(&e, start_ms)),
+            },
+        };
+        let (which, kind) = self
+            .chosen
+            .expect("an open decoder has a place in the chain");
+        let (result, clean) = decode_into(
+            decoder.as_mut(),
+            kind,
+            start_ms,
+            self.target_rate,
+            self.target_samples,
+        );
+        if clean && result.is_ok() && REUSABLE[which] {
+            self.kept = Some((decoder, start_ms));
+        }
+        result
+    }
+}
+
 /// Decodes the window starting at `start_ms` of the file at `path`.
 pub fn decode_window(
     path: &Path,
@@ -281,6 +405,31 @@ pub fn decode_from(
     target_rate: u32,
     target_samples: usize,
 ) -> Result<DecodedWindow, WindowError> {
+    decode_into(decoder, kind, start_ms, target_rate, target_samples).0
+}
+
+/// [`decode_from`], and whether the decoder read the window without meeting damage (an error
+/// that ends the window early).
+fn decode_into(
+    decoder: &mut dyn Decoder,
+    kind: CodecKind,
+    start_ms: i64,
+    target_rate: u32,
+    target_samples: usize,
+) -> (Result<DecodedWindow, WindowError>, bool) {
+    match decode_steps(decoder, kind, start_ms, target_rate, target_samples) {
+        Ok((window, clean)) => (Ok(window), clean),
+        Err(e) => (Err(e), false),
+    }
+}
+
+fn decode_steps(
+    decoder: &mut dyn Decoder,
+    kind: CodecKind,
+    start_ms: i64,
+    target_rate: u32,
+    target_samples: usize,
+) -> Result<(DecodedWindow, bool), WindowError> {
     let format = decoder.format();
     let rate = format.sample_rate;
     let channels = usize::from(format.channels);
@@ -298,6 +447,7 @@ pub fn decode_from(
     let mut source: Vec<f32> = Vec::with_capacity(needed + 8192);
     let mut block = Vec::new();
     let mut scratch = Vec::new();
+    let mut clean = true;
     while source.len() < needed {
         match decoder.read(&mut block) {
             Ok(0) => break,
@@ -308,6 +458,7 @@ pub fn decode_from(
                 if source.is_empty() {
                     return Err(classify(&e, start_ms));
                 }
+                clean = false;
                 break;
             }
             Err(e) => return Err(classify(&e, start_ms)),
@@ -319,10 +470,13 @@ pub fn decode_from(
         )));
     }
     let (waveform, valid_samples) = resample_linear(&source, rate, target_rate, target_samples);
-    Ok(DecodedWindow {
-        waveform,
-        valid_samples,
-    })
+    Ok((
+        DecodedWindow {
+            waveform,
+            valid_samples,
+        },
+        clean,
+    ))
 }
 
 /// A window cut from PCM already in memory (interleaved, at `rate`), along the same path: for a

@@ -29,6 +29,11 @@
 //!   phone): after a seek, noise bands hold other noise of the same level than a straight
 //!   decode, and so does the SBR noise floor. Everything else is the same as a straight decode,
 //!   bit for bit, for AAC-LC.
+//! * Known gap, HE-AAC v2 (parametric stereo): the warm-up reaches back to an SBR header but not
+//!   to a parametric stereo header. A fresh reader is mono after a seek until the stream's next
+//!   one (up to about a second with Apple's encoder); a reader that has played goes on from the
+//!   parameters of the place it left. Reaching back to that header too settles both, but
+//!   changes the samples the analysis gets, which must stay as they are for now.
 
 use std::io::{Read, Seek};
 
