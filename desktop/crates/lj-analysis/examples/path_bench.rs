@@ -33,20 +33,28 @@ use lj_analysis::library::{Library, Track};
 
 // ---- CPU time and allocations --------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn clock_gettime_nsec_np(clock: u32) -> u64;
 }
 
-/// This thread's CPU time in ns (macOS `CLOCK_THREAD_CPUTIME_ID`).
+/// This thread's CPU time in ns (macOS `CLOCK_THREAD_CPUTIME_ID`). Zero on other systems: the
+/// measurements were taken on macOS, and elsewhere the tool gives wall time only.
 fn thread_cpu_ns() -> u64 {
+    #[cfg(target_os = "macos")]
     // SAFETY: a plain call of the system library with a valid clock id.
-    unsafe { clock_gettime_nsec_np(16) }
+    return unsafe { clock_gettime_nsec_np(16) };
+    #[cfg(not(target_os = "macos"))]
+    0
 }
 
-/// The process's CPU time in ns (`CLOCK_PROCESS_CPUTIME_ID`).
+/// The process's CPU time in ns (`CLOCK_PROCESS_CPUTIME_ID`); zero outside macOS, as above.
 fn process_cpu_ns() -> u64 {
+    #[cfg(target_os = "macos")]
     // SAFETY: as above.
-    unsafe { clock_gettime_nsec_np(12) }
+    return unsafe { clock_gettime_nsec_np(12) };
+    #[cfg(not(target_os = "macos"))]
+    0
 }
 
 struct Counting;
