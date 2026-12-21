@@ -53,7 +53,7 @@ impl QueuePlanner for Planner {
     fn continue_smart_queue(
         &mut self,
         seed: &TrackDescriptor,
-        _library: &[TrackDescriptor],
+        _library: &[&TrackDescriptor],
         _length: i32,
         _history: &[SmartHistoryEvent],
         _companion_groups: &[Vec<String>],

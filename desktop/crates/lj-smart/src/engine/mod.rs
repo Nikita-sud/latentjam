@@ -19,8 +19,9 @@
 
 pub mod chooser;
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lj_analysis::identity::{
     audio_failure_identity, audio_vector_identity, semantic_text_vector_identity,
@@ -105,13 +106,13 @@ pub trait TextEncoder {
 /// The stores an engine restores from (`IndexStore`s of the Kotlin engine's bindings).
 pub struct EngineStores {
     /// The audio rows (`store`).
-    pub audio: Box<dyn IndexStore>,
+    pub audio: Box<dyn IndexStore + Send>,
     /// The trusted text rows (`textStore`).
-    pub text: Option<Box<dyn IndexStore>>,
+    pub text: Option<Box<dyn IndexStore + Send>>,
     /// The stored energy pass (`energyStore`).
-    pub energy: Option<Box<dyn IndexStore>>,
+    pub energy: Option<Box<dyn IndexStore + Send>>,
     /// Engine B's artist-free text rows (`semTextStore`).
-    pub sem_text: Option<Box<dyn IndexStore>>,
+    pub sem_text: Option<Box<dyn IndexStore + Send>>,
 }
 
 /// How the engine answered a call (the `SMART: queue=...` line it printed).
@@ -621,109 +622,95 @@ impl SmartEngine {
     }
 
     /// `initialize()`: restores the stored rows, energies and text rows; idempotent.
+    ///
+    /// While the process may run reading helpers ([`lj_analysis::store::spawn_helper`]) they
+    /// read the two text tables as the audio rows are read here; what no helper took is read here
+    /// afterwards. Each table is filled by its own store's rows in that store's order, exactly as
+    /// one after another, and the revisions move as they would in that order.
     pub fn initialize(&mut self) {
         if self.ready {
             return;
         }
         let _st = crate::stage::t("initialize (store load)");
-        self.restore_persisted_index();
+        let text = self
+            .stores
+            .text
+            .as_mut()
+            .filter(|_| self.text_index.is_empty())
+            .map(|store| TextRestore {
+                stage: "  text rows",
+                version: TEXT_INDEX_VERSION.to_string(),
+                store: store.as_mut(),
+                table: &mut self.text_index,
+                identities: &mut self.text_identities,
+                needs_identity: false,
+            });
+        let mut sem_restored = false;
+        let sem = self
+            .sem_text_index
+            .as_mut()
+            .filter(|table| table.is_empty())
+            .and_then(|table| {
+                let store = self.stores.sem_text.as_mut()?;
+                sem_restored = true;
+                Some(TextRestore {
+                    stage: "  sem text rows",
+                    version: sem_text_index_version(),
+                    store: store.as_mut(),
+                    table,
+                    identities: &mut self.sem_text_identities,
+                    needs_identity: true,
+                })
+            });
+        let audio = AudioRestore {
+            store: self.stores.audio.as_mut(),
+            version: &self.config.model_version,
+            table: &mut self.index,
+            identities: &mut self.audio_identities,
+            failures: &mut self.audio_failures,
+        };
+        let texts = [Mutex::new(text), Mutex::new(sem)];
+        let restore_texts = || {
+            for text in &texts {
+                let next = text.lock().unwrap_or_else(PoisonError::into_inner).take();
+                if let Some(restore) = next {
+                    restore.run();
+                }
+            }
+        };
+        let moved = std::thread::scope(|scope| {
+            let helpers = [(); 2].map(|()| lj_analysis::store::spawn_helper(scope, restore_texts));
+            let moved = {
+                let _s = crate::stage::t("  audio rows");
+                audio.run()
+            };
+            restore_texts();
+            for helper in helpers.into_iter().flatten() {
+                helper
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            }
+            moved
+        });
+        let sem_rows = sem_restored && self.sem_text_index.as_ref().is_some_and(|t| !t.is_empty());
+        // `restorePersistedIndex`'s revisions, then `restoreEnergies` and the encoder, then the
+        // Engine B table's revision, as the phone orders them (the trusted text moves none).
+        self.audio_revision += moved.audio_revision;
+        self.index_revision += moved.index_revision;
         self.restore_energies();
         self.text_encoder_loaded = self.text_encoder.as_mut().is_some_and(|e| e.load());
-        if let Some(store) = self.stores.text.as_mut() {
-            if self.text_index.is_empty() {
-                let table = &mut self.text_index;
-                let identities = &mut self.text_identities;
-                let restored = store.load_rows(TEXT_INDEX_VERSION, &mut |id, vector, identity| {
-                    if table.upsert(&id, &vector).is_ok() {
-                        if let Some(identity) = identity {
-                            identities.put_persisted(&id, &identity);
-                        }
-                    }
-                });
-                if !matches!(restored, Ok(Some(_))) {
-                    self.text_index.clear();
-                    self.text_identities.clear();
-                }
-            }
+        if sem_rows {
+            self.index_revision += 1;
+            self.snapshot_cache = None;
         }
-        if let Some(table) = self.sem_text_index.as_mut() {
-            if table.is_empty() {
-                if let Some(store) = self.stores.sem_text.as_mut() {
-                    let identities = &mut self.sem_text_identities;
-                    let restored =
-                        store.load_rows(&sem_text_index_version(), &mut |id, vector, identity| {
-                            if let Some(identity) = identity {
-                                if table.upsert(&id, &vector).is_ok() {
-                                    identities.put_persisted(&id, &identity);
-                                }
-                            }
-                        });
-                    if !matches!(restored, Ok(Some(_))) {
-                        table.clear();
-                        self.sem_text_identities.clear();
-                    }
-                }
-                if !table.is_empty() {
-                    self.index_revision += 1;
-                    self.snapshot_cache = None;
-                }
-            }
-        }
-        // Restored row by row, the tables' buffers doubled as they grew: up to twice the rows.
+        // Sized by the stored rows; a store that could not tell them grew its table by doubling,
+        // up to twice the rows.
         self.index.shrink_to_fit();
         self.text_index.shrink_to_fit();
         if let Some(table) = self.sem_text_index.as_mut() {
             table.shrink_to_fit();
         }
         self.ready = true;
-    }
-
-    /// `restorePersistedIndex()`: the stored audio rows and remembered failures.
-    fn restore_persisted_index(&mut self) {
-        if !self.index.is_empty() {
-            return;
-        }
-        let table = &mut self.index;
-        let identities = &mut self.audio_identities;
-        let mut adopted = 0usize;
-        let loaded =
-            self.stores
-                .audio
-                .load_rows(&self.config.model_version, &mut |id, vector, identity| {
-                    if table.contains(&id) {
-                        return;
-                    }
-                    if table.upsert(&id, &vector).is_ok() {
-                        adopted += 1;
-                        if let Some(identity) = identity {
-                            identities.put_persisted(&id, &identity);
-                        }
-                    }
-                });
-        let failed = match loaded {
-            Ok(Some(failed)) => failed,
-            _ => {
-                // No usable snapshot, or a failed read: nothing this load restored stays.
-                self.audio_revision += 1;
-                self.index.clear();
-                self.audio_identities.clear();
-                return;
-            }
-        };
-        for (id, identity) in failed {
-            if !self.index.contains(&id)
-                && !self.audio_failures.contains(&id)
-                && !identity.trim().is_empty()
-            {
-                self.audio_failures.put_persisted(&id, &identity);
-            }
-        }
-        if !self.index.is_empty() {
-            self.index_revision += 1;
-        }
-        if adopted > 0 {
-            self.audio_revision += 1;
-        }
     }
 
     /// `restoreEnergies()`: stored energies computed from the vectors the index holds now.
@@ -772,6 +759,111 @@ impl SmartEngine {
     }
 }
 
+/// `restorePersistedIndex()`'s parts: the audio store, the model version, the audio table and
+/// the identities it fills.
+struct AudioRestore<'a> {
+    store: &'a mut (dyn IndexStore + Send),
+    version: &'a str,
+    table: &'a mut VectorTable,
+    identities: &'a mut IdentityDigests,
+    failures: &'a mut IdentityDigests,
+}
+
+/// How far `restorePersistedIndex()` moved the engine's revisions.
+#[derive(Default)]
+struct RevisionsMoved {
+    audio_revision: i64,
+    index_revision: i64,
+}
+
+impl AudioRestore<'_> {
+    /// `restorePersistedIndex()`: the stored audio rows and remembered failures.
+    fn run(self) -> RevisionsMoved {
+        let mut moved = RevisionsMoved::default();
+        if !self.table.is_empty() {
+            return moved;
+        }
+        let table = &mut *self.table;
+        let identities = &mut *self.identities;
+        let mut adopted = 0usize;
+        table.reserve(self.store.stored_rows(self.version, table.dim()));
+        let loaded = self
+            .store
+            .load_rows(self.version, &mut |id, vector, identity| {
+                if table.contains(&id) {
+                    return;
+                }
+                if table.upsert(&id, &vector).is_ok() {
+                    adopted += 1;
+                    if let Some(identity) = identity {
+                        identities.put_persisted(&id, &identity);
+                    }
+                }
+            });
+        let failed = match loaded {
+            Ok(Some(failed)) => failed,
+            _ => {
+                // No usable snapshot, or a failed read: nothing this load restored stays.
+                moved.audio_revision += 1;
+                self.table.clear();
+                self.identities.clear();
+                return moved;
+            }
+        };
+        for (id, identity) in failed {
+            if !self.table.contains(&id)
+                && !self.failures.contains(&id)
+                && !identity.trim().is_empty()
+            {
+                self.failures.put_persisted(&id, &identity);
+            }
+        }
+        if !self.table.is_empty() {
+            moved.index_revision += 1;
+        }
+        if adopted > 0 {
+            moved.audio_revision += 1;
+        }
+        moved
+    }
+}
+
+/// One text table's restore: the trusted rows (`textStore`) or Engine B's (`semTextStore`).
+struct TextRestore<'a> {
+    stage: &'static str,
+    version: String,
+    store: &'a mut (dyn IndexStore + Send),
+    table: &'a mut VectorTable,
+    identities: &'a mut IdentityDigests,
+    /// Engine B's rows are taken only with the identity they were made under.
+    needs_identity: bool,
+}
+
+impl TextRestore<'_> {
+    /// The stored rows into the table; nothing stays when the load fails.
+    fn run(self) {
+        let _s = crate::stage::t(self.stage);
+        let (table, identities) = (self.table, self.identities);
+        table.reserve(self.store.stored_rows(&self.version, table.dim()));
+        let restored = self
+            .store
+            .load_rows(&self.version, &mut |id, vector, identity| {
+                if self.needs_identity && identity.is_none() {
+                    return;
+                }
+                if table.upsert(&id, &vector).is_ok() {
+                    if let Some(identity) = identity {
+                        identities.put_persisted(&id, &identity);
+                    }
+                }
+            });
+        if !matches!(restored, Ok(Some(_))) {
+            table.clear();
+            identities.clear();
+        }
+    }
+}
+
 /// [`SmartEngine::text_string`] from the engine's text state alone.
 fn text_string_of(text: &EngineText, track: &TrackDescriptor, include_artist: bool) -> String {
     let facts = text.trusted_pack_facts(track);
@@ -797,15 +889,17 @@ impl SmartEngine {
         prune_missing: bool,
         not_shown: &HashSet<String>,
     ) -> usize {
-        self.synchronize_library_vouched(library, &|_| prune_missing, not_shown)
+        let library: Vec<&TrackDescriptor> = library.iter().collect();
+        self.synchronize_library_vouched(&library, &|_| prune_missing, not_shown)
     }
 
     /// [`synchronize_library`](Self::synchronize_library) where a track not in the library is
     /// taken as gone from the device only when `gone` says so (a scan's
     /// `lj_core::ScanReach::vouches_gone`): one in a folder away for the scan keeps its rows.
+    /// The library is lent: only a track new or changed is copied.
     pub fn synchronize_library_vouched(
         &mut self,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         gone: &dyn Fn(&str) -> bool,
         not_shown: &HashSet<String>,
     ) -> usize {
@@ -944,8 +1038,8 @@ impl SmartEngine {
     }
 
     /// `rememberTracks(tracks)`.
-    fn remember_tracks(&mut self, tracks: &[TrackDescriptor]) {
-        for track in tracks {
+    fn remember_tracks<T: Borrow<TrackDescriptor>>(&mut self, tracks: &[T]) {
+        for track in tracks.iter().map(Borrow::borrow) {
             if self.known.get(&track.id) != Some(track) {
                 self.known.set(track);
                 self.index_revision += 1;
@@ -1116,10 +1210,10 @@ impl SmartEngine {
     }
 
     /// `smartQueue(seed, library, length, history, companionGroups)`.
-    pub fn smart_queue(
+    pub fn smart_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1139,10 +1233,10 @@ impl SmartEngine {
     /// `continueSmartQueue(seed, library, length, history, companionGroups, precedingTrackIds,
     /// personal)`.
     #[allow(clippy::too_many_arguments)]
-    pub fn continue_smart_queue(
+    pub fn continue_smart_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1164,10 +1258,10 @@ impl SmartEngine {
     /// `planQueue`: [`Self::plan_audio_queue`] with the call's label, Engine B flag and
     /// personal-changed report.
     #[allow(clippy::too_many_arguments)]
-    fn plan_queue(
+    fn plan_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1218,10 +1312,10 @@ impl SmartEngine {
         }
     }
 
-    fn metadata_fallback(
+    fn metadata_fallback<T: Borrow<TrackDescriptor>>(
         &self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1239,10 +1333,10 @@ impl SmartEngine {
 
     /// `planAudioQueue`.
     #[allow(clippy::too_many_arguments)]
-    fn plan_audio_queue(
+    fn plan_audio_queue<T: Borrow<TrackDescriptor>>(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[T],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -1312,7 +1406,7 @@ impl SmartEngine {
 
         // `library.mapTo(LinkedHashSet()) { it.id }.apply { add(seed.id) }`.
         // Borrowed ids: the set is the Kotlin's, without a copy of every id per press.
-        let mut eligible: HashSet<&str> = library.iter().map(|t| t.id.as_str()).collect();
+        let mut eligible: HashSet<&str> = library.iter().map(|t| t.borrow().id.as_str()).collect();
         eligible.insert(seed.id.as_str());
         let required = required_audio_corpus(eligible.len());
         // Only whether `required` rows are indexed matters: counting stops there.
@@ -1531,7 +1625,19 @@ impl SmartEngine {
         // guess is built once, from all of them, whichever thread asks first), so they are
         // worked out on the scan workers in chunks and put back in library order.
         let mut metas: Vec<TrackMeta> = Vec::with_capacity(count);
-        let mut sems: Vec<Option<Vec<f32>>> = Vec::with_capacity(count);
+        // Engine B's rows are read in place too: where each starts in its half table's buffer.
+        let shared_sem = self
+            .sem_text_index
+            .as_ref()
+            .and_then(VectorTable::shared_halves);
+        let sem_row = |start: Option<usize>| -> Option<AudioRow<'_>> {
+            Some(AudioRow::Shared {
+                buffer: shared_sem.as_ref()?,
+                start: start?,
+                len: TEXT_DIM,
+            })
+        };
+        let mut sems: Vec<Option<usize>> = Vec::with_capacity(count);
         {
             let guess = AlbumGuess::new(known);
             let (sem_index, sem_identities) =
@@ -1541,7 +1647,7 @@ impl SmartEngine {
                     .iter()
                     .map(|track| {
                         let sem = if want_engine_b {
-                            current_sem_text_row_of(text_state, sem_index, sem_identities, track)
+                            current_sem_text_start_of(text_state, sem_index, sem_identities, track)
                         } else {
                             None
                         };
@@ -1558,7 +1664,7 @@ impl SmartEngine {
         struct Extra {
             id: String,
             audio: Vec<f32>,
-            sem: Option<Vec<f32>>,
+            sem: Option<usize>,
         }
         let known_ids: HashSet<&str> = present.iter().map(|t| t.id.as_str()).collect();
         let mut extras: Vec<Extra> = Vec::new();
@@ -1579,7 +1685,9 @@ impl SmartEngine {
                     self.index.vector(id).unwrap_or_default()
                 },
                 sem: if want_engine_b {
-                    self.sem_text_index.as_ref().and_then(|s| s.vector(id))
+                    self.sem_text_index
+                        .as_ref()
+                        .and_then(|s| s.half_row_start(id))
                 } else {
                     None
                 },
@@ -1591,26 +1699,34 @@ impl SmartEngine {
             tracks.push(SmartTrack {
                 id: &track.id,
                 audio: match (&shared, index.half_row_start(&track.id)) {
-                    (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
+                    (Some(buffer), Some(start)) => AudioRow::Shared {
+                        buffer,
+                        start,
+                        len: AUDIO_DIM,
+                    },
                     _ => AudioRow::Floats(&audio_rows[i * AUDIO_DIM..(i + 1) * AUDIO_DIM]),
                 },
                 text: text_of(&track.id),
                 descriptor: None,
                 energy: track.energy.unwrap_or(f32::NAN),
-                sem_text: sems[i].as_deref(),
+                sem_text: sem_row(sems[i]),
             });
         }
         for extra in &extras {
             tracks.push(SmartTrack {
                 id: &extra.id,
                 audio: match (&shared, index.half_row_start(&extra.id)) {
-                    (Some(buffer), Some(start)) => AudioRow::Shared { buffer, start },
+                    (Some(buffer), Some(start)) => AudioRow::Shared {
+                        buffer,
+                        start,
+                        len: AUDIO_DIM,
+                    },
                     _ => AudioRow::Floats(&extra.audio),
                 },
                 text: text_of(&extra.id),
                 descriptor: None,
                 energy: f32::NAN,
-                sem_text: extra.sem.as_deref(),
+                sem_text: sem_row(extra.sem),
             });
         }
         drop(_st1);
@@ -1634,17 +1750,19 @@ impl SmartEngine {
                 })
             })
         };
-        type DescriptorKey = (Option<String>, Option<String>, bool, Option<Vec<u32>>);
-        let key_of = |row: &SmartTrack<'_>| -> Option<DescriptorKey> {
+        // Lent, not copied: with the text rows' bits copied, 30,000 keys were 46 MB for a moment.
+        type DescriptorKey<'a> = (Option<&'a str>, Option<&'a str>, bool, Option<RowBits<'a>>);
+        let key_of = |row: &SmartTrack<'_>| -> Option<DescriptorKey<'_>> {
             if !is_known.contains(row.id) {
                 return None;
             }
             let track = known_of.get(row.id)?;
             Some((
-                track.artist.clone(),
-                track.artists.first().cloned(),
+                track.artist.as_deref(),
+                track.artists.first().map(String::as_str),
                 foreign(track),
-                row.text.map(|t| t.iter().map(|x| x.to_bits()).collect()),
+                // The row's own text: `row.text` is this very slice.
+                text_of(&track.id).map(RowBits),
             ))
         };
         let descriptor_of = |row: &SmartTrack<'_>| -> Option<Vec<f32>> {
@@ -1797,13 +1915,40 @@ fn joins_marked_playlist(track: &str, before: &[Vec<String>], after: &[Vec<Strin
         .any(|g| g.iter().any(|id| *id == track) && !held.contains(&g))
 }
 
-/// `currentSemTextRow(track)`: the track's Engine B row, if its text has not changed since.
-fn current_sem_text_row_of(
+/// A lent row compared by its floats' bits, as `contentHashCode`/`contentEquals` of a copy would.
+#[derive(Clone, Copy)]
+struct RowBits<'a>(&'a [f32]);
+
+impl PartialEq for RowBits<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .0
+                .iter()
+                .zip(other.0)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+    }
+}
+
+impl Eq for RowBits<'_> {}
+
+impl std::hash::Hash for RowBits<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_usize(self.0.len());
+        for x in self.0 {
+            state.write_u32(x.to_bits());
+        }
+    }
+}
+
+/// `currentSemTextRow(track)`: where the track's Engine B row starts in its table's buffer, if
+/// its text has not changed since.
+fn current_sem_text_start_of(
     text_state: &EngineText,
     sem_text_index: Option<&VectorTable>,
     identities: &IdentityDigests,
     track: &TrackDescriptor,
-) -> Option<Vec<f32>> {
+) -> Option<usize> {
     let target = sem_text_index?;
     let text = text_string_of(text_state, track, false);
     if text.trim().is_empty() {
@@ -1812,5 +1957,33 @@ fn current_sem_text_row_of(
     if !identities.matches(&track.id, &semantic_text_vector_identity(&text)) {
         return None;
     }
-    target.vector(&track.id)
+    target.half_row_start(&track.id)
+}
+
+#[cfg(test)]
+mod row_bits_tests {
+    use super::RowBits;
+    use std::collections::HashSet;
+
+    #[test]
+    fn lent_rows_are_one_key_exactly_when_their_bits_are() {
+        let rows: [&[f32]; 6] = [
+            &[0.0, 1.0],
+            &[-0.0, 1.0],
+            &[0.0],
+            &[1.0, 0.0],
+            &[],
+            &[f32::NAN],
+        ];
+        for (i, a) in rows.iter().enumerate() {
+            for (j, b) in rows.iter().enumerate() {
+                assert_eq!(RowBits(a) == RowBits(b), i == j, "rows {i} and {j}");
+            }
+        }
+        // A copy elsewhere in memory is the same key.
+        let copies: Vec<Vec<f32>> = rows.iter().map(|r| r.to_vec()).collect();
+        let keys: HashSet<RowBits<'_>> = rows.into_iter().map(RowBits).collect();
+        assert_eq!(keys.len(), rows.len());
+        assert!(copies.iter().all(|c| keys.contains(&RowBits(c))));
+    }
 }

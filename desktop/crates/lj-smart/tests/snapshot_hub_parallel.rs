@@ -15,7 +15,7 @@ use lj_analysis::half;
 use lj_smart::snapshot::hub::{
     compute_hub_penalty, compute_hub_penalty_reference, HUB_ANCHOR_SAMPLE,
 };
-use lj_smart::snapshot::{AudioRow, CentredRows, Portable, ScaledRows, AUDIO_DIM};
+use lj_smart::snapshot::{AudioRow, CentredRows, Portable, ScaledRows, AUDIO_DIM, TEXT_DIM};
 
 struct Rng(u64);
 
@@ -254,9 +254,14 @@ fn rows_handed_over_as_halves_are_stored_as_their_floats_would_be() {
 
 #[test]
 fn rows_read_in_place_from_a_shared_buffer_are_the_rows_a_copy_holds() {
+    // The sound's rows and Engine B's.
+    for dim in [AUDIO_DIM, TEXT_DIM] {
+        shared_rows_are_the_copied_ones(dim);
+    }
+}
+
+fn shared_rows_are_the_copied_ones(dim: usize) {
     let mut rng = Rng(0x5eed);
-    // A shared row is a sound row: `AUDIO_DIM` wide.
-    let dim = AUDIO_DIM;
     let slots = 7;
     let buffer: Arc<Vec<u16>> = Arc::new(
         (0..slots * dim)
@@ -277,6 +282,7 @@ fn rows_read_in_place_from_a_shared_buffer_are_the_rows_a_copy_holds() {
         .map(|&s| AudioRow::Shared {
             buffer: &buffer,
             start: s * dim,
+            len: dim,
         })
         .collect();
     rows.insert(2, AudioRow::Floats(&short));
@@ -315,10 +321,12 @@ fn rows_read_in_place_from_a_shared_buffer_are_the_rows_a_copy_holds() {
         AudioRow::Shared {
             buffer: &buffer,
             start: 0,
+            len: dim,
         },
         AudioRow::Shared {
             buffer: &other,
             start: dim,
+            len: dim,
         },
     ];
     assert!(!ScaledRows::from_audio_rows(&two, &scales, dim).shares_rows());
@@ -328,6 +336,7 @@ fn rows_read_in_place_from_a_shared_buffer_are_the_rows_a_copy_holds() {
     let one = [AudioRow::Shared {
         buffer: &infinite,
         start: 0,
+        len: dim,
     }];
     assert!(!ScaledRows::from_audio_rows(&one, &scales, dim).shares_rows());
 }

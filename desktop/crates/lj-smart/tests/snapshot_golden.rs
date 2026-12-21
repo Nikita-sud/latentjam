@@ -23,7 +23,7 @@ use lj_analysis::identity::{audio_vector_identity, IdentityDigests};
 use lj_analysis::index::VectorTable;
 use lj_analysis::store::{FileStore, IndexStore, StoredRow};
 use lj_smart::snapshot::engine::{build_press_snapshot, snapshot_rows, PressInputs};
-use lj_smart::snapshot::{Portable, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM};
+use lj_smart::snapshot::{AudioRow, Portable, SmartSnapshot, SmartTrack, AUDIO_DIM, TEXT_DIM};
 
 const AUDIO_VERSION: &str = "mnv4-960-clean-a0-fma-v1-p50q4aq";
 const ENERGY_VERSION: &str = "semantic-energy-v1-mnv4-960-clean-a0-fma-v1-p50q4aq";
@@ -314,7 +314,7 @@ fn build_library(dir: &Path) -> Built {
     let known = library.iter().map(|id| {
         audio.get(id).map(|a| SmartTrack {
             text: text.get(id).map(Vec::as_slice),
-            sem_text: engine_b.get(id).map(Vec::as_slice),
+            sem_text: engine_b.get(id).map(|v| AudioRow::Floats(v)),
             ..SmartTrack::new(id, a)
         })
     });

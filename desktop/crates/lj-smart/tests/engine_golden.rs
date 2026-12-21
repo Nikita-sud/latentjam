@@ -310,7 +310,7 @@ fn engine_for(
         audio: Box::new(FileRows(audio)),
         text: Some(Box::new(FileRows(text))),
         energy: Some(Box::new(FileRows(energy))),
-        sem_text: sem.map(|f| Box::new(FileRows(f)) as Box<dyn IndexStore>),
+        sem_text: sem.map(|f| Box::new(FileRows(f)) as Box<dyn IndexStore + Send>),
     };
     let encoder = Lookup {
         vectors: shared.encoder(&s.library),
@@ -344,7 +344,7 @@ impl QueuePlanner for Recorder<'_> {
     fn continue_smart_queue(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],

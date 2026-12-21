@@ -1625,3 +1625,515 @@ fn a_file_save_that_writes_other_bytes_than_it_sized_keeps_the_old_file() {
         Some(bits_of(&old))
     );
 }
+
+/// Every call a load makes, duplicates included, and how it ended.
+fn every_delivery(store: &mut dyn IndexStore) -> (Vec<Bits>, String) {
+    let mut out = Vec::new();
+    let result = store.load_rows(VERSION, &mut |id, v, identity| {
+        out.push((id, v.iter().map(|c| c.to_bits()).collect(), identity))
+    });
+    (out, format!("{result:?}"))
+}
+
+/// Every file of `dir` with its bytes, by name.
+fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_type().unwrap().is_file())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Helper threads of their own count, apart from the process's.
+fn helpers(threads: usize, on_start: Option<fn()>) -> Helpers {
+    Helpers {
+        reads: ParallelReads { threads, on_start },
+        running: Box::leak(Box::new(AtomicUsize::new(0))),
+    }
+}
+
+#[test]
+fn segments_read_on_several_threads_deliver_and_save_as_read_one_by_one() {
+    let root = TempDir::new("parallel-reads");
+    let rows: Vec<StoredRow> = (0..23)
+        .map(|i| {
+            let v: Vec<f32> = (0..8).map(|v| (i * 3 + v) as f32 / 41.0).collect();
+            row(&format!("t{i}"), &v, Some(&format!("#d1:t{i}")))
+        })
+        .collect();
+    let added = row("t99", &[0.5; 8], Some("#d1:t99"));
+    for damage in ["none", "truncated", "zeroed", "unreadable", "manifest only"] {
+        let mut outcomes = Vec::new();
+        for threads in [1, 2, 3, 4, 8] {
+            // The same folder for every count, so error messages naming it compare equal.
+            let dir = root.path().join(damage);
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            segmented_store(&dir, 4)
+                .save_snapshot(VERSION, &snap(rows.clone(), &[("gone", "#d1:gone")]))
+                .unwrap();
+            let segment = dir.join("smart_index.v.s000002.bin");
+            match damage {
+                "truncated" => {
+                    let mut b = fs::read(&segment).unwrap();
+                    b.truncate(b.len() / 2);
+                    fs::write(&segment, b).unwrap();
+                }
+                "zeroed" => {
+                    let mut b = fs::read(&segment).unwrap();
+                    b[29..35].fill(0);
+                    fs::write(&segment, b).unwrap();
+                }
+                "unreadable" => {
+                    fs::remove_file(&segment).unwrap();
+                    fs::create_dir(&segment).unwrap();
+                }
+                "manifest only" => {
+                    for n in 0..6 {
+                        let _ = fs::remove_file(dir.join(format!("smart_index.v.s{n:06}.bin")));
+                    }
+                }
+                _ => {}
+            }
+            let reads = helpers(threads, None);
+            let mut store = segmented_store(&dir, 4).reading(reads);
+            let delivered = every_delivery(&mut store);
+            // What the load left behind decides the next save: add a row and save.
+            let mut next = rows.clone();
+            next.push(added.clone());
+            let saved = store
+                .save_snapshot(VERSION, &snap(next, &[]))
+                .map_err(|e| format!("{e:?}"));
+            let reread = every_delivery(&mut segmented_store(&dir, 4).reading(reads));
+            outcomes.push((threads, delivered, saved, reread, files_of(&dir)));
+        }
+        let (_, delivered, saved, reread, files) = &outcomes[0];
+        assert!(!delivered.0.is_empty() || damage != "none", "{damage}");
+        for (threads, d, s, r, f) in &outcomes[1..] {
+            assert_eq!(d, delivered, "{damage}, {threads} threads: the load");
+            assert_eq!(s, saved, "{damage}, {threads} threads: the save after it");
+            assert_eq!(
+                r, reread,
+                "{damage}, {threads} threads: the load after the save"
+            );
+            assert_eq!(f, files, "{damage}, {threads} threads: the files' bytes");
+        }
+    }
+}
+
+#[test]
+fn every_finite_half_widens_and_narrows_back_to_itself() {
+    let mut finite = 0;
+    for h in 0..=u16::MAX {
+        if segmented::widens_back(h) {
+            finite += 1;
+            assert_eq!(half::to_half(half::to_float(h)), h, "{h:#06x}");
+        }
+    }
+    // Everything but the 2 × 1,024 infinities and NaNs.
+    assert_eq!(finite, 65_536 - 2_048);
+}
+
+/// Rows held as halves, lent as halves only when `lend`.
+struct HalfRows {
+    rows: Vec<(String, Vec<u16>, Option<String>)>,
+    lend: bool,
+}
+
+impl RowSource for HalfRows {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> RowRef<'_> {
+        let (id, halves, identity) = &self.rows[index];
+        RowRef {
+            id,
+            vector: std::borrow::Cow::Owned(halves.iter().map(|&h| half::to_float(h)).collect()),
+            identity: identity.as_deref().map(std::borrow::Cow::Borrowed),
+        }
+    }
+
+    fn halves(&self, index: usize) -> Option<&[u16]> {
+        self.lend.then(|| self.rows[index].1.as_slice())
+    }
+}
+
+#[test]
+fn a_save_from_lent_halves_writes_the_bytes_of_a_save_from_their_floats() {
+    let root = TempDir::new("lent-halves");
+    let row = |i: u16, odd: &[u16]| {
+        let mut h: Vec<u16> = (0..8).map(|c| 0x3000 + i * 37 + c * 11).collect();
+        h[..odd.len()].copy_from_slice(odd);
+        (
+            format!("t{i}"),
+            h,
+            i.is_multiple_of(2).then(|| format!("#d1:t{i}")),
+        )
+    };
+    // Zeros, subnormals and the largest halves.
+    let specials: [&[u16]; 2] = [&[0x0000, 0x8000, 0x0001, 0x83ff], &[0x7bff, 0xfbff, 0x0400]];
+    let mut first: Vec<_> = (0..11).map(|i| row(i, &[])).collect();
+    for (k, odd) in specials.iter().enumerate() {
+        first[k * 2 + 1] = row(k as u16 * 2 + 1, odd);
+    }
+    let mut appended = first.clone();
+    appended.push(row(40, &[]));
+    let mut changed = appended.clone();
+    changed[5].1[3] ^= 1;
+    changed.remove(8);
+    // An infinity and a NaN (read from their floats): refused alike.
+    let mut infinite = changed.clone();
+    infinite[2].1[0] = 0x7c00;
+    let mut nan = changed.clone();
+    nan[6].1[1] = 0xfd01;
+    let saves = [first, appended, infinite, changed, nan];
+    let mut outcomes = Vec::new();
+    for lend in [false, true] {
+        let dir = root.path().join(if lend { "lent" } else { "floats" });
+        fs::create_dir_all(&dir).unwrap();
+        let mut store = segmented_store(&dir, 4);
+        let mut files = Vec::new();
+        for rows in &saves {
+            let source = HalfRows {
+                rows: rows.clone(),
+                lend,
+            };
+            let saved = store
+                .save_rows(VERSION, &source, &[("gone".into(), "#d1:gone".into())])
+                .map_err(|e| format!("{e:?}"));
+            files.push((saved, files_of(&dir)));
+        }
+        let reread = every_delivery(&mut segmented_store(&dir, 4));
+        outcomes.push((files, reread));
+    }
+    let oks: Vec<bool> = outcomes[0].0.iter().map(|(s, _)| s.is_ok()).collect();
+    assert_eq!(oks, [true, true, false, true, false]);
+    assert_eq!(outcomes[0], outcomes[1]);
+}
+
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn loads_together_run_no_more_helpers_than_the_count_allows() {
+    let root = TempDir::new("helper-count");
+    let rows: Vec<StoredRow> = (0..40)
+        .map(|i| row(&format!("t{i}"), &[i as f32 / 64.0; 8], None))
+        .collect();
+    segmented_store(root.path(), 2)
+        .save_snapshot(VERSION, &snap(rows.clone(), &[]))
+        .unwrap();
+    let count = helpers(
+        4,
+        Some(|| {
+            STARTED.fetch_add(1, Ordering::Relaxed);
+        }),
+    );
+    // Asked for more at once than may run: the places are what bounds them.
+    std::thread::scope(|scope| {
+        // Each helper waits until its sender is dropped.
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                let (hold, released) = std::sync::mpsc::channel::<()>();
+                let wait = move || released.recv().is_err();
+                (hold, count.spawn(scope, wait).expect("a place is free"))
+            })
+            .collect();
+        assert_eq!(count.running.load(Ordering::Relaxed), 3);
+        assert!(count.spawn(scope, || ()).is_none(), "a fourth beside three");
+        // A load finding no place free reads on its own thread, all the same.
+        let mut store = segmented_store(root.path(), 2).reading(count);
+        assert_eq!(every_delivery(&mut store).0, bits_of(&rows));
+        for (hold, helper) in waiting {
+            drop(hold);
+            assert!(helper.join().unwrap());
+        }
+        assert_eq!(STARTED.load(Ordering::Relaxed), 3);
+    });
+    assert_eq!(count.running.load(Ordering::Relaxed), 0, "every place back");
+    let mut store = segmented_store(root.path(), 2).reading(count);
+    assert_eq!(every_delivery(&mut store).0, bits_of(&rows));
+    assert!(STARTED.load(Ordering::Relaxed) > 3, "helpers read again");
+    assert_eq!(count.running.load(Ordering::Relaxed), 0);
+    // One thread: no helper at all.
+    let alone = helpers(1, None);
+    std::thread::scope(|scope| assert!(alone.spawn(scope, || ()).is_none()));
+}
+
+/// A file store whose file is replaced (or removed) as soon as its first read ended, as by a
+/// save of the analysis in another process.
+struct Overtaken {
+    store: FileStore,
+    path: std::path::PathBuf,
+    with: Option<Vec<u8>>,
+    reads: usize,
+    /// Whether the file is kept open between the two reads.
+    holds: bool,
+}
+
+impl IndexStore for Overtaken {
+    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
+        let loaded = self.store.load_rows(version, row);
+        self.reads += 1;
+        if self.reads == 1 && self.path.exists() {
+            match &self.with {
+                Some(bytes) => lj_core::atomic_file::write(&self.path, bytes).unwrap(),
+                None => fs::remove_file(&self.path).unwrap(),
+            }
+        }
+        loaded
+    }
+
+    fn hold_open(&mut self, hold: bool) {
+        if self.holds {
+            self.store.hold_open(hold);
+        }
+    }
+
+    fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
+        self.store.save_snapshot(version, snapshot)
+    }
+
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.store.clear()
+    }
+}
+
+#[test]
+fn a_save_landing_between_a_segments_two_reads_does_not_lose_the_table() {
+    let rows: Vec<StoredRow> = (0..10)
+        .map(|i| row(&format!("t{i}"), &[i as f32 / 8.0; 4], Some("#d1:x")))
+        .collect();
+    let overtaken = "smart_index.v.s000001.bin";
+    for replaced in [false, true] {
+        for threads in [1, 4] {
+            for holds in [true, false] {
+                let root = TempDir::new("overtaken");
+                let dir = root.path().to_path_buf();
+                segmented_store(&dir, 4)
+                    .save_snapshot(VERSION, &snap(rows.clone(), &[]))
+                    .unwrap();
+                let with =
+                    replaced.then(|| fs::read(dir.join("smart_index.v.s000002.bin")).unwrap());
+                let in_dir = dir.clone();
+                let mut store = SegmentedStore::with_limits(
+                    "smart_index.v.bin",
+                    Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
+                        let store = FileStore::new(&in_dir, name, true);
+                        if name != overtaken {
+                            return Box::new(store);
+                        }
+                        Box::new(Overtaken {
+                            store,
+                            path: in_dir.join(name),
+                            with: with.clone(),
+                            reads: 0,
+                            holds,
+                        })
+                    }),
+                    lister(&dir),
+                    4,
+                    SEGMENT_BYTES,
+                )
+                .reading(helpers(threads, None));
+                let mut delivered = Vec::new();
+                let loaded = store.load_rows(VERSION, &mut |id, v, identity| {
+                    delivered.push((id, v.iter().map(|c| c.to_bits()).collect(), identity));
+                });
+                if holds {
+                    assert_eq!(loaded.unwrap(), Some(Vec::new()));
+                    assert_eq!(delivered, bits_of(&rows), "the table as it was opened");
+                } else {
+                    // What the check between the two reads is for: never the other content.
+                    assert!(loaded.is_err(), "replaced {replaced}, {threads} threads");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_float_segment_rewritten_as_halves_by_its_check_is_delivered_from_the_halves() {
+    let root = TempDir::new("held-migration");
+    let dir = root.path();
+    let rows: Vec<StoredRow> = (0..6)
+        .map(|i| row(&format!("t{i}"), &[0.1 + i as f32 / 7.0; 4], None))
+        .collect();
+    segmented_store(dir, 4)
+        .save_snapshot(VERSION, &snap(rows.clone(), &[]))
+        .unwrap();
+    // The first segment as a float file (its digest is of the halves it stands for).
+    let segment = "smart_index.v.s000000.bin";
+    FileStore::new(dir, segment, false)
+        .save_snapshot(VERSION, &snap(rows[..4].to_vec(), &[]))
+        .unwrap();
+    let halves: Vec<StoredRow> = rows
+        .iter()
+        .map(|r| row(&r.id, &rounded(&r.vector), None))
+        .collect();
+    let (delivered, _) = every_delivery(&mut segmented_store(dir, 4));
+    assert_eq!(delivered, bits_of(&halves));
+    assert_eq!(version_of(&dir.join(segment)), 4);
+}
+
+#[test]
+fn a_file_longer_than_the_read_buffer_reads_as_written_and_only_whole() {
+    let root = TempDir::new("read-buffer");
+    let dir = root.path();
+    // Rows across the buffer's edges, an identity longer than the buffer, failures at the end.
+    let mut rows = wide_rows(500, 384, 5);
+    rows[250].identity = Some("ü".repeat(200_000));
+    let snapshot = snap(rows.clone(), &[("gone", "#d1:gone")]);
+    for half in [false, true] {
+        let mut store = FileStore::new(dir, "x.bin", half);
+        store.save_snapshot("v", &snapshot).unwrap();
+        let expected: Vec<StoredRow> = rows
+            .iter()
+            .map(|r| StoredRow {
+                vector: if half {
+                    rounded(&r.vector)
+                } else {
+                    r.vector.clone()
+                },
+                ..r.clone()
+            })
+            .collect();
+        assert_eq!(read_back(&mut store, "v"), Some(bits_of(&expected)));
+        assert_eq!(store.stored_rows("v", 384), 500);
+        assert_eq!(store.stored_rows("v", 960), 0, "another width");
+        assert_eq!(store.stored_rows("w", 384), 0, "another version");
+        let bytes = fs::read(dir.join("x.bin")).unwrap();
+        for cut in [1, 9, 300_000, bytes.len() - 21, bytes.len() - 1] {
+            fs::write(dir.join("x.bin"), &bytes[..bytes.len() - cut]).unwrap();
+            assert_eq!(read_back(&mut store, "v"), None, "{cut} bytes short");
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        fs::write(dir.join("x.bin"), &longer).unwrap();
+        assert_eq!(read_back(&mut store, "v"), None, "one byte more");
+    }
+    // A head promising more rows than the file has room for promises nothing.
+    let mut head = Vec::new();
+    header(&mut head, 384, 1_000_000, 3);
+    fs::write(dir.join("y.bin"), &head).unwrap();
+    assert_eq!(
+        FileStore::new(dir, "y.bin", false).stored_rows("model", 384),
+        0
+    );
+}
+
+#[test]
+fn the_segments_heads_say_how_many_rows_a_load_delivers() {
+    let root = TempDir::new("stored-rows");
+    let dir = root.path();
+    let rows: Vec<StoredRow> = (0..10)
+        .map(|i| row(&format!("t{i}"), &[i as f32; 4], None))
+        .collect();
+    let mut store = segmented_store(dir, 4);
+    assert_eq!(store.stored_rows(VERSION, 4), 0, "nothing stored");
+    store.save_snapshot(VERSION, &snap(rows, &[])).unwrap();
+    assert_eq!(segmented_store(dir, 4).stored_rows(VERSION, 4), 10);
+    fs::remove_file(dir.join("smart_index.v.s000001.bin")).unwrap();
+    assert_eq!(segmented_store(dir, 4).stored_rows(VERSION, 4), 6);
+}
+
+/// A file store that notes, by file name, whether it was last told to keep its file open.
+struct Noted {
+    store: FileStore,
+    name: String,
+    held: Arc<Mutex<HashMap<String, bool>>>,
+}
+
+impl IndexStore for Noted {
+    fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult {
+        self.store.load_rows(version, row)
+    }
+
+    fn hold_open(&mut self, hold: bool) {
+        self.held.lock().unwrap().insert(self.name.clone(), hold);
+        self.store.hold_open(hold);
+    }
+
+    fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
+        self.store.save_snapshot(version, snapshot)
+    }
+
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.store.clear()
+    }
+}
+
+#[test]
+fn no_file_stays_open_after_a_load_whatever_it_found() {
+    let single = "smart_index.v.bin";
+    let segment = "smart_index.v.s000001.bin";
+    let manifest = "smart_index.v.manifest.bin";
+    for (what, segmented, damaged, version, usable) in [
+        ("no files", false, None, VERSION, false),
+        ("a single file", false, Some(("", 0)), VERSION, true),
+        ("another version's", false, Some(("", 0)), "other", false),
+        ("a damaged one", false, Some((single, 30)), VERSION, false),
+        ("segments", true, None, VERSION, true),
+        (
+            "a damaged segment",
+            true,
+            Some((segment, 30)),
+            VERSION,
+            true,
+        ),
+        (
+            "a damaged manifest",
+            true,
+            Some((manifest, 9)),
+            VERSION,
+            false,
+        ),
+    ] {
+        let root = TempDir::new("held-after");
+        let dir = root.path().to_path_buf();
+        let rows = (0..10)
+            .map(|i| row(&format!("t{i}"), &[i as f32; 4], None))
+            .collect();
+        let snapshot = snap(rows, &[("f", "x")]);
+        if segmented {
+            segmented_store(&dir, 4).save_snapshot(VERSION, &snapshot)
+        } else if damaged.is_some() {
+            FileStore::new(&dir, single, true).save_snapshot(VERSION, &snapshot)
+        } else {
+            Ok(())
+        }
+        .unwrap();
+        if let Some((name, length)) = damaged.filter(|(name, _)| !name.is_empty()) {
+            let bytes = fs::read(dir.join(name)).unwrap();
+            fs::write(dir.join(name), &bytes[..length]).unwrap();
+        }
+        let held = Arc::new(Mutex::new(HashMap::new()));
+        let (in_dir, notes) = (dir.clone(), Arc::clone(&held));
+        let mut store = SegmentedStore::with_limits(
+            single,
+            Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
+                Box::new(Noted {
+                    store: FileStore::new(&in_dir, name, true),
+                    name: name.to_string(),
+                    held: Arc::clone(&notes),
+                })
+            }),
+            lister(&dir),
+            4,
+            SEGMENT_BYTES,
+        );
+        let loaded = store.load_snapshot(version).unwrap();
+        assert_eq!(loaded.is_some(), usable, "{what}");
+        let held = held.lock().unwrap();
+        assert!(held.contains_key(single), "{what}: read");
+        assert!(held.values().all(|&h| !h), "{what}: {held:?}");
+    }
+}

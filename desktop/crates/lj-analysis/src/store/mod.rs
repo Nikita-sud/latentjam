@@ -32,10 +32,109 @@ pub(crate) use segmented::parse_hex_u64 as segmented_parse_hex;
 pub use segmented::{NameLister, SegmentFactory, SegmentedStore, SEGMENT_BYTES, SEGMENT_ROWS};
 pub use versioned::{file_name_for, StoreFactory, VersionedStore};
 
+/// How loads may spread their reading over threads (process-wide).
+#[derive(Clone, Copy, Debug)]
+pub struct ParallelReads {
+    /// Threads reading stores at once in the process, a thread that asked for its load included;
+    /// 1 (the default) reads everything on that thread. However many loads run together, no more
+    /// than `threads - 1` helpers run beside the threads that asked.
+    pub threads: usize,
+    /// Run first on every reading thread started (the app lowers the thread's priority).
+    pub on_start: Option<fn()>,
+}
+
+static PARALLEL_READS: RwLock<ParallelReads> = RwLock::new(ParallelReads {
+    threads: 1,
+    on_start: None,
+});
+
+/// The helpers running now ([`ParallelReads::threads`]).
+static HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets how every later load reads: each segment is still read and checked twice exactly as
+/// alone, and its rows are delivered in segment order, so what a load delivers and answers does
+/// not depend on the count.
+pub fn set_parallel_reads(reads: ParallelReads) {
+    let mut r = PARALLEL_READS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    *r = ParallelReads {
+        threads: reads.threads.max(1),
+        ..reads
+    };
+}
+
+/// The threads loads read on now.
+pub fn parallel_reads() -> ParallelReads {
+    *PARALLEL_READS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `job` on a helper thread of `scope` when the process may start one more
+/// ([`set_parallel_reads`]) and the system gives it; `None`, with `job` dropped unrun, otherwise:
+/// the caller then does the work itself.
+pub fn spawn_helper<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    job: impl FnOnce() -> T + Send + 'scope,
+) -> Option<ScopedJoinHandle<'scope, T>> {
+    Helpers::process_wide().spawn(scope, job)
+}
+
+/// The helper threads a load may use: the settings, and the count of those running.
+#[derive(Clone, Copy)]
+pub(crate) struct Helpers {
+    pub(crate) reads: ParallelReads,
+    pub(crate) running: &'static AtomicUsize,
+}
+
+impl Helpers {
+    pub(crate) fn process_wide() -> Helpers {
+        Helpers {
+            reads: parallel_reads(),
+            running: &HELPERS,
+        }
+    }
+
+    pub(crate) fn spawn<'scope, T: Send + 'scope>(
+        self,
+        scope: &'scope Scope<'scope, '_>,
+        job: impl FnOnce() -> T + Send + 'scope,
+    ) -> Option<ScopedJoinHandle<'scope, T>> {
+        /// One helper's place, given back when it ends (or never started).
+        struct Place(&'static AtomicUsize);
+        impl Drop for Place {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let most = self.reads.threads.saturating_sub(1);
+        self.running
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < most).then_some(n + 1)
+            })
+            .ok()?;
+        let place = Place(self.running);
+        let on_start = self.reads.on_start;
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                let _place = place;
+                if let Some(f) = on_start {
+                    f();
+                }
+                job()
+            })
+            .ok()
+    }
+}
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{PoisonError, RwLock};
+use std::thread::{Scope, ScopedJoinHandle};
 
 /// One stored vector.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +172,27 @@ pub trait RowSource {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Row `index`'s id: [`Self::row`]'s, read without its vector where the source can.
+    fn id(&self, index: usize) -> &str {
+        self.row(index).id
+    }
+
+    /// Row `index`'s identity: [`Self::row`]'s, read without its vector where the source can.
+    fn identity(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.row(index).identity
+    }
+
+    /// Row `index`'s width: the length of [`Self::row`]'s vector.
+    fn width(&self, index: usize) -> usize {
+        self.row(index).vector.len()
+    }
+
+    /// Row `index`'s components as the halves a half table holds, when the source holds them:
+    /// [`Self::row`]'s vector is then these halves widened ([`crate::half::to_float`]).
+    fn halves(&self, _index: usize) -> Option<&[u16]> {
+        None
+    }
 }
 
 impl RowSource for Vec<StoredRow> {
@@ -103,6 +223,22 @@ impl RowSource for Picked<'_> {
 
     fn row(&self, index: usize) -> RowRef<'_> {
         self.source.row(self.indices[index])
+    }
+
+    fn id(&self, index: usize) -> &str {
+        self.source.id(self.indices[index])
+    }
+
+    fn identity(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.source.identity(self.indices[index])
+    }
+
+    fn width(&self, index: usize) -> usize {
+        self.source.width(self.indices[index])
+    }
+
+    fn halves(&self, index: usize) -> Option<&[u16]> {
+        self.source.halves(self.indices[index])
     }
 }
 
@@ -172,6 +308,18 @@ pub trait IndexStore {
     /// Streams the snapshot for `version` one row at a time and returns its failures; `Ok(None)`
     /// when there is no usable snapshot, in which case rows already delivered must be discarded.
     fn load_rows(&mut self, version: &str, row: &mut RowSink<'_>) -> LoadResult;
+
+    /// From `true` to `false`, every load reads the one file the first of them opened, so a
+    /// writer replacing or removing it meanwhile cannot change what the later ones read.
+    /// A store that does not keep files open ignores it.
+    fn hold_open(&mut self, _hold: bool) {}
+
+    /// How many `dim`-wide rows a load of `version` is likely to deliver, as the stored files'
+    /// heads say, to size a table once. Only a hint (0: unknown), never more than the files
+    /// have room for.
+    fn stored_rows(&mut self, _version: &str, _dim: usize) -> usize {
+        0
+    }
 
     /// The whole snapshot for `version`. Rows keep their first occurrence; failures of ids that
     /// have a row are dropped.
@@ -249,7 +397,7 @@ pub(crate) fn check_unique_and_disjoint(
 ) -> Result<(), SaveError> {
     let mut ids = HashSet::with_capacity(rows.len());
     for i in 0..rows.len() {
-        let id = rows.row(i).id;
+        let id = rows.id(i);
         if !ids.insert(id) {
             return Err(SaveError::Invalid(format!("Duplicate track id {id}")));
         }

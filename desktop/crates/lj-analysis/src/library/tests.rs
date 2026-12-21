@@ -367,3 +367,137 @@ fn rows_outside_the_walked_folders_stay() {
     let plan = lib.plan(&all);
     assert!(plan.to_embed.is_empty());
 }
+
+#[test]
+fn a_saved_table_lends_each_rows_parts_as_its_row_holds_them() {
+    for half_table in [true, false] {
+        let mut table = crate::index::VectorTable::new(EMBEDDING_DIM, half_table);
+        let mut identities = IdentityDigests::new();
+        for i in 0..9 {
+            table.upsert(&format!("t{i}"), &unit(i)).unwrap();
+            if i % 3 != 0 {
+                identities.put(&format!("t{i}"), &format!("file-{i}"));
+            }
+        }
+        table.remove("t4");
+        let rows = TableRows::new(&table, &identities);
+        assert_eq!(rows.len(), 8);
+        for i in 0..rows.len() {
+            let r = rows.row(i);
+            assert_eq!(rows.id(i), r.id);
+            assert_eq!(rows.identity(i), r.identity);
+            assert_eq!(rows.width(i), r.vector.len());
+            match rows.halves(i) {
+                Some(h) => {
+                    assert!(half_table);
+                    let widened: Vec<u32> =
+                        h.iter().map(|&h| half::to_float(h).to_bits()).collect();
+                    let row: Vec<u32> = r.vector.iter().map(|c| c.to_bits()).collect();
+                    assert_eq!(widened, row, "{}", r.id);
+                }
+                None => assert!(!half_table),
+            }
+        }
+    }
+}
+
+#[test]
+fn every_file_a_table_saves_is_the_one_its_rows_as_floats_save() {
+    use crate::store::{SegmentedStore, StoredRow, SEGMENT_BYTES};
+    let root = TempDir::new("table-bytes");
+    let files = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+        let mut names = list_names(dir).unwrap();
+        names.sort();
+        names
+            .into_iter()
+            .map(|n| (n.clone(), std::fs::read(dir.join(n)).unwrap()))
+            .collect()
+    };
+    // Halves (the sound table's store), floats in segments and floats in one file.
+    for (kind, half_table) in [("halves", true), ("segments", false), ("single", false)] {
+        let store_in = |dir: &Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            let (files, list) = (dir.to_path_buf(), dir.to_path_buf());
+            let segment = Box::new(move |name: &str| -> Box<dyn IndexStore + Send> {
+                Box::new(FileStore::new(&files, name, half_table))
+            });
+            let names = Box::new(move || list_names(&list));
+            match kind {
+                "halves" => SegmentedStore::with_limits("x.bin", segment, names, 8, SEGMENT_BYTES),
+                "segments" => SegmentedStore::floats_with_limits(
+                    "x.bin",
+                    segment,
+                    names,
+                    8,
+                    SEGMENT_BYTES,
+                    4_000,
+                ),
+                _ => SegmentedStore::floats("x.bin", segment, names),
+            }
+        };
+        let (lent, copied) = (
+            root.path().join(format!("{kind}-lent")),
+            root.path().join(format!("{kind}-copied")),
+        );
+        let (mut a, mut b) = (store_in(&lent), store_in(&copied));
+        let mut table = crate::index::VectorTable::new(EMBEDDING_DIM, half_table);
+        let mut identities = IdentityDigests::new();
+        let put = |table: &mut crate::index::VectorTable,
+                   ids: &mut IdentityDigests,
+                   i: usize,
+                   by: usize| {
+            let id = format!("t{i}");
+            let v: Vec<f32> = (0..EMBEDDING_DIM)
+                .map(|d| ((i * 37 + d * by) % 101) as f32 - 50.0)
+                .collect();
+            table.upsert(&id, &v).unwrap();
+            if !i.is_multiple_of(4) {
+                ids.put(&id, &format!("file-{i}-{by}"));
+            }
+        };
+        for step in [
+            "first",
+            "appended",
+            "replaced",
+            "removed",
+            "unchanged",
+            "reopened",
+        ] {
+            match step {
+                "first" => (0..30).for_each(|i| put(&mut table, &mut identities, i, 7)),
+                "appended" => put(&mut table, &mut identities, 30, 7),
+                "replaced" => put(&mut table, &mut identities, 11, 13),
+                "removed" => {
+                    table.remove("t2");
+                    identities.remove("t2");
+                }
+                "reopened" => {
+                    // As a new pass: the store learns its segments from the files.
+                    (a, b) = (store_in(&lent), store_in(&copied));
+                    for s in [&mut a, &mut b] {
+                        s.load_rows("v", &mut |_, _, _| {}).unwrap().unwrap();
+                    }
+                    put(&mut table, &mut identities, 31, 7);
+                }
+                _ => {}
+            }
+            let failed = [("gone".to_string(), "#d1:gone".to_string())];
+            let rows = TableRows::new(&table, &identities);
+            let floats: Vec<StoredRow> = (0..rows.len())
+                .map(|i| {
+                    let r = rows.row(i);
+                    StoredRow {
+                        id: r.id.to_string(),
+                        vector: r.vector.into_owned(),
+                        identity: r.identity.map(std::borrow::Cow::into_owned),
+                    }
+                })
+                .collect();
+            a.save_rows("v", &rows, &failed).unwrap();
+            b.save_rows("v", &floats, &failed).unwrap();
+            let written = files(&lent);
+            assert_eq!(written.len() == 1, kind == "single", "{kind}, {step}");
+            assert!(written == files(&copied), "{kind}, {step}: other bytes");
+        }
+    }
+}

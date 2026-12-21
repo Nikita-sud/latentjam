@@ -25,7 +25,7 @@ enum Values {
     Floats(Vec<f32>),
     /// Halves; every value handed in round-tripped through a half bit for bit.
     Halves(Vec<u16>),
-    /// Halves read in place from a shared buffer (a sound table's): row `r` is `dim` values
+    /// Halves read in place from a shared buffer (a half table's): row `r` is `dim` values
     /// from `starts[r]` (0 for an absent row, which is never read).
     Shared {
         buffer: Arc<Vec<u16>>,
@@ -150,7 +150,8 @@ impl ScaledRows {
         }
     }
 
-    /// [`Self::new`] over audio rows, each present (`dim` wide or kept absent as `new` keeps it):
+    /// [`Self::new`] over stored rows (the sound's, Engine B's text), each present (`dim` wide)
+    /// or kept absent as `new` keeps it:
     /// the same stored values, without widening rows handed over as halves. A finite half `h`
     /// comes back from `to_half(to_float(h))` as itself (`tests/snapshot_hub_parallel.rs` checks
     /// every half), so it passes `new`'s exactness test and is stored as the same half; an
@@ -187,7 +188,10 @@ impl ScaledRows {
                 if !p {
                     return true;
                 }
-                let AudioRow::Shared { buffer: b, start } = *row else {
+                let AudioRow::Shared {
+                    buffer: b, start, ..
+                } = *row
+                else {
                     return false;
                 };
                 if buffer.is_some_and(|first| !Arc::ptr_eq(first, b)) {
@@ -290,7 +294,7 @@ impl ScaledRows {
         match &self.values {
             Values::Floats(v) => v.len() * 4,
             Values::Halves(v) => v.len() * 2,
-            // Read in place: the rows are the sound table's.
+            // Read in place: the rows are the tables'.
             Values::Shared { .. } | Values::SharedFloats { .. } => 0,
         }
     }

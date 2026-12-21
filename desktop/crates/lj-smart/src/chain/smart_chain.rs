@@ -22,7 +22,7 @@ use lj_history::types::TrackId;
 use super::chain_config as cfg;
 use super::companion::CompanionMembership;
 use super::rerank;
-use super::snapshot_space::ChainSnapshot;
+use super::snapshot_space::{ChainKeys, ChainSnapshot};
 use super::space::ChainSpace;
 use super::theme_pool;
 use super::tuning::{duration_sanity_multiplier, ChainTuning, CompanionPoints};
@@ -289,6 +289,68 @@ struct SessionPlay {
     timestamp: i64,
 }
 
+/// A set of snapshot rows as one flag per row: the chain's `HashSet<Int>`s of rows, which it only
+/// asks for membership and size (and the subset pool sorts before reading), without hashing.
+#[derive(Debug, Clone, Default)]
+struct RowSet {
+    has: Vec<bool>,
+    len: usize,
+}
+
+impl RowSet {
+    fn new(rows: usize) -> RowSet {
+        RowSet {
+            has: vec![false; rows],
+            len: 0,
+        }
+    }
+
+    fn contains(&self, row: &usize) -> bool {
+        self.has.get(*row).copied().unwrap_or(false)
+    }
+
+    /// `add`: true when the row was not in the set.
+    fn insert(&mut self, row: usize) -> bool {
+        if row >= self.has.len() {
+            self.has.resize(row + 1, false);
+        }
+        if self.has[row] {
+            return false;
+        }
+        self.has[row] = true;
+        self.len += 1;
+        true
+    }
+
+    fn remove(&mut self, row: &usize) -> bool {
+        match self.has.get_mut(*row) {
+            Some(h) if *h => {
+                *h = false;
+                self.len -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The rows in ascending order.
+    fn rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.has
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| **h)
+            .map(|(r, _)| r)
+    }
+}
+
 /// `ReferenceCosines`: the reference's cosines to every row.
 struct ReferenceCosines {
     reference: usize,
@@ -397,12 +459,28 @@ impl<'s> SmartChain<'s> {
         &self.snapshot.snapshot().tracks()[row].id
     }
 
-    fn is_capped(&self, meta: &TrackMeta, artist_plays: &HashMap<String, i32>) -> bool {
+    /// `isCapped`: one of the row's artists has had its share of the queue (`artist_plays` by
+    /// [`ChainKeys`] artist number).
+    fn is_capped(&self, keys: &ChainKeys, row: usize, artist_plays: &[i32]) -> bool {
         self.tuning.artist_queue_cap
-            && meta
-                .artists()
+            && keys
+                .artists(row)
                 .iter()
-                .any(|a| artist_plays.get(a).copied().unwrap_or(0) >= cfg::CHAIN_ARTIST_QUEUE_CAP)
+                .any(|&a| artist_plays[a as usize] >= cfg::CHAIN_ARTIST_QUEUE_CAP)
+    }
+
+    /// `titleArtistKey in seenTitles`, by [`ChainKeys`] title number.
+    fn title_seen(keys: &ChainKeys, row: usize, seen_titles: &[bool]) -> bool {
+        let t = keys.title(row);
+        t != ChainKeys::NONE && seen_titles[t as usize]
+    }
+
+    /// `seenTitles += titleArtistKey`.
+    fn see_title(keys: &ChainKeys, row: usize, seen_titles: &mut [bool]) {
+        let t = keys.title(row);
+        if t != ChainKeys::NONE {
+            seen_titles[t as usize] = true;
+        }
     }
 
     /// `build(seedId, length, timeFeatures, sessionFeatures, historyEvents, resume, trace)`.
@@ -424,6 +502,7 @@ impl<'s> SmartChain<'s> {
         }
         let length = length as usize;
         let tracing = trace.is_some();
+        let keys = self.snapshot.keys();
 
         let session_rows = self.session_rows(seed_row, history_events);
         let excluded_rows = self.session_exclusions(seed_row, &session_rows, length);
@@ -456,8 +535,10 @@ impl<'s> SmartChain<'s> {
                         .iter()
                         .all(|&r| self.meta(r).title_artist_key() == Some(title)) =>
             {
-                let mut excluded: HashSet<usize> = excluded_rows.clone();
-                excluded.extend((0..n).filter(|&r| self.meta(r).title_artist_key() == Some(title)));
+                let mut excluded = excluded_rows.clone();
+                for r in (0..n).filter(|&r| self.meta(r).title_artist_key() == Some(title)) {
+                    excluded.insert(r);
+                }
                 self.ranking_for(seed_row, &mut cosines, &mut ranking);
                 self.build_pool(
                     seed_row,
@@ -475,7 +556,7 @@ impl<'s> SmartChain<'s> {
         let mut pool_rows: Vec<usize> = pool.clone();
 
         let mut chain: Vec<usize> = Vec::with_capacity(length);
-        let mut used: HashSet<usize> = HashSet::new();
+        let mut used = RowSet::new(n);
         let mut anchor_row = seed_row;
         let points: Option<CompanionPoints> = self
             .tuning
@@ -485,14 +566,14 @@ impl<'s> SmartChain<'s> {
             && (self.companions.group_count() == 0 || points.is_some());
         let soft_neighbourhood =
             continue_after_exhaustion && self.tuning.neighbourhood_bonus.is_finite();
-        let mut hop_nearby: HashSet<usize> = HashSet::new();
+        let mut hop_nearby = RowSet::default();
         let mut close_to: Option<usize> = None;
         let mut close_to_ring = f32::NAN;
         let mut close_to_rows: Vec<usize> = Vec::new();
         let mut ring = reanchor::NICHE_COS;
         let mut intent_row = seed_row;
         let mut considered: Vec<usize> = Vec::new();
-        let mut considered_seen: HashSet<usize> = HashSet::new();
+        let mut considered_seen = RowSet::new(n);
         if !continue_after_exhaustion {
             for &r in &pool {
                 if considered_seen.insert(r) {
@@ -511,15 +592,16 @@ impl<'s> SmartChain<'s> {
             .clone()
             .filter(|_| self.tuning.personal_weight != 0.0);
         let mut personal_changed: Vec<usize> = Vec::new();
-        let readmitted: HashSet<usize> = if personal.is_none() {
-            HashSet::new()
-        } else {
-            session_rows
+        let mut readmitted = RowSet::default();
+        if personal.is_some() {
+            for r in session_rows
                 .iter()
                 .map(|(r, _)| *r)
                 .filter(|r| *r != seed_row && !excluded_rows.contains(r))
-                .collect()
-        };
+            {
+                readmitted.insert(r);
+            }
+        }
         let mut seed_family_picks: i32 = 0;
         let seed_companion_groups = self.companions.quota_groups_of(seed_row);
         let mut quota_position_by_group: Vec<i32> = vec![-1; self.companions.group_count()];
@@ -529,12 +611,11 @@ impl<'s> SmartChain<'s> {
         let mut next_quota_group_position: usize = 0;
         let mut comeback_groups: Vec<usize> = Vec::new();
         let mut comeback_misses: Vec<i32> = Vec::new();
-        let mut recent_artists: VecDeque<Vec<String>> = VecDeque::new();
-        let mut seen_titles: HashSet<(String, String)> = HashSet::new();
-        if let Some(t) = &seed_title {
-            seen_titles.insert(t.clone());
-        }
-        let mut artist_plays: HashMap<String, i32> = HashMap::new();
+        // Artists and title identities by their [`ChainKeys`] numbers.
+        let mut recent_artists: VecDeque<&[u32]> = VecDeque::new();
+        let mut seen_titles: Vec<bool> = vec![false; keys.title_count()];
+        Self::see_title(keys, seed_row, &mut seen_titles);
+        let mut artist_plays: Vec<i32> = vec![0; keys.artist_count()];
         let mut run_artist: String = self.meta(seed_row).artist_key().to_string();
         let mut run_length: i32 = if run_artist.is_empty() { 0 } else { 1 };
         let resumed: Option<ChainWalk> = if continue_after_exhaustion {
@@ -562,9 +643,7 @@ impl<'s> SmartChain<'s> {
             if let Some(resumed_intent) = self.snapshot.row_of(&resumed.intent) {
                 intent_row = resumed_intent;
                 ring = resumed.ring;
-                if let Some(t) = self.meta(intent_row).title_artist_key() {
-                    seen_titles.insert(t.clone());
-                }
+                Self::see_title(keys, intent_row, &mut seen_titles);
                 seed_genres = self.meta(intent_row).genre_families().to_vec();
                 let under_intent: Vec<usize> = played
                     .iter()
@@ -584,16 +663,15 @@ impl<'s> SmartChain<'s> {
                     })
                     .count() as i32;
             }
-            used.extend(played.iter().copied());
             for &row in &played {
-                let meta = self.meta(row);
-                if let Some(t) = meta.title_artist_key() {
-                    seen_titles.insert(t.clone());
+                used.insert(row);
+            }
+            for &row in &played {
+                Self::see_title(keys, row, &mut seen_titles);
+                for &a in keys.artists(row) {
+                    artist_plays[a as usize] += 1;
                 }
-                for a in meta.artists() {
-                    *artist_plays.entry(a.clone()).or_insert(0) += 1;
-                }
-                recent_artists.push_back(meta.artists().to_vec());
+                recent_artists.push_back(keys.artists(row));
                 while recent_artists.len() > cfg::CHAIN_ARTIST_SPACING as usize {
                     recent_artists.pop_front();
                 }
@@ -632,16 +710,13 @@ impl<'s> SmartChain<'s> {
         while chain.len() < length {
             let mut intent_moved_this_hop = false;
             if continue_after_exhaustion {
-                let mut unavailable: HashSet<usize> = excluded_rows.clone();
+                let mut unavailable = excluded_rows.clone();
                 unavailable.insert(seed_row);
                 for row in 0..n {
-                    let meta = self.meta(row);
                     if !self.eligible_rows[row]
                         || used.contains(&row)
-                        || meta
-                            .title_artist_key()
-                            .is_some_and(|k| seen_titles.contains(k))
-                        || self.is_capped(meta, &artist_plays)
+                        || Self::title_seen(keys, row, &seen_titles)
+                        || self.is_capped(keys, row, &artist_plays)
                     {
                         unavailable.insert(row);
                     }
@@ -649,7 +724,7 @@ impl<'s> SmartChain<'s> {
                 let mut close_rows = |reference: usize,
                                       ring: f32,
                                       cosines: &mut Option<ReferenceCosines>|
-                 -> HashSet<usize> {
+                 -> RowSet {
                     if Some(reference) != close_to || ring != close_to_ring {
                         close_to = Some(reference);
                         close_to_ring = ring;
@@ -665,11 +740,11 @@ impl<'s> SmartChain<'s> {
                             })
                             .collect();
                     }
-                    close_to_rows
-                        .iter()
-                        .copied()
-                        .filter(|r| !unavailable.contains(r))
-                        .collect()
+                    let mut nearby = RowSet::new(n);
+                    for &r in close_to_rows.iter().filter(|r| !unavailable.contains(r)) {
+                        nearby.insert(r);
+                    }
+                    nearby
                 };
                 let mut nearby = close_rows(intent_row, ring, &mut cosines);
                 while nearby.is_empty()
@@ -743,14 +818,10 @@ impl<'s> SmartChain<'s> {
                 if used.contains(&row) {
                     return false;
                 }
-                let meta = self.meta(row);
-                if meta
-                    .title_artist_key()
-                    .is_some_and(|k| seen_titles.contains(k))
-                {
+                if Self::title_seen(keys, row, &seen_titles) {
                     return false;
                 }
-                !self.is_capped(meta, &artist_plays)
+                !self.is_capped(keys, row, &artist_plays)
             };
 
             let mut eff_seed: Option<Vec<f32>> = if continue_after_exhaustion {
@@ -966,9 +1037,10 @@ impl<'s> SmartChain<'s> {
                 score += ln_f32(multiplier);
                 let before_penalty = score;
                 if !meta.artists().is_empty() {
+                    let artists = keys.artists(row);
                     let count = recent_artists
                         .iter()
-                        .filter(|recent| recent.iter().any(|a| meta.artists().contains(a)))
+                        .filter(|recent| recent.iter().any(|a| artists.contains(a)))
                         .count();
                     score -= cfg::CHAIN_ARTIST_REPEAT_PENALTY * count as i32 as f32;
                 }
@@ -1321,13 +1393,11 @@ impl<'s> SmartChain<'s> {
             {
                 seed_family_picks += 1;
             }
-            if let Some(t) = picked_meta.title_artist_key() {
-                seen_titles.insert(t.clone());
+            Self::see_title(keys, picked_row, &mut seen_titles);
+            for &a in keys.artists(picked_row) {
+                artist_plays[a as usize] += 1;
             }
-            for a in picked_meta.artists() {
-                *artist_plays.entry(a.clone()).or_insert(0) += 1;
-            }
-            recent_artists.push_back(picked_meta.artists().to_vec());
+            recent_artists.push_back(keys.artists(picked_row));
             while recent_artists.len() > cfg::CHAIN_ARTIST_SPACING as usize {
                 recent_artists.pop_front();
             }
@@ -1457,11 +1527,14 @@ impl<'s> SmartChain<'s> {
         seed_row: usize,
         session_rows: &[(usize, SessionPlay)],
         length: usize,
-    ) -> HashSet<usize> {
+    ) -> RowSet {
         if session_rows.is_empty() {
-            return HashSet::new();
+            return RowSet::new(self.snapshot.size());
         }
-        let mut excluded: HashSet<usize> = session_rows.iter().map(|(r, _)| *r).collect();
+        let mut excluded = RowSet::new(self.snapshot.size());
+        for (r, _) in session_rows {
+            excluded.insert(*r);
+        }
         excluded.remove(&seed_row);
         if excluded.is_empty() {
             return excluded;
@@ -1582,7 +1655,7 @@ impl<'s> SmartChain<'s> {
             })
             .collect();
         sort_by_descending_f32(&mut descriptor, |&r| descriptor_scores[r]);
-        let anchor = self.order(&anchor_scores, reference, &HashSet::new(), &all);
+        let anchor = self.order(&anchor_scores, reference, &RowSet::default(), &all);
         ReferenceRanking {
             reference,
             anchor_scores,
@@ -1594,11 +1667,7 @@ impl<'s> SmartChain<'s> {
 
     /// `libraryChannels(ranking, state, excluded)` with no encoder state: the state ranking is
     /// the anchor one, and the text channel takes its turn only without a descriptor ranking.
-    fn library_channels(
-        &self,
-        ranking: &ReferenceRanking,
-        excluded: &HashSet<usize>,
-    ) -> PoolChannels {
+    fn library_channels(&self, ranking: &ReferenceRanking, excluded: &RowSet) -> PoolChannels {
         let anchor = first_available(&ranking.anchor, POOL_SIZE, excluded);
         let descriptor = first_available(&ranking.descriptor, POOL_SIZE, excluded);
         let text = if descriptor.is_empty() {
@@ -1616,15 +1685,10 @@ impl<'s> SmartChain<'s> {
     }
 
     /// `subsetChannels(seedRow, state, excluded, among)` with no encoder state.
-    fn subset_channels(
-        &self,
-        seed_row: usize,
-        excluded: &HashSet<usize>,
-        among: &HashSet<usize>,
-    ) -> PoolChannels {
+    fn subset_channels(&self, seed_row: usize, excluded: &RowSet, among: &RowSet) -> PoolChannels {
         let snap = self.snapshot.snapshot();
         let n = snap.size();
-        let mut rows: Vec<usize> = among.iter().copied().collect();
+        let mut rows: Vec<usize> = among.rows().collect();
         rows.sort_unstable();
         let hub = snap.hub_penalty();
         let mut anchor_scores = vec![0f32; n];
@@ -1674,8 +1738,8 @@ impl<'s> SmartChain<'s> {
     fn build_pool(
         &self,
         seed_row: usize,
-        excluded: &HashSet<usize>,
-        among: Option<&HashSet<usize>>,
+        excluded: &RowSet,
+        among: Option<&RowSet>,
         mut provenance: Option<&mut HashMap<usize, &'static str>>,
         ranking: Option<&ReferenceRanking>,
     ) -> Vec<usize> {
@@ -1709,7 +1773,7 @@ impl<'s> SmartChain<'s> {
             &empty
         };
         let mut pool: Vec<usize> = Vec::with_capacity(POOL_SIZE);
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen = RowSet::new(self.snapshot.size());
         self.theme_ranking(seed_row);
         let theme_cache = self.theme.borrow();
         let theme_rows: &[usize] =
@@ -1913,12 +1977,7 @@ impl<'s> SmartChain<'s> {
     }
 
     /// `descriptorOrder(seedRow, excluded, rows)`.
-    fn descriptor_order(
-        &self,
-        seed_row: usize,
-        excluded: &HashSet<usize>,
-        rows: &[usize],
-    ) -> Vec<usize> {
+    fn descriptor_order(&self, seed_row: usize, excluded: &RowSet, rows: &[usize]) -> Vec<usize> {
         let snap = self.snapshot.snapshot();
         let has = snap
             .has_descriptor()
@@ -1952,7 +2011,7 @@ impl<'s> SmartChain<'s> {
         &self,
         scores: &[f32],
         exclude: usize,
-        excluded: &HashSet<usize>,
+        excluded: &RowSet,
         rows: &[usize],
     ) -> Vec<usize> {
         let mut out: Vec<usize> = rows
@@ -1966,7 +2025,7 @@ impl<'s> SmartChain<'s> {
 }
 
 /// `IntArray.firstAvailable(count, excluded)`.
-fn first_available(ranking: &[usize], count: usize, excluded: &HashSet<usize>) -> Vec<usize> {
+fn first_available(ranking: &[usize], count: usize, excluded: &RowSet) -> Vec<usize> {
     let cap = count.min(ranking.len());
     let mut out = Vec::with_capacity(cap);
     for &row in ranking {

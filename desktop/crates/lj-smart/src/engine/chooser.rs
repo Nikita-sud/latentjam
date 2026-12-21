@@ -9,6 +9,7 @@
 //! Not ported: the impression log (`SmartPlanLog`), `PersonalSignals` and the abstention
 //! continuation (`continuation`, `smartContinuationTrack`), which the playback side owns.
 
+use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -34,12 +35,12 @@ pub struct SmartChoice {
 /// `SimilarityEngine.continueSmartQueue` as the chooser calls it.
 pub trait QueuePlanner {
     /// `continueSmartQueue(seed, library, length, history, companionGroups, precedingTrackIds,
-    /// personal)`.
+    /// personal)`; the library is lent, not copied.
     #[allow(clippy::too_many_arguments)]
     fn continue_smart_queue(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -52,7 +53,7 @@ impl QueuePlanner for SmartEngine {
     fn continue_smart_queue(
         &mut self,
         seed: &TrackDescriptor,
-        library: &[TrackDescriptor],
+        library: &[&TrackDescriptor],
         length: i32,
         history: &[SmartHistoryEvent],
         companion_groups: &[Vec<String>],
@@ -128,10 +129,10 @@ impl EngineNextTrackChooser {
         &mut self,
         current: &TrackDescriptor,
         recent_ids: &[String],
-        candidates: &[TrackDescriptor],
+        candidates: &[&TrackDescriptor],
     ) -> Option<SmartChoice> {
         while let Some((index, id)) = self.planned.pop_front() {
-            let Some(chosen) = candidates.iter().find(|t| t.id == id) else {
+            let Some(chosen) = candidates.iter().copied().find(|t| t.id == id) else {
                 continue;
             };
             self.expected_next = Some(chosen.id.clone());
@@ -149,14 +150,17 @@ impl EngineNextTrackChooser {
     }
 
     /// `choose(current, recentIds, candidates)`: the next track, or `None` when SMART abstains.
-    pub fn choose(
+    /// The candidates may be lent (`&TrackDescriptor`): none is copied for the plan.
+    pub fn choose<T: Borrow<TrackDescriptor>>(
         &mut self,
         planner: &mut dyn QueuePlanner,
         inputs: &mut dyn ChooserInputs,
         current: &TrackDescriptor,
         recent_ids: &[String],
-        candidates: &[TrackDescriptor],
+        candidates: &[T],
     ) -> Option<SmartChoice> {
+        let candidates: Vec<&TrackDescriptor> = candidates.iter().map(Borrow::borrow).collect();
+        let candidates = candidates.as_slice();
         let same_queue = continues_smart_plan(&self.expected_preceding_ids, recent_ids);
         let on_plan = self.expected_next.as_deref() == Some(current.id.as_str())
             || self.served_after.as_deref() == Some(current.id.as_str());
@@ -177,7 +181,8 @@ impl EngineNextTrackChooser {
             let personal = if inputs.learn_from_habits() {
                 let mut library = inputs.library();
                 if library.is_empty() {
-                    let mut own = candidates.to_vec();
+                    let mut own: Vec<TrackDescriptor> =
+                        candidates.iter().map(|&t| t.clone()).collect();
                     own.push(current.clone());
                     library = own.into();
                 }

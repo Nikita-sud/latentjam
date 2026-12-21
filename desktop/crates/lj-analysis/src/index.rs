@@ -231,6 +231,7 @@ impl VectorTable {
             Arc::make_mut(&mut self.floats).reserve_exact(rows * self.dim);
         }
         self.slots.reserve_exact(rows);
+        self.by_id.reserve(rows);
     }
 
     /// Gives back what a table grown row by row holds beyond its rows: a buffer doubles as it
@@ -311,6 +312,19 @@ impl VectorTable {
             std::borrow::Cow::Borrowed(&self.floats[slot * self.dim..(slot + 1) * self.dim])
         };
         Some((id, vector))
+    }
+
+    /// The id in `slot` (one of [`Self::live_slots`]).
+    pub fn slot_id(&self, slot: usize) -> Option<&str> {
+        self.slots.get(slot)?.as_deref()
+    }
+
+    /// The halves a half table holds in `slot` (one of [`Self::live_slots`]): [`Self::slot_row`]
+    /// widens exactly these; `None` in a float table.
+    pub fn slot_halves(&self, slot: usize) -> Option<&[u16]> {
+        self.slots.get(slot)?.as_ref()?;
+        self.half
+            .then(|| &self.halves[slot * self.dim..(slot + 1) * self.dim])
     }
 
     /// The ids in order.

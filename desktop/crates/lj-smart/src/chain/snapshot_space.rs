@@ -27,6 +27,76 @@ pub struct ChainSnapshot {
     kinds: OnceLock<Vec<u16>>,
     /// The rows' ids as history ids, made once per snapshot.
     row_ids: OnceLock<Vec<TrackId>>,
+    /// The rows' title identities and artists as small numbers, made once per snapshot.
+    keys: OnceLock<ChainKeys>,
+}
+
+/// Each row's `titleArtistKey` and `artists` as numbers: two rows share a number exactly when
+/// their strings are equal, so the chain's repeat and cap bookkeeping can index vectors instead
+/// of hashing strings on every press.
+#[derive(Debug, Clone, Default)]
+pub struct ChainKeys {
+    title: Vec<u32>,
+    titles: usize,
+    artist_start: Vec<u32>,
+    artist_ids: Vec<u32>,
+    artists: usize,
+}
+
+impl ChainKeys {
+    /// No title identity.
+    pub const NONE: u32 = u32::MAX;
+
+    fn build(meta: &[TrackMeta]) -> ChainKeys {
+        use std::collections::HashMap;
+        let mut titles: HashMap<&(String, String), u32> = HashMap::new();
+        let mut artists: HashMap<&str, u32> = HashMap::new();
+        let mut keys = ChainKeys {
+            title: Vec::with_capacity(meta.len()),
+            artist_start: Vec::with_capacity(meta.len() + 1),
+            ..ChainKeys::default()
+        };
+        keys.artist_start.push(0);
+        for m in meta {
+            let title = match m.title_artist_key() {
+                None => Self::NONE,
+                Some(k) => {
+                    let next = titles.len() as u32;
+                    *titles.entry(k).or_insert(next)
+                }
+            };
+            keys.title.push(title);
+            for a in m.artists() {
+                let next = artists.len() as u32;
+                keys.artist_ids
+                    .push(*artists.entry(a.as_str()).or_insert(next));
+            }
+            keys.artist_start.push(keys.artist_ids.len() as u32);
+        }
+        keys.titles = titles.len();
+        keys.artists = artists.len();
+        keys
+    }
+
+    /// The row's title identity, [`ChainKeys::NONE`] without one.
+    pub fn title(&self, row: usize) -> u32 {
+        self.title[row]
+    }
+
+    /// How many distinct title identities there are.
+    pub fn title_count(&self) -> usize {
+        self.titles
+    }
+
+    /// The row's artists in `TrackMeta::artists` order.
+    pub fn artists(&self, row: usize) -> &[u32] {
+        &self.artist_ids[self.artist_start[row] as usize..self.artist_start[row + 1] as usize]
+    }
+
+    /// How many distinct artists there are.
+    pub fn artist_count(&self) -> usize {
+        self.artists
+    }
 }
 
 impl ChainSnapshot {
@@ -58,6 +128,7 @@ impl ChainSnapshot {
             meta,
             kinds: OnceLock::new(),
             row_ids: OnceLock::new(),
+            keys: OnceLock::new(),
         })
     }
 
@@ -80,6 +151,11 @@ impl ChainSnapshot {
                 .map(|t| TrackId::new(&t.id))
                 .collect()
         })
+    }
+
+    /// The rows' title identities and artists as numbers ([`ChainKeys`]).
+    pub fn keys(&self) -> &ChainKeys {
+        self.keys.get_or_init(|| ChainKeys::build(&self.meta))
     }
 
     /// The numeric snapshot.
@@ -114,6 +190,7 @@ impl ChainSnapshot {
             meta: self.meta.clone(),
             kinds: self.kinds.clone(),
             row_ids: self.row_ids.clone(),
+            keys: self.keys.clone(),
         })
     }
 }
@@ -171,5 +248,61 @@ impl ChainSpace for ChainSnapshot {
 
     fn era_year(&self, row: usize) -> Option<i32> {
         self.meta.get(row).and_then(TrackMeta::era_year)
+    }
+}
+
+#[cfg(test)]
+mod chain_key_tests {
+    use super::{ChainKeys, TrackMeta};
+    use crate::text::metadata::TrackMetaFields;
+
+    #[test]
+    fn rows_share_a_number_exactly_when_their_strings_are_equal() {
+        let row = |title: &str, artists: &[&str]| {
+            TrackMeta::new(TrackMetaFields {
+                title: Some(title.to_string()),
+                artist: Some(artists.join(" & ")),
+                artist_set: Some(artists.iter().map(|a| a.to_string()).collect()),
+                ..TrackMetaFields::default()
+            })
+        };
+        // Pairs that join to the same text, case twins, shared and repeated artists, no tags.
+        let meta = [
+            row("bc", &["a"]),
+            row("c", &["ab"]),
+            row("BC", &["A"]),
+            row("bc", &["a", "ab"]),
+            row("bc", &["ab", "a"]),
+            row("other", &["a", "a"]),
+            TrackMeta::new(TrackMetaFields::default()),
+            TrackMeta::new(TrackMetaFields::default()),
+        ];
+        let keys = ChainKeys::build(&meta);
+        let mut titles = std::collections::HashSet::new();
+        let mut artists = std::collections::HashSet::new();
+        for (i, a) in meta.iter().enumerate() {
+            titles.extend(a.title_artist_key());
+            artists.extend(a.artists());
+            assert_eq!(
+                keys.title(i) == ChainKeys::NONE,
+                a.title_artist_key().is_none()
+            );
+            assert_eq!(keys.artists(i).len(), a.artists().len());
+            for (j, b) in meta.iter().enumerate() {
+                assert_eq!(
+                    keys.title(i) == keys.title(j),
+                    a.title_artist_key() == b.title_artist_key(),
+                    "rows {i} and {j}"
+                );
+                for (x, name) in keys.artists(i).iter().zip(a.artists()) {
+                    for (y, other) in keys.artists(j).iter().zip(b.artists()) {
+                        assert_eq!(x == y, name == other, "{name} and {other}");
+                    }
+                }
+            }
+        }
+        assert_eq!(keys.title_count(), titles.len());
+        assert_eq!(keys.artist_count(), artists.len());
+        assert!(titles.len() > 1 && artists.len() > 1);
     }
 }

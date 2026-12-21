@@ -115,6 +115,13 @@ impl IndexStore for VersionedStore {
         self.legacy().load_rows(version, row)
     }
 
+    fn stored_rows(&mut self, version: &str, dim: usize) -> usize {
+        match self.for_version(version).stored_rows(version, dim) {
+            0 => self.legacy().stored_rows(version, dim),
+            rows => rows,
+        }
+    }
+
     fn save_snapshot(&mut self, version: &str, snapshot: &Snapshot) -> Result<(), SaveError> {
         self.save_rows(version, &snapshot.rows, &snapshot.failed)
     }

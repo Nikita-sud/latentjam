@@ -38,19 +38,22 @@ pub fn usable_audio(audio: &[f32]) -> bool {
 /// over in place, so a snapshot build no longer widens every row into a float copy first (384 MB
 /// at 100,000 tracks); every value read is the float the copy held. When every row lies in one
 /// shared buffer ([`AudioRow::Shared`]) the snapshot reads that buffer instead of keeping a copy
-/// of its own (192 MB at 100,000 tracks), as the Kotlin reads the index's arrays.
+/// of its own (192 MB at 100,000 tracks), as the Kotlin reads the index's arrays. Engine B's text
+/// rows, another half table's, are handed over the same way.
 #[derive(Debug, Clone, Copy)]
 pub enum AudioRow<'a> {
     /// The row as floats.
     Floats(&'a [f32]),
     /// The row as halves.
     Halves(&'a [u16]),
-    /// The row as halves, `AUDIO_DIM` of them from `start` in a shared buffer.
+    /// The row as halves, `len` of them from `start` in a shared buffer.
     Shared {
-        /// The buffer (a sound table's).
+        /// The buffer (a half table's).
         buffer: &'a Arc<Vec<u16>>,
         /// Where the row starts.
         start: usize,
+        /// Values in the row.
+        len: usize,
     },
 }
 
@@ -60,8 +63,8 @@ impl<'a> AudioRow<'a> {
         match *self {
             AudioRow::Floats(_) => None,
             AudioRow::Halves(h) => Some(h),
-            AudioRow::Shared { buffer, start } => {
-                Some(buffer.get(start..start + AUDIO_DIM).unwrap_or(&[]))
+            AudioRow::Shared { buffer, start, len } => {
+                Some(buffer.get(start..start + len).unwrap_or(&[]))
             }
         }
     }
@@ -119,7 +122,7 @@ pub struct SmartTrack<'a> {
     /// `energy`: NaN when unknown.
     pub energy: f32,
     /// `semTextRow`: Engine B's artist-free text vector.
-    pub sem_text: Option<&'a [f32]>,
+    pub sem_text: Option<AudioRow<'a>>,
 }
 
 impl<'a> SmartTrack<'a> {
@@ -527,28 +530,36 @@ impl SmartSnapshot {
 
         // Engine B: artist-free text rows, centred the same way.
         let mut sem_has = vec![false; n];
-        let sem_vectors: Vec<Option<&[f32]>> = usable
+        let absent = AudioRow::Halves(&[]);
+        let mut sem_scales = vec![0f32; n];
+        let sem_rows: Vec<AudioRow<'_>> = usable
             .iter()
             .enumerate()
             .map(|(i, t)| match t.sem_text {
-                Some(v) if v.len() == TEXT_DIM && norm(v) > 1e-9 => {
-                    sem_has[i] = true;
-                    Some(v)
+                Some(v) if v.len() == TEXT_DIM => {
+                    let length = v.norm();
+                    if length > 1e-9 {
+                        sem_has[i] = true;
+                        sem_scales[i] = 1f32 / coerce_at_least(length, 1e-12);
+                        v
+                    } else {
+                        absent
+                    }
                 }
-                _ => None,
+                _ => absent,
             })
             .collect();
         let semantic_text = if sem_has.iter().any(|&h| h) {
-            let scales: Vec<f32> = sem_vectors
-                .iter()
-                .map(|v| v.map_or(0.0, |v| 1f32 / coerce_at_least(norm(v), 1e-12)))
-                .collect();
-            let rows = Arc::new(ScaledRows::new(&sem_vectors, &scales, TEXT_DIM));
+            let rows = Arc::new(ScaledRows::from_audio_rows(
+                &sem_rows,
+                &sem_scales,
+                TEXT_DIM,
+            ));
             Some(Arc::new(centred_through(&rows, &sem_has)))
         } else {
             None
         };
-        drop(sem_vectors);
+        drop(sem_rows);
 
         drop(_st);
         let _st = crate::stage::t("    descriptors");

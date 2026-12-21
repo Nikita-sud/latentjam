@@ -6,6 +6,7 @@
 //! is the one not heard, or heard longest ago, never a random one, and it is labelled as not a
 //! recommendation. Consecutive continuations skip the artists of the last few.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use lj_smart::TrackDescriptor;
@@ -23,12 +24,12 @@ fn artist_key(track: &TrackDescriptor) -> Option<String> {
 /// `smartContinuationTrack(candidates, lastPlayedAtMs, avoidArtists)`: the candidate heard
 /// longest ago (never heard first; library order breaks ties) whose artist is not avoided, or the
 /// first such candidate when every one shares an avoided artist; `None` for no candidates.
-pub fn smart_continuation_track<'a>(
-    candidates: &'a [TrackDescriptor],
+pub fn smart_continuation_track<'a, T: Borrow<TrackDescriptor>>(
+    candidates: &'a [T],
     last_played_at_ms: &HashMap<String, i64>,
     avoid_artists: &HashSet<String>,
 ) -> Option<&'a TrackDescriptor> {
-    let mut ordered: Vec<&TrackDescriptor> = candidates.iter().collect();
+    let mut ordered: Vec<&TrackDescriptor> = candidates.iter().map(Borrow::borrow).collect();
     // Stable: equally unheard candidates keep the library's order.
     ordered.sort_by_key(|t| last_played_at_ms.get(&t.id).copied().unwrap_or(i64::MIN));
     ordered
@@ -46,9 +47,9 @@ pub struct Continuations {
 
 impl Continuations {
     /// `continuation(current, recentIds, candidates)` with the history's last plays.
-    pub fn next<'a>(
+    pub fn next<'a, T: Borrow<TrackDescriptor>>(
         &mut self,
-        candidates: &'a [TrackDescriptor],
+        candidates: &'a [T],
         last_played_at_ms: &HashMap<String, i64>,
     ) -> Option<&'a TrackDescriptor> {
         let avoid: HashSet<String> = self.recent_artists.iter().cloned().collect();
