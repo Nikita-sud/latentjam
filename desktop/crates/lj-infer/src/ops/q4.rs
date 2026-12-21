@@ -389,25 +389,91 @@ fn channels(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]
     }
 }
 
+/// `out[g] = sum over c in group g of row[c] * w[c]` (exact: at most 32 products of two int8
+/// values, below 2^20 in size). The portable twin; `row` and `w` hold `GROUP * out.len()` values
+/// (zero past K).
+fn group_sums_plain(row: &[i16], w: &[i8], out: &mut [i32]) {
+    for (g, o) in out.iter_mut().enumerate() {
+        let mut acc = 0i32;
+        for c in g * GROUP..(g + 1) * GROUP {
+            acc += i32::from(row[c]) * i32::from(w[c]);
+        }
+        *o = acc;
+    }
+}
+
+/// x86 twin of [`group_sums_plain`], eight groups at a time. Per group `j`, two `madd_i16` of
+/// the 16-bit row values (in [-128, 127]) with the sign-extended weights (`cvt_i8_i16`) give eight
+/// 32-bit partial sums of 4 products each (exact, no saturation in `vpmaddwd`). The eight groups'
+/// partials are summed with `hadd_i32` in three levels: after `hadd(p0, p1)`, `hadd(p2, p3)`, ...
+/// and `hadd(h01, h23)`, `hadd(h45, h67)` each 128-bit half holds four groups' sums over that
+/// half's lanes; `permute2x128` `0x20` and `0x31` line up the two halves of the same groups and
+/// one `add_i32` finishes the sums in group order. Integer sums are exact in any order.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn group_sums_x86<V: super::x86::Simd>(row: &[i16], w: &[i8], out: &mut [i32]) {
+    let groups = out.len();
+    assert!(row.len() >= groups * GROUP && w.len() >= groups * GROUP);
+    let (rp, wp) = (row.as_ptr().cast::<u8>(), w.as_ptr().cast::<u8>());
+    let mut g0 = 0;
+    while g0 < groups {
+        let mut p = [V::zero_i(); 8];
+        for (j, pj) in p.iter_mut().enumerate() {
+            if g0 + j < groups {
+                let o = (g0 + j) * GROUP;
+                let x0 = V::loadu_i(rp.add(2 * o));
+                let x1 = V::loadu_i(rp.add(2 * o + 32));
+                let w0 = V::cvt_i8_i16(V::loadu_h(wp.add(o)));
+                let w1 = V::cvt_i8_i16(V::loadu_h(wp.add(o + 16)));
+                *pj = V::add_i32(V::madd_i16(x0, w0), V::madd_i16(x1, w1));
+            }
+        }
+        let q0 = V::hadd_i32(V::hadd_i32(p[0], p[1]), V::hadd_i32(p[2], p[3]));
+        let q1 = V::hadd_i32(V::hadd_i32(p[4], p[5]), V::hadd_i32(p[6], p[7]));
+        let r = V::add_i32(
+            V::permute2x128::<0x20>(q0, q1),
+            V::permute2x128::<0x31>(q0, q1),
+        );
+        let mut t = [0i32; 8];
+        V::storeu_i(t.as_mut_ptr().cast(), r);
+        let e = groups.min(g0 + 8);
+        out[g0..e].copy_from_slice(&t[..e - g0]);
+        g0 += 8;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn group_sums_avx2(row: &[i16], w: &[i8], out: &mut [i32]) {
+    group_sums_x86::<super::x86::Avx2>(row, w, out)
+}
+
+fn group_sums(row: &[i16], w: &[i8], out: &mut [i32]) {
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2 {
+        // SAFETY: AVX2 was detected at run time; the lengths are asserted inside.
+        unsafe { group_sums_avx2(row, w, out) };
+        return;
+    }
+    group_sums_plain(row, w, out)
+}
+
 fn blocks(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]) {
     let (k, kp) = (u.k, u.kp);
     let groups = kp / GROUP;
     let offset = (128 - p.xz) as f32;
-    let mut row = vec![0i32; k];
+    // `x - 128` per channel, zero past K (the weights there are zero too)
+    let mut row = vec![0i16; kp];
+    let mut acc = vec![0i32; groups];
     for r in 0..m {
         for (d, &v) in row.iter_mut().zip(&x[r * k..(r + 1) * k]) {
-            *d = i32::from(v) - 128;
+            *d = i16::from(v) - 128;
         }
         for o in 0..n {
-            let wo = &u.values[o * kp..o * kp + k];
+            group_sums(&row, &u.values[o * kp..(o + 1) * kp], &mut acc);
             let mut sum = 0.0f32;
-            for g in 0..groups {
-                let end = k.min((g + 1) * GROUP);
-                let mut acc = 0i32;
-                for c in g * GROUP..end {
-                    acc += row[c] * i32::from(wo[c]);
-                }
-                sum = (acc as f32).mul_add(u.scales[o * groups + g], sum);
+            for (g, &a) in acc.iter().enumerate() {
+                sum = (a as f32).mul_add(u.scales[o * groups + g], sum);
             }
             let scaled = u.block_sums[o].mul_add(offset, sum) * p.xs;
             y[r * n + o] = requant(scaled + u.bias[o], p.inverse, p.yz);
@@ -683,6 +749,51 @@ mod tests {
                 let p = prepared(&l);
                 for c in 0..2 {
                     check(&p, &l, &format!("block {block} M={m} K={k} N={n} call {c}"));
+                }
+            }
+        }
+    }
+
+    /// The x86 group sums on the lane model (every machine) and on the hardware (x86-64 with
+    /// AVX2) against the plain loop: the int8 ends in every combination and group counts around
+    /// the 8-group step.
+    #[test]
+    fn x86_group_sums_match_plain() {
+        let mut st = 9u32;
+        let mut rnd = || {
+            st = st.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (st >> 16) as u8
+        };
+        for groups in [1usize, 7, 8, 9, 30, 40] {
+            for fill in 0..4 {
+                let row: Vec<i16> = (0..groups * GROUP)
+                    .map(|i| match fill {
+                        0 => i16::from(rnd()) - 128,
+                        1 => -128,
+                        2 => 127,
+                        _ => [-128, 127, 0, -1][i % 4],
+                    })
+                    .collect();
+                let w: Vec<i8> = (0..groups * GROUP)
+                    .map(|i| match fill {
+                        0 => rnd() as i8,
+                        1 => -128,
+                        2 => [-128, 127][i % 2],
+                        _ => [-128, -128, 127, 1, -8, 7][i % 6],
+                    })
+                    .collect();
+                let mut want = vec![7i32; groups];
+                group_sums_plain(&row, &w, &mut want);
+                let mut got = vec![8i32; groups];
+                // SAFETY: the lane model touches only the slices, as asserted inside.
+                unsafe { group_sums_x86::<crate::ops::x86::Emu>(&row, &w, &mut got) };
+                assert_eq!(want, got, "model {groups} fill {fill}");
+                #[cfg(target_arch = "x86_64")]
+                if crate::ops::simd::features().avx2 {
+                    let mut h = vec![9i32; groups];
+                    // SAFETY: AVX2 was detected; the lengths are asserted inside.
+                    unsafe { group_sums_avx2(&row, &w, &mut h) };
+                    assert_eq!(want, h, "avx2 {groups} fill {fill}");
                 }
             }
         }
