@@ -459,6 +459,96 @@ fn qladd_params(rac: f32, rbc: f32) -> Option<(i32, i32, i32)> {
     }
 }
 
+/// QLinearAdd's fixed-point step for one pair of inputs.
+#[derive(Clone, Copy)]
+struct QlAdd {
+    za: i32,
+    zb: i32,
+    zc: i32,
+    ma: i32,
+    mb: i32,
+    /// 13..=31 (`qladd_params`).
+    shift: i32,
+}
+
+impl QlAdd {
+    /// The portable twin: wrapping 32-bit products and sum (the operands keep them far inside the
+    /// range: `|x - z| <= 255`, multipliers below 2^22), a rounding shift on the exact value.
+    #[inline(always)]
+    fn one(&self, x: u8, y: u8) -> u8 {
+        let mut acc = (i32::from(x) - self.za)
+            .wrapping_mul(self.ma)
+            .wrapping_add((i32::from(y) - self.zb).wrapping_mul(self.mb));
+        acc = acc.wrapping_add(acc >> 31); // vsra by 31: subtract one from negatives
+        let r = (i64::from(acc) + (1i64 << (self.shift - 1))) >> self.shift;
+        (r + i64::from(self.zc)).clamp(0, 255) as u8
+    }
+}
+
+fn qladd_run_plain(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
+    for ((o, &x), &y) in out.iter_mut().zip(a).zip(b) {
+        *o = q.one(x, y);
+    }
+}
+
+/// NEON twin of [`QlAdd::one`], 16 elements a step: `USUBL` (u8 - u8 into 16 bits, exact for
+/// [-255, 255]), `SXTL` to 32 bits, `MUL`/`MLA` (32-bit products and sums kept modulo 2^32, as
+/// the wrapping scalar ones), `SSRA #31` (acc + (acc >> 31), arithmetic, modulo 2^32), `SRSHL` by
+/// `-shift` ((acc + 2^(shift-1)) >> shift on the unbounded value, as the scalar i64 step), `ADD` of
+/// the zero point, then `SQXTN` to 16 bits and `SQXTUN` to 8 bits, whose two saturations together
+/// are the clamp to [0, 255].
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn qladd_run_neon(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
+    use std::arch::aarch64::*;
+    let n = out.len().min(a.len()).min(b.len());
+    let (za, zb) = (vdup_n_u8(q.za as u8), vdup_n_u8(q.zb as u8));
+    let (za16, zb16) = (vdupq_n_u8(q.za as u8), vdupq_n_u8(q.zb as u8));
+    let (ma, mb) = (vdupq_n_s32(q.ma), vdupq_n_s32(q.mb));
+    let sh = vdupq_n_s32(-q.shift);
+    let zc = vdupq_n_s32(q.zc);
+    let mut i = 0;
+    while i + 16 <= n {
+        let x = vld1q_u8(a.as_ptr().add(i));
+        let y = vld1q_u8(b.as_ptr().add(i));
+        let dx = [
+            vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(x), za)),
+            vreinterpretq_s16_u16(vsubl_high_u8(x, za16)),
+        ];
+        let dy = [
+            vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(y), zb)),
+            vreinterpretq_s16_u16(vsubl_high_u8(y, zb16)),
+        ];
+        let mut h = [vdupq_n_s16(0); 2];
+        for k in 0..2 {
+            let mut r = [vdupq_n_s32(0); 2];
+            let xs = [vmovl_s16(vget_low_s16(dx[k])), vmovl_high_s16(dx[k])];
+            let ys = [vmovl_s16(vget_low_s16(dy[k])), vmovl_high_s16(dy[k])];
+            for l in 0..2 {
+                let acc = vmlaq_s32(vmulq_s32(xs[l], ma), ys[l], mb);
+                let acc = vsraq_n_s32::<31>(acc, acc);
+                r[l] = vaddq_s32(vrshlq_s32(acc, sh), zc);
+            }
+            h[k] = vcombine_s16(vqmovn_s32(r[0]), vqmovn_s32(r[1]));
+        }
+        let o = vcombine_u8(vqmovun_s16(h[0]), vqmovun_s16(h[1]));
+        vst1q_u8(out.as_mut_ptr().add(i), o);
+        i += 16;
+    }
+    qladd_run_plain(q, &a[i..n], &b[i..n], &mut out[i..n]);
+}
+
+/// QLinearAdd of two equally shaped tensors.
+fn qladd_run(q: &QlAdd, a: &[u8], b: &[u8], out: &mut [u8]) {
+    #[cfg(target_arch = "aarch64")]
+    if super::simd::features().neon {
+        // SAFETY: NEON was detected at run time; the loop stays inside the three slices.
+        unsafe { qladd_run_neon(q, a, b, out) };
+        return;
+    }
+    qladd_run_plain(q, a, b, out)
+}
+
 /// `MlasQLinearAdd` on uint8, NEON flavour.
 pub(crate) fn qlinear_add(
     a: [&Tensor; 3],
@@ -488,14 +578,27 @@ pub(crate) fn qlinear_add(
     let mut out = ctx.pool.u8_dirty(n);
     match qladd_params(sa / sc, sb / sc) {
         Some((shift, ma, mb)) => {
-            let round = 1i64 << (shift - 1);
-            let f = |x: u8, y: u8| -> u8 {
-                let mut acc = (i32::from(x) - za) * ma + (i32::from(y) - zb) * mb;
-                acc += acc >> 31; // vsra by 31: subtract one from negatives
-                let r = (i64::from(acc) + round) >> shift;
-                (r + i64::from(zc)).clamp(0, 255) as u8
+            let q = QlAdd {
+                za,
+                zb,
+                zc,
+                ma,
+                mb,
+                shift,
             };
-            binary_into(av, &a[0].shape, bv, &b[0].shape, &shape, &mut out, f);
+            if a[0].shape == b[0].shape {
+                qladd_run(&q, av, bv, &mut out);
+            } else {
+                binary_into(
+                    av,
+                    &a[0].shape,
+                    bv,
+                    &b[0].shape,
+                    &shape,
+                    &mut out,
+                    |x, y| q.one(x, y),
+                );
+            }
         }
         None => {
             let lo = (0 - zc) as f32;
@@ -580,6 +683,107 @@ mod simd_tests {
         for len in [0, 1, 3, 4, 9] {
             let (p, q) = (min_max_plain(&v[..len]), min_max(&v[..len]));
             assert!(p.0 == q.0 && p.1 == q.1, "len {len}");
+        }
+    }
+
+    #[test]
+    fn qlinear_add_simd_twin_matches_plain() {
+        let mut st = 3u32;
+        let mut rnd = || {
+            st = st.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (st >> 16) as u8
+        };
+        let n = 16 * 37 + 11;
+        let a: Vec<u8> = (0..n)
+            .map(|i| if i % 13 == 0 { 255 } else { rnd() })
+            .collect();
+        let b: Vec<u8> = (0..n)
+            .map(|i| if i % 17 == 0 { 0 } else { rnd() })
+            .collect();
+        let mut tried = 0;
+        for (ra, rb) in [
+            (0.7f32, 0.3f32),
+            (1.9, 0.004),
+            (6.2e-5, 6.2e-5),
+            (255.0, 3.0),
+            (0.5, 0.5),
+            (37.0, 120.0),
+        ] {
+            let Some((shift, ma, mb)) = qladd_params(ra, rb) else {
+                continue;
+            };
+            for (za, zb, zc) in [(0, 0, 0), (255, 255, 255), (128, 3, 77), (0, 255, 128)] {
+                let q = QlAdd {
+                    za,
+                    zb,
+                    zc,
+                    ma,
+                    mb,
+                    shift,
+                };
+                let mut p = vec![0u8; n];
+                let mut v = vec![1u8; n];
+                qladd_run_plain(&q, &a, &b, &mut p);
+                qladd_run(&q, &a, &b, &mut v);
+                assert_eq!(p, v, "ratios {ra} {rb} zps {za} {zb} {zc}");
+                // and every pair of inputs once
+                let all_a: Vec<u8> = (0..65536u32).map(|i| (i >> 8) as u8).collect();
+                let all_b: Vec<u8> = (0..65536u32).map(|i| i as u8).collect();
+                let mut p = vec![0u8; 65536];
+                let mut v = vec![1u8; 65536];
+                qladd_run_plain(&q, &all_a, &all_b, &mut p);
+                qladd_run(&q, &all_a, &all_b, &mut v);
+                assert_eq!(p, v, "all pairs, ratios {ra} {rb}");
+                tried += 1;
+            }
+        }
+        assert!(tried >= 16);
+        // the two shift instructions on their own, every shift the parameters allow, the ends of
+        // the 32-bit range included: SSRA #31 then SRSHL by -shift against the i64 formula
+        #[cfg(target_arch = "aarch64")]
+        if crate::ops::simd::features().neon {
+            use std::arch::aarch64::*;
+            let mut vals = vec![i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX - 1, i32::MAX];
+            vals.extend((0..4000).map(|_| {
+                let h = u32::from(rnd()) << 24 | u32::from(rnd()) << 16;
+                (h | u32::from(rnd()) << 8 | u32::from(rnd())) as i32
+            }));
+            for shift in 13..=31 {
+                for c in vals.chunks(4) {
+                    let mut v = [0i32; 4];
+                    v[..c.len()].copy_from_slice(c);
+                    let mut got = [0i32; 4];
+                    // SAFETY: NEON was detected above.
+                    unsafe {
+                        let x = vld1q_s32(v.as_ptr());
+                        let x = vsraq_n_s32::<31>(x, x);
+                        vst1q_s32(got.as_mut_ptr(), vrshlq_s32(x, vdupq_n_s32(-shift)));
+                    }
+                    for (l, &x) in v.iter().enumerate() {
+                        let acc = x.wrapping_add(x >> 31);
+                        let want = (i64::from(acc) + (1i64 << (shift - 1))) >> shift;
+                        assert_eq!(i64::from(got[l]), want, "x {x} shift {shift}");
+                    }
+                }
+            }
+        }
+        // the plain step against the formula it replaced (i64 products)
+        let (shift, ma, mb) = qladd_params(0.7, 0.3).unwrap();
+        let q = QlAdd {
+            za: 120,
+            zb: 7,
+            zc: 131,
+            ma,
+            mb,
+            shift,
+        };
+        for x in 0..=255u8 {
+            for y in 0..=255u8 {
+                let mut acc = (i32::from(x) - 120) * ma + (i32::from(y) - 7) * mb;
+                acc += acc >> 31;
+                let r = (i64::from(acc) + (1i64 << (shift - 1))) >> shift;
+                assert_eq!(q.one(x, y), (r + 131).clamp(0, 255) as u8);
+            }
         }
     }
 }
