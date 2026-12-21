@@ -1592,7 +1592,6 @@ fn int_gemm_packed(
     let za = za[0];
     let kp = ib.pb.kp;
     let lay = ib.pb.layout;
-    let mut packed = vec![0i8; igemm::a_len(m, kp)];
     // a - za = a' + off, with a' the int8 operand packed below
     let off = match &a.data {
         Data::U8(_) => 128 - za,
@@ -1613,13 +1612,14 @@ fn int_gemm_packed(
             Data::I8(v) => igemm::pack_a(&v[r0 * k..(r0 + r) * k], k, r, k, lay, kp, pk),
             _ => unreachable!("checked above"),
         }
-        igemm::gemm(pk, r, &ib.pb, acc, n);
-        if off != 0 {
+        if !igemm::gemm_with_offset(pk, r, &ib.pb, acc, n, off) && off != 0 {
             for row in acc.chunks_mut(n) {
                 add_scaled(row, off, &ib.colsum);
             }
         }
     };
+    // scratch from the pool: a fresh allocation per product costs page faults on some systems
+    let mut packed = ctx.pool.i8_dirty(igemm::a_len(m, kp));
     let mut out = ctx.pool.i32_dirty(m * n);
     let t = super::threads_for(
         ctx.threads,
@@ -1641,6 +1641,7 @@ fn int_gemm_packed(
             part(i * rows, &mut pk, &mut o)
         });
     }
+    ctx.pool.recycle(Data::I8(packed));
     let mut shape = a.shape[..a.shape.len() - 1].to_vec();
     shape.push(n);
     Ok((shape, out))

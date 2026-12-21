@@ -661,7 +661,7 @@ fn mask(c: bool) -> f32 {
 
 /// f32 to i32 as the x86 conversions do it: `i32::MIN` for NaN and anything outside the range.
 #[cfg(test)]
-fn x86_cvt(r: f32) -> i32 {
+pub(crate) fn x86_cvt(r: f32) -> i32 {
     if r.is_nan() || !(-2_147_483_648.0..2_147_483_648.0).contains(&r) {
         i32::MIN
     } else {
