@@ -151,6 +151,53 @@ pub enum FromWorker {
     ModelsFailed { error: String },
     /// The job ended; `cancelled` when it was stopped before its end.
     Done { cancelled: bool },
+    /// The process is not the build the app was started from (the program was replaced while
+    /// the app ran: an update): it does nothing and ends. Its first and only message.
+    OtherBuild { worker: String, app: String },
+}
+
+/// The app's [`build_identity`], given to the analysis process it starts. A process started
+/// without it (by an app older than the check, or by hand) is not the app's either.
+pub const APP_BUILD_ENV: &str = "LATENTJAM_ANALYSIS_APP_BUILD";
+
+/// Which build of the program `exe` is: the version, and the file's size and modification time
+/// when they can be read (two builds of one version differ there; a program replaced on disk
+/// while a copy of it runs, as an update does, has a new file). Read once by the app, when it
+/// makes its backend, and once by the process, at its start.
+pub fn build_identity(exe: Option<&std::path::Path>) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let stamp = exe.and_then(|e| std::fs::metadata(e).ok()).map(|m| {
+        let mtime = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        format!("{}:{mtime}", m.len())
+    });
+    match stamp {
+        Some(stamp) => format!("{version} {stamp}"),
+        None => version.to_string(),
+    }
+}
+
+/// Whether the process (`worker`, its own [`build_identity`]) may serve the app that started it
+/// (`app`: the [`APP_BUILD_ENV`] it was given). The versions must be equal, and the files' too
+/// where both could be read.
+pub fn same_build(app: Option<&str>, worker: &str) -> bool {
+    let Some(app) = app else {
+        return false;
+    };
+    let (app_version, app_stamp) = app
+        .split_once(' ')
+        .map_or((app, None), |(v, s)| (v, Some(s)));
+    let (own_version, own_stamp) = worker
+        .split_once(' ')
+        .map_or((worker, None), |(v, s)| (v, Some(s)));
+    app_version == own_version
+        && match (app_stamp, own_stamp) {
+            (Some(a), Some(o)) => a == o,
+            _ => true,
+        }
 }
 
 /// One message as a line (without the line break).
@@ -205,6 +252,54 @@ mod tests {
         assert_eq!(decode::<FromWorker>("running 1 test"), None);
         let done = FromWorker::Done { cancelled: false };
         assert_eq!(decode::<FromWorker>(&encode(&done)), Some(done));
+    }
+
+    #[test]
+    fn only_the_same_build_serves_the_app() {
+        let v = env!("CARGO_PKG_VERSION");
+        let own = format!("{v} 100:5");
+        assert!(same_build(Some(&own), &own));
+        // Another file of the same version (a program replaced while the app ran).
+        assert!(!same_build(Some(&format!("{v} 100:6")), &own));
+        assert!(!same_build(Some(&format!("{v} 101:5")), &own));
+        // Another version.
+        assert!(!same_build(Some("0.0.1 100:5"), &own));
+        assert!(!same_build(Some("0.0.1"), v));
+        // An app older than the check says nothing.
+        assert!(!same_build(None, &own));
+        // A file one of the two could not read: the version decides.
+        assert!(same_build(Some(v), &own));
+        assert!(same_build(Some(&own), v));
+    }
+
+    #[test]
+    fn a_build_is_its_version_and_its_file() {
+        let dir =
+            std::env::temp_dir().join(format!("lj-app-analysis-build-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("program");
+        std::fs::write(&exe, b"one").unwrap();
+        let first = build_identity(Some(&exe));
+        assert!(
+            first.starts_with(&format!("{} 3:", env!("CARGO_PKG_VERSION"))),
+            "{first}"
+        );
+        assert_eq!(build_identity(Some(&exe)), first);
+        // Replaced by a new file, as an update does.
+        std::fs::write(dir.join("new"), b"other").unwrap();
+        std::fs::rename(dir.join("new"), &exe).unwrap();
+        assert!(!same_build(Some(&first), &build_identity(Some(&exe))));
+        assert_eq!(build_identity(None), env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            build_identity(Some(&dir.join("missing"))),
+            env!("CARGO_PKG_VERSION")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let refusal = FromWorker::OtherBuild {
+            worker: "b".into(),
+            app: "a".into(),
+        };
+        assert_eq!(decode::<FromWorker>(&encode(&refusal)), Some(refusal));
     }
 
     #[test]

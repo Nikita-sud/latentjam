@@ -45,8 +45,14 @@ pub fn stdout_emit() -> Emit {
     })
 }
 
-/// The process's `main`: lowers its priority, then serves jobs until standard input closes.
+/// The process's `main`: refuses to serve an app of another build (see [`refusal`]), lowers its
+/// priority, then serves jobs until standard input closes.
 pub fn worker_main() -> ExitCode {
+    let app = std::env::var(protocol::APP_BUILD_ENV).ok();
+    let exe = std::env::current_exe().ok();
+    if let Some(refused) = refusal(app.as_deref(), exe.as_deref(), &stdout_emit()) {
+        return refused;
+    }
     lj_platform::prio::lower_this_process();
     let (tx, rx) = mpsc::channel::<Option<ToWorker>>();
     std::thread::Builder::new()
@@ -68,6 +74,24 @@ pub fn worker_main() -> ExitCode {
         .expect("spawn the input thread");
     serve(&rx, &mut ModelEngine::default(), &stdout_emit());
     ExitCode::SUCCESS
+}
+
+/// When this process (the program at `exe`) is not the build of the app that started it (`app`:
+/// the app's [`protocol::APP_BUILD_ENV`]), as after an update installed under a running app: it
+/// says so to the app (which then starts no other) and on stderr, and ends without reading a job
+/// or touching a file. `None`: the same build, go on.
+pub fn refusal(app: Option<&str>, exe: Option<&std::path::Path>, emit: &Emit) -> Option<ExitCode> {
+    let own = protocol::build_identity(exe);
+    if protocol::same_build(app, &own) {
+        return None;
+    }
+    let app = app.unwrap_or("an older LatentJam").to_string();
+    eprintln!(
+        "[analysis] this analysis program ({own}) is not the build of the app that started it \
+         ({app}): LatentJam was updated while it ran; quit it and start it again"
+    );
+    emit(&FromWorker::OtherBuild { worker: own, app });
+    Some(ExitCode::from(2))
 }
 
 /// Serves jobs from `input` (`None`: the input closed) until it closes.

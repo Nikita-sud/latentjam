@@ -47,12 +47,16 @@ pub struct ChildBackend {
 }
 
 impl ChildBackend {
-    /// This program, started with [`WORKER_ARG`](crate::WORKER_ARG).
+    /// This program, started with [`WORKER_ARG`](crate::WORKER_ARG), told which build it is
+    /// started by ([`protocol::APP_BUILD_ENV`]): the file is read now, at the app's start, so a
+    /// program replaced on disk later (an update under a running app) refuses to serve it.
     pub fn this_program() -> std::io::Result<ChildBackend> {
+        let program = std::env::current_exe()?;
+        let build = protocol::build_identity(Some(&program));
         Ok(ChildBackend {
-            program: std::env::current_exe()?,
+            program,
             args: vec![crate::WORKER_ARG.to_string()],
-            envs: Vec::new(),
+            envs: vec![(protocol::APP_BUILD_ENV.to_string(), build)],
         })
     }
 

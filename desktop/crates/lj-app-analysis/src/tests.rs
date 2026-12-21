@@ -20,8 +20,8 @@ use lj_platform::power::Power;
 use crate::backend::{Backend, Sink, WorkerEvent, WorkerHandle};
 use crate::engine::{Engine, Pass};
 use crate::protocol::{FromWorker, Job, JobTrack, ToWorker};
-use crate::service::{Analysis, Config, State, Status, GAVE_UP_REASON};
-use crate::worker::{run_job, serve, Emit, JobEnd};
+use crate::service::{Analysis, Config, State, Status, GAVE_UP_REASON, OTHER_BUILD_REASON};
+use crate::worker::{refusal, run_job, serve, Emit, JobEnd};
 
 // ----- a scratch folder -----
 
@@ -1147,4 +1147,98 @@ fn rebuild_deletes_the_analysis_and_analyses_everything_again() {
         s.state == State::Done
     });
     assert_eq!(s.done, 30, "{s:?}");
+}
+
+// ----- an analysis program of another build -----
+
+/// A backend whose processes are of another build than the app: each refuses at its start, as
+/// `worker_main` does, and ends.
+struct OtherBuild {
+    spawned: Arc<AtomicUsize>,
+}
+
+struct Gone;
+
+impl WorkerHandle for Gone {
+    fn send(&mut self, _: &ToWorker) -> std::io::Result<()> {
+        Err(std::io::Error::other("gone"))
+    }
+    fn close(&mut self) {}
+    fn kill(&mut self) {}
+}
+
+impl Backend for OtherBuild {
+    fn spawn(&mut self, sink: Sink) -> std::io::Result<Box<dyn WorkerHandle>> {
+        self.spawned.fetch_add(1, Ordering::SeqCst);
+        let sink = Arc::new(Mutex::new(sink));
+        std::thread::spawn(move || {
+            let emit: Emit = {
+                let sink = Arc::clone(&sink);
+                Arc::new(move |m: &FromWorker| {
+                    (sink.lock().unwrap())(WorkerEvent::Message(m.clone()));
+                })
+            };
+            let code = refusal(Some("0.0.0-older 1:1"), None, &emit);
+            assert!(code.is_some());
+            (sink.lock().unwrap())(WorkerEvent::Exited { clean: false });
+        });
+        Ok(Box::new(Gone))
+    }
+}
+
+#[test]
+fn a_process_of_the_same_build_is_not_refused() {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let emit: Emit = {
+        let said = Arc::clone(&said);
+        Arc::new(move |m: &FromWorker| said.lock().unwrap().push(m.clone()))
+    };
+    let exe = std::env::current_exe().unwrap();
+    let app = crate::protocol::build_identity(Some(&exe));
+    assert!(refusal(Some(&app), Some(&exe), &emit).is_none());
+    assert!(said.lock().unwrap().is_empty());
+    assert!(refusal(None, Some(&exe), &emit).is_some());
+    assert!(matches!(
+        said.lock().unwrap().as_slice(),
+        [FromWorker::OtherBuild { .. }]
+    ));
+}
+
+/// The program was updated while the app ran: the new analysis program refuses the old app, and
+/// the app stops the analysis with the reason instead of starting it again and again.
+#[test]
+fn an_analysis_program_of_another_build_stops_the_analysis_once() {
+    let music = Scratch::new("otherbuild-music");
+    let data = Scratch::new("otherbuild-data");
+    std::fs::create_dir_all(data.0.join("models")).unwrap();
+    let spawned = Arc::new(AtomicUsize::new(0));
+    let config = Config {
+        data_dir: data.0.clone(),
+        models_dir: Some(data.0.join("models")),
+        backend: Box::new(OtherBuild {
+            spawned: Arc::clone(&spawned),
+        }),
+        workers: 1,
+        memory: None,
+        power: Box::new(|| None),
+        power_every: Duration::from_millis(30),
+        linger: Duration::from_millis(300),
+        restart_delay: Duration::from_millis(20),
+        save_every_ms: None,
+    };
+    let analysis = Analysis::start(config);
+    let tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    analysis.set_library(tracks.clone().into(), [], true);
+    wait_for(&analysis, "the refusal", |s| {
+        s.state == State::Stopped(OTHER_BUILD_REASON.into())
+    });
+    // Many restart delays later: no second process, the same reason.
+    std::thread::sleep(Duration::from_millis(300));
+    analysis.set_library(tracks.into(), [], true);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        analysis.status().state,
+        State::Stopped(OTHER_BUILD_REASON.into())
+    );
 }

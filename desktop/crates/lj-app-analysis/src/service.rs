@@ -265,6 +265,10 @@ impl Persisted {
     }
 }
 
+/// Why the analysis stopped when the program was updated under the running app.
+pub const OTHER_BUILD_REASON: &str =
+    "LatentJam was updated while it was running: quit it and start it again to go on analysing";
+
 /// The reason shown for a file given up on after it ended the analysis process.
 pub const GAVE_UP_REASON: &str =
     "The analysis stopped on this file twice; it is skipped until the file changes";
@@ -505,6 +509,9 @@ struct Scheduler {
     next_power: Instant,
     bare_crashes: u32,
     models_failed: Option<String>,
+    /// The analysis process is another build than this app (the program was updated while the
+    /// app ran): no process is started again until the app is.
+    other_build: Option<String>,
     // The job under way.
     state: State,
     total: usize,
@@ -561,6 +568,7 @@ impl Scheduler {
             next_power: now,
             bare_crashes: 0,
             models_failed: None,
+            other_build: None,
             total: 0,
             analysed: 0,
             to_do: 0,
@@ -759,6 +767,10 @@ impl Scheduler {
         }
         if let Some(error) = &self.models_failed {
             self.state = State::Stopped(error.clone());
+            return;
+        }
+        if let Some(why) = &self.other_build {
+            self.state = State::Stopped(why.clone());
             return;
         }
         let Some(Shelf {
@@ -995,6 +1007,15 @@ impl Scheduler {
                     self.models_failed = Some(error.clone());
                     self.state = State::Stopped(error);
                 }
+                FromWorker::OtherBuild { worker, app } => {
+                    eprintln!(
+                        "[analysis] the analysis program on disk ({worker}) is not this app's \
+                         build ({app}): it was updated while the app ran"
+                    );
+                    let why = OTHER_BUILD_REASON.to_string();
+                    self.other_build = Some(why.clone());
+                    self.state = State::Stopped(why);
+                }
                 FromWorker::Done { cancelled } => {
                     self.jobs_done += 1;
                     if self.job_running() {
@@ -1047,6 +1068,14 @@ impl Scheduler {
                     } else if self.enabled {
                         self.start_job();
                     }
+                    return;
+                }
+                if self.other_build.is_some() {
+                    // It refused before taking a job: nothing to charge, nothing to restart.
+                    self.in_flight.clear();
+                    self.jobs_sent = 0;
+                    self.jobs_done = 0;
+                    self.restart_at = None;
                     return;
                 }
                 let interrupted = self.job_running() || !clean;
