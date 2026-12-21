@@ -47,7 +47,7 @@ pub(crate) fn softmax(x: &Tensor, axis: i64, ctx: &mut Ctx) -> Result<Tensor> {
     };
     let rank = x.shape.len();
     let axis = norm_axis(axis, rank.max(1))?;
-    let mut out = ctx.pool.f32(v.len());
+    let mut out = ctx.pool.f32_dirty(v.len());
     if rank == 0 {
         out[0] = 1.0;
         return Ok(Tensor {
@@ -59,11 +59,14 @@ pub(crate) fn softmax(x: &Tensor, axis: i64, ctx: &mut Ctx) -> Result<Tensor> {
     let inner: usize = x.shape[axis + 1..].iter().product();
     let outer: usize = x.shape[..axis].iter().product();
     if inner == 1 {
-        out.copy_from_slice(v);
-        if d > 0 {
-            for row in out.chunks_mut(d) {
-                mathfn::softmax_row(row);
-            }
+        if let Some(rows) = v.len().checked_div(d) {
+            // row by row
+            super::par_rows(ctx, &mut out, rows, d, 1, super::COST_POLY, &|r0, o| {
+                o.copy_from_slice(&v[r0 * d..r0 * d + o.len()]);
+                for row in o.chunks_mut(d) {
+                    mathfn::softmax_row(row);
+                }
+            });
         }
     } else {
         let mut row = vec![0.0f32; d];
@@ -235,28 +238,35 @@ pub(crate) fn layer_norm(
         return rt("LayerNormalization scale/bias broadcasting other than over the normalised axes is not supported");
     }
     let mut out = ctx.pool.f32_dirty(v.len());
-    if n > 0 {
-        let mut xc = v.chunks_exact(8 * n);
-        let mut oc = out.chunks_exact_mut(8 * n);
+    if let Some(nrows) = v.len().checked_div(n) {
         let fused = squares == Rounding::Fused;
-        for (xr, or) in (&mut xc).zip(&mut oc) {
-            if fused {
-                layer_norm_rows8::<true>(xr, or, &sv, bv.as_deref(), eps);
-            } else {
-                layer_norm_rows8::<false>(xr, or, &sv, bv.as_deref(), eps);
+        let (sv, bv) = (&sv[..], bv.as_deref());
+        // whole rows, eight at a time; pieces of a multiple of eight rows, so the rows go through
+        // the same kernels whatever the thread count (each row's sums are its own either way)
+        let rows = |r0: usize, o: &mut [f32]| {
+            let x = &v[r0 * n..r0 * n + o.len()];
+            let mut xc = x.chunks_exact(8 * n);
+            let mut oc = o.chunks_exact_mut(8 * n);
+            for (xr, or) in (&mut xc).zip(&mut oc) {
+                if fused {
+                    layer_norm_rows8::<true>(xr, or, sv, bv, eps);
+                } else {
+                    layer_norm_rows8::<false>(xr, or, sv, bv, eps);
+                }
             }
-        }
-        for (xr, or) in xc
-            .remainder()
-            .chunks(n)
-            .zip(oc.into_remainder().chunks_mut(n))
-        {
-            if fused {
-                layer_norm_row::<true>(xr, or, &sv, bv.as_deref(), eps);
-            } else {
-                layer_norm_row::<false>(xr, or, &sv, bv.as_deref(), eps);
+            for (xr, or) in xc
+                .remainder()
+                .chunks(n)
+                .zip(oc.into_remainder().chunks_mut(n))
+            {
+                if fused {
+                    layer_norm_row::<true>(xr, or, sv, bv, eps);
+                } else {
+                    layer_norm_row::<false>(xr, or, sv, bv, eps);
+                }
             }
-        }
+        };
+        super::par_rows(ctx, &mut out, nrows, n, 8, super::COST_DIV, &rows);
     }
     Ok(Tensor {
         shape: x.shape.clone(),
@@ -438,8 +448,11 @@ pub(crate) fn gelu(x: &Tensor, ctx: &mut Ctx) -> Result<Tensor> {
     let Data::F32(v) = &x.data else {
         return rt("Gelu needs float input");
     };
-    let mut out = ctx.pool.f32(v.len());
-    gelu_slice(v, &mut out);
+    let mut out = ctx.pool.f32_dirty(v.len());
+    // element by element: pieces of 64 so the vector loop keeps its full steps
+    super::par_rows(ctx, &mut out, v.len(), 1, 64, super::COST_POLY, &|i0, o| {
+        gelu_slice(&v[i0..i0 + o.len()], o)
+    });
     Ok(Tensor {
         shape: x.shape.clone(),
         data: Data::F32(out),

@@ -39,6 +39,67 @@ pub(crate) fn threads_for(threads: usize, units: usize, work: usize, per_thread:
     threads.min(units).min(work / per_thread.max(1)).max(1)
 }
 
+/// Work units (on the scale of [`FLOAT_WORK_PER_THREAD`], about 1/64 ns of one core each) one
+/// element costs in the row-wise and element-wise operators split by [`par_rows`], from their
+/// one-thread times on the text encoder at batch 16: memory-bound copies, IEEE add/mul and
+/// min/max (0.11-0.13 ns), a division or a normalisation step (0.2-0.25 ns), a polynomial (erf,
+/// exp) or a scalar dequantising gather (0.7-1.4 ns).
+pub(crate) const COST_MOVE: usize = 8;
+pub(crate) const COST_DIV: usize = 16;
+pub(crate) const COST_POLY: usize = 64;
+
+/// Splits `out` (`rows` independent rows of `row_len` elements) into contiguous pieces of whole
+/// rows, a multiple of `align` rows each but the last, and runs `f(first_row, piece)` for each on
+/// the session's threads; on the calling thread alone when `rows * row_len * cost` is too little
+/// work to wake a helper. Every element is written by exactly one call with the same arithmetic,
+/// so the cut never changes a value.
+pub(crate) fn par_rows<T: Send>(
+    ctx: &mut Ctx,
+    out: &mut [T],
+    rows: usize,
+    row_len: usize,
+    align: usize,
+    cost: usize,
+    f: &(dyn Fn(usize, &mut [T]) + Sync),
+) {
+    let t = threads_for(
+        ctx.threads,
+        rows.div_ceil(align.max(1)),
+        split_work(rows.saturating_mul(row_len).saturating_mul(cost)),
+        FLOAT_WORK_PER_THREAD,
+    );
+    if t <= 1 || row_len == 0 {
+        f(0, out);
+        return;
+    }
+    #[cfg(test)]
+    SPLITS.with(|s| s.set(s.get() + 1));
+    let align = align.max(1);
+    let per = rows.div_ceil(t).div_ceil(align) * align;
+    ctx.workers
+        .for_chunks(&mut out[..rows * row_len], per * row_len, &|ci, ch| {
+            f(ci * per, ch)
+        });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: split every operator that can be split, whatever its size.
+    pub(crate) static FORCE_SPLIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: how many calls were split over threads.
+    pub(crate) static SPLITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The work estimate the split decisions see (in tests, as large as needed when forced).
+#[inline]
+pub(crate) fn split_work(work: usize) -> usize {
+    #[cfg(test)]
+    if FORCE_SPLIT.with(|f| f.get()) {
+        return usize::MAX;
+    }
+    work
+}
+
 /// Per-run state handed to kernels.
 pub(crate) struct Ctx<'a> {
     pub pool: &'a mut Pool,
@@ -940,6 +1001,260 @@ impl Op {
                     get(5)?,
                     ctx,
                 )?)
+            }
+        }
+    }
+}
+
+/// The operators split over threads by [`par_rows`] against their one-thread results, bit for bit:
+/// sizes large enough to be split at any of the thresholds, cuts that do not fall on vector
+/// boundaries, and NaN, infinities and signed zeros in the inputs.
+#[cfg(test)]
+mod par_tests {
+    use super::*;
+    use crate::contraction::Rounding;
+    use crate::tensor::Data;
+    use crate::workers::Workers;
+
+    fn rng(seed: u32) -> impl FnMut() -> f32 {
+        let mut s = seed;
+        move || {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            ((s >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 12.0
+        }
+    }
+
+    fn floats(n: usize, seed: u32) -> Vec<f32> {
+        let mut r = rng(seed);
+        let mut v: Vec<f32> = (0..n).map(|_| r()).collect();
+        let special = [
+            f32::NAN,
+            f32::INFINITY,
+            -f32::INFINITY,
+            0.0,
+            -0.0,
+            1e-40,
+            -1e30,
+            3.4e38,
+        ];
+        for (i, &x) in special.iter().enumerate() {
+            for k in 0..5 {
+                let j = (i * 7919 + k * 104_729) % n;
+                v[j] = x;
+            }
+        }
+        v
+    }
+
+    fn bits(t: &Tensor) -> Vec<u64> {
+        match &t.data {
+            Data::F32(v) => v.iter().map(|x| u64::from(x.to_bits())).collect(),
+            Data::U8(v) => v.iter().map(|&x| u64::from(x)).collect(),
+            Data::I64(v) => v.iter().map(|&x| x as u64).collect(),
+            _ => panic!("type"),
+        }
+    }
+
+    /// `f` at 1 thread and at 2, 3, 4 and 7 threads give the same tensors.
+    fn same_at_all_threads(what: &str, f: &dyn Fn(&mut Ctx) -> Vec<Tensor>) {
+        let run = |threads: usize| {
+            let mut pool = pool::Pool::default();
+            let mut workers = Workers::new(threads);
+            let mut ctx = Ctx {
+                pool: &mut pool,
+                threads,
+                workers: &mut workers,
+            };
+            f(&mut ctx)
+        };
+        let one = run(1);
+        for t in [2, 3, 4, 7] {
+            FORCE_SPLIT.with(|f| f.set(true));
+            let before = SPLITS.with(|s| s.get());
+            let got = run(t);
+            FORCE_SPLIT.with(|f| f.set(false));
+            assert!(
+                SPLITS.with(|s| s.get()) > before,
+                "{what}: nothing was split at {t} threads"
+            );
+            assert_eq!(one.len(), got.len());
+            for (a, b) in one.iter().zip(&got) {
+                assert_eq!(a.shape, b.shape, "{what}");
+                assert!(bits(a) == bits(b), "{what}: {t} threads differ from 1");
+            }
+        }
+    }
+
+    fn t(shape: &[usize], v: Vec<f32>) -> Tensor {
+        Tensor::from_f32(shape.to_vec(), v).unwrap()
+    }
+
+    #[test]
+    fn row_and_element_operators_do_not_depend_on_threads() {
+        let big = [16usize, 48, 768];
+        let n: usize = big.iter().product::<usize>();
+        let x = t(&big, floats(n, 1));
+        same_at_all_threads("gelu", &|c| vec![nn::gelu(&x, c).unwrap()]);
+        // odd lengths: cuts inside the 16-wide vector loop
+        let odd = t(&[1, 300_007], floats(300_007, 2));
+        same_at_all_threads("gelu odd", &|c| vec![nn::gelu(&odd, c).unwrap()]);
+        for (shape, axis) in [(vec![64usize, 4, 48, 48], -1i64), (vec![331, 1009], 1)] {
+            let n = shape.iter().product();
+            let s = t(&shape, floats(n, 3));
+            same_at_all_threads("softmax", &|c| vec![nn::softmax(&s, axis, c).unwrap()]);
+        }
+        let ln = t(&[16, 48 * 4 + 3, 256], floats(16 * 195 * 256, 4));
+        let sc = t(&[256], floats(256, 5));
+        let bi = t(&[256], floats(256, 6));
+        for squares in [Rounding::Fused, Rounding::Separate] {
+            for bias in [Some(&bi), None] {
+                same_at_all_threads("layer norm", &|c| {
+                    vec![nn::layer_norm(&ln, &sc, bias, -1, 1e-12, squares, c).unwrap()]
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_quantize_does_not_depend_on_threads() {
+        let n = 16 * 48 * 768 + 13;
+        let mut cases = vec![floats(n, 7)];
+        // the extremes in different pieces, zeros of both signs at the minimum, NaN everywhere
+        let mut v = floats(n, 8);
+        for x in v.iter_mut() {
+            *x = x.abs();
+        }
+        v[5] = 0.0;
+        v[n - 3] = -0.0;
+        cases.push(v.clone());
+        v[5] = -0.0;
+        v[n - 3] = 0.0;
+        cases.push(v);
+        let mut v = vec![f32::NAN; n];
+        v[n / 2] = 2.5;
+        cases.push(v);
+        cases.push(vec![f32::NAN; n]);
+        let mut v: Vec<f32> = floats(n, 9).into_iter().map(|x| -x.abs() - 1.0).collect();
+        v[n - 1] = f32::INFINITY;
+        cases.push(v);
+        for v in cases {
+            let x = t(&[n], v);
+            same_at_all_threads("dynamic quantize", &|c| {
+                quant::dynamic_quantize_linear(&x, c).unwrap()
+            });
+        }
+    }
+
+    #[test]
+    fn binary_and_transpose_do_not_depend_on_threads() {
+        let shapes: [(&[usize], &[usize]); 7] = [
+            (&[16, 4, 48, 48], &[16, 1, 1, 48]),
+            (&[16, 48, 256], &[256]),
+            (&[16, 48, 256], &[16, 48, 256]),
+            (&[1, 4, 48, 48], &[16, 1, 48, 48]),
+            (&[33, 5, 1, 999], &[1, 5, 7, 1]),
+            (&[17, 3001], &[1]),
+            (&[1], &[23, 4099]),
+        ];
+        for (i, (sa, sb)) in shapes.iter().enumerate() {
+            let a = t(sa, floats(sa.iter().product(), 10 + i as u32));
+            let b = t(sb, floats(sb.iter().product(), 20 + i as u32));
+            for op in [BinOp::Add, BinOp::Mul, BinOp::Div] {
+                same_at_all_threads("binary", &|c| {
+                    vec![
+                        elementwise::binary(op, &a, &b, c).unwrap(),
+                        elementwise::binary(op, &b, &a, c).unwrap(),
+                    ]
+                });
+            }
+        }
+        let x = t(&[16, 48, 4, 64], floats(16 * 48 * 256, 30));
+        let y = t(&[37, 3, 29, 41], floats(37 * 3 * 29 * 41, 31));
+        let u = Tensor::new(
+            vec![16, 48, 4, 64],
+            Data::U8((0..16 * 48 * 256).map(|i| (i * 31 % 251) as u8).collect()),
+        )
+        .unwrap();
+        for perm in [
+            vec![0i64, 2, 1, 3],
+            vec![0, 2, 3, 1],
+            vec![0, 1, 3, 2],
+            vec![3, 2, 1, 0],
+            vec![1, 0, 2, 3],
+        ] {
+            for src in [&x, &y, &u] {
+                same_at_all_threads("transpose", &|c| {
+                    vec![shape::transpose(src, Some(&perm), c).unwrap()]
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn gather_block_quantized_does_not_depend_on_threads() {
+        let (rows, cols) = (1000usize, 128usize);
+        let data = Tensor::new(
+            vec![rows, cols],
+            Data::U8((0..rows * cols).map(|i| (i * 37 % 256) as u8).collect()),
+        )
+        .unwrap();
+        let scales = t(&[rows, 8], floats(rows * 8, 40));
+        let ids = Tensor::from_i64(
+            vec![16, 48],
+            (0..16 * 48)
+                .map(|i| (i * 131 % 1000) as i64 - 500)
+                .collect(),
+        )
+        .unwrap();
+        same_at_all_threads("gather block quantized", &|c| {
+            vec![
+                quant::gather_block_quantized(&data, &ids, &scales, None, 4, 32, 0, -1, c).unwrap(),
+            ]
+        });
+    }
+
+    #[test]
+    fn int_matmul_to_float_does_not_depend_on_threads() {
+        let (m, k, n) = (16 * 48 + 5, 259usize, 203usize);
+        let bq = Tensor::new(
+            vec![k, n],
+            Data::I8((0..k * n).map(|i| (i * 97 % 255) as i8).collect()),
+        )
+        .unwrap();
+        let zb = Tensor::new(vec![], Data::I8(vec![0])).unwrap();
+        let ib = matmul::IntB::prepare(Some(&bq), Some(&zb), true).unwrap();
+        let au = Tensor::new(
+            vec![m, k],
+            Data::U8((0..m * k).map(|i| (i * 31 % 256) as u8).collect()),
+        )
+        .unwrap();
+        let ai = Tensor::new(
+            vec![m, k],
+            Data::I8((0..m * k).map(|i| (i * 29 % 256) as u8 as i8).collect()),
+        )
+        .unwrap();
+        let zu = Tensor::new(vec![], Data::U8(vec![131])).unwrap();
+        let zi = Tensor::new(vec![], Data::I8(vec![-3])).unwrap();
+        let scale = t(&[], vec![0.000_123_4]);
+        let bias = t(&[n], floats(n, 50));
+        for (a, za) in [(&au, &zu), (&ai, &zi)] {
+            for epilogue in [Rounding::Fused, Rounding::Separate] {
+                for b in [Some(&bias), None] {
+                    same_at_all_threads("int matmul to float", &|c| {
+                        vec![matmul::matmul_integer_to_float(
+                            a,
+                            &bq,
+                            Some(za),
+                            Some(&zb),
+                            Some(&ib),
+                            &scale,
+                            b,
+                            epilogue,
+                            c,
+                        )
+                        .unwrap()]
+                    });
+                }
             }
         }
     }

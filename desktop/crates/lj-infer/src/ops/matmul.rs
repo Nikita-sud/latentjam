@@ -422,6 +422,182 @@ fn sgemm_rows(
     }
 }
 
+/// Columns per block of the direct kernel (no packing).
+#[cfg(target_arch = "aarch64")]
+const DN: usize = 8;
+
+/// Whether [`sgemm_direct`] takes a product: one K block (`k <= bk`), N a multiple of [`DN`], and
+/// K short enough that packing A and B costs more than reading them in place.
+#[cfg(target_arch = "aarch64")]
+fn direct_fits(n: usize, k: usize, bk: usize) -> bool {
+    k > 0 && k <= bk && k <= 64 && n >= DN && n.is_multiple_of(DN)
+}
+
+/// Rows `[0, m)` of `C = alpha * A * B (+ bias)` with A (`m x k`, row stride `lda`) and B
+/// (`k x n`, row-major) read in place, for one K block. Per element the tile's arithmetic: one
+/// fma chain from +0 over increasing K, then `acc * alpha` or `fma(acc, alpha, bias)`. The
+/// portable twin of `direct_rows_neon` (the tests' reference; without NEON the packed tiles run,
+/// which compute the same).
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn direct_rows_plain(
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    for r in 0..m {
+        let ar = &a[r * lda..r * lda + k];
+        for j in 0..n {
+            let mut acc = 0.0f32;
+            for (kk, &x) in ar.iter().enumerate() {
+                acc = x.mul_add(b[kk * n + j], acc);
+            }
+            let mut res = 0.0f32;
+            combine(&mut res, acc, alpha, true, bias.map(|bb| bb[j]));
+            out[r * n + j] = res;
+        }
+    }
+}
+
+/// NEON: `R` rows by 8 columns in registers; A is loaded four K values at a time per row and used
+/// by lane, B rows straight from the row-major matrix. The fma per step is `tile_neon`'s
+/// (`vfmaq_laneq_f32(acc, b, a)`, one rounding), the epilogue its first-block one.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn direct_block_neon<const R: usize>(
+    a: *const f32,
+    lda: usize,
+    b: *const f32,
+    out: *mut f32,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    use std::arch::aarch64::*;
+    let valpha = vdupq_n_f32(alpha);
+    let k4 = k / 4 * 4;
+    let mut j0 = 0;
+    while j0 < n {
+        let z = vdupq_n_f32(0.0);
+        let mut acc = [[z; 2]; R];
+        let mut kk = 0;
+        while kk < k4 {
+            let mut av = [z; R];
+            for (r, v) in av.iter_mut().enumerate() {
+                *v = vld1q_f32(a.add(r * lda + kk));
+            }
+            macro_rules! step {
+                ($l:expr) => {
+                    let bq = b.add((kk + $l) * n + j0);
+                    let b0 = vld1q_f32(bq);
+                    let b1 = vld1q_f32(bq.add(4));
+                    for r in 0..R {
+                        acc[r][0] = vfmaq_laneq_f32::<$l>(acc[r][0], b0, av[r]);
+                        acc[r][1] = vfmaq_laneq_f32::<$l>(acc[r][1], b1, av[r]);
+                    }
+                };
+            }
+            step!(0);
+            step!(1);
+            step!(2);
+            step!(3);
+            kk += 4;
+        }
+        while kk < k {
+            let bq = b.add(kk * n + j0);
+            let b0 = vld1q_f32(bq);
+            let b1 = vld1q_f32(bq.add(4));
+            for r in 0..R {
+                let av = vdupq_n_f32(*a.add(r * lda + kk));
+                acc[r][0] = vfmaq_laneq_f32::<0>(acc[r][0], b0, av);
+                acc[r][1] = vfmaq_laneq_f32::<0>(acc[r][1], b1, av);
+            }
+            kk += 1;
+        }
+        for (r, accr) in acc.iter().enumerate() {
+            for (c, &v) in accr.iter().enumerate() {
+                let res = match bias {
+                    Some(bb) => vfmaq_f32(vld1q_f32(bb.as_ptr().add(j0 + 4 * c)), v, valpha),
+                    None => vmulq_f32(v, valpha),
+                };
+                vst1q_f32(out.add(r * n + j0 + 4 * c), res);
+            }
+        }
+        j0 += DN;
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn direct_rows_neon(
+    a: &[f32],
+    lda: usize,
+    b: &[f32],
+    out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+) {
+    assert!(n.is_multiple_of(DN) && k > 0 && lda >= k);
+    assert!(m == 0 || (a.len() >= (m - 1) * lda + k && out.len() >= m * n));
+    assert!(b.len() >= k * n && bias.is_none_or(|bb| bb.len() >= n));
+    let (pa, pb, po) = (a.as_ptr(), b.as_ptr(), out.as_mut_ptr());
+    let mut r = 0;
+    while r + 8 <= m {
+        direct_block_neon::<8>(pa.add(r * lda), lda, pb, po.add(r * n), n, k, alpha, bias);
+        r += 8;
+    }
+    while r < m {
+        direct_block_neon::<1>(pa.add(r * lda), lda, pb, po.add(r * n), n, k, alpha, bias);
+        r += 1;
+    }
+}
+
+/// [`direct_rows_neon`] on its rows split over threads, as [`sgemm_packed_mt`] splits.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+fn sgemm_direct(
+    a: &[f32],
+    b: &[f32],
+    out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+    alpha: f32,
+    bias: Option<&[f32]>,
+    workers: &mut Workers,
+) {
+    let t = super::threads_for(
+        workers.threads(),
+        m.div_ceil(MR),
+        m * n * k,
+        super::FLOAT_WORK_PER_THREAD,
+    );
+    // SAFETY (both calls): NEON was detected at run time (the caller checks); bounds are
+    // asserted inside.
+    if t <= 1 {
+        unsafe { direct_rows_neon(a, k, b, out, m, n, k, alpha, bias) };
+        return;
+    }
+    let rows = m.div_ceil(t).div_ceil(MR) * MR;
+    workers.for_chunks(out, rows * n, &|ci, chunk| {
+        let r0 = ci * rows;
+        let mr = chunk.len() / n;
+        unsafe { direct_rows_neon(&a[r0 * k..], k, b, chunk, mr, n, k, alpha, bias) };
+    });
+}
+
 /// Whether the SIMD tiles are used (`LJ_INFER_NO_SIMD=1` turns them off).
 fn simd_on() -> bool {
     let f = features();
@@ -823,6 +999,33 @@ fn gemm_like(
             }
         }
     }
+    // short K and N in whole 8-column blocks: A and B read in place, no packing
+    #[cfg(target_arch = "aarch64")]
+    if simd
+        && features().neon
+        && b_shared
+        && !trans_a
+        && !trans_b
+        && a.shape.len() >= 2
+        && b.shape.len() == 2
+        && direct_fits(n, k, bk)
+    {
+        sgemm_direct(
+            av,
+            &bv[..b_mat],
+            &mut out,
+            nb * m,
+            n,
+            k,
+            alpha,
+            bias_v,
+            ctx.workers,
+        );
+        return Ok(Tensor {
+            shape,
+            data: Data::F32(out),
+        });
+    }
     if pre.is_some() {
         // packed at load
     } else if b_shared {
@@ -878,6 +1081,9 @@ fn gemm_like(
         }
     }
     let lda = if trans_a { m } else { k };
+    // each batch's A and B read in place (attention's products: K <= 64, N a multiple of 8)
+    #[cfg(target_arch = "aarch64")]
+    let direct = simd && features().neon && !trans_a && !trans_b && direct_fits(n, k, bk);
     let run = |range: std::ops::Range<usize>, out: &mut [f32]| {
         let mut apanel = Vec::new();
         let mut own_bp = Vec::new();
@@ -885,6 +1091,14 @@ fn gemm_like(
         for (i, bi) in range.enumerate() {
             let (ao, bo) = offs[bi];
             let am = &av[ao * a_mat..(ao + 1) * a_mat];
+            #[cfg(target_arch = "aarch64")]
+            if direct {
+                let bm = &bv[bo * b_mat..(bo + 1) * b_mat];
+                let o = &mut out[i * m * n..(i + 1) * m * n];
+                // SAFETY: NEON was detected at run time; bounds are asserted inside.
+                unsafe { direct_rows_neon(am, k, bm, o, m, n, k, alpha, bias_v) };
+                continue;
+            }
             let bpp: &[f32] = if b_shared {
                 bp
             } else {
@@ -1025,16 +1239,10 @@ fn int_gemm_packed(
     let kp = ib.pb.kp;
     let lay = ib.pb.layout;
     let mut packed = vec![0i8; igemm::a_len(m, kp)];
-    // a - za = a' + off, with a' the int8 operand below
+    // a - za = a' + off, with a' the int8 operand packed below
     let off = match &a.data {
-        Data::U8(v) => {
-            igemm::pack_u8(v, k, m, k, lay, kp, &mut packed);
-            128 - za
-        }
-        Data::I8(v) => {
-            igemm::pack_a(v, k, m, k, lay, kp, &mut packed);
-            -za
-        }
+        Data::U8(_) => 128 - za,
+        Data::I8(_) => -za,
         _ => {
             return rt(format!(
                 "MatMulInteger needs 8-bit inputs, got {:?}",
@@ -1042,28 +1250,42 @@ fn int_gemm_packed(
             ))
         }
     };
-    let mut out = ctx.pool.i32(m * n);
+    // Rows [r0, r0 + rows): pack A, multiply, add the zero-point term; every row on its own, so
+    // how the rows are cut between threads never changes a value.
+    let part = |r0: usize, pk: &mut [i8], acc: &mut [i32]| {
+        let r = acc.len() / n.max(1);
+        match &a.data {
+            Data::U8(v) => igemm::pack_u8(&v[r0 * k..], k, r, k, lay, kp, pk),
+            Data::I8(v) => igemm::pack_a(&v[r0 * k..(r0 + r) * k], k, r, k, lay, kp, pk),
+            _ => unreachable!("checked above"),
+        }
+        igemm::gemm(pk, r, &ib.pb, acc, n);
+        if off != 0 {
+            for row in acc.chunks_mut(n) {
+                add_scaled(row, off, &ib.colsum);
+            }
+        }
+    };
+    let mut out = ctx.pool.i32_dirty(m * n);
     let t = super::threads_for(
         ctx.threads,
         m.div_ceil(igemm::P),
         m * n * k,
         super::INT_WORK_PER_THREAD,
     );
-    if t <= 1 {
-        igemm::gemm(&packed, m, &ib.pb, &mut out, n);
+    if m == 0 || n == 0 {
+        out.fill(0);
+    } else if t <= 1 {
+        part(0, &mut packed, &mut out);
     } else {
-        let panels = m.div_ceil(igemm::P).div_ceil(t);
-        let rows = panels * igemm::P;
-        let packed = &packed;
-        ctx.workers.for_chunks(&mut out, rows * n, &|ci, chunk| {
-            let r = chunk.len() / n;
-            igemm::gemm(&packed[ci * rows * kp..], r, &ib.pb, chunk, n)
+        let rows = m.div_ceil(igemm::P).div_ceil(t) * igemm::P;
+        let pks = crate::workers::chunks(&mut packed, rows * kp);
+        let outs = crate::workers::chunks(&mut out, rows * n);
+        ctx.workers.run(outs.len(), &|i| {
+            let mut pk = pks[i].lock().unwrap_or_else(|e| e.into_inner());
+            let mut o = outs[i].lock().unwrap_or_else(|e| e.into_inner());
+            part(i * rows, &mut pk, &mut o)
         });
-    }
-    if off != 0 && n > 0 {
-        for row in out.chunks_mut(n) {
-            add_scaled(row, off, &ib.colsum);
-        }
     }
     let mut shape = a.shape[..a.shape.len() - 1].to_vec();
     shape.push(n);
@@ -1273,16 +1495,30 @@ pub(crate) fn matmul_integer_to_float(
         },
         None => None,
     };
-    let mut out = ctx.pool.f32(acc.len());
+    let mut out = ctx.pool.f32_dirty(acc.len());
     if sv.len() == 1 {
         let s = sv[0];
-        for (row_o, row_a) in out.chunks_mut(n.max(1)).zip(acc.chunks(n.max(1))) {
-            if epilogue == Rounding::Fused {
-                scale_row::<true>(row_a, s, bias_v, row_o);
-            } else {
-                scale_row::<false>(row_a, s, bias_v, row_o);
+        let nn = n.max(1);
+        // row by row, rows split over the threads
+        let rows = |r0: usize, o: &mut [f32]| {
+            let a = &acc[r0 * nn..r0 * nn + o.len()];
+            for (row_o, row_a) in o.chunks_mut(nn).zip(a.chunks(nn)) {
+                if epilogue == Rounding::Fused {
+                    scale_row::<true>(row_a, s, bias_v, row_o);
+                } else {
+                    scale_row::<false>(row_a, s, bias_v, row_o);
+                }
             }
-        }
+        };
+        super::par_rows(
+            ctx,
+            &mut out,
+            acc.len() / nn,
+            nn,
+            1,
+            super::COST_MOVE,
+            &rows,
+        );
     } else {
         // Not a fused pattern ORT supports: keep the separate roundings of Cast -> Mul -> Add.
         let sshape = scale.shape.clone();
@@ -1503,6 +1739,146 @@ mod tests {
                 let mut got3 = vec![0.0; m * n];
                 sgemm_mt(&a, k, &b, &mut got3, m, n, k, bk, alpha, bias, 3);
                 assert_eq!(got, got3);
+            }
+        }
+    }
+
+    #[test]
+    fn direct_kernel_matches_tiles() {
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (m, k, n) in [
+            (1usize, 32usize, 64usize),
+            (37, 32, 64),
+            (1001, 32, 64),
+            (9, 1, 8),
+            (15, 3, 16),
+            (16, 5, 24),
+            (8, 31, 8),
+            (23, 64, 40),
+            (3, 4, 8),
+        ] {
+            let mut a = rnd(m * k, 3 + m as u64);
+            let mut b = rnd(k * n, 5 + k as u64);
+            for (i, x) in [f32::INFINITY, -f32::INFINITY, -0.0, 0.0, 1e-42, -3e38, 3e38]
+                .iter()
+                .enumerate()
+            {
+                a[(i * 7919) % (m * k)] = *x;
+                b[(i * 104_729) % (k * n)] = *x;
+            }
+            let bias: Vec<f32> = (0..n).map(|j| j as f32 * 0.25 - 3.0).collect();
+            for alpha in [1.0f32, 0.5, -1.75] {
+                for bv in [None, Some(&bias[..])] {
+                    let mut want = vec![0.0f32; m * n];
+                    sgemm_plain(&a, k, &b, &mut want, m, n, k, PACKED_BK, alpha, bv);
+                    let mut tiles = vec![0.0f32; m * n];
+                    sgemm_mt(&a, k, &b, &mut tiles, m, n, k, PACKED_BK, alpha, bv, 1);
+                    let mut plain = vec![1.0f32; m * n];
+                    direct_rows_plain(&a, k, &b, &mut plain, m, n, k, alpha, bv);
+                    assert_eq!(bits(&want), bits(&plain), "plain m {m} k {k} n {n}");
+                    assert_eq!(bits(&want), bits(&tiles), "tiles m {m} k {k} n {n}");
+                    #[cfg(target_arch = "aarch64")]
+                    if features().neon {
+                        for threads in [1, 3] {
+                            let mut got = vec![2.0f32; m * n];
+                            sgemm_direct(
+                                &a,
+                                &b,
+                                &mut got,
+                                m,
+                                n,
+                                k,
+                                alpha,
+                                bv,
+                                &mut Workers::new(threads),
+                            );
+                            assert_eq!(bits(&want), bits(&got), "neon m {m} k {k} n {n}");
+                        }
+                    }
+                }
+            }
+            // NaN: the SIMD tile and the direct kernel use the same instruction per step
+            a[1 % (m * k)] = f32::NAN;
+            b[2 % (k * n)] = -f32::NAN;
+            #[cfg(target_arch = "aarch64")]
+            if features().neon {
+                let mut tiles = vec![0.0f32; m * n];
+                sgemm_mt(&a, k, &b, &mut tiles, m, n, k, PACKED_BK, 1.0, None, 1);
+                let mut got = vec![0.0f32; m * n];
+                sgemm_direct(&a, &b, &mut got, m, n, k, 1.0, None, &mut Workers::new(1));
+                assert_eq!(bits(&tiles), bits(&got), "NaN m {m} k {k} n {n}");
+            }
+            let mut want = vec![0.0f32; m * n];
+            sgemm_plain(&a, k, &b, &mut want, m, n, k, PACKED_BK, 1.0, None);
+            let mut plain = vec![0.0f32; m * n];
+            direct_rows_plain(&a, k, &b, &mut plain, m, n, k, 1.0, None);
+            // the scalar loops' NaN sign depends on how the compiler orders the fma's operands
+            // (the tile's plain loop is vectorised, this one is not): NaN compared as NaN
+            let canon = |v: &[f32]| {
+                v.iter()
+                    .map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(canon(&want), canon(&plain), "NaN plain m {m} k {k} n {n}");
+        }
+    }
+
+    #[test]
+    fn batched_matmul_matches_per_batch_tiles() {
+        use crate::ops::pool::Pool;
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (ab, bb, m, k, n) in [
+            (vec![2usize, 3], vec![2usize, 3], 48usize, 64usize, 48usize),
+            (vec![2, 3], vec![1, 3], 48, 48, 64),
+            (vec![5], vec![5], 7, 13, 16),
+            (vec![4], vec![4], 9, 70, 8),
+        ] {
+            let nb: usize = ab.iter().product();
+            let bn: usize = bb.iter().product();
+            let mut a = rnd(nb * m * k, 11);
+            let mut b = rnd(bn * k * n, 12);
+            a[3] = f32::INFINITY;
+            a[40] = -0.0;
+            b[7] = -f32::INFINITY;
+            b[9] = 3e38;
+            let mut ash = ab.clone();
+            ash.extend([m, k]);
+            let mut bsh = bb.clone();
+            bsh.extend([k, n]);
+            let at = Tensor::from_f32(ash, a.clone()).unwrap();
+            let bt = Tensor::from_f32(bsh, b.clone()).unwrap();
+            let bk = sgemm_block_k(m, n, k, false, false, 1.0);
+            let mut want = vec![0.0f32; nb * m * n];
+            for i in 0..nb {
+                // b's batch index under broadcasting of the leading axis
+                let bi = if bn == nb { i } else { i % bn };
+                sgemm_plain(
+                    &a[i * m * k..],
+                    k,
+                    &b[bi * k * n..(bi + 1) * k * n],
+                    &mut want[i * m * n..(i + 1) * m * n],
+                    m,
+                    n,
+                    k,
+                    bk,
+                    1.0,
+                    None,
+                );
+            }
+            for threads in [1, 3] {
+                let mut pool = Pool::default();
+                let mut workers = Workers::new(threads);
+                let mut ctx = Ctx {
+                    pool: &mut pool,
+                    threads,
+                    workers: &mut workers,
+                };
+                let got = matmul(&at, &bt, 1.0, false, false, false, None, &mut ctx).unwrap();
+                assert_eq!(
+                    bits(&want),
+                    bits(got.as_f32().unwrap()),
+                    "{ab:?} m {m} k {k} n {n} threads {threads}"
+                );
             }
         }
     }

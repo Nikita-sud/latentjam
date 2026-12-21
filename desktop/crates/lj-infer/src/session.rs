@@ -82,7 +82,9 @@ impl<'m> Session<'m> {
 
     /// Runs the model; returns the outputs in graph order with their names.
     pub fn run(&mut self, inputs: &[(&str, TensorView)]) -> Result<Outputs> {
-        self.run_inner(inputs, None)
+        let r = self.run_inner(inputs, None);
+        self.pool.settle();
+        r
     }
 
     /// Runs the model and calls `hook` after every node with its outputs (the debug trace).
@@ -91,7 +93,9 @@ impl<'m> Session<'m> {
         inputs: &[(&str, TensorView)],
         hook: &mut dyn FnMut(&NodeEvent),
     ) -> Result<Outputs> {
-        self.run_inner(inputs, Some(hook))
+        let r = self.run_inner(inputs, Some(hook));
+        self.pool.settle();
+        r
     }
 
     /// Runs the model and returns every node output (by value name) besides the model outputs.
@@ -105,7 +109,7 @@ impl<'m> Session<'m> {
         Ok((outs, all))
     }
 
-    /// Frees the idle buffers and the shape cache (the next run allocates again).
+    /// Frees the idle buffers and the shape cache (the next run allocates again, as a first run).
     pub fn release_memory(&mut self) {
         self.pool.clear();
         self.cache.clear();

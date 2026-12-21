@@ -539,22 +539,42 @@ pub(crate) fn transpose(x: &Tensor, perm: Option<&[i64]>, ctx: &mut Ctx) -> Resu
         let mut d = T::alloc_dirty(ctx.pool, n);
         if swap2 {
             let (r, c) = (rshape[rr - 2], rshape[rr - 1]);
-            if r * c > 0 {
-                for (sb, db) in src[..n].chunks_exact(r * c).zip(d.chunks_exact_mut(r * c)) {
-                    transpose_tiles(sb, r, c, db);
-                }
+            if let Some(batches) = n.checked_div(r * c) {
+                // batch by batch, batches split over the threads
+                super::par_rows(ctx, &mut d, batches, r * c, 1, super::COST_MOVE, &|b0, o| {
+                    let s = &src[b0 * r * c..b0 * r * c + o.len()];
+                    for (sb, db) in s.chunks_exact(r * c).zip(o.chunks_exact_mut(r * c)) {
+                        transpose_tiles(sb, r, c, db);
+                    }
+                });
             }
             return Ok(Tensor { shape, data: T::wrap(d) });
         }
-        for_each_run(&oshape, [&st], |o, [off], [inner], len| {
-            if inner == 1 {
-                d[o..o + len].copy_from_slice(&src[off..off + len]);
-            } else {
-                for (j, v) in d[o..o + len].iter_mut().enumerate() {
-                    *v = src[off + j * inner];
-                }
-            }
-        });
+        // the output's first (merged) axis split over the threads: rows [o0, o0 + k) are the
+        // same walk over [k, rest] with the source offset by o0 * st[0]
+        let rows = if rr >= 2 { oshape[0] } else { 1 };
+        if n > 0 {
+            let row_len = n / rows;
+            super::par_rows(ctx, &mut d, rows, row_len, 1, super::COST_MOVE, &|o0, dd| {
+                let mut sub = oshape.clone();
+                let base = if rr >= 2 {
+                    sub[0] = dd.len() / row_len;
+                    o0 * st[0]
+                } else {
+                    0
+                };
+                for_each_run(&sub, [&st], |o, [off], [inner], len| {
+                    let off = base + off;
+                    if inner == 1 {
+                        dd[o..o + len].copy_from_slice(&src[off..off + len]);
+                    } else {
+                        for (j, v) in dd[o..o + len].iter_mut().enumerate() {
+                            *v = src[off + j * inner];
+                        }
+                    }
+                });
+            });
+        }
         T::wrap(d)
     });
     Ok(Tensor { shape, data })

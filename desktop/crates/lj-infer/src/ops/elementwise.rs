@@ -174,6 +174,52 @@ fn binary_f32(
     });
 }
 
+/// [`binary_f32`] cut along the output's first axis into pieces for the session's threads (when
+/// the tensor is large): each piece is the same broadcast over a smaller first dimension, an
+/// input with that axis sliced to the piece's rows and an input broadcast along it (lower rank,
+/// or size 1) passed whole. Every element is the one IEEE operation of its two inputs, whichever
+/// piece computes it.
+#[allow(clippy::too_many_arguments)]
+fn par_binary_f32(
+    op: BinOp,
+    a: &[f32],
+    ash: &[usize],
+    b: &[f32],
+    bsh: &[usize],
+    shape: &[usize],
+    dst: &mut [f32],
+    ctx: &mut Ctx,
+) {
+    let rows = shape.first().copied().unwrap_or(1);
+    if shape.len() < 2 || rows < 2 || dst.is_empty() {
+        return binary_f32(op, a, ash, b, bsh, shape, dst);
+    }
+    let row_len = dst.len() / rows;
+    let rank = shape.len();
+    // the rows [r0, r0 + k) of an input, with its shape
+    let part = |v: &'_ [f32], sh: &'_ [usize], r0: usize, k: usize| -> (usize, usize, Vec<usize>) {
+        if sh.len() == rank && sh[0] == rows {
+            let inner = v.len() / rows;
+            let mut s = sh.to_vec();
+            s[0] = k;
+            (r0 * inner, (r0 + k) * inner, s)
+        } else {
+            (0, v.len(), sh.to_vec())
+        }
+    };
+    super::par_rows(ctx, dst, rows, row_len, 1, super::COST_MOVE, &|r0, d| {
+        let k = d.len() / row_len;
+        if k == rows {
+            return binary_f32(op, a, ash, b, bsh, shape, d);
+        }
+        let (a0, a1, sa) = part(a, ash, r0, k);
+        let (b0, b1, sb) = part(b, bsh, r0, k);
+        let mut so = shape.to_vec();
+        so[0] = k;
+        binary_f32(op, &a[a0..a1], &sa, &b[b0..b1], &sb, &so, d);
+    });
+}
+
 pub(crate) fn binary(op: BinOp, a: &Tensor, b: &Tensor, ctx: &mut Ctx) -> Result<Tensor> {
     let shape = broadcast_shapes(&[&a.shape, &b.shape])?;
     let n = numel(&shape)?;
@@ -201,7 +247,7 @@ pub(crate) fn binary(op: BinOp, a: &Tensor, b: &Tensor, ctx: &mut Ctx) -> Result
     let data = match (op, &a.data, &b.data) {
         (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, Data::F32(x), Data::F32(y)) => {
             let mut d = ctx.pool.f32_dirty(n);
-            binary_f32(op, x, ash, y, bsh, &shape, &mut d);
+            par_binary_f32(op, x, ash, y, bsh, &shape, &mut d, ctx);
             Data::F32(d)
         }
         (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, Data::I64(x), Data::I64(y)) => {

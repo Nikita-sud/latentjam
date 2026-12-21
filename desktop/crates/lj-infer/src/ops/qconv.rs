@@ -214,7 +214,9 @@ fn scalar_u8(t: Option<&Tensor>, what: &str) -> Result<i32> {
 }
 
 /// One depthwise output pixel: `acc[c] = bias[c] + sum over taps (x[off + c] - x_zp) * w[t][c]`.
-/// `taps` lists (input offset, tap index) of the taps inside the image. The portable twin.
+/// `taps` lists (input offset, tap index) of the taps inside the image: the per-pixel form that
+/// [`dw_run`] replaced, kept as the tests' reference.
+#[cfg(test)]
 fn dw_pixel_plain(
     acc: &mut [i32],
     img: &[u8],
@@ -234,73 +236,215 @@ fn dw_pixel_plain(
     }
 }
 
-/// NEON: 16 channels at a time in registers over all taps, widening multiply-accumulate.
-#[cfg(target_arch = "aarch64")]
-#[target_feature(enable = "neon")]
-unsafe fn dw_pixel_neon(
-    acc: &mut [i32],
-    img: &[u8],
-    taps: &[(usize, usize)],
+/// A run of depthwise output pixels along one output row whose taps all lie inside the image
+/// horizontally (the rows of taps that fall into the vertical padding are left out of `taps`).
+/// Pixel `i` of the run reads channel vectors at `base + i * step + rel` for each `(rel, tap)`.
+#[derive(Clone, Copy)]
+struct DwRun<'a> {
+    img: &'a [u8],
+    base: usize,
+    step: usize,
+    taps: &'a [(usize, usize)],
+}
+
+/// The portable twin of `dw_run_neon`: per pixel and channel the sum of the old per-pixel kernel
+/// (bias first, then the taps in order, wrapping) and the requantisation of
+/// [`super::requant::row_plain`].
+fn dw_run_plain(
+    dst: &mut [u8],
+    run: DwRun,
     w: &[i16],
     bias: &[i32],
     xzp: i32,
+    rq: &super::requant::Requant,
 ) {
-    use std::arch::aarch64::*;
-    let m = acc.len();
-    assert!(bias.len() >= m);
-    for &(off, t) in taps {
-        assert!(off + m <= img.len() && (t + 1) * m <= w.len());
-    }
-    let vz8 = vdup_n_u8(xzp as u8);
-    let vz16 = vdupq_n_u8(xzp as u8);
-    let mut c0 = 0;
-    while c0 + 16 <= m {
-        let mut a0 = vld1q_s32(bias.as_ptr().add(c0));
-        let mut a1 = vld1q_s32(bias.as_ptr().add(c0 + 4));
-        let mut a2 = vld1q_s32(bias.as_ptr().add(c0 + 8));
-        let mut a3 = vld1q_s32(bias.as_ptr().add(c0 + 12));
-        for &(off, t) in taps {
-            let xv = vld1q_u8(img.as_ptr().add(off + c0));
-            // u8 - u8 as 16-bit two's complement: exact for differences in [-255, 255]
-            let lo = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(xv), vz8));
-            let hi = vreinterpretq_s16_u16(vsubl_high_u8(xv, vz16));
-            let w0 = vld1q_s16(w.as_ptr().add(t * m + c0));
-            let w1 = vld1q_s16(w.as_ptr().add(t * m + c0 + 8));
-            a0 = vmlal_s16(a0, vget_low_s16(lo), vget_low_s16(w0));
-            a1 = vmlal_high_s16(a1, lo, w0);
-            a2 = vmlal_s16(a2, vget_low_s16(hi), vget_low_s16(w1));
-            a3 = vmlal_high_s16(a3, hi, w1);
+    let m = bias.len();
+    for (i, d) in dst.chunks_exact_mut(m).enumerate() {
+        let px = run.base + i * run.step;
+        for ch in 0..m {
+            let mut a = bias[ch];
+            for &(rel, t) in run.taps {
+                let x = i32::from(run.img[px + rel + ch]) - xzp;
+                a = a.wrapping_add(x * i32::from(w[t * m + ch]));
+            }
+            d[ch] = super::requant::one(
+                a,
+                rq.add[ch],
+                rq.mul,
+                rq.scale[ch],
+                rq.bias[ch],
+                rq.inverse,
+                rq.zp,
+            );
         }
-        vst1q_s32(acc.as_mut_ptr().add(c0), a0);
-        vst1q_s32(acc.as_mut_ptr().add(c0 + 4), a1);
-        vst1q_s32(acc.as_mut_ptr().add(c0 + 8), a2);
-        vst1q_s32(acc.as_mut_ptr().add(c0 + 12), a3);
-        c0 += 16;
-    }
-    for i in c0..m {
-        let mut a = bias[i];
-        for &(off, t) in taps {
-            a = a.wrapping_add((i32::from(img[off + i]) - xzp) * i32::from(w[t * m + i]));
-        }
-        acc[i] = a;
     }
 }
 
-fn dw_pixel(
-    acc: &mut [i32],
-    img: &[u8],
-    taps: &[(usize, usize)],
+/// NEON: `P` pixels by 16 channels in registers over all taps (each weight load serves `P`
+/// pixels), then the requantisation of `requant::row_neon` in registers, instruction for
+/// instruction, before the store. Integer accumulation is exact (and wraps like the plain twin)
+/// in any order: `SMLAL` multiplies 16-bit lanes into 32 bits and adds without saturation.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn dw_run_neon_p<const P: usize>(
+    dst: *mut u8,
+    px0: usize,
+    run: &DwRun,
     w: &[i16],
     bias: &[i32],
     xzp: i32,
+    rq: &super::requant::Requant,
 ) {
-    #[cfg(target_arch = "aarch64")]
-    if super::simd::features().neon {
-        // SAFETY: NEON was detected at run time; every read range is asserted inside.
-        unsafe { dw_pixel_neon(acc, img, taps, w, bias, xzp) };
+    use std::arch::aarch64::*;
+    let m = bias.len();
+    let m16 = m / 16 * 16;
+    let img = run.img.as_ptr();
+    let vz8 = vdup_n_u8(xzp as u8);
+    let vz16 = vdupq_n_u8(xzp as u8);
+    let vm = vdupq_n_s32(rq.mul);
+    let vi = vdupq_n_f32(rq.inverse);
+    let vzp = vdupq_n_s32(rq.zp);
+    let mut c0 = 0;
+    while c0 < m16 {
+        let b = [
+            vld1q_s32(bias.as_ptr().add(c0)),
+            vld1q_s32(bias.as_ptr().add(c0 + 4)),
+            vld1q_s32(bias.as_ptr().add(c0 + 8)),
+            vld1q_s32(bias.as_ptr().add(c0 + 12)),
+        ];
+        let mut acc = [b; P];
+        for &(rel, t) in run.taps {
+            let w0 = vld1q_s16(w.as_ptr().add(t * m + c0));
+            let w1 = vld1q_s16(w.as_ptr().add(t * m + c0 + 8));
+            for (p, a) in acc.iter_mut().enumerate() {
+                let xv = vld1q_u8(img.add(px0 + p * run.step + rel + c0));
+                // u8 - u8 as 16-bit two's complement: exact for differences in [-255, 255]
+                let lo = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(xv), vz8));
+                let hi = vreinterpretq_s16_u16(vsubl_high_u8(xv, vz16));
+                a[0] = vmlal_s16(a[0], vget_low_s16(lo), vget_low_s16(w0));
+                a[1] = vmlal_high_s16(a[1], lo, w0);
+                a[2] = vmlal_s16(a[2], vget_low_s16(hi), vget_low_s16(w1));
+                a[3] = vmlal_high_s16(a[3], hi, w1);
+            }
+        }
+        let mut va = [vdupq_n_s32(0); 4];
+        let mut vs = [vdupq_n_f32(0.0); 4];
+        let mut vb = [vdupq_n_f32(0.0); 4];
+        for k in 0..4 {
+            va[k] = vld1q_s32(rq.add.as_ptr().add(c0 + 4 * k));
+            vs[k] = vld1q_f32(rq.scale.as_ptr().add(c0 + 4 * k));
+            vb[k] = vld1q_f32(rq.bias.as_ptr().add(c0 + 4 * k));
+        }
+        for (p, a) in acc.iter().enumerate() {
+            let mut q = [vdupq_n_s32(0); 4];
+            for k in 0..4 {
+                // requant::row_neon's steps
+                let t = vmulq_s32(vaddq_s32(a[k], va[k]), vm);
+                let f = vaddq_f32(vmulq_f32(vcvtq_f32_s32(t), vs[k]), vb[k]);
+                q[k] = vqaddq_s32(vcvtnq_s32_f32(vmulq_f32(f, vi)), vzp);
+            }
+            let h0 = vcombine_u16(vqmovun_s32(q[0]), vqmovun_s32(q[1]));
+            let h1 = vcombine_u16(vqmovun_s32(q[2]), vqmovun_s32(q[3]));
+            vst1q_u8(
+                dst.add(p * m + c0),
+                vcombine_u8(vqmovn_u16(h0), vqmovn_u16(h1)),
+            );
+        }
+        c0 += 16;
+    }
+    // channels past the last 16: the plain arithmetic
+    for p in 0..P {
+        let px = px0 + p * run.step;
+        for ch in m16..m {
+            let mut a = bias[ch];
+            for &(rel, t) in run.taps {
+                let x = i32::from(*img.add(px + rel + ch)) - xzp;
+                a = a.wrapping_add(x * i32::from(w[t * m + ch]));
+            }
+            *dst.add(p * m + ch) = super::requant::one(
+                a,
+                rq.add[ch],
+                rq.mul,
+                rq.scale[ch],
+                rq.bias[ch],
+                rq.inverse,
+                rq.zp,
+            );
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn dw_run_neon(
+    dst: &mut [u8],
+    run: DwRun,
+    w: &[i16],
+    bias: &[i32],
+    xzp: i32,
+    rq: &super::requant::Requant,
+) {
+    let m = bias.len();
+    if m == 0 {
         return;
     }
-    dw_pixel_plain(acc, img, taps, w, bias, xzp)
+    let cnt = dst.len() / m;
+    assert_eq!(dst.len(), cnt * m);
+    assert!(rq.add.len() >= m && rq.scale.len() >= m && rq.bias.len() >= m);
+    if cnt == 0 {
+        return;
+    }
+    let last = run.base + (cnt - 1) * run.step;
+    for &(rel, t) in run.taps {
+        assert!(last + rel + m <= run.img.len() && (t + 1) * m <= w.len());
+    }
+    let d = dst.as_mut_ptr();
+    let mut i = 0;
+    while i + 4 <= cnt {
+        dw_run_neon_p::<4>(
+            d.add(i * m),
+            run.base + i * run.step,
+            &run,
+            w,
+            bias,
+            xzp,
+            rq,
+        );
+        i += 4;
+    }
+    while i < cnt {
+        dw_run_neon_p::<1>(
+            d.add(i * m),
+            run.base + i * run.step,
+            &run,
+            w,
+            bias,
+            xzp,
+            rq,
+        );
+        i += 1;
+    }
+}
+
+/// Depthwise pixels of one interior run, requantised into `dst` (`m` bytes per pixel).
+fn dw_run(
+    simd: bool,
+    dst: &mut [u8],
+    run: DwRun,
+    w: &[i16],
+    bias: &[i32],
+    xzp: i32,
+    rq: &super::requant::Requant,
+) {
+    #[cfg(target_arch = "aarch64")]
+    if simd {
+        // SAFETY: the caller passes `simd` only when NEON was detected; every read range is
+        // asserted inside.
+        unsafe { dw_run_neon(dst, run, w, bias, xzp, rq) };
+        return;
+    }
+    let _ = simd;
+    dw_run_plain(dst, run, w, bias, xzp, rq)
 }
 
 #[inline(always)]
@@ -538,24 +682,79 @@ pub(crate) fn qlinear_conv(
                 zp: yzp,
             };
             let pix = oh * ow;
-            // Output pixels [g0, ...) over all images; each pixel on its own.
+            let simd = cfg!(target_arch = "aarch64") && super::simd::features().neon;
+            // Output columns whose taps are all inside the image horizontally: `ox * sw - pl`
+            // at or past column 0 and `ox * sw - pl + (kw - 1) * dw` before column w.
+            let ox_lo = pl.div_ceil(sw).min(ow);
+            let ox_hi = (w + pl)
+                .checked_sub(1 + (p.kw - 1) * dw)
+                .map_or(0, |r| (r / sw + 1).min(ow))
+                .max(ox_lo);
+            // Output pixels [g0, ...) over all images; each pixel on its own: inside a row the
+            // interior columns go through `dw_run` with tap offsets computed once per row, the
+            // columns at the edges one by one with their own tap lists.
             let work = |g0: usize, outs: &mut [u8]| {
-                let mut accv = vec![0i32; m];
                 let mut tl: Vec<(usize, usize)> = Vec::with_capacity(taps);
-                for (r, dst) in outs.chunks_mut(m).enumerate() {
+                let mut rel: Vec<(usize, usize)> = Vec::with_capacity(taps);
+                let npx = outs.len() / m;
+                let mut r = 0;
+                while r < npx {
                     let g = g0 + r;
-                    let (b, oy, ox) = (g / pix, g % pix / ow, g % ow);
+                    let (b, oy, ox0) = (g / pix, g % pix / ow, g % ow);
                     let img = &xv[b * h * w * c..(b + 1) * h * w * c];
-                    tl.clear();
-                    for ky in 0..p.kh {
-                        for kx in 0..p.kw {
-                            if let Some((iy, ix)) = at(oy, ox, ky, kx) {
-                                tl.push(((iy * w + ix) * c, ky * p.kw + kx));
+                    let end = ow.min(ox0 + npx - r);
+                    let (lo, hi) = (ox_lo.clamp(ox0, end), ox_hi.clamp(ox0, end));
+                    let mut edge = |ox: usize, dst: &mut [u8]| {
+                        tl.clear();
+                        for ky in 0..p.kh {
+                            for kx in 0..p.kw {
+                                if let Some((iy, ix)) = at(oy, ox, ky, kx) {
+                                    tl.push(((iy * w + ix) * c, ky * p.kw + kx));
+                                }
                             }
                         }
+                        // one pixel, its taps as absolute offsets
+                        let run = DwRun {
+                            img,
+                            base: 0,
+                            step: 0,
+                            taps: &tl,
+                        };
+                        dw_run(simd, dst, run, wd, &p.bias, xzp, &rq);
+                    };
+                    for ox in (ox0..lo).chain(hi.max(lo)..end) {
+                        let o = (r + ox - ox0) * m;
+                        edge(ox, &mut outs[o..o + m]);
                     }
-                    dw_pixel(&mut accv, img, &tl, wd, &p.bias, xzp);
-                    super::requant::row(&accv, &rq, dst);
+                    if lo < hi {
+                        rel.clear();
+                        for ky in 0..p.kh {
+                            let iy = (oy * sh + ky * dh) as isize - pt as isize;
+                            if iy < 0 || iy as usize >= h {
+                                continue;
+                            }
+                            for kx in 0..p.kw {
+                                rel.push(((iy as usize * w + kx * dw) * c, ky * p.kw + kx));
+                            }
+                        }
+                        let run = DwRun {
+                            img,
+                            base: (lo * sw - pl) * c,
+                            step: sw * c,
+                            taps: &rel,
+                        };
+                        let o = (r + lo - ox0) * m;
+                        dw_run(
+                            simd,
+                            &mut outs[o..(r + hi - ox0) * m],
+                            run,
+                            wd,
+                            &p.bias,
+                            xzp,
+                            &rq,
+                        );
+                    }
+                    r += end - ox0;
                 }
             };
             let total = n * pix;
@@ -632,28 +831,274 @@ pub(crate) fn qlinear_conv(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ops::pool::Pool;
+    use crate::workers::Workers;
+
+    struct Rng(u32);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            self.0 >> 8
+        }
+    }
 
     #[test]
-    fn depthwise_simd_twin_matches_plain() {
-        let mut s = 7u32;
-        let mut rnd = || {
-            s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
-            (s >> 16) as u16
-        };
-        for m in [16usize, 48, 37, 5] {
-            let img: Vec<u8> = (0..m * 30).map(|_| rnd() as u8).collect();
-            let w: Vec<i16> = (0..m * 9).map(|_| (rnd() % 511) as i16 - 255).collect();
-            let bias: Vec<i32> = (0..m).map(|_| rnd() as i32 * 37 - 1_000_000).collect();
-            let taps: Vec<(usize, usize)> = (0..9)
-                .filter(|t| t % 4 != 3)
-                .map(|t| (t * 3 * m % (m * 29), t))
+    fn depthwise_run_simd_twin_matches_plain() {
+        let mut g = Rng(11);
+        for m in [16usize, 48, 37, 5, 80, 33] {
+            let img: Vec<u8> = (0..m * 400).map(|_| g.next() as u8).collect();
+            let mut w: Vec<i16> = (0..m * 25).map(|_| (g.next() % 511) as i16 - 255).collect();
+            w[0] = -255;
+            w[1] = 255;
+            let bias: Vec<i32> = (0..m).map(|_| g.next() as i32 * 37 - 300_000_000).collect();
+            let zeros = vec![0i32; m];
+            let add: Vec<i32> = (0..m).map(|_| (g.next() as i32) >> 10).collect();
+            let mut scale: Vec<f32> = (0..m).map(|_| (g.next() % 1000) as f32 * 1e-5).collect();
+            scale[0] = f32::NAN;
+            scale[1] = f32::INFINITY;
+            scale[2] = -f32::INFINITY;
+            scale[3] = 1e30;
+            scale[4] = -0.0;
+            let fbias: Vec<f32> = (0..m).map(|i| (i as f32 - 7.0) * 0.37).collect();
+            let zb = vec![0.0f32; m];
+            for (ntaps, step, cnt) in [
+                (9usize, m, 9usize),
+                (25, 2 * m, 7),
+                (6, m, 4),
+                (1, 3 * m, 5),
+                (3, m, 0),
+                (9, m, 1),
+            ] {
+                let taps: Vec<(usize, usize)> = (0..ntaps).map(|t| ((t * 7 % 11) * m, t)).collect();
+                let run = DwRun {
+                    img: &img,
+                    base: m,
+                    step,
+                    taps: &taps,
+                };
+                for xzp in [0, 128, 255] {
+                    for (add, mul, sc, bi, inverse, zp) in [
+                        (&zeros, 1, &scale, &zb, 1.0f32, 0),
+                        (&zeros, 1, &scale, &zb, 1.0, 255),
+                        (&add, 16, &scale, &fbias, 0.37, 120),
+                        (&zeros, 1, &scale, &fbias, 3.0, 7),
+                    ] {
+                        let rq = super::super::requant::Requant {
+                            add,
+                            mul,
+                            scale: sc,
+                            bias: bi,
+                            inverse,
+                            zp,
+                        };
+                        let mut a = vec![0u8; cnt * m];
+                        let mut b = vec![1u8; cnt * m];
+                        dw_run_plain(&mut a, run, &w, &bias, xzp, &rq);
+                        dw_run(
+                            super::super::simd::features().neon,
+                            &mut b,
+                            run,
+                            &w,
+                            &bias,
+                            xzp,
+                            &rq,
+                        );
+                        assert_eq!(a, b, "m {m} taps {ntaps} cnt {cnt} xzp {xzp} zp {zp}");
+                        // and the per-pixel path it replaces
+                        let mut acc = vec![0i32; m];
+                        let mut c = vec![2u8; cnt * m];
+                        for (i, d) in c.chunks_exact_mut(m).enumerate() {
+                            let tl: Vec<(usize, usize)> = taps
+                                .iter()
+                                .map(|&(r, t)| (run.base + i * step + r, t))
+                                .collect();
+                            dw_pixel_plain(&mut acc, &img, &tl, &w, &bias, xzp);
+                            super::super::requant::row_plain(&acc, &rq, d);
+                        }
+                        assert_eq!(a, c, "m {m} taps {ntaps} cnt {cnt}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The whole depthwise operator against the formula, pixel by pixel, over kernel sizes,
+    /// strides, dilations, asymmetric pads, channel counts, both layouts and thread counts.
+    #[test]
+    fn depthwise_conv_matches_reference() {
+        let mut g = Rng(5);
+        let mut cases = Vec::new();
+        for (kh, kw) in [(3usize, 3usize), (5, 5), (1, 1), (3, 1), (1, 5)] {
+            for (sh, sw) in [(1usize, 1usize), (2, 2), (1, 2)] {
+                for (dh, dw) in [(1usize, 1usize), (2, 1)] {
+                    for pads in [
+                        [1usize, 1, 1, 1],
+                        [2, 2, 2, 2],
+                        [0, 0, 0, 0],
+                        [0, 2, 1, 0],
+                        [3, 0, 0, 3],
+                    ] {
+                        for m in [16usize, 21, 48] {
+                            cases.push((kh, kw, sh, sw, dh, dw, pads, m, 7usize, 11usize, 1usize));
+                        }
+                    }
+                }
+            }
+        }
+        // large enough to be split over threads, cuts falling inside rows
+        cases.push((5, 5, 1, 1, 1, 1, [2, 2, 2, 2], 48, 33, 67, 2));
+        cases.push((3, 3, 2, 2, 1, 1, [1, 1, 1, 1], 96, 31, 129, 1));
+        for (ci, &(kh, kw, sh, sw, dh, dw, pads, m, h, wd, n)) in cases.iter().enumerate() {
+            if h + pads[0] + pads[2] < (kh - 1) * dh + 1
+                || wd + pads[1] + pads[3] < (kw - 1) * dw + 1
+            {
+                continue;
+            }
+            let channels_last = ci % 2 == 0;
+            let attrs = ConvAttrs {
+                kernel: Some(vec![kh, kw]),
+                strides: vec![sh, sw],
+                dilations: vec![dh, dw],
+                pads: Some(pads.to_vec()),
+                group: m,
+                channels_last,
+                valid: false,
+            };
+            let wv: Vec<i8> = (0..m * kh * kw).map(|_| g.next() as i8).collect();
+            let wzp: Vec<i8> = (0..m).map(|i| [0i8, -128, 127, 3][i % 4]).collect();
+            let bias: Vec<i32> = (0..m).map(|_| g.next() as i32 % 100_000).collect();
+            let wt = Tensor {
+                shape: vec![m, 1, kh, kw],
+                data: Data::I8(wv.clone()),
+            };
+            let wzpt = Tensor {
+                shape: vec![m],
+                data: Data::I8(wzp.clone()),
+            };
+            let bt = Tensor {
+                shape: vec![m],
+                data: Data::I32(bias.clone()),
+            };
+            let mut consts: Vec<Option<&Tensor>> = vec![None; 9];
+            consts[3] = Some(&wt);
+            consts[5] = Some(&wzpt);
+            consts[8] = Some(&bt);
+            let prep = Prepared::new(&attrs, &consts, "t").unwrap();
+            let xs: Vec<u8> = (0..n * h * wd * m)
+                .map(|i| {
+                    if ci % 5 == 0 && i % 3 == 0 {
+                        255
+                    } else {
+                        g.next() as u8
+                    }
+                })
                 .collect();
-            for xzp in [0, 128, 255] {
-                let mut a = vec![0i32; m];
-                let mut b = vec![0i32; m];
-                dw_pixel_plain(&mut a, &img, &taps, &w, &bias, xzp);
-                dw_pixel(&mut b, &img, &taps, &w, &bias, xzp);
-                assert_eq!(a, b, "m {m} xzp {xzp}");
+            let xzp = [0u8, 128, 255, 17][ci % 4];
+            let yzp = [0u8, 255, 128, 3][(ci / 4) % 4];
+            let x_scale = 0.02f32;
+            let w_scale: Vec<f32> = (0..m).map(|i| 0.003 + i as f32 * 1e-4).collect();
+            let y_scale = 0.05f32;
+            let xshape = if channels_last {
+                vec![n, h, wd, m]
+            } else {
+                vec![n, m, h, wd]
+            };
+            let xdata = if channels_last {
+                xs.clone()
+            } else {
+                let mut t = vec![0u8; xs.len()];
+                for b in 0..n {
+                    for i in 0..h * wd {
+                        for ch in 0..m {
+                            t[(b * m + ch) * h * wd + i] = xs[(b * h * wd + i) * m + ch];
+                        }
+                    }
+                }
+                t
+            };
+            let xt = Tensor {
+                shape: xshape,
+                data: Data::U8(xdata),
+            };
+            let f = |v: f32| Tensor {
+                shape: vec![],
+                data: Data::F32(vec![v]),
+            };
+            let u = |v: u8| Tensor {
+                shape: vec![],
+                data: Data::U8(vec![v]),
+            };
+            let (xst, xzt, yst, yzt) = (f(x_scale), u(xzp), f(y_scale), u(yzp));
+            let wst = Tensor {
+                shape: vec![m],
+                data: Data::F32(w_scale.clone()),
+            };
+            let inputs: Vec<Option<&Tensor>> = vec![
+                Some(&xt),
+                Some(&xst),
+                Some(&xzt),
+                Some(&wt),
+                Some(&wst),
+                Some(&wzpt),
+                Some(&yst),
+                Some(&yzt),
+                Some(&bt),
+            ];
+            let oh = (h + pads[0] + pads[2] - ((kh - 1) * dh + 1)) / sh + 1;
+            let ow = (wd + pads[1] + pads[3] - ((kw - 1) * dw + 1)) / sw + 1;
+            // the reference, NHWC
+            let mut want = vec![0u8; n * oh * ow * m];
+            for b in 0..n {
+                for oy in 0..oh {
+                    for ox in 0..ow {
+                        for ch in 0..m {
+                            let mut a = bias[ch];
+                            for ky in 0..kh {
+                                for kx in 0..kw {
+                                    let iy = (oy * sh + ky * dh) as isize - pads[0] as isize;
+                                    let ix = (ox * sw + kx * dw) as isize - pads[1] as isize;
+                                    if iy < 0 || ix < 0 || iy as usize >= h || ix as usize >= wd {
+                                        continue;
+                                    }
+                                    let xv = i32::from(
+                                        xs[((b * h + iy as usize) * wd + ix as usize) * m + ch],
+                                    ) - i32::from(xzp);
+                                    let wv = i32::from(wv[ch * kh * kw + ky * kw + kx])
+                                        - i32::from(wzp[ch]);
+                                    a = a.wrapping_add(xv * wv);
+                                }
+                            }
+                            let s = (x_scale * w_scale[ch]) / y_scale;
+                            want[((b * oh + oy) * ow + ox) * m + ch] =
+                                super::super::requant::one(a, 0, 1, s, 0.0, 1.0, i32::from(yzp));
+                        }
+                    }
+                }
+            }
+            for threads in [1usize, 3] {
+                let mut pool = Pool::default();
+                let mut workers = Workers::new(threads);
+                let mut ctx = Ctx {
+                    pool: &mut pool,
+                    threads,
+                    workers: &mut workers,
+                };
+                let got = qlinear_conv(&attrs, Some(&prep), &inputs, &mut ctx).unwrap();
+                let Data::U8(gv) = &got.data else { panic!() };
+                let gv: Vec<u8> = if channels_last {
+                    gv.clone()
+                } else {
+                    let mut t = vec![0u8; gv.len()];
+                    for b in 0..n {
+                        for i in 0..oh * ow {
+                            for ch in 0..m {
+                                t[(b * oh * ow + i) * m + ch] = gv[(b * m + ch) * oh * ow + i];
+                            }
+                        }
+                    }
+                    t
+                };
+                assert_eq!(gv, want, "case {ci} {:?} threads {threads}", cases[ci]);
             }
         }
     }
