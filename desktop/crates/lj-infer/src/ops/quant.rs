@@ -228,10 +228,54 @@ fn min_max(v: &[f32]) -> (f32, f32) {
     min_max_plain(v)
 }
 
+/// [`min_max`] of the whole slice, in contiguous pieces on the session's threads when the slice
+/// is large. The pieces' results are combined in order with the comparisons of [`min_max_plain`]:
+/// the smallest (largest) value of a set does not depend on how it is cut, NaN is skipped in every
+/// piece, an all-NaN or empty piece gives the starting values `f32::MAX`/`f32::MIN` that the
+/// sequential loop starts from, and among equal values (only `+0`/`-0` can differ in bits) the
+/// strict comparisons keep the first piece's, as the sequential loop keeps the first element's.
+fn par_min_max(v: &[f32], ctx: &mut Ctx) -> (f32, f32) {
+    const PIECE: usize = 4096;
+    let pieces = v.len().div_ceil(PIECE);
+    let t = super::threads_for(
+        ctx.threads,
+        pieces,
+        super::split_work(v.len().saturating_mul(super::COST_MOVE)),
+        super::FLOAT_WORK_PER_THREAD,
+    );
+    if t <= 1 {
+        return min_max(v);
+    }
+    #[cfg(test)]
+    super::SPLITS.with(|s| s.set(s.get() + 1));
+    let per = pieces.div_ceil(t) * PIECE;
+    let mut parts = vec![(f32::MAX, f32::MIN); v.len().div_ceil(per)];
+    ctx.workers.for_chunks(&mut parts, 1, &|i, p| {
+        p[0] = min_max(&v[i * per..v.len().min((i + 1) * per)])
+    });
+    combine_min_max(&parts)
+}
+
+/// The partial results of [`par_min_max`], in order.
+fn combine_min_max(parts: &[(f32, f32)]) -> (f32, f32) {
+    let mut mn = f32::MAX;
+    let mut mx = f32::MIN;
+    for &(a, b) in parts {
+        mn = if a < mn { a } else { mn };
+        mx = if b > mx { b } else { mx };
+    }
+    (mn, mx)
+}
+
 /// The scale and zero point ORT's `GetQuantizationParameter` picks for uint8.
+#[cfg(test)]
 pub(crate) fn dynamic_params(v: &[f32]) -> (f32, u8) {
+    params_from(min_max(v))
+}
+
+/// [`dynamic_params`] from the slice's smallest and largest value.
+fn params_from((mn, mx): (f32, f32)) -> (f32, u8) {
     // MlasFindMinMaxElement uses vminq/vmaxq; NaN-free inputs are assumed.
-    let (mn, mx) = min_max(v);
     let mn = mn.min(0.0);
     let mx = mx.max(0.0);
     let scale = if mx == mn { 1.0 } else { (mx - mn) / 255.0 };
@@ -251,9 +295,11 @@ pub(crate) fn dynamic_quantize_linear(x: &Tensor, ctx: &mut Ctx) -> Result<Vec<T
     let Data::F32(v) = &x.data else {
         return rt("DynamicQuantizeLinear needs float input");
     };
-    let (scale, zp) = dynamic_params(v);
+    let (scale, zp) = params_from(par_min_max(v, ctx));
     let mut out = ctx.pool.u8_dirty(v.len());
-    quantize_u8(v, scale, zp, &mut out);
+    super::par_rows(ctx, &mut out, v.len(), 1, 64, super::COST_DIV, &|i0, o| {
+        quantize_u8(&v[i0..i0 + o.len()], scale, zp, o)
+    });
     Ok(vec![
         Tensor {
             shape: x.shape.clone(),
@@ -327,13 +373,16 @@ pub(crate) fn gather_block_quantized(
     let mut shape = indices.shape.clone();
     shape.extend_from_slice(&data.shape[1..]);
     *shape.last_mut().unwrap_or(&mut 0) *= comp;
-    let mut out = ctx.pool.f32(numel(&shape)?);
-    for (g, &id) in ids.iter().enumerate() {
+    let mut out = ctx.pool.f32_dirty(numel(&shape)?);
+    let mut rix = Vec::with_capacity(ids.len());
+    for &id in &ids {
         let r = if id < 0 { id + rows as i64 } else { id };
         if r < 0 || r >= rows as i64 {
             return rt(format!("GatherBlockQuantized index {id} out of range"));
         }
-        let r = r as usize;
+        rix.push(r as usize);
+    }
+    let gather_row = |o: &mut [f32], r: usize| {
         for e in 0..inner {
             let di = r * inner + e;
             let q = if bits == 4 {
@@ -363,8 +412,24 @@ pub(crate) fn gather_block_quantized(
                     }
                 }
             };
-            out[g * inner + e] = (q - z) as f32 * sv[si];
+            o[e] = (q - z) as f32 * sv[si];
         }
+    };
+    let gather = |g0: usize, outs: &mut [f32]| {
+        for (gi, o) in outs.chunks_mut(inner).enumerate() {
+            gather_row(o, rix[g0 + gi]);
+        }
+    };
+    if inner > 0 {
+        super::par_rows(
+            ctx,
+            &mut out,
+            rix.len(),
+            inner,
+            1,
+            super::COST_POLY,
+            &gather,
+        );
     }
     Ok(Tensor {
         shape,

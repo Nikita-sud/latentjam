@@ -1025,16 +1025,10 @@ fn int_gemm_packed(
     let kp = ib.pb.kp;
     let lay = ib.pb.layout;
     let mut packed = vec![0i8; igemm::a_len(m, kp)];
-    // a - za = a' + off, with a' the int8 operand below
+    // a - za = a' + off, with a' the int8 operand packed below
     let off = match &a.data {
-        Data::U8(v) => {
-            igemm::pack_u8(v, k, m, k, lay, kp, &mut packed);
-            128 - za
-        }
-        Data::I8(v) => {
-            igemm::pack_a(v, k, m, k, lay, kp, &mut packed);
-            -za
-        }
+        Data::U8(_) => 128 - za,
+        Data::I8(_) => -za,
         _ => {
             return rt(format!(
                 "MatMulInteger needs 8-bit inputs, got {:?}",
@@ -1042,28 +1036,42 @@ fn int_gemm_packed(
             ))
         }
     };
-    let mut out = ctx.pool.i32(m * n);
+    // Rows [r0, r0 + rows): pack A, multiply, add the zero-point term; every row on its own, so
+    // how the rows are cut between threads never changes a value.
+    let part = |r0: usize, pk: &mut [i8], acc: &mut [i32]| {
+        let r = acc.len() / n.max(1);
+        match &a.data {
+            Data::U8(v) => igemm::pack_u8(&v[r0 * k..], k, r, k, lay, kp, pk),
+            Data::I8(v) => igemm::pack_a(&v[r0 * k..(r0 + r) * k], k, r, k, lay, kp, pk),
+            _ => unreachable!("checked above"),
+        }
+        igemm::gemm(pk, r, &ib.pb, acc, n);
+        if off != 0 {
+            for row in acc.chunks_mut(n) {
+                add_scaled(row, off, &ib.colsum);
+            }
+        }
+    };
+    let mut out = ctx.pool.i32_dirty(m * n);
     let t = super::threads_for(
         ctx.threads,
         m.div_ceil(igemm::P),
         m * n * k,
         super::INT_WORK_PER_THREAD,
     );
-    if t <= 1 {
-        igemm::gemm(&packed, m, &ib.pb, &mut out, n);
+    if m == 0 || n == 0 {
+        out.fill(0);
+    } else if t <= 1 {
+        part(0, &mut packed, &mut out);
     } else {
-        let panels = m.div_ceil(igemm::P).div_ceil(t);
-        let rows = panels * igemm::P;
-        let packed = &packed;
-        ctx.workers.for_chunks(&mut out, rows * n, &|ci, chunk| {
-            let r = chunk.len() / n;
-            igemm::gemm(&packed[ci * rows * kp..], r, &ib.pb, chunk, n)
+        let rows = m.div_ceil(igemm::P).div_ceil(t) * igemm::P;
+        let pks = crate::workers::chunks(&mut packed, rows * kp);
+        let outs = crate::workers::chunks(&mut out, rows * n);
+        ctx.workers.run(outs.len(), &|i| {
+            let mut pk = pks[i].lock().unwrap_or_else(|e| e.into_inner());
+            let mut o = outs[i].lock().unwrap_or_else(|e| e.into_inner());
+            part(i * rows, &mut pk, &mut o)
         });
-    }
-    if off != 0 && n > 0 {
-        for row in out.chunks_mut(n) {
-            add_scaled(row, off, &ib.colsum);
-        }
     }
     let mut shape = a.shape[..a.shape.len() - 1].to_vec();
     shape.push(n);
@@ -1273,16 +1281,30 @@ pub(crate) fn matmul_integer_to_float(
         },
         None => None,
     };
-    let mut out = ctx.pool.f32(acc.len());
+    let mut out = ctx.pool.f32_dirty(acc.len());
     if sv.len() == 1 {
         let s = sv[0];
-        for (row_o, row_a) in out.chunks_mut(n.max(1)).zip(acc.chunks(n.max(1))) {
-            if epilogue == Rounding::Fused {
-                scale_row::<true>(row_a, s, bias_v, row_o);
-            } else {
-                scale_row::<false>(row_a, s, bias_v, row_o);
+        let nn = n.max(1);
+        // row by row, rows split over the threads
+        let rows = |r0: usize, o: &mut [f32]| {
+            let a = &acc[r0 * nn..r0 * nn + o.len()];
+            for (row_o, row_a) in o.chunks_mut(nn).zip(a.chunks(nn)) {
+                if epilogue == Rounding::Fused {
+                    scale_row::<true>(row_a, s, bias_v, row_o);
+                } else {
+                    scale_row::<false>(row_a, s, bias_v, row_o);
+                }
             }
-        }
+        };
+        super::par_rows(
+            ctx,
+            &mut out,
+            acc.len() / nn,
+            nn,
+            1,
+            super::COST_MOVE,
+            &rows,
+        );
     } else {
         // Not a fused pattern ORT supports: keep the separate roundings of Cast -> Mul -> Add.
         let sshape = scale.shape.clone();
