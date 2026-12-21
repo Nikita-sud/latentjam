@@ -5,6 +5,9 @@
 //!
 //! Every kernel that has a SIMD variant also has a plain twin with the same arithmetic; the tests
 //! compare the two bit for bit. `LJ_INFER_NO_SIMD=1` forces the plain twins at run time.
+//!
+//! The tests skip a kernel the CPU cannot run. Where the CPU is known to have AVX2 and FMA (the
+//! x86-64 machines of CI) `LJ_INFER_EXPECT_AVX2=1` turns such a silent skip into a failed test.
 
 use std::sync::OnceLock;
 
@@ -27,8 +30,12 @@ pub struct Features {
 
 static FEATURES: OnceLock<Features> = OnceLock::new();
 
+fn simd_off() -> bool {
+    std::env::var_os("LJ_INFER_NO_SIMD").is_some_and(|v| v != "0")
+}
+
 fn detect() -> Features {
-    if std::env::var_os("LJ_INFER_NO_SIMD").is_some_and(|v| v != "0") {
+    if simd_off() {
         return Features::default();
     }
     #[allow(unused_mut)]
@@ -87,4 +94,48 @@ pub(crate) use fma_compiled;
 /// The features the kernels will use in this process.
 pub fn features() -> Features {
     *FEATURES.get_or_init(detect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the x86 kernels were expected to run in the tests and would not.
+    fn missing(expected: bool, off: bool, f: Features) -> bool {
+        expected && !off && !(f.avx2 && f.avx2_fma)
+    }
+
+    /// With `LJ_INFER_EXPECT_AVX2` set (to anything but `0`), an x86-64 machine whose kernels are
+    /// not the AVX2 and FMA ones fails here: every hardware block of the other tests would have
+    /// been skipped without a word. `LJ_INFER_NO_SIMD` asks for that and is respected.
+    #[test]
+    fn expected_vector_code_is_in_use() {
+        let f = features();
+        println!(
+            "lj-infer on {}: vector code {}, {f:?}",
+            std::env::consts::ARCH,
+            if simd_off() { "turned off" } else { "allowed" }
+        );
+        let expected = cfg!(target_arch = "x86_64")
+            && std::env::var_os("LJ_INFER_EXPECT_AVX2").is_some_and(|v| v != "0");
+        assert!(
+            !missing(expected, simd_off(), f),
+            "LJ_INFER_EXPECT_AVX2 is set, but AVX2 and FMA are not in use: {f:?}"
+        );
+    }
+
+    #[test]
+    fn missing_vector_code_is_told() {
+        let none = Features::default();
+        let avx2 = Features { avx2: true, ..none };
+        let both = Features {
+            avx2_fma: true,
+            ..avx2
+        };
+        assert!(missing(true, false, none));
+        assert!(missing(true, false, avx2));
+        assert!(!missing(true, false, both));
+        assert!(!missing(true, true, none));
+        assert!(!missing(false, false, none));
+    }
 }

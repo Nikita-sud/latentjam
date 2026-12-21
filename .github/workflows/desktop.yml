@@ -128,13 +128,25 @@ jobs:
         run: python3 tools/third_party_licenses.py --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Which vector kernels of the inference engine the tests below run on this machine, in the
+      # log of every system. On x86-64 LJ_INFER_EXPECT_AVX2 makes a test fail when they are not
+      # the AVX2 and FMA ones: the tests of those kernels skip them on a processor without, and
+      # would pass without having run any.
+      - name: Vector code in use
+        run: cargo test --locked -p lj-infer --lib vector_code -- --nocapture
+        env:
+          LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
       - name: Tests, debug build
         run: cargo test --locked --workspace --no-fail-fast
+        env:
+          LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
       # The optimised build's tests, in `ci-release`: the release profile's levels without its
       # whole-program link-time optimisation (see desktop/Cargo.toml). The shipped profile is
       # built below.
       - name: Tests, release build
         run: cargo test --locked --workspace --profile ci-release --no-fail-fast
+        env:
+          LJ_INFER_EXPECT_AVX2: ${{ runner.arch == 'X64' && '1' || '0' }}
       # Pictures of the program's window taken by the tests above (app/tests/windows_window.rs),
       # with what the program wrote, for a person to look at. They show the app on three made-up
       # songs and nothing else. Kept with this run for a week; not published anywhere.
