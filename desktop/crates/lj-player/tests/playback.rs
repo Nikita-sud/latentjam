@@ -883,6 +883,41 @@ fn listens_on_disk(data: &std::path::Path) -> usize {
     .len()
 }
 
+/// A file's error is not the sound device's: another device taking over leaves it to be told.
+#[test]
+fn a_changed_device_keeps_the_error_of_a_file() {
+    let dir = temp_dir("device-file-error");
+    let tracks = three_levels(&dir, 20.0);
+    let garbage = dir.join("garbage.flac");
+    std::fs::write(&garbage, b"fLaC this is not audio at all, only words").unwrap();
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: vec![track(&garbage, "garbage", 1_000), tracks[0].clone()],
+        index: 0,
+    });
+    rig.run_ms(1_000);
+    let before = state(&mut rig);
+    assert!(before.playing);
+    let error = before.last_error.expect("the file's error");
+    assert!(error.starts_with("garbage"), "{error}");
+
+    let opened = rig.device.opened.lock().unwrap().len();
+    rig.device
+        .events
+        .lock()
+        .unwrap()
+        .push_back(OutputEvent::DeviceLost("unplugged".into()));
+    rig.core.tick();
+    assert_eq!(rig.device.opened.lock().unwrap().len(), opened + 1);
+    let after = state(&mut rig);
+    assert!(after.playing);
+    assert!(
+        after.last_error.is_some_and(|e| e.starts_with("garbage")),
+        "the file's error went with the device"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (e) A file that will not open and one whose decoder fails halfway are passed over with an
 /// error the window shows; a file cut short plays what it has. The queue goes on.
 #[test]
