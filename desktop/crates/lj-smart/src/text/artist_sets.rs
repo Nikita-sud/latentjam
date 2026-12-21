@@ -212,6 +212,9 @@ fn is_placeholder_key(key: &str, as2: bool) -> bool {
 /// made (a snapshot asks for every artist credit several times over).
 pub fn normalize(value: Option<&str>) -> String {
     let value = value.unwrap_or("");
+    if value.len() > NORMALIZED_LONGEST {
+        return normalize_uncached(value);
+    }
     NORMALIZED.with(|memo| {
         let mut memo = memo.borrow_mut();
         if let Some(known) = memo.get(value) {
@@ -226,8 +229,10 @@ pub fn normalize(value: Option<&str>) -> String {
     })
 }
 
-/// Strings [`normalize`] keeps per thread before it starts again: a bound on its memory.
+/// Strings [`normalize`] keeps per thread before it starts again, and the longest value (in
+/// bytes) it keeps one for: a tag may hold any text, so both bound its memory.
 const NORMALIZED_KEPT: usize = 16_384;
+const NORMALIZED_LONGEST: usize = 256;
 
 thread_local! {
     static NORMALIZED: std::cell::RefCell<std::collections::HashMap<String, String>> =
@@ -722,7 +727,7 @@ pub fn key_set(keys: &[i64]) -> HashSet<i64> {
 
 #[cfg(test)]
 mod normalize_memo_tests {
-    use super::{normalize, normalize_uncached, NORMALIZED_KEPT};
+    use super::{normalize, normalize_uncached, NORMALIZED, NORMALIZED_KEPT, NORMALIZED_LONGEST};
 
     #[test]
     fn a_kept_string_is_the_one_made_afresh_before_and_after_the_memory_starts_again() {
@@ -753,5 +758,15 @@ mod normalize_memo_tests {
             }
         }
         assert_eq!(normalize(None), normalize_uncached(""));
+    }
+
+    #[test]
+    fn a_long_credit_is_made_each_time_and_not_kept() {
+        let long = "Björk & ".repeat(NORMALIZED_LONGEST / 8);
+        assert!(long.len() > NORMALIZED_LONGEST);
+        for _ in 0..2 {
+            assert_eq!(normalize(Some(&long)), normalize_uncached(&long));
+        }
+        assert!(NORMALIZED.with(|m| !m.borrow().contains_key(&long)));
     }
 }
