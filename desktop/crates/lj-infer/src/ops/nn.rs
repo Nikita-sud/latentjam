@@ -90,8 +90,8 @@ pub(crate) fn softmax(x: &Tensor, axis: i64, ctx: &mut Ctx) -> Result<Tensor> {
 
 /// One LayerNormalization row, as ORT's `ComputeJob`: float accumulators, the squares summed
 /// fused or not as `FUSED` says.
-#[inline]
-pub(crate) fn layer_norm_row<const FUSED: bool>(
+#[inline(always)]
+fn layer_norm_row<const FUSED: bool>(
     x: &[f32],
     out: &mut [f32],
     scale: &[f32],
@@ -110,6 +110,7 @@ pub(crate) fn layer_norm_row<const FUSED: bool>(
 /// Eight rows of [`layer_norm_row`] at once: the same sequential sums per row, interleaved so the
 /// eight dependency chains overlap.
 #[allow(clippy::needless_range_loop)]
+#[inline(always)]
 fn layer_norm_rows8<const FUSED: bool>(
     x: &[f32],
     out: &mut [f32],
@@ -134,6 +135,43 @@ fn layer_norm_rows8<const FUSED: bool>(
     }
 }
 
+/// Whole rows of `n`: eight at a time, then one by one.
+#[inline(always)]
+fn layer_norm_rows_body<const FUSED: bool>(
+    x: &[f32],
+    out: &mut [f32],
+    n: usize,
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    eps: f32,
+) {
+    let mut xc = x.chunks_exact(8 * n);
+    let mut oc = out.chunks_exact_mut(8 * n);
+    for (xr, or) in (&mut xc).zip(&mut oc) {
+        layer_norm_rows8::<FUSED>(xr, or, scale, bias, eps);
+    }
+    for (xr, or) in xc
+        .remainder()
+        .chunks(n)
+        .zip(oc.into_remainder().chunks_mut(n))
+    {
+        layer_norm_row::<FUSED>(xr, or, scale, bias, eps);
+    }
+}
+
+super::simd::fma_compiled! {
+    /// [`layer_norm_rows_body`], with fused instructions where the CPU has them.
+    fn layer_norm_rows / layer_norm_rows_fma<const FUSED: bool> = layer_norm_rows_body(
+        x: &[f32],
+        out: &mut [f32],
+        n: usize,
+        scale: &[f32],
+        bias: Option<&[f32]>,
+        eps: f32,
+    )
+}
+
+#[inline(always)]
 fn layer_norm_finish(
     x: &[f32],
     out: &mut [f32],
@@ -236,6 +274,7 @@ unsafe fn layer_norm_tail_avx2(
 }
 
 /// `out = ((x - mean) / denom) * scale (+ bias, fused)`. The portable twin.
+#[inline(always)]
 fn layer_norm_tail(
     x: &[f32],
     out: &mut [f32],
@@ -324,25 +363,10 @@ pub(crate) fn layer_norm(
         // the same kernels whatever the thread count (each row's sums are its own either way)
         let rows = |r0: usize, o: &mut [f32]| {
             let x = &v[r0 * n..r0 * n + o.len()];
-            let mut xc = x.chunks_exact(8 * n);
-            let mut oc = o.chunks_exact_mut(8 * n);
-            for (xr, or) in (&mut xc).zip(&mut oc) {
-                if fused {
-                    layer_norm_rows8::<true>(xr, or, sv, bv, eps);
-                } else {
-                    layer_norm_rows8::<false>(xr, or, sv, bv, eps);
-                }
-            }
-            for (xr, or) in xc
-                .remainder()
-                .chunks(n)
-                .zip(oc.into_remainder().chunks_mut(n))
-            {
-                if fused {
-                    layer_norm_row::<true>(xr, or, sv, bv, eps);
-                } else {
-                    layer_norm_row::<false>(xr, or, sv, bv, eps);
-                }
+            if fused {
+                layer_norm_rows::<true>(x, o, n, sv, bv, eps);
+            } else {
+                layer_norm_rows::<false>(x, o, n, sv, bv, eps);
             }
         };
         super::par_rows(ctx, &mut out, nrows, n, 8, super::COST_DIV, &rows);
@@ -389,8 +413,22 @@ pub(crate) fn reduce_l2(
     }
 }
 
+super::simd::fma_compiled! {
+    /// [`reduce_l2_body`], with fused instructions where the CPU has them.
+    fn reduce_l2_with / reduce_l2_fma<const FUSED: bool> = reduce_l2_body(
+        v: &[f32],
+        xshape: &[usize],
+        axes_attr: Option<&[i64]>,
+        axes_in: Option<&Tensor>,
+        keepdims: bool,
+        noop_with_empty_axes: bool,
+        ctx: &mut Ctx,
+    ) -> Result<Tensor>
+}
+
 #[allow(clippy::needless_range_loop)]
-fn reduce_l2_with<const FUSED: bool>(
+#[inline(always)]
+fn reduce_l2_body<const FUSED: bool>(
     v: &[f32],
     xshape: &[usize],
     axes_attr: Option<&[i64]>,
@@ -545,6 +583,7 @@ fn gelu_one(a: f32) -> f32 {
 }
 
 /// The portable twin.
+#[inline(always)]
 fn gelu_plain(v: &[f32], out: &mut [f32]) {
     for (o, &a) in out.iter_mut().zip(v) {
         *o = gelu_one(a);
@@ -920,5 +959,65 @@ mod rounding_tests {
         assert!(out.chunks(2).all(|r| r == fused));
         layer_norm_rows8::<false>(&rows8, &mut out, &sc, Some(&b), 1e-12);
         assert!(out.chunks(2).all(|r| r == separate));
+    }
+
+    /// LayerNorm rows and ReduceL2 as the operators call them (on x86-64 compiled with FMA)
+    /// against the same scalar source compiled without it, where every fused step is a call of
+    /// `fmaf`: both roundings, row counts around the eight-row kernel, row lengths around the
+    /// vector steps, and a few extreme values (a NaN result is compared as NaN).
+    #[test]
+    fn fma_compiled_rows_match_the_same_source() {
+        let mut s = 31u32;
+        let mut rnd = || {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            ((s >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 9.0
+        };
+        let canon = |v: &[f32]| {
+            v.iter()
+                .map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() })
+                .collect::<Vec<_>>()
+        };
+        for rows in [1usize, 7, 8, 9, 17] {
+            for n in [1usize, 2, 7, 8, 9, 48, 131] {
+                let mut x: Vec<f32> = (0..rows * n).map(|_| rnd()).collect();
+                if rows == 17 {
+                    x[0] = f32::INFINITY;
+                    x[3 * n] = 3e38;
+                    x[5 * n] = 1e-42;
+                    x[16 * n] = f32::NAN;
+                }
+                let sc: Vec<f32> = (0..n).map(|_| rnd()).collect();
+                let b: Vec<f32> = (0..n).map(|_| rnd()).collect();
+                for bias in [Some(&b[..]), None] {
+                    let (mut p, mut q) = (vec![1.0f32; rows * n], vec![2.0f32; rows * n]);
+                    layer_norm_rows_body::<true>(&x, &mut p, n, &sc, bias, 1e-12);
+                    layer_norm_rows::<true>(&x, &mut q, n, &sc, bias, 1e-12);
+                    assert_eq!(canon(&p), canon(&q), "fused {rows} x {n}");
+                    layer_norm_rows_body::<false>(&x, &mut p, n, &sc, bias, 1e-12);
+                    layer_norm_rows::<false>(&x, &mut q, n, &sc, bias, 1e-12);
+                    assert_eq!(canon(&p), canon(&q), "separate {rows} x {n}");
+                }
+                let mut pool = Pool::default();
+                let mut ctx = Ctx {
+                    pool: &mut pool,
+                    threads: 1,
+                    workers: &mut crate::workers::Workers::new(1),
+                };
+                let shape = [rows, n];
+                // over the rows' elements (the eight-row kernel) and over the rows (the general one)
+                for axis in [1i64, 0] {
+                    let ax = Some(&[axis][..]);
+                    let p = reduce_l2_body::<true>(&x, &shape, ax, None, false, false, &mut ctx);
+                    let q = reduce_l2_with::<true>(&x, &shape, ax, None, false, false, &mut ctx);
+                    let (p, q) = (p.unwrap(), q.unwrap());
+                    assert_eq!(p.shape, q.shape);
+                    assert_eq!(
+                        canon(p.as_f32().unwrap()),
+                        canon(q.as_f32().unwrap()),
+                        "l2 {rows} x {n} axis {axis}"
+                    );
+                }
+            }
+        }
     }
 }

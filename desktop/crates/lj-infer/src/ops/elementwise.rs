@@ -372,12 +372,9 @@ pub(crate) fn unary(op: UnOp, x: &Tensor, ctx: &mut Ctx) -> Result<Tensor> {
     let mut d = ctx.pool.f32_dirty(v.len());
     match op {
         UnOp::Relu => d.iter_mut().zip(v).for_each(|(o, &a)| *o = relu(a)),
-        UnOp::Erf => d.iter_mut().zip(v).for_each(|(o, &a)| *o = mathfn::erf(a)),
+        UnOp::Erf => mathfn::erf_slice(v, &mut d),
         UnOp::Log => mathfn::log_slice(v, &mut d),
-        UnOp::Sigmoid => d
-            .iter_mut()
-            .zip(v)
-            .for_each(|(o, &a)| *o = mathfn::logistic(a)),
+        UnOp::Sigmoid => mathfn::logistic_slice(v, &mut d),
     }
     Ok(Tensor {
         shape: x.shape.clone(),

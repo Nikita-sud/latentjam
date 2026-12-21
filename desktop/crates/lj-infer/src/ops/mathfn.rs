@@ -104,6 +104,7 @@ const ERF_EXP_P: [f32; 7] = [
 ];
 
 /// Error function, as `MlasComputeErf`.
+#[inline(always)]
 pub fn erf(x: f32) -> f32 {
     let sign = x.to_bits() & 0x8000_0000;
     let a = vmin(ERF_UPPER, f32::from_bits(x.to_bits() & 0x7fff_ffff));
@@ -263,6 +264,7 @@ const LOGI_B: [f32; 6] = [
 ];
 
 /// Logistic sigmoid, as `MlasComputeLogistic`.
+#[inline(always)]
 pub fn logistic(x: f32) -> f32 {
     let v = vmin(18.0, vmax(-18.0, x));
     let v2 = v * v;
@@ -278,6 +280,33 @@ pub fn logistic(x: f32) -> f32 {
     let r = p / q + 0.5;
     // vmaxq/vminq clamp
     vmin(1.0, vmax(0.0, r))
+}
+
+#[inline(always)]
+fn erf_slice_body(x: &[f32], out: &mut [f32]) {
+    for (o, &v) in out.iter_mut().zip(x) {
+        *o = erf(v);
+    }
+}
+
+#[inline(always)]
+fn logistic_slice_body(x: &[f32], out: &mut [f32]) {
+    for (o, &v) in out.iter_mut().zip(x) {
+        *o = logistic(v);
+    }
+}
+
+super::simd::fma_compiled! {
+    /// [`erf`] over a slice: `out[i] = erf(x[i])`.
+    pub(crate) fn erf_slice / erf_slice_fma = erf_slice_body(x: &[f32], out: &mut [f32])
+}
+
+super::simd::fma_compiled! {
+    /// [`logistic`] over a slice: `out[i] = logistic(x[i])`.
+    pub(crate) fn logistic_slice / logistic_slice_fma = logistic_slice_body(
+        x: &[f32],
+        out: &mut [f32],
+    )
 }
 
 // ---- softmax exponential (MlasComputeSumExpVector) ----
@@ -690,6 +719,7 @@ pub fn log_slice_plain(x: &[f32], out: &mut [f32]) {
 }
 
 /// Natural logarithm.
+#[inline(always)]
 pub fn log(v: f32) -> f32 {
     if v.is_nan() || v <= 0.0 {
         return if v == 0.0 {
@@ -966,6 +996,26 @@ mod x86_tests {
                         "avx2 erf({x:e}) = {:e}, twin {g:e}",
                         erf(*x)
                     );
+                }
+            }
+        }
+    }
+
+    /// The slices as the operators call them (on x86-64 compiled with FMA) against the same
+    /// scalar source compiled without it, where every fused step is a call of `fmaf`.
+    #[test]
+    fn erf_and_logistic_slices_match_scalar() {
+        type Slice = fn(&[f32], &mut [f32]);
+        let v = inputs();
+        for (run, one) in [
+            (erf_slice as Slice, erf as fn(f32) -> f32),
+            (logistic_slice, logistic),
+        ] {
+            for x in [&v[..], &v[..13], &v[..1], &[]] {
+                let mut got = vec![9.0f32; x.len()];
+                run(x, &mut got);
+                for (&x, &g) in x.iter().zip(&got) {
+                    assert!(same(one(x), g), "f({x:e}) = {:e}, slice {g:e}", one(x));
                 }
             }
         }

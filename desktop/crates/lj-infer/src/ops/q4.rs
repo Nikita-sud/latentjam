@@ -458,7 +458,20 @@ fn group_sums(row: &[i16], w: &[i8], out: &mut [i32]) {
     group_sums_plain(row, w, out)
 }
 
-fn blocks(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]) {
+super::simd::fma_compiled! {
+    /// [`blocks_body`], with fused instructions where the CPU has them.
+    fn blocks / blocks_fma = blocks_body(
+        u: &Unpacked,
+        x: &[u8],
+        m: usize,
+        n: usize,
+        p: &Params,
+        y: &mut [u8],
+    )
+}
+
+#[inline(always)]
+fn blocks_body(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [u8]) {
     let (k, kp) = (u.k, u.kp);
     let groups = kp / GROUP;
     let offset = (128 - p.xz) as f32;
@@ -750,6 +763,30 @@ mod tests {
                 for c in 0..2 {
                     check(&p, &l, &format!("block {block} M={m} K={k} N={n} call {c}"));
                 }
+            }
+        }
+    }
+
+    /// The blocked rows as the operator calls them (on x86-64 compiled with FMA) against the same
+    /// source compiled without it, where every fused step is a call of `fmaf`.
+    #[test]
+    fn fma_compiled_blocks_match_the_same_source() {
+        let mut rng = Mt::new(11);
+        for (m, k, n) in [(9, 16, 8), (5, 48, 24), (3, 33, 9), (2, 960, 64)] {
+            let l = random_layer(GROUP, m, k, n, &mut rng);
+            let u = prepared(&l).unpacked(k).unwrap();
+            // the output scale of the layer, then coarser and finer ones (halves, the clamp)
+            for ys in [l.ys, l.ys * 64.0, l.ys / 64.0] {
+                let p = Params {
+                    xs: l.xs,
+                    xz: i32::from(l.xz),
+                    inverse: 1.0 / ys,
+                    yz: i32::from(l.yz),
+                };
+                let (mut want, mut got) = (vec![1u8; m * n], vec![2u8; m * n]);
+                blocks_body(&u, &l.x, m, n, &p, &mut want);
+                blocks(&u, &l.x, m, n, &p, &mut got);
+                assert_eq!(want, got, "M={m} K={k} N={n} ys {ys}");
             }
         }
     }

@@ -1160,7 +1160,8 @@ impl FloatB {
 /// a zero `b` changes nothing because every product is `+0` or positive: A has no negative or
 /// non-finite values (checked by the caller) and neither has B, so the chain never holds `-0`
 /// and `acc + (+-0) = acc`. Only used with `alpha == 1`.
-fn sgemm_sparse(
+#[inline(always)]
+fn sgemm_sparse_body(
     a: &[f32],
     sp: &SparseB,
     n: usize,
@@ -1203,6 +1204,19 @@ fn sgemm_sparse(
         }
         i0 += rr;
     }
+}
+
+super::simd::fma_compiled! {
+    /// [`sgemm_sparse_body`], with fused instructions where the CPU has them.
+    fn sgemm_sparse / sgemm_sparse_fma = sgemm_sparse_body(
+        a: &[f32],
+        sp: &SparseB,
+        n: usize,
+        k: usize,
+        rows: usize,
+        bias: Option<&[f32]>,
+        out: &mut [f32],
+    )
 }
 
 /// No negative or non-finite value (`-0` allowed): the condition of [`sgemm_sparse`].
@@ -1671,6 +1685,7 @@ fn add_scaled(row: &mut [i32], off: i32, colsum: &[i32]) {
 
 /// `out[j] = fma(float(acc[j]), s, bias[j])` (or `float(acc[j]) * s`). The portable twin.
 /// `out = float(acc) * s (+ bias)`: with a bias, one rounding when `FUSED`, else two.
+#[inline(always)]
 fn scale_row_plain<const FUSED: bool>(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
     match bias {
         Some(bv) => {
@@ -2000,12 +2015,15 @@ mod tests {
                 bias.as_deref(),
                 1,
             );
-            let mut got = vec![0.0f32; m * n];
-            sgemm_sparse(&a, sp, n, k, m, bias.as_deref(), &mut got);
-            assert_eq!(
-                want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                got.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
-            );
+            // as called, and the same source without the FMA feature (`fmaf` on x86-64)
+            for run in [sgemm_sparse, sgemm_sparse_body] {
+                let mut got = vec![0.0f32; m * n];
+                run(&a, sp, n, k, m, bias.as_deref(), &mut got);
+                assert_eq!(
+                    want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    got.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+                );
+            }
         }
     }
 
