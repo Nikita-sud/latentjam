@@ -18,7 +18,9 @@ use lj_dsp::EqSettings;
 use lj_playback::adaptive_crossfade::{NoTransitionFits, TransitionFitSource};
 use lj_playback::crossfade::sanitize_crossfade_seconds;
 use lj_playback::equalizer::EqualizerOutputKind;
-use lj_playback::model::{NowPlaying, PlaybackStart, RepeatMode, TrackDescriptor, TrackId};
+use lj_playback::model::{
+    NowPlaying, PlaybackFailure, PlaybackStart, RepeatMode, TrackDescriptor, TrackId,
+};
 use lj_playback::preamp_routes::{EqualizerPreampRoutes, PreampRouteTable};
 use lj_playback::queue_transitions::{
     row_after_removing_current, source_queue_after_manual_insert,
@@ -274,6 +276,32 @@ fn system_clock() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// How many of the files that failed at once are named on the standard error.
+const FAILURES_NAMED: usize = 10;
+
+/// A file that would not play, in words.
+fn failure_words(failure: &PlaybackFailure) -> String {
+    let name = failure.title.as_ref().unwrap_or(&failure.track_id.0);
+    let why = failure.message.as_deref().unwrap_or("cannot be played");
+    format!("{name}: {why}")
+}
+
+/// The notes for files that failed at once: the first [`FAILURES_NAMED`], and how many more. A
+/// queue of thousands whose drive is unplugged fails whole in one go, and a line for each would
+/// fill the log to its cap, with room for nothing after it.
+fn failure_notes(failures: &[PlaybackFailure]) -> Vec<String> {
+    let mut notes: Vec<String> = failures
+        .iter()
+        .take(FAILURES_NAMED)
+        .map(failure_words)
+        .collect();
+    if failures.len() > FAILURES_NAMED {
+        let more = failures.len() - FAILURES_NAMED;
+        notes.push(format!("and {more} more files that cannot be played"));
+    }
+    notes
 }
 
 impl PlayerCore {
@@ -1583,17 +1611,11 @@ impl PlayerCore {
             let Some(s) = self.session.as_mut() else {
                 return;
             };
-            for failure in failures {
-                let name = failure
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| failure.track_id.0.clone());
-                let why = failure
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| "cannot be played".into());
-                eprintln!("[player] {name}: {why}");
-                self.last_error = Some(format!("{name}: {why}"));
+            for line in failure_notes(&failures) {
+                eprintln!("[player] {line}");
+            }
+            if let Some(last) = failures.last() {
+                self.last_error = Some(failure_words(last));
             }
             let busy = s.is_playing() || s.status().sounding();
             if busy {
@@ -2119,4 +2141,29 @@ fn is_audio_file(path: &Path) -> bool {
             .iter()
             .any(|a| a.eq_ignore_ascii_case(e))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A queue whose drive is unplugged: its files fail all at once, and the log keeps room for
+    /// what comes after (it takes 1 MiB in a run).
+    #[test]
+    fn thousands_of_files_that_fail_at_once_take_a_few_lines_of_the_log() {
+        let failure = |i: usize| PlaybackFailure {
+            track_id: TrackId(format!("id{i}")),
+            unsupported_format: false,
+            title: (i % 2 == 0).then(|| format!("Song {i}")),
+            message: Some("No such file or directory".into()),
+        };
+        let failures: Vec<_> = (0..10_000).map(failure).collect();
+        let notes = failure_notes(&failures);
+        assert_eq!(notes.len(), FAILURES_NAMED + 1);
+        assert_eq!(notes[0], "Song 0: No such file or directory");
+        assert_eq!(notes[1], "id1: No such file or directory");
+        assert_eq!(notes[10], "and 9990 more files that cannot be played");
+        assert_eq!(failure_notes(&failures[..10]).len(), 10);
+        assert!(failure_notes(&[]).is_empty());
+    }
 }
