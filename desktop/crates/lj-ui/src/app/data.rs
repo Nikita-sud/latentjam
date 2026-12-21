@@ -197,14 +197,17 @@ impl Stores {
     /// The window's copy after a change of the exclusions, kept to what the file holds: the
     /// change read the file again first when another writer had changed it, and wrote over what
     /// it read, so once it went through the store's state is the file's (no look at the disk
-    /// needed). One that failed may have stopped anywhere: the file is looked at again.
+    /// needed). One that failed may have stopped anywhere: the file is looked at again, and when
+    /// it cannot be read the window takes the store's own state, which holds what the change
+    /// did write (a toggle of several ids that failed part way), not its copy from before.
     fn exclusions_changed(&mut self, written: bool) {
-        if written {
-            self.exclusions = self.exclusions_file.state();
-            self.exclusions_revision += 1;
-        } else {
-            self.reload_exclusions();
+        if !written {
+            if let Err(e) = self.exclusions_file.load() {
+                eprintln!("[stores] SMART exclusions: {e}");
+            }
         }
+        self.exclusions = self.exclusions_file.state();
+        self.exclusions_revision += 1;
     }
 
     // ----- SMART exclusions -----
@@ -737,6 +740,30 @@ mod tests {
             .unwrap();
         assert_eq!((added, removed), (0, 2));
         assert!(s.favorite_list.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A change of the exclusions that failed part way (a toggle of several ids that wrote some),
+    /// and then a read of the file that fails too: the window takes the store's own state,
+    /// which holds the ids written, not its copy from before the toggle.
+    #[test]
+    fn a_part_way_exclusion_change_then_an_unreadable_file_shows_what_was_written() {
+        let d = scratch("exclusions-part-way");
+        let mut s = Stores::open(&d);
+        assert!(!s.track_excluded("/m/a.flac"));
+        // The first id of the toggle is written; the second failed (as the toggle sees it).
+        s.exclusions_file
+            .exclude_track(&HistoryId::new("/m/a.flac"))
+            .unwrap();
+        // And the file cannot be read now (a folder where it is fails every system's read).
+        let path = d.join(lj_history::files::names::SMART_EXCLUSIONS);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir_all(path.join("busy")).unwrap();
+        s.exclusions_changed(false);
+        assert!(
+            s.track_excluded("/m/a.flac"),
+            "the window shows the track recommended while the file excludes it"
+        );
         let _ = fs::remove_dir_all(d);
     }
 
