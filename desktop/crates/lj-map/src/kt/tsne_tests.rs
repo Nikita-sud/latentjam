@@ -358,3 +358,60 @@ fn one_force_per_pair_preserves_dense_gradient_including_accumulation_order() {
         assert_eq!(bits(&expected), bits(&actual), "exaggeration={scale}");
     }
 }
+
+/// The normalizer as the Kotlin adds it up: every pair in row order.
+fn plain_sum(xs: &[f32], ys: &[f32]) -> f32 {
+    let mut sum = 0.0f32;
+    for i in 0..xs.len() {
+        for j in i + 1..xs.len() {
+            let dx = xs[i] - xs[j];
+            let dy = ys[i] - ys[j];
+            sum += 2.0 * (1.0 / (1.0 + dx * dx + dy * dy));
+        }
+    }
+    sum
+}
+
+#[test]
+fn the_normalizer_added_up_by_rows_has_the_running_sums_bits() {
+    let mut random = XorShift::new(7);
+    for n in [3usize, 16, 17, 18, 60, 333, 700] {
+        for spread in [0.0f32, 1e-3, 0.3, 1.0, 9.0, 80.0, 4e3, 1e20, f32::NAN] {
+            let mut points = |grid: bool| -> Vec<f32> {
+                (0..n)
+                    .map(|_| {
+                        let v = random.next() * spread;
+                        // Whole steps make terms that lie exactly halfway far more often.
+                        if grid {
+                            (v * 4.0).round() / 4.0
+                        } else {
+                            v
+                        }
+                    })
+                    .collect()
+            };
+            for grid in [false, true] {
+                let mut frame = Frame {
+                    x: points(grid),
+                    y: points(grid),
+                    tops: vec![0.0; n],
+                    inv_sum: 0.0,
+                    scale: 1.0,
+                };
+                let expected = plain_sum(&frame.x, &frame.y);
+                // The first pass finds each row's power of two, the second is given it.
+                for pass in 0..2 {
+                    let mut sum = 0.0f32;
+                    for i in 0..n {
+                        let rounded = rounded_row(&frame, i, frame.tops[i]);
+                        sum = add_row(&mut frame, i, rounded, sum);
+                    }
+                    assert!(
+                        sum.to_bits() == expected.to_bits() || (sum.is_nan() && expected.is_nan()),
+                        "n={n} spread={spread} grid={grid} pass={pass}: {sum} for {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
