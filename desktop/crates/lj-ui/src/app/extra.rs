@@ -301,7 +301,7 @@ pub struct State {
     next: u64,
     pub stats: Option<Result<Arc<StatsData>, String>>,
     pub period: Period,
-    stats_for: u64,
+    pub(crate) stats_for: u64,
     pub top_tab: u8,
     pub top_more: bool,
     pub section: Section,
@@ -2053,8 +2053,13 @@ impl App {
         self.hearts.times.cleared_elsewhere();
         self.fy.forget();
         self.x.plays = Arc::new(Plays::default());
+        // Statistics being read from before the clearing are dropped when they come.
         self.x.stats = None;
-        let plays = self.load_plays();
+        self.x.stats_for += 1;
+        let mut plays = self.load_plays();
+        if self.page == Page::Statistics {
+            plays = Task::batch([plays, self.load_stats()]);
+        }
         if answer.outcome == ClearOutcome::Partly {
             return Task::batch([plays, self.tell(s::history_clear_partial().to_string())]);
         }

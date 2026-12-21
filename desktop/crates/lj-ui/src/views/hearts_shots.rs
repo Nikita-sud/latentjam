@@ -404,6 +404,25 @@ fn a_partly_cleared_history_is_told() {
     assert!(!a.can_clear_history(), "nothing is left to clear");
 }
 
+/// Statistics whose reading began before a "Clear history" and that come after it are dropped,
+/// and the open page reads them again.
+#[test]
+fn statistics_read_before_a_clear_history_are_not_shown_after_it() {
+    let root = scratch("stats-stale");
+    one_listen(&root.join("data"), "s00");
+    let (mut a, _) = App::boot(deps(&root));
+    let _ = a.update(Message::Go(crate::app::Page::Statistics));
+    let before = a.x.stats_for;
+    a.load_stats_now();
+    let old = a.x.stats.clone().unwrap();
+    let _ = a.update(Message::X(X::ClearHistory));
+    answer_clear_history(&mut a);
+    let _ = a.update(Message::X(X::StatsReady(before, old)));
+    assert!(a.x.stats.is_none(), "the cleared history is shown again");
+    // One number drops the old reading, the next one is the new reading's.
+    assert_eq!(a.x.stats_for, before + 2, "the open page is read again");
+}
+
 /// A play count read asked for before a later one (one from before a "Clear history") that
 /// lands after it is dropped: the old counts never show over the newer ones.
 #[test]
