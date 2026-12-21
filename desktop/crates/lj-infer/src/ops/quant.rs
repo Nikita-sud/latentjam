@@ -225,11 +225,44 @@ unsafe fn quantize_u8_avx2(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
     quantize_u8_x86::<super::x86::Avx2>(v, scale, zp, out)
 }
 
+/// [`quantize_u8_x86`] with 16 lanes: the same steps per lane; the result is in [0, 255], so its
+/// low byte is the value.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn quantize_u8_wide<Z: super::wide::Zmm>(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
+    let n = v.len().min(out.len());
+    let z = i32::from(zp);
+    let vs = Z::set1_f(scale);
+    let lo = Z::set1_f(-z as f32);
+    let hi = Z::set1_f((255 - z) as f32);
+    let vz = Z::set1_i32(z);
+    let mut i = 0;
+    while i + Z::W <= n {
+        let x = Z::div_f(Z::loadu_f(v.as_ptr().add(i)), vs);
+        let x = Z::min_f(Z::max_f(x, lo), hi);
+        Z::store_low_bytes(out.as_mut_ptr().add(i), Z::add_i32(Z::cvt_f_i32(x), vz));
+        i += Z::W;
+    }
+    quantize_u8_plain(&v[i..n], scale, zp, &mut out[i..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vnni")]
+unsafe fn quantize_u8_avx512(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
+    quantize_u8_wide::<super::wide::Avx512>(v, scale, zp, out)
+}
+
 fn quantize_u8(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.
         unsafe { quantize_u8_neon(v, scale, zp, out) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx512_vnni {
+        // SAFETY: the AVX-512 set was detected at run time; the loop stays inside both slices.
+        unsafe { quantize_u8_avx512(v, scale, zp, out) };
         return;
     }
     #[cfg(target_arch = "x86_64")]
@@ -273,40 +306,47 @@ unsafe fn min_max_neon(v: &[f32]) -> (f32, f32) {
     (vminnmvq_f32(mn).min(tn), vmaxnmvq_f32(mx).max(tx))
 }
 
-/// x86 twin of [`min_max_plain`]: eight running minima and maxima, each lane following the plain
-/// loop's own step, `min_f(x, mn)` = `if x < mn { x } else { mn }` and `max_f(x, mx)` =
-/// `if x > mx { x } else { mx }` (both keep the accumulator for a NaN `x`). Each lane thus holds
-/// the minimum (maximum) of its non-NaN values, or the starting value; the lanes and the tail are
-/// then combined with the same comparisons. The minimum of a set does not depend on how it is cut;
-/// only the sign of a zero result can differ, which [`params_from`] cannot see (as for NEON).
+/// x86 twin of [`min_max_plain`]: four vectors of running minima and maxima (so that the steps do
+/// not wait for each other), each lane following the plain loop's own step, `min_f(x, mn)` =
+/// `if x < mn { x } else { mn }` and `max_f(x, mx)` = `if x > mx { x } else { mx }` (both keep the
+/// accumulator for a NaN `x`). Each lane thus holds the minimum (maximum) of its non-NaN values,
+/// or the starting value; the vectors, the lanes and the tail are then combined with the same
+/// comparisons. The minimum of a set does not depend on how it is cut; only the sign of a zero
+/// result can differ, which [`params_from`] cannot see (as for NEON).
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
-unsafe fn min_max_x86<V: super::x86::Simd>(v: &[f32]) -> (f32, f32) {
+unsafe fn min_max_x86<V: super::wide::Wide>(v: &[f32]) -> (f32, f32) {
     let n = v.len();
-    let mut mn = V::set1_f(f32::MAX);
-    let mut mx = V::set1_f(f32::MIN);
+    let mut mn = [V::set1_f(f32::MAX); 4];
+    let mut mx = [V::set1_f(f32::MIN); 4];
     let mut i = 0;
-    while i + 8 <= n {
-        let x = V::loadu_f(v.as_ptr().add(i));
-        mn = V::min_f(x, mn);
-        mx = V::max_f(x, mx);
-        i += 8;
+    while i + 4 * V::W <= n {
+        for q in 0..4 {
+            let x = V::loadu_f(v.as_ptr().add(i + q * V::W));
+            mn[q] = V::min_f(x, mn[q]);
+            mx[q] = V::max_f(x, mx[q]);
+        }
+        i += 4 * V::W;
     }
-    let (mut a, mut b) = ([0f32; 8], [0f32; 8]);
-    V::storeu_f(a.as_mut_ptr(), mn);
-    V::storeu_f(b.as_mut_ptr(), mx);
-    let (tn, tx) = min_max_plain(&v[i..]);
-    combine_min_max(&[
-        (a[0], b[0]),
-        (a[1], b[1]),
-        (a[2], b[2]),
-        (a[3], b[3]),
-        (a[4], b[4]),
-        (a[5], b[5]),
-        (a[6], b[6]),
-        (a[7], b[7]),
-        (tn, tx),
-    ])
+    while i + V::W <= n {
+        let x = V::loadu_f(v.as_ptr().add(i));
+        mn[0] = V::min_f(x, mn[0]);
+        mx[0] = V::max_f(x, mx[0]);
+        i += V::W;
+    }
+    for q in 1..4 {
+        mn[0] = V::min_f(mn[q], mn[0]);
+        mx[0] = V::max_f(mx[q], mx[0]);
+    }
+    // the lanes a narrower vector leaves keep the starting values
+    let (mut a, mut b) = ([f32::MAX; 16], [f32::MIN; 16]);
+    V::storeu_f(a.as_mut_ptr(), mn[0]);
+    V::storeu_f(b.as_mut_ptr(), mx[0]);
+    let mut parts = [min_max_plain(&v[i..]); 17];
+    for (p, (&x, &y)) in parts.iter_mut().zip(a.iter().zip(&b)) {
+        *p = (x, y);
+    }
+    combine_min_max(&parts)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -315,11 +355,22 @@ unsafe fn min_max_avx2(v: &[f32]) -> (f32, f32) {
     min_max_x86::<super::x86::Avx2>(v)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vnni")]
+unsafe fn min_max_avx512(v: &[f32]) -> (f32, f32) {
+    min_max_x86::<super::wide::Avx512>(v)
+}
+
 fn min_max(v: &[f32]) -> (f32, f32) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside the slice.
         return unsafe { min_max_neon(v) };
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx512_vnni {
+        // SAFETY: the AVX-512 set was detected at run time; the loop stays inside the slice.
+        return unsafe { min_max_avx512(v) };
     }
     #[cfg(target_arch = "x86_64")]
     if super::simd::features().avx2 {
@@ -483,37 +534,36 @@ pub(crate) fn gather_block_quantized(
         }
         rix.push(r as usize);
     }
-    let gather_row = |o: &mut [f32], r: usize| {
-        for e in 0..inner {
-            let di = r * inner + e;
-            let q = if bits == 4 {
-                let b = dv[di >> 1];
-                i32::from(if di & 1 == 1 { b >> 4 } else { b & 0x0f })
-            } else {
-                i32::from(dv[di])
-            };
-            let x = di / qdim;
-            let y = di % qdim;
-            let si = x * nblk + y / block;
-            let z = match zpv {
-                Some(z) if bits == 4 => {
-                    let b = z[si >> 1];
-                    i32::from(if si & 1 == 1 {
-                        (b >> 4) & 0x0f
-                    } else {
-                        b & 0x0f
-                    })
+    // Row `r`, block by block: a block shares one scale and zero point, so a 4-bit block has only
+    // sixteen possible values, `(q - z) as f32 * scale` for q in 0..16.
+    let gather_row = |out: &mut [f32], r: usize| {
+        for (e, o) in out.chunks_mut(qdim).enumerate() {
+            let x = r * (inner / qdim) + e;
+            for (y, o) in o.chunks_mut(block).enumerate() {
+                let di = x * qdim + y * block;
+                let si = x * nblk + y;
+                let s = sv[si];
+                if bits != 4 {
+                    let z = zpv.map_or(128, |z| i32::from(z[si]));
+                    for (v, &q) in o.iter_mut().zip(&dv[di..]) {
+                        *v = (i32::from(q) - z) as f32 * s;
+                    }
+                    continue;
                 }
-                Some(z) => i32::from(z[si]),
-                None => {
-                    if bits == 4 {
-                        8
-                    } else {
-                        128
+                let z = zpv.map_or(8, |z| i32::from((z[si >> 1] >> (4 * (si & 1))) & 0x0f));
+                let table: [f32; 16] = std::array::from_fn(|q| (q as i32 - z) as f32 * s);
+                // low nibble first; a block that starts on a high nibble takes that one alone
+                let (head, rest) = o.split_at_mut((di & 1).min(o.len()));
+                if let [v] = head {
+                    *v = table[usize::from(dv[di >> 1] >> 4)];
+                }
+                for (pair, &b) in rest.chunks_mut(2).zip(&dv[di.div_ceil(2)..]) {
+                    pair[0] = table[usize::from(b & 0x0f)];
+                    if let Some(v) = pair.get_mut(1) {
+                        *v = table[usize::from(b >> 4)];
                     }
                 }
-            };
-            o[e] = (q - z) as f32 * sv[si];
+            }
         }
     };
     let gather = |g0: usize, outs: &mut [f32]| {
@@ -522,15 +572,7 @@ pub(crate) fn gather_block_quantized(
         }
     };
     if inner > 0 {
-        super::par_rows(
-            ctx,
-            &mut out,
-            rix.len(),
-            inner,
-            1,
-            super::COST_POLY,
-            &gather,
-        );
+        super::par_rows(ctx, &mut out, rix.len(), inner, 1, super::COST_DIV, &gather);
     }
     Ok(Tensor {
         shape,
@@ -821,6 +863,91 @@ mod tests {
 mod simd_tests {
     use super::*;
 
+    /// GatherBlockQuantized against its definition, element by element, for 4 and 8 bits, with and
+    /// without zero points, a last block that is cut short, and rows of several blocked lines.
+    #[test]
+    fn gather_block_quantized_matches_the_definition() {
+        let mut st = 77u32;
+        let mut rnd = || {
+            st = st.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (st >> 16) as u8
+        };
+        for (bits, dims, block) in [
+            (4i64, vec![5usize, 24], 16usize),
+            (4, vec![4, 3, 10], 16),
+            (4, vec![3, 16], 32),
+            (8, vec![5, 40], 16),
+            (8, vec![3, 2, 33], 32),
+        ] {
+            let comp = (8 / bits) as usize;
+            let rows = dims[0];
+            let qdim = dims[dims.len() - 1] * comp;
+            let inner = dims[1..].iter().product::<usize>() * comp;
+            let nblk = qdim.div_ceil(block);
+            let nscales = rows * inner / qdim * nblk;
+            let d: Vec<u8> = (0..rows * inner / comp).map(|_| rnd()).collect();
+            let sc: Vec<f32> = (0..nscales)
+                .map(|i| [0.013f32, -0.7, 1e-41, 3e38][i % 4] * (1.0 + i as f32 * 0.01))
+                .collect();
+            let zp: Vec<u8> = (0..nscales).map(|_| rnd()).collect();
+            let nib = |v: &[u8], i: usize| i32::from((v[i >> 1] >> (4 * (i & 1))) & 15);
+            let data = Tensor {
+                shape: dims.clone(),
+                data: Data::U8(d.clone()),
+            };
+            let scales = Tensor {
+                shape: vec![nscales],
+                data: Data::F32(sc.clone()),
+            };
+            let zps = Tensor {
+                shape: vec![nscales],
+                data: Data::U8(zp.clone()),
+            };
+            let ids = [2i64, 0, -1, 2];
+            let ix = Tensor {
+                shape: vec![4],
+                data: Data::I64(ids.to_vec()),
+            };
+            for z in [None, Some(&zps)] {
+                let mut pool = super::super::pool::Pool::default();
+                let mut workers = crate::workers::Workers::new(1);
+                let mut ctx = Ctx {
+                    pool: &mut pool,
+                    threads: 1,
+                    workers: &mut workers,
+                };
+                let got = gather_block_quantized(
+                    &data,
+                    &ix,
+                    &scales,
+                    z,
+                    bits,
+                    block as i64,
+                    0,
+                    -1,
+                    &mut ctx,
+                )
+                .unwrap();
+                let Data::F32(g) = &got.data else { panic!() };
+                assert_eq!(g.len(), 4 * inner);
+                for (i, &id) in ids.iter().enumerate() {
+                    let r = id.rem_euclid(rows as i64) as usize;
+                    for e in 0..inner {
+                        let di = r * inner + e;
+                        let si = di / qdim * nblk + di % qdim / block;
+                        let (q, zero) = if bits == 4 {
+                            (nib(&d, di), z.map_or(8, |_| nib(&zp, si)))
+                        } else {
+                            (i32::from(d[di]), z.map_or(128, |_| i32::from(zp[si])))
+                        };
+                        let want = (q - zero) as f32 * sc[si];
+                        assert_eq!(want.to_bits(), g[i * inner + e].to_bits(), "{bits} {di}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn dynamic_quantize_simd_twins_match_plain() {
         let mut v: Vec<f32> = (0..1003)
@@ -856,7 +983,9 @@ mod simd_tests {
     /// points 0, 128 and 255, and lengths around the 8- and 16-lane steps.
     #[test]
     fn x86_quantize_twins_match_plain() {
-        use crate::ops::x86::Emu;
+        use crate::ops::{wide::Emu16, x86::Emu};
+        #[cfg(target_arch = "x86_64")]
+        let avx512 = super::super::simd::test_avx512("dynamic quantisation");
         let edge = [
             f32::NAN,
             -f32::NAN,
@@ -905,6 +1034,17 @@ mod simd_tests {
                 // SAFETY: the lane model touches only the slices.
                 unsafe { quantize_u8_x86::<Emu>(&v[..len], scale, zp, &mut got) };
                 assert_eq!(want, got, "model {scale} {zp} {len}");
+                let mut got = vec![0u8; len];
+                // SAFETY: as above.
+                unsafe { quantize_u8_wide::<Emu16>(&v[..len], scale, zp, &mut got) };
+                assert_eq!(want, got, "model16 {scale} {zp} {len}");
+                #[cfg(target_arch = "x86_64")]
+                if avx512 {
+                    let mut h = vec![0u8; len];
+                    // SAFETY: the AVX-512 set was detected; the loop stays inside the slices.
+                    unsafe { quantize_u8_avx512(&v[..len], scale, zp, &mut h) };
+                    assert_eq!(want, h, "avx512 {scale} {zp} {len}");
+                }
                 #[cfg(target_arch = "x86_64")]
                 if super::super::simd::features().avx2 {
                     let mut h = vec![0u8; len];
@@ -922,13 +1062,24 @@ mod simd_tests {
         lanes[8] = f32::NAN;
         lanes[11] = -f32::NAN;
         for w in [&v, &nan_free, &lanes] {
-            for len in [0usize, 1, 7, 8, 9, 16, 40, 100, 1031] {
+            for len in [0usize, 1, 7, 8, 9, 16, 31, 32, 40, 64, 100, 135, 1031] {
                 let len = len.min(w.len());
                 let p = min_max_plain(&w[..len]);
                 // SAFETY: the lane model touches only the slice.
                 let q = unsafe { min_max_x86::<Emu>(&w[..len]) };
                 assert!(same(p, q), "model min_max {len}: {p:?} {q:?}");
                 assert_eq!(params_from(p), params_from(q));
+                // SAFETY: as above.
+                let q = unsafe { min_max_x86::<Emu16>(&w[..len]) };
+                assert!(same(p, q), "model16 min_max {len}: {p:?} {q:?}");
+                assert_eq!(params_from(p), params_from(q));
+                #[cfg(target_arch = "x86_64")]
+                if avx512 {
+                    // SAFETY: the AVX-512 set was detected; the loop stays inside the slice.
+                    let h = unsafe { min_max_avx512(&w[..len]) };
+                    assert!(same(p, h), "avx512 min_max {len}: {p:?} {h:?}");
+                    assert_eq!(params_from(p), params_from(h));
+                }
                 #[cfg(target_arch = "x86_64")]
                 if super::super::simd::features().avx2 {
                     // SAFETY: AVX2 was detected; the loop stays inside the slice.
