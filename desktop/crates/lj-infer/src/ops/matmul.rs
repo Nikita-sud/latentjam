@@ -1416,11 +1416,40 @@ unsafe fn add_scaled_neon(row: &mut [i32], off: i32, colsum: &[i32]) {
     add_scaled_plain(&mut row[j..n], off, &colsum[j..n]);
 }
 
+/// x86 twin of [`add_scaled_plain`], eight lanes at a time: `mullo_i32` is the wrapping product
+/// and `add_i32` the wrapping sum, so each lane is `row[j].wrapping_add(off.wrapping_mul(cs))`.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn add_scaled_x86<V: super::x86::Simd>(row: &mut [i32], off: i32, colsum: &[i32]) {
+    let n = row.len().min(colsum.len());
+    let vo = V::set1_i32(off);
+    let mut j = 0;
+    while j + 8 <= n {
+        let p = row.as_mut_ptr().add(j).cast::<u8>();
+        let c = V::loadu_i(colsum.as_ptr().add(j).cast());
+        V::storeu_i(p, V::add_i32(V::loadu_i(p), V::mullo_i32(vo, c)));
+        j += 8;
+    }
+    add_scaled_plain(&mut row[j..n], off, &colsum[j..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn add_scaled_avx2(row: &mut [i32], off: i32, colsum: &[i32]) {
+    add_scaled_x86::<super::x86::Avx2>(row, off, colsum)
+}
+
 fn add_scaled(row: &mut [i32], off: i32, colsum: &[i32]) {
     #[cfg(target_arch = "aarch64")]
     if features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.
         unsafe { add_scaled_neon(row, off, colsum) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if features().avx2 {
+        // SAFETY: AVX2 was detected at run time; the loop stays inside both slices.
+        unsafe { add_scaled_avx2(row, off, colsum) };
         return;
     }
     add_scaled_plain(row, off, colsum)
@@ -1475,12 +1504,73 @@ unsafe fn scale_row_neon<const FUSED: bool>(
     scale_row_plain::<FUSED>(&acc[j..n], s, bias.map(|b| &b[j..n]), &mut out[j..n]);
 }
 
+/// x86 twin of [`scale_row_plain`], eight lanes at a time: `cvt_i32_f` is `a as f32` (round to
+/// nearest even, the same rounding), then per lane `fmadd(x, s, b)` (one rounding, like
+/// `mul_add`) when `FUSED`, `add(mul(x, s), b)` (two roundings) otherwise, or `mul(x, s)` with no
+/// bias. The fused form needs FMA: [`scale_row`] only calls the `FUSED` instance when the CPU has
+/// it.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn scale_row_x86<V: super::x86::Simd, const FUSED: bool>(
+    acc: &[i32],
+    s: f32,
+    bias: Option<&[f32]>,
+    out: &mut [f32],
+) {
+    let n = out
+        .len()
+        .min(acc.len())
+        .min(bias.map_or(usize::MAX, |b| b.len()));
+    let vs = V::set1_f(s);
+    let mut j = 0;
+    while j + 8 <= n {
+        let x = V::cvt_i32_f(V::loadu_i(acc.as_ptr().add(j).cast()));
+        let r = match bias {
+            Some(bv) if FUSED => V::fmadd_f(x, vs, V::loadu_f(bv.as_ptr().add(j))),
+            Some(bv) => V::add_f(V::mul_f(x, vs), V::loadu_f(bv.as_ptr().add(j))),
+            None => V::mul_f(x, vs),
+        };
+        V::storeu_f(out.as_mut_ptr().add(j), r);
+        j += 8;
+    }
+    scale_row_plain::<FUSED>(&acc[j..n], s, bias.map(|b| &b[j..n]), &mut out[j..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn scale_row_avx2(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
+    scale_row_x86::<super::x86::Avx2, false>(acc, s, bias, out)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn scale_row_avx2_fma(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
+    scale_row_x86::<super::x86::Avx2, true>(acc, s, bias, out)
+}
+
 fn scale_row<const FUSED: bool>(acc: &[i32], s: f32, bias: Option<&[f32]>, out: &mut [f32]) {
     #[cfg(target_arch = "aarch64")]
     if features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside every slice.
         unsafe { scale_row_neon::<FUSED>(acc, s, bias, out) };
         return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let f = features();
+        // the fused form only where the CPU fuses; without a bias both forms are one product
+        if FUSED && bias.is_some() {
+            if f.avx2_fma {
+                // SAFETY: AVX2 and FMA were detected at run time; the loop stays inside every
+                // slice.
+                unsafe { scale_row_avx2_fma(acc, s, bias, out) };
+                return;
+            }
+        } else if f.avx2 {
+            // SAFETY: AVX2 was detected at run time; the loop stays inside every slice.
+            unsafe { scale_row_avx2(acc, s, bias, out) };
+            return;
+        }
     }
     scale_row_plain::<FUSED>(acc, s, bias, out)
 }
@@ -1735,6 +1825,100 @@ mod tests {
                 b.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
             );
         }
+    }
+
+    /// The x86 epilogue twins on the lane model (every machine) and on the hardware (x86-64 with
+    /// AVX2, FMA for the fused form) against the plain loops: wrapping products and sums at the
+    /// i32 extremes, conversions that round (|acc| > 2^24), scales and biases at ±0, ±inf, NaN and
+    /// subnormals, the one-versus-two roundings case, and lengths with tails. NaN results are
+    /// compared as NaN (which NaN an operation returns is not fixed).
+    #[test]
+    fn x86_epilogue_twins_match_plain() {
+        use crate::ops::x86::Emu;
+        let n = 43;
+        let acc: Vec<i32> = (0..n)
+            .map(|i| match i % 7 {
+                0 => i32::MIN,
+                1 => i32::MAX,
+                2 => 16_777_217 + i as i32,
+                3 => 0,
+                4 => 3,
+                _ => (i as i32).wrapping_mul(-1_640_531_527),
+            })
+            .collect();
+        let cs: Vec<i32> = (0..n)
+            .map(|i| (i as i32).wrapping_mul(2_097_593) ^ i32::MIN)
+            .collect();
+        let edge = [
+            0.0f32,
+            -0.0,
+            f32::INFINITY,
+            -f32::INFINITY,
+            f32::NAN,
+            1e-42,
+            -1.0,
+            0.731,
+        ];
+        let bias: Vec<f32> = (0..n).map(|i| edge[i % edge.len()]).collect();
+        let canon = |v: &[f32]| {
+            v.iter()
+                .map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() })
+                .collect::<Vec<_>>()
+        };
+        for len in [0usize, 7, 8, 9, 16, 43] {
+            for off in [0, 128, -77, i32::MIN, i32::MAX] {
+                let mut a = acc[..len].to_vec();
+                add_scaled_plain(&mut a, off, &cs[..len]);
+                let mut b = acc[..len].to_vec();
+                // SAFETY: the lane model touches only the slices.
+                unsafe { add_scaled_x86::<Emu>(&mut b, off, &cs[..len]) };
+                assert_eq!(a, b, "model add_scaled {len} {off}");
+                #[cfg(target_arch = "x86_64")]
+                if features().avx2 {
+                    let mut h = acc[..len].to_vec();
+                    // SAFETY: AVX2 was detected; the loop stays inside the slices.
+                    unsafe { add_scaled_avx2(&mut h, off, &cs[..len]) };
+                    assert_eq!(a, h, "avx2 add_scaled {len} {off}");
+                }
+            }
+            for s in [1.37e-4f32, 1.0 / 3.0, -0.0, f32::INFINITY, f32::NAN, 1e-40] {
+                for bv in [Some(&bias[..len]), None] {
+                    macro_rules! twin {
+                        ($fused:literal) => {{
+                            let mut want = vec![9.0f32; len];
+                            scale_row_plain::<$fused>(&acc[..len], s, bv, &mut want);
+                            let mut got = vec![9.0f32; len];
+                            // SAFETY: the lane model touches only the slices.
+                            unsafe { scale_row_x86::<Emu, $fused>(&acc[..len], s, bv, &mut got) };
+                            assert_eq!(canon(&want), canon(&got), "model {} {len} {s}", $fused);
+                            #[cfg(target_arch = "x86_64")]
+                            {
+                                let f = features();
+                                let mut h = vec![9.0f32; len];
+                                if $fused && f.avx2_fma {
+                                    // SAFETY: AVX2 and FMA were detected; inside the slices.
+                                    unsafe { scale_row_avx2_fma(&acc[..len], s, bv, &mut h) };
+                                    assert_eq!(canon(&want), canon(&h), "avx2 fused {len} {s}");
+                                } else if !$fused && f.avx2 {
+                                    // SAFETY: AVX2 was detected; inside the slices.
+                                    unsafe { scale_row_avx2(&acc[..len], s, bv, &mut h) };
+                                    assert_eq!(canon(&want), canon(&h), "avx2 {len} {s}");
+                                }
+                            }
+                        }};
+                    }
+                    twin!(true);
+                    twin!(false);
+                }
+            }
+        }
+        // the dispatcher at a length the vector loop covers, where one and two roundings differ
+        let s = 1.0f32 / 3.0;
+        let mut out = [9.0f32; 11];
+        scale_row::<true>(&[3; 11], s, Some(&[-1.0; 11]), &mut out);
+        assert_eq!(out, [1.0f32 / 33_554_432.0; 11]);
+        scale_row::<false>(&[3; 11], s, Some(&[-1.0; 11]), &mut out);
+        assert_eq!(out, [0.0f32; 11]);
     }
 
     /// Scale and bias where one and two roundings differ: `s = float(1/3) = 11184811 * 2^-25`, so

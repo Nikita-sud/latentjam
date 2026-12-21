@@ -177,11 +177,62 @@ unsafe fn quantize_u8_neon(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
     quantize_u8_plain(&v[i..n], scale, zp, &mut out[i..n]);
 }
 
+/// x86 twin of [`quantize_u8_plain`], 16 values at a time. Per lane, [`quantize_one`]'s steps:
+/// * `div_f`: IEEE `x / scale`;
+/// * `max_f(v, lo)` with `lo = -zp`: `if v > lo { v } else { lo }`, so NaN gives `lo`, as
+///   `f32::max` returns the other operand for NaN (the only other difference, `v = -0` against
+///   `lo = +0`, leaves the same integer);
+/// * `min_f(v, hi)` with `hi = 255 - zp`: `if v < hi { v } else { hi }` (`v` is no longer NaN);
+/// * `cvt_f_i32`: round half to even (MXCSR default); `v` is in [-zp, 255 - zp], so the
+///   conversion never overflows and equals `round_ties_even() as i32`;
+/// * `add_i32` the zero point: the result is in [0, 255].
+///
+/// The two saturating packs (`packus_i32`, per 128-bit half, then `permute4x64::<0b11_01_10_00>`
+/// to restore the order, and `packus_i16_h`) never saturate on [0, 255]: they only narrow.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn quantize_u8_x86<V: super::x86::Simd>(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
+    let n = v.len().min(out.len());
+    let z = i32::from(zp);
+    let vs = V::set1_f(scale);
+    let lo = V::set1_f(-z as f32);
+    let hi = V::set1_f((255 - z) as f32);
+    let vz = V::set1_i32(z);
+    let q = |p: *const f32| {
+        let x = V::div_f(V::loadu_f(p), vs);
+        let x = V::min_f(V::max_f(x, lo), hi);
+        V::add_i32(V::cvt_f_i32(x), vz)
+    };
+    let mut i = 0;
+    while i + 16 <= n {
+        let (a, b) = (q(v.as_ptr().add(i)), q(v.as_ptr().add(i + 8)));
+        let w = V::permute4x64::<0b11_01_10_00>(V::packus_i32(a, b));
+        V::storeu_h(
+            out.as_mut_ptr().add(i),
+            V::packus_i16_h(V::lo_i(w), V::hi_i(w)),
+        );
+        i += 16;
+    }
+    quantize_u8_plain(&v[i..n], scale, zp, &mut out[i..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn quantize_u8_avx2(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
+    quantize_u8_x86::<super::x86::Avx2>(v, scale, zp, out)
+}
+
 fn quantize_u8(v: &[f32], scale: f32, zp: u8, out: &mut [u8]) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.
         unsafe { quantize_u8_neon(v, scale, zp, out) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2 {
+        // SAFETY: AVX2 was detected at run time; the loop stays inside both slices.
+        unsafe { quantize_u8_avx2(v, scale, zp, out) };
         return;
     }
     quantize_u8_plain(v, scale, zp, out)
@@ -219,11 +270,58 @@ unsafe fn min_max_neon(v: &[f32]) -> (f32, f32) {
     (vminnmvq_f32(mn).min(tn), vmaxnmvq_f32(mx).max(tx))
 }
 
+/// x86 twin of [`min_max_plain`]: eight running minima and maxima, each lane following the plain
+/// loop's own step, `min_f(x, mn)` = `if x < mn { x } else { mn }` and `max_f(x, mx)` =
+/// `if x > mx { x } else { mx }` (both keep the accumulator for a NaN `x`). Each lane thus holds
+/// the minimum (maximum) of its non-NaN values, or the starting value; the lanes and the tail are
+/// then combined with the same comparisons. The minimum of a set does not depend on how it is cut;
+/// only the sign of a zero result can differ, which [`params_from`] cannot see (as for NEON).
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn min_max_x86<V: super::x86::Simd>(v: &[f32]) -> (f32, f32) {
+    let n = v.len();
+    let mut mn = V::set1_f(f32::MAX);
+    let mut mx = V::set1_f(f32::MIN);
+    let mut i = 0;
+    while i + 8 <= n {
+        let x = V::loadu_f(v.as_ptr().add(i));
+        mn = V::min_f(x, mn);
+        mx = V::max_f(x, mx);
+        i += 8;
+    }
+    let (mut a, mut b) = ([0f32; 8], [0f32; 8]);
+    V::storeu_f(a.as_mut_ptr(), mn);
+    V::storeu_f(b.as_mut_ptr(), mx);
+    let (tn, tx) = min_max_plain(&v[i..]);
+    combine_min_max(&[
+        (a[0], b[0]),
+        (a[1], b[1]),
+        (a[2], b[2]),
+        (a[3], b[3]),
+        (a[4], b[4]),
+        (a[5], b[5]),
+        (a[6], b[6]),
+        (a[7], b[7]),
+        (tn, tx),
+    ])
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn min_max_avx2(v: &[f32]) -> (f32, f32) {
+    min_max_x86::<super::x86::Avx2>(v)
+}
+
 fn min_max(v: &[f32]) -> (f32, f32) {
     #[cfg(target_arch = "aarch64")]
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside the slice.
         return unsafe { min_max_neon(v) };
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx2 {
+        // SAFETY: AVX2 was detected at run time; the loop stays inside the slice.
+        return unsafe { min_max_avx2(v) };
     }
     min_max_plain(v)
 }
@@ -684,6 +782,100 @@ mod simd_tests {
             let (p, q) = (min_max_plain(&v[..len]), min_max(&v[..len]));
             assert!(p.0 == q.0 && p.1 == q.1, "len {len}");
         }
+    }
+
+    /// The x86 quantisation and min/max twins on the lane model (every machine) and on the
+    /// hardware (x86-64 with AVX2) against the plain loops: NaN (both signs), ±inf, ±0,
+    /// subnormals, exact halves (round half to even), values far outside the clamp range, zero
+    /// points 0, 128 and 255, and lengths around the 8- and 16-lane steps.
+    #[test]
+    fn x86_quantize_twins_match_plain() {
+        use crate::ops::x86::Emu;
+        let edge = [
+            f32::NAN,
+            -f32::NAN,
+            f32::INFINITY,
+            -f32::INFINITY,
+            0.0,
+            -0.0,
+            1e-42,
+            -1e-42,
+            0.5,
+            1.5,
+            2.5,
+            -0.5,
+            -2.5,
+            127.5,
+            128.5,
+            254.5,
+            3e38,
+            -3e38,
+        ];
+        let mut v: Vec<f32> = (0..1031)
+            .map(|i| ((i * 7919) % 4001) as f32 * 0.137 - 270.0)
+            .collect();
+        for (i, x) in edge.iter().enumerate() {
+            v[i * 53 % 1031] = *x;
+            v[(i * 29 + 7) % 1031] = *x;
+        }
+        let nan_free: Vec<f32> = v
+            .iter()
+            .map(|x| if x.is_nan() { 1.0 } else { *x })
+            .collect();
+        for (scale, zp) in [
+            (1.0f32, 0u8),
+            (1.0, 128),
+            (1.0, 255),
+            (0.07, 140),
+            (0.5, 3),
+            (1e-30, 0),
+            (f32::INFINITY, 7),
+            (-0.25, 128),
+        ] {
+            for len in [0usize, 7, 8, 15, 16, 17, 33, 1031] {
+                let mut want = vec![0u8; len];
+                quantize_u8_plain(&v[..len], scale, zp, &mut want);
+                let mut got = vec![0u8; len];
+                // SAFETY: the lane model touches only the slices.
+                unsafe { quantize_u8_x86::<Emu>(&v[..len], scale, zp, &mut got) };
+                assert_eq!(want, got, "model {scale} {zp} {len}");
+                #[cfg(target_arch = "x86_64")]
+                if super::super::simd::features().avx2 {
+                    let mut h = vec![0u8; len];
+                    // SAFETY: AVX2 was detected; the loop stays inside the slices.
+                    unsafe { quantize_u8_avx2(&v[..len], scale, zp, &mut h) };
+                    assert_eq!(want, h, "avx2 {scale} {zp} {len}");
+                }
+            }
+        }
+        let same = |p: (f32, f32), q: (f32, f32)| p.0 == q.0 && p.1 == q.1;
+        // a NaN after a lane's extreme in the same lane must not drop that extreme
+        let mut lanes = vec![1.0f32; 40];
+        lanes[0] = -5.0;
+        lanes[3] = 9.0;
+        lanes[8] = f32::NAN;
+        lanes[11] = -f32::NAN;
+        for w in [&v, &nan_free, &lanes] {
+            for len in [0usize, 1, 7, 8, 9, 16, 40, 100, 1031] {
+                let len = len.min(w.len());
+                let p = min_max_plain(&w[..len]);
+                // SAFETY: the lane model touches only the slice.
+                let q = unsafe { min_max_x86::<Emu>(&w[..len]) };
+                assert!(same(p, q), "model min_max {len}: {p:?} {q:?}");
+                assert_eq!(params_from(p), params_from(q));
+                #[cfg(target_arch = "x86_64")]
+                if super::super::simd::features().avx2 {
+                    // SAFETY: AVX2 was detected; the loop stays inside the slice.
+                    let h = unsafe { min_max_avx2(&w[..len]) };
+                    assert!(same(p, h), "avx2 min_max {len}: {p:?} {h:?}");
+                    assert_eq!(params_from(p), params_from(h));
+                }
+            }
+        }
+        let all_nan = [f32::NAN; 19];
+        // SAFETY: the lane model touches only the slice.
+        let q = unsafe { min_max_x86::<Emu>(&all_nan) };
+        assert_eq!(q, (f32::MAX, f32::MIN));
     }
 
     #[test]

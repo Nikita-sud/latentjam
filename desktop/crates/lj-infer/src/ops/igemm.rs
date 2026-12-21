@@ -108,24 +108,99 @@ pub(crate) fn pack_u8_plain(
     dst: &mut [i8],
 ) {
     for r in 0..cnt {
-        let row = &src[r * lda..r * lda + k];
-        let base = lay.row_base(r, kp);
-        let full = k / 4;
-        for k4 in 0..full {
-            let o = base + lay.k4_off(k4);
-            let v = u32::from_ne_bytes([
-                row[4 * k4],
-                row[4 * k4 + 1],
-                row[4 * k4 + 2],
-                row[4 * k4 + 3],
-            ]) ^ 0x8080_8080;
-            let d: &mut [i8; 4] = (&mut dst[o..o + 4]).try_into().expect("4 bytes");
-            *d = v.to_ne_bytes().map(|x| x as i8);
+        pack_u8_row(&src[r * lda..r * lda + k], r, 0, lay, kp, dst);
+    }
+}
+
+/// Row `r` of [`pack_u8_plain`], from K value `k0` (a multiple of 4) to the end of `row`.
+#[inline(always)]
+fn pack_u8_row(row: &[u8], r: usize, k0: usize, lay: Layout, kp: usize, dst: &mut [i8]) {
+    let k = row.len();
+    let base = lay.row_base(r, kp);
+    let full = k / 4;
+    for k4 in k0 / 4..full {
+        let o = base + lay.k4_off(k4);
+        let v = u32::from_ne_bytes([
+            row[4 * k4],
+            row[4 * k4 + 1],
+            row[4 * k4 + 2],
+            row[4 * k4 + 3],
+        ]) ^ 0x8080_8080;
+        let d: &mut [i8; 4] = (&mut dst[o..o + 4]).try_into().expect("4 bytes");
+        *d = v.to_ne_bytes().map(|x| x as i8);
+    }
+    for kk in (full * 4).max(k0)..k {
+        dst[lay.index(r, kk, kp)] = (row[kk] ^ 0x80) as i8;
+    }
+}
+
+/// x86 twin of [`pack_u8_plain`] for the `dot4` layout (128-bit operations only, generic over
+/// `super::x86`). For each whole panel of 8 rows and each 16 K values: the 8 rows' 16 bytes
+/// `x ^ 0x80` (`xor_h`, the plain code's xor), as four 32-bit lanes = four K groups per row, are
+/// transposed 4x4 twice with `unpack{lo,hi}_i32_h` then `unpack{lo,hi}_i64_h`, so that the 16
+/// bytes stored at K group `g`'s offset hold rows 0..3 (and at +16 rows 4..7), each row's four
+/// bytes in order: exactly the bytes the plain loop writes there. Only bytes are moved, nothing
+/// is computed. Rows of a partial last panel and the K tail (below 16) go through the plain row
+/// code.
+#[cfg(any(target_arch = "x86_64", test))]
+#[inline(always)]
+unsafe fn pack_u8_dot4_x86<V: super::x86::Simd>(
+    src: &[u8],
+    lda: usize,
+    cnt: usize,
+    k: usize,
+    kp: usize,
+    dst: &mut [i8],
+) {
+    let lay = Layout { mmla: false };
+    assert!(cnt == 0 || src.len() >= (cnt - 1) * lda + k);
+    assert!(dst.len() >= a_len(cnt, kp) && kp >= k);
+    let flip = V::set1_h_i8(-128);
+    let k16 = k / 16;
+    let whole = cnt / P * P;
+    for p0 in (0..whole).step_by(P) {
+        for b in 0..k16 {
+            let d = dst.as_mut_ptr().add(p0 * kp + b * 4 * P * 4).cast::<u8>();
+            for h in 0..2 {
+                let ld = |q: usize| {
+                    V::xor_h(
+                        V::loadu_h(src.as_ptr().add((p0 + 4 * h + q) * lda + 16 * b)),
+                        flip,
+                    )
+                };
+                let (x0, x1, x2, x3) = (ld(0), ld(1), ld(2), ld(3));
+                // t0 = [r0g0 r1g0 r0g1 r1g1], t1 = [r2g0 r3g0 r2g1 r3g1], t2/t3 the same for g2, g3
+                let t0 = V::unpacklo_i32_h(x0, x1);
+                let t1 = V::unpacklo_i32_h(x2, x3);
+                let t2 = V::unpackhi_i32_h(x0, x1);
+                let t3 = V::unpackhi_i32_h(x2, x3);
+                // group g: [r0 r1 r2 r3] of that group
+                V::storeu_h(d.add(16 * h), V::unpacklo_i64_h(t0, t1));
+                V::storeu_h(d.add(32 + 16 * h), V::unpackhi_i64_h(t0, t1));
+                V::storeu_h(d.add(64 + 16 * h), V::unpacklo_i64_h(t2, t3));
+                V::storeu_h(d.add(96 + 16 * h), V::unpackhi_i64_h(t2, t3));
+            }
         }
-        for kk in full * 4..k {
-            dst[lay.index(r, kk, kp)] = (row[kk] ^ 0x80) as i8;
+        for r in p0..p0 + P {
+            pack_u8_row(&src[r * lda..r * lda + k], r, 16 * k16, lay, kp, dst);
         }
     }
+    for r in whole..cnt {
+        pack_u8_row(&src[r * lda..r * lda + k], r, 0, lay, kp, dst);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn pack_u8_dot4_avx2(
+    src: &[u8],
+    lda: usize,
+    cnt: usize,
+    k: usize,
+    kp: usize,
+    dst: &mut [i8],
+) {
+    pack_u8_dot4_x86::<super::x86::Avx2>(src, lda, cnt, k, kp, dst)
 }
 
 /// NEON twin for the `mmla` layout: two rows at a time, 16 K values per step (one zip of the two
@@ -193,6 +268,13 @@ pub(crate) fn pack_u8(
     if lay.mmla && features().neon {
         // SAFETY: NEON was detected at run time; the read and write ranges are asserted inside.
         unsafe { pack_u8_mmla_neon(src, lda, cnt, k, kp, dst) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if !lay.mmla && features().avx2 {
+        // SAFETY: AVX2 (and so SSE2) was detected at run time; the read and write ranges are
+        // asserted inside.
+        unsafe { pack_u8_dot4_avx2(src, lda, cnt, k, kp, dst) };
         return;
     }
     pack_u8_plain(src, lda, cnt, k, lay, kp, dst)
@@ -635,6 +717,42 @@ mod tests {
                         assert_eq!(b[i], a[i], "{lay:?} {cnt}x{k} r {r} kk {kk}");
                     }
                 }
+            }
+        }
+    }
+
+    /// The x86 `dot4` u8 packing on the lane model (every machine) and on the hardware (x86-64
+    /// with AVX2) against the plain packing: every byte of the buffer, including the padding and
+    /// the rows past `cnt` that both must leave alone (the buffers start with the same filler).
+    #[test]
+    fn x86_u8_packing_matches_plain() {
+        let lay = Layout { mmla: false };
+        for &(cnt, k, lda) in &[
+            (1usize, 16usize, 16usize),
+            (8, 16, 16),
+            (8, 15, 17),
+            (7, 48, 50),
+            (16, 37, 40),
+            (9, 128, 128),
+            (24, 260, 261),
+            (3, 5, 5),
+            (0, 16, 16),
+        ] {
+            let src: Vec<u8> = (0..cnt * lda + 1).map(|i| (i * 37 % 256) as u8).collect();
+            let kp = lay.kp(k);
+            let fill = |i: usize| (i * 11 % 256) as u8 as i8;
+            let mut want: Vec<i8> = (0..a_len(cnt, kp) + 8).map(fill).collect();
+            pack_u8_plain(&src, lda, cnt, k, lay, kp, &mut want);
+            let mut got: Vec<i8> = (0..want.len()).map(fill).collect();
+            // SAFETY: the lane model touches only the slices, whose sizes are asserted inside.
+            unsafe { pack_u8_dot4_x86::<crate::ops::x86::Emu>(&src, lda, cnt, k, kp, &mut got) };
+            assert_eq!(got, want, "model {cnt}x{k}");
+            #[cfg(target_arch = "x86_64")]
+            if features().avx2 {
+                let mut hw: Vec<i8> = (0..want.len()).map(fill).collect();
+                // SAFETY: AVX2 was detected; the slices are sized as asserted inside.
+                unsafe { pack_u8_dot4_avx2(&src, lda, cnt, k, kp, &mut hw) };
+                assert_eq!(hw, want, "avx2 {cnt}x{k}");
             }
         }
     }
