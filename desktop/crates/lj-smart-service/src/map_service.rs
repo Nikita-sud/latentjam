@@ -636,7 +636,6 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// The system's answer: on mains unless a battery says otherwise.
 /// The threads a layout may use, by the analysis' rule: its number of workers
 /// ([`default_workers`]), one while music plays or the computer runs on battery.
 struct LayoutThreads {
@@ -675,6 +674,7 @@ impl LayoutThreads {
     }
 }
 
+/// The system's answer: on mains unless a battery says otherwise.
 fn system_on_mains() -> bool {
     lj_platform::power::power().is_none_or(|p| !p.on_battery)
 }
