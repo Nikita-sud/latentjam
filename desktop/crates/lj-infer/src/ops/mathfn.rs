@@ -184,7 +184,7 @@ pub unsafe fn erf_neon(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64
     vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(res), sign))
 }
 
-/// Eight lanes of [`erf`] on x86 (generic over `super::x86`; FMA needed), bit-identical to it
+/// One vector (8 or 16 lanes) of [`erf`] on x86 (generic over `super::wide`; FMA needed), bit-identical to it
 /// for every non-NaN input: both branches are computed and the lane's branch selected. Step by
 /// step against the scalar code:
 /// * `|x|` and the sign by bit masks (`and_i`), exactly as the scalar `to_bits` masks;
@@ -197,13 +197,13 @@ pub unsafe fn erf_neon(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64
 /// * `r as i32`: `r` is integral (the `+ C - C` rounding trick) and, in the lanes that take this
 ///   branch (`a` in (0.921875, 3.925]), small, so the truncating `cvtt_f_i32` equals the
 ///   saturating `as` cast; lanes that take the other branch discard the value;
-/// * the branch: `cmpgt_f(a, SPLIT)` is false for NaN like the scalar `a > SPLIT`, and
-///   `blendv_f(small, big, mask)` takes `big` exactly where the mask is set.
+/// * the branch: `pick_gt_f(a, SPLIT, big, small)` takes `big` exactly where `a > SPLIT`, which is
+///   false for NaN like the scalar comparison.
 ///
 /// For NaN inputs the result is NaN; which NaN is not guaranteed to match (see the tests).
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
-pub(crate) unsafe fn erf_x86<V: super::x86::Simd>(x: V::F) -> V::F {
+pub(crate) unsafe fn erf_x86<V: super::wide::Wide>(x: V::F) -> V::F {
     // (a macro, not a closure: a closure would not inherit the CPU features)
     macro_rules! c {
         ($v:expr) => {
@@ -230,10 +230,7 @@ pub(crate) unsafe fn erf_x86<V: super::x86::Simd>(x: V::F) -> V::F {
     for &k in &ERF_EXP_P[1..] {
         y = V::fmadd_f(y, fx, c!(k));
     }
-    let pow2 = V::i_as_f(V::slli_i32::<23>(V::add_i32(
-        V::cvtt_f_i32(r),
-        V::set1_i32(127),
-    )));
+    let pow2 = V::i_as_f(V::shl23(V::add_i32(V::cvtt_f_i32(r), V::set1_i32(127))));
     let big = V::sub_f(c!(1.0), V::mul_f(y, pow2));
     let sq = V::mul_f(a, a);
     let mut rs = c!(ERF_SMALL[0]);
@@ -241,7 +238,7 @@ pub(crate) unsafe fn erf_x86<V: super::x86::Simd>(x: V::F) -> V::F {
         rs = V::fmadd_f(rs, sq, c!(k));
     }
     let small = V::fmadd_f(rs, a, a);
-    let res = V::blendv_f(small, big, V::cmpgt_f(a, c!(ERF_SPLIT)));
+    let res = V::pick_gt_f(a, c!(ERF_SPLIT), big, small);
     V::i_as_f(V::or_i(V::f_as_i(res), sign))
 }
 

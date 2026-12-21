@@ -194,6 +194,11 @@ fn layer_norm_finish(
     #[cfg(target_arch = "x86_64")]
     {
         let f = super::simd::features();
+        if f.avx512_vnni {
+            // SAFETY: the AVX-512 set was detected at run time; lengths are checked inside.
+            unsafe { layer_norm_tail_avx512(x, out, scale, bias, mean, denom) };
+            return;
+        }
         if bias.is_some() && f.avx2_fma {
             // SAFETY: AVX2 and FMA were detected at run time; lengths are checked inside.
             unsafe { layer_norm_tail_avx2_fma(x, out, scale, bias, mean, denom) };
@@ -208,12 +213,12 @@ fn layer_norm_finish(
     layer_norm_tail(x, out, scale, bias, mean, denom)
 }
 
-/// x86 twin of [`layer_norm_tail`], eight lanes at a time: `t = div_f(sub_f(x, mean), denom)`
+/// x86 twin of [`layer_norm_tail`], one vector at a time: `t = div_f(sub_f(x, mean), denom)`
 /// (two IEEE operations in the plain order), then `fmadd_f(t, scale, bias)` (one rounding, the
 /// plain `mul_add`; needs FMA) or `mul_f(t, scale)`.
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
-unsafe fn layer_norm_tail_x86<V: super::x86::Simd>(
+unsafe fn layer_norm_tail_x86<V: super::wide::Wide>(
     x: &[f32],
     out: &mut [f32],
     scale: &[f32],
@@ -225,7 +230,7 @@ unsafe fn layer_norm_tail_x86<V: super::x86::Simd>(
     assert!(out.len() >= n && scale.len() >= n && bias.is_none_or(|b| b.len() >= n));
     let (vm, vd) = (V::set1_f(mean), V::set1_f(denom));
     let mut i = 0;
-    while i + 8 <= n {
+    while i + V::W <= n {
         let t = V::div_f(V::sub_f(V::loadu_f(x.as_ptr().add(i)), vm), vd);
         let sc = V::loadu_f(scale.as_ptr().add(i));
         let r = match bias {
@@ -233,7 +238,7 @@ unsafe fn layer_norm_tail_x86<V: super::x86::Simd>(
             None => V::mul_f(t, sc),
         };
         V::storeu_f(out.as_mut_ptr().add(i), r);
-        i += 8;
+        i += V::W;
     }
     layer_norm_tail(
         &x[i..n],
@@ -243,6 +248,19 @@ unsafe fn layer_norm_tail_x86<V: super::x86::Simd>(
         mean,
         denom,
     );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vnni")]
+unsafe fn layer_norm_tail_avx512(
+    x: &[f32],
+    out: &mut [f32],
+    scale: &[f32],
+    bias: Option<&[f32]>,
+    mean: f32,
+    denom: f32,
+) {
+    layer_norm_tail_x86::<super::wide::Avx512>(x, out, scale, bias, mean, denom)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -635,7 +653,7 @@ unsafe fn gelu_neon(v: &[f32], out: &mut [f32]) {
 /// (`0.5 * a * (e + 1)` groups to the left). Four vectors per step so the chains overlap.
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
-unsafe fn gelu_x86<V: super::x86::Simd>(v: &[f32], out: &mut [f32]) {
+unsafe fn gelu_x86<V: super::wide::Wide>(v: &[f32], out: &mut [f32]) {
     let n = v.len().min(out.len());
     // (a macro, not a closure: a closure would not inherit the CPU features)
     macro_rules! one {
@@ -646,24 +664,30 @@ unsafe fn gelu_x86<V: super::x86::Simd>(v: &[f32], out: &mut [f32]) {
         }};
     }
     let mut i = 0;
-    while i + 32 <= n {
+    while i + 4 * V::W <= n {
         let p = v.as_ptr().add(i);
         let r = [
             one!(V::loadu_f(p)),
-            one!(V::loadu_f(p.add(8))),
-            one!(V::loadu_f(p.add(16))),
-            one!(V::loadu_f(p.add(24))),
+            one!(V::loadu_f(p.add(V::W))),
+            one!(V::loadu_f(p.add(2 * V::W))),
+            one!(V::loadu_f(p.add(3 * V::W))),
         ];
         for (q, rq) in r.into_iter().enumerate() {
-            V::storeu_f(out.as_mut_ptr().add(i + 8 * q), rq);
+            V::storeu_f(out.as_mut_ptr().add(i + V::W * q), rq);
         }
-        i += 32;
+        i += 4 * V::W;
     }
-    while i + 8 <= n {
+    while i + V::W <= n {
         V::storeu_f(out.as_mut_ptr().add(i), one!(V::loadu_f(v.as_ptr().add(i))));
-        i += 8;
+        i += V::W;
     }
     gelu_plain(&v[i..n], &mut out[i..n]);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vnni")]
+unsafe fn gelu_avx512(v: &[f32], out: &mut [f32]) {
+    gelu_x86::<super::wide::Avx512>(v, out)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -677,6 +701,12 @@ fn gelu_slice(v: &[f32], out: &mut [f32]) {
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; the loop stays inside both slices.
         unsafe { gelu_neon(v, out) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx512_vnni {
+        // SAFETY: the AVX-512 set was detected at run time; the loop stays inside both slices.
+        unsafe { gelu_avx512(v, out) };
         return;
     }
     #[cfg(target_arch = "x86_64")]
@@ -751,6 +781,30 @@ mod gelu_tests {
         let mut e = vec![0.0f32; v.len()];
         // SAFETY: the lane model touches only the slices.
         unsafe { gelu_x86::<crate::ops::x86::Emu>(&v, &mut e) };
+        let mut e16 = vec![0.0f32; v.len()];
+        // SAFETY: as above.
+        unsafe { gelu_x86::<crate::ops::wide::Emu16>(&v, &mut e16) };
+        #[cfg(target_arch = "x86_64")]
+        {
+            // both widths on the hardware, whichever the dispatcher picks
+            let mut h = vec![0.0f32; v.len()];
+            let hw_same = |h: &[f32]| {
+                a.iter()
+                    .zip(h)
+                    .all(|(p, q)| p.to_bits() == q.to_bits() || (p.is_nan() && q.is_nan()))
+            };
+            if super::super::simd::features().avx2_fma {
+                // SAFETY: AVX2 and FMA were detected; the loop stays inside the slices.
+                unsafe { gelu_avx2(&v, &mut h) };
+                assert!(hw_same(&h), "avx2");
+            }
+            if super::super::simd::test_avx512("Gelu") {
+                h.fill(9.0);
+                // SAFETY: the AVX-512 set was detected; the loop stays inside the slices.
+                unsafe { gelu_avx512(&v, &mut h) };
+                assert!(hw_same(&h), "avx512");
+            }
+        }
         // On x86 the vector fma and the scalar `fmaf` may return different NaNs: there NaN is
         // compared as NaN; on Arm bit for bit.
         let same = |p: f32, q: f32| {
@@ -763,6 +817,11 @@ mod gelu_tests {
                 "model x = {}",
                 v[i]
             );
+            assert!(
+                a[i].to_bits() == e16[i].to_bits() || (a[i].is_nan() && e16[i].is_nan()),
+                "model16 x = {}",
+                v[i]
+            );
         }
     }
 
@@ -770,6 +829,8 @@ mod gelu_tests {
     /// plain one, with edge values in x, scale and bias and lengths around the 8-lane step.
     #[test]
     fn x86_layer_norm_tail_matches_plain() {
+        #[cfg(target_arch = "x86_64")]
+        let avx512 = super::super::simd::test_avx512("LayerNorm tail");
         let edge = [
             f32::NAN,
             f32::INFINITY,
@@ -830,6 +891,19 @@ mod gelu_tests {
                         )
                     };
                     assert!(same(&want, &got), "model {len} {mean} {}", bias.is_some());
+                    let mut got = vec![2.0f32; len];
+                    // SAFETY: as above.
+                    unsafe {
+                        layer_norm_tail_x86::<crate::ops::wide::Emu16>(
+                            &x[..len],
+                            &mut got,
+                            &sc[..len],
+                            bias,
+                            mean,
+                            denom,
+                        )
+                    };
+                    assert!(same(&want, &got), "model16 {len} {mean}");
                     #[cfg(target_arch = "x86_64")]
                     {
                         let f = super::super::simd::features();
@@ -865,6 +939,21 @@ mod gelu_tests {
                         };
                         if ran {
                             assert!(same(&want, &h), "avx2 {len} {mean} {}", bias.is_some());
+                        }
+                        if avx512 {
+                            h.fill(4.0);
+                            // SAFETY: the AVX-512 set was detected; asserted inside.
+                            unsafe {
+                                layer_norm_tail_avx512(
+                                    &x[..len],
+                                    &mut h,
+                                    &sc[..len],
+                                    bias,
+                                    mean,
+                                    denom,
+                                )
+                            };
+                            assert!(same(&want, &h), "avx512 {len} {mean} {}", bias.is_some());
                         }
                     }
                 }

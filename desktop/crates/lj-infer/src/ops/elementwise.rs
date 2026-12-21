@@ -97,13 +97,13 @@ unsafe fn f32_run_neon(
     f32_run_body(op, at, a_scalar, bt, b_scalar, tail);
 }
 
-/// x86 twin of [`f32_run_body`], eight lanes at a time: each lane is one IEEE `add_f`, `sub_f`,
+/// x86 twin of [`f32_run_body`], one vector at a time: each lane is one IEEE `add_f`, `sub_f`,
 /// `mul_f` or `div_f`, the same operation the scalar loop performs. (With NaN in both operands
 /// which of the two comes out is not fixed: the compiler may swap the operands of a commutative
 /// operation in either form.)
 #[cfg(any(target_arch = "x86_64", test))]
 #[inline(always)]
-unsafe fn f32_run_x86<V: super::x86::Simd>(
+unsafe fn f32_run_x86<V: super::wide::Wide>(
     op: BinOp,
     a: &[f32],
     a_scalar: bool,
@@ -119,7 +119,7 @@ unsafe fn f32_run_x86<V: super::x86::Simd>(
     let (pa, pb, pd) = (a.as_ptr(), b.as_ptr(), dst.as_mut_ptr());
     let va = V::set1_f(a[0]);
     let vb = V::set1_f(b[0]);
-    while i + 8 <= n {
+    while i + V::W <= n {
         let x = if a_scalar { va } else { V::loadu_f(pa.add(i)) };
         let y = if b_scalar { vb } else { V::loadu_f(pb.add(i)) };
         let r = match op {
@@ -129,12 +129,25 @@ unsafe fn f32_run_x86<V: super::x86::Simd>(
             _ => V::div_f(x, y),
         };
         V::storeu_f(pd.add(i), r);
-        i += 8;
+        i += V::W;
     }
     let tail = &mut dst[i..];
     let at = if a_scalar { &a[..1] } else { &a[i..] };
     let bt = if b_scalar { &b[..1] } else { &b[i..] };
     f32_run_body(op, at, a_scalar, bt, b_scalar, tail);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vnni")]
+unsafe fn f32_run_avx512(
+    op: BinOp,
+    a: &[f32],
+    a_scalar: bool,
+    b: &[f32],
+    b_scalar: bool,
+    dst: &mut [f32],
+) {
+    f32_run_x86::<super::wide::Avx512>(op, a, a_scalar, b, b_scalar, dst)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -158,6 +171,12 @@ fn f32_run(op: BinOp, a: &[f32], a_scalar: bool, b: &[f32], b_scalar: bool, dst:
     if super::simd::features().neon {
         // SAFETY: NEON was detected at run time; lengths are asserted inside.
         unsafe { f32_run_neon(op, a, a_scalar, b, b_scalar, dst) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if super::simd::features().avx512_vnni {
+        // SAFETY: the AVX-512 set was detected at run time; lengths are asserted inside.
+        unsafe { f32_run_avx512(op, a, a_scalar, b, b_scalar, dst) };
         return;
     }
     #[cfg(target_arch = "x86_64")]
@@ -639,6 +658,22 @@ mod tests {
                         let exact = exact && !cfg!(target_arch = "x86_64");
                         for (&p, &q) in x.iter().zip(&y) {
                             assert!(same(p, q, exact), "model {op:?} {sa} {sb} {len}");
+                        }
+                        // SAFETY: as above.
+                        unsafe {
+                            f32_run_x86::<crate::ops::wide::Emu16>(op, av, sa, b, sb, &mut y)
+                        };
+                        for (&p, &q) in x.iter().zip(&y) {
+                            assert!(same(p, q, exact), "model16 {op:?} {sa} {sb} {len}");
+                        }
+                        #[cfg(target_arch = "x86_64")]
+                        if crate::ops::simd::features().avx512_vnni {
+                            let mut h = vec![2.0f32; len];
+                            // SAFETY: the AVX-512 set was detected; lengths asserted inside.
+                            unsafe { f32_run_avx512(op, av, sa, b, sb, &mut h) };
+                            for (&p, &q) in x.iter().zip(&h) {
+                                assert!(same(p, q, false), "avx512 {op:?} {sa} {sb} {len}");
+                            }
                         }
                         #[cfg(target_arch = "x86_64")]
                         if crate::ops::simd::features().avx2 {
