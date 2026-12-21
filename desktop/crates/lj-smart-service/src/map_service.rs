@@ -25,6 +25,7 @@
 //! (`MapPageCache`) and the region identity. The fused space (54 MB at 10,000) exists only while
 //! the regions are found, as on the phone.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,6 +36,7 @@ use std::time::{Duration, Instant};
 
 use lj_analysis::identity::{audio_failure_identity, audio_vector_identity, IdentityDigests};
 use lj_analysis::index::VectorTable;
+use lj_analysis::scheduler::default_workers;
 use lj_analysis::store::{FileStore, IndexStore, Snapshot, StoredRow};
 use lj_map::kt::layout_progress::{Control, LayoutProgress};
 use lj_map::kt::library_layout::{self, LayoutError, StoredLibraryLayout, MAX_TRACKS};
@@ -49,6 +51,7 @@ use lj_map::kt::map_rebuild::{
     MAP_REFRESH_ENABLED,
 };
 use lj_map::kt::map_refresh_state::{FileMapRefreshStateStore, MapRefreshStateStore};
+use lj_map::kt::workers::Workers;
 use lj_smart::cluster::region_identity::{self as identity, FileRegionIdentityStore};
 use lj_smart::cluster::regions::{
     self, decode_identity, map_fallback_regions, map_fallback_should_apply,
@@ -119,6 +122,9 @@ pub struct MapServiceConfig {
     /// Whether the computer runs on mains power; `None`: the system's answer (a computer without
     /// a battery is on mains).
     pub on_mains: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Whether music plays: the layout then keeps to one thread, as the analysis does. `None`:
+    /// never.
+    pub playing: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// The clock in epoch milliseconds; `None` is the system's.
     pub clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     /// See [`IDLE_REBUILD_AFTER`].
@@ -133,6 +139,7 @@ impl MapServiceConfig {
             on_change: None,
             work_budget_bytes: None,
             on_mains: None,
+            playing: None,
             clock: None,
             idle_rebuild_after: IDLE_REBUILD_AFTER,
         }
@@ -548,6 +555,7 @@ struct Worker {
     data_dir: PathBuf,
     budget: i64,
     on_mains: Arc<dyn Fn() -> bool + Send + Sync>,
+    playing: Arc<dyn Fn() -> bool + Send + Sync>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     idle_after: Duration,
     shared: Arc<Shared>,
@@ -629,6 +637,44 @@ fn now_ms() -> i64 {
 }
 
 /// The system's answer: on mains unless a battery says otherwise.
+/// The threads a layout may use, by the analysis' rule: its number of workers
+/// ([`default_workers`]), one while music plays or the computer runs on battery.
+struct LayoutThreads {
+    on_mains: Arc<dyn Fn() -> bool + Send + Sync>,
+    playing: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The power supply as last read: at most every [`POWER_CHECK_EVERY`].
+    mains: Cell<Option<(Instant, bool)>>,
+}
+
+impl LayoutThreads {
+    fn now(&self) -> usize {
+        if (self.playing)() {
+            return 1;
+        }
+        let mains = match self.mains.get() {
+            Some((read, mains)) if read.elapsed() < POWER_CHECK_EVERY => mains,
+            _ => {
+                let mains = (self.on_mains)();
+                self.mains.set(Some((Instant::now(), mains)));
+                mains
+            }
+        };
+        if mains {
+            default_workers()
+        } else {
+            1
+        }
+    }
+
+    fn workers<'a>(now: &'a dyn Fn() -> usize) -> Workers<'a> {
+        Workers {
+            most: default_workers(),
+            now: Some(now),
+            on_start: Some(lj_platform::prio::lower_this_thread),
+        }
+    }
+}
+
 fn system_on_mains() -> bool {
     lj_platform::power::power().is_none_or(|p| !p.on_battery)
 }
@@ -693,6 +739,7 @@ impl Worker {
         Worker {
             budget: config.work_budget_bytes.unwrap_or_else(desktop_budget),
             on_mains: config.on_mains.unwrap_or_else(|| Arc::new(system_on_mains)),
+            playing: config.playing.unwrap_or_else(|| Arc::new(|| false)),
             clock: config.clock.unwrap_or_else(|| Arc::new(now_ms)),
             idle_after: config.idle_rebuild_after,
             out: Out {
@@ -1294,6 +1341,14 @@ impl Worker {
         }
     }
 
+    fn layout_threads(&self) -> LayoutThreads {
+        LayoutThreads {
+            on_mains: Arc::clone(&self.on_mains),
+            playing: Arc::clone(&self.playing),
+            mains: Cell::new(None),
+        }
+    }
+
     /// The page's `compute`: refresh or full build (`MapRefreshFlag` on once the analysis is
     /// over), saved best effort, the rebuild told what is left.
     fn compute_layout(
@@ -1348,6 +1403,7 @@ impl Worker {
             .map(|t| (t.id.as_str(), t.artist.as_deref()))
             .collect();
         let artist_of = |id: &str| artists.get(id).copied().flatten().map(str::to_string);
+        let threads = self.layout_threads();
         let out = &mut self.out;
         let mut active = || is_active();
         let mut progress = |p: LayoutProgress| {
@@ -1360,7 +1416,9 @@ impl Worker {
             }
             out.publish(true);
         };
-        let mut control = Control::new(&mut active, &mut progress);
+        let now = || threads.now();
+        let mut control =
+            Control::new(&mut active, &mut progress).with_workers(LayoutThreads::workers(&now));
         let (points, snapshot, follow_up) = if refresh_on {
             let Some(mut rows) = rows_of() else {
                 return Ok(None);
@@ -1479,6 +1537,7 @@ impl Worker {
     /// `MapRebuild.rebuild`: regions rediscovered with identity, then a full layout build that
     /// rewrites the refresh state.
     fn rebuild(&mut self, need: Need) -> MapRebuildOutcome {
+        let threads = self.layout_threads();
         let shared = Arc::clone(&self.shared);
         let epoch = shared.epoch.load(Ordering::Acquire);
         let needs_mains = !matches!(need, Need::Asked);
@@ -1586,7 +1645,9 @@ impl Worker {
         let input_version = refresh_input_version(rows.source(), rows.dim());
         let mut active = || alive();
         let mut progress = |_: LayoutProgress| {};
-        let mut control = Control::new(&mut active, &mut progress);
+        let now = || threads.now();
+        let mut control =
+            Control::new(&mut active, &mut progress).with_workers(LayoutThreads::workers(&now));
         let built = library_layout_refresh::build(
             &mut rows,
             &previous,

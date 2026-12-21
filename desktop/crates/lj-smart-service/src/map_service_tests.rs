@@ -6,6 +6,7 @@
 //! its rows are copied into a temporary data folder in the analysis' own files, never written in
 //! the stand.
 
+use std::sync::atomic::AtomicUsize;
 use std::sync::OnceLock;
 
 use lj_smart::chain::engine_config::AUDIO_MODEL_VERSION;
@@ -533,4 +534,36 @@ fn a_join_that_leaves_work_is_rebuilt_when_the_computer_is_idle() {
     );
     drop(service);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_layout_takes_the_analysis_workers_and_one_thread_with_music_or_on_battery() {
+    let playing = Arc::new(AtomicBool::new(false));
+    let mains = Arc::new(AtomicBool::new(true));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let threads = || LayoutThreads {
+        on_mains: {
+            let (mains, reads) = (mains.clone(), reads.clone());
+            Arc::new(move || {
+                reads.fetch_add(1, Ordering::Relaxed);
+                mains.load(Ordering::Relaxed)
+            })
+        },
+        playing: {
+            let playing = playing.clone();
+            Arc::new(move || playing.load(Ordering::Relaxed))
+        },
+        mains: Cell::new(None),
+    };
+    let layout = threads();
+    assert_eq!(layout.now(), default_workers());
+    playing.store(true, Ordering::Relaxed);
+    assert_eq!(layout.now(), 1);
+    playing.store(false, Ordering::Relaxed);
+    for _ in 0..1000 {
+        assert_eq!(layout.now(), default_workers());
+    }
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    mains.store(false, Ordering::Relaxed);
+    assert_eq!(threads().now(), 1);
 }
