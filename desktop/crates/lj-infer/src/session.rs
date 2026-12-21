@@ -463,32 +463,32 @@ fn input_tensor(pool: &mut Pool, v: &TensorView) -> Tensor {
     use crate::tensor::{Data, ViewData};
     let data = match v.data {
         ViewData::F32(d) => {
-            let mut b = pool.f32(d.len());
+            let mut b = pool.f32_dirty(d.len());
             b.copy_from_slice(d);
             Data::F32(b)
         }
         ViewData::I64(d) => {
-            let mut b = pool.i64(d.len());
+            let mut b = pool.i64_dirty(d.len());
             b.copy_from_slice(d);
             Data::I64(b)
         }
         ViewData::I32(d) => {
-            let mut b = pool.i32(d.len());
+            let mut b = pool.i32_dirty(d.len());
             b.copy_from_slice(d);
             Data::I32(b)
         }
         ViewData::U8(d) => {
-            let mut b = pool.u8(d.len());
+            let mut b = pool.u8_dirty(d.len());
             b.copy_from_slice(d);
             Data::U8(b)
         }
         ViewData::I8(d) => {
-            let mut b = pool.i8(d.len());
+            let mut b = pool.i8_dirty(d.len());
             b.copy_from_slice(d);
             Data::I8(b)
         }
         ViewData::Bool(d) => {
-            let mut b = pool.bool(d.len());
+            let mut b = pool.bool_dirty(d.len());
             b.copy_from_slice(d);
             Data::Bool(b)
         }
