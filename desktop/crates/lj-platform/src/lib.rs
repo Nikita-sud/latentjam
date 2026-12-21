@@ -81,6 +81,9 @@ pub use os::on_files_opened;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use os::SystemMediaControls;
 
+/// Whether there is a file chooser to show (built on Linux, and in tests on Unix).
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod chooser;
 /// The playing track's cover as a cache file, for MPRIS (built on Linux, and in tests).
 #[cfg(any(target_os = "linux", test))]
 mod cover_files;
@@ -217,7 +220,23 @@ pub fn tell(title: &str, text: &str) {
         .show();
 }
 
-/// Shows the system's folder chooser. Returns `None` when the user cancels.
+/// After a chooser answered `None`: whether there was no chooser to show at all, rather than one
+/// the user cancelled. Only on Linux, where the desktop portal or `zenity` shows it and both may
+/// be missing; `true` only when that is certain. May wait for the session bus a few seconds: not
+/// for the window's thread.
+pub fn no_file_chooser() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        chooser::missing()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Shows the system's folder chooser. Returns `None` when the user cancels, and on Linux also
+/// when there is no chooser to show ([`no_file_chooser`]).
 pub async fn pick_folder(title: &str) -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
         .set_title(title)

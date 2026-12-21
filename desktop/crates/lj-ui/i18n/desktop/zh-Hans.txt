@@ -849,3 +849,27 @@ zh-Hans: 无法播放：无法打开声音设备，或设备已断开。请检�
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 zh-Hans: 有一首歌曲无法播放。它的文件可能已丢失、已损坏，或格式不受支持。
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+zh-Hans: 在“%1$s”中未找到支持的音乐
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+zh-Hans.other: 在 %1$d 个音乐文件夹中未找到支持的音乐
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+zh-Hans: LatentJam 可以播放的文件：%1$s。请将此类文件放入其中并刷新，或添加其他文件夹。
+
+[file_chooser_missing]
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+zh-Hans: 无法打开选择文件夹的窗口：此系统中没有可显示该窗口的程序。请安装 xdg-desktop-portal 及适用于你的桌面环境的后端，或安装 zenity，然后重试。

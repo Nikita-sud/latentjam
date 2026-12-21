@@ -135,6 +135,15 @@ library_away_hint : Connect the drive or network share it is on, then refresh. I
 ## were in it (emptied, or a drive's empty mount point).
 library_emptied : A music folder has no music in it right now
 library_emptied_hint : Its songs and their analysis are kept until they are back. If it is on a drive or a network share, connect it, then refresh.
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+library_no_music : No supported music was found in “%1$s”
+## The same when there are several music folders. %1$d is how many, always more than one.
+library_no_music_folders :one No supported music was found in %1$d music folder
+library_no_music_folders :other No supported music was found in %1$d music folders
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+library_no_music_hint : Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
 ## Button: read the music folders again.
 refresh : Refresh
 refreshing = settings_library_refreshing
@@ -878,3 +887,6 @@ sound_device_failed : Nothing can play: the sound device could not be opened or 
 ## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
 ## the player cannot read). Told once for each new failure.
 file_cannot_play : A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+file_chooser_missing : The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.

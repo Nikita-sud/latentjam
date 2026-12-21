@@ -256,13 +256,25 @@ impl App {
                 lj_platform::pick_folder(crate::strings::add_folder()),
                 Message::FolderPicked,
             ),
+            // Cancelled, or (on Linux) no program there to show the dialog: told apart off the
+            // window's thread.
+            Message::FolderPicked(None) if cfg!(target_os = "linux") => {
+                blocking(lj_platform::no_file_chooser, |none| {
+                    if none {
+                        Message::NoFileChooser
+                    } else {
+                        Message::Nothing
+                    }
+                })
+            }
             Message::FolderPicked(None) => Task::none(),
+            Message::NoFileChooser => self.tell(crate::strings::file_chooser_missing().to_string()),
             Message::FolderPicked(Some(folder)) => match self.library.add_folder(folder) {
                 Ok(true) => self.start_scan(),
                 Ok(false) => Task::none(),
                 Err(e) => {
                     eprintln!("[ui] cannot save the folder list: {e}");
-                    Task::none()
+                    self.tell(crate::strings::manage_failed().to_string())
                 }
             },
             Message::Refresh => {

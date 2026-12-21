@@ -1627,7 +1627,7 @@ impl App {
                 Ok(false) => Task::none(),
                 Err(e) => {
                     eprintln!("[ui] cannot save the folder list: {e}");
-                    Task::none()
+                    self.tell(s::manage_failed().to_string())
                 }
             },
             X::OpenDoc(i) => {
@@ -2077,14 +2077,17 @@ impl App {
     /// Tells the listener, once, of a new error the player reports (`last_error`): in plain
     /// words for the sound device or a file that cannot be played; the player's own text goes
     /// to stderr only. Not told again for the same error at every state, nor for another detail of the
-    /// sound device's trouble (a retry that fails again), until it clears or changes kind. Only
+    /// sound device's trouble (a retry that fails again), until it clears or changes kind; a file
+    /// that fails anew (`file_failures`) is told again, in the same words too. Only
     /// a compare at each report: no work while nothing happens.
     pub(super) fn tell_player_error(&mut self) -> Task<Message> {
         let kind = self.ps.last_error_kind();
         let key = match kind {
             None => None,
             Some(PlayerErrorKind::Device) => Some(lj_player::DEVICE_ERROR.to_string()),
-            Some(PlayerErrorKind::File) => self.ps.last_error.clone(),
+            // The count tells a file that failed again from the same failure at a later state.
+            Some(PlayerErrorKind::File) => (self.ps.last_error.as_ref())
+                .map(|words| format!("{} {words}", self.ps.file_failures)),
         };
         if key == self.x.error_told {
             return Task::none();

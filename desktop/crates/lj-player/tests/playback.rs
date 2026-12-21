@@ -918,6 +918,61 @@ fn a_changed_device_keeps_the_error_of_a_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// (e) The queue goes round by itself and the same file breaks again: a new failure to tell of,
+/// though nobody pressed anything and the words are the same. Within one play it is one failure,
+/// and another sound device taking over does not make it a second one.
+#[test]
+fn a_file_that_breaks_again_later_is_a_new_failure() {
+    let dir = temp_dir("fails-again");
+    let good = three_levels(&dir, 4.0);
+    let breaks = dir.join("breaks.flac");
+    write_flac(&breaks, RATE, &level(13_107, 2.0, RATE));
+    let mut rig = Rig::with_factory(
+        config(None),
+        PcmFormat {
+            sample_rate: RATE,
+            channels: 2,
+        },
+        std::sync::Arc::new(BreakingDecoders {
+            after_frames: 24_000,
+        }),
+    );
+    rig.send(Command::SetRepeat(RepeatMode::All));
+    rig.send(Command::PlayTracks {
+        tracks: vec![
+            track(&breaks, "breaks", 2_000),
+            good[0].clone(),
+            good[1].clone(),
+        ],
+        index: 0,
+    });
+    // Half a second of the broken file, then the good ones' four each.
+    rig.run_ms(1_500);
+    let first = state(&mut rig);
+    assert_eq!(first.queue_index, 1);
+    assert!(first
+        .last_error
+        .as_deref()
+        .is_some_and(|e| e.starts_with("breaks")));
+    assert_eq!(first.file_failures, 1);
+
+    rig.device
+        .events
+        .lock()
+        .unwrap()
+        .push_back(OutputEvent::DeviceLost("unplugged".into()));
+    rig.core.tick();
+    assert_eq!(state(&mut rig).file_failures, 1, "a device is no new play");
+
+    // Round to the broken file again, and past it.
+    rig.run_ms(8_500);
+    let again = state(&mut rig);
+    assert_eq!(again.queue_index, 1);
+    assert_eq!(again.last_error, first.last_error);
+    assert_eq!(again.file_failures, 2, "the second failure is told once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (e) A file that will not open and one whose decoder fails halfway are passed over with an
 /// error the window shows; a file cut short plays what it has. The queue goes on.
 #[test]

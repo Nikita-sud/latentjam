@@ -249,8 +249,13 @@ pub struct PlayerState {
     pub output_route: String,
     pub sleep_timer: SleepTimerState,
     /// The last thing that went wrong (a file that would not play, the sound device), for the
-    /// window to show ([`PlayerState::last_error_kind`] says which). Cleared when a track starts.
+    /// window to show ([`PlayerState::last_error_kind`] says which). A file's stays while the queue
+    /// moves on by itself, and is cleared when the listener starts something; the sound device's
+    /// is cleared when a device opens.
     pub last_error: Option<String>,
+    /// Counts the files that failed: it moves on when `last_error` tells of a new failure, also
+    /// one in the very same words (a broken file reached again as the queue goes round).
+    pub file_failures: u64,
     /// Counts the starts the listener asked for (a tapped track, a played list, a planned
     /// start, opened files, a queue row): a start that plans first reads it when tapped and
     /// stands down if it moved (`LaterStartWatch`).
@@ -300,6 +305,7 @@ impl Default for PlayerState {
                 .to_string(),
             sleep_timer: SleepTimerState::Off,
             last_error: None,
+            file_failures: 0,
             user_starts: 0,
             history_clearing: None,
         }

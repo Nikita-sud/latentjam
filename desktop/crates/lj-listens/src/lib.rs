@@ -13,7 +13,6 @@
 //!   not in the library, unreadable), or an [`ImportError`] (not an export, unreadable file, empty
 //!   library, cancelled, history not written). Run it off the UI thread; its progress callback gets
 //!   the rows read and can cancel.
-//! - [`remove_imported`]: every imported listen out of the history.
 //! - [`export_history`]: the history as ListenBrainz JSON Lines, with an [`ExportReport`].
 
 mod bytes;
@@ -28,8 +27,7 @@ pub mod reader;
 pub use export::{export_history, export_listens, ExportOptions, ExportReport};
 pub use forms::{loose_form, strict_form, version_marks};
 pub use importer::{
-    merged_copy_redirects, remove_imported, ImportError, ImportReport, Importer, WriteLock,
-    MAX_HISTORY_EVENTS,
+    merged_copy_redirects, ImportError, ImportReport, Importer, WriteLock, MAX_HISTORY_EVENTS,
 };
 pub use lastfm::date_seconds as last_fm_date_seconds;
 pub use matcher::{ListenMatcher, Match};

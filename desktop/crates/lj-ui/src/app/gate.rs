@@ -36,7 +36,7 @@ pub struct Rest(String);
 impl Rest {
     pub fn of(s: &PlayerState) -> Rest {
         Rest(format!(
-            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}",
+            "{:?}|{}|{}|{:p}|{}|{}|{:?}|{:?}|{}|{}|{:p}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{}",
             s.track.as_ref().map(|t| &t.id),
             s.playing,
             s.duration_ms,
@@ -63,6 +63,7 @@ impl Rest {
             s.output_route,
             // The answer to a "Clear history" the window waits for.
             s.history_clearing,
+            s.file_failures,
         ))
     }
 }

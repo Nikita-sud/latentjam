@@ -861,3 +861,29 @@ he: לא ניתן לנגן דבר: לא ניתן היה לפתוח את התקן
 ## the player cannot read). Told once for each new failure.
 en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
 he: לא ניתן היה לנגן שיר. ייתכן שהקובץ שלו חסר, פגום או בפורמט שאינו נתמך.
+
+[library_no_music]
+## The empty library page when the one music folder could be read but holds no file LatentJam can
+## play. %1$s is the folder's name.
+en: No supported music was found in “%1$s”
+he: לא נמצאה מוזיקה נתמכת בתיקייה "%1$s"
+
+[library_no_music_folders]
+## The same when there are several music folders. %1$d is how many, always more than one.
+en.one: No supported music was found in %1$d music folder
+en.other: No supported music was found in %1$d music folders
+he.one: לא נמצאה מוזיקה נתמכת בתיקיית המוזיקה
+he.two: לא נמצאה מוזיקה נתמכת בשתי תיקיות המוזיקה
+he.other: לא נמצאה מוזיקה נתמכת ב-%1$d תיקיות מוזיקה
+
+[library_no_music_hint]
+## Under either. %1$s is the list of file types ("MP3, FLAC, ..."). "Refresh" is the app's button
+## that reads the folders again.
+en: Files LatentJam can play: %1$s. Put some there and refresh, or add another folder.
+he: קבצים ש-LatentJam יכול לנגן: %1$s. אפשר לשים שם כאלה ולרענן, או להוסיף תיקייה אחרת.
+
+[file_chooser_missing]
+## A snackbar on Linux when Add Music Folder can open no window to choose in, because the programs
+## that show it are not installed. The names xdg-desktop-portal and zenity stay as they are.
+en: The window for choosing a folder could not be opened: this system has no program that shows it. Install xdg-desktop-portal with the backend for your desktop, or zenity, and try again.
+he: לא ניתן היה לפתוח את החלון לבחירת תיקייה: במערכת הזו אין תוכנה שמציגה אותו. יש להתקין את xdg-desktop-portal עם ה-backend המתאים לשולחן העבודה שלך, או את zenity, ולנסות שוב.
