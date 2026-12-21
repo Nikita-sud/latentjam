@@ -15,7 +15,11 @@
 //! (SeekPreRoll, 80 ms at least for Opus) plus warm-up packets (Vorbis 1, AAC 2 or 8 with SBR,
 //! MPEG 10, as the crates' own readers do), drops everything before the target, and reports
 //! where the output really starts: the Cues give the cluster, or without them a walk over the
-//! cluster headers only (each cluster's Timestamp, never its blocks).
+//! cluster headers only (each cluster's Timestamp, never its blocks). HE-AAC needs headers that
+//! come now and then (the high band's, the stereo image's): with [`SeekWarmup::Full`], which
+//! playback asks for, a seek that met none before the target starts again further back, about
+//! [`HEADER_REACH`] packets and a cluster at most; with `Frozen`, the default and what the
+//! analysis has, the highs or the stereo image come in with the stream's next header.
 //!
 //! Where a seek lands on the decoded timeline. A decode from the start counts samples, so it
 //! is exact; after a seek a block's position must come from timestamps, which are rounded to
@@ -41,7 +45,8 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
 
-use lj_core::{ChannelLayout, Decoder, DecoderFactory, Error, PcmFormat, Result};
+use lj_codec_aac::reader::HEADER_REACH;
+use lj_core::{ChannelLayout, Decoder, DecoderFactory, Error, PcmFormat, Result, SeekWarmup};
 use lj_mkv::{BlockInfo, MkvDemuxer, MkvError};
 
 use codecs::PacketCodec;
@@ -133,6 +138,12 @@ pub struct MkvDecoder<R> {
     /// After a seek, until the first sample is given: the corrections to the provisional
     /// position that every block timestamp seen since agrees with.
     anchor: Option<Span>,
+    seek_warmup: SeekWarmup,
+    /// Packets decoded since the last seek.
+    fed: usize,
+    /// The codec was [waiting for a header](PacketCodec::waiting_for_header) when the packet that
+    /// gave the first output after the last seek came.
+    headerless: bool,
     /// The last settling left more than one grid point open.
     unsure: bool,
     block: Option<BlockInfo>,
@@ -271,6 +282,9 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             warmup_left: 0,
             offset: (0, 0),
             anchor: None,
+            seek_warmup: SeekWarmup::default(),
+            fed: 0,
+            headerless: false,
             unsure: false,
             block: None,
             next_frame: 0,
@@ -422,6 +436,8 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             };
             let i = self.next_frame;
             self.next_frame += 1;
+            self.fed += 1;
+            let waiting = self.codec.waiting_for_header();
             let n = self.codec.decode(self.demux.frame(i), &mut self.pkt);
             if self.pkt.len() < n * ch {
                 self.pkt.resize(n * ch, 0.0);
@@ -468,6 +484,7 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             if lo < kept {
                 if self.pending.is_empty() {
                     self.pending_pos = pos + lo;
+                    self.headerless = waiting;
                 }
                 let from = (a + lo as usize) * ch;
                 self.pending.extend_from_slice(&self.pkt[from..e * ch]);
@@ -489,6 +506,8 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         if self.grid as i64 <= self.window_width() {
             margin += ANCHOR_PACKETS * packet;
         }
+        let full = self.seek_warmup == SeekWarmup::Full;
+        let mut reach = self.codec.warmup();
         let mut tries = 0;
         let landed = loop {
             tries += 1;
@@ -497,10 +516,21 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
             // block of many laced packets, a sparse cluster), or the timestamps before the
             // target left the position open: again from further back.
             let late = landed.is_some_and(|l| l > target) || self.unsure;
-            if from_start || !late || tries == SEEK_TRIES {
+            let late = late && tries < SEEK_TRIES;
+            // Or the target's packet came before a header it needs: from twice as far back.
+            let headerless = full && self.headerless && reach.max(self.fed) < HEADER_REACH;
+            if from_start || !(late || headerless) {
                 break landed;
             }
-            margin = margin.saturating_mul(4).max(1);
+            if late {
+                margin = margin.saturating_mul(4).max(1);
+            }
+            if headerless {
+                // A decode starts with a cluster, often far before the margin: twice what was
+                // decoded is an earlier cluster, not the same one again.
+                reach = (2 * reach.max(self.fed)).min(HEADER_REACH);
+                margin = margin.max(reach as i64 * packet);
+            }
         };
         Ok(match landed {
             Some(l) => l.max(0),
@@ -519,6 +549,8 @@ impl<R: Read + Seek + Send> MkvDecoder<R> {
         self.pos = None;
         self.anchor = None;
         self.unsure = false;
+        self.fed = 0;
+        self.headerless = false;
         self.discard_before = target;
         let from = target.saturating_add(self.delay).saturating_sub(margin);
         let from_start = if from <= 0 {
@@ -565,6 +597,10 @@ impl<R: Read + Seek + Send> Decoder for MkvDecoder<R> {
         std::mem::swap(out, &mut self.pending);
         self.pending.clear();
         Ok(out.len() / self.channels)
+    }
+
+    fn set_seek_warmup(&mut self, warmup: SeekWarmup) {
+        self.seek_warmup = warmup;
     }
 
     fn seek(&mut self, ms: u64) -> Result<u64> {

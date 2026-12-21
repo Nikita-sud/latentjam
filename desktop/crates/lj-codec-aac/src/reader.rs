@@ -29,15 +29,17 @@
 //!   phone): after a seek, noise bands hold other noise of the same level than a straight
 //!   decode, and so does the SBR noise floor. Everything else is the same as a straight decode,
 //!   bit for bit, for AAC-LC.
-//! * Known gap, HE-AAC v2 (parametric stereo): the warm-up reaches back to an SBR header but not
-//!   to a parametric stereo header. A fresh reader is mono after a seek until the stream's next
-//!   one (up to about a second with Apple's encoder); a reader that has played goes on from the
-//!   parameters of the place it left. Reaching back to that header too settles both, but
-//!   changes the samples the analysis gets, which must stay as they are for now.
+//! * HE-AAC v2 (parametric stereo) needs a second header, which comes apart from the SBR one. How
+//!   far a seek goes for it is the opener's choice ([`SeekWarmup`]). `Full`, which playback asks
+//!   for, goes back to that header too, [`HEADER_REACH`] packets at most: past that the output
+//!   is mono until the next one. `Frozen`, the default and what the analysis has, does not look
+//!   for it: a fresh reader is mono until the stream's next one (up to about a second with
+//!   Apple's encoder), and a reader that has played goes on from the parameters of the place it
+//!   left. Without parametric stereo the two are the same.
 
 use std::io::{Read, Seek};
 
-use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result};
+use lj_core::{ChannelLayout, Decoder, Error, PcmFormat, Result, SeekWarmup};
 use lj_mp4::Mp4Demuxer;
 
 use crate::adts::{AdtsFrame, AdtsIndex};
@@ -61,6 +63,14 @@ pub const LC_WARMUP: usize = 2;
 /// header (Apple's encoder sends one every 1 to about 40 frames), and its smoothing and
 /// parametric stereo state need a few frames to settle.
 pub const SBR_WARMUP: usize = 8;
+
+/// Packets a [`SeekWarmup::Full`] seek goes back at most for a parametric stereo header (in
+/// Matroska for the SBR header too). Apple's encoder sends one every 21 to 23 packets, a second;
+/// 128 packets are 6 s at 44.1 kHz. The bound is for a stream that has one at its start only,
+/// where every seek searches in vain: the doublings up to it decode 248 packets, 35 ms on an Apple
+/// M-series machine, no longer than the slowest seeks that find one. Twice the reach would double
+/// that.
+pub const HEADER_REACH: usize = 128;
 
 /// The delay of this decoder's SBR filterbanks (QMF analysis and synthesis), in output
 /// samples: 481 at the core rate, doubled. Container gapless data counts the encoder's priming
@@ -219,6 +229,7 @@ pub struct AacReader<R> {
     /// Raw output position below which decoded samples are dropped (after a seek).
     skip_to: u64,
     warmup: usize,
+    seek_warmup: SeekWarmup,
     damaged: u64,
     pkt: Vec<u8>,
     block: Vec<f32>,
@@ -350,6 +361,7 @@ impl<R: Read + Seek> AacReader<R> {
             next: 0,
             skip_to: 0,
             warmup,
+            seek_warmup: SeekWarmup::default(),
             damaged: 0,
             pkt,
             block,
@@ -494,6 +506,11 @@ impl<R: Read + Seek> AacReader<R> {
         self.warmup = packets;
     }
 
+    /// Chooses how far back the seeks that follow start; see [`SeekWarmup`].
+    pub fn set_seek_warmup(&mut self, warmup: SeekWarmup) {
+        self.seek_warmup = warmup;
+    }
+
     /// Reads packet `i`'s bytes as the decoder gets them: an MP4 access unit, or for ADTS the
     /// frame without its header (all of its raw data blocks).
     pub fn packet_payload(&mut self, i: usize, out: &mut Vec<u8>) -> Result<()> {
@@ -564,7 +581,8 @@ impl<R: Read + Seek> AacReader<R> {
     /// Returns where it landed. The decoder is reset and [`warmup`](Self::warmup) packets
     /// before the one that holds the frame are decoded and dropped. In an SBR stream the
     /// warm-up reaches back further, doubling, until it passes an SBR header (after a reset the
-    /// high band waits for one), or to the first packet.
+    /// high band waits for one), or to the first packet; with [`SeekWarmup::Full`] also until it
+    /// passes the parametric stereo header, [`HEADER_REACH`] packets at most.
     pub fn seek_frame(&mut self, frame: u64) -> Result<u64> {
         let target = frame.min(self.total);
         let raw = target + self.start_trim;
@@ -581,6 +599,7 @@ impl<R: Read + Seek> AacReader<R> {
         let k = (lo + self.starts[lo..hi].partition_point(|&s| (s as u64) <= unit))
             .saturating_sub(1)
             .max(lo);
+        let full = self.seek_warmup == SeekWarmup::Full;
         let mut want = self.warmup;
         loop {
             let mut j = k;
@@ -592,10 +611,15 @@ impl<R: Read + Seek> AacReader<R> {
                 }
             }
             self.dec.reset();
+            if full {
+                self.dec.forget_stereo();
+            }
             for i in j..k {
                 self.warm(i)?;
             }
-            if !self.dec.sbr_waiting_for_header() || j == lo || want >= self.usable {
+            let high_band = self.dec.sbr_waiting_for_header() && want < self.usable;
+            let stereo = full && self.dec.stereo_waiting_for_header() && want < HEADER_REACH;
+            if j == lo || !(high_band || stereo) {
                 break;
             }
             want = (want * 2).max(1);
@@ -688,6 +712,10 @@ impl<R: Read + Seek + Send> Decoder for AacDecoder<R> {
                 Ok(0)
             }
         }
+    }
+
+    fn set_seek_warmup(&mut self, warmup: SeekWarmup) {
+        self.reader.set_seek_warmup(warmup);
     }
 
     fn seek(&mut self, ms: u64) -> Result<u64> {

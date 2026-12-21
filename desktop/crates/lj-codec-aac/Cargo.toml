@@ -12,3 +12,7 @@ publish.workspace = true
 [dependencies]
 lj-core = { path = "../lj-core" }
 lj-mp4 = { path = "../lj-mp4" }
+
+[features]
+# The HE-AAC v2 packet writer of `src/testenc.rs`, for other crates' tests.
+testenc = []

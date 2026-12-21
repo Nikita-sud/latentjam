@@ -9,6 +9,8 @@
 use std::f64::consts::PI;
 use std::io::Cursor;
 
+use lj_core::SeekWarmup;
+
 use crate::adts::{id3v2_len, AdtsHeader, AdtsIndex};
 use crate::bits::BitReader;
 use crate::core::{
@@ -17,8 +19,10 @@ use crate::core::{
     EIGHT_SHORT, FRAME, LONG_START, LONG_STOP, MAX_OUTPUT, MAX_SFB, ONLY_LONG, SHORT,
 };
 use crate::huffman::HuffTable;
+use crate::reader::HEADER_REACH;
 use crate::sbr::{analyse_slot, synthesise_slot, Cplx};
 use crate::tables::*;
+use crate::testenc;
 
 // ------------------------------------------------------------------------------- helpers
 
@@ -1230,5 +1234,148 @@ fn other_content_is_not_our_format() {
             .err()
             .expect("not ours");
         assert!(crate::is_not_our_format(&e), "{e}");
+    }
+}
+
+// ------------------------------------------------------------------- the warm-up of a seek
+
+/// Every packet decodes and brings what it says: the writer and the decoder agree.
+#[test]
+fn every_packet_of_the_test_writer_is_sound() {
+    let mut d = configured(&testenc::CONFIG);
+    let mut out = vec![0.0; MAX_OUTPUT];
+    for (n, p) in testenc::stream(12, 4, Some(6)).iter().enumerate() {
+        assert_eq!(d.decode(p, &mut out), Ok(2048), "packet {n}");
+        assert!(!d.sbr_waiting_for_header(), "packet {n}: its SBR data");
+        assert!(!d.stereo_waiting_for_header(), "packet {n}: its stereo");
+        assert!(d.parametric_stereo());
+    }
+    let sum = |c: usize| (0..2048).map(|i| out[2 * i + c].powi(2)).sum::<f32>();
+    let (l, r) = (sum(0), sum(1));
+    assert!(l > 0.0 && (l / r).max(r / l) > 4.0, "not panned: {l} {r}");
+}
+
+/// Counts the bytes read, so that a test sees how far back a seek started.
+struct Counting {
+    file: Cursor<Vec<u8>>,
+    read: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl std::io::Read for Counting {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.read.set(self.read.get() + n);
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for Counting {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+/// The first four blocks after a seek to `frame` on a fresh reader, and the bytes the seek read.
+fn after_seek(file: &[u8], warmup: Option<SeekWarmup>, frame: u64) -> (Vec<f32>, usize) {
+    let read = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut r = crate::reader_from(Counting {
+        file: Cursor::new(file.to_vec()),
+        read: read.clone(),
+    })
+    .unwrap();
+    if let Some(w) = warmup {
+        r.set_seek_warmup(w);
+    }
+    let before = read.get();
+    assert_eq!(r.seek_frame(frame).unwrap(), frame);
+    let cost = read.get() - before;
+    let (mut out, mut block) = (Vec::new(), Vec::new());
+    for _ in 0..4 {
+        r.read_block(&mut block).unwrap().unwrap();
+        out.extend_from_slice(&block);
+    }
+    (out, cost)
+}
+
+fn whole(file: &[u8]) -> Vec<f32> {
+    let mut r = crate::reader_from(Cursor::new(file)).unwrap();
+    let (mut out, mut block) = (Vec::new(), Vec::new());
+    while r.read_block(&mut block).unwrap().is_some() {
+        out.extend_from_slice(&block);
+    }
+    out
+}
+
+fn is_mono(v: &[f32]) -> bool {
+    v.chunks(2).all(|c| c[0] == c[1])
+}
+
+/// The error of `got` against the start of `want`, relative to `want`'s power.
+fn relative_error(got: &[f32], want: &[f32]) -> f32 {
+    let e: f32 = got.iter().zip(want).map(|(a, b)| (a - b).powi(2)).sum();
+    let p: f32 = want[..got.len()].iter().map(|b| b * b).sum();
+    e / p
+}
+
+#[test]
+fn a_full_warm_up_reaches_the_stereo_header() {
+    // The SBR header every 5 packets, the stereo header every 50.
+    let file = testenc::adts(&testenc::stream(240, 5, Some(50)));
+    let full = whole(&file);
+    for packet in [30u64, 51, 60, 99, 149, 199, 230] {
+        let frame = packet * 2048 + 700;
+        let truth = &full[2 * frame as usize..];
+        let (frozen, _) = after_seek(&file, Some(SeekWarmup::Frozen), frame);
+        let (settled, _) = after_seek(&file, Some(SeekWarmup::Full), frame);
+        // Packet 199's next one brings the header, so only its first block is certain.
+        let first = 2 * (2048 - 700);
+        let near = packet % 50 <= 8;
+        assert_eq!(is_mono(&frozen[..first]), !near, "packet {packet}");
+        assert!(!is_mono(&settled[..first]), "packet {packet}");
+        let e = relative_error(&settled, truth);
+        assert!(e < 1e-4, "packet {packet}: {e}");
+    }
+}
+
+#[test]
+fn the_warm_up_is_the_frozen_one_unless_asked_for() {
+    let file = testenc::adts(&testenc::stream(120, 5, Some(50)));
+    for frame in [30 * 2048u64, 90 * 2048 + 11] {
+        let plain = after_seek(&file, None, frame);
+        assert!(plain == after_seek(&file, Some(SeekWarmup::Frozen), frame));
+        assert!(plain != after_seek(&file, Some(SeekWarmup::Full), frame));
+        assert!(is_mono(&plain.0));
+    }
+}
+
+/// A stream with one stereo header, at its start, is not decoded from there at every seek.
+#[test]
+fn the_search_for_a_stereo_header_is_bounded() {
+    let packets = testenc::stream(1500, 5, Some(0));
+    let longest = packets.iter().map(Vec::len).max().unwrap() + 7;
+    let file = testenc::adts(&packets);
+    let (_, cost) = after_seek(&file, Some(SeekWarmup::Full), 1400 * 2048);
+    // The doublings up to the bound: less than twice the last one.
+    assert!(cost > HEADER_REACH * longest / 2, "{cost} bytes");
+    assert!(cost < 2 * HEADER_REACH * longest, "{cost} bytes");
+    // Within the bound the header is found.
+    let near = HEADER_REACH as u64 / 2 * 2048;
+    assert!(!is_mono(&after_seek(&file, Some(SeekWarmup::Full), near).0));
+}
+
+/// Without parametric stereo both warm-ups are the same, read for read and bit for bit.
+#[test]
+fn streams_without_parametric_stereo_seek_alike_with_both_warm_ups() {
+    let he = testenc::adts(&testenc::stream(120, 20, None));
+    let lc: Vec<u8> = (0..120)
+        .flat_map(|i| adts_frame(&noise_frame(280 + i % 9), 1, false))
+        .collect();
+    for (file, unit) in [(&he, 2048u64), (&lc, 1024)] {
+        for packet in [1u64, 17, 45, 99] {
+            let frame = packet * unit + 5;
+            let a = after_seek(file, Some(SeekWarmup::Frozen), frame);
+            let b = after_seek(file, Some(SeekWarmup::Full), frame);
+            assert!(a == b, "packet {packet}");
+        }
     }
 }

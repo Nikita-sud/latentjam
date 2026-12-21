@@ -22,6 +22,24 @@ pub struct PcmFormat {
     pub channels: u16,
 }
 
+/// How far back a seek starts decoding so that the decoder's state has settled at the target.
+///
+/// It is chosen by whoever opens a decoder ([`Decoder::set_seek_warmup`]) and matters to HE-AAC
+/// only: what steers its high band and its stereo image is sent now and then, not with every
+/// packet, so a decoder that starts mid-stream lacks it until it comes by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SeekWarmup {
+    /// The warm-up the analysis' stored sound vectors were made with. After a seek HE-AAC v2 may
+    /// be mono until the stream's next parametric stereo header, and HE-AAC in Matroska may lack
+    /// its highs until the next SBR header. Its samples must not change: it is the default so
+    /// that nobody gets other ones by accident.
+    #[default]
+    Frozen,
+    /// Back to the headers the target needs, within a bound: what a listener should hear.
+    /// Playback asks for it.
+    Full,
+}
+
 /// Decodes one open file into interleaved `f32` samples.
 pub trait Decoder: Send {
     fn format(&self) -> PcmFormat;
@@ -38,6 +56,9 @@ pub trait Decoder: Send {
     fn channel_layout(&self) -> ChannelLayout {
         ChannelLayout::default_for(self.format().channels)
     }
+    /// Chooses the warm-up of the seeks that follow; [`SeekWarmup::Frozen`] until it is called.
+    /// Only the AAC decoders (MP4, ADTS, Matroska) have two; the others ignore it.
+    fn set_seek_warmup(&mut self, _warmup: SeekWarmup) {}
 }
 
 /// Opens decoders. One per process; the player calls it for every track.

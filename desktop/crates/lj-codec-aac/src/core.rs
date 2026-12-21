@@ -1419,6 +1419,13 @@ impl FrameDecoder {
                 .any(|(s, sbr)| s.kind != Kind::Lfe && sbr.waiting_for_header())
     }
 
+    /// Whether parametric stereo data has come (since the start or
+    /// [`forget_stereo`](Self::forget_stereo)) but not yet the header it needs: the two channels
+    /// are equal until it does. False for a stream without parametric stereo.
+    pub fn stereo_waiting_for_header(&self) -> bool {
+        self.sbr.iter().any(|s| s.stereo_waiting_for_header())
+    }
+
     /// Output sample rate, as [`doubled_rate`](Self::doubled_rate) has it now.
     pub fn sample_rate(&self) -> u32 {
         (self.config.sample_rate * if self.doubled { 2 } else { 1 }) as u32
@@ -1488,6 +1495,14 @@ impl FrameDecoder {
         }
         for cc in self.coupling.iter_mut().flatten() {
             cc.overlapping = false;
+        }
+    }
+
+    /// Forgets the parametric stereo parameters too, which [`reset`](Self::reset) keeps: they
+    /// belong to the place the stream was left at.
+    pub fn forget_stereo(&mut self) {
+        for s in self.sbr.iter_mut() {
+            s.forget_stereo();
         }
     }
 

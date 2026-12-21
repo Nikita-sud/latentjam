@@ -34,6 +34,11 @@ pub(crate) trait PacketCodec: Send {
     fn grid(&self) -> u64;
     /// Packets to decode and drop after a reset before the output is the stream's own.
     fn warmup(&self) -> usize;
+    /// Whether what was decoded since the last reset lacks a header the next packet needs to
+    /// sound right (HE-AAC: the high band's, the stereo image's).
+    fn waiting_for_header(&self) -> bool {
+        false
+    }
     /// The longest packet in samples, for the seek margin.
     fn max_packet(&self) -> u64;
     /// The length of a packet in samples without decoding it, when the codec can tell.
@@ -685,6 +690,12 @@ impl PacketCodec for Aac {
         } else {
             LC_WARMUP
         }
+    }
+    fn waiting_for_header(&self) -> bool {
+        self.doubled
+            && (!self.dec.format_known()
+                || self.dec.sbr_waiting_for_header()
+                || self.dec.stereo_waiting_for_header())
     }
     fn max_packet(&self) -> u64 {
         self.frame as u64

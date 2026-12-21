@@ -21,5 +21,5 @@ pub use reach::ScanReach;
 pub use traits::{
     AppDirs, Artwork, AudioOutput, Decoder, DecoderFactory, MediaButton, MediaCommand,
     MediaControls, MediaDetails, MediaRepeat, NowPlaying, OutputEvent, PcmFormat, RenderCallback,
-    TagReader, Wake,
+    SeekWarmup, TagReader, Wake,
 };
