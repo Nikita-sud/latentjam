@@ -717,7 +717,7 @@ impl App {
         }
     }
 
-    pub(super) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
+    pub(crate) fn snack(&mut self, text: String, undo: Option<Undo>) -> Task<Message> {
         let id = self.x.id();
         self.x.snack = Some(Snack { id, text, undo });
         blocking(
@@ -2051,6 +2051,14 @@ impl App {
         }
         self.x.history_left = answer.outcome == ClearOutcome::Partly;
         self.hearts.times.cleared_elsewhere();
+        // The Undo of a merge still on screen holds the heart times it moved: they are cleared.
+        if let Some(Undo::Duplicates(super::duplicates::Undone::Merge(journal, _))) =
+            self.x.snack.as_mut().and_then(|s| s.undo.as_mut())
+        {
+            for moved in &mut journal.heart_times {
+                moved.forget_times();
+            }
+        }
         self.fy.forget();
         self.x.plays = Arc::new(Plays::default());
         // Statistics being read from before the clearing are dropped when they come.
