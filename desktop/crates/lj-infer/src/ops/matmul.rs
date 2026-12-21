@@ -2434,11 +2434,11 @@ mod tests {
 
     /// The x86 tile on the lane model (every machine) and on the hardware (x86-64 with AVX2 and
     /// FMA) against the plain tile: full and partial tiles, one and several K blocks, alpha, bias,
-    /// and edge values (±0, ±inf, subnormals, values whose products overflow). With NaN inputs only
-    /// NaN-ness is compared: which NaN an fma returns is not fixed across implementations.
+    /// and edge values (±0, ±inf, subnormals, values whose products overflow). Every result that is
+    /// not NaN is compared bit for bit, a NaN as NaN: which NaN an fma returns is not fixed across
+    /// implementations, and the infinities give NaN (`inf * 0`, `inf - inf`) without a NaN input.
     #[test]
     fn x86_tile_matches_plain() {
-        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         let canon = |v: &[f32]| {
             v.iter()
                 .map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() })
@@ -2489,11 +2489,7 @@ mod tests {
                                 )
                             };
                             let what = format!("k {k} bk {bk} {mr}x{nr} alpha {alpha} nan {nan}");
-                            if nan {
-                                assert_eq!(canon(&want), canon(&got), "model {what}");
-                            } else {
-                                assert_eq!(bits(&want), bits(&got), "model {what}");
-                            }
+                            assert_eq!(canon(&want), canon(&got), "model {what}");
                             #[cfg(target_arch = "x86_64")]
                             if features().avx2_fma {
                                 let mut hw = vec![5.0f32; MR * ldo];
@@ -2501,11 +2497,7 @@ mod tests {
                                 unsafe {
                                     tile_avx2(&ap, &bp, k, bk, alpha, bv, &mut hw, ldo, mr, nr)
                                 };
-                                if nan {
-                                    assert_eq!(canon(&want), canon(&hw), "avx2 {what}");
-                                } else {
-                                    assert_eq!(bits(&want), bits(&hw), "avx2 {what}");
-                                }
+                                assert_eq!(canon(&want), canon(&hw), "avx2 {what}");
                             }
                         }
                     }
