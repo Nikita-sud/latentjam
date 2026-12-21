@@ -1717,6 +1717,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "lj-audio",
  "lj-backup",
+ "lj-codec-aac",
  "lj-core",
  "lj-dsp",
  "lj-history",

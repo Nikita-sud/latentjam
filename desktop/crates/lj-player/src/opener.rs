@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use lj_core::{Decoder, DecoderFactory, Error, PcmFormat, Result};
+use lj_core::{Decoder, DecoderFactory, Error, PcmFormat, Result, SeekWarmup};
 use lj_playback::model::TrackDescriptor;
 use lj_playback::session::{OpenedSource, SourceOpener};
 use lj_playback::source::DecoderPump;
@@ -47,7 +47,9 @@ impl AppOpener {
             .audio_uri
             .as_deref()
             .ok_or_else(|| Error::Unsupported("the track has no file".into()))?;
-        self.factory.open(Path::new(path))
+        let mut decoder = self.factory.open(Path::new(path))?;
+        decoder.set_seek_warmup(SeekWarmup::Full);
+        Ok(decoder)
     }
 
     fn opened(
@@ -120,4 +122,33 @@ impl SourceOpener for AppOpener {
 pub fn probe_format(factory: &dyn DecoderFactory, track: &TrackDescriptor) -> Option<PcmFormat> {
     let path = track.audio_uri.as_deref()?;
     factory.open(Path::new(path)).ok().map(|d| d.format())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lj_codec_aac::testenc;
+
+    /// A track opened in its middle, which is what a seek is, starts in stereo although the
+    /// file's last parametric stereo header lies well before that place.
+    #[test]
+    fn a_seek_in_he_aac_v2_starts_in_stereo() {
+        let path = std::env::temp_dir().join(format!("lj-opener-{}.aac", std::process::id()));
+        std::fs::write(&path, testenc::adts(&testenc::stream(120, 5, Some(50)))).unwrap();
+        let format = PcmFormat {
+            sample_rate: 44_100,
+            channels: 2,
+        };
+        let mut opener = AppOpener::new(Arc::new(lj_audio::AppDecoders), format, 8_192);
+        let mut track = TrackDescriptor::titled("a", "a");
+        track.audio_uri = Some(path.to_string_lossy().into_owned());
+        // Packet 86 of 2048 frames; the header is in packet 50.
+        let opened = opener.open(&track, 4_000);
+        let _ = std::fs::remove_file(&path);
+        let mut opened = opened.unwrap();
+        assert_eq!(opened.start_ms, 4_000);
+        let mut out = vec![0.0; 2 * 1_000];
+        assert_eq!(opened.source.read(&mut out), out.len());
+        assert!(out.chunks(2).any(|c| c[0] != c[1]), "mono after the seek");
+    }
 }

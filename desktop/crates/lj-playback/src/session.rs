@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 
-use lj_core::{DecoderFactory, PcmFormat};
+use lj_core::{DecoderFactory, PcmFormat, SeekWarmup};
 use lj_dsp::{EqControl, Equalizer};
 
 use crate::adaptive_crossfade::{
@@ -125,6 +125,7 @@ impl<F: DecoderFactory> SourceOpener for DecoderOpener<F> {
             .as_deref()
             .ok_or_else(|| lj_core::Error::Unsupported("the track has no file".into()))?;
         let mut decoder = self.factory.open(Path::new(path))?;
+        decoder.set_seek_warmup(SeekWarmup::Full);
         let duration_ms = decoder
             .duration_ms()
             .map(|ms| ms.min(i64::MAX as u64) as i64)
