@@ -23,7 +23,10 @@ pub use crate::core::{
 };
 pub use player::Player;
 pub use smart::{ChannelPlanner, SmartAnswer, SmartPlanner, SmartRequest};
-pub use state::{ClearOutcome, Command, HistoryClearing, PlayerState, SleepRequest};
+pub use state::{
+    ClearOutcome, Command, HistoryClearing, PlayerErrorKind, PlayerState, SleepRequest,
+    DEVICE_ERROR,
+};
 
 pub use lj_playback::model::{RepeatMode, ShuffleMode, TrackDescriptor, TrackId};
 pub use lj_playback::sleep_timer::SleepTimerState;

@@ -180,10 +180,11 @@ impl App {
                 }
                 self.on_player_change();
                 let cleared = self.history_cleared();
+                let error = self.tell_player_error();
                 if old != new {
-                    return Task::batch([cleared, self.load_lyrics()]);
+                    return Task::batch([cleared, error, self.load_lyrics()]);
                 }
-                cleared
+                Task::batch([cleared, error])
             }
             Message::ScanProgress(g, p) => {
                 if g == self.scan_generation {

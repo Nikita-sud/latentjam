@@ -843,3 +843,15 @@ hi: सुनने का इतिहास अभी साफ़ नही�
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 hi: सुनने का इतिहास साफ़ हो गया, लेकिन उससे जुड़ी कुछ चीज़ें अभी हटाई नहीं जा सकीं। थोड़ी देर में इतिहास फिर से साफ़ करें।
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+hi: कुछ भी नहीं चल सकता: साउंड डिवाइस खोला नहीं जा सका या उसका कनेक्शन टूट गया। देखें कि स्पीकर या हेडफ़ोन जुड़े हैं।
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+hi: एक गाना नहीं चलाया जा सका। उसकी फ़ाइल शायद मौजूद नहीं है, खराब है या ऐसे फ़ॉर्मैट में है जो समर्थित नहीं है।

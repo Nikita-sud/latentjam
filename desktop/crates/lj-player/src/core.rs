@@ -542,7 +542,7 @@ impl PlayerCore {
             }
             Err(e) => {
                 self.pending = pending;
-                self.last_error = Some(format!("Sound device: {e}"));
+                self.last_error = Some(format!("{}: {e}", crate::state::DEVICE_ERROR));
                 self.retry_at = Some(now + DEVICE_RETRY_MS);
                 false
             }
@@ -1555,14 +1555,14 @@ impl PlayerCore {
                             self.rebuild();
                         }
                         Err(e) => {
-                            self.last_error = Some(format!("Sound device: {e}"));
+                            self.last_error = Some(format!("{}: {e}", crate::state::DEVICE_ERROR));
                             self.rebuild();
                         }
                     }
                 }
                 OutputEvent::DeviceLost(why) => {
                     eprintln!("[player] the sound device is gone ({why}): opening the default one");
-                    self.last_error = Some(format!("Sound device: {why}"));
+                    self.last_error = Some(format!("{}: {why}", crate::state::DEVICE_ERROR));
                     self.rebuild();
                 }
                 // Another device was chosen, or the chosen one is back: nothing went wrong.

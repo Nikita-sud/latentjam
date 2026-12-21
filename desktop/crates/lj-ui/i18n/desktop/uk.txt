@@ -849,3 +849,15 @@ uk: Зараз не вдалося очистити історію прослу�
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 uk: Історію прослуховувань очищено, але частину пов’язаних із нею даних зараз не вдалося видалити. Очистіть історію ще раз за мить.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+uk: Нічого не може грати: не вдалося відкрити звуковий пристрій або його від’єднано. Перевірте, чи під’єднано колонки або навушники.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+uk: Не вдалося відтворити композицію. Можливо, її файл відсутній, пошкоджений або в непідтримуваному форматі.

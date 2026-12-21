@@ -837,3 +837,15 @@ zh-Hans: 其中一个文件正被占用，暂时无法清除收听历史。未�
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 zh-Hans: 收听历史已清除，但与之相关的部分内容暂时无法删除。请稍后再次清除历史。
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+zh-Hans: 无法播放：无法打开声音设备，或设备已断开。请检查扬声器或耳机是否已连接。
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+zh-Hans: 有一首歌曲无法播放。它的文件可能已丢失、已损坏，或格式不受支持。

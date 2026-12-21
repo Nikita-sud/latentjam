@@ -837,3 +837,15 @@ ja: ファイルの一つが使用中のため、再生履歴を今は消去で�
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 ja: 再生履歴は消去されましたが、それに伴うデータの一部を今は削除できませんでした。少し待ってからもう一度履歴を消去してください。
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+ja: 再生できません。サウンドデバイスを開けなかったか、接続が切れました。スピーカーやヘッドホンが接続されているか確認してください。
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+ja: 曲を再生できませんでした。ファイルが見つからないか、壊れているか、対応していない形式の可能性があります。

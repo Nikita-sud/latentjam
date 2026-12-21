@@ -843,3 +843,15 @@ pt-PT: Não foi possível limpar o histórico de audição agora porque um dos s
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 pt-PT: O histórico de audição foi limpo, mas parte do que o acompanha não pôde ser removida agora. Limpe o histórico novamente dentro de momentos.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+pt-PT: Não é possível reproduzir nada: o dispositivo de som não pôde ser aberto ou foi desligado. Verifique se as colunas ou os auscultadores estão ligados.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+pt-PT: Não foi possível reproduzir uma música. O ficheiro pode estar em falta, danificado ou num formato não suportado.

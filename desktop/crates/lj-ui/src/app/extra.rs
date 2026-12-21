@@ -16,7 +16,7 @@ use lj_library::{
     AutoPlaylist, AutoPlaylistKind, FolderNode, FolderSort, FolderTree, Playlist, PlaylistSort,
     PlaylistTrackChange, SongSortDirection,
 };
-use lj_player::{ClearOutcome, Command};
+use lj_player::{ClearOutcome, Command, PlayerErrorKind};
 
 use super::data::{Plays, Stores};
 use super::library::{Lib, Sections};
@@ -346,6 +346,9 @@ pub struct State {
     /// The number of the last play count read asked for ([`App::load_plays`]): an answer of an
     /// earlier one (started before a "Clear history", say) is dropped, never shown over it.
     pub plays_asked: u64,
+    /// The player's error the listener was last told of ([`App::tell_player_error`]), as it
+    /// was keyed: told once, not again at every state until it changes or clears.
+    pub error_told: Option<String>,
     /// Settings → SMART's status and tools.
     pub smart: super::smart_page::SmartPage,
     /// Settings → Sound's saved equalizer presets.
@@ -406,6 +409,7 @@ impl State {
             hidden_unread_said: false,
             clearing_history: None,
             plays_asked: 0,
+            error_told: None,
             smart: Default::default(),
             eq_presets: Default::default(),
             delete: Default::default(),
@@ -2050,6 +2054,33 @@ impl App {
             return Task::batch([plays, self.tell(s::history_clear_partial().to_string())]);
         }
         plays
+    }
+
+    /// Tells the listener, once, of a new error the player reports (`last_error`): in plain
+    /// words for the sound device or a file that cannot be played; the player's own text goes
+    /// to stderr only. Not told again for the same error at every state, nor for another detail of the
+    /// sound device's trouble (a retry that fails again), until it clears or changes kind. Only
+    /// a compare at each report: no work while nothing happens.
+    pub(super) fn tell_player_error(&mut self) -> Task<Message> {
+        let kind = self.ps.last_error_kind();
+        let key = match kind {
+            None => None,
+            Some(PlayerErrorKind::Device) => Some(lj_player::DEVICE_ERROR.to_string()),
+            Some(PlayerErrorKind::File) => self.ps.last_error.clone(),
+        };
+        if key == self.x.error_told {
+            return Task::none();
+        }
+        self.x.error_told = key;
+        if let Some(raw) = self.ps.last_error.as_deref() {
+            // The player's own words stay for a bug report, on stderr only.
+            eprintln!("[player] told the listener of: {raw}");
+        }
+        match kind {
+            None => Task::none(),
+            Some(PlayerErrorKind::Device) => self.tell(s::sound_device_failed().to_string()),
+            Some(PlayerErrorKind::File) => self.tell(s::file_cannot_play().to_string()),
+        }
     }
 
     fn history_off(&mut self, c: HistoryChoice) -> Task<Message> {

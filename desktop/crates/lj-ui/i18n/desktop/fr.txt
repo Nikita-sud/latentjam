@@ -843,3 +843,15 @@ fr: L’historique d’écoute n’a pas pu être effacé pour l’instant, car 
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 fr: L’historique d’écoute a été effacé, mais une partie de ce qui l’accompagne n’a pas pu être supprimée pour l’instant. Effacez de nouveau l’historique dans un instant.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+fr: Impossible de lire quoi que ce soit : le périphérique audio n’a pas pu être ouvert ou a été déconnecté. Vérifiez que des haut-parleurs ou un casque sont branchés.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+fr: Un morceau n’a pas pu être lu. Son fichier est peut-être absent, endommagé ou dans un format non pris en charge.

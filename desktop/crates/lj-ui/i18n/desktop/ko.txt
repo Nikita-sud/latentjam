@@ -837,3 +837,15 @@ ko: 파일 중 하나가 사용 중이어서 지금은 감상 기록을 지울 �
 ## listens kept back during a restore) could not be removed; it stays until asked again.
 en: The listening history was cleared, but some of what goes with it could not be removed right now. Try Clear history again in a moment.
 ko: 감상 기록은 지워졌지만 함께 지워야 할 일부 데이터를 지금은 삭제할 수 없습니다. 잠시 후 기록 지우기를 다시 시도하세요.
+
+[sound_device_failed]
+## A snackbar when playback cannot start or stops because no sound device could be opened, or
+## the one in use was disconnected. Told once until the trouble clears.
+en: Nothing can play: the sound device could not be opened or was disconnected. Check that speakers or headphones are connected.
+ko: 재생할 수 없습니다. 사운드 장치를 열 수 없거나 연결이 끊어졌습니다. 스피커나 헤드폰이 연결되어 있는지 확인하세요.
+
+[file_cannot_play]
+## A snackbar when a song's file could not be opened or played (missing, damaged, or a format
+## the player cannot read). Told once for each new failure.
+en: A song could not be played. Its file may be missing, damaged or in a format that is not supported.
+ko: 곡을 재생할 수 없습니다. 파일이 없거나 손상되었거나 지원되지 않는 형식일 수 있습니다.
