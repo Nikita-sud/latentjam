@@ -2154,7 +2154,7 @@ mod tests {
         let failure = |i: usize| PlaybackFailure {
             track_id: TrackId(format!("id{i}")),
             unsupported_format: false,
-            title: (i % 2 == 0).then(|| format!("Song {i}")),
+            title: i.is_multiple_of(2).then(|| format!("Song {i}")),
             message: Some("No such file or directory".into()),
         };
         let failures: Vec<_> = (0..10_000).map(failure).collect();

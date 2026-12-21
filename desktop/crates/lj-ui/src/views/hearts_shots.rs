@@ -433,7 +433,7 @@ fn undoing_a_merge_after_a_clear_history_brings_no_heart_time_back() {
     one_listen(&data, "s00");
     let (mut a, _) = App::boot(deps(&root));
     let (copy, kept) = (TrackId::new("copy"), TrackId::new("kept"));
-    a.hearts.times.update(&[copy.clone()], &[], 100);
+    a.hearts.times.update(std::slice::from_ref(&copy), &[], 100);
     let moved = a.hearts.times.move_times(&[copy], &kept).unwrap();
     let journal = lj_duplicates::merge::MergeJournal {
         heart_times: vec![moved],
