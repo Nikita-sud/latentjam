@@ -382,6 +382,33 @@ unsafe fn tile_neon(
     }
 }
 
+/// `acc + b * a[0]` in one rounding, as `vfmaq_laneq_f32::<0>(acc, b, a)`, with the operands of the
+/// instruction fixed. The order of the two factors decides nothing but which NaN comes out when
+/// both are NaN; the tiles multiply `b` by a lane of `a`. For a single value of A the compiler is
+/// free to load it into all lanes and swap the factors, and did for one-row products, so the
+/// kernels that take A one value at a time spell the instruction out.
+///
+/// This keeps the Arm kernels equal to each other. Which NaN comes out is otherwise not promised:
+/// the plain loops and x86-64 may return another one.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn fma_by_first(
+    acc: std::arch::aarch64::float32x4_t,
+    b: std::arch::aarch64::float32x4_t,
+    a: f32,
+) -> std::arch::aarch64::float32x4_t {
+    let mut r = acc;
+    std::arch::asm!(
+        "fmla {r:v}.4s, {b:v}.4s, {a:v}.s[0]",
+        r = inout(vreg) r,
+        b = in(vreg) b,
+        a = in(vreg) a,
+        options(pure, nomem, nostack, preserves_flags)
+    );
+    r
+}
+
 /// NEON, one row of A against every panel of B: the tile's arithmetic for a single row (the
 /// same `fma` chain per output and the same epilogue), without computing seven padding rows.
 /// Three panels at a time keep nine independent chains in flight.
@@ -413,12 +440,12 @@ unsafe fn row_neon(
             let z = vdupq_n_f32(0.0);
             let mut acc = [[z; 3]; 3];
             for kk in kb..ke {
-                let av = vdupq_n_f32(*arow.get_unchecked(kk));
+                let av = *arow.get_unchecked(kk);
                 for (q, accq) in acc.iter_mut().enumerate().take(g) {
                     let b = bp.as_ptr().add((p0 + q) * k * NR + kk * NR);
-                    accq[0] = vfmaq_f32(accq[0], vld1q_f32(b), av);
-                    accq[1] = vfmaq_f32(accq[1], vld1q_f32(b.add(4)), av);
-                    accq[2] = vfmaq_f32(accq[2], vld1q_f32(b.add(8)), av);
+                    accq[0] = fma_by_first(accq[0], vld1q_f32(b), av);
+                    accq[1] = fma_by_first(accq[1], vld1q_f32(b.add(4)), av);
+                    accq[2] = fma_by_first(accq[2], vld1q_f32(b.add(8)), av);
                 }
             }
             for q in 0..g {
@@ -718,9 +745,9 @@ unsafe fn direct_block_neon<const R: usize>(
             let b0 = vld1q_f32(bq);
             let b1 = vld1q_f32(bq.add(4));
             for r in 0..R {
-                let av = vdupq_n_f32(*a.add(r * lda + kk));
-                acc[r][0] = vfmaq_laneq_f32::<0>(acc[r][0], b0, av);
-                acc[r][1] = vfmaq_laneq_f32::<0>(acc[r][1], b1, av);
+                let av = *a.add(r * lda + kk);
+                acc[r][0] = fma_by_first(acc[r][0], b0, av);
+                acc[r][1] = fma_by_first(acc[r][1], b1, av);
             }
             kk += 1;
         }
@@ -2258,9 +2285,61 @@ mod tests {
         }
     }
 
+    /// The bits of every value; on x86-64 any NaN as one value. There which NaN a fused step
+    /// returns depends on the operand order the compiler picks for `vfmadd` and on the C library's
+    /// `fmaf`; on Arm the compared kernels take the same operands in the same order.
+    fn result_bits(v: &[f32]) -> Vec<u32> {
+        v.iter()
+            .map(|x| {
+                if x.is_nan() && cfg!(target_arch = "x86_64") {
+                    u32::MAX
+                } else {
+                    x.to_bits()
+                }
+            })
+            .collect()
+    }
+
+    /// Two different NaNs meeting in one product, at every K position and row count (one and two
+    /// rows go through the row kernel, more through the tiles): the direct kernel returns the same
+    /// one as the kernels over packed panels.
+    #[test]
+    fn direct_kernel_returns_the_nan_of_the_tiles() {
+        let (na, nb) = (f32::from_bits(0x7fc0_1234), f32::from_bits(0xffc0_5678));
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        for (m, k, n) in [
+            (1usize, 1usize, 8usize),
+            (1, 7, 16),
+            (2, 6, 8),
+            (3, 5, 24),
+            (8, 3, 16),
+            (15, 7, 40),
+        ] {
+            if !direct_on() {
+                return;
+            }
+            for at in 0..k {
+                let mut a = rnd(m * k, 41);
+                let mut b = rnd(k * n, 42);
+                a.iter_mut().skip(at).step_by(k).for_each(|v| *v = na);
+                b[at * n..(at + 1) * n].fill(nb);
+                let mut tiles = vec![0.0f32; m * n];
+                sgemm_mt(&a, k, &b, &mut tiles, m, n, k, PACKED_BK, 1.0, None, 1);
+                let mut got = vec![0.0f32; m * n];
+                sgemm_direct(&a, &b, &mut got, m, n, k, 1.0, None, &mut Workers::new(1));
+                assert!(got.iter().all(|v| v.is_nan()));
+                assert_eq!(
+                    result_bits(&tiles),
+                    result_bits(&got),
+                    "m {m} k {k} n {n} at {at}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn direct_kernel_matches_tiles() {
-        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let bits = result_bits;
         for (m, k, n) in [
             (1usize, 32usize, 64usize),
             (37, 32, 64),
@@ -2344,18 +2423,7 @@ mod tests {
                 sgemm_mt(&a, k, &b, &mut tiles, m, n, k, PACKED_BK, 1.0, None, 1);
                 let mut got = vec![0.0f32; m * n];
                 sgemm_direct(&a, &b, &mut got, m, n, k, 1.0, None, &mut Workers::new(1));
-                let nan_free = |v: &[f32]| {
-                    v.iter()
-                        .map(|x| {
-                            if x.is_nan() && cfg!(target_arch = "x86_64") {
-                                u32::MAX
-                            } else {
-                                x.to_bits()
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                };
-                assert_eq!(nan_free(&tiles), nan_free(&got), "NaN m {m} k {k} n {n}");
+                assert_eq!(bits(&tiles), bits(&got), "NaN m {m} k {k} n {n}");
             }
             let mut want = vec![0.0f32; m * n];
             sgemm_plain(&a, k, &b, &mut want, m, n, k, PACKED_BK, 1.0, None);
