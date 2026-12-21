@@ -151,7 +151,11 @@ struct Track1 {
     runs: usize,
 }
 
-/// One window along `decode_window` + `try_window`, stage by stage.
+/// A track's decoder kept from one window for the next (as `TrackWindows` keeps it).
+type Kept = Option<(Box<dyn lj_core::Decoder>, CodecKind, i64)>;
+
+/// One window along `TrackWindows::window` + `try_window`, stage by stage.
+#[allow(clippy::too_many_arguments)]
 fn window(
     path: &Path,
     start_ms: i64,
@@ -159,11 +163,18 @@ fn window(
     session: &mut lj_analysis::audio::AudioSession<'_>,
     t: &mut Track1,
     pooled: &mut [f32],
+    kept: &mut Kept,
 ) {
-    let opened = timed(&mut t.c[0], || open(path));
-    let Ok(Some((mut decoder, kind))) = opened else {
-        eprintln!("{}: no decoder", path.display());
-        return;
+    let (mut decoder, kind) = match kept.take() {
+        Some((d, k, last)) if start_ms > 0 && start_ms > last => (d, k),
+        _ => {
+            let opened = timed(&mut t.c[0], || open(path));
+            let Ok(Some(o)) = opened else {
+                eprintln!("{}: no decoder", path.display());
+                return;
+            };
+            o
+        }
     };
     let format = decoder.format();
     let rate = format.sample_rate;
@@ -194,7 +205,14 @@ fn window(
     let (mut waveform, valid) = timed(&mut t.c[4], || {
         resample_linear(&source, rate, SAMPLE_RATE, WINDOW_SAMPLES)
     });
-    drop(timed(&mut t.c[2], || (source, decoder)));
+    drop(timed(&mut t.c[2], || source));
+    // As `TrackWindows` does: AAC (and Matroska, not in the synthetic set) opens anew.
+    let aac = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("aac"));
+    if !aac {
+        *kept = Some((decoder, kind, start_ms));
+    }
     let keep = timed(&mut t.c[5], || {
         match use_window(valid, waveform.len(), may_be_short) {
             WindowUse::AsDecoded => true,
@@ -283,9 +301,19 @@ fn stages(folder: &Path, reps: usize) {
             let w0 = Instant::now();
             let c0 = thread_cpu_ns();
             let mut pooled = vec![0f32; EMBEDDING_DIM];
+            let mut kept = None;
             for start in window_starts_ms(duration) {
-                window(f, start, single, &mut session, &mut t, &mut pooled);
+                window(
+                    f,
+                    start,
+                    single,
+                    &mut session,
+                    &mut t,
+                    &mut pooled,
+                    &mut kept,
+                );
             }
+            timed(&mut t.c[2], || drop(kept));
             let ok = timed(&mut t.c[7], || l2_normalize_in_place(&mut pooled));
             let track = Track {
                 id: format!("r{rep}-{i}"),

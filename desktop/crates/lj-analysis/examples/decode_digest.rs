@@ -106,7 +106,8 @@ fn track(folder: &Path) {
 
 /// The window source `AudioSession::embed` uses.
 fn track_source(f: &Path) -> impl FnMut(i64) -> Result<DecodedWindow, WindowError> + '_ {
-    move |s| decode_window(f, s, SAMPLE_RATE, WINDOW_SAMPLES)
+    let mut windows = lj_analysis::audio::TrackWindows::new(f, SAMPLE_RATE, WINDOW_SAMPLES);
+    move |s| windows.window(s)
 }
 
 /// Reads up to `frames` frames (all when `None`) into the hash; the frames read and the end.
